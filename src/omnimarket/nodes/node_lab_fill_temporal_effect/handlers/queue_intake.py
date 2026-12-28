@@ -748,6 +748,9 @@ _HEAD_DELIVERS_LINE = re.compile(r"(?m)^head-delivers:[ \t]*(.*)$")
 _HEAD_DELIVERS_WRITTEN = re.compile(
     r"(?m)^[ \t]*(?:head-delivers|delivers-corrected|scope-unresolved):.*(?:\n|$)"
 )
+#: The load's own line about a list it corrected, and each label that line says the ticket no longer holds open.
+_CORRECTED_LINE = re.compile(r"(?m)^delivers-corrected:[ \t]*(.*)$")
+_GONE_LABEL = re.compile(r"(AC\d+) is (?:not a criterion of|closed on) the ticket")
 #: The two ways a brief says its pr cell is not continued.
 _NOT_CONTINUED = re.compile(r"(?:cites|supersedes)-pr=([\w.-]+#\d+)")
 
@@ -954,6 +957,16 @@ def correct_delivers(
             labels.append(label)
             if lines and not line:
                 notes.append(f"{label} is pending: the ticket does not show it yet")
+    if lines:
+        # A quoted label that is no candidate is said too, so that no refusal offers it back.
+        for label in (name for name, _ in _labelled(_quoted(ticket, brief))):
+            line = lines.get(label, [""])[0]
+            if label in candidates:
+                continue
+            if _TICKED.match(line):
+                notes.append(f"{label} is closed on the ticket")
+            elif not line:
+                notes.append(f"{label} is not a criterion of the ticket")
     ordered = (
         typed
         if set(labels) == set(typed)
@@ -1152,7 +1165,14 @@ def _lines_to_put(ticket: str, brief: str, live_criteria: Collection[str]) -> st
         f"; lines to put in the brief, replacing any `proves:` line: `appends-criterion: {label}` with the first "
         f"step `{APPEND_VERB} {ticket} --label {label} --line-file <f>`"
     )
-    provable = dict.fromkeys(name for name, showable in _labelled(quoted) if showable)
+    gone = {
+        label
+        for said in _CORRECTED_LINE.findall(brief)
+        for label in _GONE_LABEL.findall(said)
+    }
+    provable = dict.fromkeys(
+        name for name, showable in _labelled(quoted) if showable and name not in gone
+    )
     if provable and not _is_five_whys_repair(brief):
         text += (
             f", or `proves: {', '.join(provable)}` cut to the labels this change proves"
@@ -1185,7 +1205,9 @@ def _fit_refusals(ticket: str, brief: str) -> list[str]:
     claimed = head_delivers_of(brief)
     corrected = _HEAD_DELIVERS_LINE.search(brief)
     known = {*quote, *claimed, *(appended_labels(brief) if corrected else ())}
-    if not named:
+    if not named and (said := _CORRECTED_LINE.search(brief)):
+        why = f"no label is left for `proves:` after the ticket was read ({said[1]})"
+    elif not named:
         why = "it carries no `proves:` line and no `appends-criterion:` line with the verb named"
     elif stray := [label for label in dict.fromkeys(named) if label not in known]:
         why = f"`proves:` names {', '.join(stray)}, not a label of the quote ({', '.join(quote) or 'none'})"

@@ -12,6 +12,9 @@ from typing import Any, NamedTuple
 
 import pytest
 
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    HandlerFloorFillWorkQueue,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
@@ -31,8 +34,15 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     park_key,
     row_verdict,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
+    ModelSecondReaderLimits,
+)
 from tests.nodes.node_lab_fill_temporal_effect.test_queue_intake_continuation_delivers import (
     _Door,
+)
+from tests.nodes.node_lab_fill_temporal_effect.test_second_reader_lines_omn27838 import (
+    LANE_STEM,
+    _Draft,
 )
 from tests.nodes.node_lane_fill_tick_effect.test_open_change_delivers_corrected_omn28196 import (
     CLAIMED_EMPTY_EXEMPT,
@@ -40,6 +50,11 @@ from tests.nodes.node_lane_fill_tick_effect.test_open_change_delivers_corrected_
     DESCRIPTION,
     UNSET,
     BackfillFixture,
+)
+from tests.unit.nodes.node_lab_fill_temporal_effect.owed_reading_seam import (
+    Pass,
+    listing,
+    owed,
 )
 
 WATCHED = "omnimarket#7"
@@ -377,6 +392,14 @@ CASES = {
         "AC4",
         ("AC6 is closed on the ticket",),
     ),
+    "c13-head-label-the-ticket-never-had": Case(
+        "AC8",
+        QUOTED,
+        ("proves: AC2",),
+        ("AC2",),
+        "none",
+        ("AC8 is not a criterion of the ticket",),
+    ),
     "c12-head-integrated": Case(
         "AC9",
         [*QUOTED, _ac(9, text=INTEGRATED)],
@@ -643,12 +666,12 @@ def _plain_line(label: str, note: str = "") -> str:
 
 
 def _at_write(door: _Door, key: str, run: Any) -> list[Any]:
-    """Run ``run`` once, just before the first write of ``key``; the returned list holds what it answered."""
+    """Run ``run`` once, just before the first write of new text at ``key``; the returned list holds its answer."""
     real = door.store.compare_and_set
     answers: list[Any] = []
 
     def write(name: str, expected: int, new: int, payload: str) -> bool:
-        if name == key and not answers:
+        if name == key and not answers and _changes(door, name, payload):
             answers.append("running")
             answers[0] = run()
         return real(name, expected, new, payload)
@@ -799,7 +822,8 @@ def test_delivers_corrected_load_loader_dies_holding_the_job(
     seen: list[str] = []
 
     def write(name: str, expected: int, new: int, payload: str) -> bool:
-        seen.append(name)
+        if _changes(loaded, name, payload):
+            seen.append(name)
         if seen.count(dies_at) >= nth:
             raise _LoaderDied
         return real(name, expected, new, payload)
@@ -890,3 +914,215 @@ def test_delivers_corrected_load_held_line_stays_held(
         assert door.queue.row("q-a")["reason"] == reason
         assert door.queue.row("q-a")["state"] == "held"
         assert door.queue.row("q-a").get("expires_at") is None
+
+
+def _changes(door: _Door, name: str, payload: str) -> bool:
+    """Whether a write would change the row's text; a rewrite of the same text does not."""
+    return door.store.load(name).payload != payload
+
+
+def _stalled_before(door: _Door, key: str, run: Any, *, late: bool) -> list[Any]:
+    """Stall the load just before its first new text at ``key``: its reservation lapses and ``run`` goes on.
+
+    With ``late`` the stalled write lands while ``run`` is about to write ``key`` itself, otherwise after ``run``
+    ended. The returned list holds what ``run`` answered."""
+    real = door.store.compare_and_set
+    pending: list[tuple[str, int, int, str]] = []
+    landed: list[bool] = []
+    answers: list[Any] = []
+
+    def write(name: str, expected: int, new: int, payload: str) -> bool:
+        if name == key and _changes(door, name, payload):
+            if not answers:
+                answers.append(None)
+                pending.append((name, expected, new, payload))
+                _lapse(door)
+                answers[0] = run()
+                return landed[0] if landed else real(name, expected, new, payload)
+            if late and not landed:
+                landed.append(real(*pending[0]))
+        return real(name, expected, new, payload)
+
+    door.store.compare_and_set = write
+    return answers
+
+
+def _ledger_without_claims(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ledger read of a load that finds a changed list on a row a lapsed load left: no lane has claimed."""
+    empty = fill.ModelLaneRows(frozenset(), frozenset())
+    monkeypatch.setattr(fill, "_recent_lanes", lambda *_: empty)
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["after", "during"])
+@pytest.mark.parametrize("key", [LIST_KEY, TEXT_KEY])
+def test_delivers_corrected_load_lapsed_reservation_and_a_second_load(
+    loaded: _Door, monkeypatch: pytest.MonkeyPatch, key: str, late: bool
+) -> None:
+    """The second load holds the job, so its text and list stay, wherever the stalled write falls."""
+    _ledger_without_claims(monkeypatch)
+    second = _stalled_before(
+        loaded, key, lambda: loaded.load(_plain_line("AC3")), late=late
+    )
+    code, answer = loaded.load(_plain_line("AC2"))
+    ((second_code, second_answer),) = second
+    assert second_code == 0, second_answer
+    assert second_answer["stored_names"] == ["q-a"]
+    assert code == fill.EXIT_LINE_REFUSED, answer
+    assert answer["not_loaded"] == ["q-a"]
+    assert _stored(loaded) == (("AC3",), ("AC3",))
+
+
+@pytest.mark.parametrize("key", [LIST_KEY, TEXT_KEY])
+def test_delivers_corrected_load_lapsed_reservation_and_a_worker(
+    loaded: _Door, key: str
+) -> None:
+    """A worker takes the lapsed job before the stalled write: the text it took is not written over."""
+    before = loaded.queue.document("q-a")
+    took = _stalled_before(
+        loaded, key, lambda: _claim(loaded, finish=False), late=False
+    )
+    code, answer = loaded.load(_plain_line("AC2"))
+    assert took == [True]
+    assert code == fill.EXIT_LINE_REFUSED, answer
+    assert answer["not_loaded"] == ["q-a"]
+    assert loaded.queue.document("q-a") == before
+    assert _stored(loaded) == (("AC1",), ("AC1",))
+
+
+LIVE = [_ac(2), _ac(4)]
+#: AC5 as the line quotes it, when the ticket has since dropped it or ticked it.
+OBSOLETE = {"dropped": LIVE, "ticked": [*LIVE, _ac(5, closed=True)]}
+
+
+def _obsolete_quote(pr: str, *said: str) -> list[str]:
+    return [
+        "kind: code",
+        "Read at: 2026-12-14T19:00:00Z",
+        f"ticket-criteria: {TICKET}",
+        f"> {_ac(2)}",
+        f"> {_ac(5)}",
+        f"continues-pr={pr}",
+        *said,
+    ]
+
+
+def _offered(reason: str) -> str:
+    """The labels a refusal tells the author to put after ``proves:``."""
+    return reason.rpartition("`proves:")[2].partition("`")[0].strip()
+
+
+@pytest.mark.parametrize("state", OBSOLETE)
+@pytest.mark.parametrize(
+    ("head", "said"), [(None, ("proves: AC5",)), ("AC5", ())], ids=["typed", "head"]
+)
+def test_delivers_corrected_obsolete_quoted_label_at_queue_load(
+    head: str | None,
+    said: tuple[str, ...],
+    state: str,
+    door: _Door,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A quoted label the live ticket no longer holds open is never offered back to the author."""
+    _ticket_reads_as(monkeypatch, OBSOLETE[state])
+    _set_head(door, head)
+
+    def queued(*cells: str) -> str:
+        brief = "\\n".join(_obsolete_quote(WATCHED, *cells))
+        return f"q-a\t{TICKET}\tomnimarket\tlab\t{WATCHED}\t{brief}\tsonnet\n"
+
+    code, answer = door.load(queued(*said))
+    assert code == fill.EXIT_LINE_REFUSED, answer
+    reason = answer["refused"][0]["reason"]
+    assert "AC5 is " in reason
+    assert _offered(reason) == "AC2"
+    # The offered line loads.
+    code, answer = door.load(queued("proves: AC2"))
+    assert code == 0, answer
+    assert door.delivers() == ["AC2"]
+
+
+@pytest.mark.parametrize("state", OBSOLETE)
+def test_delivers_corrected_obsolete_quoted_label_at_the_producer_door(
+    state: str,
+) -> None:
+    def row(*said: str) -> ProducerRow:
+        return build_producer_row(
+            TICKET,
+            "pkg",
+            PR,
+            "\n".join(_obsolete_quote(PR, *said)),
+            ticket_title="Ticket title",
+            ticket_text="src/pkg/app.py",
+            ticket_state="Backlog",
+            live_criteria=OBSOLETE[state],
+            pr_files=["src/pkg/app.py"],
+            pr_title="change the thing",
+            contract=None,
+            tree_for=_tree,
+            public_repos=frozenset(),
+            parked={},
+            now=NOW,
+            head_delivers=lambda *_: HeadDelivers(("AC5",)),
+        )
+
+    refused = row("proves: AC5")
+    assert (refused.status, refused.brief) == ("refused", "")
+    assert _offered(refused.refusals[0]) == "AC2, AC4"
+    written = row("proves: AC2, AC5")
+    assert written.status == "write", written.refusals
+    assert delivers_of(written.brief) == ("AC2",)
+
+
+def _every_job_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another holds each job a load asks for, so the load stores none."""
+    monkeypatch.setattr(
+        HandlerFloorFillWorkQueue, "reserve", lambda *_: (False, None, "another")
+    )
+
+
+def test_delivers_corrected_load_owed_reading_not_loaded_stays_owed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one = Pass(tmp_path, listing(owed("OMN-1", "AC1")))
+    with monkeypatch.context() as held:
+        _every_job_held(held)
+        assert len(one.read()["not_loaded"]) == 1
+    assert one.read()["stored_names"]
+
+
+def test_delivers_corrected_load_second_reader_line_not_loaded_is_loaded_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        fill,
+        "read_second_reader_limits",
+        lambda *_args, **_kwargs: ModelSecondReaderLimits(
+            lookback_seconds=172800, max_lines_per_pass=4
+        ),
+    )
+    draft = _Draft(tmp_path)
+    with monkeypatch.context() as held:
+        _every_job_held(held)
+        assert draft.plan() == []
+    assert draft.plan() == [f"{LANE_STEM}{draft.head[:8]}-v"]
+
+
+@pytest.mark.parametrize(
+    ("ticket", "head"),
+    [(None, "AC4"), (QUOTED, None), (None, None)],
+    ids=["ticket", "head", "both"],
+)
+def test_delivers_corrected_load_unread_stores_and_queues_every_declared_label(
+    ticket: list[str] | None,
+    head: str | None,
+    door: _Door,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unread head or ticket blocks nothing: the declarations are kept, never an empty list, and the job queued."""
+    _ticket_reads_as(monkeypatch, ticket)
+    _set_head(door, head)
+    code, answer = door.load(_queue_line(TYPED_AND_APPENDED))
+    assert code == 0, answer
+    declared = ["AC2", "AC4", "AC6"] if head else ["AC2", "AC6"]
+    assert door.delivers() == declared
+    assert door.queue.pending() == ("q-a",)

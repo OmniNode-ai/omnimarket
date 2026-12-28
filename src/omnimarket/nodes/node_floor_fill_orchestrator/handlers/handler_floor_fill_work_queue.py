@@ -206,6 +206,32 @@ class HandlerFloorFillWorkQueue:
                 return
         raise RuntimeError("queue-document-contended")
 
+    def document_version(self, item: str) -> int:
+        """The stored version of the item's work, 0 when it carries none: what ``put_document_at`` writes against."""
+        return self._store.load(DOCUMENT_PREFIX + item).version
+
+    def put_document_at(self, item: str, text: str, version: int) -> int | None:
+        """Write the item's work only over the ``version`` that was read; the version it then has, or None."""
+        read = self._store.load(DOCUMENT_PREFIX + item)
+        if read.version != version:
+            return None
+        if read.payload is not None and json.loads(read.payload) == text:
+            return version
+        written = self._store.compare_and_set(
+            DOCUMENT_PREFIX + item, version, version + 1, json.dumps(text)
+        )
+        return version + 1 if written else None
+
+    def _fence(self, item: str) -> None:
+        """Move the item's work to a new version, same text, so a write against an earlier read cannot land."""
+        for _ in range(_MAX_ATTEMPTS):
+            read = self._store.load(DOCUMENT_PREFIX + item)
+            if read.payload is None or self._store.compare_and_set(
+                DOCUMENT_PREFIX + item, read.version, read.version + 1, read.payload
+            ):
+                return
+        raise RuntimeError("queue-document-contended")
+
     def enqueue_documents(
         self,
         documents: Mapping[str, str],
@@ -321,7 +347,9 @@ class HandlerFloorFillWorkQueue:
         return changed
 
     def lease(self, item: str, placer: str) -> bool:
-        """Take the one lease of ``item`` for ``placer``; False when another holds it live, it waits or it is closed."""
+        """Take the one lease of ``item`` for ``placer``; False when another holds it live, it waits or it is closed.
+
+        A lease that lands ends every earlier read of the item's work: a load whose reservation lapsed cannot write it."""
         row, version = self._lease_row(item)
         now = self._now()
         if row is not None:
@@ -330,7 +358,7 @@ class HandlerFloorFillWorkQueue:
             until = row.get("expires_at") or row.get("not_before")
             if until and datetime.fromisoformat(str(until)) > now:
                 return False
-        return self._write(
+        leased = self._write(
             item,
             version,
             {
@@ -340,6 +368,9 @@ class HandlerFloorFillWorkQueue:
                 "expires_at": self._lapses_at(),
             },
         )
+        if leased:
+            self._fence(item)
+        return leased
 
     def held_by(
         self, placer: str, rows: Mapping[str, Mapping[str, Any]] | None = None
@@ -356,12 +387,13 @@ class HandlerFloorFillWorkQueue:
         )
 
     def reserve(
-        self, item: str, holder: str
+        self, item: str, holder: str, also: Sequence[str] = ()
     ) -> tuple[bool, dict[str, Any] | None, str]:
         """Take ``item``'s row for ``holder`` while its work is rewritten: won, the row as it was, who holds it.
 
         It is the one lease, written on the row read, so no placer takes the key meanwhile. A key no placer can take (done,
-        refused, still held) keeps its state. A live lease or reservation of another is never taken over."""
+        refused, still held) keeps its state. A live lease or reservation of another is never taken over. A reservation
+        that lands ends every earlier read of the work of ``item`` and of the ``also`` keys."""
         for _ in range(_MAX_ATTEMPTS):
             row, version = self._lease_row(item)
             until = (row or {}).get("expires_at")
@@ -371,6 +403,8 @@ class HandlerFloorFillWorkQueue:
             if row is None or not self._is_closed(row):
                 taken["state"] = STATE_LEASED
             if self._write(item, version, taken):
+                for key in (item, *also):
+                    self._fence(key)
                 return True, row, ""
         raise RuntimeError("queue-row-contended")
 

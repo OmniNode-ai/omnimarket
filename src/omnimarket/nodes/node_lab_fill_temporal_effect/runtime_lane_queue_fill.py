@@ -1640,25 +1640,30 @@ def _write_line(
     holder: str,
     write_text: bool,
     loaded: str,
+    read: dict[str, int],
 ) -> bool:
     """Write what belongs together under ``holder``'s reservation; False, with no later write, once it is lost.
 
-    The list is unset before the text changes and written after it, so a load that stops between leaves one list."""
-    if not queue.keep(lane, holder):
-        return False
-    queue.put_document(DELIVERS_PREFIX + lane, LIST_UNSET)
-    if write_text:
+    Each write lands only over the version ``read`` under the reservation, so a load whose reservation lapsed cannot
+    write over what another pass wrote or over a job another then took. The list is unset before the text changes and
+    written after it, so a load that stops between leaves one list."""
+
+    def put(key: str, text: str) -> bool:
         if not queue.keep(lane, holder):
             return False
-        queue.put_document(lane, raw)
-    if not queue.keep(lane, holder):
+        if (version := queue.put_document_at(key, text, read[key])) is None:
+            return False
+        read[key] = version
+        return True
+
+    listed = DELIVERS_PREFIX + lane
+    if not put(listed, LIST_UNSET):
         return False
-    queue.put_document(LOADED_AT_PREFIX + lane, loaded)
-    queue.put_document(
-        DELIVERS_PREFIX + lane,
-        json.dumps(list(delivers_of(_brief_of(queue, lane)))),
+    if write_text and not put(lane, raw):
+        return False
+    return put(LOADED_AT_PREFIX + lane, loaded) and put(
+        listed, json.dumps(list(delivers_of(_brief_of(queue, lane))))
     )
-    return True
 
 
 class _Stored(NamedTuple):
@@ -1690,12 +1695,15 @@ def _store_lines(
     for lane, raw in lines.items():
         cells = raw.split("\t")
         ticket, wanted = cells[1], delivers_of(cells[5].replace("\\n", "\n"))
-        won, before, other = queue.reserve(lane, holder)
+        keys = (lane, DELIVERS_PREFIX + lane, LOADED_AT_PREFIX + lane)
+        won, before, other = queue.reserve(lane, holder, keys[1:])
         left = "" if won else f"{lane} is held by {other}"
         claimed_list: tuple[str, ...] | None = None
         wrote = False
         if won:
             try:
+                # Read before the list and the claim are judged: the writes below land over these and nothing newer.
+                read = {key: queue.document_version(key) for key in keys}
                 have = _stored_delivers(queue, lane)
                 if (
                     have is not None
@@ -1712,6 +1720,7 @@ def _store_lines(
                     holder,
                     before is None or not held,
                     loaded,
+                    read,
                 ):
                     wrote = True
                 else:
@@ -1736,7 +1745,11 @@ def _store_lines(
             stored.changed.append(
                 ModelLineRefusal(lane=lane, ticket=ticket, reason=reason)
             )
-            queue.put_document(DELIVERS_PREFIX + lane, json.dumps(list(claimed_list)))
+            queue.put_document_at(
+                DELIVERS_PREFIX + lane,
+                json.dumps(list(claimed_list)),
+                read[DELIVERS_PREFIX + lane],
+            )
             # A refused line is never sent again, so a lane that ends unfinished is not restarted on the old list.
             queue.reopen(lane, NEEDS_SPLIT, counted=False, keep_start=True)
             if queue.lease(lane, holder):
@@ -2192,8 +2205,10 @@ def queue_owed_readings(
         for each_refused in refused:
             sys.stderr.write(f"lane-queue OWED-READING-REFUSED {each_refused.reason}\n")
     # A refused line has its own ledger row; it is settled too, so a requirement is answered once.
+    # A line that was not loaded stays owed: the next pass loads it.
     for line in result.lines:
-        queue.put_document(OWED_READING_PREFIX + line.key, line.lane)
+        if line.lane not in answer.get("not_loaded", ()):
+            queue.put_document(OWED_READING_PREFIX + line.key, line.lane)
     answer["unread"] = list(result.unread)
     return answer
 
@@ -2291,8 +2306,9 @@ def queue_second_reader_lines(
         held=held,
         settled=lambda key: queue.document(SECOND_READER_PREFIX + key) is not None,
     )
+    left: Sequence[str] = ()
     if result.lines:
-        _, refused = load_text(
+        loaded, refused = load_text(
             config,
             queue,
             env,
@@ -2303,9 +2319,12 @@ def queue_second_reader_lines(
             sys.stderr.write(
                 f"lane-queue SECOND-READER-REFUSED {each_refused.reason}\n"
             )
+        left = loaded.get("not_loaded", ())
     # A refused line has its own ledger row; it is settled too, so a head is answered once.
+    # A line that was not loaded is not settled: the next pass loads it.
     for line in result.lines:
-        queue.put_document(SECOND_READER_PREFIX + line.key, line.lane)
+        if line.lane not in left:
+            queue.put_document(SECOND_READER_PREFIX + line.key, line.lane)
     return result.unread
 
 
