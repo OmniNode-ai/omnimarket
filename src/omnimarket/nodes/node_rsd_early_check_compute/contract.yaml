@@ -15,7 +15,9 @@ description: >
   base, and the unbound criteria or invalid mapping of a rendered contract, as the hand-over
   function names them. It prints; it refuses nothing, changes no job text and no queue door.
   Beside those it judges one recorded contract file locally, freezes the answers of a frozen row
-  set and counts them after class, stop and truth are joined.
+  set and counts them after class, stop and truth are joined. At a job's "this contract is
+  complete now" it decides whether that is the first look and what its record is, from what the
+  evidence-binds rule said of each changed entry. The hand-over check's node asks and stores.
 input_model:
   name: ModelStartPapers
   module: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_check
@@ -58,6 +60,13 @@ handler_routing:
       event_model:
         name: ModelObserveRequest
         module: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_observed
+    - operation: judge_first_look
+      handler:
+        name: HandlerRsdFirstLook
+        module: omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_first_look
+      event_model:
+        name: ModelFirstLookJudgement
+        module: omnimarket.models.model_rsd_first_look
     - operation: score_answers
       handler:
         name: HandlerRsdScoreAnswers

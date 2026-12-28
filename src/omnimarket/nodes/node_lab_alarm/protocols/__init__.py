@@ -361,6 +361,16 @@ class JobsUnreadableError(Exception):
     """The cluster could not answer for a namespace, or the answer is not a Kubernetes Job list."""
 
 
+class NotReadyBoundUnreadableError(Exception):
+    """The settings store gave no bound for the deployment-not-ready condition; the message names the key."""
+
+
+class ProtocolDeploymentReader(Protocol):
+    def read_deployments(self, namespace: str, timeout: float) -> str:
+        """The namespace's Deployments as one ``kubectl get deployments -o json`` document, or raise JobsUnreadableError."""
+        ...
+
+
 class ProtocolJobReader(Protocol):
     def read(self, namespace: str, timeout: float) -> str:
         """The namespace's Jobs as one ``kubectl get jobs -o json`` document, or raise JobsUnreadableError."""
@@ -540,6 +550,7 @@ __all__ = [
     "ManifestUnreachableError",
     "ManifestUnreadableError",
     "NodeKubeletUnreadableError",
+    "NotReadyBoundUnreadableError",
     "OpenPrsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
@@ -550,6 +561,7 @@ __all__ = [
     "ProtocolDbPrimaryReader",
     "ProtocolDbStandbySettingsSource",
     "ProtocolDeliveredShaSource",
+    "ProtocolDeploymentReader",
     "ProtocolDevImageSource",
     "ProtocolDigestStore",
     "ProtocolEffectsGroupReader",

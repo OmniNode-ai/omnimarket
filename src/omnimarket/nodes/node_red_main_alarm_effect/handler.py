@@ -80,7 +80,11 @@ class ProtocolRedMainAlarmPorts(Protocol):
     async def open_claims(
         self, now: datetime
     ) -> tuple[ModelWorkLedgerOpenClaim, ...]: ...
-    async def recorded(self, request_id: UUID) -> bool: ...
+    async def recorded(
+        self, request_id: UUID, red_since: datetime | None = None
+    ) -> bool:
+        """Whether this alarm was sent; ``red_since`` is the earliest it can have been."""
+
     async def append(
         self, request: ModelWorkLedgerAppendRequest
     ) -> ModelWorkLedgerAppendReceipt: ...
@@ -122,6 +126,12 @@ def _red_check(
         ),
         None,
     )
+
+
+def _red_since(check: ModelCheckRun) -> datetime | None:
+    """When the red check run ended, the earliest its alarm row can be stamped."""
+    stamp = check.completed_at or check.started_at
+    return None if stamp is None else datetime.fromisoformat(stamp)
 
 
 def _claim_names_red(
@@ -254,14 +264,16 @@ def _unreadable_request(
 
 
 async def _deliver(
-    ports: ProtocolRedMainAlarmPorts, request: ModelWorkLedgerAppendRequest
+    ports: ProtocolRedMainAlarmPorts,
+    request: ModelWorkLedgerAppendRequest,
+    red_since: datetime | None = None,
 ) -> bool:
     """Append the pair; True when this call wrote it, False when it was already there."""
     request_id = request.request_id
     try:
         receipt = await ports.append(request)
     except TimeoutError:
-        if await ports.recorded(request_id):
+        if await ports.recorded(request_id, red_since):
             return False
         raise
     if receipt.request_id != request_id:
@@ -273,7 +285,7 @@ async def _deliver(
     # A simultaneous fire can pick an updated owner or observation time.
     # The writer refuses the changed body under the same ID. Only readback
     # of the complete pair lets us classify that refusal as a duplicate.
-    if await ports.recorded(request_id):
+    if await ports.recorded(request_id, red_since):
         return False
     raise RuntimeError(f"ledger append {receipt.status}: {receipt.message}")
 
@@ -478,7 +490,8 @@ class HandlerRedMainAlarm:
             if len(self._first_red) > 4096:
                 self._first_red.popitem(last=False)
             kind = EnumAlarmFailure.LEDGER_UNREADABLE
-            if await ports.recorded(request_id):
+            red_since = _red_since(check)
+            if await ports.recorded(request_id, red_since):
                 self._first_red.pop(request_id, None)
                 return None
             kind = EnumAlarmFailure.CLAIMS_UNREADABLE
@@ -490,7 +503,7 @@ class HandlerRedMainAlarm:
                 first_red_at,
             )
             kind = EnumAlarmFailure.APPEND_FAILED
-            appended = await self._append(ports, alarm, settings, request_id)
+            appended = await self._append(ports, alarm, settings, request_id, red_since)
             self._first_red.pop(request_id, None)
             return appended
         except (OSError, RuntimeError, ValueError, RuntimeHostError) as exc:
@@ -508,8 +521,11 @@ class HandlerRedMainAlarm:
         alarm: ModelRedMainAlarm,
         settings: ModelAlarmSettings,
         request_id: UUID,
+        red_since: datetime | None,
     ) -> ModelRedMainAlarm | None:
-        delivered = await _deliver(ports, _append_request(alarm, settings, request_id))
+        delivered = await _deliver(
+            ports, _append_request(alarm, settings, request_id), red_since
+        )
         return alarm if delivered else None
 
 
