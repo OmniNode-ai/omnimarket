@@ -721,13 +721,13 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_delegation_test_run_mark_omn18925.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn18925-test-run-mark-deploy"
-    description: "Deploy-gate evidence: the emit handler the runtime loads leaves a terminal from a process with no test signal as sent, at the checked-out head. No topic, migration or image is added."
+    description: "Deploy-gate evidence: the emit handler the runtime loads marks a test run's terminal in the published and the spooled bytes, at the checked-out head. No topic, migration or image is added."
     source: "manual"
     binds_ac: ["AC39"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_delegation_test_run_mark_omn18925.py -q --no-cov -n 0 -p no:randomly -k 'no_test_signal or declared_class'"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_delegation_test_run_mark_omn18925.py -q --no-cov -n 0 -p no:randomly -k 'published_synthetic or already_carries_the_mark'"
         cwd: "."
   - id: "dod-omn18925-test-run-mark-integration-proof"
     description: "The test-run mark tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
