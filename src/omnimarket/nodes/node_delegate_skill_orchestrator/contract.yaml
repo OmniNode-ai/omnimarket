@@ -301,7 +301,9 @@ inputs:
     description: >
       Optional caller-supplied system message (OMN-15482), sent as a distinct
       role:system chat message alongside the user prompt. Omit to resolve the
-      task-type default system prompt, which is the pre-existing behavior.
+      task-type default system prompt, which is the pre-existing behavior. A call
+      pinned to a harness backend carries none, so a request that sets one is
+      refused by name.
   temperature:
     type: float
     required: false
@@ -310,7 +312,7 @@ inputs:
     description: >
       Optional sampling temperature (OMN-15482) forwarded verbatim to the
       provider. Omit to resolve the effect-layer default, preserving
-      pre-existing behavior.
+      pre-existing behavior. Refused by name on a harness backend pin.
   response_format:
     type: object
     required: false
@@ -320,7 +322,8 @@ inputs:
       Only {"type": "json_object"} is supported; anything else is rejected
       rather than silently dropped. Omit to send no response_format at all.
       Distinct from response_contract, which drives ONEX-side structural
-      validation and is never sent to the provider.
+      validation and is never sent to the provider. Refused by name on a
+      harness backend pin.
   declared_outputs:
     type: object
     required: false
