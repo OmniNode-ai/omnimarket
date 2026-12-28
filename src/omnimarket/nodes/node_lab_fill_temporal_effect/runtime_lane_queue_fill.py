@@ -11,6 +11,8 @@ queue-load      load queue lines from a file, or ``-`` for stdin, each brief car
                 offset), for ``--reason``; it is refused without both. A line the runner's brief check is sure
                 to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
                 stored, then exit 65. A brief with ``priority: P0`` on a line of its own goes before every line without it.
+                ``--check`` answers the same refusals and stores no line. ``--lane`` (else ``$ONEX_LANE``) names the loader:
+                a stored line of theirs that ends refused sends them one ledger MSG (OMN-28304).
                 A line continuing a pull request takes its ``proves:`` labels from the ``delivers`` list of the contract
                 that request's head changes; the answer names each, and each head it could not read (OMN-26961).
                 Each line's ``proves:`` labels are stored as its job's delivers list; a changed list for a lane that claimed
@@ -93,6 +95,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lane_placement import (
     HandlerLanePlacement,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_load_answers import (
+    HandlerLoadAnswers,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met import (
     SETTINGS_DOCUMENT as READ_FIRST_DOCUMENT,
 )
@@ -151,7 +156,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     WATCHER_STATE_ENV,
-    ConfigReader,
     HeadDeliversReader,
     appended_labels,
     base_config_reader,
@@ -159,14 +163,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     continues_change,
     controller_kept_out_reader,
     delivers_of,
-    doubled_label_refusals,
     head_delivers_of,
     head_delivers_reader,
-    is_read_only,
     open_labels,
     pass_umbrella_tickets,
-    repo_checks_block,
-    saved_patch_refusals,
     watcher_open_changes_reader,
     with_head_delivers,
     without_head_delivers,
@@ -354,6 +354,9 @@ def with_store_limits(
     return HandlerQueuePlaces().with_limits(config, limits)
 
 
+#: The answers a load owes the lane that asked, now and when a stored line ends refused.
+load_answers = HandlerLoadAnswers()
+
 #: One plan of the lane queue, with the handler that shares its places out.
 plan_lines = partial(plan_tick, places=HandlerQueuePlaces())
 
@@ -373,9 +376,13 @@ class LedgerRowBatch:
         config: Mapping[str, Any],
         environ: Mapping[str, str],
         now: Callable[[], datetime],
+        *,
+        queue: HandlerFloorFillWorkQueue | None = None,
     ) -> None:
         self._write = ledger_appender(config, environ)
         self._now = now
+        self._queue = queue
+        self._sender = str(config["ledger_append"]["lane"])
         self._rows: list[str] = []
         self._lock = Lock()
 
@@ -384,8 +391,11 @@ class LedgerRowBatch:
     ) -> Callable[[str, str, str], None]:
         def keep(lane: str, ticket: str, detail: str) -> None:
             row = row_of(lane, ticket, detail, self._now())
+            told = self._queue and load_answers.notice(
+                self._queue, self._sender, lane, self._now(), refused=STATE_REFUSED
+            )
             with self._lock:
-                self._rows.append(row)
+                self._rows.extend((row, told) if told else (row,))
 
         return keep
 
@@ -1453,6 +1463,22 @@ def _may_run(row: Mapping[str, Any], alive_since: datetime) -> bool:
     return claimed_at.replace(tzinfo=UTC) >= alive_since
 
 
+def _tell_loader(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: datetime,
+    lane: str,
+) -> None:
+    """Append the MSG to the loader of a line refused outside a pass's batch (OMN-28304)."""
+    write = ledger_appender(config, env)
+    sender = str(config["ledger_append"]["lane"])
+    if lost := load_answers.tell(
+        queue, write, sender, lane, now, refused=STATE_REFUSED
+    ):
+        sys.stderr.write(f"lane-queue LEDGER-ROW-LOST {lost}\n")
+
+
 def placement_settings(queue: HandlerFloorFillWorkQueue) -> ModelLaneQueueSettings:
     stored = queue.document(SETTINGS_KEY)
     if stored is None:
@@ -1613,6 +1639,8 @@ def _refuse_changed_delivers(
     env: Mapping[str, str],
     now: Callable[[], datetime],
     lines: Mapping[str, str],
+    *,
+    check: bool = False,
 ) -> tuple[dict[str, str], list[ModelLineRefusal]]:
     """Refuse each line that changes a claimed job's delivers list, and end that job's line as ``needs-split``."""
     kept = dict(lines)
@@ -1632,29 +1660,17 @@ def _refuse_changed_delivers(
             "new line under a new name"
         )
         refused.append(ModelLineRefusal(lane=lane, ticket=cells[1], reason=reason))
+        if check:
+            continue
         queue.put_document(DELIVERS_PREFIX + lane, json.dumps(list(held)))
         # A refused line is never sent again, so a lane that ends unfinished is not restarted on the old list.
         queue.reopen(lane, NEEDS_SPLIT, counted=False)
         holder = f"queue-load-{_stamp(now())}"
-        if queue.lease(lane, holder):
-            queue.refuse(lane, holder, reason)
+        newly = queue.lease(lane, holder) and queue.refuse(lane, holder, reason)
         ended_appender(config, env, now)(lane, cells[1], NEEDS_SPLIT)
+        if newly:
+            _tell_loader(config, queue, env, now(), lane)
     return kept, refused
-
-
-def _with_repo_checks(
-    lines: Mapping[str, str], read_config: ConfigReader
-) -> dict[str, str]:
-    """Each line with the target repository's commit checks appended to its brief cell (OMN-24650)."""
-    out: dict[str, str] = {}
-    for lane, raw in lines.items():
-        cells = raw.split("\t")
-        if block := repo_checks_block(
-            cells[5].replace("\\n", "\n"), read_config, cells[1]
-        ):
-            cells[5] += "\\n" + block.replace("\t", " ").replace("\n", "\\n")
-        out[lane] = "\t".join(cells)
-    return out
 
 
 def ticket_scope(
@@ -1733,47 +1749,6 @@ def _ticket_reader(config: Mapping[str, Any], env: Mapping[str, str]) -> TicketR
     )
 
 
-def _refuse_doubled_labels(
-    read_ticket: TicketReader, lines: Mapping[str, str]
-) -> tuple[dict[str, str], list[ModelLineRefusal], list[str]]:
-    """The lines to keep, each line refused for a doubled label it proves (OMN-28357), and the lanes whose ticket was
-    not read, which are kept."""
-    kept = dict(lines)
-    refused: list[ModelLineRefusal] = []
-    unread: list[str] = []
-    for lane, raw in lines.items():
-        cells = raw.split("\t")
-        ticket, brief = cells[1], cells[5].replace("\\n", "\n")
-        if is_read_only(brief) or not delivers_of(brief):
-            continue
-        facts = read_ticket(ticket)
-        if facts is None:
-            unread.append(lane)
-        elif reasons := doubled_label_refusals(ticket, brief, facts.description):
-            del kept[lane]
-            refused.append(
-                ModelLineRefusal(lane=lane, ticket=ticket, reason="; ".join(reasons))
-            )
-    return kept, refused, unread
-
-
-def _refuse_patch_delivers(
-    registry_root: Path, lines: Mapping[str, str]
-) -> tuple[dict[str, str], list[ModelLineRefusal]]:
-    """The lines to keep, and each line refused for a saved patch that delivers other labels than it proves."""
-    kept = dict(lines)
-    refused: list[ModelLineRefusal] = []
-    for lane, raw in lines.items():
-        cells = raw.split("\t")
-        ticket, brief = cells[1], cells[5].replace("\\n", "\n")
-        if reasons := saved_patch_refusals(ticket, brief, registry_root):
-            del kept[lane]
-            refused.append(
-                ModelLineRefusal(lane=lane, ticket=ticket, reason="; ".join(reasons))
-            )
-    return kept, refused
-
-
 def _load_settings(queue: HandlerFloorFillWorkQueue) -> dict[str, Any]:
     """What a load reads from the settings row; nothing when the store holds none, so a load still refuses."""
     try:
@@ -1846,8 +1821,13 @@ def load_text(
     hold_reason: str = "",
     held_until: datetime | None = None,
     read_ticket: TicketReader | None = None,
+    check: bool = False,
+    loader: str = "",
 ) -> tuple[dict[str, Any], tuple[ModelLineRefusal, ...]]:
-    """The one load of queue lines, ``queue-load``'s: the intake checks, the store, the refusal rows."""
+    """The one load of queue lines, ``queue-load``'s: the intake checks, the store, the refusal rows.
+
+    With ``check`` the same checks answer and no line is stored or ledger row written. ``loader`` is the lane kept with
+    each stored line, to be told if the queue refuses it later (OMN-28304)."""
     try:  # Refused before any line is read, so a bad hold writes no refusal row and stores nothing.
         queue.hold_row(held, hold_reason, held_until)
     except (HoldError, NotBeforeError) as exc:
@@ -1872,13 +1852,19 @@ def load_text(
         public_repos=config["public_repos"],
         umbrella_tickets=queue.umbrella_tickets,
     )
-    lines, doubled, labels_unread = _refuse_doubled_labels(
+    lines, doubled, labels_unread = load_answers.doubled_labels(
         read_ticket or _ticket_reader(config, env), lines
     )
-    lines, patched = _refuse_patch_delivers(at_base[0], lines)
+    lines, patched = load_answers.patch_delivers(at_base[0], lines)
     refused = (*refused, *doubled, *patched)
-    lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
-    lines = _with_repo_checks(lines, base_config_reader(*at_base))
+    lines, changed = _refuse_changed_delivers(
+        config, queue, env, now, lines, check=check
+    )
+    if check:
+        return load_answers.checked(lines, (*refused, *changed))
+    lines = load_answers.with_repo_checks(lines, base_config_reader(*at_base))
+    # Kept before the line can be leased, so no pass refuses a line whose loader is not yet written.
+    load_answers.remember(queue, loader, lines)
     added = queue.enqueue_documents(
         lines, held=held, hold_reason=hold_reason, held_until=held_until
     )
@@ -2176,6 +2162,8 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
         parser.add_argument("--held", action="store_true")
         parser.add_argument("--reason", default="")
         parser.add_argument("--until")
+        parser.add_argument("--check", action="store_true")
+        parser.add_argument("--lane", default="")
     if verb == "queue-activate":
         parser.add_argument("--lane", action="append", default=[])
     if verb == "queue-scope":
@@ -2278,7 +2266,7 @@ def _answer(
         bounds = ModelLaneQueueBounds.model_validate(
             with_store_limits(config, env, limits_store)["bounds"]
         )
-        batch = LedgerRowBatch(config, env, now)
+        batch = LedgerRowBatch(config, env, now, queue=queue)
         # Read once, before a line is leased; every line of this pass is judged on it (OMN-28116).
         queue.umbrella_tickets = pass_umbrella_tickets()
         # Before the lease, so this pass can take the line. A read that fails never stops the plan.
@@ -2366,7 +2354,7 @@ def _answer(
     if args.verb == "queue-place":
         plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())
         queue.umbrella_tickets = plan.umbrella_tickets
-        batch = LedgerRowBatch(config, env, now)
+        batch = LedgerRowBatch(config, env, now, queue=queue)
         batch.extend(plan.status_rows)
         try:
             return _place(args, config, queue, env, now, plan, batch, limits_store)
@@ -2382,6 +2370,8 @@ def _answer(
             held=args.held,
             hold_reason=args.reason,
             held_until=_until(args.until),
+            check=args.check,
+            loader=args.lane or env.get("ONEX_LANE", ""),
         )
         if refused:
             raise LoadRefusedError(json.dumps(loaded_answer), refused)
@@ -2406,6 +2396,8 @@ def _answer(
             gone = retire_gone_pr(queue, lane, sweeper, reader, dry_run=args.dry_run)
             if gone is not None:
                 (merged if gone.state == MERGED else closed).append(lane)
+                if gone.state != MERGED and not args.dry_run:
+                    _tell_loader(config, queue, env, now(), lane)
         return json.dumps(
             {
                 "merged": merged,
@@ -2429,6 +2421,8 @@ def _answer(
             holds_claim=lambda lane: _holds_open_claim(config, queue, lane, env, now()),
             dry_run=args.dry_run,
         )
+        if was != STATE_REFUSED and not args.dry_run:
+            _tell_loader(config, queue, env, now(), args.lane)
         return json.dumps(
             {
                 "retired": args.lane,
