@@ -148,8 +148,6 @@ def pending(state_dir: Path) -> list[tuple[Path, ModelWorkLedgerAppendRequest]]:
     """Queued requests, oldest first. An unreadable file is left out and left alone."""
     directory = outbox_dir(state_dir)
     found: list[tuple[Path, ModelWorkLedgerAppendRequest]] = []
-    if not directory.is_dir():
-        return found
     for path in sorted(directory.glob("*.json")):
         try:
             found.append(
@@ -355,9 +353,14 @@ def first_attempt(
 ) -> ModelWorkLedgerAppendRequest:
     """The request to send: the first unanswered attempt at the same row, else this one (recorded).
 
+    A request with a fixed id (version 5, made from what it is about) is sent as asked and leaves no record: the
+    append step finds it by that id, so it neither needs an earlier attempt nor may be taken for one (OMN-28695).
+
     The entry stays until ``settle`` is called with an answer, so a timeout (exit 75) or a queued append
     is retried under its original request id and rows.
     """
+    if request.request_id.version == 5:
+        return request
     directory = outbox_dir(state_dir) / ATTEMPTS_DIRNAME
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / f"{_attempt_key(request)}.json"
@@ -382,8 +385,6 @@ def first_attempt(
 def settle(state_dir: Path, request_id: UUID) -> None:
     """Forget an answered attempt: accepted, duplicate or refused ends the row's retries."""
     directory = outbox_dir(state_dir) / ATTEMPTS_DIRNAME
-    if not directory.is_dir():
-        return
     for path in directory.glob("*.json"):
         try:
             recorded = ModelWorkLedgerAppendRequest.model_validate_json(
