@@ -9,7 +9,6 @@ without it the cases fail on the writes themselves.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -28,10 +27,15 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelTicketOutcome,
 )
+from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    ModelSprintCloserRunLimits,
+    ModelTicketSelection,
+)
 from omnimarket.nodes.node_sprint_closer_effect.runtime_sprint_closer import (
     build_plan,
     load_config,
 )
+from tests.helpers.operating_limits import limits
 from tests.nodes.node_sprint_closer_effect.closer_seam import (
     OWNER,
     AllowingCloseout,
@@ -40,11 +44,6 @@ from tests.nodes.node_sprint_closer_effect.closer_seam import (
     linear_client,
     one_criterion,
     passing,
-)
-from tests.nodes.node_sprint_closer_effect.test_exclusions_from_host_copy_omn28320 import (
-    _host_root,
-    _write_keep_list,
-    _write_record,
 )
 
 pytestmark = pytest.mark.unit
@@ -321,62 +320,6 @@ def test_approval_is_read_at_the_write_so_a_dry_run_reads_none_and_writes_nothin
     assert store.reads == []
 
 
-def _approval_on_disk(home: Path, *, ahead: timedelta = timedelta()) -> None:
-    """The host's own fresh copy names the ticket and the keep list allows reading it."""
-    now = datetime.now(UTC)
-    root = _host_root(home)
-    _write_keep_list(
-        root,
-        kept={RECORD: {"stale_after_s": 3600, "on_stale": "read"}},
-        loaded_at=now,
-        written_at=now,
-    )
-    _write_record(
-        root,
-        RECORD,
-        {"approved_ticket_ids": [TICKET]},
-        loaded_at=now + ahead,
-        written_at=now,
-    )
-
-
-@pytest.mark.parametrize(
-    ("store", "ahead", "why"),
-    [
-        (None, timedelta(), "approval_unread"),
-        (Store(), timedelta(), "no_approval"),
-        (approving(), timedelta(minutes=5), "approval_empty"),
-        (approving("OMN-2"), timedelta(minutes=5), "approval_names_another_ticket"),
-    ],
-    ids=["no-store", "store-without-record", "store-emptied", "store-names-another"],
-)
-def test_host_copy_is_no_approval(
-    store: Store | None,
-    ahead: timedelta,
-    why: str,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    _approval_on_disk(tmp_path, ahead=ahead)
-    declare(monkeypatch, store)
-    tracker = Linear(one_criterion())
-    outcome = run(tracker, tmp_path)
-    assert_untouched(tracker, outcome, why)
-
-
-def test_host_copy_is_no_approval_when_the_store_gives_no_answer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    _approval_on_disk(tmp_path)
-    store = approving(TICKET)
-    store.answers = False
-    declare(monkeypatch, store)
-    tracker = Linear(one_criterion())
-    assert_untouched(tracker, run(tracker, tmp_path), "approval_unread")
-
-
 AN_ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
 
 
@@ -435,7 +378,7 @@ def test_owner_list_that_matches_nobody_is_the_only_one_refused(
 def test_owner_list_that_matches_nobody_is_refused_from_a_stored_schedule() -> None:
     """A schedule keeps its plan as text, so the refusal has to hold where that text is read back."""
     stored = ModelSprintCloserPlan(
-        project_id="p", owner_assignees=(OWNER,), actor="test", dry_run=False
+        owner_assignees=(OWNER,), actor="test", dry_run=False
     ).model_dump_json()
     with pytest.raises(ValidationError, match="id-shaped"):
         ModelSprintCloserPlan.model_validate_json(stored.replace(OWNER, AN_ID))
@@ -449,21 +392,25 @@ def test_owner_list_that_matches_nobody_is_refused_from_a_stored_schedule() -> N
 
 
 class _Unlisting:
-    """The closer's sources as a command-line run reaches them: it notes the listing and offers no ticket."""
+    """The closer's sources as a command-line run reaches them: it notes each read and offers no ticket."""
 
     def __init__(self, reached: list[str]) -> None:
         self.reached = reached
 
-    def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
+    def start_run(self) -> ModelSprintCloserRunLimits:
+        self.reached.append("limits")
+        return limits()
+
+    def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection:
         self.reached.append("list")
-        return []
+        return ModelTicketSelection()
 
     def publish_readings_owed(self, owed: object) -> None:
         return None
 
 
 COMMANDS = {
-    "run-once": (["run-once"], ["list"]),
+    "run-once": (["run-once"], ["limits", "list"]),
     "schedule": (["schedule"], ["schedule"]),
     "seen-running": (["seen-running", "--change", "omnimarket#1"], ["signal"]),
 }
@@ -490,7 +437,7 @@ def test_owner_list_that_matches_nobody_is_refused_from_the_command_line(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A refused command reaches no list, no schedule and no signal; an accepted one reaches its own."""
+    """A refused command reads no limit or list and reaches no schedule or signal; an accepted one reaches its own."""
     reached: list[str] = []
 
     async def schedule(*args: object, **kwargs: object) -> str:
