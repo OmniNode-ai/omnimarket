@@ -18,26 +18,26 @@ context:
       - label: AC1
         criterion_hash: "sha256:e6cf04f9dca3ab646951cd086daad9d4d14f3c09eb7a8cace062a119c8c59027"
         proposed_by: lane=q-rsd-answerkeep-0540
-        accepted_by: lane=q-rsd-answerkeepreader2-1340
-        accepted_at: '2026-12-28T15:06:47Z'
+        accepted_by: lane=q-rsd-answerkeepreader3-1700
+        accepted_at: '2026-12-28T18:33:49Z'
     dod-omn28671-delegated-exchange-kept:
       - label: AC2
         criterion_hash: "sha256:d5fb901b4f0a102b1b2ac32b2b0041337f8a10b1b6c388fb1eaa1295928f816f"
         proposed_by: lane=q-rsd-answerkeep-0540
-        accepted_by: lane=q-rsd-answerkeepreader2-1340
-        accepted_at: '2026-12-28T15:06:47Z'
+        accepted_by: lane=q-rsd-answerkeepreader3-1700
+        accepted_at: '2026-12-28T18:33:49Z'
     dod-omn28671-followups-part-labels:
       - label: AC1
         criterion_hash: "sha256:e6cf04f9dca3ab646951cd086daad9d4d14f3c09eb7a8cace062a119c8c59027"
         proposed_by: lane=q-rsd-answerkeepfix-1045
-        accepted_by: lane=q-rsd-answerkeepreader2-1340
-        accepted_at: '2026-12-28T15:06:47Z'
+        accepted_by: lane=q-rsd-answerkeepreader3-1700
+        accepted_at: '2026-12-28T18:33:49Z'
     dod-omn28671-followups-kept:
       - label: AC2
         criterion_hash: "sha256:d5fb901b4f0a102b1b2ac32b2b0041337f8a10b1b6c388fb1eaa1295928f816f"
         proposed_by: lane=q-rsd-answerkeepfix-1045
-        accepted_by: lane=q-rsd-answerkeepreader2-1340
-        accepted_at: '2026-12-28T15:06:47Z'
+        accepted_by: lane=q-rsd-answerkeepreader3-1700
+        accepted_at: '2026-12-28T18:33:49Z'
 requirements:
   - id: req-omn28671-answer-kept-whole
     statement: A delegated exchange reaches Claude whole and is consumed only after it was written out.
