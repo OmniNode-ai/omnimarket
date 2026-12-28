@@ -20,7 +20,7 @@ from types import FrameType
 from typing import Any
 
 # Frames of the reading machinery itself: the line that asked is further out.
-_MACHINERY = ("os.py", "_collections_abc.py", "posixpath.py")
+_MACHINERY = ("os.py", "_collections_abc.py", "posixpath.py", "pathlib.py")
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,12 @@ class Read:
         return self.stack[0][1]
 
 
+def _is_machinery(path: str) -> bool:
+    # ``pathlib`` is one file up to Python 3.12 and a folder of files from 3.13.
+    folder, name = os.path.split(path)
+    return name in _MACHINERY or os.path.basename(folder) == "pathlib"
+
+
 def _stack() -> tuple[tuple[str, str], ...]:
     frame: FrameType | None = sys._getframe(1)
     found: list[tuple[str, str]] = []
@@ -48,7 +54,7 @@ def _stack() -> tuple[tuple[str, str], ...]:
             # An import is kept as a marker: it ends a module's own code.
             if "importlib" in path:
                 found.append((path, ""))
-        elif path != __file__ and os.path.basename(path) not in _MACHINERY:
+        elif path != __file__ and not _is_machinery(path):
             found.append((path, linecache.getline(path, frame.f_lineno).strip()))
         frame = frame.f_back
     return tuple(found) or (("", ""),)
