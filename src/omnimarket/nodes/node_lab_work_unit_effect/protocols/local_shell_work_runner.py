@@ -92,6 +92,8 @@ class _RamRunConfig(BaseModel):
     restartable_kinds: tuple[str, ...]
     poll_seconds: float
     memory_set_timeout_seconds: float
+    guard_limit_flag: str
+    guard_stop_seconds: float
 
 
 def load_ram_run_config() -> _RamRunConfig:

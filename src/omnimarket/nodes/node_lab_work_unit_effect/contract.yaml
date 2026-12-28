@@ -165,6 +165,12 @@ ram_run:
   restartable_kinds: [test, build, lint]
   poll_seconds: 2
   memory_set_timeout_seconds: 30
+  # A placed unit runs inside the lane guard, in a scope of its own that holds the
+  # command and the RAM files it writes: the guard's limit, the word after this
+  # flag, grows by the share. A unit with no guard grows this process's own limit.
+  guard_limit_flag: --mem-bytes
+  # How long the guard is given to end its scope when a RAM run is stopped.
+  guard_stop_seconds: 60
 metadata:
   transport_type: kafka
   description: "Lab work unit effect, hosted by a serve process on each pool host and reached over the bus"

@@ -400,8 +400,9 @@ dod_evidence:
   - id: "dod-omn28167-ram-lane-work"
     description: >-
       One RAM folder per run, removed however the run ends; root and share are stored settings; over share, no mount and
-      no room run on the drive and say so; the memory limit grows or the start is refused; emptying the root keeps every
-      commit; the receipt names the bytes. The test file does not exist at the merge base, so the check fails there.
+      no room run on the drive and say so; the memory limit of the run's lane guard grows by the share, and a run with no
+      guard grows its own unit's limit or is refused; emptying the root keeps every commit; the receipt names the bytes.
+      The test file does not exist at the merge base, so the check fails there.
     source: "manual"
     binds_ac: ["AC124"]
     checks:

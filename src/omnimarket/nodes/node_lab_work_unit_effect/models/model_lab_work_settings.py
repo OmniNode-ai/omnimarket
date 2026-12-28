@@ -79,6 +79,7 @@ class ModelLabWorkRamRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     ram: ModelLabWorkRam
+    argv: tuple[str, ...]
     run_key: str
     kind: str
     restartable: bool
@@ -101,6 +102,9 @@ class ModelLabWorkRamGrant(BaseModel):
     share_bytes: int = 0
     #: The unit whose memory limit was raised by the share; empty when none was.
     grown_unit: str = ""
+    #: The command with its lane guard's memory limit raised by the share; empty
+    #: when the command names no lane guard.
+    argv: tuple[str, ...] = ()
 
 
 __all__ = [

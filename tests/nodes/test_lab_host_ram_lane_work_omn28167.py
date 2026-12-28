@@ -11,10 +11,13 @@ runner, the handler and git are real.
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import os
 import re
 import subprocess
 import sys
+import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -45,6 +48,53 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runne
 pytestmark = pytest.mark.unit
 
 MIB = 1024 * 1024
+GIB = 1024 * MIB
+#: Stands where the lane guard stands in a placed unit's argv. Like the guard, it
+#: starts the command in a session of its own, so a signal to the guard's process
+#: group does not reach the command; only a SIGTERM to the guard stops it.
+GUARD = (
+    "import os,signal,subprocess,sys\n"
+    "w = sys.argv[1:]\n"
+    "at = w.index('--')\n"
+    "print('limit', w[w.index('--mem-bytes') + 1], flush=True)\n"
+    "p = subprocess.Popen(w[at + 1:], start_new_session=True)\n"
+    "signal.signal(signal.SIGTERM, lambda *_: os.killpg(p.pid, signal.SIGKILL))\n"
+    "code = p.wait()\n"
+    "sys.exit(128 - code if code < 0 else code)\n"
+)
+
+
+def guarded(script: str, limit: int = 8 * GIB, *tail: str) -> list[str]:
+    """The argv a launcher places on a host: the guard, its limits, the command."""
+    return [
+        sys.executable,
+        "-c",
+        GUARD,
+        "run",
+        "--unit",
+        "onexlane-lane-x-abc",
+        "--lane",
+        "lane-x",
+        "--mem-bytes",
+        str(limit),
+        "--kind",
+        "tests",
+        "--",
+        sys.executable,
+        "-c",
+        script,
+        *tail,
+    ]
+
+
+def is_running(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        return False
+    return state != "Z"
+
+
 #: Prints where the run's temp folder and environment are, then writes one file.
 REPORT = (
     "import os,sys\n"
@@ -75,6 +125,14 @@ class Host:
         self.limit_file.write_text("max\n")
         self.limits_set: list[tuple[str, int]] = []
         self.limit_grows = True
+        #: A stand-in for the mount's size and free bytes; None reads the real one.
+        self.space: tuple[int, int] | None = None
+
+    def statvfs(self, path: Path) -> os.statvfs_result:
+        if self.space is None:
+            return os.statvfs(path)
+        total, free = self.space
+        return os.statvfs_result((1, 1, total, free, free, 0, 0, 0, 0, 255))
 
     def set_memory_max(self, unit: str, limit: int) -> None:
         self.limits_set.append((unit, limit))
@@ -90,6 +148,7 @@ class Host:
                 proc_cgroup=self.proc_cgroup,
                 cgroup_root=self.cgroup_root,
                 set_memory_max=self.set_memory_max,
+                statvfs=self.statvfs,
             ),
         )
 
@@ -382,3 +441,130 @@ def test_the_receipt_names_the_bytes_in_ram_and_written_to_the_drive(
 
     assert ram_peak(receipt) >= 65536
     assert re.search(r"drive_write_bytes=\d+", receipt.detail)
+
+
+def test_the_lane_guard_limit_of_a_placed_run_grows_by_the_share(
+    host: Host,
+) -> None:
+    host.limit_file.write_text(f"{100 * MIB}\n")
+
+    receipt = host.run("pass", share=16 * MIB, argv=guarded(REPORT))
+
+    assert receipt.exit_code == 0, receipt.detail
+    assert f"limit {8 * GIB + 16 * MIB}" in receipt.output_tail
+    assert f"memory_limit_bytes={8 * GIB + 16 * MIB}" in receipt.detail
+    assert "ram-used" in receipt.detail
+    assert host.limits_set == [], "the run is not held by the serve unit's limit"
+    assert host.left_in_ram() == []
+
+
+def test_a_guarded_run_over_its_share_is_stopped_and_run_again_at_the_old_limit(
+    host: Host,
+) -> None:
+    pids = host.tmp / "pids"
+    script = (
+        "import os,time\n"
+        "t=os.environ['TMPDIR']\n"
+        f"open({str(pids)!r},'a').write(str(os.getpid())+'\\n')\n"
+        "open(os.path.join(t,'big'),'wb').write(b'x'*(4*1024*1024))\n"
+        # Longer than the guard is given to stop: only a stop ends it in time.
+        f"time.sleep(120 if t.startswith({str(host.ram.resolve())!r}) else 0)\n"
+    )
+    receipt = host.run("pass", share=MIB, argv=guarded(script))
+
+    assert receipt.exit_code == 0, receipt.detail
+    assert "ram-fallback: over-share" in receipt.detail
+    log = Path(receipt.log_path).read_text()
+    first, again = log.split("run again on the drive")
+    assert f"limit {8 * GIB + MIB}" in first
+    assert f"limit {8 * GIB}\n" in again
+    in_ram = int(pids.read_text().split()[0])
+    deadline = time.monotonic() + 10
+    while is_running(in_ram) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not is_running(in_ram), "the command in RAM was left running"
+
+
+def test_a_guard_limit_that_cannot_grow_keeps_the_run_on_the_drive(
+    host: Host,
+) -> None:
+    receipt = host.run("pass", share=16 * MIB, argv=guarded(REPORT, 32 * GIB))
+
+    assert receipt.exit_code == 0, receipt.detail
+    assert "ram-fallback: the lane guard limit cannot grow" in receipt.detail
+    assert f"limit {32 * GIB}\n" in receipt.output_tail
+
+
+def test_a_unit_of_another_kind_that_runs_pytest_goes_to_ram(host: Host) -> None:
+    argv = [sys.executable, "-c", REPORT, "pytest"]
+
+    receipt = host.run("pass", kind="other", argv=argv)
+
+    assert "ram-used" in receipt.detail
+
+
+@pytest.mark.parametrize("kind", ["build", "lint"])
+def test_a_build_or_lint_unit_goes_to_ram(host: Host, kind: str) -> None:
+    seen = _Seen()
+    stored = ModelLabWorkSettings(ram_root="/r", ram_share_bytes=5)
+    handler = HandlerLabWorkUnitEffect("h1", seen, settings_reader=lambda _: stored)
+
+    asyncio.run(handler.handle(host.request("pass", kind=kind)))
+    receipt = host.run(REPORT, kind=kind)
+
+    assert seen.options.get("ram") == ModelLabWorkRam(root="/r", share_bytes=5)
+    assert "ram-used" in receipt.detail
+
+
+@pytest.mark.parametrize(
+    ("held", "space"),
+    [
+        (1, (24 * MIB, 24 * MIB)),
+        (0, (8 * MIB, 64 * MIB)),
+        (0, (64 * MIB, 8 * MIB)),
+    ],
+    ids=["shares-held-by-others", "mount-too-small", "not-enough-free"],
+)
+def test_room_is_reserved_for_every_run_that_holds_a_share(
+    host: Host, held: int, space: tuple[int, int]
+) -> None:
+    host.space = space
+    descriptors = []
+    for number in range(held):
+        folder = host.ram / "lab-work" / f"other{number}"
+        folder.mkdir(parents=True)
+        descriptors.append(os.open(folder, os.O_RDONLY))
+        fcntl.flock(descriptors[-1], fcntl.LOCK_EX)
+    try:
+        receipt = host.run(REPORT, share=16 * MIB)
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
+
+    assert "ram-fallback: no-room" in receipt.detail
+
+
+def test_a_second_run_leaves_the_folder_of_a_running_one(host: Host) -> None:
+    ready, go = host.tmp / "ready", host.tmp / "go"
+    script = (
+        "import os,time\n"
+        f"open({str(ready)!r},'w').close()\n"
+        "end=time.monotonic()+60\n"
+        f"while not os.path.exists({str(go)!r}) and time.monotonic()<end:\n"
+        "    time.sleep(0.05)\n"
+        "print(os.path.isdir(os.environ['TMPDIR']))\n"
+    )
+    first: list[ModelLabWorkUnitReceipt] = []
+    thread = threading.Thread(target=lambda: first.append(host.run(script)))
+    thread.start()
+    try:
+        deadline = time.monotonic() + 60
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        second = host.run(REPORT, work=host.tmp / "work2")
+    finally:
+        go.touch()
+        thread.join(timeout=90)
+
+    assert "ram-used" in second.detail
+    assert paths_of(first[0]) == ["True"], first[0].detail

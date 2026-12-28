@@ -40,6 +40,10 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
     load_ram_run_config,
 )
+from omnimarket.nodes.node_lane_guard_unit_effect.runtime_lane_guard_host import (
+    MEM_CEILING_BYTES,
+    UNIT_PREFIX,
+)
 
 
 def set_unit_memory_max(unit: str, limit_bytes: int) -> None:
@@ -69,11 +73,13 @@ class HandlerLabWorkProcessEffect:
         proc_cgroup: Path = Path("/proc/self/cgroup"),
         cgroup_root: Path = Path("/sys/fs/cgroup"),
         set_memory_max: Callable[[str, int], None] = set_unit_memory_max,
+        statvfs: Callable[[Path], os.statvfs_result] = os.statvfs,
     ) -> None:
         self._mounts = mounts
         self._proc_cgroup = proc_cgroup
         self._cgroup_root = cgroup_root
         self._set_memory_max = set_memory_max
+        self._statvfs = statvfs
 
     def handle(self, request: ModelLabWorkProcessRequest) -> ModelLabWorkProcessResult:
         ram = request.ram
@@ -83,6 +89,10 @@ class HandlerLabWorkProcessEffect:
         ram_peak = drive_bytes = 0
         process: subprocess.Popen[bytes] | None = None
         poll = 0.0
+        argv = request.argv
+        #: Set for a guarded command given RAM settings: how long its guard has to
+        #: end it, since the command is not in the guard's process group.
+        guard_wait: float | None = None
 
         def result(
             status: EnumLabWorkUnitStatus,
@@ -109,9 +119,12 @@ class HandlerLabWorkProcessEffect:
             if ram is not None:
                 config = load_ram_run_config()
                 poll = config.poll_seconds
+                if self._guard_limit_at(argv, config.guard_limit_flag) is not None:
+                    guard_wait = config.guard_stop_seconds
                 grant = self._open_ram_run(
                     ModelLabWorkRamRequest(
                         ram=ram,
+                        argv=argv,
                         run_key=request.drive_tmp.name,
                         kind=request.kind,
                         restartable=not request.code_draft
@@ -127,6 +140,7 @@ class HandlerLabWorkProcessEffect:
                     return result(EnumLabWorkUnitStatus.REFUSED, detail=grant.refusal)
                 if grant.folder is not None:
                     env = self._ram_env(request.env, grant.folder)
+                    argv = grant.argv or request.argv
 
             started = time.monotonic()
             deadline = started + request.timeout_seconds
@@ -146,7 +160,7 @@ class HandlerLabWorkProcessEffect:
                         out.write(f"--- {ram_word}; run again on the drive\n".encode())
                         out.flush()
                     process = subprocess.Popen(
-                        list(request.argv),
+                        list(argv),
                         cwd=request.tree,
                         stdout=out,
                         stderr=subprocess.STDOUT,
@@ -173,7 +187,7 @@ class HandlerLabWorkProcessEffect:
                             break
                         over_budget = self._over_budget(run_tmp, budget)
                         if over_budget or time.monotonic() >= deadline:
-                            drive_bytes += self._kill(process)
+                            drive_bytes += self._stop(process, guard_wait)
                             if over_budget:
                                 break
                             return result(
@@ -183,10 +197,10 @@ class HandlerLabWorkProcessEffect:
                 if not fall_back:
                     break
                 # A process the command left behind must not write on.
-                drive_bytes += self._kill(process)
+                drive_bytes += self._stop(process, guard_wait)
                 ram_word = fall_back
                 self._close_ram_run(grant)
-                grant, env, mode = None, request.env, "ab"
+                grant, env, argv, mode = None, request.env, request.argv, "ab"
             if over_budget or self._over_budget(run_tmp, budget):
                 return result(
                     EnumLabWorkUnitStatus.INFRA_ERROR,
@@ -202,7 +216,7 @@ class HandlerLabWorkProcessEffect:
             )
         finally:
             if process is not None and process.returncode is None:
-                self._kill(process)
+                self._stop(process, guard_wait)
             self._close_ram_run(grant)
 
     def _over_budget(self, folder: Path, budget: int | None) -> bool:
@@ -245,6 +259,30 @@ class HandlerLabWorkProcessEffect:
                 return None, 0
             time.sleep(min(0.05, max(0.0, end - time.monotonic())))
 
+    @classmethod
+    def _stop(cls, process: subprocess.Popen[bytes], guard_wait: float | None) -> int:
+        """End the command; the drive bytes it had caused. A guard is asked to end
+        its own scope first, then the process group is killed."""
+        written = 0
+        if guard_wait is not None and process.returncode is None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(process.pid, signal.SIGTERM)
+            _, written = cls._wait_counting(process, guard_wait)
+        return written + cls._kill(process)
+
+    @staticmethod
+    def _guard_limit_at(argv: tuple[str, ...], flag: str) -> int | None:
+        """Where a lane guard command states its memory limit: the index of the
+        word after ``flag``; ``None`` when ``argv`` names no lane guard."""
+        words = argv[: argv.index("--")] if "--" in argv else ()
+        try:
+            unit = words[words.index("--unit") + 1]
+            at = words.index(flag) + 1
+            int(words[at])
+        except (ValueError, IndexError):
+            return None
+        return at if unit.startswith(UNIT_PREFIX) else None
+
     @staticmethod
     def _kill(process: subprocess.Popen[bytes]) -> int:
         """Kill the command's process group and reap it; the drive bytes it had
@@ -276,8 +314,9 @@ class HandlerLabWorkProcessEffect:
         """One folder for one run under the RAM root, or the word saying why not.
 
         Under one lock: folders whose run no longer holds them are removed, the
-        share is reserved against the mount, and the memory limit of the job
-        grows by the share or the start is refused.
+        share is reserved against the mount, and the memory limit that holds the
+        command grows by the share. That is the lane guard's limit in a guarded
+        command; else this process's own, and the start is refused if it cannot.
         """
         share = request.ram.share_bytes
         root = Path(request.ram.root)
@@ -287,6 +326,12 @@ class HandlerLabWorkProcessEffect:
 
         if not request.restartable:
             return drive(f"a {request.kind} run cannot be run again on the drive")
+        guard_at = self._guard_limit_at(
+            request.argv, load_ram_run_config().guard_limit_flag
+        )
+        raised = 0 if guard_at is None else int(request.argv[guard_at]) + share
+        if raised > MEM_CEILING_BYTES:
+            return drive("the lane guard limit cannot grow by the share")
         try:
             real, work = root.resolve(), request.work_root.resolve()
             if not real.is_dir() or self._filesystem_of(real, self._mounts) != "tmpfs":
@@ -298,7 +343,7 @@ class HandlerLabWorkProcessEffect:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
                 base.mkdir(exist_ok=True)
                 held = self._sweep_ram(base)
-                space = os.statvfs(real)
+                space = self._statvfs(real)
                 if (held + 1) * share > space.f_blocks * space.f_frsize or (
                     share > space.f_bavail * space.f_frsize
                 ):
@@ -307,7 +352,9 @@ class HandlerLabWorkProcessEffect:
                 (folder / "tmp").mkdir(parents=True)
                 lock_fd = os.open(folder, os.O_RDONLY)
                 fcntl.flock(lock_fd, fcntl.LOCK_EX)
-                unit, limit = self._job_limit()
+                # A guarded command and its RAM files are held by the guard's
+                # scope, not by this process's unit.
+                unit, limit = self._job_limit() if guard_at is None else ("", None)
                 if limit is not None:
                     self._set_memory_max(unit, limit + share)
                     _, grown = self._job_limit()
@@ -323,12 +370,22 @@ class HandlerLabWorkProcessEffect:
                         )
         except (OSError, subprocess.SubprocessError) as exc:
             return drive(f"{type(exc).__name__} on the RAM root")
+        argv: tuple[str, ...] = ()
+        word = "ram-used"
+        if guard_at is not None:
+            argv = (
+                *request.argv[:guard_at],
+                str(raised),
+                *request.argv[guard_at + 1 :],
+            )
+            word = f"ram-used; memory_limit_bytes={raised}"
         return ModelLabWorkRamGrant(
             folder=folder,
             lock_fd=lock_fd,
-            word="ram-used",
+            word=word,
             share_bytes=share,
             grown_unit=unit if limit is not None else "",
+            argv=argv,
         )
 
     @classmethod
