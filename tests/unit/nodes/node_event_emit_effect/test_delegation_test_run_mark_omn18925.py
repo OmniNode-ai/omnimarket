@@ -91,6 +91,25 @@ def test_a_terminal_with_no_provenance_is_published_synthetic(
     }
 
 
+@pytest.mark.parametrize(
+    "event_type", ["delegate_skill.completed", "delegate_skill.failed"]
+)
+def test_a_terminal_sent_by_event_type_alone_is_published_synthetic(
+    tmp_path: Path, event_type: str
+) -> None:
+    capture = _Capture()
+
+    HandlerEventEmitEffect(
+        spool=SpoolOutbox(tmp_path / "spool"), publish_adapter=capture
+    ).handle(ModelEmitRequest(event_type=event_type, payload={"status": "failed"}))
+
+    assert _provenance(capture) == {
+        "source": "test_run",
+        "traffic_class": "synthetic",
+        "source_surface": "test_run",
+    }
+
+
 def test_the_spooled_event_already_carries_the_mark(tmp_path: Path) -> None:
     """A later drain, by a process that is no test, sends the bytes spooled here."""
     _, spool = _send(

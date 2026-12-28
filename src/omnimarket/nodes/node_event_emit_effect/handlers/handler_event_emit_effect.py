@@ -811,7 +811,9 @@ class HandlerEventEmitEffect:
         )
 
     @staticmethod
-    def _test_run_request(request: ModelEmitRequest) -> ModelEmitRequest:
+    def _test_run_request(
+        request: ModelEmitRequest, targets: tuple[ResolvedTopic, ...]
+    ) -> ModelEmitRequest:
         """Declare a delegation terminal that a test run sends as synthetic (OMN-18925).
 
         pytest sets its variable for every test, with or without the repository's
@@ -827,7 +829,8 @@ class HandlerEventEmitEffect:
         if not (
             isinstance(payload, dict)
             and any((signals.optional(n) or "").strip() for n in _TEST_RUN_SIGNALS)
-            and request.topic in {codex_topic(key) for key in _TEST_RUN_TERMINALS}
+            and {target.topic for target in targets}
+            & {codex_topic(key) for key in _TEST_RUN_TERMINALS}
         ):
             return request
         declared = payload.get("provenance")
@@ -850,10 +853,11 @@ class HandlerEventEmitEffect:
         )
 
     def handle(self, request: ModelEmitRequest) -> ModelEmitResult:
-        request = self._test_run_request(self._work_ledger_request(request))
+        request = self._work_ledger_request(request)
         spool = self._spool if self._spool is not None else self._build_default_spool()
 
         targets, partition_key_field = self._resolve_targets(request)
+        request = self._test_run_request(request, targets)
         tier = resolve_tier(targets)
         messages = self._build_messages(request, targets, partition_key_field)
         queued_at = self._clock()
