@@ -12,6 +12,11 @@ a run (the runner calls ``build_output``), on a refusal, and for a unit that was
 never answered (``unanswered``). A request that names no byte count gets the
 message it always got.
 
+A request that names a byte count is always answered with facts. When the record
+of the producer cannot carry that many, the count is lowered and ``detail`` names
+it; when that record limit was never read, no output is sent and ``detail`` says
+so.
+
 TRUST BOUNDARY. Anyone who can publish to the command topic can ask a pool
 host to run a command, so before anything is fetched the handler refuses, with
 a typed ``refused`` receipt:
@@ -40,9 +45,6 @@ from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
-from omnibase_infra.event_bus.models.config.model_kafka_event_bus_config import (
-    ModelKafkaEventBusConfig,
-)
 
 from omnimarket.handlers.delegation_scenario_settings import (
     ProtocolSettingStore,
@@ -51,8 +53,6 @@ from omnimarket.handlers.delegation_scenario_settings import (
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output import (
     ModelLabWorkOutputCut,
     ModelLabWorkOutputCutRequest,
-    ModelLabWorkOutputForm,
-    ModelLabWorkOutputFormRequest,
     ModelLabWorkReceiptOutputRequest,
     ModelProducerCeiling,
 )
@@ -97,6 +97,11 @@ def _size(path: Path) -> int | None:
         return path.stat().st_size
     except OSError:
         return None
+
+
+def _wire_size(receipt: ModelLabWorkUnitReceipt) -> int:
+    """The bytes of the receipt serialized as the bus serializes it."""
+    return len(json.dumps(receipt.model_dump(mode="json")).encode("utf-8"))
 
 
 def _rebuilt(
@@ -281,34 +286,7 @@ class HandlerLabWorkUnitEffect:
             status=EnumLabWorkUnitStatus.REFUSED,
             detail=detail,
         )
-        return self.not_started(
-            refused, asked, request.code_draft is not None, self._ceiling
-        )
-
-    @staticmethod
-    def choose_form(
-        request: ModelLabWorkOutputFormRequest,
-    ) -> ModelLabWorkOutputForm:
-        """Today's message or the new form, from the facts alone."""
-        # Reason 1: the ceiling must be large enough for the declared default.
-        # Reason 2: the slice (min of requested and log size, plus 3 bytes for a
-        # possible preceding character) must fit in half the ceiling, leaving the
-        # other half for envelope, key and headers.
-        if request.requested_bytes is None:
-            return ModelLabWorkOutputForm(new_form=False)
-        if request.code_draft:
-            return ModelLabWorkOutputForm(new_form=False)
-        if request.ceiling is None:
-            return ModelLabWorkOutputForm(new_form=False)
-        if request.ceiling.max_request_size is None:
-            return ModelLabWorkOutputForm(new_form=True)
-        if request.ceiling.max_request_size < request.declared_default:
-            return ModelLabWorkOutputForm(new_form=False)
-        if request.log_size is not None:
-            slice_bytes = min(request.requested_bytes, request.log_size) + 3
-            if slice_bytes * 2 > request.ceiling.max_request_size:
-                return ModelLabWorkOutputForm(new_form=False)
-        return ModelLabWorkOutputForm(new_form=True)
+        return self.not_started(refused, asked)
 
     @staticmethod
     def cut(request: ModelLabWorkOutputCutRequest) -> ModelLabWorkOutputCut:
@@ -368,37 +346,47 @@ class HandlerLabWorkUnitEffect:
         log, asked = request.log, request.requested_bytes
         if asked is not None and not request.started:
             # No log of this unit exists yet: one at this path is an earlier run's.
-            return cls.not_started(
-                request.receipt, asked, request.code_draft, request.ceiling
-            )
+            return cls.not_started(request.receipt, asked)
         log_path = str(log) if log.exists() else ""
-        if asked is not None:
-            size = _size(log)
-            if cls._new_form(asked, size, request.code_draft, request.ceiling):
-                new = cls._with_slice(request.receipt, log, log_path, size, asked)
-                if cls._fits(new, request.ceiling):
-                    return new
-        return _rebuilt(request.receipt, log_path=log_path, output_tail=_tail(log))
+        if asked is None:
+            return _rebuilt(request.receipt, log_path=log_path, output_tail=_tail(log))
+        return cls._with_end(request.receipt, log, log_path, asked, request.ceiling)
 
     @classmethod
     def not_started(
-        cls,
-        receipt: ModelLabWorkUnitReceipt,
-        requested_bytes: int | None,
-        code_draft: bool,
-        ceiling: ModelProducerCeiling | None,
+        cls, receipt: ModelLabWorkUnitReceipt, requested_bytes: int | None
     ) -> ModelLabWorkUnitReceipt:
-        """``receipt`` of a unit whose process never started: facts when the new
-        form is allowed, otherwise the receipt as it is."""
-        if not cls._new_form(requested_bytes, None, code_draft, ceiling):
+        """``receipt`` of a unit whose process never started: with facts that say
+        so for a request that named a byte count."""
+        if requested_bytes is None:
             return receipt
-        new = _rebuilt(
+        return _rebuilt(
             receipt,
             output_facts=ModelLabWorkOutputFacts(
                 execution=EnumLabWorkExecution.NOT_STARTED
             ),
         )
-        return new if cls._fits(new, ceiling) else receipt
+
+    @staticmethod
+    def next_count(count: int, used: int, base: int, budget: int) -> int:
+        """The source bytes to try after ``count`` of them made a record of
+        ``used`` bytes, over ``budget``; ``base`` of those are not output."""
+        room = budget - base
+        if room <= 0:
+            return 0
+        return room * count // (used - base)
+
+    @staticmethod
+    def lowered_note(
+        asked: int, given: int, ceiling: ModelProducerCeiling | None
+    ) -> str:
+        """What a receipt says when it gives less than the count that was named."""
+        why = (
+            "the producer's record limit could not be read"
+            if ceiling is None
+            else "the receipt must fit the producer's record limit"
+        )
+        return f"receipt_output_bytes {asked} lowered to {given}: {why}"
 
     @staticmethod
     def bounded_detail(detail: str) -> str:
@@ -435,38 +423,16 @@ class HandlerLabWorkUnitEffect:
         )
 
     @classmethod
-    def _new_form(
-        cls,
-        requested_bytes: int | None,
-        log_size: int | None,
-        code_draft: bool,
-        ceiling: ModelProducerCeiling | None,
-    ) -> bool:
-        return cls.choose_form(
-            ModelLabWorkOutputFormRequest(
-                requested_bytes=requested_bytes,
-                log_size=log_size,
-                ceiling=ceiling,
-                # The library's declared default, which no environment value
-                # lowers: below it no record size has been measured.
-                declared_default=ModelKafkaEventBusConfig.model_fields[
-                    "max_request_size"
-                ].default,
-                code_draft=code_draft,
-            )
-        ).new_form
-
-    @classmethod
-    def _with_slice(
+    def _with_end(
         cls,
         receipt: ModelLabWorkUnitReceipt,
         log: Path,
         log_path: str,
-        size: int | None,
         asked: int,
+        ceiling: ModelProducerCeiling | None,
     ) -> ModelLabWorkUnitReceipt:
-        """The new form of a started unit. A log that cannot be read whole from
-        the sized window gives no counts and no output."""
+        """A started unit's receipt with the end of its output and the counts. A
+        log that cannot be read whole from the sized window gives no counts."""
         unread = _rebuilt(
             receipt,
             log_path=log_path,
@@ -474,46 +440,69 @@ class HandlerLabWorkUnitEffect:
                 execution=EnumLabWorkExecution.STARTED
             ),
         )
+        size = _size(log)
         if size is None:
             return unread
-        offset = size - min(asked, size)
+        wanted = min(asked, size)
+        # One half of the record is for the receipt; the other half stays for the
+        # envelope, the key and the headers. A source byte is never shorter on
+        # the wire, so no more than the budget is ever read.
+        budget: int | None = None
+        count = 0
+        if ceiling is not None:
+            if ceiling.max_request_size is None:
+                count = wanted
+            else:
+                budget = ceiling.max_request_size // 2
+                count = min(wanted, budget)
+        offset = size - count
         lead = min(_LEAD_BYTES, offset)
-        length = size - offset + lead
         try:
             with log.open("rb") as handle:
                 handle.seek(offset - lead)
-                window = handle.read(length)
+                window = handle.read(count + lead)
         except OSError:
             return unread
-        if len(window) != length:  # shrunk after sizing: claim nothing
+        if len(window) != count + lead:  # shrunk after sizing: claim nothing
             return unread
-        cut = cls.cut(
-            ModelLabWorkOutputCutRequest(window=window, lead=lead, source_size=size)
-        )
-        return _rebuilt(
-            receipt,
-            log_path=log_path,
-            output_tail=cut.output,
-            output_facts=ModelLabWorkOutputFacts(
-                execution=EnumLabWorkExecution.STARTED,
-                source_bytes=size,
-                sent_source_bytes=cut.sent_source_bytes,
-                omitted_source_bytes=cut.omitted_source_bytes,
-                representation=cut.representation,
-            ),
-        )
 
-    @staticmethod
-    def _fits(
-        receipt: ModelLabWorkUnitReceipt, ceiling: ModelProducerCeiling | None
-    ) -> bool:
-        """The finished receipt, serialized as the bus serializes it, takes at
-        most one half of the producer's record; the other half stays for the
-        envelope, the key and the headers."""
-        if ceiling is None or ceiling.max_request_size is None:
-            return ceiling is not None
-        size = len(json.dumps(receipt.model_dump(mode="json")).encode("utf-8"))
-        return size * 2 <= ceiling.max_request_size
+        def answer(given: int) -> ModelLabWorkUnitReceipt:
+            before = min(_LEAD_BYTES, size - given)
+            cut = cls.cut(
+                ModelLabWorkOutputCutRequest(
+                    window=window[len(window) - given - before :],
+                    lead=before,
+                    source_size=size,
+                )
+            )
+            detail = receipt.detail
+            if given < wanted:
+                note = cls.lowered_note(asked, given, ceiling)
+                detail = cls.bounded_detail(
+                    "; ".join(part for part in (note, detail) if part)
+                )
+            return _rebuilt(
+                receipt,
+                log_path=log_path,
+                detail=detail,
+                output_tail=cut.output,
+                output_facts=ModelLabWorkOutputFacts(
+                    execution=EnumLabWorkExecution.STARTED,
+                    source_bytes=size,
+                    sent_source_bytes=cut.sent_source_bytes,
+                    omitted_source_bytes=cut.omitted_source_bytes,
+                    representation=cut.representation,
+                ),
+            )
+
+        built = answer(count)
+        if budget is None or count == 0 or _wire_size(built) <= budget:
+            return built
+        base = _wire_size(answer(0))
+        while count and _wire_size(built) > budget:
+            count = cls.next_count(count, _wire_size(built), base, budget)
+            built = answer(count)
+        return built
 
 
 __all__ = [

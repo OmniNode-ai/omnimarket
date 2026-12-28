@@ -17,7 +17,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.event_bus.models.config.model_kafka_event_bus_config import (
@@ -169,35 +168,80 @@ def test_a_long_plain_log_comes_back_whole(origin: tuple[Path, str]) -> None:
     assert counts(got) == ("started", 300_000, 300_000, 0, "utf-8")
 
 
-@pytest.mark.parametrize("piece", [b"\x01", "é".encode()], ids=["control", "non_ascii"])
-def test_output_too_large_once_serialized_falls_back(
-    origin: tuple[Path, str], piece: bytes
+#: Half the producer's record carries the receipt; the other half stays for the envelope.
+HALF: int = DEFAULT // 2
+#: The receipt around the output (ids, facts, paths and the note) is under this.
+AROUND = 2000
+
+
+def serialized(receipt: ModelLabWorkUnitReceipt) -> int:
+    return len(json.dumps(receipt.model_dump(mode="json")).encode("utf-8"))
+
+
+@pytest.mark.parametrize(
+    ("piece", "times", "asked", "width"),
+    [
+        (b"a", 600_000, 600_000, 1),
+        (b"a", 700_000, 600_000, 1),
+        (b"\xff", 300_000, 300_000, 5),
+        ("é".encode(), 150_000, 300_000, 3),
+        (b"\x01", 200_000, 200_000, 6),
+    ],
+    ids=["plain", "plain_longer_log", "not_text", "non_ascii", "control"],
+)
+def test_a_count_the_record_cannot_carry_is_lowered_and_named(
+    origin: tuple[Path, str], piece: bytes, times: int, asked: int, width: int
 ) -> None:
-    times = 200_000 // len(piece)
-    got = run(origin, repeats(piece, times), 200_000)
-    assert got.output_facts is None
-    assert got.output_tail == old_tail(piece * times)
+    """``width`` is the serialized bytes one source byte takes on the wire."""
+    size = len(piece) * times
+    got = run(origin, repeats(piece, times), asked)
+    execution, source, sent, omitted, _ = counts(got)
+    assert (execution, source, sent + omitted) == ("started", size, size)
+    assert HALF - AROUND <= serialized(got) <= HALF, "as much as the record carries"
+    assert (HALF - AROUND) // width - 3 <= sent <= HALF // width
+    assert f"receipt_output_bytes {asked} lowered to " in got.detail
+    assert got.output_tail, "the end of the output is given"
 
 
-@pytest.mark.parametrize("size", ["unread", DEFAULT - 1])
-@pytest.mark.parametrize("data", [b"", b"abc"])
-def test_an_unread_or_lowered_ceiling_answers_as_before(
-    origin: tuple[Path, str], size: int | str, data: bytes
-) -> None:
-    got = run(origin, writes(data), 100, size)
-    assert got.output_facts is None
-    assert got.output_tail == data.decode()
-
-
-def test_an_empty_log_below_the_default_fits_its_record(
+def test_a_count_over_a_lowered_ceiling_is_lowered_to_it(
     origin: tuple[Path, str],
 ) -> None:
-    got = run(origin, "pass", 100, 4096)
-    assert got.output_facts is None
-    envelope = ModelEventEnvelope[dict[str, object]](
-        payload=got.model_dump(mode="json"), correlation_id=uuid.uuid4()
+    got = run(origin, repeats(b"a", 100_000), 100_000, 4096)
+    _, source, sent, omitted, _ = counts(got)
+    assert (source, sent + omitted) == (100_000, 100_000)
+    assert 0 < sent < 2048
+    assert serialized(got) <= 2048
+    assert "receipt_output_bytes 100000 lowered to " in got.detail
+
+
+@pytest.mark.parametrize("data", [b"", b"abc"])
+def test_a_count_under_a_lowered_ceiling_is_answered_in_full(
+    origin: tuple[Path, str], data: bytes
+) -> None:
+    got = run(origin, writes(data), 100, DEFAULT - 1)
+    assert counts(got) == ("started", len(data), len(data), 0, "utf-8")
+    assert got.output_tail == data.decode()
+    assert "lowered" not in got.detail
+
+
+def test_an_unread_ceiling_says_so_and_gives_the_counts(
+    origin: tuple[Path, str],
+) -> None:
+    got = run(origin, writes(b"abc"), 100, "unread")
+    assert counts(got) == ("started", 3, 0, 3, "utf-8")
+    assert got.output_tail == ""
+    assert "receipt_output_bytes 100 lowered to 0" in got.detail
+    assert "record limit could not be read" in got.detail
+
+
+def test_the_note_survives_a_full_detail() -> None:
+    built = _built(detail="d" * 2000)
+    handler = HandlerLabWorkUnitEffect
+    got = handler.bounded_detail(
+        handler.lowered_note(100, 0, None) + "; " + built.detail
     )
-    assert len(json.dumps(envelope.model_dump(mode="json")).encode()) < 4096
+    assert len(got) == 2000
+    assert got.startswith("receipt_output_bytes 100 lowered to 0")
 
 
 def test_without_the_field_the_message_is_the_one_of_before(
@@ -255,6 +299,73 @@ def test_two_jobs_at_once_keep_their_own_logs(origin: tuple[Path, str]) -> None:
     assert [item.output_tail for item in got] == ["first", "second"]
 
 
+# --- the serve command of a pool host, through its own entry point ---
+
+
+def test_the_serve_command_answers_a_named_count_with_counts_and_the_log_path(
+    origin: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import asynccontextmanager
+
+    from click.testing import CliRunner
+
+    from omnimarket.config.service_endpoints import service_endpoint_url
+    from omnimarket.lab_work import cli
+    from omnimarket.lab_work.bus import LabWorkCaller
+
+    root, sha = origin
+    # The host fetches from the local origin in place of the code host.
+    web = service_endpoint_url("github.web_url").rstrip("/")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.file://{root / 'origin'}/.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", f"{web}/")
+    request = unit(sha, writes(b"abcdef"), 3, timeout_seconds=60)
+    answers: list[ModelLabWorkUnitReceipt] = []
+
+    @asynccontextmanager
+    async def opened(**_: object) -> Any:
+        bus = EventBusInmemory(environment="local", group="serve-command")
+        await bus.start()
+        caller = LabWorkCaller(bus, wait_slack_seconds=30)
+        await caller.start()
+
+        async def send() -> None:
+            await caller.collect(2.0)  # the host is up once it has advertised
+            answers.append(await caller.dispatch(request))
+
+        sending = asyncio.create_task(send())
+        try:
+            yield bus
+            await sending
+        finally:
+            await caller.stop()
+            await bus.close()
+
+    monkeypatch.setattr(cli, "open_lab_run_bus", opened)
+    done = CliRunner().invoke(
+        cli.lab_work_group,
+        [
+            "serve",
+            "--bus",
+            "inmemory",
+            "--host-name",
+            "h1",
+            "--max-commands",
+            "1",
+            "--work-root",
+            str(root / "served"),
+        ],
+    )
+    assert done.exit_code == 0, done.output
+    [got] = answers
+    assert got.status == "completed", got.detail
+    assert counts(got) == ("started", 6, 3, 3, "utf-8")
+    assert got.output_tail == "def"
+    log = root / "served" / "logs" / f"{request.work_unit_id}.log"
+    assert got.log_path == str(log), "the receipt names the log on this host"
+    assert log.read_bytes() == b"abcdef"
+
+
 # --- the output handler on its own: faults the runner cannot stage ---
 
 
@@ -275,7 +386,6 @@ def _output(
     asked: int | None,
     *,
     started: bool = True,
-    code_draft: bool = False,
     built: ModelLabWorkUnitReceipt | None = None,
 ) -> ModelLabWorkUnitReceipt:
     from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output import (
@@ -288,7 +398,6 @@ def _output(
             log=log,
             started=started,
             requested_bytes=asked,
-            code_draft=code_draft,
             ceiling=ceiling(),
         )
     )
@@ -300,13 +409,16 @@ def test_an_unreadable_log_is_not_reported_as_empty(tmp_path: Path) -> None:
     assert got.output_tail == ""
 
 
-def test_a_code_draft_keeps_its_message(tmp_path: Path) -> None:
+def test_a_code_draft_that_names_a_count_gets_counts_beside_its_diff(
+    tmp_path: Path,
+) -> None:
     log = tmp_path / "a.log"
     log.write_text("out")
     built = _built(diff="d", diff_truncated=True)
-    got = _output(log, 100, code_draft=True, built=built)
-    assert got.output_facts is None
+    got = _output(log, 100, built=built)
+    assert counts(got) == ("started", 3, 3, 0, "utf-8")
     assert (got.diff, got.diff_truncated, got.output_tail) == ("d", True, "out")
+    assert got.log_path == str(log)
 
 
 @pytest.mark.parametrize("asked", [None, 100])
@@ -365,8 +477,10 @@ def test_a_large_request_never_loads_a_large_log(
 
     monkeypatch.setattr(Path, "open", counting_open)
     got = _output(log, 10**12)
-    assert got.output_facts is None
-    assert asked_for == [16000]
+    execution, source, sent, omitted, _ = counts(got)
+    assert (execution, source, sent + omitted) == ("started", 200 * 1024**2, source)
+    assert 0 < sent < HALF, "zero bytes take six each on the wire"
+    assert asked_for == [HALF + 3], "one read, no longer than the record carries"
 
 
 # --- refusals, the opened producer, and receipts no host sent ---
@@ -387,20 +501,14 @@ def _serving(tmp_path: Path, bus: object) -> HandlerLabWorkUnitEffect:
     )
 
 
-@pytest.mark.parametrize(
-    ("size", "with_facts"), [(DEFAULT, True), (DEFAULT - 1, False)]
-)
-def test_runner_and_refusal_use_the_opened_producers_ceiling(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    size: int,
-    with_facts: bool,
+@pytest.mark.parametrize("size", [DEFAULT, 4096])
+def test_the_runner_uses_the_opened_producers_ceiling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: int
 ) -> None:
-    other = DEFAULT - 1 if with_facts else DEFAULT
-    monkeypatch.setenv("KAFKA_MAX_REQUEST_SIZE", str(other))
+    monkeypatch.setenv("KAFKA_MAX_REQUEST_SIZE", str(DEFAULT - size + 4096))
     handler = _serving(tmp_path, _Bus(size))
     refused = asyncio.run(handler.handle(unit("a" * 40, asked=5, argv=["bash"])))
-    assert (refused.output_facts is not None) is with_facts
+    assert counts(refused)[0] == "not_started"
     assert vars(handler._runner)["_ceiling"] == ceiling(size)
 
 
@@ -410,8 +518,11 @@ def test_the_in_memory_bus_has_no_ceiling_and_an_unknown_one_is_unread() -> None
     assert HandlerLabWorkUnitEffect.producer_ceiling(object()) is None
 
 
-def test_a_refusal_carries_facts_only_when_asked() -> None:
-    handler = HandlerLabWorkUnitEffect("h1", ceiling=ceiling())
+@pytest.mark.parametrize("size", ["unread", DEFAULT, 64])
+def test_a_refusal_carries_facts_only_when_asked(size: int | str) -> None:
+    handler = HandlerLabWorkUnitEffect(
+        "h1", ceiling=None if size == "unread" else ceiling(int(size))
+    )
     asked = asyncio.run(handler.handle(unit("a" * 40, asked=5, argv=["bash"])))
     assert asked.status == "refused"
     assert counts(asked) == ("not_started", None, None, None, None)

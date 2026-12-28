@@ -41,7 +41,8 @@ description: >
   pushed commit on the pool host it is addressed to, and returns a receipt
   with the exit code, the log path on that host and a bounded output tail; a
   request that names a byte count gets that much of the end of the output, with
-  counts of what was left out.
+  counts of what was left out; a count the producer's record cannot carry is
+  lowered and named in the receipt.
   Each hosting process also advertises its host's capacity on a fixed cadence
   for placement.
 input_model:

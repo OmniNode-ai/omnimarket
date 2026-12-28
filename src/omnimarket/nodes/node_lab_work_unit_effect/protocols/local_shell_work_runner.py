@@ -481,7 +481,6 @@ class LocalShellLabWorkExecutor:
                     log=log,
                     started=process is not None,
                     requested_bytes=request.receipt_output_bytes,
-                    code_draft=request.code_draft is not None,
                     ceiling=self._ceiling,
                 )
             )

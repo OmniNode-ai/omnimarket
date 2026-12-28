@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Typed inputs and results of the handlers that choose and fill a receipt's output (OMN-28657)."""
+"""Typed inputs and results of the handler that cuts and fills a receipt's output (OMN-28657)."""
 
 from __future__ import annotations
 
@@ -24,25 +24,6 @@ class ModelProducerCeiling(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     max_request_size: int | None
-
-
-class ModelLabWorkOutputFormRequest(BaseModel):
-    """The facts the choice between today's message and the new form reads."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    requested_bytes: int | None
-    #: None when no log will be read or its size is unreadable.
-    log_size: int | None
-    ceiling: ModelProducerCeiling | None
-    declared_default: int
-    code_draft: bool
-
-
-class ModelLabWorkOutputForm(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    new_form: bool
 
 
 class ModelLabWorkOutputCutRequest(BaseModel):
@@ -74,15 +55,12 @@ class ModelLabWorkReceiptOutputRequest(BaseModel):
     #: True only once this runner started this unit's process.
     started: bool
     requested_bytes: int | None
-    code_draft: bool
     ceiling: ModelProducerCeiling | None
 
 
 __all__ = [
     "ModelLabWorkOutputCut",
     "ModelLabWorkOutputCutRequest",
-    "ModelLabWorkOutputForm",
-    "ModelLabWorkOutputFormRequest",
     "ModelLabWorkReceiptOutputRequest",
     "ModelProducerCeiling",
 ]

@@ -5,8 +5,6 @@
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output import (
     ModelLabWorkOutputCut,
     ModelLabWorkOutputCutRequest,
-    ModelLabWorkOutputForm,
-    ModelLabWorkOutputFormRequest,
     ModelLabWorkReceiptOutputRequest,
     ModelProducerCeiling,
 )
@@ -38,8 +36,6 @@ __all__ = [
     "ModelLabWorkOutputCut",
     "ModelLabWorkOutputCutRequest",
     "ModelLabWorkOutputFacts",
-    "ModelLabWorkOutputForm",
-    "ModelLabWorkOutputFormRequest",
     "ModelLabWorkReceiptOutputRequest",
     "ModelLabWorkUnitReceipt",
     "ModelLabWorkUnitRequest",

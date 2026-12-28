@@ -4,34 +4,20 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
 pytestmark = pytest.mark.unit
 
-_DECLARED = 1000
-# requested, log size, ceiling ("unread", None for none, or bytes), code draft, new form
-FORM_CASES = [
-    (10, 10, 1000, False, True),
-    (None, 10, 1000, False, False),
-    (10, 10, 1000, True, False),
-    (10, 10, "unread", False, False),
-    (10, 10, None, False, True),
-    (10**9, 10**9, None, False, True),
-    (10, 0, 999, False, False),
-    (10, 10, 999, False, False),
-    (10, 10, 1000, False, True),
-    (497, 10**6, 1000, False, True),
-    (498, 10**6, 1000, False, False),
-    (10**6, 497, 1000, False, True),
-    (10**6, 498, 1000, False, False),
-    (497, 10**6, 1001, False, True),
-    (498, 10**6, 1001, False, False),
-    (10**9, None, 1000, False, True),
-    (10**9, None, 999, False, False),
-    (1, 0, 1000, False, True),
+# count tried, serialized size it gave, size with no output, budget -> the next count
+NEXT_CASES = [
+    (1000, 1500, 500, 1000, 500),  # the output's own share shrinks, not the whole
+    (1000, 1001, 1, 1000, 999),
+    (1000, 6500, 500, 1000, 83),
+    (10, 600, 500, 400, 0),  # the receipt without output is already over
+    (10, 600, 500, 500, 0),
+    (1, 502, 500, 501, 0),
 ]
+
 
 # window, bytes of it before the slice, source size -> output, sent, omitted, representation
 U, E = "utf-8", "utf-8+escaped"
@@ -56,29 +42,15 @@ CUT_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("requested", "size", "limit", "draft", "want"), FORM_CASES)
-def test_the_form_decision(
-    requested: int | None, size: int | None, limit: Any, draft: bool, want: bool
+@pytest.mark.parametrize(("count", "used", "base", "budget", "want"), NEXT_CASES)
+def test_the_next_count(
+    count: int, used: int, base: int, budget: int, want: int
 ) -> None:
     from omnimarket.nodes.node_lab_work_unit_effect.handlers import (
         HandlerLabWorkUnitEffect,
     )
-    from omnimarket.nodes.node_lab_work_unit_effect.models import (
-        ModelLabWorkOutputFormRequest,
-        ModelProducerCeiling,
-    )
 
-    ceiling = (
-        None if limit == "unread" else ModelProducerCeiling(max_request_size=limit)
-    )
-    request = ModelLabWorkOutputFormRequest(
-        requested_bytes=requested,
-        log_size=size,
-        ceiling=ceiling,
-        declared_default=_DECLARED,
-        code_draft=draft,
-    )
-    assert HandlerLabWorkUnitEffect.choose_form(request).new_form is want
+    assert HandlerLabWorkUnitEffect.next_count(count, used, base, budget) == want
 
 
 @pytest.mark.parametrize(
