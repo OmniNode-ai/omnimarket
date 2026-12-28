@@ -14,6 +14,12 @@ context:
         proposed_by: "lane=bringin2-2015"
         accepted_by: "lane=accept7-2245"
         accepted_at: "2026-12-26T22:41:46Z"
+    dod-omn17427-node-tests-off-the-bus:
+      - label: "AC1742800"
+        criterion_hash: "678c60a9c0959606f24551826f03814a43f9deb1873b2a1c874b31efae280925"
+        proposed_by: "lane=cases-0518"
+        accepted_by: "lane=reader-0518"
+        accepted_at: "2026-12-27T08:30:39Z"
 requirements:
   - id: "req-wip-admission"
     statement: "New work is refused while the started-but-unlanded count is at the repository's or the fleet's limit; a fix-forward and a ticket creation are never refused by count, and the limits are Little's law from a measured landing rate."
@@ -424,6 +430,11 @@ requirements:
     acceptance:
       - id: "AC1742799"
         statement: "AC1742799: isolated: a CI Summary gate run with no own job reported, followed in one worker by the recorded replay, still reads the replay as a failure -- falsifier: uv run pytest tests/ci/test_ci_summary_replacement_in_flight_omn17427.py fails at the merge base and passes on the change"
+  - id: "req-node-tests-off-the-bus"
+    statement: "A test that lives beside a node publishes nothing on the live bus of the machine it runs on."
+    acceptance:
+      - id: "AC1742800"
+        statement: "AC1742800: off the bus: a test file beside a node, run on a machine with a broker configured, hands no event to the emit handler, sees no broker name and keeps no event in the machine's own spool -- falsifier: uv run pytest src/omnimarket/nodes/node_event_emit_effect/tests/test_node_tests_stay_off_the_bus.py fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "AC71: token-pool unit and contract-handler golden-chain tests use temporary stores and fake tokens."
@@ -5468,4 +5479,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_ci_summary_replacement_in_flight_omn17427.py -q --no-cov -n 0 -p no:randomly --refuse-skips"
+        cwd: .
+  - id: "dod-omn17427-node-tests-off-the-bus"
+    description: "The root conftest.py stops the emit publisher, the broker names and the shared spool for every test under src. The check puts a counting stand-in in place of the emit handler, so it is red at the merge base and sends nothing there either."
+    source: manual
+    binds_ac: ["AC1742800"]
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest src/omnimarket/nodes/node_event_emit_effect/tests/test_node_tests_stay_off_the_bus.py -q --no-cov -n 0 -p no:randomly"
         cwd: .

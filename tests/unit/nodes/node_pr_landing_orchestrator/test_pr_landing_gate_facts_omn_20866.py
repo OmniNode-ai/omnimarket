@@ -8,7 +8,7 @@ from the lab projections the bus feeds: the HOLD rows in force for the PR
 proof for the PR's exact head (the pr-head ``ModelLabPassReceipt`` projected
 into ``lab_proof_receipts``, or the lab pool's ``LAB PROOF PASS`` readback row).
 
-* a held PR is never armed (AC "held PRs skipped");
+* a HOLD row is read and named, and stops nothing (OMN-28628);
 * a PR in a lab-proof repository with no PASS for its head is not armed;
 * a PASS for the head plus a green, clean head is armed;
 * a projection that cannot be read is UNKNOWN and fails closed.
@@ -226,28 +226,6 @@ def _hold(pr: str | None, *, repo: str | None = None, **extra: Any) -> Any:
 # ------------------------------------------------- the four acceptance behaviours
 
 
-async def test_held_prs_skipped() -> None:
-    """A HOLD row in force for the PR: green and clean, still never armed."""
-    recorded = _recorded(3639)
-    facts = FixedGateFacts(
-        holds=(_hold("omnimarket#3639", repo="omnimarket"),),
-        lab_heads=(recorded["head_sha"],),
-    )
-    _, store, _, emitted = await _green_head_answer(facts)
-    assert requests_in(emitted) == []
-    (moved,) = _transitions(emitted)
-    assert moved.to_state is EnumPrLandingState.CHECKS_PENDING
-    assert moved.withheld_reason is not None
-    assert moved.withheld_reason.startswith("ledger_hold_in_force:")
-    assert "2026-10-10T16:00:00Z-some-lane" in moved.withheld_reason
-    row, _ = await store.load(f"{CANARY}#3639")
-    assert row is not None
-    assert row.landing is not None
-    assert row.landing.armed is None
-    # The next poll is a full read, so a RELEASE is seen without a new push.
-    assert row.head_checks_etag is None
-
-
 async def test_missing_receipt_not_armed() -> None:
     """omnimarket is a lab-proof repository; a PASS for another head is not this head's."""
     facts = FixedGateFacts(lab_heads=("9" * 40,))
@@ -376,14 +354,15 @@ async def test_projection_unreadable_fails_closed_with_no_reader_wired() -> None
     assert moved.withheld_reason.startswith("ledger_holds_unknown:")
 
 
-async def test_a_release_is_seen_on_the_next_poll_and_the_head_arms() -> None:
-    recorded = _recorded(3639)
-    facts = FixedGateFacts(
-        holds=(_hold("omnimarket#3639"),), lab_heads=(recorded["head_sha"],)
-    )
-    handler, _, _, emitted = await _green_head_answer(facts)
+async def test_a_later_lab_pass_is_seen_on_the_next_poll_and_the_head_arms() -> None:
+    facts = FixedGateFacts()
+    handler, store, recorded, emitted = await _green_head_answer(facts)
     assert requests_in(emitted) == []
-    facts.holds = ()  # the RELEASE row lands
+    row, _ = await store.load(f"{CANARY}#3639")
+    assert row is not None
+    # The next poll is a full read, so a new PASS is seen without a new push.
+    assert row.head_checks_etag is None
+    facts.lab_heads = (recorded["head_sha"],)  # the receipt lands
     await _assert_recovered_on_next_poll(handler, recorded)
 
 
@@ -508,12 +487,12 @@ def test_decision_an_empty_ledger_projection_is_unknown() -> None:
     assert decision.withheld is EnumPrLandingWithheldReason.LEDGER_HOLDS_UNKNOWN
 
 
-def test_decision_a_hold_outranks_a_pass() -> None:
+def test_decision_a_hold_row_is_named_and_does_not_outrank_a_pass() -> None:
     facts = _facts(
         holds=(_hold("omnibase_infra#4807"),), lab_passes=(_receipt("a" * 40),)
     )
     decision = _decide(facts)
-    assert decision.withheld is EnumPrLandingWithheldReason.LEDGER_HOLD_IN_FORCE
+    assert decision.withheld is None
     assert decision.hold_ids == ("2026-10-10T16:00:00Z-some-lane",)
 
 
@@ -742,7 +721,7 @@ async def test_reader_cannot_pair_a_new_watermark_with_an_old_empty_hold_set(
     assert conn.closed
     assert facts.ledger_newest_projected_at == NOW
     decision = _decide(facts)
-    assert decision.withheld is EnumPrLandingWithheldReason.LEDGER_HOLD_IN_FORCE
+    assert decision.withheld is None
     assert decision.hold_ids == ("arrived",)
     receipts, readbacks, snapshot = conn.queries
     assert receipts[1] == (CANARY, 3639)

@@ -1,0 +1,137 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract: node_canonical_architecture_check_compute (OMN-28642)
+---
+name: node_canonical_architecture_check_compute
+lifecycle: experimental
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  Pure check of one change against the architecture rule: logic lives only in the handlers of a node, declarations
+  only in its contract, and typed data shapes without logic are part of the contract. It takes each changed file that
+  can hold code at the merge base and at the head (python, shell, and python written inside a yaml file) and refuses
+  new or grown logic anywhere else, naming the file, the line, the rule and the canonical place. A handler is a class
+  with a handle method, its own or inherited, in a handler file that the node's contract names by module and class. What the merge
+  base already holds outside a handler may stay at its size and may only shrink; the size of python is its number of
+  syntax nodes, that of a shell script its number of words and signs. A change opened before the go-live day the policy
+  names passes with its findings named. Given commits instead, it answers per week how many repairs touched a node and how many of them stayed in handlers,
+  contracts and models. No I/O.
+
+inputs:
+  changes:
+    type: list
+    required: true
+    description: The files that can hold code which the change adds, edits, renames or deletes, each with its node's contract on both sides.
+    items:
+      type: object
+      fields:
+        path: {type: string, required: true}
+        old_path: {type: string, nullable: true, required: false}
+        base_text: {type: string, nullable: true, required: false}
+        head_text: {type: string, nullable: true, required: false}
+        contract_text: {type: string, nullable: true, required: false}
+        base_contract_text: {type: string, nullable: true, required: false}
+  policy:
+    type: "dict[str, list[str]]"
+    required: true
+    description: Which file names, folders, field rules and outside effects count as what, as the facts node's contract declares it.
+  modules:
+    type: "dict[str, str]"
+    required: true
+    description: The text of the modules the handler classes of the change inherit from, by dotted module name.
+  opened_at:
+    type: string
+    required: false
+    default: ""
+    description: When the change was opened. Before the go-live day of the policy its findings are named and it is not refused; empty is judged.
+  commits:
+    type: list
+    required: true
+    description: The commits to read the repair share from.
+    items:
+      type: object
+      fields:
+        week: {type: string, required: true}
+        subject: {type: string, required: true}
+        paths: {type: "list[str]", required: true}
+
+outputs:
+  status: {type: enum, enum: [passed, failed], required: true}
+  files_judged: {type: integer, required: true}
+  findings:
+    type: list
+    required: true
+    items:
+      type: object
+      fields:
+        path: {type: string, required: true}
+        line: {type: integer, required: true}
+        rule:
+          type: enum
+          enum: [helper-module, node-shell-logic, logic-outside-nodes, logic-in-data-shape, handler-not-in-contract, shell-script, embedded-python, unreadable-python]
+          required: true
+        name: {type: string, required: true}
+        logic_size: {type: integer, required: true}
+        allowed_size: {type: integer, required: true}
+        message: {type: string, required: true}
+  shares:
+    type: list
+    required: true
+    items:
+      type: object
+      fields:
+        week: {type: string, required: true}
+        node_repairs: {type: integer, required: true}
+        canonical_repairs: {type: integer, required: true}
+
+lab_proof_surface:
+  runs_by: command
+  reason: "The CI step and the pre-commit hook run it against a change; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's planted cases at the change's exact head on a lab host"
+    host_classes: [lab]
+
+handler:
+  module: omnimarket.nodes.node_canonical_architecture_check_compute.handlers.handler_canonical_architecture_check_compute
+  class: HandlerCanonicalArchitectureCheckCompute
+  input_model: omnimarket.models.canonical_architecture.model_canonical_architecture_check.ModelCanonicalArchitectureCheckRequest
+  output_model: omnimarket.models.canonical_architecture.model_canonical_architecture_check.ModelCanonicalArchitectureCheckResult
+
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_canonical_architecture_check_compute.handlers.handler_canonical_architecture_check_compute:HandlerCanonicalArchitectureCheckCompute
+  handlers:
+    - operation: check_change
+      handler:
+        name: HandlerCanonicalArchitectureCheckCompute
+        module: omnimarket.nodes.node_canonical_architecture_check_compute.handlers.handler_canonical_architecture_check_compute
+      input_model: omnimarket.models.canonical_architecture.model_canonical_architecture_check.ModelCanonicalArchitectureCheckRequest
+      output_model: omnimarket.models.canonical_architecture.model_canonical_architecture_check.ModelCanonicalArchitectureCheckResult
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 120000
+  runtime_profiles: []
+
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Pure check; the CI step and the pre-commit hook run it on the facts file of the facts node and no bus topic reaches it.
+  external_trigger: The CI step and the pre-commit hook hand it the facts file.
+  on_demand:
+    command: uv run onex node node_canonical_architecture_check_compute --input <facts.json>
+    owner: OmniNode Platform Team
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_profiles: []
+
+metadata:
+  ticket: OMN-28642
+  transport_type: local

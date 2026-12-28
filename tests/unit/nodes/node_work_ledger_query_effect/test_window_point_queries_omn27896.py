@@ -105,7 +105,7 @@ class StoreReader:
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         self.calls.append(("rows-matching", kinds, term))
@@ -115,7 +115,7 @@ class StoreReader:
             if (since is None or r.row_ts >= since)
             and r.row_ts <= until
             and (not kinds or r.row_type in kinds)
-            and (not contains or contains in r.raw_row)
+            and all(text in r.raw_row for text in contains)
             and (not term or term.casefold() in r.raw_row.casefold())
         )
 
@@ -131,7 +131,7 @@ class StoreReader:
     ) -> int:
         self.calls.append(("count", kinds, term))
         found = self.read_rows_matching(
-            since=since, until=until, kinds=kinds, contains=None, term=term
+            since=since, until=until, kinds=kinds, contains=(), term=term
         )
         return min(stop, len(found))
 
@@ -146,7 +146,7 @@ class StoreReader:
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         found = self.read_rows_matching(
-            since=since, until=until, kinds=kinds, contains=None, term=term
+            since=since, until=until, kinds=kinds, contains=(), term=term
         )
         return found[-limit:]
 

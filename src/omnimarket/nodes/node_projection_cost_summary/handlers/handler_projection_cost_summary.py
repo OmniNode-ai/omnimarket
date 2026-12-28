@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
 
 from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_subscribe_topics,
+)
+from omnimarket.nodes.node_projection_cost_summary.models import (
+    ModelCostSummaryProjectionEvent,
+    ModelCostSummarySnapshot,
 )
 
 _CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
@@ -21,83 +23,40 @@ PUBLISH_TOPIC_COST_SUMMARY = PUBLISH_TOPICS[0]
 
 
 class HandlerProjectionCostSummary:
-    """Build a deterministic single-event cost summary snapshot."""
+    """Build a deterministic single-event cost summary snapshot.
 
-    def handle(self, input_data: dict[str, Any]) -> dict[str, Any]:
-        """Return a summary snapshot payload for downstream dashboard consumers."""
+    Writes no database table: the snapshot is returned and published.
+    """
 
-        estimated_cost = _decimal_text(
-            _first_present(
-                input_data,
-                "estimated_cost_usd",
-                "estimatedCostUsd",
-                "total_cost_usd",
-                "totalCostUsd",
-                "cloud_cost_usd",
-                "cloudCostUsd",
-            )
+    def handle(
+        self, request: ModelCostSummaryProjectionEvent
+    ) -> ModelCostSummarySnapshot:
+        """Return a summary snapshot for downstream dashboard consumers."""
+
+        return ModelCostSummarySnapshot(
+            window=request.window.strip(),
+            snapshot_timestamp_minute=_timestamp_minute(request.timestamp),
+            total_estimated_cost_usd=str(request.estimated_cost_usd),
+            total_savings_usd=str(request.savings_usd),
         )
-        savings = _decimal_text(_first_present(input_data, "savings_usd", "savingsUsd"))
-        return {
-            "snapshot_type": "cost_summary",
-            "window": _text(_first_present(input_data, "window", default="latest")),
-            "snapshot_timestamp_minute": _snapshot_timestamp_minute(input_data),
-            "total_estimated_cost_usd": estimated_cost,
-            "total_savings_usd": savings,
-            "source_event_count": 1,
-        }
 
 
 class NodeProjectionCostSummary(HandlerProjectionCostSummary):
     """ONEX entry-point wrapper for HandlerProjectionCostSummary."""
 
 
-def _snapshot_timestamp_minute(payload: dict[str, Any]) -> str:
-    raw = _first_present(
-        payload,
-        "snapshot_timestamp_minute",
-        "snapshotTimestampMinute",
-        "event_timestamp",
-        "eventTimestamp",
-        "timestamp_iso",
-        "timestamp",
-        "emitted_at",
-    )
-    dt = _parse_datetime(raw)
-    return dt.astimezone(UTC).replace(second=0, microsecond=0).isoformat()
-
-
-def _parse_datetime(value: Any) -> datetime:
-    if isinstance(value, datetime):
-        dt = value
-    elif value is not None:
+def _timestamp_minute(raw: datetime | str | None) -> str | None:
+    """Return the event's own minute in UTC, or ``None`` when it carries no time."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
         try:
-            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            raw = datetime.fromisoformat(raw.replace("Z", "+00:00"))
         except ValueError:
-            dt = datetime.now(tz=UTC)
-    else:
-        dt = datetime.now(tz=UTC)
-    if dt.tzinfo is None or dt.utcoffset() is None:
-        return dt.replace(tzinfo=UTC)
-    return dt
-
-
-def _decimal_text(value: Any) -> str:
-    try:
-        return str(Decimal(str(value)))
-    except (InvalidOperation, ValueError, TypeError):
-        return "0"
-
-
-def _text(value: Any) -> str:
-    return str(value).strip()
-
-
-def _first_present(payload: dict[str, Any], *keys: str, default: Any = None) -> Any:
-    for key in keys:
-        if key in payload and payload[key] is not None:
-            return payload[key]
-    return default
+            return None
+    if raw.tzinfo is None or raw.utcoffset() is None:
+        raw = raw.replace(tzinfo=UTC)
+    return raw.astimezone(UTC).replace(second=0, microsecond=0).isoformat()
 
 
 __all__ = [

@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from omnibase_core.validation.validator_dev_tag_lineage import ValidatorDevTagLineage
@@ -109,12 +110,15 @@ def test_cli_from_external_directory(
         and not Path(location).resolve().is_relative_to(worktree)
         and not {".venv", "venv", "builds-v0"}.intersection(Path(location).parts)
     )
-    env["UV_CACHE_DIR"] = str(tmp_path / "consumer-cache")
+    # The runner's uv cache is kept: an empty cache per case downloaded every
+    # dependency over the network and ran past the subprocess timeout.
     result = subprocess.run(
         [
             "uv",
             "run",
             "--no-project",
+            "--refresh-package",
+            "omnimarket",
             "--with",
             f"omnimarket @ {worktree.as_uri()}",
             "python",
@@ -135,3 +139,23 @@ def test_cli_from_external_directory(
     assert result.returncode == exit_code, result.stdout + result.stderr
     if rule is not None:
         assert rule in result.stdout
+
+
+def test_cli_install_reuses_the_runner_uv_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner_cache = str(tmp_path / "runner-cache")
+    monkeypatch.setenv("UV_CACHE_DIR", runner_cache)
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append((argv, kwargs["env"]))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    test_cli_from_external_directory(
+        tmp_path, _REAL, ">=0.47.58,<0.48.0", None, "tag", None, 0, None
+    )
+    ((argv, env),) = calls
+    assert env["UV_CACHE_DIR"] == runner_cache
+    assert argv[argv.index("--refresh-package") + 1] == "omnimarket"

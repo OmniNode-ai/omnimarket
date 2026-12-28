@@ -11,11 +11,21 @@ GitHub and never acts on a pull request.
 
 A state that cannot be read, holds no pr table or an unreadable stamp, or is older than the
 overlay's bound ends in the typed failed event, and nothing is written.
+
+A pass that finds no goal rule writes its facts, which hold every pull request, before it
+publishes a judgment, so a bus that fails cannot leave an older file that lets one land (OMN-28625).
+
+The two facts sinks stand here: in memory, and AtomicLandingFactsFile, the landing facts file the
+snapshot step's LandingFactsFileSource reads, replaced whole (a temporary file in the same directory,
+then a rename), so a reader never sees a half-written file.
 """
 
 from __future__ import annotations
 
+import logging
+import os
 import re
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +34,7 @@ from uuid import UUID
 import yaml
 
 from omnimarket.enums.enum_pr_landing_goal_verdict import EnumPrLandingGoalVerdict
+from omnimarket.handlers.declared_write_logins import login_key
 from omnimarket.models.goal_scope_admission import ModelGoalCandidate
 from omnimarket.models.landing_decision import (
     SHA_PATTERN,
@@ -42,19 +53,27 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_fact
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
     GoalRuleOff,
-    InMemoryLandingFactsSink,
     InMemoryWatcherFactsPublisher,
     InMemoryWatcherStateSource,
+)
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_sources import (
+    EVENT_JOURNAL_NAME,
+    JsonlEventJournalPublisher,
+    WatcherStateFile,
+    build_publisher,
+    resolve_path,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
     EnumWatcherFactsFailureReason,
     EnumWatcherFactsStatus,
+    ModelGoalRuleNotLoaded,
     ModelWatcherFactsFailed,
     ModelWatcherFactsRequest,
     ModelWatcherFactsResult,
     ModelWatcherFactsWritten,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts_overlay import (
+    EnumWatcherFactsBackend,
     ModelWatcherFactsOverlay,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.protocols.protocol_watcher_facts import (
@@ -64,6 +83,11 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.protocols.protocol_wa
     ProtocolWatcherStateSource,
 )
 
+_log = logging.getLogger(__name__)
+_GOAL_NOT_LOADED = (
+    "goal rule not loaded: neither the rule nor the ticket scope was found"
+)
+_HEAD_NOT_FULL = "head is not a full commit id: not judged"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 _SHA = re.compile(SHA_PATTERN)
 _CI = {"GREEN": EnumLandingCi.GREEN, "RED": EnumLandingCi.RED}
@@ -151,12 +175,6 @@ def _lab_line_fact(
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
-def _login_key(login: object) -> str:
-    """A login as compared: an App's ``app/`` prefix and ``[bot]`` suffix dropped."""
-    text = str(login or "").strip().lower().removeprefix("app/")
-    return text.removesuffix("[bot]")
-
-
 def _base_tip(branches: Mapping[str, object], repo: object, base: str) -> str | None:
     """The base branch's head from the same state read as the PR's head; None when unread."""
     row = branches.get(f"{repo}@{base}")
@@ -182,25 +200,27 @@ def _pr_key(facts: Mapping[str, object], overlay: ModelWatcherFactsOverlay) -> s
     return f"{overlay.owner}/{facts.get('repo')}#{facts.get('number')}"
 
 
-def goal_verdicts(
-    state: object,
-    overlay: ModelWatcherFactsOverlay,
-    source: ProtocolGoalAdmissionSource,
-) -> dict[str, str | None]:
-    """What the goal-scope rule answered for each open pull request (OMN-28008).
+def _usable_number(number: object) -> bool:
+    """A positive integer. True, "7" and 7.0 are not numbers of a pull request."""
+    return type(number) is int and number > 0
 
-    None is admitted; a string is why it is kept out. An empty map is the rule
-    off, which is no answer (OMN-20866).
 
-    A person's pull request and a declared write login's are judged by the one rule, alike.
-    A bot under any other login gets no writer treatment: it is never admitted. With no rule
-    or scope installed the rule is off and nothing is kept out.
+def _open_prs(
+    table: Mapping[str, object], overlay: ModelWatcherFactsOverlay
+) -> tuple[
+    dict[str, Mapping[str, object]],
+    dict[str, Mapping[str, object]],
+    tuple[str, ...],
+]:
+    """The overlay's open entries, sorted out before any of them is keyed (OMN-28625).
+
+    Keyed entries with a full head, keyed entries without one, and the state's names of the
+    unusable entries: no usable number, or a bad head on a number another entry holds.
     """
-    _, table = _table(state)
-    writers = {_login_key(x) for x in source.declared_write_logins()} - {""}
-    candidates: dict[str, ModelGoalCandidate] = {}
-    undeclared: dict[str, str] = {}
-    for entry in table.values():
+    full: dict[str, Mapping[str, object]] = {}
+    headless: list[tuple[str, Mapping[str, object]]] = []
+    unusable: list[str] = []
+    for name, entry in table.items():
         facts = entry.get("facts") if isinstance(entry, dict) else None
         if not isinstance(facts, dict):
             continue
@@ -209,24 +229,77 @@ def goal_verdicts(
             or facts.get("state") != "OPEN"
         ):
             continue
-        author = facts.get("author")
+        head = facts.get("head_sha")
+        if not _usable_number(facts.get("number")):
+            unusable.append(name)
+        elif isinstance(head, str) and _FULL_SHA.fullmatch(head):
+            full[_pr_key(facts, overlay)] = facts
+        else:
+            headless.append((name, facts))
+    not_full: dict[str, Mapping[str, object]] = {}
+    for name, facts in headless:
         key = _pr_key(facts, overlay)
-        if facts.get("author_is_bot") and _login_key(author) not in writers:
+        if key in full or key in not_full:
+            unusable.append(name)
+        else:
+            not_full[key] = facts
+    return full, not_full, tuple(sorted(unusable))
+
+
+def goal_verdicts(
+    state: object,
+    overlay: ModelWatcherFactsOverlay,
+    source: ProtocolGoalAdmissionSource,
+) -> tuple[dict[str, str | None], bool]:
+    """What the goal-scope rule answered for each open pull request (OMN-28008).
+
+    The second value is true when no goal rule could be loaded (OMN-28625).
+
+    None is admitted; a string is why it is kept out. An empty map is the rule
+    switched off on purpose, which is no answer (OMN-20866).
+
+    A person's pull request and a declared write login's are judged by the one rule, alike.
+    A bot under any other login gets no writer treatment: it is never admitted. With neither
+    rule nor scope found, every judged pull request is held (OMN-28625). A pull request
+    without a full head is never judged and is held.
+    """
+    _, table = _table(state)
+    writers = {login_key(x) for x in source.declared_write_logins()} - {""}
+    full, not_full, _ = _open_prs(table, overlay)
+    candidates: dict[str, ModelGoalCandidate] = {}
+    undeclared: dict[str, str] = {}
+    for key, facts in {**full, **not_full}.items():
+        author = facts.get("author")
+        if facts.get("author_is_bot") and login_key(author) not in writers:
             undeclared[key] = f"bot login {author} is not a declared write login"
-            continue
-        candidates[key] = ModelGoalCandidate(
-            title=str(facts.get("title") or ""), body=str(facts.get("body") or "")
-        )
+        elif key in full:
+            candidates[key] = ModelGoalCandidate(
+                title=str(facts.get("title") or ""),
+                body=str(facts.get("body") or ""),
+            )
     request = source.admission_request(candidates)
     if request is None:
-        return {}
+        return {}, False
+    unjudged = {k: _HEAD_NOT_FULL for k in not_full if k not in undeclared}
+    if isinstance(request, ModelGoalRuleNotLoaded):
+        _log.error(
+            "the goal rule is missing: %s; %d judged pull requests are held",
+            _GOAL_NOT_LOADED,
+            len(candidates),
+        )
+        return {
+            **dict.fromkeys(candidates, _GOAL_NOT_LOADED),
+            **unjudged,
+            **undeclared,
+        }, True
     verdict = source.admit(request)
     return {
         **dict.fromkeys(candidates),
+        **unjudged,
         **undeclared,
         **verdict.not_admitted,
         **verdict.unread,
-    }
+    }, False
 
 
 def _goal_judgments(
@@ -239,15 +312,10 @@ def _goal_judgments(
     """One judgment per judged pull request whose head the state names (OMN-20866)."""
     _, table = _table(state)
     judged: list[ModelPrLandingGoalJudged] = []
-    for entry in table.values():
-        facts = entry.get("facts") if isinstance(entry, dict) else None
-        if not isinstance(facts, dict):
-            continue
-        key = _pr_key(facts, overlay)
-        head, number = facts.get("head_sha"), facts.get("number")
+    full, _, _ = _open_prs(table, overlay)
+    for key, facts in full.items():
+        head, number = str(facts.get("head_sha")), facts.get("number")
         if key not in verdicts or not isinstance(number, int):
-            continue
-        if not isinstance(head, str) or not _FULL_SHA.match(head):
             continue
         reason = verdicts[key]
         judged.append(
@@ -353,12 +421,15 @@ def map_watcher_state(
     prs = [
         pr
         for entry in table.values()
+        # Held and unusable entries leave before any facts are built (OMN-28625).
         if isinstance(entry, dict)
+        and isinstance(facts := entry.get("facts"), dict)
+        and _usable_number(facts.get("number"))
+        and _pr_key(facts, overlay) not in (held or {})
         and (
             pr := _pr_facts(entry, overlay, required, lab_comments, branches, settings)
         )
         is not None
-        and pr.pr not in (held or {})
     ]
     return ModelLandingFacts(
         tick=int(at.timestamp()),
@@ -376,6 +447,70 @@ def default_overlay() -> ModelWatcherFactsOverlay:
     """The node's shipped example overlay: the in-memory default when none is injected."""
     return ModelWatcherFactsOverlay.model_validate(
         yaml.safe_load(_OVERLAY_PATH.read_text(encoding="utf-8"))
+    )
+
+
+class InMemoryLandingFactsSink:
+    """Keeps every facts it is given."""
+
+    def __init__(self) -> None:
+        self.written: list[ModelLandingFacts] = []
+
+    def write(self, facts: ModelLandingFacts) -> str:
+        self.written.append(facts)
+        return "memory"
+
+    def standing(self) -> tuple[str, datetime] | None:
+        return ("memory", self.written[-1].observed_at) if self.written else None
+
+
+class AtomicLandingFactsFile:
+    """The landing facts file, replaced whole on every write."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def write(self, facts: ModelLandingFacts) -> str:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(
+            dir=self._path.parent, prefix=f".{self._path.name}.", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(facts.model_dump_json())
+            os.replace(tmp, self._path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+        return str(self._path)
+
+    def standing(self) -> tuple[str, datetime] | None:
+        try:
+            modified = self._path.stat().st_mtime
+        except OSError:
+            return None
+        return str(self._path), datetime.fromtimestamp(modified, tz=UTC)
+
+
+def build_watcher_facts_ports(
+    overlay: ModelWatcherFactsOverlay,
+) -> tuple[WatcherStateFile, AtomicLandingFactsFile, ProtocolWatcherFactsPublisher]:
+    """The file backend's ports, every path from the overlay."""
+    if overlay.backend is not EnumWatcherFactsBackend.FILE:
+        raise ValueError("the in-memory backend's ports are injected, not built")
+    if not (
+        overlay.watcher_state_path and overlay.facts_path and overlay.emission_journal
+    ):
+        raise ValueError("the file backend needs its overlay fields")
+    return (
+        WatcherStateFile(resolve_path(overlay.watcher_state_path)),
+        AtomicLandingFactsFile(resolve_path(overlay.facts_path)),
+        build_publisher(
+            overlay,
+            JsonlEventJournalPublisher(
+                resolve_path(overlay.emission_journal).with_name(EVENT_JOURNAL_NAME)
+            ),
+        ),
     )
 
 
@@ -422,6 +557,21 @@ class HandlerPrLandingWatcherFacts:
             failure_detail=detail,
         )
 
+    def _write_facts(
+        self, state: object, held: Mapping[str, str]
+    ) -> tuple[ModelLandingFacts, str]:
+        facts = map_watcher_state(state, self._overlay, self._required, held=held)
+        return facts, self._sink.write(facts)
+
+    def _standing_file(self) -> str:
+        """The facts file an unwritable pass leaves in force, with its age."""
+        standing = self._sink.standing()
+        if standing is None:
+            return "no older facts file could be read"
+        path, written_at = standing
+        age = int((self._now() - written_at).total_seconds())
+        return f"older facts file {path} stands, written {age}s ago"
+
     def handle(self, request: ModelWatcherFactsRequest) -> ModelWatcherFactsResult:
         try:
             state = self._source.read_state()
@@ -439,21 +589,59 @@ class HandlerPrLandingWatcherFacts:
                 f"{self._overlay.watcher_max_age_seconds}s",
             )
         try:
-            verdicts = goal_verdicts(state, self._overlay, self._goal)
+            verdicts, rule_missing = goal_verdicts(state, self._overlay, self._goal)
         except WatcherFactsSourceError as exc:
             return self._fail(
                 request, EnumWatcherFactsFailureReason.GOAL_UNREADABLE, str(exc)
             )
         held = {key: why for key, why in verdicts.items() if why is not None}
-        try:
-            facts = map_watcher_state(state, self._overlay, self._required, held=held)
-            where = self._sink.write(facts)
-        except (OSError, WatcherFactsSourceError) as exc:
-            return self._fail(
-                request,
-                EnumWatcherFactsFailureReason.FACTS_UNWRITABLE,
-                f"{type(exc).__name__}: {exc}",
+        unusable = _open_prs(_table(state)[1], self._overlay)[2]
+        if unusable:
+            # Neither the facts file nor the written event can carry these.
+            _log.error(
+                "%d unusable open watcher entries are neither written nor held: %s",
+                len(unusable),
+                ", ".join(unusable),
             )
+        # OMN-28625: with no rule the facts hold every pull request, so writing them
+        # can let nothing land. They go before the bus, which may fail.
+        wrote: tuple[ModelLandingFacts, str] | None = None
+        unwritable: str | None = None
+        if rule_missing:
+            try:
+                wrote = self._write_facts(state, held)
+            except (OSError, WatcherFactsSourceError) as exc:
+                unwritable = f"{type(exc).__name__}: {exc}; {self._standing_file()}"
+        # OMN-20866: with a rule the judgments go first. One that is not acknowledged
+        # ends the pass in the failed event, with no facts file and no written event.
+        if self._overlay.goal_judged_topic is not None:
+            try:
+                for judged in _goal_judgments(
+                    state, self._overlay, verdicts, request.correlation_id, at
+                ):
+                    self._publisher.publish(self._overlay.goal_judged_topic, judged)
+            except Exception as exc:  # whatever the bus raises, it did not acknowledge
+                # An unwritable facts file is the worse failure and is reported instead.
+                if unwritable is None:
+                    return self._fail(
+                        request,
+                        EnumWatcherFactsFailureReason.GOAL_UNPUBLISHED,
+                        f"{type(exc).__name__}: {exc}",
+                    )
+        if unwritable is not None:
+            return self._fail(
+                request, EnumWatcherFactsFailureReason.FACTS_UNWRITABLE, unwritable
+            )
+        if wrote is None:
+            try:
+                wrote = self._write_facts(state, held)
+            except (OSError, WatcherFactsSourceError) as exc:
+                return self._fail(
+                    request,
+                    EnumWatcherFactsFailureReason.FACTS_UNWRITABLE,
+                    f"{type(exc).__name__}: {exc}",
+                )
+        facts, where = wrote
         written = ModelWatcherFactsWritten(
             correlation_id=request.correlation_id,
             tick=facts.tick,
@@ -463,11 +651,6 @@ class HandlerPrLandingWatcherFacts:
             goal_held=held,
         )
         self._publisher.publish(self._overlay.written_topic, written)
-        if self._overlay.goal_judged_topic is not None:
-            for judged in _goal_judgments(
-                state, self._overlay, verdicts, request.correlation_id, at
-            ):
-                self._publisher.publish(self._overlay.goal_judged_topic, judged)
         return ModelWatcherFactsResult(
             status=EnumWatcherFactsStatus.WRITTEN,
             correlation_id=request.correlation_id,
@@ -477,7 +660,10 @@ class HandlerPrLandingWatcherFacts:
 
 
 __all__: list[str] = [
+    "AtomicLandingFactsFile",
     "HandlerPrLandingWatcherFacts",
+    "InMemoryLandingFactsSink",
+    "build_watcher_facts_ports",
     "default_overlay",
     "map_watcher_state",
 ]
