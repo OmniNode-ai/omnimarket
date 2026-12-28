@@ -20,8 +20,9 @@ in a per-session history, deduplicated by run id, and handed to Claude oldest
 first on the prompts that reach it, in numbered parts when one is longer than
 Claude Code accepts in one field (OMN-28671). An exchange leaves the history
 only after its text was written out and flushed. A damaged history is never
-written over. While a delegation is running, or while more than one hand-over
-waits, a further prompt goes to Claude undelegated, so what waits stays bounded.
+written over, and the user is told which file holds delegation back. While a
+delegation is running, or while more than one hand-over waits, a further prompt
+goes to Claude undelegated, so what waits stays bounded.
 """
 
 from __future__ import annotations
@@ -304,7 +305,10 @@ def _compose(entries: list[dict[str, Any]]) -> tuple[str, int, int]:
             before = len(_parts(text[:told], 0, room))
             part = (before + 1, before + len(_parts(text, told, room)))
         rest = _block(entry, told, len(text), part)
-        if used + gap + units(rest) <= OUTPUT_BORDER:
+        # The room of a part is less than the room of a field: a rest counted as
+        # two parts can still fit one, and then goes out as the two its label says.
+        one_left = part is None or part[0] == part[1]
+        if one_left and used + gap + units(rest) <= OUTPUT_BORDER:
             blocks.append(rest)
             used += gap + units(rest)
             ended += 1
@@ -407,18 +411,29 @@ def notice_output(line: str) -> str:
     )
 
 
-def context_output(context: str) -> str:
-    """Context for Claude, never the hook envelope; nothing when there is none."""
-    if not context:
-        return ""
-    return json.dumps(
-        {
-            "hookSpecificOutput": {
-                "hookEventName": "UserPromptSubmit",
-                "additionalContext": context,
-            }
-        }
+def _damaged_notice(path: Path) -> str:
+    """What the user sees when a damaged history holds a prompt back (OMN-28671)."""
+    return (
+        f"onex left {path} unchanged because it cannot read it as a delegation "
+        "history, so this session's prompts are not delegated until you move "
+        "that file elsewhere."
     )
+
+
+def context_output(context: str, notice: str = "") -> str:
+    """Context for Claude and a line for the user, never the hook envelope;
+    nothing when there is neither."""
+    if not context and not notice:
+        return ""
+    output: dict[str, Any] = {}
+    if notice:
+        output["systemMessage"] = notice
+    if context:
+        output["hookSpecificOutput"] = {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": context,
+        }
+    return json.dumps(output)
 
 
 def _has_lone_surrogate(text: str) -> bool:
@@ -693,7 +708,12 @@ class HandlerPromptDelegate:
             detail=detail or (_HISTORY_DAMAGED if damaged else ""),
             model=model,
             run_id=run_id,
-            hook_output=context_output(context),
+            hook_output=context_output(
+                context,
+                notice=_damaged_notice(self._history_file(session_id))
+                if rule == _HISTORY_DAMAGED
+                else "",
+            ),
             receipt=receipt,
         )
 

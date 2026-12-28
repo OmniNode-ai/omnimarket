@@ -28,12 +28,20 @@ from omnimarket.nodes.node_hook_delegate_effect import cli_claude_hook
 from omnimarket.nodes.node_hook_delegate_effect.adapters.adapter_delegate_cli import (
     HandlerDelegateCli,
 )
+from omnimarket.nodes.node_hook_delegate_effect.container import build_prompt_handler
+from omnimarket.nodes.node_hook_delegate_effect.handlers import (
+    handler_prompt_delegate as prompt_module,
+)
+from omnimarket.nodes.node_hook_delegate_effect.handlers.cloud_route import (
+    CloudOutcome,
+)
 from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_prompt_delegate import (
     HandlerPromptDelegate,
 )
 from omnimarket.nodes.node_hook_delegate_effect.models import (
     EnumDelegateCliState,
     ModelDelegateCliRun,
+    ModelPromptDelegateRequest,
 )
 from omnimarket.projection import sqlite_database
 
@@ -122,7 +130,7 @@ def _hook(prompt: str = _PROMPT, session: str | None = _SESSION) -> str:
         cli_claude_hook.delegation_hook_command, input=json.dumps(event)
     )
     assert done.exit_code == 0, done.output
-    if not done.stdout:
+    if not done.stdout or "hookSpecificOutput" not in json.loads(done.stdout):
         return ""
     context = str(json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"])
     assert _units(context) <= _BORDER, "a field Claude Code would cut"
@@ -308,16 +316,9 @@ def test_delegated_exchange_whole_two_sessions(model: _Model) -> None:
 def test_delegated_exchange_whole_cloud_answer_without_run_id(
     model: _Model, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from omnimarket.nodes.node_hook_delegate_effect.handlers import (
-        handler_prompt_delegate as module,
-    )
-    from omnimarket.nodes.node_hook_delegate_effect.handlers.cloud_route import (
-        CloudOutcome,
-    )
-
     answer = _answer_of(24_213)
     monkeypatch.setattr(
-        module,
+        prompt_module,
         "cloud_first",
         lambda *_args: CloudOutcome(answer=answer, model="far", where="the lab"),
     )
@@ -599,12 +600,41 @@ def test_delegated_exchange_kept_damaged_file_is_never_written_over(
     path.parent.mkdir(parents=True)
     path.write_bytes(content.encode("utf-8", "surrogateescape"))
     before = path.read_bytes()
-    assert _hook() == ""
-    assert _hook("@claude go on") == ""
+    said = json.loads(_stdout())
+    assert list(said) == ["systemMessage"]
+    notice = said["systemMessage"]
+    assert str(path) in notice
+    assert "unchanged" in notice
+    assert "\n" not in notice
+    assert notice.endswith(".")
+    assert ". " not in notice, "one sentence"
+    assert _stdout("@claude go on") == ""
     assert model.calls == 0
     assert path.read_bytes() == before
     log = (path.parent.parent / "hooks/logs/pre-tool-delegation.log").read_text()
     assert "history_damaged" in log
+
+
+def _stdout(prompt: str = _PROMPT) -> str:
+    """The whole output of one run of the command."""
+    done = CliRunner().invoke(
+        cli_claude_hook.delegation_hook_command, input=_event(prompt)
+    )
+    assert done.exit_code == 0, done.output
+    return done.stdout
+
+
+def test_delegated_exchange_kept_damaged_file_moved_away_delegates_again(
+    model: _Model,
+) -> None:
+    """The way out the notice names works, and nothing is deleted for the user."""
+    model.answers = ["an answer"]
+    path = _seed("")
+    assert "systemMessage" in json.loads(_stdout())
+    assert path.read_text() == ""
+    path.rename(path.with_suffix(".aside"))
+    assert "an answer" in _hook()
+    assert model.calls == 1
 
 
 # --- the merge of old files -----------------------------------------------------
@@ -707,3 +737,217 @@ def test_delegated_exchange_kept_merge_keeps_a_told_mark(state: Path) -> None:
 
 def _rebuilt_loose(contexts: list[str]) -> str:
     return "".join(body for c in contexts for *_rest, body in _BLOCK.findall(c))
+
+
+# --- follow-ups of the outside reading -----------------------------------------
+
+
+def _drain(session: str = _SESSION) -> str:
+    """One hand-over, acknowledged as the hook does after writing it out."""
+    output, receipt = HandlerPromptDelegate.drain_history(session)
+    if not output:
+        return ""
+    assert receipt is not None
+    assert HandlerPromptDelegate.acknowledge(receipt)
+    return str(json.loads(output)["hookSpecificOutput"]["additionalContext"])
+
+
+_LABEL = re.compile(
+    r"--- exchange \w+ \([^\n]*?\) part (\d+) of (\d+): incomplete[^\n]*?; "
+    r"(more follows with a later hand-over|this is the last part) ---\n"
+    r"(.*?)\n--- end of exchange",
+    re.DOTALL,
+)
+
+
+def _walk(entry: dict[str, Any], border: int) -> list[int]:
+    """Drain one stored exchange and hold every part label against what really
+    follows; the marks the walk passed."""
+    text = str(entry["prompt"]) + _DIVIDER + str(entry["answer"])
+    path = _seed([entry])
+    path.with_suffix(".state").unlink(missing_ok=True)
+    told = start = int(entry.get("told", 0))
+    bodies: list[str] = []
+    labels: list[tuple[int, int]] = []
+    marks: list[int] = []
+    while context := _drain():
+        assert _units(context) <= border
+        found = _LABEL.findall(context)
+        if not found:
+            assert not bodies
+            assert not told
+            assert _rebuilt([context]) == [text]
+            return []
+        ((number, total, follows, body),) = found
+        bodies.append(body)
+        labels.append((int(number), int(total)))
+        waiting = _pending()
+        where = f"length {len(text)}, part {number} of {total}"
+        assert (follows == "more follows with a later hand-over") is bool(waiting), (
+            where
+        )
+        assert (int(number) < int(total)) is bool(waiting), where
+        if waiting:
+            marks.append(waiting[0]["told"])
+    assert "".join(bodies) == text[start:]
+    first = labels[0][0]
+    assert labels == [(first + i, labels[-1][1]) for i in range(len(labels))]
+    return marks
+
+
+@pytest.mark.parametrize(
+    "parts", [1, 2, 8, 9, 10, 11, 98, 99, 100, 101], ids=lambda n: f"border{n}"
+)
+def test_delegated_exchange_whole_part_labels_around_every_border(
+    monkeypatch: pytest.MonkeyPatch, parts: int
+) -> None:
+    """Part counts of one, two and three digits, every length around a border.
+    The hook's limit is made small so that 100 parts stay cheap."""
+    border = 600
+    monkeypatch.setattr(prompt_module, "OUTPUT_BORDER", border)
+    entry = {"run_id": "r", "model": "m", "prompt": "p", "answer": ""}
+    head = len("p" + _DIVIDER)
+    room = _walk({**entry, "answer": "x" * 2_000}, border)[0]
+    marks = _walk({**entry, "answer": "x" * (room * (parts + 1))}, border)
+    end = marks[parts - 1]
+    told = marks[parts - 3] if parts > 2 else 0
+    for length in range(end - 20, end + 40):
+        stored = {**entry, "answer": "x" * (length - head)}
+        _walk({**stored, "told": told} if told else stored, border)
+
+
+def test_delegated_exchange_whole_part_labels_at_the_real_limit() -> None:
+    """The last part of an answer near two full fields never announces more."""
+    for length in range(19_330, 19_370):
+        answer = _answer_of(length)
+        _walk(
+            {"run_id": "r", "model": "stand-in", "prompt": _PROMPT, "answer": answer},
+            _BORDER,
+        )
+
+
+def test_delegated_exchange_whole_gap_between_blocks_is_counted() -> None:
+    """Three exchanges in one field: the line ends between blocks count too."""
+
+    def hand_over(last: int) -> tuple[int, int]:
+        entries = [
+            {"run_id": f"r{i}", "model": "m", "prompt": "p", "answer": "x" * size}
+            for i, size in enumerate((3_000, 3_000, last))
+        ]
+        _seed(entries).with_suffix(".state").unlink(missing_ok=True)
+        context = _drain()
+        return _units(context), len(_BLOCK.findall(context))
+
+    size, blocks = hand_over(2_000)
+    assert blocks == 3
+    exact = 2_000 + _BORDER - size
+    for last in range(exact - 6, exact + 7):
+        units, blocks = hand_over(last)
+        assert units <= _BORDER
+        assert blocks == (3 if last <= exact else 2)
+        if last == exact:
+            assert units == _BORDER
+
+
+def test_delegated_exchange_kept_runner_that_never_acknowledges_consumes() -> None:
+    """A caller built with its own sensitivity check prints the output itself."""
+    _seed([{"prompt": "p", "answer": "told once"}])
+    request = ModelPromptDelegateRequest(prompt="@claude go on", session_id=_SESSION)
+    result = build_prompt_handler(sensitive=lambda _text: False).handle(request)
+    assert "told once" in result.hook_output
+    assert _pending() == []
+
+
+def test_delegated_exchange_kept_hook_command_consumes_only_after_output() -> None:
+    """Without that check, preparing the output consumes nothing."""
+    _seed([{"prompt": "p", "answer": "still waiting"}])
+    request = ModelPromptDelegateRequest(prompt="@claude go on", session_id=_SESSION)
+    result = build_prompt_handler().handle(request)
+    assert "still waiting" in result.hook_output
+    assert [e["answer"] for e in _pending()] == ["still waiting"]
+
+
+def test_delegated_exchange_kept_merge_skips_the_shared_file_without_conflict(
+    state: Path,
+) -> None:
+    """Two shared files that would join cleanly are still not joined."""
+    old = _old(state, []).with_name(_history("").name)
+    old.write_text(json.dumps([{"run_id": "a", "prompt": "p", "answer": "old"}]))
+    shared = _seed([{"run_id": "b", "prompt": "p", "answer": "new"}], session="")
+    before = (old.read_text(), shared.read_text())
+    assert move_old_prompt_history() == 0
+    assert (old.read_text(), shared.read_text()) == before
+
+
+def test_delegated_exchange_kept_merge_keeps_the_old_file_if_not_read_back(
+    state: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    old = _old(state, [_copy("prompt", "answer")])
+    _seed([])
+    before = old.read_text()
+    monkeypatch.setattr(
+        prompt_module, "_write_json", lambda path, _value: path.write_text("[")
+    )
+    with caplog.at_level(logging.WARNING):
+        assert move_old_prompt_history() == 0
+    assert old.read_text() == before
+    assert "not read back" in caplog.text
+
+
+def _cloud(
+    monkeypatch: pytest.MonkeyPatch, answer: str, during: Any = lambda: None
+) -> None:
+    def run(*_args: object) -> CloudOutcome:
+        during()
+        return CloudOutcome(answer=answer, model="far", where="the lab")
+
+    monkeypatch.setattr(prompt_module, "cloud_first", run)
+
+
+def _successor_takes_over() -> None:
+    """Another hook of this session holds the reservation now."""
+    path = _history().with_suffix(".state")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    held = {"owner": "successor", "until": time.time() + 60}
+    path.write_text(json.dumps({"consumed": 0, "reservation": held}))
+
+
+def _holder() -> str:
+    state = json.loads(_history().with_suffix(".state").read_text())
+    return str((state["reservation"] or {}).get("owner", ""))
+
+
+def test_delegated_exchange_kept_cloud_answer_says_when_storing_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _cloud(monkeypatch, _answer_of(24_213))
+    real = Path.replace
+
+    def refuse(self: Path, target: Any) -> Any:
+        if str(target).endswith(".json") and "claude_prompt_history" in str(target):
+            raise OSError("full")
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "replace", refuse)
+    turn = _hook()
+    assert "ask again" in turn
+    assert "later hand-overs" not in turn
+
+
+def test_delegated_exchange_kept_cloud_answer_of_a_late_owner_is_not_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _cloud(monkeypatch, "late cloud answer", _successor_takes_over)
+    turn = _hook()
+    assert "late cloud answer" in turn
+    assert "could not" in turn
+    assert _pending() == []
+
+
+def test_delegated_exchange_kept_a_successors_reservation_stays(
+    model: _Model,
+) -> None:
+    model.answers = ["late"]
+    model.during = [_successor_takes_over]
+    _hook()
+    assert _holder() == "successor"

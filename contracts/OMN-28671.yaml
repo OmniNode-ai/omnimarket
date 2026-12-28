@@ -65,6 +65,28 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_hook_delegate_effect/test_delegated_exchange_omn28671.py -q --no-cov -n 0 -p no:randomly -k delegated_exchange_kept
         cwd: .
+  - id: dod-omn28671-followups-part-labels
+    description: >-
+      At every length around a part border, with one, two and three digits in the number of parts, a label says more
+      follows only when more follows, and the line ends between blocks are counted against the field limit.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_hook_delegate_effect/test_delegated_exchange_omn28671.py -q --no-cov -n 0 -p no:randomly -k "part_labels or gap_between"
+        cwd: .
+  - id: dod-omn28671-followups-kept
+    description: >-
+      A damaged history is named to the user and left as it is; the runner, the merge, the cloud answer and the
+      reservation each keep what they must.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_hook_delegate_effect/test_delegated_exchange_omn28671.py -q --no-cov -n 0 -p no:randomly -k "damaged or runner or consumes or shared_file or read_back or cloud_answer or successors"
+        cwd: .
   - id: dod-omn28671-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
