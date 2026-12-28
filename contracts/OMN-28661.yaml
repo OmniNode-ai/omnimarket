@@ -13,6 +13,26 @@ delivers: [AC1, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28661-refused-answer:
+    - label: "AC1"
+      criterion_hash: "sha256:e4f5977dacc168ec7735572bf696e7e87fb39a7fefc1e6cdab21227b920d0955"
+      proposed_by: "lane=q-rsd-editveto-0115"
+      accepted_by: "lane=q-rsd-vetoreader2-0810"
+      accepted_at: "2026-12-28T09:03:25Z"
+    dod-omn28661-ungraded-receipt-refused:
+    - label: "AC1"
+      criterion_hash: "sha256:e4f5977dacc168ec7735572bf696e7e87fb39a7fefc1e6cdab21227b920d0955"
+      proposed_by: "lane=q-rsd-vetofix-0600"
+      accepted_by: "lane=q-rsd-vetoreader2-0810"
+      accepted_at: "2026-12-28T09:03:25Z"
+    dod-omn28661-loop-ends-right:
+    - label: "AC3"
+      criterion_hash: "sha256:e5fbd136be13e4d80aacb96548b3de8105c193d215ccd08ea0727d76957addce"
+      proposed_by: "lane=q-rsd-editveto-0115"
+      accepted_by: "lane=q-rsd-vetoreader2-0810"
+      accepted_at: "2026-12-28T09:03:25Z"
 requirements:
   - id: req-omn28661-answer-proof
     statement: A turn acts only on an answer proven to be the graded answer of its own run.
