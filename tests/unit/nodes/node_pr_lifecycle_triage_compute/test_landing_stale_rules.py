@@ -347,7 +347,7 @@ def test_the_bound_is_the_contracts_pending_required_setting() -> None:
 def test_a_contract_without_a_pending_required_setting_is_refused(
     declared: str, missing: str
 ) -> None:
-    with pytest.raises(ValueError, match=missing):
+    with pytest.raises(ValueError, match=f"declares no pending_required.{missing}"):
         load_pending_required_policy("pending_required:\n" + declared)
 
 

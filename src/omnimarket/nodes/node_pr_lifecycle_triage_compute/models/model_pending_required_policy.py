@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, Json
 
 
 class ModelPendingRequiredPolicy(BaseModel):
@@ -14,7 +14,7 @@ class ModelPendingRequiredPolicy(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     bound_minutes: float = Field(..., gt=0)
-    summed_checks: dict[str, str]
+    summed_checks: Json[dict[str, str]]
 
 
 __all__: list[str] = ["ModelPendingRequiredPolicy"]

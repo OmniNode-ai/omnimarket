@@ -15,7 +15,6 @@ running although it started after the summary ended red. It holds under the same
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable, Mapping
 from datetime import datetime
@@ -57,7 +56,7 @@ def load_pending_required_policy(
         raise ValueError("contract declares no pending_required.summed_checks")
     return ModelPendingRequiredPolicy(
         bound_minutes=float(found.group(1)),
-        summed_checks=json.loads(summed.group(1)),
+        summed_checks=summed.group(1),
     )
 
 
