@@ -7,12 +7,32 @@ summary: >-
   The reading of the measured limit of a code job carries the revision and the digest of the settings record it was read
   from, taken in the one read of that record. A record that names another overlay, or whose revision or digest does not
   fit, reads as an unknown limit. The identity rule is a validator of a typed record model. The hosted check of
-  AC3 compares with the answer of a store class; the live read on a lab host is recorded in the pull request. No second
-  worker has checked any criterion yet.
+  AC3 compares with the answer of a store class; the live read on a lab host is recorded in the pull request. A second
+  worker accepted AC1, AC2 and AC3 at head 656caa43a806750f4f30ecf6ec532413e0b4d40b.
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28659-limit-revision:
+      - label: AC1
+        criterion_hash: "sha256:7975caf9f2f80fdccc53db6b5feaf710f0d57fd653236f8df7037bf11dde7104"
+        proposed_by: lane=q-rsd-limitrev-0045
+        accepted_by: lane=q-rsd-limitrevreader-0210
+        accepted_at: "2026-12-28T02:56:00Z"
+    dod-omn28659-record-identity:
+      - label: AC2
+        criterion_hash: "sha256:8661d0030dc861e2aa4d60d00f5abbf468bc50e133c5112e42b9b889d4efe6a2"
+        proposed_by: lane=q-rsd-limitrev-0045
+        accepted_by: lane=q-rsd-limitrevreader-0210
+        accepted_at: "2026-12-28T02:56:00Z"
+    dod-omn28659-store-answer:
+      - label: AC3
+        criterion_hash: "sha256:396916601668ea098fc8cfbd4fc560a99f4682f6813fc5ba82d13f6dcee99e2b"
+        proposed_by: lane=q-rsd-limitrev-0045
+        accepted_by: lane=q-rsd-limitrevreader-0210
+        accepted_at: "2026-12-28T02:56:00Z"
 requirements:
   - id: req-omn28659-limit-revision
     statement: A code job's measured limit says which stored revision it came from.
