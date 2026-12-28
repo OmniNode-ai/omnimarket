@@ -14,6 +14,14 @@ delivers: [AC1, AC2, AC3, AC4]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events]
+context:
+  ac_binding_provenance:
+    dod-omn28609-change-before-send:
+      - label: AC3
+        criterion_hash: "sha256:533b714df51667d327ffed3fc2f4d43ed517f00ea79f1ede7e122eac9f2caca4"
+        proposed_by: lane=q-rsd-windowfinish-0745
+        accepted_by: lane=q-rsd-windowreader-1030
+        accepted_at: "2026-12-28T12:45:20Z"
 requirements:
   - id: req-omn28609-limited-writes
     statement: The lander can be limited to one granted change at one head.
