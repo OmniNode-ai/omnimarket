@@ -8,9 +8,18 @@ caller, and is compared with a limit the settings store holds per served model. 
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    model_validator,
+)
+
+from omnimarket.models.overlay_store.model_overlay_store import document_digest
 
 
 class EnumCodeNodeKind(StrEnum):
@@ -120,6 +129,48 @@ class EnumCodeLimitState(StrEnum):
     UNKNOWN = "unknown"
 
 
+#: The settings store record that holds the limits, per served model.
+CODE_ANSWER_LIMITS_OVERLAY_ID = "code_answer_size_limits"
+
+
+class ModelCodeLimitRecord(BaseModel):
+    """The settings store's record of the limits, as far as the limit's reader takes it (OMN-28659).
+
+    The digest is checked as ``ModelOverlayStoreRecord`` checks it. A record that names no overlay, or states no
+    revision, gives neither revision nor digest.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    document: dict[str, JsonValue]
+    limits: ModelCodeAnswerLimits
+    overlay_id: str | None = None
+    revision: int | None = Field(default=None, ge=0, strict=True)
+    digest: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _unnamed_gives_no_identity(cls, data: object) -> object:
+        if not isinstance(data, Mapping):
+            return data
+        document = data.get("document")
+        named = data if "overlay_id" in data else {"document": document}
+        return {**named, "limits": document}
+
+    @model_validator(mode="after")
+    def _identity_fits(self) -> ModelCodeLimitRecord:
+        stated = self.model_fields_set
+        if "overlay_id" in stated and self.overlay_id != CODE_ANSWER_LIMITS_OVERLAY_ID:
+            raise ValueError("the record names another overlay")
+        if "digest" in stated and self.digest != document_digest(self.document):
+            raise ValueError("the digest is not the document's hash")
+        if "revision" not in stated:
+            return self.model_copy(update={"digest": None})
+        if self.revision is None or "digest" not in stated:
+            raise ValueError("a revision is a whole number beside a digest")
+        return self
+
+
 class ModelCodeLimitReading(BaseModel):
     """What the settings store said about one model's limit."""
 
@@ -133,6 +184,9 @@ class ModelCodeLimitReading(BaseModel):
         description="Why the limit is unknown. store_not_declared: no store could be "
         "named, so nothing was asked; no_record: a store answered and holds none.",
     )
+    #: Both from the record the limit was read from, or neither. A reader built before OMN-28659 refuses them.
+    revision: int | None = Field(default=None, ge=0)
+    digest: str | None = Field(default=None, min_length=64, max_length=64)
 
     @model_validator(mode="after")
     def _validate_state(self) -> ModelCodeLimitReading:
@@ -141,6 +195,9 @@ class ModelCodeLimitReading(BaseModel):
             self.reason
         ):
             raise ValueError("a stored limit has a value; an unknown one has a reason")
+        given = self.revision is not None
+        if given != (self.digest is not None) or (given and not stored):
+            raise ValueError("revision and digest come together, on a stored limit")
         return self
 
 
@@ -172,6 +229,7 @@ class ModelCodeSource(BaseModel):
 
 
 __all__ = [
+    "CODE_ANSWER_LIMITS_OVERLAY_ID",
     "EnumCodeFit",
     "EnumCodeLimitState",
     "EnumCodeNodeKind",
@@ -179,6 +237,7 @@ __all__ = [
     "ModelCodeAnswerLimits",
     "ModelCodeInterface",
     "ModelCodeLimitReading",
+    "ModelCodeLimitRecord",
     "ModelCodeMeasure",
     "ModelCodeName",
     "ModelCodeNameSize",
