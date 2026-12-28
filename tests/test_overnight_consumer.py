@@ -152,7 +152,7 @@ class TestOvernightInvokeWiring:
                 "skip_nightly_loop": False,
                 "skip_build_loop": True,
                 "skip_merge_sweep": True,
-                "dry_run": True,
+                "dry_run": False,
                 "enable_self_loop": False,
                 "loop_delay_seconds": 60,
             }
@@ -203,7 +203,7 @@ class TestOvernightInvokeWiring:
                     "skip_nightly_loop": False,
                     "skip_build_loop": True,
                     "skip_merge_sweep": True,
-                    "dry_run": True,
+                    "dry_run": False,
                     "enable_self_loop": False,
                     "loop_delay_seconds": 60,
                 }

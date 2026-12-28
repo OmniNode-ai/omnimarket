@@ -15,8 +15,6 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
-
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
@@ -25,29 +23,13 @@ from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerQueryKind,
     ModelWorkLedgerQueryRequest,
 )
+from omnimarket.models.work_ledger_rows_window_overlay import ModelRowsWindowOverlay
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
     read_contract,
 )
 
 NODE_NAME = "node_work_ledger_query_effect"
 OVERLAY_FILE_ENV = "ONEX_LEDGER_QUERY_OVERLAY"
-
-
-class ModelRowsWindowOverlay(BaseModel):
-    """The deployment fact of the bounded rows window; no key has a default."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    default_rows_window_days: int = Field(ge=1)
-    # The default count cap of a rows read; absent means the contract's rows_default_limit.
-    default_rows_limit: int | None = Field(default=None, ge=1)
-    # The held rows window (OMN-24031): optional, read by work_ledger_rows_window_cache; absent
-    # means the contract's work_ledger_query.rows_window_cache values.
-    rows_window_cache_ttl_seconds: int | None = Field(default=None, ge=1)
-    rows_window_cache_max_windows: int | None = Field(default=None, ge=1)
-    rows_window_cache_max_read_windows: int | None = Field(default=None, ge=1)
-    # The longest window a read may ask for (OMN-26609); absent means the contract's rows_max_window_days.
-    max_rows_window_days: int | None = Field(default=None, ge=1)
 
 
 def _contract_window_days(contract_path: Path) -> int:

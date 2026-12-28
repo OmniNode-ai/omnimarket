@@ -14,6 +14,17 @@ from omnimarket.inference.protocol_config import (
 )
 
 
+def _with_code_fence_suffix(system_prompt: str) -> str:
+    """The base prompt plus the one-fence directive of lab code calls (OMN-18925)."""
+    profile = next(
+        p
+        for p in load_inference_protocol_config().profiles
+        if p.profile_id == "lab-code-one-fence"
+    )
+    assert profile.directive is not None
+    return f"{system_prompt}{profile.directive.separator}{profile.directive.text}"
+
+
 def test_default_protocol_config_loads_and_suppresses_qwen_test_reasoning() -> None:
     config = load_inference_protocol_config()
 
@@ -25,7 +36,9 @@ def test_default_protocol_config_loads_and_suppresses_qwen_test_reasoning() -> N
         config=config,
     )
 
-    assert system_prompt == "You are a test generation assistant."
+    assert system_prompt == _with_code_fence_suffix(
+        "You are a test generation assistant."
+    )
     assert prompt.startswith("/no_think\n")
     assert prompt.endswith("Write pytest unit tests for normalize_status.")
 
@@ -64,7 +77,9 @@ def test_default_protocol_config_adds_qwen_provider_non_thinking_options() -> No
         backend_id="local-coder",
     )
 
-    assert system_prompt == "You are a production-quality code generation assistant."
+    assert system_prompt == _with_code_fence_suffix(
+        "You are a production-quality code generation assistant."
+    )
     assert prompt.startswith("/no_think\n")
     assert request_options == {"chat_template_kwargs": {"enable_thinking": False}}
 
@@ -206,7 +221,7 @@ def test_qwen_no_think_task_types_gate_code_generation_independent_of_prompt() -
         backend_id="local-coder",
     )
 
-    assert system_prompt == "You are a helpful assistant."
+    assert system_prompt == _with_code_fence_suffix("You are a helpful assistant.")
     assert prompt.startswith("/no_think\n")
     assert request_options == {"chat_template_kwargs": {"enable_thinking": False}}
 
