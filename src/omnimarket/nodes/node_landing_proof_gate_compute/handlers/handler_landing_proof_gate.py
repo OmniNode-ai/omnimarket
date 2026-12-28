@@ -63,6 +63,8 @@ class _HeadLabLineRule(ModelLabLineRule):
             frozenset(name.lower() for side, name in given if side.lower() == "base"),
         )
         claim = re.sub(rf"{self.lab_start}\s*:?", "", said, count=1)
+        # The cell that opens the line is a clause of its own: it marks nothing behind it, and it states no result.
+        claim = re.sub(self.lab_head_cell, "", claim)
         clauses = re.split(self.lab_clause_split, claim)
         # A denied pass and a nonzero result code are read by the same clause rule, as a second reading that adds
         # failures: one pattern with them could let a part inherit a base mark it did not have before.

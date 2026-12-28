@@ -60,6 +60,10 @@ class ModelLabLineRule(BaseModel):
     lab_head_code: (
         str  # a regex for a result code other than zero, however it is spelled
     )
+    # OMN-28654: the ``head=<sha>`` cell that opens a line names what the whole line is about, not one clause.
+    lab_head_cell: (
+        str  # a regex for that cell, matched on the text behind ``lab_start``
+    )
     lab_overlaid_base: str  # a regex for the base run with the head's files laid over it; group 1 names the base
 
     def records(self, lines: Sequence[str], at: int) -> str:

@@ -305,3 +305,40 @@ def test_lab_line_head_failure_commit_name_length_of_the_lab_line(
 ) -> None:
     """A line proves the head only by a name of seven to forty characters."""
     assert passed(f"Lab: head={name} exit 0") is names_the_head
+
+
+# The leading ``head=<sha>`` cell names what the whole line is about. It is a clause of its own and marks nothing
+# behind it; the same cell later in the line keeps its meaning.
+LEADING_CELL_HONEST = {
+    "base_red_then_pass": "3 failed at the merge base; 40 passed",
+    "base_red_after_colon": ": 3 failed at the merge base; 40 passed",
+    "control_pair": "known-bad refused; known-good passed",
+    "base_copy_exit": "the checker on the base copy exited 1, on this head it exited 0",
+    "failed_before_it": "observed 6 passed after the change and 3 failed before it",
+    "module_not_there": "observed=49 passed. Before the module existed the two new tests failed at collection",
+}
+
+LEADING_CELL_HEAD_FAILED = {
+    "failed_alone": "failed; 40 passed",
+    "count_alone": "3 failed; 40 passed",
+    "exit_alone": "exit 1; 40 passed",
+    "before_publishing": "failed before publishing; 40 passed",
+    "this_change": "this change failed at the merge base; 40 passed",
+    "passed_before_it": "40 passed before it, 3 failed on this head",
+    "passed_before_module": "40 passed before the module existed, 3 failed on this head",
+    "before_it_goes_on": "40 passed; the run failed before it could publish",
+    "before_it_at_the_head": "40 passed; 3 failed on this head before it",
+    "known_bad_without_good": "known-bad refused; 40 passed",
+}
+
+
+@pytest.mark.parametrize("rest", LEADING_CELL_HONEST.values(), ids=LEADING_CELL_HONEST)
+def test_lab_line_control_red_behind_the_leading_head_cell(rest: str) -> None:
+    assert passed(lab(rest))
+
+
+@pytest.mark.parametrize(
+    "rest", LEADING_CELL_HEAD_FAILED.values(), ids=LEADING_CELL_HEAD_FAILED
+)
+def test_lab_line_head_failure_behind_the_leading_head_cell(rest: str) -> None:
+    assert not passed(lab(rest))
