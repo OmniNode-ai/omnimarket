@@ -11,6 +11,14 @@ delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28669-write-answer-matches-state:
+      - label: AC3
+        criterion_hash: "sha256:44d8d6b46d41f9f45f9cc63569b054528231ce4ca6fde8ae02a98bddc81dc057"
+        proposed_by: "lane=q-rsd-writereceipt-0210"
+        accepted_by: "lane=q-rsd-receiptreader-0345"
+        accepted_at: "2026-12-28T04:39:46Z"
 requirements:
   - id: req-omn28669-write-answer
     statement: The code generator ends completed only when the files its state describes were written.
