@@ -33,6 +33,18 @@ context:
         proposed_by: "lane=q-rsd-goalbind-0945"
         accepted_by: "lane=q-rsd-goalbindreader-1130"
         accepted_at: "2026-12-27T12:25:05Z"
+    dod-omn28612-replay:
+      - label: "AC4"
+        criterion_hash: "sha256:bb68170abccdf2bdb12d8980ed3b2feaf98e84f5c67f343e6a35ff4c7ccc2e39"
+        proposed_by: "lane=q-rsd-goaljoin-1610"
+        accepted_by: "lane=q-rsd-goalreplayreader2-0615"
+        accepted_at: "2026-12-28T07:00:27Z"
+    dod-omn28612-replay-planted-faults:
+      - label: "AC4"
+        criterion_hash: "sha256:bb68170abccdf2bdb12d8980ed3b2feaf98e84f5c67f343e6a35ff4c7ccc2e39"
+        proposed_by: "lane=q-rsd-goalreplay-0310"
+        accepted_by: "lane=q-rsd-goalreplayreader2-0615"
+        accepted_at: "2026-12-28T07:00:27Z"
 requirements:
   - id: req-omn28612-goal-binding
     statement: A landing command and its flight say which goal judgment they were made from.
