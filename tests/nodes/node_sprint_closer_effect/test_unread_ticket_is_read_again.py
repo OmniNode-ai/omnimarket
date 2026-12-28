@@ -643,3 +643,55 @@ def test_dry_run_places_marking_at_once_lose_no_mark(
         list(places.map(lambda t: sources.run_ticket(DRY, t), SEVEN))
 
     assert sorted(_dry_order(tmp_path).values()) == list(range(1, 8))
+
+
+def _live_bytes(state_dir: Path) -> dict[str, bytes]:
+    return {name: entry[0] for name, entry in _order_files(state_dir).items()}
+
+
+def _previewed_and_control(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: Any
+) -> tuple[Path, Path]:
+    """Two state folders with the same live run; one then has two previews: the
+    first is refused OMN-2 and OMN-3, the second reads OMN-3 and no other."""
+    previewed, control = tmp_path / "previewed", tmp_path / "control"
+    for folder in (previewed, control):
+        folder.mkdir()
+        sources, tracker, _ = _recorded(folder)
+        tracker.refused = {"OMN-4"}
+        entry(sources, folder, monkeypatch, live=True, named=())
+    sources, tracker, _ = _recorded(previewed)
+    tracker.refused = {"OMN-2", "OMN-3"}
+    entry(sources, previewed, monkeypatch, live=False, named=())
+    tracker.refused = set()
+    entry(sources, previewed, monkeypatch, live=False, named=("OMN-3",))
+    return previewed, control
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+def test_dry_run_keeps_its_own_order_and_leaves_the_live_unread_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: Any
+) -> None:
+    previewed, control = _previewed_and_control(tmp_path, monkeypatch, entry)
+
+    assert _live_bytes(previewed) == _live_bytes(control)
+
+    reads = []
+    for folder in (previewed, control):
+        sources, _, log = _recorded(folder)
+        entry(sources, folder, monkeypatch, live=True, named=())
+        reads.append(_reads(log))
+    assert reads[0] == reads[1]
+    assert _live_bytes(previewed) == _live_bytes(control)
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+def test_dry_run_keeps_its_own_order_with_its_other_unread_ticket_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: Any
+) -> None:
+    previewed, _ = _previewed_and_control(tmp_path, monkeypatch, entry)
+    sources, _, log = _recorded(previewed)
+
+    entry(sources, previewed, monkeypatch, live=False, named=())
+
+    assert _reads(log)[0] == "OMN-2"
