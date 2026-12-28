@@ -13,6 +13,48 @@ delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28654-head-failure:
+      - label: AC1
+        criterion_hash: "d6029d953d01f6942b67e25ca4f9d703dad639512982615d3cd76aaafd337de0"
+        proposed_by: "actor=codex"
+        accepted_by: "lane=q-rsd-proofjoinreader2-1350"
+        accepted_at: "2026-12-28T14:21:13Z"
+    dod-omn28654-denied-pass-and-result-code:
+      - label: AC1
+        criterion_hash: "d6029d953d01f6942b67e25ca4f9d703dad639512982615d3cd76aaafd337de0"
+        proposed_by: "actor=codex"
+        accepted_by: "lane=q-rsd-proofjoinreader2-1350"
+        accepted_at: "2026-12-28T14:21:13Z"
+    dod-omn28654-control-red:
+      - label: AC2
+        criterion_hash: "5b0687ab234a4b8540469b3b9cff608a9e78e61d66f5dc59cb58c1af58755d9b"
+        proposed_by: "actor=codex"
+        accepted_by: "lane=q-rsd-proofjoinreader2-1350"
+        accepted_at: "2026-12-28T14:21:13Z"
+    dod-omn28654-name-length-and-handed-rule:
+      - label: AC1
+        criterion_hash: "d6029d953d01f6942b67e25ca4f9d703dad639512982615d3cd76aaafd337de0"
+        proposed_by: "lane=q-rsd-prooltest-0755"
+        accepted_by: "lane=q-rsd-proofjoinreader2-1350"
+        accepted_at: "2026-12-28T14:21:13Z"
+      - label: AC2
+        criterion_hash: "5b0687ab234a4b8540469b3b9cff608a9e78e61d66f5dc59cb58c1af58755d9b"
+        proposed_by: "lane=q-rsd-prooltest-0755"
+        accepted_by: "lane=q-rsd-proofjoinreader2-1350"
+        accepted_at: "2026-12-28T14:21:13Z"
+    dod-omn28654-leading-head-cell:
+      - label: AC1
+        criterion_hash: "d6029d953d01f6942b67e25ca4f9d703dad639512982615d3cd76aaafd337de0"
+        proposed_by: "lane=q-rsd-proofhead-1115"
+        accepted_by: "lane=q-rsd-proofjoinreader2-1350"
+        accepted_at: "2026-12-28T14:21:13Z"
+      - label: AC2
+        criterion_hash: "5b0687ab234a4b8540469b3b9cff608a9e78e61d66f5dc59cb58c1af58755d9b"
+        proposed_by: "lane=q-rsd-proofhead-1115"
+        accepted_by: "lane=q-rsd-proofjoinreader2-1350"
+        accepted_at: "2026-12-28T14:21:13Z"
 requirements:
   - id: req-omn28654-head-failure
     statement: A Lab line whose own words say that the head failed records no pass.
