@@ -6,8 +6,9 @@ Units job-log-filler-systemd and landing-join-j8-systemd must render with the li
 'ExecCondition=/usr/bin/systemctl --user -q is-active onex-pr-watcher-serve.service'.
 A control unit (overlay-store-refresh-systemd) must not contain that line.
 
-review-gate-context-probe-systemd starts where this host writes the PR state: several hosts run the watcher
-serve unit and one writes, so its rendered condition reads the host's own tick record and is run here.
+review-gate-context-probe-systemd starts while the state file it reads carries a
+last_tick under the declared age, and only the one host named by watcher_serve_host
+installs it. Its rendered condition reads that state file and is run here.
 """
 
 from __future__ import annotations
@@ -100,6 +101,8 @@ def render_probe(tmp_path: Path) -> str:
         base.request(
             tmp_path,
             unit=PROBE_UNIT,
+            host_name="host-a",
+            watcher_serve_host="host-a",
             path_overrides={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "skill_roots")},
         ),
         load_units()[PROBE_UNIT],
@@ -120,42 +123,32 @@ def start_condition(service: str) -> int:
     return subprocess.run(shlex.split(line), check=False).returncode
 
 
-def write_ticks(tmp_path: Path, *rows: tuple[int, bool]) -> None:
-    """The host's own tick record, one row per (age in seconds, read_only)."""
+def write_state(tmp_path: Path, age: int) -> None:
+    """The PR state file, with last_tick age seconds old."""
     root = Path(base.request(tmp_path, unit=PROBE_UNIT).registry_root)
-    path = root / ".claude_scratch" / "pr-watcher" / "ticks.jsonl"
+    path = root / ".claude_scratch" / "pr-watcher" / "state.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = []
-    for age, read_only in rows:
-        stamp = datetime.now(UTC) - timedelta(seconds=age)
-        row: dict[str, object] = {"ts": stamp.strftime("%Y-%m-%dT%H:%M:%SZ")}
-        if read_only:
-            row["read_only"] = True
-        lines.append(json.dumps(row))
-    path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    stamp = datetime.now(UTC) - timedelta(seconds=age)
+    path.write_text(
+        json.dumps({"last_tick": stamp.strftime("%Y-%m-%dT%H:%M:%SZ")}),
+        encoding="utf-8",
+    )
 
 
-@pytest.mark.parametrize(
-    "rows",
-    [
-        pytest.param(None, id="copy-only-no-tick-record"),
-        pytest.param((), id="empty-tick-record"),
-        pytest.param(((900, False),), id="former-writer-stale-row"),
-        pytest.param(((120, False), (30, True)), id="last-tick-may-not-write"),
-    ],
-)
-def test_probe_skips_on_a_host_that_does_not_write_the_state(
-    tmp_path: Path, rows: tuple[tuple[int, bool], ...] | None
-) -> None:
-    if rows is not None:
-        write_ticks(tmp_path, *rows)
+@pytest.mark.parametrize("age", [900, 480])
+def test_probe_skips_when_state_is_stale(tmp_path: Path, age: int) -> None:
+    write_state(tmp_path, age)
+    assert 1 <= start_condition(render_probe(tmp_path)) <= 254
+
+
+def test_probe_skips_when_state_is_missing(tmp_path: Path) -> None:
     assert 1 <= start_condition(render_probe(tmp_path)) <= 254
 
 
 def test_probe_starts_on_the_writing_host_and_its_last_result_is_ok(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    write_ticks(tmp_path, (900, True), (60, False))
+    write_state(tmp_path, 60)
     service = render_probe(tmp_path)
     assert start_condition(service) == 0
 
