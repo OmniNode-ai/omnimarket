@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Synthetic values. The deployment's overlay lives at <root>/node_gateway_run_dashboard_probe_effect/overlay.yaml under a
+# root named in ONEX_SKILL_OVERLAY_ROOTS. It names where the key is saved, never the key.
+job_id: gateway_run_dashboard_probe
+# A day at least: every run is one paid request.
+run_interval_seconds: 86400
+grace_seconds: 3600
+state_dir: /example/state/gateway-run-dashboard-probe
+history_keep: 60
+probe:
+  base_url: https://gateway.example.com
+  # The onex folder whose cloud key was saved with Set up cloud in the onex TUI.
+  customer_onex_home: /example/home/.onex
+  onex_bin_dir: /example/venv/bin
+  chrome_binary: /usr/bin/google-chrome
+  # A finished run of another tenant on the same gateway.
+  other_tenant_workflow_id: 00000000-0000-4000-8000-000000000000
+  onex_timeout_seconds: 300
+  page_timeout_seconds: 20
+  page_poll_seconds: 0.1
