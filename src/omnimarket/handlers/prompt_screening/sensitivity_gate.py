@@ -97,7 +97,8 @@ _RE_SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b", re.A)
 # Gate
 # ---------------------------------------------------------------------------
 
-_CHECKS: list[tuple[re.Pattern[str], str]] = [
+#: A key, a password or a token. The lines of a file are asked these too (OMN-28191).
+SECRET_CHECKS: tuple[tuple[re.Pattern[str], str], ...] = (
     (_RE_BEARER, "Bearer token detected"),
     (_RE_SK_PREFIX, "Secret key (sk-) detected"),
     (_RE_PK_PREFIX, "Public/private key (pk_) detected"),
@@ -109,10 +110,13 @@ _CHECKS: list[tuple[re.Pattern[str], str]] = [
     (_RE_PRIVATE_KEY, "PEM private key block detected"),
     (_RE_PASSWORD_KV, "Password or secret in key=value form"),
     (_RE_ENV_SENSITIVE, "Sensitive environment variable assignment"),
+)
+_CHECKS: tuple[tuple[re.Pattern[str], str], ...] = (
+    *SECRET_CHECKS,
     (_RE_EMAIL, "Email address (PII) detected"),
     (_RE_PHONE_US, "Phone number (PII) detected"),
     (_RE_SSN, "Social Security Number (PII) detected"),
-]
+)
 
 
 class SensitivityGate:
