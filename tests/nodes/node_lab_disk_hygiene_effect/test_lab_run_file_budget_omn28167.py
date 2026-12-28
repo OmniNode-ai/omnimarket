@@ -5,20 +5,24 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
-from pydantic import SecretStr
 
 from omnimarket.nodes.node_lab_work_unit_effect import protocols
 from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect import (
     HandlerLabWorkUnitEffect,
+)
+from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_settings import (
+    ModelLabWorkSettings,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     EnumLabWorkUnitStatus,
@@ -31,12 +35,16 @@ pytestmark = pytest.mark.unit
 REASON = "file-entry-budget-exceeded"
 
 
-class _Store:
-    def __init__(self, value: str | None) -> None:
-        self.value = value
+def _reader(value: str | None) -> Callable[[str], ModelLabWorkSettings]:
+    """A stored record holding ``value`` as the budget, read as the store's document is read."""
 
-    async def read(self, folder: str, name: str) -> SecretStr | None:
-        return None if self.value is None else SecretStr(self.value)
+    def read(overlay_id: str) -> ModelLabWorkSettings:
+        document: dict[str, object] = {}
+        if value is not None:
+            document["file_entry_budget"] = int(value) if value.isdigit() else value
+        return ModelLabWorkSettings.model_validate_json(json.dumps(document))
+
+    return read
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -57,6 +65,7 @@ def _run(
     budget: str | None,
     kind: str = "test",
     timeout: int = 60,
+    stored: bool = True,
 ) -> ModelLabWorkUnitReceipt:
     origin = tmp_path / "origin" / "OmniNode-ai" / "demo.git"
     origin.mkdir(parents=True)
@@ -72,7 +81,8 @@ def _run(
             tmp_path / "work", url_base=f"file://{tmp_path / 'origin'}"
         ),
         allowed_executables=frozenset({Path(sys.executable).name}),
-        settings_store=_Store(budget),
+        # stored=False: the handler's own read of the settings store.
+        **({"settings_reader": _reader(budget)} if stored else {}),
     )
     request = ModelLabWorkUnitRequest(
         work_unit_id="unit-budget-0001",
@@ -155,7 +165,7 @@ def test_without_a_stored_budget_the_run_completes_and_says_so(tmp_path: Path) -
 def test_a_budget_that_is_not_a_positive_number_is_not_applied(tmp_path: Path) -> None:
     receipt = _run(tmp_path, _COPIES.format(count=200), budget="lots")
     assert receipt.exit_code == 0, receipt
-    assert "file-entry budget not stored" in receipt.detail
+    assert "file-entry budget not read" in receipt.detail
 
 
 def test_a_build_is_not_held_to_the_test_budget(tmp_path: Path) -> None:

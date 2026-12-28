@@ -68,7 +68,7 @@ _GIT_TIMEOUT_SECONDS = 600
 
 class _TestRunBudgetSetting(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    folder: str
+    overlay_id: str
     key: str
 
 
