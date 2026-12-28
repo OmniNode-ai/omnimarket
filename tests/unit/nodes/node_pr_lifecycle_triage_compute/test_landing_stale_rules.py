@@ -412,6 +412,12 @@ def test_the_summary_stays_held_after_lint_ended_green() -> None:
     assert _held(ci) == ["CI Summary"]
 
 
+def test_the_summary_waits_for_a_lint_group_alone() -> None:
+    """The later run's splits are not yet listed: a running lint group is enough to hold ``CI Summary``."""
+    ci = _rerun_ci(["CI Summary"], going=[(GROUP, LATER)])
+    assert _held(ci) == ["CI Summary"]
+
+
 def test_lint_waits_for_its_own_groups_only() -> None:
     ci = _rerun_ci(["lint"], going=[(SPLIT, LATER)])
     assert _held(ci) == []
