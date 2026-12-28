@@ -227,9 +227,6 @@ outputs:
   skipped:
     type: list[str]
     description: "repair_project: id and reason for each listed ticket the recheck refused"
-  first_texts:
-    type: list[object]
-    description: "read_first_text: per ticket, the creation time and first text or one reason"
   comments:
     type: list[object]
     description: "list_comments: each comment's id, ticket id, first line and created time"
