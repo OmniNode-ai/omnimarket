@@ -1,0 +1,36 @@
+{
+  "files": [
+    {
+      "relative_path": "node_ownerless_merge_count_compute/__init__.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"node_ownerless_merge_count_compute.\"\"\"\n"
+    },
+    {
+      "relative_path": "node_ownerless_merge_count_compute/handlers/__init__.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"Handlers of node_ownerless_merge_count_compute.\"\"\"\n\nfrom omnimarket.nodes.node_ownerless_merge_count_compute.handlers.handler_ownerless_merge_count_compute import (\n    HandlerOwnerlessMergeCountCompute,\n)\n\n__all__ = [\"HandlerOwnerlessMergeCountCompute\"]\n"
+    },
+    {
+      "relative_path": "node_ownerless_merge_count_compute/handlers/handler_ownerless_merge_count_compute.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"Handler of node_ownerless_merge_count_compute.\"\"\"\n\nfrom __future__ import annotations\n\nfrom datetime import datetime\n\nfrom omnimarket.nodes.node_ownerless_merge_count_compute.models.model_ownerless_merge_count_compute import (\n    ModelNamedMerge,\n    ModelOwnerlessMergeCountComputeRequest,\n    ModelOwnerlessMergeCountComputeResult,\n)\n\n\nclass HandlerOwnerlessMergeCountCompute:\n    \"\"\"Handler of the node.\"\"\"\n\n    def handle(\n        self,\n        request: ModelOwnerlessMergeCountComputeRequest,\n    ) -> ModelOwnerlessMergeCountComputeResult:\n        ownerless_merges_value = ownerless_merges(\n            state_read=request.state_read,\n            now=request.now,\n            changes=request.changes,\n        )\n        return ModelOwnerlessMergeCountComputeResult(\n            ownerless_merges=ownerless_merges_value,\n        )\n\n\ndef ownerless_merges(\n    state_read: bool,\n    now: datetime,\n    changes: tuple[ModelNamedMerge, ...],\n) -> int | None:\n    \"\"\"Give the number of merged changes without an owner, or None when it cannot be told.\n\n    state_read is True when the report read the state that says which changes are merged.\n    now is the instant the report is made for.\n    changes holds one entry for each change that some job named, and may be empty. The\n    fields of an entry:\n    - merged_at: the time the change was merged, or None when it is not known to be merged.\n    - first_owner: the version that owns the change, or None when nobody owns it.\n\n    When state_read is False, give None, whatever the changes say.\n    Otherwise give the number of entries whose merged_at is not None and is not after now\n    and whose first_owner is None. A change merged exactly at now counts. Every entry is one\n    change, so two entries with equal values count twice. With no such entry, also with an\n    empty changes, give 0, never None.\n    \"\"\"\n    raise NotImplementedError\n"
+    },
+    {
+      "relative_path": "node_ownerless_merge_count_compute/models/__init__.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"Models.\"\"\"\n"
+    },
+    {
+      "relative_path": "node_ownerless_merge_count_compute/models/model_ownerless_merge_count_compute.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"Models of node_ownerless_merge_count_compute.\"\"\"\n\nfrom __future__ import annotations\n\nfrom datetime import datetime\n\nfrom pydantic import BaseModel, ConfigDict\n\n\nclass ModelNamedMerge(BaseModel):\n    \"\"\"A record of the protocol.\"\"\"\n\n    model_config = ConfigDict(frozen=True, extra=\"forbid\")\n\n    merged_at: datetime | None\n    first_owner: str | None\n\n\nclass ModelOwnerlessMergeCountComputeRequest(BaseModel):\n    \"\"\"The declared input of the node.\"\"\"\n\n    model_config = ConfigDict(frozen=True, extra=\"forbid\")\n\n    state_read: bool\n    now: datetime\n    changes: tuple[ModelNamedMerge, ...]\n\n\nclass ModelOwnerlessMergeCountComputeResult(BaseModel):\n    \"\"\"The declared output of the node.\"\"\"\n\n    model_config = ConfigDict(frozen=True, extra=\"forbid\")\n\n    ownerless_merges: int | None\n"
+    }
+  ],
+  "handler_path": "node_ownerless_merge_count_compute/handlers/handler_ownerless_merge_count_compute.py",
+  "models_path": "node_ownerless_merge_count_compute/models/model_ownerless_merge_count_compute.py",
+  "models_module": "omnimarket.nodes.node_ownerless_merge_count_compute.models.model_ownerless_merge_count_compute",
+  "request_model": "ModelOwnerlessMergeCountComputeRequest",
+  "result_model": "ModelOwnerlessMergeCountComputeResult",
+  "decisions": [
+    {
+      "name": "ownerless_merges",
+      "signature": "def ownerless_merges(\n    state_read: bool,\n    now: datetime,\n    changes: tuple[ModelNamedMerge, ...],\n) -> int | None:"
+    }
+  ],
+  "refusals": []
+}
