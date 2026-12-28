@@ -10,6 +10,14 @@ delivers: [AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28655-state-model:
+      - label: AC6
+        criterion_hash: "6227fc13d83350d340a097caaf4a57f326e9093b3420ef200d2a1ca56d564c39"
+        proposed_by: "lane=q-overflowmodel-0725"
+        accepted_by: "lane=q-overflowmodelreader-0935"
+        accepted_at: "2026-12-28T11:12:07Z"
 requirements:
   - id: req-omn28655-state-model
     statement: The stored state of the test overflow has a checked model that can be run again.
