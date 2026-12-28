@@ -13,6 +13,9 @@ import pytest
 
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.overlay_store.store_wiring import KIND_INPUT
+from omnimarket.nodes.node_capture_silence_watch_effect.handlers.handler_capture_silence_watch import (
+    capture_exit_code,
+)
 from tests.nodes.node_capture_silence_watch_effect.support import (
     NOW,
     Database,
@@ -257,9 +260,161 @@ def test_expected_list_must_be_read_and_a_failed_read_is_unavailable(
     assert str(run.source.state) == "UNKNOWN", "the failed read is not UNKNOWN"
     if fault == "second_read_leaves_a_name_out":
         assert "did not answer for ['quartz-heron']" in run.source.error
-    assert run.hook == [], "a host is judged on a failed read"
-    assert run.alarms == [], "an alarm went out on a failed read"
-    assert [d.actor for d in run.evaluation.deliveries] == ["ledger-writer"]
+    # a failed first read judges nobody; a failed second read keeps what the first one saw,
+    # and a name it did answer is still judged
+    seen = [("tally-wren", "FRESH", 10.0, False)] if fault.startswith("second") else []
+    told: list[str] = []
+    if fault == "second_read_leaves_a_name_out":
+        seen.insert(0, ("harbor-finch", "NO_EVENT", None, True))
+        told = ["harbor-finch"]
+    assert run.states() == seen, "a host is judged on a read that did not happen"
+    assert [d.actor for d in run.alarms] == told, (
+        "an alarm on a read that did not happen"
+    )
+    assert sorted(d.actor for d in run.evaluation.deliveries) == sorted(
+        [*told, "ledger-writer"]
+    )
+
+
+SIX_HOURS = 6 * 3600
+
+
+@pytest.mark.parametrize(
+    ("fault", "gone", "unanswered"),
+    [
+        ("raises", None, "['harbor-finch', 'quartz-heron']"),
+        ("leaves_out", "harbor-finch", "['harbor-finch']"),
+        ("leaves_out", "quartz-heron", "['quartz-heron']"),
+    ],
+)
+def test_expected_list_must_be_read_and_a_failed_second_read_keeps_the_alarm(
+    listed: Any,
+    caplog: pytest.LogCaptureFixture,
+    fault: str,
+    gone: str | None,
+    unanswered: str,
+) -> None:
+    listed(("harbor-finch",), ("quartz-heron",))
+    database = _base().hook(("harbor-finch", SIX_HOURS))
+    reader = NamedFaultReader(dsn=database.dsn, fault=fault, gone=gone)
+    run = tick(database, reader=reader)
+    assert "harbor-finch" in [d.actor for d in run.alarms], "today's alarm is lost"
+    assert ("harbor-finch", "SILENT", float(SIX_HOURS), True) in run.states()
+    assert ("tally-wren", "FRESH", 10.0, False) in run.states()
+    assert f"did not answer for {unanswered}" in (run.source.error or "")
+    assert str(run.source.state) == "UNKNOWN", "incomplete coverage is not named"
+    assert capture_exit_code(run.evaluation) == 3, "the run did not end failed"
+    assert any(
+        record.levelname == "ERROR" and unanswered in record.getMessage()
+        for record in caplog.records
+    ), "the incomplete read is not logged as an error"
+    check_sends(run.evaluation, run.sends)
+
+
+def test_expected_list_must_be_read_and_a_failed_first_read_is_not_hidden(
+    listed: Any,
+) -> None:
+    listed(("harbor-finch",))
+    database = _base().hook(("harbor-finch", SIX_HOURS))
+    run = tick(
+        database, reader=NamedFaultReader(dsn=database.dsn, fault="first_raises")
+    )
+    assert str(run.source.state) == "UNKNOWN", "the failed first read is hidden"
+    assert "first read broke off" in (run.source.error or "")
+    assert run.hook == [], "a host is judged on a failed first read"
+    assert run.alarms == []
+    assert capture_exit_code(run.evaluation) == 3
+
+
+_STATES = {"fresh": 10, "inside": SIX_HOURS, "beyond": 259200, "never": None}
+_GOOD_READ = {
+    "fresh": "FRESH",
+    "inside": "SILENT",
+    "beyond": "SILENT",
+    "never": "NO_EVENT",
+}
+# list, then what the second read does; without a usable list there is no second read
+_CELLS = [
+    ("readable", "good"),
+    ("readable", "raises"),
+    ("readable", "incomplete_host"),
+    ("readable", "incomplete_other"),
+    ("unset", "not_made"),
+    ("unreadable", "not_made"),
+    ("empty", "not_made"),
+]
+
+
+@pytest.mark.parametrize("state", _STATES)
+@pytest.mark.parametrize(("listing", "read"), _CELLS)
+def test_expected_list_must_be_read_and_no_cell_loses_an_alarm(
+    monkeypatch: pytest.MonkeyPatch, listing: str, read: str, state: str
+) -> None:
+    store = (
+        Store(hosts(("harbor-finch",), ("quartz-heron",)))
+        if listing == "readable"
+        else BAD_LISTS[listing]
+    )
+    use_store(monkeypatch, store)
+    database = _base()
+    age = _STATES[state]
+    if age is not None:
+        database.hook(("harbor-finch", age))
+    fault, gone = {
+        "good": ("ok", None),
+        "not_made": ("raises", None),
+        "raises": ("raises", None),
+        "incomplete_host": ("leaves_out", "harbor-finch"),
+        "incomplete_other": ("leaves_out", "quartz-heron"),
+    }[read]
+    run = tick(
+        database, reader=NamedFaultReader(dsn=database.dsn, fault=fault, gone=gone)
+    )
+    in_first_read = state in ("fresh", "inside")
+    answered = read in ("good", "incomplete_other")
+    want: list[tuple[str, str, float | None, bool]] = []
+    if in_first_read or (listing == "readable" and answered):
+        seconds = None if age is None else float(age)
+        want.append(("harbor-finch", _GOOD_READ[state], seconds, listing == "readable"))
+    if listing == "readable" and read in ("good", "incomplete_host"):
+        want.append(("quartz-heron", "NO_EVENT", None, True))
+    want.append(("tally-wren", "FRESH", 10.0, False))
+    assert run.states() == want
+    alarmed = [v[0] for v in want if v[1] != "FRESH"]
+    # one alarm per silent host, also for a host that both reads show
+    assert [d.actor for d in run.alarms] == alarmed
+    # what today's rule alarms is exactly the host silent inside the window
+    if state == "inside":
+        assert "harbor-finch" in alarmed
+    failed = read != "good"
+    assert (run.source.error is not None) is failed
+    assert str(run.source.state) == ("UNKNOWN" if failed else "FRESH")
+    assert capture_exit_code(run.evaluation) == (3 if failed else 2 if alarmed else 0)
+    check_sends(run.evaluation, run.sends)
+
+
+@pytest.mark.parametrize("fault", ["ok", "raises"])
+def test_expected_list_must_be_read_and_names_of_one_host_join_on_the_first_read(
+    listed: Any, fault: str
+) -> None:
+    listed(("harbor-finch", "hf.local"))
+    database = _base().hook(("hf.local", SIX_HOURS), ("harbor-finch", 30))
+    run = tick(database, reader=NamedFaultReader(dsn=database.dsn, fault=fault))
+    assert run.states()[0] == ("harbor-finch", "FRESH", 30.0, True)
+    assert run.alarms == []
+
+
+@pytest.mark.parametrize("gone", ["harbor-finch", "hf.local"])
+def test_expected_list_must_be_read_and_a_host_with_an_unread_name_is_not_judged(
+    listed: Any, gone: str
+) -> None:
+    listed(("harbor-finch", "hf.local"))
+    database = _base().hook(("harbor-finch", 259200))
+    reader = NamedFaultReader(dsn=database.dsn, fault="leaves_out", gone=gone)
+    run = tick(database, reader=reader)
+    assert run.states() == [("tally-wren", "FRESH", 10.0, False)]
+    assert run.alarms == [], "a host with an unread name was called silent"
+    assert f"did not answer for ['{gone}']" in (run.source.error or "")
 
 
 def test_expected_list_must_be_read_from_its_own_record(

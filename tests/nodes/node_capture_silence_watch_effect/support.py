@@ -209,17 +209,28 @@ class Database:
 
 
 class NamedFaultReader(handler_module.PostgresCaptureWatchReader):
-    """The real reader whose second read alone fails, or leaves one asked name out."""
+    """The real reader whose one read fails, or whose second read leaves an asked name out.
 
-    def __init__(self, *, dsn: str, fault: str) -> None:
+    ``first_raises`` breaks the first read while the second would still answer.
+    """
+
+    def __init__(self, *, dsn: str, fault: str, gone: str | None = None) -> None:
         super().__init__(dsn=dsn)
         self.fault = fault
+        self.gone = gone
+
+    def read(self, source: Any, *, active_since: datetime) -> Any:
+        if self.fault == "first_raises" and source.expected_hosts_record:
+            raise ConnectionError("first read broke off")
+        return super().read(source, active_since=active_since)
 
     def read_named(self, source: Any, *, names: tuple[str, ...]) -> Any:
         if self.fault == "raises":
             raise ConnectionError("second read broke off")
         full = super().read_named(source, names=names)
-        gone = names[-1]
+        if self.fault != "leaves_out":
+            return full
+        gone = self.gone or names[-1]
         return type(full)(
             answered=tuple(name for name in full.answered if name != gone),
             rows=tuple(row for row in full.rows if row.actor != gone),

@@ -60,6 +60,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k todays_rule_still_alarms
         cwd: .
+  - id: dod-omn28247-second-read-keeps-alarms
+    description: >-
+      A failed or incomplete read of the listed names ends the run failed, names the unanswered names and loses no alarm
+      of the 24 hour rule.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k failed_second_read_keeps_the_alarm
+        cwd: .
   - id: dod-omn28247-72-hours
     description: A listed host last seen 72 hours ago is silent and alarmed.
     source: manual

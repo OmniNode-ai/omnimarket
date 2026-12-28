@@ -287,7 +287,8 @@ class HandlerCaptureSilenceWatch:
             list_error: str | None = None
             expected: tuple[ModelExpectedHost, ...] = ()
             observation: ModelCaptureObservation | None = None
-            named_rows: tuple[ModelActorNewest, ...] = ()
+            named = ModelCaptureNamedObservation(answered=(), rows=())
+            named_error: str | None = None
             lists_hosts = bool(source.expected_hosts_record)
             if lists_hosts:
                 try:
@@ -314,7 +315,7 @@ class HandlerCaptureSilenceWatch:
                     )
                 )
                 if expected:
-                    named_rows = await self._read_listed(source, expected)
+                    named, named_error = await self._read_listed(source, expected)
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
             findings = classify_capture_silence(
@@ -325,8 +326,10 @@ class HandlerCaptureSilenceWatch:
                     source,
                     findings,
                     list_error,
+                    named_error,
                     expected,
-                    observation.actors + named_rows if observation else (),
+                    observation.actors if observation else (),
+                    named,
                     active_since,
                     now,
                 )
@@ -384,41 +387,64 @@ class HandlerCaptureSilenceWatch:
         self,
         source: ModelCaptureSource,
         expected: tuple[ModelExpectedHost, ...],
-    ) -> tuple[ModelActorNewest, ...]:
-        """Every listed name must be marked as answered, or the read is incomplete."""
+    ) -> tuple[ModelCaptureNamedObservation, str | None]:
+        """What the second read answered, and the names nobody answered for.
+
+        It never fails the source: the first read's findings stand without it.
+        """
         assert self._reader is not None
         names = tuple(name for host in expected for name in (host.name, *host.aliases))
-        named = ModelCaptureNamedObservation.model_validate(
-            await asyncio.to_thread(self._reader.read_named, source, names=names)
-        )
+        named = ModelCaptureNamedObservation(answered=(), rows=())
+        cause = ""
+        try:
+            named = ModelCaptureNamedObservation.model_validate(
+                await asyncio.to_thread(self._reader.read_named, source, names=names)
+            )
+        except Exception as exc:
+            cause = f": {type(exc).__name__}: {exc}"
         missing = sorted(set(names) - set(named.answered))
-        if missing:
-            raise ValueError(f"read of the listed names did not answer for {missing}")
-        return named.rows
+        if not missing:
+            return named, None
+        return named, f"read of the listed names did not answer for {missing}{cause}"
 
     def _listed_findings(
         self,
         source: ModelCaptureSource,
         today: tuple[ModelCaptureWatchVerdict, ...],
         list_error: str | None,
+        named_error: str | None,
         expected: tuple[ModelExpectedHost, ...],
-        observed: tuple[ModelActorNewest, ...],
+        first_read: tuple[ModelActorNewest, ...],
+        named: ModelCaptureNamedObservation,
         active_since: datetime,
         now: datetime,
     ) -> tuple[ModelCaptureWatchVerdict, ...]:
         """The source verdict, then the decision's findings in its order.
 
         Without the list every host is judged by today's rule, as ``today`` holds it, and the run ends failed.
+        Without the whole second read a listed host is judged only when the first read saw one of its names
+        or every one of its names was answered, and the run ends failed.
         """
         source_verdict = today[0]
         if source_verdict.state is EnumCaptureWatchState.UNKNOWN:
             return (source_verdict,)
-        if list_error is not None:
-            update: dict[str, object] = {"error": list_error}
+        gap = list_error or named_error
+        if gap is not None:
+            update: dict[str, object] = {"error": gap}
             if source_verdict.state is not EnumCaptureWatchState.STALE:
                 update["state"] = EnumCaptureWatchState.UNKNOWN
-            logger.error("Capture list: source_id=%s %s", source.source_id, list_error)
-            return (source_verdict.model_copy(update=update), *today[1:])
+            logger.error("Capture list: source_id=%s %s", source.source_id, gap)
+            source_verdict = source_verdict.model_copy(update=update)
+        if list_error is not None:
+            return (source_verdict, *today[1:])
+        seen = {row.actor for row in first_read}
+        answered = set(named.answered)
+        judged = tuple(
+            host
+            for host in expected
+            if seen.intersection((host.name, *host.aliases))
+            or answered.issuperset((host.name, *host.aliases))
+        )
         return (
             source_verdict,
             *(
@@ -433,8 +459,8 @@ class HandlerCaptureSilenceWatch:
                     expected=found.expected,
                 )
                 for found in judge_expected_hosts(
-                    expected,
-                    observed,
+                    judged,
+                    first_read + named.rows,
                     active_since,
                     now,
                     source.actor_silence_seconds,
