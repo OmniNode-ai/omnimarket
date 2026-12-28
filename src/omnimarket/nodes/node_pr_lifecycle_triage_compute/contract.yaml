@@ -14,9 +14,9 @@ name: "node_pr_lifecycle_triage_compute"
 node_type: "COMPUTE_GENERIC"
 contract_version:
   major: 1
-  minor: 4
+  minor: 5
   patch: 0
-node_version: "1.4.0"
+node_version: "1.5.0"
 # No bus input since OMN-24121: the orchestrator calls triage in process, so the
 # drift gate sees a producer with no subscription; experimental is its declared exemption.
 lifecycle: experimental
@@ -203,7 +203,8 @@ operations:
   - name: "list_pending_required"
     description: >-
       The required contexts still running on a head; a context pending longer than the bound declared in
-      pending_required.bound_minutes holds nothing. Pure, no I/O.
+      pending_required.bound_minutes holds nothing. A red whose newer run at the head is still going counts as
+      still running, and a summary check is red only when a check it sums up is (OMN-19998). Pure, no I/O.
     input_model:
       name: "ModelPendingRequiredFacts"
       module: "omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_pending_required_facts"

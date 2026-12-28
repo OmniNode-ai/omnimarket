@@ -239,6 +239,11 @@ requirements:
         statement: 'AC1: with ONEX_LEDGER_MIRROR_SEED_FROM naming a fresh mirror the tick writes exactly the window rows and runs no read command, and a stale, empty or absent mirror is read from the bus -- falsifier: uv run --frozen pytest tests/nodes/node_work_ledger_host_mirror_effect/test_seed_from_host_mirror_omn19998.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-fill-rows-limit-fence
     statement: A lab fill pass appends the rows of the lines it closes together after its placements, takes the placements it runs side by side from the settings store alone, and leases no line of a ticket that a running lane or a line in flight holds.
+  - id: req-omn19998-red-counts-on-the-newest-run
+    statement: A red of a head counts only when it is the newest run's; an older run's copy, or a summary check alone, is still being decided while a check that started after it is running.
+    acceptance:
+      - id: AC208
+        statement: 'AC208: a red head whose every red is an older run copy, or a summary check alone, is held by the pending-required operation while a check that started after that red is still running, and a red of the newest run is never held -- falsifier: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 fails at the merge base'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -2135,4 +2140,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_fill_tick_rows_limit_fence_omn19998.py tests/nodes/node_lab_fill_temporal_effect/test_one_ticket_one_lane_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-red-counts-on-the-newest-run
+    description: The pending-required operation runs on recorded and built watcher records; an old lint and summary red with a newer run going is held, and a truly red check of the newest run is not. The held cases fail at the merge base. This does not assert that the running landing controller has this revision.
+    source: manual
+    binds_ac: [AC208]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_recorded_heads.py -q --no-cov -n 0 -p no:randomly
         cwd: .

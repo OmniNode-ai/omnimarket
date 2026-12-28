@@ -327,3 +327,131 @@ def test_a_stampless_context_with_no_failed_run_time_still_holds() -> None:
 def test_the_bound_is_the_contracts_pending_required_setting() -> None:
     contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text())
     assert contract["pending_required"] == {"bound_minutes": 30}
+
+
+# ------------------------------------------------------------- class 4: a red with a newer run going (OMN-19998)
+#
+# Marking a draft ready starts a new CI run at the same head. The draft run's ``CI Summary`` and ``lint`` stay red
+# until the new run reaches them, and each such head was given a worker that found nothing to repair
+# (omnimarket#9298, #9352, #9443 and #9445 got two each in one hour and merged without a repair).
+
+OLD_RUN = "111"
+NEW_RUN = "222"
+RED_AT = "2026-10-05T14:00:00Z"
+LATER = "2026-10-05T14:50:00Z"
+REQUIRED = ["CI Summary", "lint"]
+
+
+def _rerun_ci(
+    red: list[str],
+    *,
+    going: list[tuple[str, str]],
+    replaced: list[str] | None = None,
+    green: list[str] | None = None,
+    run: str = OLD_RUN,
+) -> dict[str, Any]:
+    """A watcher record: ``red`` ended at ``RED_AT`` in ``run``; ``going`` are ``(name, started)`` checks still
+    running; ``replaced`` are checks whose red copy in ``OLD_RUN`` has a newer passing copy."""
+    ci = _ci(
+        red,
+        [
+            *(_row(n, "failure", at=RED_AT) for n in red),
+            *(_row(n, "", status="in_progress", at=at) for n, at in going),
+            *(
+                _row(n, "success", at=LATER)
+                for n in [*(replaced or []), *(green or [])]
+            ),
+        ],
+        pending=[n for n, _ in going],
+    )
+    ci["red_facts"] = [[n, "failure", run, RED_AT] for n in red]
+    ci["stale_red"] = [[n, [OLD_RUN]] for n in replaced or []]
+    return ci
+
+
+def _held(
+    ci: dict[str, Any], required: list[str] | None = REQUIRED, now: str = T
+) -> list[str]:
+    return lf.pending_required_of(ci, HEAD, required, now=now)
+
+
+@pytest.mark.parametrize("required", [REQUIRED, None])
+def test_a_red_of_a_run_with_a_newer_run_going_is_not_a_red_yet(
+    required: list[str] | None,
+) -> None:
+    ci = _rerun_ci(
+        ["lint"], going=[("lint-group-6", LATER)], replaced=["Wire Compatibility Gate"]
+    )
+    assert "lint" in _held(ci, required)
+
+
+def test_a_red_with_no_sign_of_a_newer_run_of_its_workflow_still_counts() -> None:
+    """Another workflow's check running beside a truly red required check holds nothing."""
+    ci = _rerun_ci(["lint"], going=[("CodeQL", LATER)])
+    assert _held(ci) == []
+
+
+def test_a_truly_red_required_check_of_the_newest_run_still_counts() -> None:
+    """The new run's own split failed while its siblings run: that red counts, and so does the summary."""
+    ci = _rerun_ci(
+        ["CI Summary", "Tests (Split 3/12)"],
+        going=[("Tests (Split 1/12)", LATER)],
+        replaced=["Wire Compatibility Gate"],
+        run=NEW_RUN,
+    )
+    assert _held(ci, ["CI Summary", "Tests (Split 3/12)"]) == []
+
+
+def test_a_summary_red_alone_is_not_a_red_while_the_checks_it_sums_up_run() -> None:
+    """No newer copy of any check is read yet; no check the summary sums up is red."""
+    ci = _rerun_ci(["CI Summary"], going=[("Tests (Split 1/12)", LATER)])
+    assert _held(ci) == ["CI Summary"]
+
+
+def test_a_summary_red_with_nothing_going_stands() -> None:
+    ci = _rerun_ci(["CI Summary"], going=[], replaced=["Wire Compatibility Gate"])
+    assert _held(ci) == []
+
+
+def test_a_summary_that_gave_up_while_its_own_checks_ran_still_counts() -> None:
+    """Every running check started before the summary ended red, so no newer run is going."""
+    ci = _rerun_ci(
+        ["CI Summary"], going=[("Tests (Split 1/12)", "2026-10-05T13:00:00Z")]
+    )
+    assert _held(ci) == []
+
+
+def test_the_head_is_held_until_the_checks_of_the_newer_run_end() -> None:
+    """omnimarket#9445: ``lint`` left the red set and the same head was given a second worker."""
+    first = _rerun_ci(
+        ["CI Summary", "lint"],
+        going=[("lint-group-6", LATER), ("Tests (Split 1/12)", LATER)],
+        replaced=["Wire Compatibility Gate"],
+    )
+    assert _held(first) == ["CI Summary", "lint"]
+    lint_ended_green = _rerun_ci(
+        ["CI Summary"], going=[("Tests (Split 1/12)", LATER)], green=["lint"]
+    )
+    assert _held(lint_ended_green) == ["CI Summary"]
+    ended_truly_red = _rerun_ci(
+        ["CI Summary", "Tests (Split 1/12)"], going=[], run=NEW_RUN
+    )
+    assert _held(ended_truly_red) == []
+
+
+def test_a_newer_run_longer_than_the_pending_bound_still_holds_its_old_red() -> None:
+    """omnimarket#9443: splits ran 33 minutes, past the bound of a pending context, and the old summary was red."""
+    ci = _rerun_ci(["CI Summary"], going=[("Tests (Split 5/12)", LATER)])
+    assert _held(ci, now="2026-10-05T15:40:00Z") == ["CI Summary"]
+
+
+def test_a_reviewer_red_beside_an_old_summary_does_not_make_it_count() -> None:
+    ci = _rerun_ci(
+        ["CI Summary", "Hostile Review"], going=[("Tests (Split 1/12)", LATER)]
+    )
+    assert _held(ci) == ["CI Summary"]
+
+
+def test_an_old_red_at_another_head_holds_nothing() -> None:
+    ci = _rerun_ci(["CI Summary"], going=[("Tests (Split 1/12)", LATER)])
+    assert lf.pending_required_of(ci, "b" * 40, REQUIRED, now=T) == []

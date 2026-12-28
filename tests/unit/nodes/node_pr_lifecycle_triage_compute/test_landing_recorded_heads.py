@@ -82,3 +82,16 @@ def test_the_node_gives_the_controllers_verdicts_on_a_recorded_head(
         lf.pending_required_of(ci, sha, None, now=_DOC["now"], bound_minutes=120)
         == want["pending_required_of_unread"]
     )
+
+
+def test_the_operation_also_holds_the_old_summary_of_a_recorded_head_with_a_newer_run() -> (
+    None
+):
+    """omnibase_infra#4629: ``CI Summary`` ended red at 06:19:18Z and the checks of the next run started after it.
+    The controller's verdicts above named only the pending contexts; the operation now names the summary too
+    (OMN-19998)."""
+    case = next(c for c in _CASES if c["cites"]["pr"] == 4629)
+    ci = case["ci"]
+    held = lf.pending_required_of(ci, ci["sha"], None, now="2026-10-10T06:21:00Z")
+    assert "CI Summary" in held
+    assert "Hostile Review Gate" not in held
