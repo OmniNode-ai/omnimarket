@@ -37,6 +37,9 @@ from omnimarket.models.secret_store.model_secret_resolution_error import (
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
     delta as routing_delta,
 )
+from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
+    named_rung_has_peer,
+)
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
 )
@@ -244,11 +247,12 @@ class RoutingIntentDecider:
                 ),
             )
         # OMN-28167: the least busy pick (OMN-26534) needs the servers' queues, and the deployed decision did not read
-        # them, so a request could queue behind bulk work while another server of its rung was idle. A pinned backend
-        # or a customer's own provider leaves nothing to pick, so nothing is read for either.
+        # them, so a request could queue behind bulk work while another server of its rung was idle. A customer's own
+        # provider, or a named backend with no peer (OMN-18925), leaves nothing to pick, so nothing is read for either.
+        pinned = intent.payload.backend_id
         load_state = (
             read_spread_load_snapshot(tenant_id=tenant_id)
-            if tenant_overlay is None and not intent.payload.backend_id
+            if tenant_overlay is None and (not pinned or named_rung_has_peer(pinned))
             else None
         )
         if load_state is not None:

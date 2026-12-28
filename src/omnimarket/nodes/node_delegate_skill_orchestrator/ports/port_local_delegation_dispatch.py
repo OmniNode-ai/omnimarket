@@ -476,6 +476,8 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
     is_free_tier,
     lead_backend_refs,
     measure_grounding_input_tokens,
+    member_for_named_rung,
+    named_rung_has_peer,
     next_eligible_tier,
     quota_blocked_backend_refs,
     resolve_backend_grounding_budget,
@@ -5589,6 +5591,16 @@ class LocalDelegationDispatchPort:
         if probe_walk is not None:
             return probe_walk.first()
         if backend_id is not None:
+            # OMN-18925: a named rung with a same-model peer is picked by load.
+            if spread_key is not None and named_rung_has_peer(backend_id):
+                backend_id = member_for_named_rung(
+                    backend_id,
+                    task_type,
+                    spread_key=spread_key,
+                    prompt=_ACTIVE_PROMPT.get(),
+                    load_state=read_spread_load_snapshot(),
+                    quota_state=quota_state,
+                )
             return resolve_delegation_backend(task_type, backend_id=backend_id)
         byok_routes = registered_byok_routes(quota_state=quota_state)
         byok_kwargs: _ByokRoutingKwargs = (

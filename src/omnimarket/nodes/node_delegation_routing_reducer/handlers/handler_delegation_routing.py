@@ -42,6 +42,7 @@ Related:
 
 from __future__ import annotations
 
+import functools
 import importlib
 import importlib.resources
 import logging
@@ -74,6 +75,7 @@ from omnimarket.handlers.handler_size_band_measurement import measure_size_band
 from omnimarket.handlers.routing import endpoint_load_reader as load_reader
 from omnimarket.handlers.routing import input_exclusion, pin_refusal
 from omnimarket.handlers.routing.backend_placement import (
+    ModelFallbackTierModel,
     lead_models,
     lead_refs_in,
     load_bound_bifrost_placements,
@@ -2076,6 +2078,114 @@ def backend_id_for_tier(
     return selected.backend_ref
 
 
+@functools.lru_cache(maxsize=1)
+def _shared_when_named() -> frozenset[str]:
+    """The backend ids this node's contract shares when a run names them (OMN-18925)."""
+    contract = yaml.safe_load((Path(__file__).parents[1] / "contract.yaml").read_text())
+    return frozenset(contract["delegation_routing"]["shared_when_named"])
+
+
+def named_rung_has_peer(backend_ref: str) -> bool:
+    """Whether naming ``backend_ref`` leaves a server to pick (OMN-18925).
+
+    True when the contract shares that name and a spread peer or a stand-in is
+    declared for it.
+    """
+    if backend_ref not in _shared_when_named():
+        return False
+    config = _get_config()
+    return backend_ref in _spread_peers_for(config) or any(
+        isinstance(model, ModelFallbackTierModel) and model.stands_in_for == backend_ref
+        for tier in config.tiers
+        for model in tier.models
+    )
+
+
+def _pick_for_named_rung(
+    named: ModelTierModel,
+    tier_models: tuple[ModelTierModel, ...],
+    task_type: str,
+    estimated_tokens: int,
+    bifrost_backends: dict[str, BifrostBackendRef],
+    *,
+    spread_key: str,
+    load_state: ModelEndpointLoadSnapshot | None,
+    quota_state: ModelProviderQuotaSnapshot | None,
+    exclude_backend_refs: frozenset[str] = frozenset(),
+) -> ModelTierModel:
+    """The server that takes a run naming ``named`` (OMN-18925).
+
+    The same pick an unnamed run makes for that rung, over the peers and
+    stand-ins that serve the same model. ``named`` itself when it has none.
+    """
+    served = bifrost_backends[named.backend_ref].model_name
+    same_model = tuple(
+        model
+        for model in tier_models
+        if (backend := bifrost_backends.get(model.backend_ref)) is not None
+        and backend.model_name == served
+    )
+    config = _get_config()
+    return pick_spread_member(
+        named,
+        same_model,
+        task_type,
+        estimated_tokens,
+        exclude_backend_refs,
+        _spread_peers_for(config),
+        _spread_weights_for(config),
+        spread_key,
+        routable=lambda ref: _backend_routable(
+            bifrost_backends[ref], quota_state=quota_state
+        ),
+        load=load_state,
+    )
+
+
+def member_for_named_rung(
+    backend_ref: str,
+    task_type: str,
+    *,
+    spread_key: str,
+    prompt: str,
+    load_state: ModelEndpointLoadSnapshot | None,
+    quota_state: ModelProviderQuotaSnapshot | None = None,
+) -> str:
+    """``backend_ref``, or the same-model server picked for it (OMN-18925).
+
+    The in-process path's counterpart of the pick :func:`delta` makes. A name no
+    tier declares, or one the request does not fit, is returned unchanged.
+    """
+    config = _get_config()
+    backends = _load_bifrost_endpoints()
+    estimated_tokens = _estimate_prompt_tokens(prompt)
+    for tier in config.tiers:
+        models = bounded_members(tier, prompt, backends)
+        for named in models:
+            if named.backend_ref != backend_ref:
+                continue
+            backend = backends.get(backend_ref)
+            if (
+                backend is None
+                or estimated_tokens > named.max_context_tokens
+                or not _backend_routable(
+                    backend, quota_state=quota_state, explicit_pin=True
+                )
+            ):
+                return backend_ref
+            return _pick_for_named_rung(
+                named,
+                models,
+                task_type,
+                estimated_tokens,
+                backends,
+                spread_key=spread_key,
+                load_state=load_state,
+                quota_state=quota_state,
+            ).backend_ref
+    return backend_ref
+
+
 def spread_load_targets(*, ordered: bool = False) -> dict[str, str]:
     """The endpoints of the spread groups (OMN-26534); empty with no spread peer.
 
@@ -2645,6 +2755,8 @@ def delta(
     selects that exact configured ``backend_ref`` before task capability,
     tier-order, contract-policy, or ROI preference.  A pin that cannot be
     resolved fails loudly instead of silently falling back to another backend.
+    OMN-18925: a name the node contract lists in ``shared_when_named`` is picked,
+    by load, among its spread peers and stand-ins serving the same model.
     OMN-20844: the pin holds on retry calls too (``min_tier_name`` set), so a
     same-tier retry re-selects the pin, and a pin that is excluded or sits in a
     tier before ``min_tier_name`` raises rather than resolving another backend.
@@ -3005,6 +3117,18 @@ def delta(
                     ),
                     None,
                 )
+                if selected is not None and named_rung_has_peer(selected.backend_ref):
+                    selected = _pick_for_named_rung(
+                        selected,
+                        bounded_models,
+                        task_type,
+                        estimated_tokens,
+                        bifrost_backends,
+                        spread_key=str(request.correlation_id),
+                        load_state=load_state,
+                        quota_state=quota_state,
+                        exclude_backend_refs=excluded_backend_refs,
+                    )
             else:
                 selected = _select_model_for_task(
                     bounded_models,
@@ -3064,6 +3188,9 @@ def delta(
                 rationale += (
                     " Caller-pinned: "
                     f"backend_ref='{requested_backend_ref}' selected exactly."
+                    if selected.backend_ref == requested_backend_ref
+                    else f" Caller-named: backend_ref='{requested_backend_ref}', "
+                    f"taken by '{selected.backend_ref}', serving the same model."
                 )
             if (
                 selected.fast_path_threshold_tokens
