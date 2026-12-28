@@ -33,6 +33,10 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_rollout
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_proven_build import (
     ModelProvenBuild,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_record_proven_build import (
+    ModelRecordProvenBuildRequest,
+    ModelRecordProvenBuildResult,
+)
 
 __all__: list[str] = [
     "EnumBranchDeployVerdict",
@@ -50,6 +54,8 @@ __all__: list[str] = [
     "ModelMergedChange",
     "ModelPinAlarm",
     "ModelProvenBuild",
+    "ModelRecordProvenBuildRequest",
+    "ModelRecordProvenBuildResult",
     "ModelRolloutCheck",
     "ModelRolloutStatusRow",
 ]

@@ -139,8 +139,8 @@ def test_rows_narrowed_a_rows_read_with_no_start_is_bounded_and_narrowed() -> No
     assert [c[0] for c in reader.calls if c[0].startswith("rows")] == ["rows-matching"]
 
 
-def test_rows_narrowed_a_rulings_read_with_no_start_reads_the_window_whole() -> None:
-    """The bound is the rows query's: a rulings read with no start is not bounded (OMN-23541)."""
+def test_rows_narrowed_a_rulings_read_with_no_start_is_refused_unread() -> None:
+    """A rulings read with no start is a read of the whole record, so it is refused (OMN-26609)."""
     reader = NarrowingReader(fixture_records())
     request = ModelWorkLedgerQueryRequest.model_validate(
         {
@@ -150,5 +150,6 @@ def test_rows_narrowed_a_rulings_read_with_no_start_reads_the_window_whole() -> 
         }
     )
     answer = HandlerWorkLedgerQuery(reader=reader, now=lambda: NOW).handle(request)
-    assert answer.bounded is False
-    assert [c[0] for c in reader.calls if c[0].startswith("rows")] == ["rows"]
+    assert answer.refusal is not None
+    assert answer.refusal.code == "window_over_bound"
+    assert [c[0] for c in reader.calls if c[0].startswith("rows")] == []
