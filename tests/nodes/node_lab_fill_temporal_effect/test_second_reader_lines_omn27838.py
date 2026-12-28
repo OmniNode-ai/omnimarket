@@ -570,7 +570,8 @@ def test_the_named_watcher_file_is_the_one_read(tmp_path: Path) -> None:
     ]
 
 
-def test_the_built_line_names_the_criteria_it_reads() -> None:
+def _built_line() -> str:
+    """The one stored line of a draft delivering AC1 and AC2, built with no ledger or clone."""
     head = "a" * 40
     result = second_reader_lines(
         ModelSecondReaderRequest(
@@ -591,4 +592,26 @@ def test_the_built_line_names_the_criteria_it_reads() -> None:
         lambda _pr, _ticket: HeadDelivers(("AC1", "AC2")),
         lambda _pr, _ticket, _head: False,
     )
-    assert "proves: AC1, AC2" in result.lines[0].raw
+    return result.lines[0].raw
+
+
+def test_the_built_line_names_the_criteria_it_reads() -> None:
+    assert "proves: AC1, AC2" in _built_line()
+
+
+def test_the_built_line_has_the_reader_run_the_lab_proof_after_accepting() -> None:
+    brief = _built_line().split("\t")[5].replace("\\n", "\n")
+    task = next(line for line in brief.splitlines() if line.startswith("Task: "))
+    _, found, step = task.partition("After the acceptance is recorded and pushed")
+    assert found
+    for wanted in (
+        "run the lab proof at the pushed head",
+        "write its Lab line into the change text",
+        "Lab: head=",
+        "tests/ci",
+        "tests/contracts",
+        "a run that does not finish is written as unfinished",
+    ):
+        assert wanted in step
+    # The reader still marks nothing ready.
+    assert "marks nothing ready" in brief
