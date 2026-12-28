@@ -6,8 +6,9 @@ title: "The early check writes down a wrong scope of an RSD job when it is sent,
 summary: >-
   The queue pass hands each finished job text to one look just before the runner starts. The look judges it with the
   early check's own rules, writes one row to a local file and can neither stop, delay nor change a start. It is off
-  until a settings record switches it on. AC4, the run with a counting placer in a lab runtime, stays open.
-delivers: [AC1, AC2, AC3]
+  until a settings record switches it on. AC1 to AC3 were delivered by an earlier change. This change proposes the
+  evidence for AC4, a run of twenty invented jobs with a counting placer; no second worker has checked it yet.
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -86,6 +87,8 @@ requirements:
         statement: "AC2: a full store, a crash, a slow answer, a missing module and a repeated receipt change nothing in command, environment, time limit, lease, queue state, number of sends or retries"
       - id: AC3
         statement: "AC3: an unknown label, a doubled one and an unexplained difference are each named, an allowed smaller part is clean and a pending addition is not counted as a catch"
+      - id: AC4
+        statement: "AC4: integrated: in a lab runtime with a counting placer the same jobs run once with and once without the look, the starts are the same in number, order and command, also when the look crashes, and every start without a stored look is counted as unknown"
 evidence_requirements:
   - kind: tests
     description: Run the start look tests.
@@ -132,6 +135,19 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_start_look_inputs.py tests/nodes/node_lab_fill_temporal_effect/test_start_look_parity.py -q --no-cov -n 0 -p no:randomly -k "pending_additions_are_what or repair_declared_is_what or placers_time_limit"
+        cwd: .
+  - id: dod-omn28621-counted-starts
+    description: >-
+      Twenty invented jobs go through the queue-place step once without and once with the look, each pass its own
+      process and each start a real process of a counting placer. The starts are compared by number, order, argument,
+      environment and task text, also with each fault inside the look, and each start with no stored row is counted
+      as unknown.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_start_look_counted_starts.py -q --no-cov -n 0 -p no:randomly -k "start_look and counted_starts"
         cwd: .
   - id: dod-omn28621-deploy-head-content
     description: >-
