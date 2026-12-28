@@ -17,6 +17,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from functools import partial
+from pathlib import Path
 from typing import Any, ClassVar
 from uuid import uuid4
 
@@ -632,7 +633,7 @@ async def test_goal_at_write_the_age_limit_is_read_again(
     async def shorten() -> None:
         limit[0] = timedelta(seconds=30)
 
-    result, writes = await queued.send(between=shorten)
+    result, writes = await queued.send(during_gate=shorten)
     assert writes == []
     assert result.detail == f"{_UNKNOWN}: too_old"
 
@@ -879,3 +880,37 @@ async def test_goal_at_write_a_refusal_gives_no_hold_facts(
     else:
         assert len(writes) == 1
         assert answers == [(None, ("hold_row:row-1",))]
+
+
+@pytest.mark.parametrize("write", WRITES)
+async def test_goal_at_write_the_row_is_the_last_thing_read(
+    write: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No file is opened and no row read between the last row read and the send."""
+    queued = await _queued(write)
+    events: list[str] = []
+    stored = landing_reader(queued.store)
+    real_open = Path.open
+
+    async def load(key: str) -> tuple[str, int] | None:
+        events.append("row")
+        return await stored(key)
+
+    def opened(self: Path, *args: Any, **kwargs: Any) -> Any:
+        events.append("file")
+        return real_open(self, *args, **kwargs)
+
+    class _Recording(FakeGithubLandingTransport):
+        async def send(self, request: Any) -> Any:
+            events.append("send")
+            return await super().send(request)
+
+    monkeypatch.setattr(Path, "open", opened)
+    _, writes = await queued.send(
+        transport=_Recording(_scenario(write)),
+        command_pending=partial(pending_command.is_command_pending, load=load),
+    )
+    assert len(writes) == 1
+    assert "file" in events, "the contract is read through the watched call"
+    last_row = len(events) - 1 - events[::-1].index("row")
+    assert events[last_row:] == ["row", "send"]

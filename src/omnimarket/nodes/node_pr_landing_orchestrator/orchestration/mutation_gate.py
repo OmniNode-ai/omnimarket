@@ -121,9 +121,10 @@ async def mutation_refusal(
     if decision.withheld is not None:
         return decision.withheld.value, ()
 
-    # Every await comes first, the arm gate inside the first read last among
-    # them; then one more read of the same row (OMN-20866). Nothing is awaited,
-    # logged or measured between the decision below and the caller's send.
+    # The arm gate runs inside the first read; then the policy and its age limit
+    # are loaded, and the same row is read once more, last (OMN-20866). After
+    # that read only the clock is taken and the answer judged: no file, no log
+    # and no await before the caller's send.
     denied = EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED.value
     try:
         pending = await command_pending()
@@ -140,10 +141,6 @@ async def mutation_refusal(
     if first is None or read_again is None or still_owns is None:
         return denied, ()
     try:
-        second = await read_again()
-    except Exception:
-        return unreadable(EnumPrLandingRefusalDetail.READ_FAILED), ()
-    try:
         current = load_contract_config()
         max_age = current.goal_fact_max_age
     except Exception:
@@ -152,6 +149,10 @@ async def mutation_refusal(
         return unreadable(EnumPrLandingRefusalDetail.AGE_LIMIT_UNREAD), ()
     if not _authorized(current, repository, operation, base_ref):
         return denied, ()
+    try:
+        second = await read_again()
+    except Exception:
+        return unreadable(EnumPrLandingRefusalDetail.READ_FAILED), ()
     finished = datetime.fromtimestamp(clock(), UTC)
     if (
         current.gate_facts != gate
