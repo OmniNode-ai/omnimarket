@@ -40,7 +40,11 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.failure_lines import (
     failure_summary,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_apply_words import (
+    HandlerApplyWords,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    ModelApplyWords,
     ModelCronJobPin,
     ModelDeploymentReadiness,
     ModelFailedRollAlarm,
@@ -585,13 +589,18 @@ class DeclaredApplier:
         self._run(dict(tags))
 
     def _run(self, tags: dict[str, str], factory_image: str | None = None) -> None:
-        command = tuple(shlex.split(self._ctx.value("apply_command")))
-        argv = list(command)
-        for flag, logical in IMAGE_FLAGS:
-            argv += [flag, f"{self._ctx.value(logical)}:{tags[logical]}"]
-        if factory_image is not None:
-            argv += ["--factory-image", factory_image]
-        self._ctx.run_with_kubeconfig("deploy_kubeconfig", tuple(argv))
+        handler = HandlerApplyWords()
+        checked = handler.handle(
+            ModelApplyWords(
+                command=self._ctx.value("apply_command"),
+                images=tuple(
+                    (flag, f"{self._ctx.value(logical)}:{tags[logical]}")
+                    for flag, logical in IMAGE_FLAGS
+                ),
+                factory_image=factory_image,
+            )
+        )
+        self._ctx.run_with_kubeconfig("deploy_kubeconfig", checked.argv)
 
     def apply(self, roll: ModelRoll, factory_image: str | None = None) -> None:
         self._followed = []

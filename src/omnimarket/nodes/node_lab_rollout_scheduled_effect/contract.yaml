@@ -63,6 +63,14 @@ in_process_handlers:
     input_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_record_proven_build.ModelRecordProvenBuildRequest
     output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_record_proven_build.ModelRecordProvenBuildResult
     description: Record the running build as proven under the roll lock without applying anything.
+  apply_words:
+    operation: lab_rollout.apply_words
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_apply_words
+      class: HandlerApplyWords
+    input_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_apply_words.ModelApplyWords
+    output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_apply_words.ModelApplyWordsResult
+    description: Split apply words into wrapper and passed words, refusing unknown words before anything runs.
 
 input_model:
   name: ModelRuntimeTick
@@ -108,6 +116,15 @@ externally_consumed_topics:
 # Defaults of the schedule settings; the namespace, the registry address, the hosts and the credentials come from the
 # settings store through the injected settings and ports, never from this file.
 config:
+  lab_rollout_apply:
+    module: omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_apply
+    dry_run_word: "--dry-run"
+    default_tier: shared
+    required_flags: ["--overlay-clone", "--ref", "--script", "--namespace"]
+    value_flags: ["--overlay-clone", "--ref", "--script", "--namespace", "--tier", "--scratch-root"]
+    passed_value_flags: ["--runtime-image", "--api-image", "--infra-migrate-image", "--cloud-migrate-image", "--factory-image", "--lab-secret-store-env", "--lab-secret-store-environment", "--lab-generated-secrets-store-env", "--lab-generated-secrets-environment", "--lab-chain-tenant-id", "--follow-dev-clone", "--follow-dev-branch", "--holder"]
+    passed_switch_flags: ["--namespaced-only", "--render-only", "--skip-secret-render", "--smoke-delegation", "--customer-tenant"]
+    image_flags: ["--runtime-image", "--api-image", "--infra-migrate-image", "--cloud-migrate-image", "--factory-image"]
   lab_rollout:
     job_id: lab_rollout
     run_interval_seconds: 600
