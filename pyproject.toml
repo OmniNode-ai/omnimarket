@@ -2733,9 +2733,8 @@ warn_untyped_fields = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
-# OMN-28167: a passed test's tmp_path is removed at once and only the newest run is kept. A killed run leaves its lock, and pytest keeps
-# such a run for three days whatever the count: two killed runs held 14.5 GB on one lab host, all of it from passed tests.
-tmp_path_retention_policy = "failed"
+# OMN-28167: only the newest run's tmp_path tree is kept. Do not set tmp_path_retention_policy = "failed": it removes a passed test's
+# folder, pytest then gives the next case the same number, and the HOME that tests/conftest.py puts beside it carries over.
 tmp_path_retention_count = 1
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
