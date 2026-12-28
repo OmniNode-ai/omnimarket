@@ -55,6 +55,13 @@ handler_routing:
         module: omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention
       input_model: omnimarket.nodes.node_host_retention_effect.models.model_host_retention.ModelHostRetentionRequest
       output_model: omnimarket.nodes.node_host_retention_effect.models.model_host_retention.ModelHostRetentionResult
+    # List only: the folders under the declared or derived parents, their sizes and whether anything uses them. It writes nothing.
+    - operation: read
+      handler:
+        name: HandlerHostFolderRead
+        module: omnimarket.nodes.node_host_retention_effect.handlers.handler_host_folder_read
+      input_model: omnimarket.nodes.node_host_retention_effect.models.model_host_folder_read.ModelHostFolderReadRequest
+      output_model: omnimarket.nodes.node_host_retention_effect.models.model_host_folder_read.ModelHostFolderReadResult
 terminal_event: onex.evt.omnimarket.host-retention-completed.v1
 lab_proof_surface:
   runs_by: schedule
