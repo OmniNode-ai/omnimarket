@@ -745,13 +745,33 @@ async def test_without_companion_every_other_stop_holds_a_ledger_hold(
     handler, _ = _handler(
         _enforcing(), facts=FixedGateFacts(holds=(hold,), pass_every_head=True)
     )
+    # Only a draft or a grant holds a change (OMN-28628): the row is recorded.
     emitted = await _to_arm(handler, repo)
-    assert _arms(emitted) == []
-    assert any(
-        (e.withheld_reason or "").startswith("ledger_hold_in_force")
+    assert len(_arms(emitted)) == 1
+    recorded = [
+        e.holds_without_force
         for e in emitted
-        if isinstance(e, ModelPrLandingTransitioned)
-    )
+        if isinstance(e, ModelPrLandingTransitioned) and e.holds_without_force
+    ]
+    assert recorded
+    assert set(recorded) == {(f"hold_row:{hold.hold_id}",)}
+
+
+@pytest.mark.parametrize("repo", _REPOS)
+async def test_without_companion_every_other_stop_holds_a_missing_grant(
+    repo: str,
+) -> None:
+    """A PR into main of a repository that needs a grant is never armed."""
+    handler, _ = _handler(_enforcing(grant_free_repos=frozenset()))
+    into_main = _fact().model_copy(update={"base_ref": "main"})
+    emitted = await _to_arm(handler, repo, fact=into_main)
+    assert _arms(emitted) == []
+    reasons = [
+        e.withheld_reason.split(":")[0]
+        for e in emitted
+        if isinstance(e, ModelPrLandingTransitioned) and e.withheld_reason
+    ]
+    assert reasons == ["grant_required"]
 
 
 @pytest.mark.parametrize("repo", _REPOS)
