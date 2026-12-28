@@ -20,6 +20,27 @@ class ModelPrNodeState(BaseModel):
     state: PrState
     merged_at: str | None = None
     closed_at: str | None = None
+    # What GitHub says it answered for (OMN-28672).
+    repository: str | None = None
+    pr_number: int | None = None
+    base_ref_name: str | None = None
+
+
+class ModelPrNodeStatesAnswer(BaseModel):
+    """The raw ``nodes(ids:)`` list beside the ids that were asked, in order."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    node_ids: tuple[str, ...]
+    nodes: tuple[object, ...]
+
+
+class ModelPrNodeStatesAnswered(BaseModel):
+    """One typed state per asked id; None when nothing usable answers for it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    states: dict[str, ModelPrNodeState | None]
 
 
 class ModelPrWatcherClosureReconcileRequest(BaseModel):
@@ -73,6 +94,8 @@ class ModelPrWatcherClosureReconcileResult(BaseModel):
 __all__ = [
     "ModelClosureFlip",
     "ModelPrNodeState",
+    "ModelPrNodeStatesAnswer",
+    "ModelPrNodeStatesAnswered",
     "ModelPrWatcherClosureReconcileRequest",
     "ModelPrWatcherClosureReconcileResult",
     "PrState",

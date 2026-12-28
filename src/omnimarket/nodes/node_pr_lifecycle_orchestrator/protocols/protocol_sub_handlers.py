@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from omnimarket.events.repo_health import (
     EnumFailureOrigin,
 )
+from omnimarket.models.model_pr_sweep_conclusion import ModelPrMergeOutcome
 from omnimarket.models.repo_health_intake.model_repo_health_intake import (
     ModelRepoHealthFailureEvidence,
 )
@@ -279,12 +280,11 @@ class ReducerResult(BaseModel):
 
 
 class MergeResult(BaseModel):
-    """Result from the merge effect handler (orchestrator aggregate)."""
+    """One typed line per candidate of the merge step."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    prs_merged: int = Field(default=0, ge=0)
-    prs_failed: int = Field(default=0, ge=0)
+    outcomes: tuple[ModelPrMergeOutcome, ...] = ()
 
 
 class FixResult(BaseModel):

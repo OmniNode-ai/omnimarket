@@ -271,7 +271,7 @@ class NodeMergeSweep:
                 repo = getattr(command, "repo", "")
                 pr_number = getattr(command, "pr_number", 0)
                 self.merge_prs.append((repo, pr_number))
-                return MergeResult(prs_merged=0, prs_failed=0)
+                return MergeResult()
 
         from typing import cast
 

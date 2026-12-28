@@ -29,6 +29,7 @@ import pytest
 import yaml
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 
+from omnimarket.models.model_pr_sweep_conclusion import EnumPrMergeAction
 from omnimarket.nodes.node_pr_arm_gate_compute.models.model_arm_gate_policy import (
     EnumArmActionMode,
 )
@@ -55,6 +56,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.verify_target_mapping impor
     EnumVerificationOutcome,
     EnumVerificationTarget,
 )
+from tests.helpers.pr_merge_round import LandedReads, answered_merge
 
 TOPIC_PHASE_TRANSITION = (
     "onex.evt.omnimarket.pr-lifecycle-orchestrator-phase-transition.v1"
@@ -163,13 +165,12 @@ class MockMerge:
         if self._fail:
             msg = "merge failed"
             raise RuntimeError(msg)
-        # Return a MergeResult-compatible object.
-        # The orchestrator's _call_merge_fanout maps merged=True → prs_merged+1.
-        from unittest.mock import MagicMock
-
-        result = MagicMock()
-        result.merged = self._prs_merged > 0
-        return result
+        return answered_merge(
+            command,
+            EnumPrMergeAction.ENQUEUED
+            if self._prs_merged > 0
+            else EnumPrMergeAction.ALREADY_QUEUED,
+        )
 
 
 class MockFix:
@@ -281,6 +282,7 @@ _PR_GREEN = PrRecord(
     # to pass under the merge-queue governor's fail-closed arm gate.
     is_draft=False,
     merge_state_status="CLEAN",
+    base_ref="main",
 )
 _PR_RED = PrRecord(
     pr_number=102,
@@ -438,6 +440,7 @@ async def _make_orchestrator(
         merge=merge or MockMerge(),
         fix=fix or MockFix(),
         event_bus=bus,
+        merged_reader=LandedReads(),
         # OMN-14191: inject a hermetic read-back so prs_fixed counts a landed
         # fix without wiring the live gh PrEvidenceReadback subprocess.
         pr_evidence_readback=pr_evidence_readback or _LandedStampReadback(),
@@ -1576,6 +1579,9 @@ class TestPrLifecycleOrchestratorLedger:
         the terminal conclusion per PR.
         """
         green = PrRecord(
+            base_ref="main",
+            is_draft=False,
+            merge_state_status="CLEAN",
             pr_number=101,
             repo="OmniNode-ai/omnimarket",
             head_sha="deadbeef01",
@@ -1638,6 +1644,9 @@ class TestPrLifecycleOrchestratorLedger:
         db = InmemoryDatabaseAdapter()
         store = ProjectionDatabasePrLedgerStore(db, table="pr_lifecycle_ledger")
         green = PrRecord(
+            base_ref="main",
+            is_draft=False,
+            merge_state_status="CLEAN",
             pr_number=201,
             repo="OmniNode-ai/omnimarket",
             head_sha="cafe01",

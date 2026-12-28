@@ -47,11 +47,23 @@ handler_routing:
       handler:
         name: HandlerPrWatcherClosureReconcile
         module: omnimarket.nodes.node_pr_watcher_closure_reconcile_effect.handlers.handler_pr_watcher_closure_reconcile
+    - operation: read_node_states_batched
+      handler:
+        name: HandlerPrNodeStatesBatched
+        module: omnimarket.nodes.node_pr_watcher_closure_reconcile_effect.handlers.handler_pr_node_states_batched
+    - operation: read_node_state_answer
+      handler:
+        name: HandlerPrNodeStateAnswer
+        module: omnimarket.nodes.node_pr_watcher_closure_reconcile_effect.handlers.handler_pr_node_state_answer
 event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
   external_trigger: called once per tick by the PR watcher after its REST open-pulls reads (the watcher hook named in the pull request).
+secrets:
+  GITHUB_TOKEN:
+    description: "GitHub token for the batched read when no reader is injected (OMN-28672)."
+    required: true
 descriptor:
   node_archetype: effect
   purity: effectful

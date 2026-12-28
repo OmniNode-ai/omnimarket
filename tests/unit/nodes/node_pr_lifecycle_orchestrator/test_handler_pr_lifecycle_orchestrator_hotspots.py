@@ -284,7 +284,7 @@ class TestStubSubHandlers:
     async def test_stub_merge_returns_merge_result(self) -> None:
         stub = _StubMergeHandler()
         result = await stub.handle(MagicMock())
-        assert hasattr(result, "prs_merged")
+        assert result.outcomes == ()
 
     @pytest.mark.asyncio
     async def test_stub_fix_returns_fix_result(self) -> None:

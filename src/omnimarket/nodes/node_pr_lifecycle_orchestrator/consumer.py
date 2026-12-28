@@ -44,6 +44,18 @@ _DEFAULT_GROUP = "local.omnimarket.pr-lifecycle-orchestrator.consume.v1"
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
+# The fields of the orchestrator's result that the completed event carries.
+_COMPLETED_RESULT_FIELDS = {
+    "prs_inventoried",
+    "prs_merged",
+    "prs_not_confirmed",
+    "prs_fixed",
+    "prs_skipped",
+    "final_state",
+    "error_message",
+}
+
+
 def _parse_command(raw: dict[str, Any]) -> dict[str, Any]:
     envelope_payload = raw.get("payload")
     if isinstance(envelope_payload, dict):
@@ -114,14 +126,9 @@ async def _invoke_pr_lifecycle(cmd: dict[str, Any]) -> dict[str, Any]:
     ).handle(command)
 
     return {
+        **result.model_dump(mode="json", include=_COMPLETED_RESULT_FIELDS),
         "correlation_id": str(cmd["correlation_id"]),
         "run_id": cmd["run_id"],
-        "prs_inventoried": result.prs_inventoried,
-        "prs_merged": result.prs_merged,
-        "prs_fixed": result.prs_fixed,
-        "prs_skipped": result.prs_skipped,
-        "final_state": result.final_state,
-        "error_message": result.error_message,
         "completed_at": datetime.now(tz=UTC).isoformat(),
     }
 

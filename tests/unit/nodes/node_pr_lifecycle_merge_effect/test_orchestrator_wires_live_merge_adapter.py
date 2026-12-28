@@ -14,6 +14,7 @@ from omnibase_core.protocols.event_bus.protocol_event_bus_publisher import (
     ProtocolEventBusPublisher,
 )
 
+from omnimarket.models.model_pr_sweep_conclusion import EnumPrMergeAction
 from omnimarket.nodes.node_pr_lifecycle_merge_effect.handlers.adapter_github_merge_queue import (
     GitHubMergeQueueAdapter,
 )
@@ -27,6 +28,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_hand
     EnumPrCategory,
     TriageRecord,
 )
+from tests.helpers.pr_merge_round import answered_merge
 
 
 @pytest.mark.unit
@@ -53,13 +55,10 @@ class TestOrchestratorWiresLiveMergeAdapter:
             def __init__(self) -> None:
                 self.commands: list[Any] = []
 
-            async def handle(self, command: object) -> object:
+            async def handle(self, command: Any) -> object:
                 self.commands.append(command)
 
-                class _Result:
-                    merged = True
-
-                return _Result()
+                return answered_merge(command)
 
         class _ArmGate:
             async def handle(self, request: object) -> object:
@@ -87,7 +86,7 @@ class TestOrchestratorWiresLiveMergeAdapter:
             dry_run=False,
         )
 
-        assert result.prs_merged == 1
+        assert [o.action for o in result.outcomes] == [EnumPrMergeAction.ENQUEUED]
         assert len(recorder.commands) == 1
         command = recorder.commands[0]
         assert command.use_merge_queue is True

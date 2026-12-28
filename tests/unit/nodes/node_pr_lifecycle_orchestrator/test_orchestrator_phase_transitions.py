@@ -19,6 +19,9 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.nodes.node_pr_lifecycle_merge_effect.models.model_merge_result import (
+    ModelPrMergeResult,
+)
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecycle_orchestrator import (
     HandlerPrLifecycleOrchestrator,
     ModelPrLifecycleResult,
@@ -30,7 +33,6 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_hand
     EnumReducerIntent,
     FixResult,
     InventoryResult,
-    MergeResult,
     PrRecord,
     PrTriageResult,
     ReducerIntent,
@@ -44,6 +46,7 @@ from omnimarket.nodes.pr_ledger_native import (
     EnumPrLedgerConclusion,
     EnumPrLifecyclePhase,
 )
+from tests.helpers.pr_merge_round import ArmEveryGate, LandedReads, answered_merge
 
 
 class _RecordingBus:
@@ -97,8 +100,8 @@ class _MockReducer:
 
 
 class _MockMerge:
-    async def handle(self, command: Any) -> MergeResult:
-        return MergeResult(prs_merged=1, prs_failed=0)
+    async def handle(self, command: Any) -> ModelPrMergeResult:
+        return answered_merge(command)
 
 
 class _MockFix:
@@ -110,6 +113,8 @@ class _Orchestrator(HandlerPrLifecycleOrchestrator):
     """Test orchestrator that bypasses real gh enumeration."""
 
     def __init__(self, *, _prs: tuple[PrRecord, ...], **kwargs: Any) -> None:
+        kwargs.setdefault("merged_reader", LandedReads())
+        kwargs.setdefault("arm_gate", ArmEveryGate())
         super().__init__(**kwargs)
         self._prs = _prs
 
@@ -238,6 +243,7 @@ async def test_merge_path_records_merge_group_then_post_merge_tail() -> None:
         pr_number=301,
         repo="OmniNode-ai/omnimarket",
         checks_status="success",
+        base_ref="main",
         head_sha="sha301",
     )
     triage = TriageRecord(

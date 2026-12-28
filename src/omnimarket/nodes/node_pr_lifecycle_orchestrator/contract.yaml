@@ -313,7 +313,13 @@ outputs:
     description: "Total PRs collected by inventory handler"
   prs_merged:
     type: int
-    description: "PRs successfully merged"
+    description: >
+      PRs confirmed as merged over all passes: the merge step's own result may have merged them and the read after
+      the round says merged into the expected target branch.
+  prs_not_confirmed:
+    type: list
+    description: >
+      Changes of a merge round that were not confirmed, each by repo and pr_number.
   prs_fixed:
     type: int
     description: "PRs where fix was dispatched"
@@ -365,6 +371,11 @@ sub_handler_dependencies:
   - name: reducer
     protocol: omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_handlers.ProtocolStateReducerHandler
     default_impl: omnimarket.nodes.node_pr_lifecycle_state_reducer.handlers.handler_pr_lifecycle_state_reducer.HandlerPrLifecycleStateReducer
+    optional: true
+
+  - name: merged_reader
+    protocol: omnimarket.nodes.node_pr_watcher_closure_reconcile_effect.protocols.protocol_pr_node_state_reader.ProtocolPrNodeStateReader
+    default_impl: omnimarket.nodes.node_pr_watcher_closure_reconcile_effect.protocols.github_graphql_node_states_reader.GithubGraphqlNodeStatesReader
     optional: true
 
 terminal_event: onex.evt.omnimarket.pr-lifecycle-orchestrator-completed.v1

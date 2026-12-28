@@ -1401,6 +1401,7 @@ node_pr_semantic_grader_llm_effect = "omnimarket.nodes.node_pr_semantic_grader_l
 node_pr_snapshot_effect = "omnimarket.nodes.node_pr_snapshot_effect"
 node_pr_state_emit_effect = "omnimarket.nodes.node_pr_state_emit_effect"
 node_pr_state_read_effect = "omnimarket.nodes.node_pr_state_read_effect"
+node_pr_sweep_conclusion_compute = "omnimarket.nodes.node_pr_sweep_conclusion_compute"
 node_pr_title_check_compute = "omnimarket.nodes.node_pr_title_check_compute"
 node_pr_watch_orchestrator = "omnimarket.nodes.node_pr_watch_orchestrator"
 node_pr_watcher_closure_reconcile_effect = "omnimarket.nodes.node_pr_watcher_closure_reconcile_effect"
