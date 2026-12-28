@@ -317,6 +317,49 @@ def test_tests_dir_is_a_package() -> None:
     assert Path(__file__).with_name("__init__.py").is_file()
 
 
+def _spy_on_the_listing(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Notes every read of the run's limits and of its ticket list, and passes each on to the real one."""
+    calls: list[str] = []
+    real_start = LiveSprintCloserSources.start_run
+    real_list = LiveSprintCloserSources.list_tickets
+
+    def start_run(self: LiveSprintCloserSources) -> Any:
+        calls.append("limits")
+        return real_start(self)
+
+    def list_tickets(self: LiveSprintCloserSources, plan: ModelSprintCloserPlan) -> Any:
+        calls.append("list")
+        return real_list(self, plan)
+
+    monkeypatch.setattr(LiveSprintCloserSources, "start_run", start_run)
+    monkeypatch.setattr(LiveSprintCloserSources, "list_tickets", list_tickets)
+    return calls
+
+
+def _listing_sources() -> LiveSprintCloserSources:
+    linear = FakeLinear({"OMN-1": "Owner"})
+    return LiveSprintCloserSources(
+        ticket_read_limits=stored_limits(),
+        linear=cast(Any, linear),
+        **listed(sorted(linear.tickets)),
+        dod=cast(Any, FakeDod({"OMN-1": PASS})),
+        closeout=AllowingCloseout(),
+    )
+
+
+async def test_owner_list_that_matches_nobody_leaves_a_named_owner_listed_once(
+    env: WorkflowEnvironment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The control of the refusals below: a plan that may run reads its limits and its list once."""
+    list_calls = _spy_on_the_listing(monkeypatch)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        async with _worker(env.client, _listing_sources(), pool):
+            await env.client.execute_workflow(
+                WORKFLOW_NAME, _plan(), id=f"closer-{uuid.uuid4()}", task_queue=QUEUE
+            )
+    assert list_calls == ["limits", "list"]
+
+
 @pytest.mark.parametrize(
     ("owners", "why"),
     [
@@ -331,22 +374,15 @@ def test_tests_dir_is_a_package() -> None:
     ids=["manual", "schedule", "seen-running"],
 )
 async def test_owner_list_that_matches_nobody_ends_a_scheduled_run_unlisted(
-    env: WorkflowEnvironment, owners: list[str], why: str, trigger: str
+    env: WorkflowEnvironment,
+    owners: list[str],
+    why: str,
+    trigger: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A plan stored before the refusal existed still starts: the run ends with the reason and lists nothing."""
-    listed: list[str] = []
-
-    class Listing(FakeLinear):
-        def open_issue_ids(self, project_id: str) -> list[str]:
-            listed.append(project_id)
-            return super().open_issue_ids(project_id)
-
-    sources = LiveSprintCloserSources(
-        ticket_read_limits=stored_limits(),
-        linear=cast(Any, Listing({"OMN-1": "Owner"})),
-        dod=cast(Any, FakeDod({"OMN-1": PASS})),
-        closeout=AllowingCloseout(),
-    )
+    list_calls = _spy_on_the_listing(monkeypatch)
+    sources = _listing_sources()
     stored = json.loads(_plan(trigger=trigger))
     stored["owner_assignees"] = owners
     mark = trigger.removeprefix("seen_running:")
@@ -372,4 +408,4 @@ async def test_owner_list_that_matches_nobody_ends_a_scheduled_run_unlisted(
     assert isinstance(cause, ApplicationError)
     assert cause.type == "SprintCloserPlanRefused"
     assert why in cause.message
-    assert listed == []
+    assert list_calls == []
