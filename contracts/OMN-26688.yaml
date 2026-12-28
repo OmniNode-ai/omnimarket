@@ -4,7 +4,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26688
 title: A user can add a key for each of onex's ten providers, each under its own name, and delegation routes to it
-summary: 'onex offers ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible. Each is set up, routed, named and priced under its own id. No other provider can be added: it is refused before anyone is asked for its key. A provider that an older build set up keeps working with the key it stored then. This change delivers AC2, AC4 and AC7. AC1, AC3, AC5 and the listing half of AC6 were already on dev before it. AC6 stays open and is not listed here: one of the ten providers still needs a live run with a key the operator supplies, and its receipt.'
+summary: 'onex offers ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible. Each is set up, routed, named and priced under its own id. No other provider can be added: it is refused before anyone is asked for its key. For a provider that an older build set up, nobody is asked for a key again, and a key stored then stays stored. This change delivers AC2, AC4 and AC7. AC1, AC3, AC5 and the listing half of AC6 were already on dev before it. AC6 stays open and is not listed here: one of the ten providers still needs a live run with a key the operator supplies, and its receipt.'
 delivers:
 - AC2
 - AC4

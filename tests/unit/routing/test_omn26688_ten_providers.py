@@ -27,7 +27,7 @@ Failure modes, listed before the tests:
       read, from a pipe or at a terminal, for it or for the one before it
   T22 the setup saved by an older build holds one, and running it again reads its key, from
       a pipe or at a terminal; or it is refused with no way out, or only after the key of
-      the provider being added was read
+      the provider being added was read; or a name that a person typed is blamed on it
   T23 the refusal goes too far: one of the ten is refused, by either of Z.AI's names;
       verify, which reads no key, is refused; or a saved provider whose key is kept keeps
       setup from going on with one of the ten
@@ -1104,6 +1104,18 @@ def test_ac7_the_way_out_of_a_saved_setup_works(
     way = named[1].replace("NAME", "openai").replace("MODEL", _MODEL).split()
     run = setup_run(_KeyInput(f"{KEYED[1].key}\n"), *way, *again)
     assert run.applied == [("openai",)], run.said
+
+
+def test_ac7_a_list_the_unattended_setup_cannot_take_is_not_blamed_on_a_saved_one(
+    setup_run: Callable[..., _SetupRun], tmp_path: Path
+) -> None:
+    """T22: this path takes one provider, and nothing is saved here."""
+    stdin = _KeyInput(f"{KEYED[1].key}\n")
+    done = _setup("openai,gemini", stdin, tmp_path / "home")
+    said = " ".join(done.output.split())
+    assert f"openai,gemini {_REFUSED}" in said
+    assert "saved on this computer" not in said
+    assert stdin.asked == 0
 
 
 def test_ac7_adding_a_provider_names_the_saved_one_before_any_key_is_read(

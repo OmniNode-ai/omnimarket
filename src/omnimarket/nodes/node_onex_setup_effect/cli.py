@@ -637,6 +637,8 @@ def setup_command(
     ):
         # OMN-24455: the unattended delegation setup is the node's command on the
         # local runtime, which records it; HandlerOnexSetup runs this same workflow.
+        # It takes one provider, so a list of them is refused here by its own name.
+        of_the_ten([provider or ""])
         _setup_through_runtime(
             ctx,
             ModelOnexSetupRequest(
