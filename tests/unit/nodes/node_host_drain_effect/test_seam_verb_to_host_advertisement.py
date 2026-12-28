@@ -86,8 +86,14 @@ def _overlay(outputs: str = "0") -> ModelHostDrainOverlay:
 
 
 @contextmanager
-def _fleet(lanes: list[str] | None) -> Iterator[tuple[SyncBus, EventBusInmemory]]:
-    """A bus on a loop of its own with one serving host that beats every BEAT_SECONDS."""
+def _fleet(
+    lanes: list[str] | None, *, second_service: bool = False
+) -> Iterator[tuple[SyncBus, EventBusInmemory]]:
+    """A bus on a loop of its own with one serving host that beats every BEAT_SECONDS.
+
+    ``second_service`` adds the host's other lab work service: it serves a bus of its own, where no drain command arrives, and
+    each of its advertisements is mirrored to this bus right after the first service's, so it is always the newest one.
+    """
     loop = asyncio.new_event_loop()
     ready = threading.Event()
     state: dict[str, object] = {}
@@ -102,6 +108,15 @@ def _fleet(lanes: list[str] | None) -> Iterator[tuple[SyncBus, EventBusInmemory]
             lane_reader=(lambda: lanes),
         )
         await host.start(advertise=False)
+        other_bus = EventBusInmemory(environment="local", group="seam-test-other")
+        await other_bus.start()
+        other = LabWorkHost(
+            other_bus,
+            HandlerLabWorkUnitEffect(HOST, _Runner()),
+            HandlerHostCapacityAdvertiseEffect(_Reader()),
+            lane_reader=(lambda: lanes),
+        )
+        await other.start(advertise=False)
         state["bus"] = bus
         stop = asyncio.Event()
         state["stop"] = stop
@@ -110,12 +125,22 @@ def _fleet(lanes: list[str] | None) -> Iterator[tuple[SyncBus, EventBusInmemory]
         async def beat() -> None:
             while not stop.is_set():
                 await host.advertise_once()
+                if second_service:
+                    mirrored = await other.advertise_once()
+                    assert mirrored is not None
+                    await bus.publish(
+                        other.topics.capacity,
+                        HOST.encode(),
+                        mirrored.model_dump_json().encode(),
+                    )
                 await asyncio.sleep(BEAT_SECONDS)
 
         task = asyncio.create_task(beat())
         await stop.wait()
         task.cancel()
         await host.stop()
+        await other.stop()
+        await other_bus.close()
         await bus.close()
 
     thread = threading.Thread(
@@ -250,3 +275,32 @@ def test_check_start_refuses_a_draining_host_across_two_commands(
         assert json.loads(out)["outcome"] == "start_refused"
         code, out = _run(["draining"], sync, tmp_path, capsys, overlay)
         assert out.split() == [HOST]
+
+
+def test_a_host_with_a_second_service_that_never_hears_the_drain_reads_draining(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two lab work services, one marked: the drain's own readback, the list and a start all read the host draining."""
+    overlay = _overlay()
+    with _fleet([], second_service=True) as (sync, _bus):
+        code, line = _run(
+            ["drain", "--host", HOST, "--line"], sync, tmp_path, capsys, overlay
+        )
+        assert code == 0, line
+        assert line.startswith(f"{HOST} draining until ")
+        assert _run(["draining"], sync, tmp_path, capsys, overlay)[1].split() == [HOST]
+        assert (
+            _run(["check-start", "--host", HOST], sync, tmp_path, capsys, overlay)[0]
+            == 1
+        )
+
+
+def test_undrain_clears_a_host_with_a_second_service(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    overlay = _overlay()
+    with _fleet([], second_service=True) as (sync, _bus):
+        assert _run(["drain", "--host", HOST], sync, tmp_path, capsys, overlay)[0] == 0
+        code, out = _run(["undrain", "--host", HOST], sync, tmp_path, capsys, overlay)
+        assert code == 0
+        assert json.loads(out)["draining"] is False
