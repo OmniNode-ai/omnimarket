@@ -1,0 +1,47 @@
+schema_version: 1.0.0
+ticket_id: OMN-27211
+title: "The landing controller sends a fix worker only when there is something to fix: required checks finished and read at the current head"
+summary: "The triage node's pending-required operation names a head's required summary reds as still being decided while a newer run of their own workflow is going, so the controller sends no fix worker to a change whose only reds are leftovers of an older run."
+delivers: [AC6]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27211-summary-of-an-older-run:
+    - label: AC6
+      criterion_hash: "sha256:41ab2d1526e2a3e27a4d5ed78c537d3a78850fa5268383dcf107ff3b70387a19"
+      proposed_by: lane=staleredfix3-0830
+      accepted_by: lane=rd9465d-1124
+      accepted_at: "2026-12-28T12:05:00Z"
+requirements:
+  - id: req-omn27211-summary-of-an-older-run
+    statement: A required summary check left red by an older run holds the head only while a check it waits for is running for a newer run, and no longer than the pending bound.
+    acceptance:
+      - id: AC6
+        statement: "AC6: the pending-required operation of the triage node names a head's required reds as still being decided when each is a summary check declared in pending_required.summed_checks and a check it waits for is running in a later workflow run than that summary's own and within pending_required.bound_minutes; a truly red required check of the only run is never named -- falsifier: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: The pending-required rule tests pass at the pushed head.
+    command: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27211-summary-of-an-older-run
+    description: "AC6: the pending-required operation runs on built watcher records; old summary reds with a newer run going are held, and a truly red required check of the only run is not. The held cases fail at the merge base. This does not assert that the running landing controller has this revision."
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27211-integration-proof
+    description: "Run the pending-required rule tests on a lab host at the pushed head; the local Done gate runs this check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27211 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute -q --no-cov
+        cwd: .
