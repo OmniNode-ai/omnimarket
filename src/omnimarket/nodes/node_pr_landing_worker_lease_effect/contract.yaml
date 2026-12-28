@@ -10,15 +10,16 @@ node_version: {major: 1, minor: 0, patch: 0}
 description: >
   The landing pass's detached worker start and companion rebuild request. A dispatch_worker action is refused in the
   landing controller's order (deferred, claim refused, head moved: a worker never starts on a head GitHub no longer
-  holds); otherwise the node writes the worker's brief and the lease through the lease store port and starts the
-  worker detached on a pool host through the starter port, over node_landing_worker_engine_compute's engine choice and
-  node_lease_receipt_reducer's lease table. A companion_rebuild action delivers the producer request and records its
-  acknowledgement through the store. Each action answers one row whose kind and outcome are the controller's own
-  (spawned, spawn-failed, head-moved, claim-refused, deferred; delivered, failed). Lease and acknowledgement state
-  is reached only through the store port. handlers/adapter_detached_worker.py implements the store and starter ports
-  on one pool host (the controller's workers/<lease id>/ files and a process in its own session); nothing wires it by
-  default. The handler resolves every port from the container, so a bus dispatch that needs an unregistered port
-  raises. Probe, kill and revoke are not here.
+  holds) and then as not_placed, when the request names the repositories the target holds clones of and the worker's
+  repository is not one; otherwise the node writes the worker's brief and the lease through the lease store port and
+  starts the worker detached on a pool host through the starter port, over node_landing_worker_engine_compute's engine
+  choice and node_lease_receipt_reducer's lease table. A companion_rebuild action delivers the producer request and
+  records its acknowledgement through the store. Each action answers one row whose kind is the controller's own, as is
+  every outcome (spawned, spawn-failed, head-moved, claim-refused, deferred; delivered, failed) except not_placed.
+  Lease and acknowledgement state is reached only through the store port. handlers/adapter_detached_worker.py
+  implements the store and starter ports on one pool host (the controller's workers/<lease id>/ files and a process in
+  its own session); nothing wires it by default. The handler resolves every port from the container, so a bus dispatch
+  that needs an unregistered port raises. Probe, kill and revoke are not here.
 
 input_model:
   name: ModelWorkerLeaseRequest

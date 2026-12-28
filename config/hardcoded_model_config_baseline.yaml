@@ -20222,9 +20222,6 @@ entries:
     content_sha1: f1256cc3beb5f2eba64a70d6eb31c7cb0c1b5ecb
   - path: tests/nodes/node_delegation_health_compute/test_delegation_health_verdict.py
     family: M
-    content_sha1: 25a765c751e5f09c2d8d4e1bb922d927889474d5
-  - path: tests/nodes/node_delegation_health_compute/test_delegation_health_verdict.py
-    family: M
     content_sha1: 640a8667647477a823426e6d1ebe0cbdc86206c7
   - path: tests/nodes/node_delegation_health_compute/test_delegation_health_verdict.py
     family: M
@@ -20244,12 +20241,6 @@ entries:
   - path: tests/nodes/node_delegation_health_compute/test_local_rung_model_omn26905.py
     family: M
     content_sha1: 6c8903316a6aa2b32d800025cfb34da5bfa33249
-  - path: tests/nodes/node_delegation_health_compute/test_local_rung_ruling_tick_omn26905.py
-    family: M
-    content_sha1: 57644b132ad9f5a085a5589ed6038c419f32d17d
-  - path: tests/nodes/node_delegation_health_compute/test_local_rung_ruling_tick_omn26905.py
-    family: M
-    content_sha1: f5d1ae52329ac87b4d1eeafbc3a091663613559a
   - path: tests/nodes/node_delegation_replay_route_compute/test_replay_route.py
     family: M
     content_sha1: 1345061d5232d6a1ae7c528bd0ebadf7eccf4e86

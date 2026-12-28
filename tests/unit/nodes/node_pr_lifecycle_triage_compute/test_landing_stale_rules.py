@@ -10,6 +10,7 @@ was still running. A real red beside the summary still goes to a worker (the neg
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,9 @@ import yaml
 import omnimarket.nodes.node_pr_lifecycle_triage_compute as node_pkg
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.handlers.handler_classify_stale_summary import (
     INCIDENT_MIN_RUNS,
+)
+from omnimarket.nodes.node_pr_lifecycle_triage_compute.handlers.handler_list_pending_required import (
+    load_pending_required_policy,
 )
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.handlers.handler_next_stale_step import (
     MAX_STALE_REFRESHES,
@@ -326,4 +330,228 @@ def test_a_stampless_context_with_no_failed_run_time_still_holds() -> None:
 
 def test_the_bound_is_the_contracts_pending_required_setting() -> None:
     contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text())
-    assert contract["pending_required"] == {"bound_minutes": 30}
+    assert contract["pending_required"]["bound_minutes"] == 30
+    assert (
+        load_pending_required_policy().summed_checks
+        == contract["pending_required"]["summed_checks"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("declared", "missing"),
+    [
+        ('  summed_checks: {"a": "b"}\n', "bound_minutes"),
+        ("  bound_minutes: 30\n", "summed_checks"),
+    ],
+)
+def test_a_contract_without_a_pending_required_setting_is_refused(
+    declared: str, missing: str
+) -> None:
+    with pytest.raises(ValueError, match=f"declares no pending_required.{missing}"):
+        load_pending_required_policy("pending_required:\n" + declared)
+
+
+# ------------------------------------------------------------- class 4: a summary with a newer run going (OMN-19998)
+#
+# Marking a draft ready starts a new CI run at the same head. The draft run's ``CI Summary`` and ``lint`` stay red
+# until the new run reaches them, and each such head was given a worker that found nothing to repair
+# (omnimarket#9298, #9352, #9443 and #9445 got two each in one hour and merged without a repair).
+
+RED_AT = "2026-10-05T14:40:00Z"
+LATER = "2026-10-05T14:50:00Z"
+SPLIT = "Tests (Split 1/12)"
+GROUP = "lint-group-6"
+REQUIRED = ["CI Summary", "lint"]
+OLD_RUN = "52099481096"
+NEW_RUN = "52187761829"
+
+
+def _rerun_ci(
+    red: list[str],
+    going: list[tuple[str, str]],
+    at: str = RED_AT,
+    rows: list[list[str]] | None = None,
+    red_run: str = OLD_RUN,
+    run: str = NEW_RUN,
+) -> dict[str, Any]:
+    """A watcher record: ``red`` ended at ``at`` in ``red_run``; ``going`` are ``(name, started)`` checks still
+    running in ``run``, a queued one with no start stamp."""
+    ci = _ci(
+        red,
+        [
+            *(_row(n, "failure", at=at) for n in red),
+            *(_row(n, "", status="in_progress", at=s) for n, s in going),
+            *(rows or []),
+        ],
+        pending=[n for n, _ in going],
+    )
+    ci["red_facts"] = [[n, "failure", red_run, at] for n in red]
+    ci["pending_facts"] = [[n, run] for n, _ in going]
+    return ci
+
+
+def _held(
+    ci: dict[str, Any], required: list[str] | None = REQUIRED, now: str = T
+) -> list[str]:
+    return lf.pending_required_of(ci, HEAD, required, now=now)
+
+
+@pytest.mark.parametrize("required", [REQUIRED, None])
+def test_the_old_reds_of_a_head_with_a_newer_run_going_are_still_being_decided(
+    required: list[str] | None,
+) -> None:
+    ci = _rerun_ci(["CI Summary", "lint"], going=[(GROUP, LATER), (SPLIT, LATER)])
+    assert {"CI Summary", "lint"} <= set(_held(ci, required))
+
+
+def test_the_summary_stays_held_after_lint_ended_green() -> None:
+    """omnimarket#9445: ``lint`` left the red set and the same head was given a second worker."""
+    ci = _rerun_ci(
+        ["CI Summary"], going=[(SPLIT, LATER)], rows=[_row("lint", "success")]
+    )
+    assert _held(ci) == ["CI Summary"]
+
+
+def test_the_summary_waits_for_a_lint_group_alone() -> None:
+    """The later run's splits are not yet listed: a running lint group is enough to hold ``CI Summary``."""
+    ci = _rerun_ci(["CI Summary"], going=[(GROUP, LATER)])
+    assert _held(ci) == ["CI Summary"]
+
+
+def test_lint_waits_for_its_own_groups_only() -> None:
+    ci = _rerun_ci(["lint"], going=[(SPLIT, LATER)])
+    assert _held(ci) == []
+
+
+@pytest.mark.parametrize("started", ["2026-10-05T13:00:00Z", RED_AT, LATER, ""])
+@pytest.mark.parametrize(
+    ("failed", "split", "required"),
+    [
+        pytest.param("Type Check", "Tests (Split 5/40)", ["CI Summary"], id="infra"),
+        pytest.param(
+            "Pyright Type Checking",
+            "Tests (Split 12/20)",
+            ["CI Naming Convention", "CI Summary"],
+            id="core",
+        ),
+        pytest.param(
+            "Hook Log Path Lint",
+            "Tests (Split 3/8)",
+            ["Agent Contract Validation", "CI Summary"],
+            id="claude",
+        ),
+        pytest.param("Lint", SPLIT, None, id="unread-required-set"),
+    ],
+)
+def test_the_only_runs_truly_red_summary_is_never_held(
+    failed: str, split: str, required: list[str] | None, started: str
+) -> None:
+    """omnibase_infra, omnibase_core and omniclaude: ``CI Summary`` polls and ends at the first red gate, while
+    splits of the same run are queued, running, or start only after it."""
+    ci = _rerun_ci([failed, "CI Summary"], going=[(split, started)], run=OLD_RUN)
+    assert "CI Summary" not in _held(ci, required)
+
+
+@pytest.mark.parametrize(
+    ("red_run", "run"),
+    [("", NEW_RUN), (OLD_RUN, ""), ("", ""), (NEW_RUN, OLD_RUN), ("99", "100")],
+)
+def test_only_a_known_later_run_holds_the_summary(red_run: str, run: str) -> None:
+    """A check of an unknown or an earlier run proves nothing; ids are compared as numbers."""
+    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, LATER)], red_run=red_run, run=run)
+    assert _held(ci) == (["CI Summary"] if red_run == "99" else [])
+
+
+@pytest.mark.parametrize("missing", ["red_facts", "pending_facts"])
+def test_a_record_without_run_ids_holds_no_red(missing: str) -> None:
+    """A watcher from before the field: the head is judged as it was before this rule."""
+    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, LATER)])
+    del ci[missing]
+    assert _held(ci) == []
+
+
+def test_a_newer_run_counts_from_its_start_not_from_the_old_summarys_end() -> None:
+    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, "2026-10-05T14:35:00Z")])
+    assert _held(ci) == ["CI Summary"]
+
+
+def test_an_old_summary_is_held_no_longer_than_the_pending_bound() -> None:
+    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, LATER)])
+    assert _held(ci, now="2026-10-05T15:20:00Z") == ["CI Summary"]
+    assert _held(ci, now="2026-10-05T15:20:01Z") == []
+
+
+@pytest.mark.parametrize("last_red", ["", LATER])
+def test_a_queued_check_is_aged_from_the_end_of_the_summary_it_would_replace(
+    last_red: str,
+) -> None:
+    """No start stamp, and the record's newest red time is another check's or absent."""
+    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, "")])
+    ci["last_red_completed_at"] = last_red
+    assert _held(ci, now="2026-10-05T15:10:00Z") == ["CI Summary"]
+    assert _held(ci, now="2026-10-05T15:10:01Z") == []
+
+
+def test_a_red_with_no_end_time_holds_nothing() -> None:
+    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, "")], at="")
+    assert _held(ci) == []
+
+
+@pytest.mark.parametrize("name", ["CI Summary", "lint"])
+def test_another_workflows_check_holds_no_red(name: str) -> None:
+    """``Repo Evidence Dependency`` and ``detect-changes`` are job names that several workflows share."""
+    ci = _rerun_ci(
+        [name],
+        going=[
+            ("Repo Evidence Dependency", LATER),
+            ("detect-changes", LATER),
+            ("CodeQL", LATER),
+        ],
+        rows=[_row("dep-health / scan", "cancelled", at=RED_AT)],
+    )
+    assert _held(ci) == []
+
+
+def test_a_truly_red_required_check_beside_the_old_summary_still_counts() -> None:
+    """The newer run's own split failed while its siblings run: nothing is added for either red."""
+    ci = _rerun_ci(["CI Summary", "Tests (Split 3/12)"], going=[(SPLIT, LATER)])
+    assert _held(ci, ["CI Summary", "Tests (Split 3/12)"]) == []
+
+
+@pytest.mark.parametrize("red", ["lint", "ci"])
+def test_a_red_that_is_not_required_holds_nothing(red: str) -> None:
+    ci = _rerun_ci([red], going=[(GROUP, LATER), (SPLIT, LATER)])
+    assert _held(ci, ["CI Summary"]) == []
+
+
+def test_a_red_that_is_not_required_does_not_free_the_old_summary() -> None:
+    ci = _rerun_ci(["CI Summary", "Hostile Review"], going=[(SPLIT, LATER)])
+    assert _held(ci, ["CI Summary"]) == ["CI Summary"]
+
+
+def test_a_short_run_id_row_is_not_read() -> None:
+    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, LATER)])
+    ci["red_facts"].append(["CI Summary", "failure"])
+    ci["pending_facts"].append([SPLIT])
+    assert _held(ci) == ["CI Summary"]
+
+
+def test_an_old_red_at_another_head_holds_nothing() -> None:
+    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, LATER)])
+    assert lf.pending_required_of(ci, "b" * 40, REQUIRED, now=T) == []
+
+
+def test_the_summed_checks_are_job_names_of_one_pull_request_workflow() -> None:
+    """A pattern that matched a second workflow's job would let that workflow's run stand for a newer CI run."""
+    workflows = Path(__file__).resolve().parents[4] / ".github" / "workflows"
+    used: dict[str, set[str]] = {}
+    for path in workflows.glob("*.yml"):
+        doc = yaml.safe_load(path.read_text())
+        if "pull_request" not in str(doc.get(True) or doc.get("on")):
+            continue
+        for key, job in doc["jobs"].items():
+            used.setdefault(str(job.get("name", key)), set()).add(path.name)
+    for pattern in load_pending_required_policy().summed_checks.values():
+        matched = {n: f for n, f in used.items() if re.search(pattern, n)}
+        assert matched
+        assert set().union(*matched.values()) == {"ci.yml"}
