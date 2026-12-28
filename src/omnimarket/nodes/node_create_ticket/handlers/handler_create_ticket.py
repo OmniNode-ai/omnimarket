@@ -46,11 +46,13 @@ import subprocess
 import sys
 import time
 import urllib.error
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Protocol, cast, runtime_checkable
 from uuid import UUID
 
@@ -74,12 +76,15 @@ from omnimarket.handlers.handler_lane_write_identity import (
     assert_linear_principal_is_actor,
 )
 from omnimarket.handlers.ticket.ticket_snapshot_query import (
+    GUARDED_HISTORY_QUERY,
+    GUARDED_TARGET_QUERY,
     HISTORY_PAGE_QUERY,
     SNAPSHOT_QUERY,
     ProtocolLinearPoster,
     history_page,
     is_rate_limit,
     post_query,
+    retry_at_from_headers,
     retry_at_of,
     snapshot_from,
 )
@@ -98,6 +103,14 @@ from omnimarket.handlers.ticket_read_copies import (
 )
 from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
+from omnimarket.models.model_guarded_done import (
+    EnumExpectedMatch,
+    EnumFieldReading,
+    EnumGuardedAnswer,
+    ModelExpectedTicket,
+    ModelFieldSeen,
+    ModelJudgedTicketSeen,
+)
 from omnimarket.models.model_requirement_report import (
     EnumRequirementReportStatus,
     ModelRequirementReport,
@@ -1423,8 +1436,15 @@ class HandlerCreateTicket:
                 ticket_status=state,
                 guard_path=decision.guard_path,
                 dry_run=True,
+                guarded_answer=EnumGuardedAnswer.NOT_WRITTEN
+                if request.expected is not None
+                else None,
             )
         self._assert_lane_actor("transition")
+        if request.expected is not None:
+            return self._transition_guarded(
+                request, request.expected, decision.guard_path
+            )
         before_issue = self._read_issue(ticket_id)
         refusal = self._assignee_refusal(request, before_issue)
         if refusal is not None:
@@ -1497,6 +1517,300 @@ class HandlerCreateTicket:
             return str(self._read_issue(ticket_id).state or "") or None
         except Exception:
             return None
+
+    def _guarded_answer_body(
+        self, query: str, variables: dict[str, object], *, written: bool
+    ) -> str | None:
+        """One fresh tracker answer as its body text, or None when it was not read.
+
+        It asks past the kept copies and joins no read in flight. A rate limit before the
+        write raises, as for any request; after the write it is only an unread answer.
+        """
+        tracker = self._get_tracker()
+        if not isinstance(tracker, ProtocolLinearPoster):
+            return None
+
+        async def _send() -> Any:
+            try:
+                return await tracker.post_graphql(query, variables)
+            finally:
+                await cast(TicketTrackerProtocol, tracker).close()
+
+        try:
+            response = _run_coroutine(_send)
+            status = response.status_code
+            body = str(response.text)
+            if status == 429 or '"RATELIMITED"' in body:
+                limit = self._copies.now()
+                retry_at = retry_at_from_headers(response.headers, limit)
+                if retry_at is not None:
+                    self._copies.block_until(retry_at)
+                if not written:
+                    raise TicketRateLimitedError(retry_at)
+                return None
+        except TicketRateLimitedError:
+            raise
+        except Exception as exc:
+            _LOG.warning("guarded done read raised (%s)", type(exc).__name__)
+            return None
+        return body if status == 200 else None
+
+    @staticmethod
+    def _own_issue(body: str | None, issue_id: str) -> dict[str, Any] | None:
+        """The answer's issue only when it is whole and names ``issue_id``.
+
+        Every remote answer of a guarded Done passes through here.
+        """
+        try:
+            answer = json.loads(body or "")
+            issue = cast("dict[str, Any]", answer["data"]["issue"])
+            if answer.get("errors") or issue["id"] != issue_id:
+                return None
+            return issue
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None
+
+    @staticmethod
+    def _read_judged_fields(answer: str) -> ModelJudgedTicketSeen:
+        """Read the judged fields out of one tracker answer, its body as JSON text.
+
+        Each of issue id (data.issue.id), state id (data.issue.state.id) and assignee id
+        (data.issue.assignee.id) is known with its value, null or unread. Only the assignee
+        can be null, and only when data.issue.assignee is an explicit JSON null. A field
+        that is missing, blank, not text or named by an error of a partial answer is
+        unread, never unassigned. A value is empty unless the reading is known.
+
+        Not written yet: every field answers unread, so no guarded Done is written.
+        """
+        del answer  # read by the body that is still to be written
+        unread = ModelFieldSeen(reading=EnumFieldReading.UNREAD)
+        return ModelJudgedTicketSeen(
+            issue_id=unread, state_id=unread, assignee_id=unread
+        )
+
+    @staticmethod
+    def _expected_matches(
+        expected: ModelExpectedTicket, seen: ModelJudgedTicketSeen
+    ) -> EnumExpectedMatch:
+        """Whether the ticket still shows what it was judged on.
+
+        unread when any of the three readings is unread; else changed when the issue id,
+        the state id or the assignee differs (a null assignee matches only an expected
+        null); else match.
+
+        Not written yet: it answers unread, so no guarded Done is written.
+        """
+        del expected, seen  # compared by the body that is still to be written
+        return EnumExpectedMatch.UNREAD
+
+    def _judged_read(
+        self, ticket_id: str, expected: ModelExpectedTicket, *, written: bool = False
+    ) -> tuple[EnumExpectedMatch, dict[str, Any] | None, str]:
+        """``(verdict, the issue when it is the named one, the writer's own id)``."""
+        body = self._guarded_answer_body(
+            SNAPSHOT_QUERY, {"id": ticket_id}, written=written
+        )
+        if body is None:
+            return EnumExpectedMatch.UNREAD, None, ""
+        verdict = self._expected_matches(expected, self._read_judged_fields(body))
+        issue = self._own_issue(body, expected.issue_id)
+        if issue is None and verdict is EnumExpectedMatch.MATCH:
+            verdict = EnumExpectedMatch.UNREAD
+        writer = ""
+        if issue is not None:
+            if self._injectable_principal_resolver is not None:
+                writer = self._writer_id()
+            else:
+                writer = str(
+                    (json.loads(body)["data"].get("viewer") or {}).get("id") or ""
+                )
+        return verdict, issue, writer
+
+    def _guarded_target(
+        self, ticket_id: str, state: str, issue_id: str
+    ) -> tuple[str, str]:
+        """``(target state id, "")`` or ``("", refusal)``, from one team-state answer."""
+        issue = self._own_issue(
+            self._guarded_answer_body(
+                GUARDED_TARGET_QUERY,
+                {"identifier": ticket_id, "name": state},
+                written=False,
+            ),
+            issue_id,
+        )
+        try:
+            states = cast("dict[str, Any]", issue)["team"]["states"]
+            whole = states["pageInfo"]["hasNextPage"] is False
+            nodes = list(states["nodes"])
+            if not whole:
+                return "", "done_target_unread"
+            if len(nodes) != 1:
+                return "", "done_target_refused"
+            node = nodes[0]
+            if node["type"] != "completed" or node["name"].casefold() != "done":
+                return "", "done_target_refused"
+            if not isinstance(node["id"], str) or not node["id"].strip():
+                return "", "done_target_unread"
+            return node["id"], ""
+        except (KeyError, TypeError, AttributeError):
+            return "", "done_target_unread"
+
+    def _guarded_history(
+        self, ticket_id: str, issue_id: str, *, written: bool = False
+    ) -> list[tuple[datetime, str, str, str]] | None:
+        """Every state move as ``(at, from id, to id, actor id)``, or None when not whole."""
+        moves: list[tuple[datetime, str, str, str]] = []
+        after: str | None = None
+        cursors: set[str] = set()
+        while True:
+            issue = self._own_issue(
+                self._guarded_answer_body(
+                    GUARDED_HISTORY_QUERY,
+                    {"identifier": ticket_id, "after": after},
+                    written=written,
+                ),
+                issue_id,
+            )
+            try:
+                history = cast("dict[str, Any]", issue)["history"]
+                for node in history["nodes"]:
+                    before, moved_to = node["fromState"], node["toState"]
+                    if before is None and moved_to is None:
+                        continue
+                    ids = (before["id"], moved_to["id"])
+                    if not all(isinstance(i, str) and i.strip() for i in ids):
+                        return None
+                    at = datetime.fromisoformat(
+                        node["createdAt"].replace("Z", "+00:00")
+                    )
+                    actor = str((node.get("actor") or {}).get("id") or "")
+                    moves.append((at, ids[0], ids[1], actor))
+                page = history["pageInfo"]
+                if page["hasNextPage"] is False:
+                    return moves
+                cursor = page["endCursor"]
+                if page["hasNextPage"] is not True or not isinstance(cursor, str):
+                    return None
+                if not cursor or cursor in cursors:
+                    return None
+                cursors.add(cursor)
+                after = cursor
+            except (KeyError, TypeError, ValueError, AttributeError):
+                return None
+
+    def _transition_guarded(
+        self,
+        request: ModelCreateTicketRequest,
+        expected: ModelExpectedTicket,
+        guard_path: str,
+    ) -> ModelCreateTicketResult:
+        """Write a Done only for the issue, state and assignee it was judged on.
+
+        The write is made once and never undone, and no comment is posted.
+        """
+        ticket_id = str(request.ticket_id)
+        state = request.state.strip()
+        digest = _sha256("")
+
+        def answer(
+            word: EnumGuardedAnswer, refusal: str = "", url: str = ""
+        ) -> ModelCreateTicketResult:
+            return ModelCreateTicketResult(
+                status="refused" if refusal else "transitioned",
+                operation=EnumTicketOperation.TRANSITION,
+                ticket_id=ticket_id,
+                ticket_url=url,
+                team=request.team,
+                ticket_status="" if refusal else state,
+                guard_path=guard_path,
+                ok=not refusal,
+                refusal=refusal,
+                finding_codes=[refusal] if refusal else [],
+                description_sha256_before=digest,
+                description_sha256_after=digest,
+                guarded_answer=word,
+            )
+
+        def refuse(refusal: str) -> ModelCreateTicketResult:
+            return answer(EnumGuardedAnswer.NOT_WRITTEN, refusal)
+
+        def unjudged(verdict: EnumExpectedMatch) -> str:
+            if verdict is EnumExpectedMatch.CHANGED:
+                return "done_expected_changed"
+            return "done_expected_unread"
+
+        verdict, issue, _ = self._judged_read(ticket_id, expected)
+        if verdict is not EnumExpectedMatch.MATCH or issue is None:
+            return refuse(unjudged(verdict))
+        description = str(issue.get("description") or "")
+        digest = _sha256(description)
+        owner = str((issue.get("assignee") or {}).get("name") or "").strip()
+        refusal = self._assignee_refusal(
+            request,
+            SimpleNamespace(
+                # An assignee whose name cannot be read is refused, never let through.
+                assignee=owner or expected.assignee_id or "",
+                description=description,
+            ),
+        )
+        if refusal is not None:
+            return refuse(refusal.refusal)
+        target_id, target_refusal = self._guarded_target(
+            ticket_id, state, expected.issue_id
+        )
+        if target_refusal:
+            return refuse(target_refusal)
+        if target_id == expected.state_id:
+            return refuse("done_already_in_state")
+        before = self._guarded_history(ticket_id, expected.issue_id)
+        if before is None:
+            return refuse("done_history_unread")
+        # The last read before the write: fresh, and nothing but the write follows it.
+        verdict, issue, writer = self._judged_read(ticket_id, expected)
+        if verdict is not EnumExpectedMatch.MATCH or issue is None:
+            return refuse(unjudged(verdict))
+
+        unresolved = answer(EnumGuardedAnswer.UNRESOLVED, "done_unresolved")
+        try:
+            written = self._move_issue(expected.issue_id, target_id)
+            if str(written.id) != expected.issue_id:
+                return unresolved
+            moves = before
+            for attempt in range(request.readback_attempts):
+                if attempt:
+                    time.sleep(request.readback_delay_s)
+                read = self._guarded_history(ticket_id, expected.issue_id, written=True)
+                if read is None:
+                    return unresolved
+                moves = read
+                if Counter(moves) - Counter(before):
+                    break
+            new = Counter(moves) - Counter(before)
+            if Counter(before) - Counter(moves) or sum(new.values()) != 1:
+                return unresolved
+            (at, from_id, to_id, actor) = next(iter(new))
+            newest = all(m[0] < at for m in (Counter(moves) - new).elements())
+            if not (
+                newest
+                and writer
+                and actor == writer
+                and from_id == expected.state_id
+                and to_id == target_id
+            ):
+                return unresolved
+            verdict, issue, _ = self._judged_read(
+                ticket_id,
+                expected.model_copy(update={"state_id": target_id}),
+                written=True,
+            )
+            if verdict is not EnumExpectedMatch.MATCH or issue is None:
+                return unresolved
+        except DoneWriteRefusedError:
+            raise
+        except Exception as exc:
+            _LOG.warning("guarded done unresolved (%s)", type(exc).__name__)
+            return unresolved
+        return answer(EnumGuardedAnswer.READS_DONE, url=str(issue.get("url") or ""))
 
     def _write_done(
         self,
