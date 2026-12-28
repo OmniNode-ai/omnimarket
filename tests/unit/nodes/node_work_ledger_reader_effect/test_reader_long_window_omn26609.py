@@ -8,6 +8,7 @@ answer in their wire form, so the node's own window refusal is what the reader m
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -178,3 +179,106 @@ def test_a_shorter_settings_maximum_is_read_from_the_refusal(
     # one read learns the number, every later one stays inside it
     refused_at = 1
     assert max(node.windows()[refused_at:]) <= timedelta(days=7)
+
+
+def test_a_range_that_ends_in_the_past_returns_exactly_the_rows_up_to_its_end() -> None:
+    node = NodeRead()
+    since = NOW - timedelta(days=90)
+    until = NOW - timedelta(days=50)
+
+    result = reader(node).handle(_since(since, until))
+
+    assert result.status is EnumReaderStatus.OK, result.reason
+    assert list(result.lines) == ROWS[:2]
+    assert result.matched == 2
+    # the parts are counted to the end of the range, never to now
+    parts = [(q.since, q.until) for q in node.requests if q.limit is None]
+    assert parts == [(since, since + LONGEST), (since + LONGEST, until)]
+
+
+class Answers:
+    """A read port that answers each request from ``answer``; records each request."""
+
+    def __init__(self, answer: Callable[[ModelPointQuery], ModelPointAnswer]) -> None:
+        self._answer = answer
+        self.requests: list[ModelPointQuery] = []
+
+    def read(self, query: ModelPointQuery) -> ModelPointAnswer:
+        self.requests.append(query)
+        # a reader that cuts the parts again without end fails here instead of hanging
+        assert len(self.requests) <= 10, "the same window was read again and again"
+        return self._answer(query)
+
+
+def test_parts_that_all_answer_without_rows_are_unreadable_not_an_error() -> None:
+    node = NodeRead()
+
+    result = reader(node).handle(
+        _since(NOW - timedelta(days=300), NOW - timedelta(days=150))
+    )
+
+    assert result.status is EnumReaderStatus.UNREADABLE
+    assert result.reason == "node-answer-without-watermark"
+    assert len(node.requests) > 1
+
+
+def test_a_part_with_rows_and_no_watermark_leaves_the_whole_read_without_one() -> None:
+    since = NOW - timedelta(days=90)
+    port = Answers(
+        lambda query: ModelPointAnswer(
+            lines=(ROWS[0],) if query.since == since else (ROWS[-1],),
+            matched=1,
+            watermark=None if query.since == since else NOW,
+        )
+    )
+
+    result = reader(port).handle(_since(since))
+
+    assert result.status is EnumReaderStatus.UNREADABLE
+    assert result.reason == "node-answer-without-watermark"
+
+
+def test_a_refusal_that_names_no_shorter_maximum_is_the_answer() -> None:
+    refusal = f"one read covers at most {LONGEST.days} days"
+    port = Answers(lambda _query: ModelPointAnswer(error=refusal))
+
+    result = reader(port).handle(_since(NOW - timedelta(days=90)))
+
+    assert result.status is EnumReaderStatus.UNREADABLE
+    assert len(port.requests) == 1
+
+
+def test_a_range_of_exactly_the_maximum_is_one_read() -> None:
+    node = NodeRead()
+    since = NOW - timedelta(days=50) - LONGEST
+    until = NOW - timedelta(days=50)
+
+    reader(node).handle(_since(since, until))
+
+    assert [(q.since, q.until) for q in node.requests if q.limit is None] == [
+        (since, until)
+    ]
+
+
+def test_a_last_part_that_reaches_the_maximum_names_its_end() -> None:
+    node = NodeRead()
+
+    reader(node).handle(_since(NOW - 2 * LONGEST + timedelta(seconds=1)))
+
+    assert len(node.requests) == 2
+    assert node.requests[-1].until == NOW
+
+
+@pytest.mark.parametrize("part_hours", [24, 40 * 24])
+def test_a_read_taken_in_parts_uses_the_shorter_of_its_part_and_the_maximum(
+    part_hours: int,
+) -> None:
+    node = NodeRead()
+    since = NOW - timedelta(days=90)
+    request = _since(since).model_copy(update={"in_parts": True})
+
+    result = reader(node, rows_part_hours=part_hours).handle(request)
+
+    assert result.status is EnumReaderStatus.OK, result.reason
+    assert list(result.lines) == ROWS
+    assert max(node.windows()) == min(timedelta(hours=part_hours), LONGEST)
