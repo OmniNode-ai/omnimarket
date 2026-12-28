@@ -8,6 +8,7 @@ import json
 import subprocess
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,6 +18,9 @@ from omnimarket.models.delegation.model_paid_rung_burn import (
 )
 from omnimarket.models.delegation.model_paid_rungs_overlay import (
     ModelPaidRungsOverlay,
+)
+from omnimarket.nodes.node_delegation_completion_rate_effect import (
+    runtime_delegation_rate,
 )
 from omnimarket.nodes.node_delegation_completion_rate_effect.adapters.paid_rung_calls_source import (
     InMemoryPaidRungCallSource,
@@ -233,3 +237,45 @@ def test_the_ssh_source_names_each_way_it_can_fail() -> None:
         == "calls-read-exit-255"
     )
     assert parse_calls("not json\n").error == "calls-answer-malformed"
+
+
+def test_the_burn_command_prints_the_reading_as_a_line_and_as_json(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Clock(datetime):
+        @classmethod
+        def now(cls, *_: object) -> datetime:
+            return NOW
+
+    calls = InMemoryPaidRungCallSource([_call(1, 1000, 200), _call(2, 500, 100)])
+    for name, value in {
+        "datetime": Clock,
+        "load_overlay": effect_overlay,
+        "load_delegation_routing_overlay": lambda: SimpleNamespace(
+            paid_rungs=_paid(enabled=True)
+        ),
+        "read_provider_credits": _credits,
+        "SshPostgresPaidRungCallSource": lambda *_: calls,
+    }.items():
+        monkeypatch.setattr(runtime_delegation_rate, name, value)
+
+    def burn(*flags: str) -> str:
+        assert runtime_delegation_rate.main(["burn", *flags]) == 0
+        return capsys.readouterr().out
+
+    head = (
+        "BURN read_at=2026-11-11T18:00:00Z enabled=true balance_usd=24.50 "
+        "spent_since_switch_on_usd=2.00 usd_per_hour=0.50 hours_until_balance_gone=49.00 "
+        "hours_until_cap_reached=48.00 cap_usd=26.00 per_model="
+    )
+    assert burn() == f"{head}{SLUG}:calls=2,in=1500,out=300,booked=0.0002\n"
+    read = json.loads(burn("--json"))
+    assert read["balance_usd"] == "24.50"
+    assert read["per_model"][0]["calls"] == 2
+    assert read["per_model_unread_reason"] is None
+
+    calls = InMemoryPaidRungCallSource(error="calls-read-timeout")
+    assert burn() == f"{head}unread(calls-read-timeout)\n"
+    unread = json.loads(burn("--json"))
+    assert unread["per_model"] == "unread"
+    assert unread["per_model_unread_reason"] == "calls-read-timeout"

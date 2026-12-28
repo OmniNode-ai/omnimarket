@@ -5,9 +5,11 @@
 from __future__ import annotations
 
 import asyncio
+import shlex
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -24,10 +26,15 @@ from omnimarket.nodes.node_delegation_completion_rate_effect.overlay import (
     COMPUTE_NODE_NAME,
     NODE_NAME,
 )
+from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units import (
+    HandlerRegistryUnits,
+    load_units,
+)
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     InMemoryLedger,
 )
 from omnimarket.projection.envelope import DATA_SOURCE_EXPERIMENT
+from omnimarket.work_ledger_bus.cli import append_command
 from tests.nodes.node_delegation_completion_rate_compute.completion_rate_support import (
     above_bound_hour,
     contract,
@@ -44,6 +51,7 @@ from tests.nodes.node_delegation_completion_rate_effect.test_projection_source_o
     exposure,
     row,
 )
+from tests.nodes.node_host_installer_registry_units.test_registry_units import request
 
 pytestmark = pytest.mark.unit
 
@@ -152,3 +160,34 @@ def test_the_hourly_run_reads_its_settings_and_address_from_the_lane_store(
     assert runtime_delegation_rate.main(["--omni-home", "h", "--state-dir", "s"]) == 0
     assert " rows=3 " in capsys.readouterr().out
     assert len(ledger.lines) == 1
+
+
+def test_the_rendered_unit_environment_is_pinned(tmp_path: Path) -> None:
+    """The unit gives the hourly run these names and values; its append command is one the real parser takes."""
+    rendered = HandlerRegistryUnits().environment(
+        request(
+            tmp_path,
+            unit=UNIT,
+            path_overrides={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "roots")},
+        ),
+        load_units()[UNIT],
+    )
+    python = tmp_path / "omni" / "omnimarket/.venv/bin/python"
+    assert rendered == {
+        "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "roots"),
+        "ONEX_LEDGER_BUS_APPEND_COMMAND": (
+            f"{python} -m omnimarket.work_ledger_bus.cli append "
+            f"--bus-lane dev --omnibase-path {tmp_path / 'omni'}"
+        ),
+        "ONEX_WORKSPACE_CONFIG_ROOT": str(tmp_path / "ws"),
+        "ONEX_LEDGER_HOST_NAME": "lab-ledger-host",
+    }
+    assert _unit()["environment_append_roots"] == {
+        "ONEX_SKILL_OVERLAY_ROOTS": ["{home}/.local/state/onex/overlay-store"]
+    }
+    argv = shlex.split(rendered["ONEX_LEDGER_BUS_APPEND_COMMAND"])
+    appended = [*argv[argv.index("append") + 1 :], "--lane", "l", "--host", "h"]
+    appended += ["--request-id", "00000000-0000-0000-0000-000000000007"]
+    context = append_command.make_context("append", [*appended, "--rows-file", "-"])
+    assert context.params["bus_lane"] == "dev"
+    assert context.params["omnibase_path"] == tmp_path / "omni"
