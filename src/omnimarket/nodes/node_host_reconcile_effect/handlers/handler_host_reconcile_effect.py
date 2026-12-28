@@ -958,7 +958,11 @@ class _ReconcilePass:
 
     @contextmanager
     def _sync_lock(self, clone: Path) -> Iterator[None]:
-        """The lock the canonical clone sync takes: its ``refs/`` file, then the older one."""
+        """The lock the canonical clone sync takes: its ``refs/`` file, then the older one.
+
+        A check creates neither file and opens neither for writing: it takes the lock on a
+        file that exists, which a read-only clone allows.
+        """
         handles: list[IO[str]] = []
         try:
             for name in self.clone_lock_policy().persistent_flock_files:
@@ -966,10 +970,13 @@ class _ReconcilePass:
                     clone / ".git" / "refs" / name,
                     clone / ".git" / name,
                 ):
+                    check = self.request.mode == "check"
                     if not path.exists():
+                        if check:
+                            continue
                         # As the clone's owner, so the sync can still open it.
                         self.command(["touch", str(path)], owner=True)
-                    handles.append(path.open("a"))
+                    handles.append(path.open("r" if check else "a"))
                     wait_s = min(
                         self.request.step_timeout_s, self.deadline - time.monotonic()
                     )
@@ -978,6 +985,19 @@ class _ReconcilePass:
         finally:
             for handle in handles:
                 handle.close()
+
+    def _name_unwritable(self, repos: list[str]) -> None:
+        """Say which clones a check could not refresh: that is no fault of the clone.
+
+        The probe runs as the clone's owner, the user git writes as, and writes nothing.
+        """
+        for repo in repos:
+            git_dir = self.root / repo / ".git"
+            if (
+                git_dir.is_dir()
+                and self.command(["test", "-w", str(git_dir)], owner=True).returncode
+            ):
+                self.say(f"clone={repo} not refreshed, not writable")
 
     def clones(self, repos: list[str]) -> None:
         self.plan_owner(repos)
@@ -1042,6 +1062,8 @@ class _ReconcilePass:
             self.facts.append(
                 ModelSurfaceUnhealthyFact(surface=f"refresh:{repo}", reason=line)
             )
+        if self.request.mode == "check":
+            self._name_unwritable(repos)
         for repo in repos:
             clone = self.root / repo
             health = self.verify("clone-health", "--clone", str(clone))
