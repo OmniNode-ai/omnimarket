@@ -333,9 +333,7 @@ def test_queue_load_msg_when_the_plan_step_refuses_the_line(
     assert door.load(_line("q-a"), "--lane", "q-loader") == 0
     door._stub_pass("unused")
     # The ticket was declared an umbrella after the line was stored, so the plan step refuses it before any lease.
-    door.monkeypatch.setattr(
-        fill, "pass_umbrella_tickets", lambda: frozenset({"OMN-1"})
-    )
+    door.monkeypatch.setattr(fill, "pass_umbrella_tickets", lambda: ("OMN-1",))
     capsys.readouterr()
     assert door.run("queue-plan", environ={fill.ENV_STEP_KEY: "run-1/plan"}) == 0
     door.place(capsys.readouterr().out)
