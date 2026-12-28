@@ -44,6 +44,12 @@ context:
         proposed_by: lane=q-closerslotsreader-1335
         accepted_by: lane=closeraccept-1735
         accepted_at: '2026-12-26T18:31:30Z'
+    dod-omn28510-dry-run-order:
+      - label: AC6
+        criterion_hash: b5a40d97596ea03dad22db8a38b1dd4a75e1172686af9682c1041c5e39a10980
+        proposed_by: lane=q-closerdrytests-1705
+        accepted_by: lane=q-closerdryreader2-1910
+        accepted_at: '2026-12-28T19:41:39Z'
 requirements:
   - id: req-omn28510-closer-places
     statement: A scheduled run loses no time to one slow ticket and little time to a worker restart.
