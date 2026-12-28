@@ -32,7 +32,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
 )
 
 #: The box of a tab.
-_TOP_LEFT, _TOP_RIGHT, _LOW_LEFT, _LOW_RIGHT, _ACROSS, _DOWN = (
+_TOP_LEFT, _TOP_RIGHT, _LOW_LEFT, _LOW_RIGHT, _ACROSS, _DOWN = tuple(
     tui_design().drawing.box_round
 )
 

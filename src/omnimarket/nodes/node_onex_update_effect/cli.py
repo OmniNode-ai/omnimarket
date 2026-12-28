@@ -120,7 +120,7 @@ class ProgressBar:
         encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
         # A full cell and an empty one, read before the update replaces their file.
         cells = say("update_bar_colour" if self._colour else "update_bar_plain")
-        self._full, self._empty = cells if "utf" in encoding else "#-"
+        self._full, self._empty = tuple(cells if "utf" in encoding else "#-")
         self._shown = -1
         self._waits = False
         self._width = _BAR_WIDTH
