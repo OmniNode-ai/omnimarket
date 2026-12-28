@@ -3,8 +3,10 @@
 
 Usage: ``TLA2TOOLS_JAR=<jar> JAVA=<java> python3 -m tests.formal.placer_queue_grant_tlc [case ...]``.
 One case at a time, ``-Xmx4g``, at most 4 workers, states on disk, 9 minute limit.
-Every fault changes one knob of the case Model and breaks one rule of it, so
-Model is each fault's restored control.
+Every fault changes one knob of the case Model and is checked against the one
+rule it names; it may break other rules too, which its case does not check.
+(successor_without_lease also raises two bounds, refuses_all also watches for
+the clean story.) Model is each fault's restored control.
 """
 
 from __future__ import annotations
@@ -77,6 +79,9 @@ DESIGN: dict[str, object] = {
     "SkipOpen": '"none"',
     "NewTextOpensReview": False,
     "ConsumeNeedsLease": True,
+    "ExitRecorded": True,
+    "ReopenNumber": '"new"',
+    "ReopenTakesLiveRun": False,
     "MaxGen": 2,
     "MaxSend": 2,
     "MaxLaunch": 2,
@@ -132,6 +137,7 @@ PROPERTIES = (
     "RejectedTextTouchesNothing",
     "AcceptedRevisionNeverLost",
     "NewRevisionStaysStartable",
+    "NewAttemptOnlyAfterTheRun",
     "Projection",
 )
 # the grant model has no verdict, repair or audited exit: those scopes check its
@@ -162,6 +168,18 @@ SCOPES: dict[str, dict[str, object]] = {
     # a third lease, so that the text that opened a finally failed line can start;
     # one lapse and a reachable target keep it within the time limit
     "reopened": {"MaxGen": 3, "MaxMom": 1, "Dups": False, "Outage": False},
+    # audited exit, deaths and verdicts together: a reopen after an exit needs all
+    # three. Left out: duplicates, new texts, the unreadable target and every lapse
+    # but one; with all of those on the combined case did not end in nine minutes.
+    "exit_reopen": {
+        "Audit": True,
+        "Deaths": True,
+        "Verdicts": True,
+        "Dups": False,
+        "Edits": False,
+        "Outage": False,
+        "MaxMom": 1,
+    },
 }
 PROJECTED = ("pass", "pending", "pending_narrow", "duplicates", "reopened", "retry")
 
@@ -272,6 +290,24 @@ PLANTED: dict[str, tuple[str, dict[str, object], str]] = {
         {"ConsumeNeedsLease": False},
         "Projection",
     ),
+    # the rule before this one: the exit keeps nothing and a reopen keeps the number
+    "p13_exit_leaves_no_record": (
+        "exit_reopen",
+        {"ExitRecorded": False},
+        "AtMostOneStart",
+    ),
+    # the record is kept and the reopen does not read it
+    "p13_reopen_keeps_number": (
+        "exit_reopen",
+        {"ReopenNumber": '"same"'},
+        "AtMostOneStart",
+    ),
+    # a line withdrawn after its exit and then reopened keeps the number
+    "p13_withdrawn_reopen_keeps_number": (
+        "exit_reopen",
+        {"ReopenNumber": '"from_review_only"'},
+        "AtMostOneStart",
+    ),
     "r3_new_text_opens_unexcluded_line": (
         "",
         {"NewTextOpensReview": True},
@@ -291,6 +327,7 @@ NEW_REACHED: dict[str, tuple[str, str, str]] = {
     "rejected_then_done": ("incoming", "none", "NeverRejected"),
     "lapse_while_reading": ("pass", "lapseWhileReading", "NeverLapseWhileReading"),
     "failed_line_opened": ("", "failedOpened", "NeverFailedOpened"),
+    "reopened_starts": ("exit_reopen", "none", "NeverReopenedStarts"),
     "new_text_starts_after_failed": (
         "reopened",
         "failedOpened",
@@ -391,6 +428,14 @@ def cases() -> dict[
             (),
             rule,
         )
+    # the new number given while the earlier run lives; checked on its own rule,
+    # because a verdict that changes a marked line breaks an older rule as well
+    found["p13_number_while_run_lives"] = (
+        {**DESIGN, **SCOPES["exit_reopen"], "ReopenTakesLiveRun": True},
+        (),
+        ("NewAttemptOnlyAfterTheRun",),
+        "NewAttemptOnlyAfterTheRun",
+    )
     constants = found["p03_old_receipt_ends_pending"][0]
     found["p03_old_receipt_ends_pending_by_its_rule"] = (
         constants,

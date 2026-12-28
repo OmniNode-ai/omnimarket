@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 19 and seed -1928016718749717607 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
+Running breadth-first search Model-Checking with fp 3 and seed -7462186833264613129 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
 Parsing file <work>/PlacerQueueGrant.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/FiniteSets.tla
@@ -12,9 +12,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module PlacerGrant
 Semantic processing of module PlacerQueueGrant
-Starting... (2026-12-28 00:29:54)
+Starting... (2026-12-28 13:02:42)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 00:29:54.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 13:02:43.
 Error: Invariant NeverRepairRefused is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -32,7 +32,7 @@ State 1: <Initial predicate>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -56,7 +56,8 @@ State 1: <Initial predicate>
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -112,7 +113,7 @@ State 1: <Initial predicate>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 2: <RepairRead line 623, col 3 to line 625, col 92 of module PlacerQueueGrant>
+State 2: <RepairRead line 642, col 3 to line 644, col 92 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -127,7 +128,7 @@ State 2: <RepairRead line 623, col 3 to line 625, col 92 of module PlacerQueueGr
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -151,7 +152,8 @@ State 2: <RepairRead line 623, col 3 to line 625, col 92 of module PlacerQueueGr
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -207,7 +209,7 @@ State 2: <RepairRead line 623, col 3 to line 625, col 92 of module PlacerQueueGr
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 3: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGrant>
+State 3: <Reassign line 253, col 3 to line 266, col 62 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -222,7 +224,7 @@ State 3: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGran
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -246,7 +248,8 @@ State 3: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGran
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -302,7 +305,7 @@ State 3: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGran
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 4: <RepairWrite line 628, col 3 to line 638, col 81 of module PlacerQueueGrant>
+State 4: <RepairWrite line 647, col 3 to line 657, col 81 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -317,7 +320,7 @@ State 4: <RepairWrite line 628, col 3 to line 638, col 81 of module PlacerQueueG
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -341,7 +344,8 @@ State 4: <RepairWrite line 628, col 3 to line 638, col 81 of module PlacerQueueG
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -397,7 +401,7 @@ State 4: <RepairWrite line 628, col 3 to line 638, col 81 of module PlacerQueueG
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-301 states generated, 120 distinct states found, 78 states left on queue.
+393 states generated, 149 distinct states found, 95 states left on queue.
 The depth of the complete state graph search is 6.
 The average outdegree of the complete state graph is 3 (minimum is 0, the maximum 5 and the 95th percentile is 5).
-Finished in 00s at (2026-12-28 00:29:54)
+Finished in 01s at (2026-12-28 13:02:43)

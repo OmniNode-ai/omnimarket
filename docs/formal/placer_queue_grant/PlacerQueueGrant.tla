@@ -18,7 +18,10 @@
    A finally failed line is held until a person's recorded exit, or until a newer
    accepted text opens it: that text waits beside the grant and the write that
    applies the old run's receipt again drops mark and grant and makes it the
-   line's own. From then on the old text never starts again. *)
+   line's own. From then on the old text never starts again.
+
+   An audited exit proves that a start of the attempt is over. A reopen of that
+   line asks for the same work again, so it is a new attempt with a new number. *)
 EXTENDS Integers, FiniteSets
 
 CONSTANTS AssignAndMarkOneWrite, \* assignment and mark are one commit
@@ -66,6 +69,9 @@ CONSTANTS AssignAndMarkOneWrite, \* assignment and mark are one commit
           SkipOpen,              \* FAULT: "none" | "release" | "reset" | "exit" | "retry"
           ConsumeNeedsLease,     \* the consume tests the lease's end inside the write
           NewTextOpensReview,    \* FAULT: a newer text opens a review line at once
+          ExitRecorded,          \* the audited exit is kept on the row
+          ReopenNumber,          \* "new" | FAULT: "same" | "from_review_only"
+          ReopenTakesLiveRun,    \* FAULT: a reopen of a marked line, newly numbered
           MaxGen, MaxSend, MaxLaunch, MaxEdit, MaxAtt, MaxMom,
           Lapses, Crashes, Deaths, Edits, Dups, Lost, Outage, Patient,
           Watch
@@ -94,6 +100,7 @@ VARIABLES row,     \* workqueue:lease:<line>, the one document
           sat,       \* the moment the start of the consumed grant was seen, 0 unseen
           x          \* the stored text, the readings in hand and the audit record
 
+\* x.audited counts the audited exits, so that each one is seen as such
 vars == <<row, pl, sends, slot, down, crashes, g, aged, mom, fl, h, w, dups, losts, sat, x>>
 NoPend == [text |-> "a", rev |-> 0]
 NoRead == [rev |-> 0, sno |-> 0]
@@ -103,10 +110,10 @@ Init ==
   /\ row = [st |-> "released", holder |-> NoOwner, lapsedAt |-> 0, gen |-> 0,
             asg |-> Dig0, ep |-> 0, mark |-> NoMark, sno |-> 0, att |-> 1,
             grant |-> 0, reported |-> FALSE, since |-> 0, why |-> "none",
-            pend |-> NoPend]
+            pend |-> NoPend, over |-> FALSE]
   /\ sat = 0
   /\ x = [txt |-> Dig0, drv |-> 0, vr |-> NoRead, pv |-> NoView, rej |-> FALSE,
-          audited |-> FALSE, rd |-> 0]
+          audited |-> 0, rd |-> 0]
   /\ pl = [p \in Placers |-> [pc |-> "idle", gen |-> 0, asg |-> Dig0, own |-> NoOwn]]
   /\ sends = [s \in Launch |-> NoSend]
   /\ slot = [i \in Launch |-> "free"]
@@ -140,7 +147,8 @@ Other(t) == IF t = "a" THEN "b" ELSE "a"
 \* every write that drops the mark makes the waiting revision the line's own
 Promote(r) ==
   IF r.pend.rev # 0
-    THEN [r EXCEPT !.asg = r.pend, !.pend = NoPend, !.att = 1, !.ep = @ + 1]
+    THEN [r EXCEPT !.asg = r.pend, !.pend = NoPend, !.att = 1, !.ep = @ + 1,
+                   !.over = FALSE]
     ELSE r
 Cleared(r) == [r EXCEPT !.mark = NoMark, !.grant = 0, !.since = 0, !.why = "none"]
 DropMark(r) == Promote(Cleared(r))
@@ -557,12 +565,13 @@ AuditRead ==    \* "no process of that run lives", read while the target answers
 AuditExit ==    \* writes who, when and the reading; drops the mark; stays in review
   /\ Audit /\ row.grant # 0 /\ row.st # "done" /\ slot[row.grant] = "exec"
   /\ x.rd = row.grant \/ ~AuditNeedsReading
-  /\ row' = DropBy("exit", [row EXCEPT !.st = "refused", !.holder = NoOwner, !.lapsedAt = 0])
+  /\ row' = DropBy("exit", [row EXCEPT !.st = "refused", !.holder = NoOwner, !.lapsedAt = 0,
+                                     !.over = ExitRecorded])
   /\ sends' = Old([s \in Launch |->
                  IF AuditIsRecord /\ Sent(s) /\ sends[s].gid = row.grant /\ sends[s].rcpt = "none"
                     THEN [sends[s] EXCEPT !.rcpt = "audit"] ELSE sends[s]])
   /\ Fresh
-  /\ x' = [x EXCEPT !.audited = TRUE, !.rd = 0]
+  /\ x' = [x EXCEPT !.audited = @ + 1, !.rd = 0]
   /\ UNCHANGED <<pl, slot, down, crashes, g, mom, h, w>> /\ Keep4
 
 \* ---- a verdict made from an old reading ------------------------------------
@@ -577,17 +586,29 @@ Fits(k) ==
   CASE k \in {"complete", "refuse"} -> row.st \in {"released", "leased"}
     [] k = "withdraw" -> row.st \in {"released", "leased", "refused"}
     [] k = "replace" -> row.st \in {"released", "leased", "refused"} /\ x.vr.rev < MaxRev
-    [] k = "reopen" -> row.st \in {"done", "withdrawn", "refused"}
+    [] k = "reopen" -> (row.st \in {"done", "withdrawn", "refused"}
+                        \/ (ReopenTakesLiveRun /\ Marked /\ row.grant # 0))
 HasClaim == \E s \in Launch : Sent(s) /\ sends[s].claim = "written"
 \* The design: compared in the same step, refused while a mark stands, and an
 \* assigned line is never completed by anything but its own receipt.
 Accepted(k) ==
   /\ Fits(k)
-  /\ MarkRefusesVerdict => ~Marked
+  /\ (MarkRefusesVerdict /\ ~(ReopenTakesLiveRun /\ k = "reopen")) => ~Marked
   /\ IF k = "complete"
        THEN \/ SkipCompare = k /\ ~Exactly
             \/ ClaimCompletes = "read" /\ Exactly /\ HasClaim
        ELSE Exactly \/ SkipCompare = k
+\* the number of the attempt a reopen opens
+NewNumber ==
+  \/ ReopenTakesLiveRun /\ Marked
+  \/ /\ row.over
+     /\ \/ ReopenNumber = "new"
+        \/ ReopenNumber = "from_review_only" /\ row.st = "refused"
+Reopened ==
+  [row EXCEPT !.st = "released", !.holder = NoOwner, !.lapsedAt = 0,
+              !.asg = [@ EXCEPT !.rev = x.vr.rev],
+              !.att = IF NewNumber THEN @ + 1 ELSE @,
+              !.over = IF NewNumber THEN FALSE ELSE @]
 Applied(k) ==
   CASE k = "complete" -> [row EXCEPT !.st = "done", !.holder = NoOwner, !.lapsedAt = 0]
     [] k = "refuse" -> [row EXCEPT !.st = "refused"]
@@ -595,9 +616,7 @@ Applied(k) ==
     [] k = "replace" ->
          [row EXCEPT !.asg = [text |-> Other(Latest.text), rev |-> x.vr.rev + 1],
                      !.pend = NoPend, !.ep = @ + 1]
-    [] k = "reopen" ->
-         DropMark([row EXCEPT !.st = "released", !.holder = NoOwner, !.lapsedAt = 0,
-                             !.asg = [@ EXCEPT !.rev = x.vr.rev]])
+    [] k = "reopen" -> DropMark(Reopened)
 VerdictWrite(k) ==
   /\ Verdicts /\ x.vr # NoRead
   /\ IF Accepted(k)
@@ -837,9 +856,11 @@ ProjectionStrict == A!Spec
 \* ---- rules -------------------------------------------------------------------
 TypeOK ==
   /\ row.st \in {"released", "leased", "done", "refused", "withdrawn"}
-  /\ row.gen \in 0..MaxGen /\ row.att \in 1..MaxAtt /\ row.sno \in 0..MaxSend
+  \* every number past MaxAtt was given by a reopen, after a start that was sent
+  /\ row.gen \in 0..MaxGen /\ row.att \in 1..(MaxAtt + MaxSend) /\ row.sno \in 0..MaxSend
   /\ row.asg \in Digests /\ row.grant \in 0..MaxLaunch
   /\ row.pend = NoPend \/ row.pend \in Digests
+  /\ row.over \in BOOLEAN
 AtMostOneStart == A!AtMostOneStart
 AtMostOneStartPerGrant == A!AtMostOneStartPerGrant
 NoExecWithoutItsGrant == A!NoExecWithoutItsGrant
@@ -919,6 +940,21 @@ NewRevisionStaysStartable ==
                          /\ sends[s].num = row.mark.num]_vars
 NoStaleSettleByGeneration == "genSettle" \notin w
 
+\* ---- the next attempt of the same work ----
+\* that launch of the attempt can no longer start anything
+NoStartLeft(s) ==
+  \/ sends[s].st \in {"sent", "dead", "refused", "done"}
+  \/ sends[s].st \in {"granted", "replied", "claimed"} /\ slot[sends[s].gid] = "revoked"
+\* a line gets the next number of the same text only when the earlier one is over
+NewAttemptOnlyAfterTheRun ==
+  [][(row'.att > row.att /\ row'.asg = row.asg) =>
+       \A s \in Launch :
+         (Sent(s) /\ sends[s].dig = row.asg /\ sends[s].att = row.att) => NoStartLeft(s)]_vars
+\* violated exactly when a later attempt of the same text starts after an earlier one
+NeverReopenedStarts ==
+  ~(\E s, t \in Launch : /\ Sent(s) /\ Sent(t) /\ sends[s].ran /\ sends[t].ran
+                          /\ sends[s].dig = sends[t].dig /\ sends[s].att > sends[t].att)
+
 \* ---- the three rules of the last reading ----
 \* a line held after its last failed attempt has the first moment and the reason
 HeldHasMoment ==
@@ -952,7 +988,7 @@ NeverPendingOpened == "pendingOpened" \notin w
 NeverPendingStarts == ~(row.asg.rev > 1 /\ \E s \in Launch : sends[s].ran /\ sends[s].dig = row.asg
                           /\ \E t \in Launch : sends[t].ran /\ sends[t].dig.rev < row.asg.rev)
 NeverPendingReplaced == "pendingReplaced" \notin w
-NeverAuditedExit == ~x.audited
+NeverAuditedExit == x.audited = 0
 NeverStaleRefused == "staleRefused" \notin w
 NeverRepairRefused == "repairRefused" \notin w
 NeverTwoEdits == Latest.rev < 3

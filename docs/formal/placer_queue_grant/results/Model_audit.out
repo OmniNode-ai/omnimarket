@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 77 and seed -7333483243227827230 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
+Running breadth-first search Model-Checking with fp 118 and seed -6668670645719864619 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
 Parsing file <work>/PlacerQueueGrant.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/FiniteSets.tla
@@ -12,16 +12,19 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module PlacerGrant
 Semantic processing of module PlacerQueueGrant
-Starting... (2026-12-28 00:34:49)
+Starting... (2026-12-28 13:20:02)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 00:34:49.
-Progress(17) at 2026-12-28 00:34:52: 398,361 states generated (398,361 s/min), 114,363 distinct states found (114,363 ds/min), 43,303 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 13:20:03.
+Progress(11) at 2026-12-28 13:20:06: 14,327 states generated (14,327 s/min), 5,114 distinct states found (5,114 ds/min), 2,606 states left on queue.
+Progress(21) at 2026-12-28 13:21:06: 2,712,002 states generated (2,697,675 s/min), 662,134 distinct states found (657,020 ds/min), 163,269 states left on queue.
+Progress(24) at 2026-12-28 13:22:06: 5,477,818 states generated (2,765,816 s/min), 1,245,409 distinct states found (583,275 ds/min), 207,323 states left on queue.
+Progress(27) at 2026-12-28 13:23:06: 7,941,178 states generated (2,463,360 s/min), 1,721,235 distinct states found (475,826 ds/min), 167,228 states left on queue.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
-  calculated (optimistic):  val = 9.4E-7
-  based on the actual fingerprints:  val = 3.2E-7
-10330670 states generated, 2112246 distinct states found, 0 states left on queue.
+  calculated (optimistic):  val = 9.5E-7
+  based on the actual fingerprints:  val = 2.7E-7
+10351090 states generated, 2121614 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 34.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 10 and the 95th percentile is 3).
-Finished in 51s at (2026-12-28 00:35:39)
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 9 and the 95th percentile is 3).
+Finished in 03min 57s at (2026-12-28 13:23:59)

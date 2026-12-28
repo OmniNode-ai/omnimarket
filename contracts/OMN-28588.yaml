@@ -7,12 +7,27 @@ summary: >-
   A checked model of the queue row: assignment and guarded mark, send, one consume of the launch authority, physical
   start, claim, receipt and settlement. Its recorded runs are committed with the model and bound by digest. It adds a
   design case with two attempts per line with a planted version for the retry path, a planted version for a consume
-  after the lease's end, and runs the repairs case at a bound that ends. Model only: no code of the placer, the queue
+  after the lease's end, and runs the repairs case at a bound that ends. A case with the audited exit, deaths and
+  verdicts together holds at most one start: a reopen after an audited exit takes a new attempt number. Model only: no code of the placer, the queue
   or the runner changes. AC2 to AC8 stay open.
 delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28588-queue-model:
+      - label: AC1
+        criterion_hash: "sha256:4d0df6051a9fb0cf596df0e8eb5e1791d3a83012b5cbd9cca96d2e8964a2f635"
+        proposed_by: lane=q-rsd-rowchecks-0455
+        accepted_by: lane=q-rsd-queuemodelreader2-1445
+        accepted_at: '2026-12-28T17:40:51Z'
+    dod-omn28588-exit-and-reopen:
+      - label: AC1
+        criterion_hash: "sha256:4d0df6051a9fb0cf596df0e8eb5e1791d3a83012b5cbd9cca96d2e8964a2f635"
+        proposed_by: lane=q-rsd-queuemodelfix-1255
+        accepted_by: lane=q-rsd-queuemodelreader2-1445
+        accepted_at: '2026-12-28T17:40:51Z'
 requirements:
   - id: req-omn28588-queue-model
     statement: One assigned job is started once and settled only by its own receipt.
@@ -38,6 +53,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/formal -q --no-cov -n 0 -p no:randomly -k placer_start_once
+        cwd: .
+  - id: dod-omn28588-exit-and-reopen
+    description: >-
+      The recorded case with the audited exit, deaths and verdicts together passes, the reopened work starts in it, and
+      each version that keeps or gives the attempt number wrongly is refused by its rule.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/formal -q --no-cov -n 0 -p no:randomly -k "placer_start_once and exit_and_reopen"
         cwd: .
   - id: dod-omn28588-integration-proof
     description: Run the model's tests at the pushed revision on a lab worker. It binds no criterion.
