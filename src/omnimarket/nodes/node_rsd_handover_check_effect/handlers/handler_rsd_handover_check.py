@@ -13,6 +13,7 @@ nothing about the change and stops no hand-over.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import json
 import re
@@ -26,6 +27,7 @@ from pathlib import Path
 
 import yaml
 
+from omnimarket.delegated_test_loop.must_fail_control import is_test_side_path
 from omnimarket.nodes.node_dod_evidence_binds_check_compute.adapters.readers import (
     git_show,
 )
@@ -48,8 +50,10 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands i
     BoundedCommands,
     CannotCheckError,
     NotReadyError,
+    TimeLimitError,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import (
+    _FAILED_TEST,
     ChangeParts,
     Red,
 )
@@ -61,6 +65,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.repository_tests i
 )
 
 Part = tuple[str, Callable[[], list[Red]]]
+_PLANTED = "planted lines"
 
 
 class HandlerRsdHandoverCheck:
@@ -140,16 +145,22 @@ class HandlerRsdHandoverCheck:
                 runner, base, request.checks, Path(scratch).resolve(), notes
             )
             settings = request.model_dump_json(
-                exclude={"correlation_id", "time_limit_s", "workers"}
+                exclude={
+                    "correlation_id",
+                    "time_limit_s",
+                    "planted_time_limit_s",
+                    "workers",
+                }
             )
             passed = _PassedParts(runner, base, settings)
             try:
                 parts.prepare()
-                self._run_parts(
-                    self._parts(request, runner, parts, base, contract, notes),
-                    request.workers,
-                    passed,
-                    notes,
+                found, tests = self._parts(
+                    request, runner, parts, base, contract, notes
+                )
+                self._run_parts(found, request.workers, passed, notes)
+                self._planted(
+                    request, parts, Path(scratch).resolve(), tests, passed, notes
                 )
             finally:
                 parts.close()
@@ -164,7 +175,7 @@ class HandlerRsdHandoverCheck:
         base: str,
         contract: str,
         notes: list[str],
-    ) -> list[Part]:
+    ) -> tuple[list[Part], list[str]]:
         changed = runner.git(
             "diff", "--name-only", "--no-renames", base, "HEAD"
         ).splitlines()
@@ -203,7 +214,67 @@ class HandlerRsdHandoverCheck:
             (f"evidence {item} {value}", partial(parts.evidence, item, value))
             for item, value in parts.evidence_tests(contract)
         ]
-        return found
+        return found, list(dict.fromkeys([*plan.changed, *plan.direct, *plan.every]))
+
+    def _planted(
+        self,
+        request: ModelRsdHandoverCheckRequest,
+        parts: ChangeParts,
+        scratch: Path,
+        tests: list[str],
+        passed: _PassedParts,
+        notes: list[str],
+    ) -> None:
+        """Remove each added source line in turn; one whose removal stays green is named."""
+        if passed.holds(_PLANTED):
+            notes.append(f"{_PLANTED}: passed before on this tree")
+            return
+        runner = parts.runner
+        candidates, untried = _added_lines(
+            runner, parts.base, request.planted_untried_suffixes
+        )
+        green: list[tuple[str, int, str]] = []
+        tried = 0
+        timed_out = False
+        if candidates:
+            if not tests:
+                raise CannotCheckError(f"{_PLANTED}: no test selected")
+            seconds = min(request.planted_time_limit_s, runner.budget.remaining_s())
+            try:
+                with dispatch_budget(max(seconds, 0.001)) as budget:
+                    bounded = BoundedCommands(
+                        runner.root, budget, request.output_tail_lines
+                    )
+                    tree = scratch / "planted"
+                    bounded.git("worktree", "add", "-q", "--detach", str(tree), "HEAD")
+                    try:
+                        run = _planted_run(request, parts, bounded, tree, tests)
+                        for path, number, text in candidates:
+                            if budget.exhausted():
+                                raise TimeLimitError("time limit passed")
+                            if _green_without(run, tree / path, number):
+                                green.append((path, number, text))
+                            tried += 1
+                    finally:
+                        runner.git_unbounded("worktree", "remove", "--force", str(tree))
+            except TimeLimitError:
+                timed_out = True
+        if green:
+            notes += [f"red: planted:{path}:{number}" for path, number, _ in green]
+            listed = "\n".join(
+                f"{path}:{number}: {text}" for path, number, text in green
+            )
+            first = f"planted:{green[0][0]}:{green[0][1]}"
+            raise NotReadyError(first, runner.tail(listed))
+        if timed_out:
+            raise CannotCheckError(
+                f"{_PLANTED}: time limit passed with {tried} of {len(candidates)} tried"
+            )
+        if untried:
+            raise CannotCheckError(f"not tried by line removal: {', '.join(untried)}")
+        notes.append(f"{_PLANTED}: {tried} tried, 0 stay green")
+        passed.add(_PLANTED)
+        passed.write()
 
     @staticmethod
     def _run_parts(
@@ -288,6 +359,108 @@ class HandlerRsdHandoverCheck:
         raise CannotCheckError(
             f"the evidence-binds check exited {code}: {runner.tail(output)}"
         )
+
+
+def _added_lines(
+    runner: BoundedCommands, base: str, untried_suffixes: tuple[str, ...]
+) -> tuple[list[tuple[str, int, str]], list[str]]:
+    """The added lines of source that removal can try, and the files it cannot."""
+    added: dict[str, list[tuple[int, str]]] = {}
+    path, number = "", 0
+    diff = runner.git("diff", "--unified=0", "--no-renames", base, "HEAD")
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else ""
+        elif line.startswith("@@"):
+            number = int(line.split("+", 1)[1].split()[0].split(",")[0])
+        elif line.startswith("+") and path:
+            added.setdefault(path, []).append((number, line[1:].strip()))
+            number += 1
+    candidates: list[tuple[str, int, str]] = []
+    untried: list[str] = []
+    for path, lines in added.items():
+        if path.startswith("contracts/") or is_test_side_path(path):
+            continue
+        code = [(n, t) for n, t in lines if t and not t.startswith("#")]
+        if path.endswith(untried_suffixes) and code:
+            untried.append(path)
+        if not path.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse((runner.root / path).read_bytes())
+        except SyntaxError as exc:
+            raise CannotCheckError(f"{path} does not parse: {exc}") from None
+        documented: set[int] = set()
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Expr)
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+            ):
+                documented.update(range(node.lineno, (node.end_lineno or 0) + 1))
+        candidates += [
+            (path, n, t)
+            for n, t in code
+            if n not in documented and not t.startswith("from __future__ import")
+        ]
+    return candidates, untried
+
+
+def _planted_run(
+    request: ModelRsdHandoverCheckRequest,
+    parts: ChangeParts,
+    bounded: BoundedCommands,
+    tree: Path,
+    tests: list[str],
+) -> Callable[[], int]:
+    """The selected tests in the tree the lines are removed from, green as it stands."""
+    shadow = parts.shadowed_in(tree)
+    if shadow:
+        raise CannotCheckError(shadow)
+    # No byte code is kept, so an earlier import can never hide a removal.
+    env = {**parts.control_env(tree), "PYTHONDONTWRITEBYTECODE": "1"}
+    argv = [parts.python, "-m", "pytest", *tests, "-q", "-p", "no:cacheprovider"]
+    argv += request.checks.pytest_args
+
+    def run(extra: list[str]) -> tuple[int, str]:
+        return bounded.run([*argv, *extra], _PLANTED, cwd=tree, env=env)
+
+    code, output = run([])
+    red = list(dict.fromkeys(_FAILED_TEST.findall(output))) if code else []
+    if code and not red:
+        raise CannotCheckError(
+            f"{_PLANTED}: pytest exited {code} and named no failing test: "
+            f"{bounded.tail(output)}"
+        )
+    # A test red before any removal says nothing about a line.
+    deselect = [f"--deselect={test}" for test in red]
+
+    def without_a_line() -> int:
+        code, output = run(["-x", *deselect])
+        if code < 0 or code == 5:
+            raise CannotCheckError(
+                f"{_PLANTED}: pytest exited {code}: {bounded.tail(output)}"
+            )
+        return code
+
+    return without_a_line
+
+
+def _green_without(run: Callable[[], int], path: Path, number: int) -> bool:
+    """Whether the tests stay green with this one line gone; the file is put back."""
+    original = path.read_bytes()
+    lines = original.splitlines(keepends=True)
+    changed = b"".join(lines[: number - 1] + lines[number:])
+    try:
+        compile(changed, str(path), "exec")
+    except SyntaxError:
+        # The line cannot go alone: without it nothing imports.
+        return False
+    try:
+        path.write_bytes(changed)
+        return run() == 0
+    finally:
+        path.write_bytes(original)
 
 
 def _timed(part: Part) -> tuple[list[Red], float]:

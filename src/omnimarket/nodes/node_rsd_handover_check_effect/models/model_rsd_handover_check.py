@@ -54,6 +54,8 @@ class ModelRsdHandoverCheckRequest(BaseModel):
     heavy_test_seconds: float = Field(gt=0)
     ticket_bus_lane: str = Field(min_length=1)
     ticket_read_timeout_s: float = Field(gt=0)
+    planted_time_limit_s: float = Field(gt=0)
+    planted_untried_suffixes: tuple[str, ...]
     checks: ModelRsdRepositoryChecks = ModelRsdRepositoryChecks()
 
 
@@ -93,6 +95,8 @@ class ModelRsdHandoverCheckPolicy(BaseModel):
     heavy_test_seconds: float = Field(gt=0)
     ticket_bus_lane: str = Field(min_length=1)
     ticket_read_timeout_s: float = Field(gt=0)
+    planted_time_limit_s: float = Field(gt=0)
+    planted_untried_suffixes: tuple[str, ...]
     repositories: dict[str, ModelRsdRepositoryChecks] = Field(default_factory=dict)
 
 
@@ -106,4 +110,5 @@ class ModelRsdHandoverCheckOverlay(BaseModel):
     workers: int | None = Field(default=None, gt=0)
     direct_test_seconds: float | None = Field(default=None, ge=0)
     heavy_test_seconds: float | None = Field(default=None, gt=0)
+    planted_time_limit_s: float | None = Field(default=None, gt=0)
     repositories: dict[str, ModelRsdRepositoryChecks] = Field(default_factory=dict)

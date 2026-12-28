@@ -674,7 +674,10 @@ def test_evidence_that_passes_at_base_is_allowed_where_the_item_declares_it(
         tmp_path,
         contract=contract,
         base_files=_SOURCE_AT_BASE,
-        change_files=_SOURCE_AT_HEAD,
+        change_files={
+            **_SOURCE_AT_HEAD,
+            "tests/test_needs_change.py": _NEEDS_CHANGE,
+        },
     )
     result = _check(root)
 
@@ -739,3 +742,75 @@ def test_merge_base_control_it_cannot_run_is_could_not_check(tmp_path: Path) -> 
 
     assert result.verdict is EnumHandoverVerdict.CANNOT_CHECK, result
     assert "no control on the base for dod-fixture-value" in result.why
+
+
+# Line removal (AC8): an added line the tests stay green without is named.
+_TWO_VALUES = '"""Two values."""\n\n# the second one\nUSED = 1\nUNUSED = 2\n'
+_READS_ONE = "from behaviour import USED\n\n\ndef test_used():\n    assert USED == 1\n"
+_READS_BOTH = (
+    "from behaviour import UNUSED, USED\n\n\n"
+    "def test_both():\n    assert (USED, UNUSED) == (1, 2)\n"
+)
+
+
+def _added_source(tmp_path: Path, test: str, **files: str) -> Path:
+    change = {"behaviour.py": _TWO_VALUES, "tests/test_behaviour.py": test}
+    contract = _contract().replace("tests/test_value.py", "tests/test_behaviour.py")
+    return _repo(tmp_path, contract=contract, change_files={**change, **files})
+
+
+def test_planted_line_stays_green_is_named_and_not_ready(tmp_path: Path) -> None:
+    root = _added_source(tmp_path, _READS_ONE)
+    result = _check(root)
+
+    assert result.line == "RSD-HANDOVER NOT-READY item=planted:behaviour.py:5", result
+    assert result.tail == "behaviour.py:5: UNUSED = 2"
+    assert [n for n in result.notes if n.startswith("red:")] == [
+        "red: planted:behaviour.py:5"
+    ], "the used line, the comment, the blank and the docstring are not listed"
+    listed = subprocess.run(
+        ["git", "-C", str(root), "worktree", "list"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    assert len(listed.stdout.splitlines()) == 1, "the scratch trees are removed"
+
+
+def test_planted_line_stays_green_none_when_every_line_is_needed(
+    tmp_path: Path,
+) -> None:
+    result = _check(_added_source(tmp_path, _READS_BOTH))
+
+    assert result.line == "RSD-HANDOVER READY", result
+    assert "planted lines: 2 tried, 0 stay green" in result.notes
+
+
+def test_planted_line_stays_green_past_its_time_limit_cannot_check(
+    tmp_path: Path,
+) -> None:
+    root = _added_source(tmp_path, _READS_ONE)
+    result = _check(root, policy=_policy(planted_time_limit_s=0.001))
+
+    assert result.verdict is EnumHandoverVerdict.CANNOT_CHECK, result
+    assert "time limit passed with 0 of 2 tried" in result.why
+
+
+def test_planted_line_stays_green_is_unknown_for_a_file_it_cannot_try(
+    tmp_path: Path,
+) -> None:
+    root = _added_source(tmp_path, _READS_BOTH, **{"run.sh": "echo one\n"})
+    result = _check(root)
+
+    assert result.line == (
+        "RSD-HANDOVER CANNOT-CHECK why=not tried by line removal: run.sh"
+    ), result
+
+
+def test_planted_line_stays_green_time_limit_comes_from_the_settings_store() -> None:
+    policy = load_policy()
+
+    resolved = resolve_policy(policy, _Store({"planted_time_limit_s": 7}))
+
+    assert resolved.planted_time_limit_s == 7

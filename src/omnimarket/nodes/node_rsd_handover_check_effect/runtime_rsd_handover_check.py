@@ -70,6 +70,7 @@ def resolve_policy(
             "workers",
             "direct_test_seconds",
             "heavy_test_seconds",
+            "planted_time_limit_s",
         )
         if (value := getattr(overlay, name)) is not None
     }
@@ -102,13 +103,7 @@ def build_request(
         ticket=ticket,
         worktree=str(root),
         base=base,
-        time_limit_s=settings.time_limit_s,
-        output_tail_lines=settings.output_tail_lines,
-        workers=settings.workers,
-        direct_test_seconds=settings.direct_test_seconds,
-        heavy_test_seconds=settings.heavy_test_seconds,
-        ticket_bus_lane=settings.ticket_bus_lane,
-        ticket_read_timeout_s=settings.ticket_read_timeout_s,
+        **settings.model_dump(exclude={"overlay_id", "repositories"}),
         checks=settings.repositories.get(
             repository_of(root), ModelRsdRepositoryChecks()
         ),
