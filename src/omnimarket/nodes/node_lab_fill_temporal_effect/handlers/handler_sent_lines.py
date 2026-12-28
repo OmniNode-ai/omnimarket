@@ -52,7 +52,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     _lines_in_flight,
     _not_taken,
     _repairs_draft,
+    _settle_unplaced,
     _told,
+    end_line,
     ended_status_row,
     refusal_status_row,
     retire_gone_pr,
@@ -84,9 +86,7 @@ if TYPE_CHECKING:
 
 HELD_REASON = "no claim, end or failed start read after the send"
 CUT_REASON = "the reading of the record was not complete"
-LEGACY_FAILED_REASON = "failed start of a send made before sends were numbered"
 CONFLICT_REASON = "rows of one instant say different things about the send"
-LEGACY_CRASH_REASON = "its lane ended unfinished; sent before sends were numbered, so it is not sent again"
 #: The kinds of owed notice that tell of a closed send; every other kind is a change of a hold.
 NOTICE_REFUSED = "refused"
 NOTICE_ENDED = "ended"
@@ -224,11 +224,12 @@ class HandlerSentLines:
         """The verdict of every sent line with no recorded outcome and no live holder, and the lanes whose crash is the
         newest event of their send. Every line is judged before the first hold is written, so ``on_holding`` is told of
         all of them. A verdict other than a failed start is stored here; one whose write failed is dropped, and a failed
-        start is stored by the write that disposes of the line."""
+        start is stored by the write that disposes of the line. A line sent before sends were numbered is not looked at."""
         sent = {
             lane: datetime.fromisoformat(str(row["started_at"]))
             for lane, row in rows.items()
             if row.get("started_at")
+            and "send_no" in row
             and (
                 queue.unresolved(row)
                 or (lane in crashed and row.get("state") == queue.state_done)
@@ -293,34 +294,13 @@ class HandlerSentLines:
             # A crash counts only as the newest event of this send.
             crash = crashed.get(lane)
             newest = ended and crash is not None and end_at == crash
-            if unresolved and "send_no" not in row:
-                # A line from before sends were numbered is never sent again. Its end is read from the whole history of the
-                # lane, whatever the lookback still names: an unfinished one is held and told.
-                unfinished = ended and any(reading.end_kinds)
-                kept = (
-                    row.get("held_reason") == LEGACY_CRASH_REASON
-                    and end_at is None
-                    and evidence.claim_at is None
-                    and evidence.failed_at is None
-                )
-                if kept or unfinished:
-                    # Before its waiting time it stays open and unjudged: an end must not close it unreported.
-                    if kept or passed:
-                        holding.append(
-                            ModelHolding(lane, send_no, LEGACY_CRASH_REASON, at)
-                        )
-                    continue
             if unresolved:
                 verdict = judge_sent_line(
                     ModelSentLine(started_at=at, clock_passed=passed), evidence
                 )
                 reason = HELD_REASON
                 # Two different proofs of one instant name two different things to do with the line.
-                if (
-                    verdict is EnumSentLineVerdict.FAILED
-                    and len(differing) > 1
-                    and "send_no" in row
-                ):
+                if verdict is EnumSentLineVerdict.FAILED and len(differing) > 1:
                     verdict = (
                         EnumSentLineVerdict.HOLD if passed else EnumSentLineVerdict.WAIT
                     )
@@ -332,8 +312,7 @@ class HandlerSentLines:
                 ):
                     continue
                 verdicts[lane] = _SentVerdict(send_no, verdict, proof)
-            # Never for a line from before sends were numbered.
-            if newest and crash is not None and "send_no" in row:
+            if newest and crash is not None:
                 crashes[lane] = _JudgedCrash(send_no, crash)
         if on_holding is not None and holding:
             on_holding(tuple(holding))
@@ -429,6 +408,152 @@ class HandlerSentLines:
         return refused(_cells_named(queue.document(lane) or "")[1], reason)
 
     @staticmethod
+    def plan_old_sends(
+        queue: FloorFillQueue,
+        rows: dict[str, Any],
+        *,
+        placer: str,
+        claimed: Collection[str],
+        now: datetime,
+        bounds: ModelLaneQueueBounds,
+        crashed: Mapping[str, datetime],
+        why: Mapping[str, str],
+        notes: Mapping[str, Mapping[str, str]],
+        no_host: Mapping[str, str],
+        host_state: Mapping[str, tuple[datetime, str]],
+        runner_refused: Mapping[str, tuple[datetime, int, str]],
+        on_refused: RefusedHook | None,
+        on_queue_ended: Callable[[str, str, str], None] | None,
+        never_started: list[str],
+        gave_up: list[str],
+        changed: list[str],
+    ) -> None:
+        """The rule of a line sent before sends were numbered, unchanged: such a line may start twice or stay done
+        without a claim. It is never read by name, never held and never told."""
+        grace = timedelta(seconds=bounds.claim_grace_seconds)
+        lookback = timedelta(seconds=bounds.claim_lookback_seconds)
+        for lane, (at, code, said) in runner_refused.items():
+            row = rows.get(lane) or {}
+            age = _age(row, "placed_at", now)
+            if "send_no" in row or row.get("state") != queue.state_done:
+                continue
+            if age is None or at <= now - age:
+                continue
+            if not queue.reopen(lane, "refused-on-host") or not queue.lease(
+                lane, placer
+            ):
+                continue
+            line = _line_of(queue, lane)
+            verdict = judge(
+                line.brief,
+                line.pr,
+                code,
+                said,
+                attempts=int(row.get("attempts", 0)),
+                max_attempts=bounds.max_attempts,
+            )
+            _settle_unplaced(queue, placer, line, verdict, on_refused)
+            rows[lane] = queue.row(lane) or {}
+            if verdict.action == "refuse":
+                gave_up.append(lane)
+        for lane, row in list(rows.items()):
+            if "send_no" in row:
+                continue
+            age = _age(row, "placed_at", now)
+            # A crash older than the line's own last send is the lane's earlier life: the re-send gets its chance.
+            placed = None if age is None else now - age
+            crash_age = (
+                now - crashed[lane]
+                if lane in crashed and placed is not None and crashed[lane] > placed
+                else None
+            )
+            reason = (
+                why.get(lane, "crashed") if crash_age is not None else "never-started"
+            )
+            refused_by_host = (
+                host_state.get(lane) if crash_age is None and placed else None
+            )
+            if refused_by_host is not None and refused_by_host[0] > (placed or now):
+                reason = f"host-state: {refused_by_host[1]}"
+            else:
+                refused_by_host = None
+            if (
+                row.get("state") != queue.state_done
+                or age is None
+                or (
+                    not crash_age < lookback
+                    if crash_age is not None
+                    else not (grace < age or refused_by_host is not None)
+                    or age >= lookback
+                )
+                or lane in claimed
+                or (lane in crashed and crash_age is None)
+                or str(row.get("reason", "")).startswith(
+                    (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
+                )
+                or not queue.reopen(lane, reason, counted=refused_by_host is None)
+            ):
+                continue
+            changed.append(lane)
+            if (
+                reason.startswith("ended-")
+                and _is_analysis_line(queue, lane)
+                and queue.lease(lane, placer)
+            ):
+                queue.complete(lane, placer, f"analysis-{reason}")
+                if on_queue_ended is not None:
+                    on_queue_ended(
+                        lane,
+                        _cells_named(queue.document(lane) or "")[1],
+                        reason.removeprefix("ended-"),
+                    )
+                continue
+            if (
+                refused_by_host is not None
+                and int(row.get("host_state_ends", 0)) + 1 >= bounds.max_host_state_ends
+            ):
+                ends = int(row.get("host_state_ends", 0)) + 1
+                if queue.lease(lane, placer):
+                    queue.release(
+                        lane,
+                        placer,
+                        f"{reason} after {ends} host-state ends",
+                        delay_seconds=bounds.host_state_delay_seconds,
+                        counted=False,
+                    )
+                never_started.append(lane)
+            elif refused_by_host is not None or (
+                int(row.get("restarts", 0)) < bounds.max_restarts
+            ):
+                if crash_age is not None and reason != "crashed":
+                    # A line stored before today's intake rules stays reopened and the lease loop refuses it.
+                    with contextlib.suppress(LaneQueueError):
+                        queue.put_document(
+                            lane,
+                            end_line(_line_of(queue, lane), notes.get(lane, {})).raw,
+                        )
+                never_started.append(lane)
+            elif queue.lease(lane, placer):
+                sends = int(row.get("restarts", 0)) + 1
+                reason = f"{reason} after {sends} sends"
+                if reason.startswith("never-started") and no_host.get(lane):
+                    reason = f"{reason}: {no_host[lane]}"
+                if queue.refuse(lane, placer, reason):
+                    if on_queue_ended is not None and why.get(lane, "").startswith(
+                        "ended-"
+                    ):
+                        on_queue_ended(
+                            lane,
+                            _cells_named(queue.document(lane) or "")[1],
+                            why[lane].removeprefix("ended-"),
+                        )
+                    else:
+                        _told(on_refused, queue, lane, reason)
+                gave_up.append(lane)
+        for lane in changed:
+            rows[lane] = queue.row(lane) or {}
+
+    @staticmethod
     def plan_tick(
         queue: FloorFillQueue,
         *,
@@ -473,7 +598,9 @@ class HandlerSentLines:
         whether a pull request is an open draft: a repair line (``q-pr-``) continuing one is not leased and stays queued
         until the change is ready again (OMN-27100).
 
-        A sent line with no recorded outcome is read by ``send_reader`` and judged by ``judge_sent_line`` (OMN-28592): it is
+        A line sent before sends were numbered keeps the rule it was sent under (``plan_old_sends``).
+
+        A numbered send with no recorded outcome is read by ``send_reader`` and judged by ``judge_sent_line`` (OMN-28592): it is
         sent again only on a failed start, its ticket stays busy while the outcome is open, and a held line owes one STATUS
         row for each change, handed to ``on_transition``. A closed send owes its row the same way; with ``on_transition``
         that row is its only one and ``on_send_closed`` is told, without it ``on_refused`` or ``on_queue_ended`` is.
@@ -491,6 +618,25 @@ class HandlerSentLines:
         # One reading of the queue answers every question below: the live store answers a key at a time (722 keys took 24 s).
         rows = queue.rows()
         changed: list[str] = []
+        _plan_old_sends(
+            queue,
+            rows,
+            placer=placer,
+            claimed=claimed,
+            now=now,
+            bounds=bounds,
+            crashed=crashed,
+            why=why,
+            notes=notes,
+            no_host=no_host or {},
+            host_state=host_state or {},
+            runner_refused=runner_refused or {},
+            on_refused=on_refused,
+            on_queue_ended=on_queue_ended,
+            never_started=never_started,
+            gave_up=gave_up,
+            changed=changed,
+        )
         verdicts, crashes = _resolve_sends(
             queue,
             rows,
@@ -518,30 +664,6 @@ class HandlerSentLines:
             if sent.verdict is not EnumSentLineVerdict.FAILED:
                 continue
             row = rows[lane]
-            # A line stored before sends were numbered is never sent again: the proof closes it and is reported.
-            if "send_no" not in row:
-                done = (
-                    queue.settle_start(
-                        lane,
-                        sent.send_no,
-                        queue.start_failed,
-                        notice=NOTICE_REFUSED,
-                        said=LEGACY_FAILED_REASON,
-                    )
-                    if row.get("state") == queue.state_done
-                    else queue.dispose(
-                        lane,
-                        sent.send_no,
-                        state=queue.state_refused,
-                        reason=LEGACY_FAILED_REASON,
-                        notice=NOTICE_REFUSED,
-                        said=LEGACY_FAILED_REASON,
-                    )
-                )
-                if done:
-                    _told(closed(on_refused), queue, lane, LEGACY_FAILED_REASON)
-                    gave_up.append(lane)
-                continue
             became = _dispose_failed_start(
                 queue,
                 lane,
@@ -765,6 +887,7 @@ class HandlerSentLines:
 _utc_stamp = HandlerSentLines.utc_stamp
 owed_status_row = HandlerSentLines.owed_status_row
 _resolve_sends = HandlerSentLines.resolve_sends
+_plan_old_sends = HandlerSentLines.plan_old_sends
 _dispose_failed_start = HandlerSentLines.dispose_failed_start
 plan_tick = HandlerSentLines.plan_tick
 send_keys = HandlerSentLines.send_keys

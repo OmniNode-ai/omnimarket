@@ -307,39 +307,12 @@ def _unnumbered(lab: _Lab) -> None:
     lab.queue._write("q-a", read.version, row)
 
 
-@pytest.mark.parametrize("answer", [PLACED, None])
-def test_missing_claim_sends_nothing_twice_for_a_line_from_before(
-    answer: tuple[int, str] | None,
-) -> None:
-    lab = _Lab()
-    lab.answer = answer
-    lab.run("run-1")
-    _unnumbered(lab)
-    lab.at(90000).read("run-2")
-    lab.queue.clear_pending("q-a", "q-a/0/held")
-    lab.at(99000).read("run-3")
-    assert lab.sent == ["q-a"]
-    assert len(lab.owed) == 1
-
-
 def test_missing_claim_sends_nothing_twice_and_an_old_reading_changes_nothing() -> None:
     lab = _Lab()
     lab.run("run-1")
     assert lab.queue.settle_start("q-a", 0, "failed") is False
     assert lab.queue.hold("q-a", 2, "no") is False
     assert lab.row()["start"] == "unresolved"
-
-
-def test_missing_claim_sends_nothing_twice_and_an_old_line_with_a_claim_is_not_held() -> (
-    None
-):
-    lab = _Lab()
-    lab.run("run-1")
-    _unnumbered(lab)
-    lab.ledger = [_row("CLAIM", "q-a", T0 + timedelta(seconds=60))]
-    lab.at(90000).read("run-2")
-    assert lab.row()["start"] == "started"
-    assert lab.owed == []
 
 
 def test_missing_claim_sends_nothing_twice_and_an_old_runs_end_settles_nothing() -> (

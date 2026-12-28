@@ -23,11 +23,9 @@ from tests.nodes.node_lab_fill_temporal_effect.test_missing_claim_sends_nothing_
     _Lab,
     _line,
     _row,
-    _unnumbered,
 )
 from tests.nodes.node_lab_fill_temporal_effect.test_missing_claim_sends_nothing_twice_repairs import (
     _at,
-    _held,
     _Record,
 )
 
@@ -163,12 +161,6 @@ def _refused_for_good() -> tuple[_Lab, dict[str, Any]]:
     return _sent_once("finished", "refusal")
 
 
-def _legacy_refused() -> tuple[_Lab, dict[str, Any]]:
-    lab, inputs = _sent_once("finished", "refusal")
-    _unnumbered(lab)
-    return lab, inputs
-
-
 def _ended_twice() -> tuple[_Lab, dict[str, Any]]:
     lab, inputs = _sent_once("finished", "crash")
     row = {**lab.row(), "restarts": 1}
@@ -177,7 +169,7 @@ def _ended_twice() -> tuple[_Lab, dict[str, Any]]:
     return lab, inputs
 
 
-@pytest.mark.parametrize("case", [_refused_for_good, _legacy_refused, _ended_twice])
+@pytest.mark.parametrize("case", [_refused_for_good, _ended_twice])
 def test_report_of_a_closed_send_survives_a_death_at_each_step(
     case: Callable[[], tuple[_Lab, dict[str, Any]]],
 ) -> None:
@@ -203,7 +195,7 @@ def test_report_of_a_closed_send_survives_a_death_at_each_step(
     raise AssertionError("the pass never ran to its end")
 
 
-@pytest.mark.parametrize("case", [_refused_for_good, _legacy_refused, _ended_twice])
+@pytest.mark.parametrize("case", [_refused_for_good, _ended_twice])
 def test_report_keeps_its_bytes_when_the_document_is_replaced(
     case: Callable[[], tuple[_Lab, dict[str, Any]]],
 ) -> None:
@@ -260,27 +252,6 @@ def test_an_unread_lane_is_held_whatever_the_lookback_names(
     assert lab.sent == ["q-a"]
 
 
-# A line from before sends were numbered whose lane crashed is not sent again, and it is told.
-def test_a_crashed_old_line_stays_held_and_told(tmp_path: Path) -> None:
-    record = _held(tmp_path)
-    _unnumbered(record.lab)
-    record.lab.ledger = [
-        _row("CLAIM", "q-a", _at(10), " | run=r1"),
-        _row("TERMINAL", "q-a", _at(60), " | run=r1 | outcome=partial"),
-    ]
-    record.lab.at(1200)
-    record.pass_("run-2", crashed={"q-a": _at(60)})
-    assert record.lab.row()["held_reason"]
-    record.lab.at(90000)
-    record.pass_("run-3")
-    assert record.lab.row()["held_reason"]
-    assert record.lab.sent == ["q-a"]
-    record.lab.ledger.append(_row("CLAIM", "q-a", _at(90100), " | run=r2"))
-    record.lab.at(90200)
-    record.pass_("run-4")
-    assert record.lab.row()["start"] == "started"
-
-
 def test_report_names_the_ticket_the_send_was_made_for() -> None:
     lab, inputs = _sent_once("finished", "refusal")
     lab.queue.put_document("q-a", lane_queue.read_lines(_line("q-a", 9))["q-a"])
@@ -320,34 +291,3 @@ def test_a_repair_that_a_later_send_overtook_is_not_written() -> None:
     assert queue.repair_document("q-a", 1, f"{before} stale") is False
     assert queue.lease("q-a", "run-z", send_no=1) is False
     assert queue.lease("q-a", "run-z", send_no=2) is True
-
-
-def test_a_crashed_old_line_before_its_waiting_time_is_not_closed(
-    tmp_path: Path,
-) -> None:
-    record = _held(tmp_path)
-    _unnumbered(record.lab)
-    record.lab.ledger = [_row("TERMINAL", "q-a", _at(60), " | outcome=partial")]
-    record.lab.at(600)
-    record.pass_("run-2", crashed={"q-a": _at(60)})
-    assert record.lab.sent == ["q-a"]
-    assert record.lab.row().get("start") != "started"
-    record.lab.at(1200)
-    record.pass_("run-3", crashed={"q-a": _at(60)})
-    assert record.lab.row()["held_reason"]
-    assert record.lab.sent == ["q-a"]
-
-
-def test_an_old_line_already_settled_is_not_opened_by_a_crash(tmp_path: Path) -> None:
-    record = _held(tmp_path)
-    _unnumbered(record.lab)
-    record.lab.ledger = [_row("CLAIM", "q-a", _at(10), " | run=r1")]
-    record.lab.at(300)
-    record.pass_("run-2")
-    assert record.lab.row()["start"] == "started"
-    record.lab.ledger.append(
-        _row("TERMINAL", "q-a", _at(400), " | run=r1 | outcome=blocked")
-    )
-    record.lab.at(1200)
-    record.pass_("run-3", crashed={"q-a": _at(400)})
-    assert record.lab.sent == ["q-a"]

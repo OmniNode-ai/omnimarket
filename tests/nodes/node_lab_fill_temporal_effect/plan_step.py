@@ -7,8 +7,6 @@ from __future__ import annotations
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_sent_lines import (
     CONFLICT_REASON,
     HELD_REASON,
-    LEGACY_CRASH_REASON,
-    LEGACY_FAILED_REASON,
     judge_sent_line,
     plan_tick,
 )
@@ -26,8 +24,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 __all__ = [
     "CONFLICT_REASON",
     "HELD_REASON",
-    "LEGACY_CRASH_REASON",
-    "LEGACY_FAILED_REASON",
     "ModelLaneQueueBounds",
     "ModelLaneQueueLine",
     "ModelLaneQueuePlan",

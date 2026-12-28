@@ -24,7 +24,6 @@ from tests.nodes.node_lab_fill_temporal_effect.test_missing_claim_sends_nothing_
     PLACED,
     _Lab,
     _row,
-    _unnumbered,
 )
 from tests.nodes.node_lab_fill_temporal_effect.test_missing_claim_sends_nothing_twice_late_pass import (
     _sent_once,
@@ -97,25 +96,6 @@ def test_missing_claim_sends_nothing_twice_and_a_run_claimed_at_the_send_is_not_
 
 
 @_BEFORE_AT_AFTER
-def test_missing_claim_sends_nothing_twice_and_a_claim_at_the_send_is_no_second_claim(
-    offset: int,
-) -> None:
-    """An end that names no run is this send's only with no second claim since the send."""
-    lab = _sent()
-    _unnumbered(lab)
-    lab.ledger = [
-        _row("CLAIM", "q-a", _at(offset), " | run=r1"),
-        _row("CLAIM", "q-a", _at(30), " | run=r2"),
-        _row("TERMINAL", "q-a", _at(60), " | outcome=partial"),
-    ]
-    row = _read_late(lab)
-    if offset > 0:
-        assert row["start"] == "started"
-    else:
-        assert row.get("held_reason") == lane_queue.LEGACY_CRASH_REASON
-
-
-@_BEFORE_AT_AFTER
 def test_missing_claim_sends_nothing_twice_and_ends_at_the_send_conflict_nothing(
     offset: int,
 ) -> None:
@@ -132,56 +112,6 @@ def test_missing_claim_sends_nothing_twice_and_ends_at_the_send_conflict_nothing
     row = _read_late(lab)
     expected = lane_queue.CONFLICT_REASON if offset > 0 else lane_queue.HELD_REASON
     assert row["held_reason"] == expected
-
-
-@pytest.mark.parametrize("later", ["claim", "failed-start"])
-def test_missing_claim_sends_nothing_twice_and_the_newest_row_decides_over_an_end(
-    later: str,
-) -> None:
-    """An unfinished end of an old line holds it only while nothing newer is read."""
-    lab = _sent()
-    _unnumbered(lab)
-    row = (
-        _row("CLAIM", "q-a", _at(120))
-        if later == "claim"
-        else _row("STATUS", "q-a", _at(120), " | status=no-host | exit=75")
-    )
-    lab.ledger = [_row("TERMINAL", "q-a", _at(60), " | outcome=partial"), row]
-    after = _read_late(lab)
-    assert "held_reason" not in after
-    if later == "claim":
-        assert after["start"] == "started"
-    else:
-        assert after["start"] == "failed"
-    assert lab.sent == ["q-a"]
-
-
-@pytest.mark.parametrize("answer", [PLACED, None], ids=["finished", "unsettled"])
-def test_missing_claim_sends_nothing_twice_and_a_proven_failure_closes_an_old_line(
-    answer: tuple[int, str] | None,
-) -> None:
-    lab = _sent(answer)
-    _unnumbered(lab)
-    lab.ledger = [_row("STATUS", "q-a", _at(120), " | status=no-host | exit=75")]
-    assert _read_late(lab)["start"] == "failed"
-    lab.at(9000).read("run-3")
-    assert lab.sent == ["q-a"]
-    assert lane_queue.LEGACY_FAILED_REASON in lab.owed[0]
-
-
-@pytest.mark.parametrize("claimed", [False, True], ids=["nothing-read", "a-claim-read"])
-def test_missing_claim_sends_nothing_twice_and_a_held_old_crash_yields_to_a_claim(
-    claimed: bool,
-) -> None:
-    lab = _sent()
-    _unnumbered(lab)
-    assert lab.queue.hold("q-a", 0, lane_queue.LEGACY_CRASH_REASON)
-    if claimed:
-        lab.ledger = [_row("CLAIM", "q-a", _at(10))]
-    row = _read_late(lab)
-    assert (row["start"] == "started") is claimed
-    if not claimed:
-        assert row["held_reason"] == lane_queue.LEGACY_CRASH_REASON
 
 
 def test_missing_claim_sends_nothing_twice_and_an_owed_row_is_dated_from_its_store() -> (

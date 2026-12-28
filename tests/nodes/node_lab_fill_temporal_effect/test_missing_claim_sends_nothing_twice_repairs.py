@@ -206,7 +206,9 @@ def test_crash_of_an_older_run_reopens_nothing(tmp_path: Path) -> None:
     assert record.lab.sent == ["q-a"]
 
 
-def test_crash_of_a_line_from_before_the_change_reopens_nothing(tmp_path: Path) -> None:
+def test_crash_of_a_line_from_before_the_change_is_sent_again_as_before(
+    tmp_path: Path,
+) -> None:
     record = _held(tmp_path)
     _unnumbered(record.lab)
     record.lab.ledger = _crash_rows(10, 60, "r1")
@@ -214,7 +216,7 @@ def test_crash_of_a_line_from_before_the_change_reopens_nothing(tmp_path: Path) 
     record.pass_("run-2", crashed={"q-a": _at(60)})
     record.lab.at(1800)
     record.pass_("run-3", crashed={"q-a": _at(60)})
-    assert record.lab.sent == ["q-a"]
+    assert record.lab.sent == ["q-a", "q-a"]
 
 
 def test_crash_of_this_send_is_sent_again_and_charged_once(tmp_path: Path) -> None:

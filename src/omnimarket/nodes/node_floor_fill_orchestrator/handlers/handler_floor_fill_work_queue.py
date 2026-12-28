@@ -93,11 +93,9 @@ def _utc(when: datetime, name: str = "not_before") -> datetime:
 
 
 def is_unresolved(row: Mapping[str, Any]) -> bool:
-    """Whether a send of the line has no recorded outcome. A row written before sends were numbered carries a started
-    mark and no ``start``; one that was refused is over."""
-    if "start" in row:
-        return row["start"] == START_UNRESOLVED and row.get("state") != STATE_REFUSED
-    return bool(row.get("started_at")) and row.get("state") != STATE_REFUSED
+    """Whether a numbered send of the line has no recorded outcome. A row written before sends were numbered carries no
+    ``start``: it is never unresolved and keeps the rule it was sent under. One that was refused is over."""
+    return row.get("start") == START_UNRESOLVED and row.get("state") != STATE_REFUSED
 
 
 class HandlerFloorFillWorkQueue:

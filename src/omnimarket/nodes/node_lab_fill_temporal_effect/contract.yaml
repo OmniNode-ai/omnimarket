@@ -148,6 +148,8 @@ lane_queue:
     row_limit: 50
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
+  # A send carries a number from the roll of this rule on, and only a numbered send is held when no claim of it is read. A
+  # line sent before keeps the earlier rule until it is sent again: it may start twice, or stay done without a claim.
   bounds:
     # No count of lines a run takes: the plan leases up to the ceiling's room and the launch step places until the run's own
     # deadline (the schedule's execution timeout from its scheduled start, less place_timeout_seconds), a refused line freeing its

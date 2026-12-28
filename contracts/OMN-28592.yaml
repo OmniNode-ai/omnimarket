@@ -6,8 +6,9 @@ title: "The lab fill sends no job a second time while its reading of the work re
 summary: >-
   The fill pass no longer takes a missing claim as a failed start. A sent line stays unresolved until a claim, an end
   or a proven failed start later than the send is read; after its waiting time it is held, its ticket stays busy and
-  it stands in the waiting report until a claim or an end is read. No receipt ends a hold. This change delivers AC1
-  only; AC2 and AC3 stay open.
+  it stands in the waiting report until a claim or an end is read. No receipt ends a hold. The rule counts for sends
+  that carry a number, which every send made after the roll does; a line sent before keeps the earlier rule until it is
+  sent again, and may start twice or stay done without a claim. This change delivers AC1 only; AC2 and AC3 stay open.
 delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
@@ -57,6 +58,18 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_send_keys.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28592-old-lines
+    description: >-
+      A line sent before sends were numbered is never read by name, held or told and holds no ticket or pull request
+      longer than before, and the hooks of a held or closed send are wired at the plan verb, the place verb and the
+      waiting report.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_old_lines.py tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_hooks.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn28592-deploy-head-content
     description: >-

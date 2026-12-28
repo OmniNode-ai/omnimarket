@@ -146,7 +146,7 @@ def test_held_job_is_reported_until_settled_oldest_first_and_once_more_is_listed
     assert [part.split()[0] for part in held.split("; ")] == ["q-2", "q-3", "q-1"]
 
 
-def test_held_job_is_reported_until_settled_also_hundreds_of_old_lines_in_pages(
+def test_held_job_is_reported_until_settled_also_hundreds_of_held_lines_in_pages(
     tmp_path: Path,
 ) -> None:
     world = _World(tmp_path, answers=True)
@@ -163,6 +163,7 @@ def test_held_job_is_reported_until_settled_also_hundreds_of_old_lines_in_pages(
         read = queue._store.load(f"workqueue:lease:{lane}")
         stamp = (T0 - timedelta(days=2, seconds=n)).isoformat()
         row = {"state": "done", "started_at": stamp, "placed_at": stamp}
+        row |= {"send_no": 1, "start": "unresolved"}
         assert queue._write(lane, read.version, row)
     world.run(1200)
     messages = world.held_messages()

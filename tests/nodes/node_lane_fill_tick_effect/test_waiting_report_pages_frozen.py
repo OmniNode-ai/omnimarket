@@ -65,7 +65,7 @@ def _small_pages(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _world(tmp_path: Path) -> _World:
-    """A pass that has sent three lines, beside enough old held lines for a report of several pages."""
+    """A pass that has sent three lines, beside enough held lines for a report of several pages."""
     world = _World(tmp_path, answers=True)
     world.ledger.script.write_text(_APPEND, encoding="utf-8")
     world.run(0)
@@ -79,6 +79,7 @@ def _world(tmp_path: Path) -> _World:
         read = queue._store.load(f"workqueue:lease:{lane}")
         stamp = (T0 - timedelta(days=2, seconds=n)).isoformat()
         row = {"state": "done", "started_at": stamp, "placed_at": stamp}
+        row |= {"send_no": 1, "start": "unresolved"}
         assert queue._write(lane, read.version, row)
     return world
 
