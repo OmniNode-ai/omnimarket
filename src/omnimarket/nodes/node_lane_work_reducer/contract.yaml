@@ -415,7 +415,7 @@ state_machine:
       action_type: agent
       action_config:
       - - do
-        - merge the base branch, commit
+        - merge the base branch, commit, only for a conflict or when a failed check reads success at the base tip after this head's failure; otherwise rerun the failed jobs and keep the head
       - - five_whys_owed
         - 'false'
   - version: {major: 1, minor: 0, patch: 0}
