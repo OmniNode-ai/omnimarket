@@ -37,19 +37,19 @@ def _env(tmp_path: Path) -> dict[str, str]:
 
 
 class _TailProbedRead(PagedPointRead):
-    """Pages for the read; one fresh answer for the live-tail probe (OMN-23280)."""
+    """Pages for the read; one fresh answer for the live-tail probe (OMN-23280). A range over the
+    node's maximum is several reads (OMN-26609), and each gets the same page."""
 
     def read(self, query: ModelPointQuery) -> ModelPointAnswer:
         if query.limit == 1:
             self.requests.append(query)
             return ModelPointAnswer(lines=("tail",), matched=1, watermark=WATERMARK)
-        return super().read(query)
+        self.requests.append(query)
+        return ModelPointAnswer(lines=("row",), matched=1, watermark=WATERMARK)
 
 
 def _read() -> PagedPointRead:
-    return _TailProbedRead(
-        [ModelPointAnswer(lines=("row",), matched=1, watermark=WATERMARK)]
-    )
+    return _TailProbedRead([])
 
 
 BASE = ["--reader", "rows", "--query", "rows"]

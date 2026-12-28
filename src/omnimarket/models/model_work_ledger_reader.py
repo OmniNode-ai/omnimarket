@@ -112,6 +112,7 @@ class ModelReaderRequest(BaseModel):
     repo: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,100}$")
     # Only a rows read of the last window_hours: read the window as consecutive parts, each with its own
     # route bound and attempts (the node's rows_window_parts, OMN-24239). The CLI sets it with --out.
+    # A rows read longer than the query node's maximum window is read in parts whether or not this is set.
     in_parts: bool = False
 
     @model_validator(mode="after")

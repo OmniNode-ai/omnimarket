@@ -101,7 +101,9 @@ def test_history_read_without_until_reads_to_the_nodes_now(tmp_path: Path) -> No
         point_read=point,
         clock=lambda: NOW,
     )
-    assert point.requests[0].until is None
+    # A range over the node's maximum is read in parts (OMN-26609); only the last is open.
+    assert point.requests[0].since == OLD
+    assert point.requests[-1].until is None
 
 
 def test_history_read_narrows_by_kind_and_term(tmp_path: Path) -> None:
