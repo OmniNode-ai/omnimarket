@@ -12,12 +12,23 @@ delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28664-readers-accept:
+      - label: AC5
+        criterion_hash: "a256a5063f45391bf9e4cf2a6e0be04a651fcb47302d75697893a48f5cfcee0d"
+        proposed_by: "lane=q-rsd-callerlimit1-0155"
+        accepted_by: "lane=q-rsd-callerlimitreader-0405"
+        accepted_at: "2026-12-28T05:10:30Z"
 requirements:
   - id: req-omn28664-answer-limit
     statement: A Claude API delegation keeps the answer limit and the answer schema its caller asked for.
     acceptance:
       - id: AC5
-        statement: "AC5: every reader between a Claude backend's answer and the caller's receipt accepts the two answer-limit facts, and no producer writes them yet"
+        statement: >-
+          AC5: every reader between a Claude backend's answer and the caller's receipt accepts the two facts "which answer
+          limit counted" and "who set it", and no producer writes them yet -- falsifier: `uv run pytest tests/nodes -q -k
+          readers_accept_answer_limit_facts` fails at the merge base
 evidence_requirements:
   - kind: tests
     description: Run the reader tests.
