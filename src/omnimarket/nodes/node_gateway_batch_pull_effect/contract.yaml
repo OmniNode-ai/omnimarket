@@ -88,6 +88,8 @@ overlay:
     response_topic: "onex.evt.omnibase-infra.inference-response.v1"
     # As long as an attach token may live, so a machine that only re-attaches is still seen.
     attached_window_s: 900
+    # How far back a machine that is no longer attached is still named as away on a request another model answers.
+    away_window_s: 86400
     max_records: 100
     max_wait_s: 25
     max_response_bytes: 4194304

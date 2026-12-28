@@ -26,6 +26,7 @@ from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.routing.responder_json_read import read_responder_json
 from omnimarket.models.model_house_tenant import is_house_tenant
 from omnimarket.nodes.node_llm_delegation_call_effect.own_machine_settings import (
+    NODE_NAME,
     load_own_machine_settings,
 )
 
@@ -75,12 +76,29 @@ def check_reserve(reserved: int, slot_count: int, endpoint_url: str) -> int:
 
 
 def _reserved_slots() -> int:
+    """The stored reserve; a reserve that cannot be read keeps the contract's number of places, never none."""
     cached = _setting_cache.get("reserved")
     now = time.monotonic()
     if cached is not None and now - cached[0] < _limit("setting_cache_seconds"):
         return cached[1]
     contract = Path(str(resources.files(_PACKAGE).joinpath("contract.yaml")))
-    value = load_own_machine_settings(contract).customer_reserved_slots
+    try:
+        # Imported here: the module pulls in the overlay readers, which this module's importers need not load.
+        from omnimarket.handlers.overlay_store import declared_source
+
+        # A ``onex delegate`` that runs in its caller's process declares no store: it reads the lane's, as it reads its
+        # other settings (OMN-23631). Without that it reserved nothing and took the customer's slot.
+        store, from_lane = declared_source.resolve_declared_or_lane_store(NODE_NAME)
+        value = load_own_machine_settings(contract, store=store).customer_reserved_slots
+        if from_lane and value == 0:
+            logger.warning(
+                "customer slot reserve: the lane's settings store names no reserved slot, so none is kept"
+            )
+    except NodeOverlayError as exc:
+        value = int(_limit("reserved_slots_when_unread"))
+        logger.warning(
+            "customer slot reserve could not be read, reserved=%d: %s", value, exc
+        )
     _setting_cache["reserved"] = (now, value)
     return value
 

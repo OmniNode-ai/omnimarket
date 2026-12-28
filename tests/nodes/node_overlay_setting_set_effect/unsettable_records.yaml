@@ -774,9 +774,6 @@ records:
   - record: node_work_ledger_no_file_readings_effect
     read_by: nodes/node_work_ledger_no_file_readings_effect/overlay.py
     decides: no-row-yet
-  - record: node_work_ledger_query_effect
-    read_by: nodes/node_work_ledger_query_effect/handlers/work_ledger_rows_bound.py
-    decides: no-row-yet
   - record: node_work_ledger_seam_counter_compute
     read_by: nodes/node_work_ledger_seam_counter_compute/handlers/seam_sources.py
     decides: no-row-yet
