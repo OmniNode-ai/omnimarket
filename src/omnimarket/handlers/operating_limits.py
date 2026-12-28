@@ -4,11 +4,13 @@
 
 The store is the one ``onex settings get`` reads: the store the process declares, else the lane's snapshot of it. No
 file, environment value or code default stands in for a record: a record that is absent, unanswered, incomplete or
-invalid raises :class:`LimitsUnreadError`.
+invalid raises :class:`LimitsUnreadError`. A host unit declares no overlay root, so it asks for ``host_files`` and
+reaches its lane's store through the roots ``onex settings get`` searches.
 """
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ValidationError
@@ -17,6 +19,7 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
     document_from_store,
 )
 from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_lane_overlay_store,
     resolve_process_overlay_store,
 )
 
@@ -38,13 +41,24 @@ def _process_store() -> ProtocolOverlayStore | None:
     return store
 
 
+def _host_store() -> ProtocolOverlayStore | None:
+    lane = resolve_lane_overlay_store(os.environ, files=True)
+    return None if lane is None else lane.store
+
+
 def read_limits[ModelT: BaseModel](
-    record: str, model: type[ModelT], store: ProtocolOverlayStore | None = None
+    record: str,
+    model: type[ModelT],
+    store: ProtocolOverlayStore | None = None,
+    *,
+    host_files: bool = False,
 ) -> ModelT:
     """The stored ``record`` as ``model``, read now."""
     every = tuple(model.model_fields)
     try:
         chosen = _process_store() if store is None else store
+        if chosen is None and host_files:
+            chosen = _host_store()
         if chosen is None:
             raise LimitsUnreadError(record, every, "no settings store is declared")
         document = document_from_store(chosen, record)
