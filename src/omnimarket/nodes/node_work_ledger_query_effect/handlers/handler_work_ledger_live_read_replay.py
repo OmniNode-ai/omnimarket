@@ -4,7 +4,8 @@
 
 The shapes come from the member's counting line: reader, window, kind and request flags, never a
 filter's value and never a row. A refusal only the proposed runtime gives stops the proposal and
-names the reader and window. The two runtimes are passed in; this handler opens no store or bus.
+names the reader and window. A read is compared only after the running runtime answered it. The two
+runtimes are passed in; this handler opens no store or bus.
 """
 
 from __future__ import annotations
@@ -72,8 +73,11 @@ class HandlerWorkLedgerLiveReadReplay:
 
         A window bound refuses the longest window first, so a proposed runtime that answers it
         answers the shorter ones. A read with no since asks for the runtime's own default window,
-        which no stated window stands in for, so it is compared on its own. Passes only when something was compared, every window was
-        readable and the proposed runtime refused nothing the running one answered.
+        which no stated window stands in for, so it is compared on its own. A shape counts as replayed
+        only when the running runtime answered it, so the proposed one was asked too. Passes only when
+        something was compared, every window was readable and the proposed runtime refused nothing the
+        running one answered. A reader of whom nothing was compared because the running runtime failed
+        (an error, a raise or no answer, not a refusal) also stops the proposal.
         """
         shapes = self.shapes(request.lines)
         groups: dict[tuple[object, ...], list[ModelWorkLedgerLiveReadShape]] = {}
@@ -88,19 +92,30 @@ class HandlerWorkLedgerLiveReadReplay:
             )
             groups.setdefault(key, []).append(shape)
         new_refusals: list[ModelWorkLedgerNewRefusal] = []
+        uncompared: list[str] = []
         replayed = 0
         unreadable = shapes.unreadable
         for group in groups.values():
+            failed: str | None = None
             for shape in sorted(group, key=lambda s: s.window_s or 0, reverse=True):
                 try:
                     asked = self._request(shape, request.now)
                 except ValueError:
                     unreadable += 1
                     continue
-                replayed += 1
-                if self._refusal_of(self._old, asked) is not None:
+                code, refused = self._refusal_of(self._old, asked)
+                if code is not None:
+                    # A refusal is the running runtime's answer to this window; a shorter
+                    # one may still compare. A failure says nothing about the reader.
+                    if not refused:
+                        failed = failed or (
+                            f"reader={shape.reader} "
+                            f"window_s={'none' if shape.window_s is None else shape.window_s} "
+                            f"kind={shape.kind.value} was not compared ({code})"
+                        )
                     continue
-                code = self._refusal_of(self._new, asked)
+                replayed += 1
+                code, _ = self._refusal_of(self._new, asked)
                 if code is not None:
                     new_refusals.append(
                         ModelWorkLedgerNewRefusal(
@@ -111,15 +126,19 @@ class HandlerWorkLedgerLiveReadReplay:
                         )
                     )
                 break
+            else:
+                if failed is not None:
+                    uncompared.append(failed)
         reasons = [
             f"reader={r.reader} window_s={'none' if r.window_s is None else r.window_s} "
             f"kind={r.kind.value} is refused by the new runtime only ({r.code})"
             for r in new_refusals
         ]
+        reasons.extend(uncompared)
         if unreadable:
             reasons.append(f"{unreadable} read(s) could not be rebuilt from their line")
         if not replayed:
-            reasons.append("no read shape was replayed")
+            reasons.append("no read shape was compared")
         return ModelWorkLedgerReplayVerdict(
             passed=not reasons,
             reason="; ".join(reasons) or f"{replayed} read shape(s) replayed",
@@ -200,19 +219,20 @@ class HandlerWorkLedgerLiveReadReplay:
     @staticmethod
     def _refusal_of(
         runtime: ProtocolLedgerReadRuntime, asked: ModelWorkLedgerQueryRequest
-    ) -> str | None:
-        """Why the runtime gave the read no answer, or None when it answered."""
+    ) -> tuple[str | None, bool]:
+        """Why the runtime gave the read no answer (None when it answered), and whether it refused it."""
         try:
             result = runtime.handle(asked)
         except Exception as exc:  # any raise leaves the reader unanswered
-            return f"raised_{type(exc).__name__}"
+            return f"raised_{type(exc).__name__}", False
         if result is None:
-            return "no_answer"
+            return "no_answer", False
         if result.status == "refused":
-            return result.refusal.code if result.refusal is not None else "refused"
+            code = result.refusal.code if result.refusal is not None else "refused"
+            return code, True
         if result.status == "error" or result.error is not None:
-            return "error"
-        return None
+            return "error", False
+        return None, False
 
 
 __all__ = ["HandlerWorkLedgerLiveReadReplay", "ProtocolLedgerReadRuntime"]

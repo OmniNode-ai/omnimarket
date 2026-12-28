@@ -120,10 +120,65 @@ def test_a_refusal_only_the_new_runtime_gives_stops_and_names_reader_and_window(
 
 
 def test_a_refusal_the_old_runtime_also_gives_does_not_stop() -> None:
-    lines = [_line("reader:board", window_s=10 * _DAY)]
+    lines = [
+        _line("reader:board", window_s=10 * _DAY),
+        _line("reader:inbox"),
+    ]
     verdict = _replay(lines, old=_refusing_over(3), new=_refusing_over(3))
     assert verdict.passed
+    assert not verdict.new_refusals
     assert verdict.replayed == 1
+
+
+def _errored(asked: ModelWorkLedgerQueryRequest) -> ModelWorkLedgerQueryResult:
+    return _ok(asked).model_copy(update={"error": "store unreadable"})
+
+
+def _raising(asked: ModelWorkLedgerQueryRequest) -> ModelWorkLedgerQueryResult:
+    raise ValueError("unknown field")
+
+
+def _silent(asked: ModelWorkLedgerQueryRequest) -> None:
+    return None
+
+
+@pytest.mark.parametrize(
+    "old", [_errored, _raising, _silent, _refusing_over(0)], ids=lambda f: f.__name__
+)
+def test_a_read_the_running_runtime_never_answered_is_not_counted_or_passed(
+    old,
+) -> None:
+    asked_of_new: list[ModelWorkLedgerQueryRequest] = []
+
+    def new(asked: ModelWorkLedgerQueryRequest) -> ModelWorkLedgerQueryResult:
+        asked_of_new.append(asked)
+        return _ok(asked)
+
+    verdict = _replay([_line("reader:board")], old=old, new=new)
+    assert not verdict.passed
+    assert verdict.replayed == 0
+    assert not asked_of_new
+    assert "no read shape was compared" in verdict.reason
+
+
+@pytest.mark.parametrize(
+    ("failing", "code"),
+    [(_errored, "error"), (_raising, "raised_ValueError"), (_silent, "no_answer")],
+)
+def test_a_reader_the_running_runtime_fails_is_named_beside_one_it_answers(
+    failing, code: str
+) -> None:
+    def old(asked: ModelWorkLedgerQueryRequest):
+        return failing(asked) if asked.lane else _ok(asked)
+
+    lines = [_line("reader:board"), _line("reader:inbox", scope="lane")]
+    verdict = _replay(lines, old=old, new=_ok)
+    assert not verdict.passed
+    assert verdict.replayed == 1
+    assert (
+        f"reader=reader:inbox window_s={_DAY} kind=rows was not compared ({code})"
+        in verdict.reason
+    )
 
 
 def test_an_error_answer_or_a_raise_from_the_new_runtime_stops() -> None:
@@ -159,7 +214,7 @@ def test_a_longer_window_the_old_runtime_refuses_does_not_hide_a_shorter_one() -
     lines = [_line("reader:board", window_s=s * _DAY) for s in (1, 10, 40)]
     verdict = _replay(lines, old=_refusing_over(31), new=_refusing_over(3))
     assert [r.window_s for r in verdict.new_refusals] == [10 * _DAY]
-    assert verdict.replayed == 2
+    assert verdict.replayed == 1
 
 
 def test_a_windowed_read_does_not_stand_in_for_the_same_readers_no_since_read() -> None:
