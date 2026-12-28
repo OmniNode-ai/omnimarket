@@ -7,9 +7,9 @@ summary: >-
   A new compute node, node_node_frame_compute, writes from one protocol with full types and a few declared fields the
   models, the handler and one plain typed decision without a body for each method, for the kinds compute and reducer.
   The same request gives the same bytes. What it cannot express is refused by method and parameter and nothing is
-  written; the kind effect is refused as not built yet. The checks of the whole module written from one request and
-  the stored bodies are added ahead of the program change and fail until it is built. The other criteria of the
-  ticket stay open and are not listed.
+  written; the kind effect is refused as not built yet. With the stored bodies of all decisions it also writes the
+  complete handler module, with strict records, the imports a body needs and the reducer over row, row version and
+  event. The other criteria of the ticket stay open and are not listed.
 delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
@@ -64,6 +64,18 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly -k whole_module_from_answers
+        cwd: .
+  - id: dod-omn28641-whole-module-rules
+    description: >-
+      Each rule of the whole module that the first checks leave open is held by a refusal or by the written module:
+      record configs and field forms, the form and names of a body, the import order judged by ruff, and the reducer
+      roles, kinds and record shapes.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute/test_whole_module_from_answers_rules.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn28641-integration-proof
     description: Run the frame node tests at the pushed revision on a lab worker. It binds no criterion.
