@@ -17,6 +17,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check 
 from tests.nodes.node_rsd_handover_check_effect.test_handover_check import (
     FAILS,
     PASSES,
+    PYTEST,
     _check,
     _checks,
     _contract,
@@ -24,6 +25,7 @@ from tests.nodes.node_rsd_handover_check_effect.test_handover_check import (
     _policy,
     _ran,
     _repo,
+    _Ticket,
     _write,
 )
 
@@ -120,3 +122,45 @@ def test_omnibase_infra_runs_the_test_that_every_contract_binds_every_criterion(
         "tests/ci/test_repo_evidence_caller_workflow_omn20073.py"
         "::test_every_repo_contract_binds_every_criterion"
     ) in load_policy().repositories["omnibase_infra"].tests
+
+
+def test_criteria_drift_is_read_from_the_job_tree_when_the_base_moved(
+    tmp_path: Path,
+) -> None:
+    """The job's contract is judged against the merge base, whatever dev's says since."""
+    ac1 = '        statement: "AC1: the file holds the value"\n'
+    # The ticket has dropped AC3 since the branch point, and dev swaps it for AC2.
+    base = (
+        _contract(delivers="[]")
+        .replace(
+            ac1,
+            ac1 + '      - id: "AC3"\n        statement: "AC3: the third behaviour"\n',
+        )
+        .replace('binds_ac: ["AC1"]', 'binds_ac: ["AC1", "AC3"]')
+    )
+    dev_contract = base.replace("AC3", "AC2").replace("third", "second")
+    changed = base + (
+        '  - id: "dod-fixture-change"\n    description: "the change"\n'
+        '    source: "manual"\n    binds_ac: ["AC1"]\n    checks:\n'
+        '      - check_type: "test_passes"\n'
+        f'        check_value: "{PYTEST} tests/test_selected.py -q"\n'
+        '        cwd: "."\n'
+    )
+    selected_test = 'def test_it():\n    assert open("value.txt").read() == "2\\n"\n'
+    root = _repo(
+        tmp_path,
+        base_files={"contracts/OMN-1.yaml": base},
+        change_files={"contracts/OMN-1.yaml": changed},
+        selected_test=selected_test,
+    )
+    _move_base(root, {"contracts/OMN-1.yaml": dev_contract})
+
+    result = _check(
+        root,
+        ticket=_Ticket("AC1: the file holds the value", "AC2: the second behaviour"),
+    )
+
+    assert result.line == (
+        "RSD-HANDOVER NOT-READY item=contracts/OMN-1.yaml:criteria-drift:added=AC2"
+    ), result
+    assert any("merged with the base tip" in note for note in result.notes), result
