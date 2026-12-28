@@ -7,6 +7,14 @@ summary: >-
   Binds AC9 only. When the requested host is refused for a drain, a capacity reading or full unit slots, placement
   judges every advertising host under the request's own bars and names the host it gave up. A read-only or strict
   request stays on its host. The other criteria of the ticket are not claimed here.
+context:
+  ac_binding_provenance:
+    dod-omn21470-requested-host-falls-through:
+      - label: AC9
+        criterion_hash: "992d690432165bcf02bae0159de8b3d1314bbfd9b9f8c3695364b181b08a787e"
+        proposed_by: "lane=q-pinfall21470-1645"
+        accepted_by: "lane=q-rd9520-2046"
+        accepted_at: "2026-12-28T20:52:29Z"
 delivers: [AC9]
 is_seam_ticket: false
 interface_change: false
