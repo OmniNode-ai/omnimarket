@@ -11,6 +11,20 @@ delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28666-decision-tables:
+      - label: AC1
+        criterion_hash: "532454d096fdf0c9c30c9004f35e0e567c33bf73a46abe7b86e22b9db8b43f40"
+        proposed_by: "lane=q-rsd-latchgen-0245"
+        accepted_by: "lane=q-rsd-latchreader-0530"
+        accepted_at: "2026-12-28T08:34:00Z"
+    dod-omn28666-request-only:
+      - label: AC2
+        criterion_hash: "b75fcb8eb3f833d35d45feabcf8840b3449dcbf43a1331b76d9d80d665b5bd06"
+        proposed_by: "lane=q-rsd-latchgen-0245"
+        accepted_by: "lane=q-rsd-latchreader-0530"
+        accepted_at: "2026-12-28T08:34:00Z"
 requirements:
   - id: req-omn28666-decision
     statement: One pure node decides whether a waiting test job runs outside.
