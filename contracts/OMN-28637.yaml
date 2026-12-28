@@ -7,6 +7,30 @@ summary: >-
   A runtime tick also reads one page of the stored runs and lists an open one the list lost. A part is joined after
   every part it calls into holds. Each call carries the time it left the loop and each reply the time it entered.
   The run on the bus with a failing first write (AC4 of the ticket) is not delivered here.
+context:
+  # Read at 58cfecb1336dad384d26c04f57eed8141c387b15 by a reader that wrote none of the loop code: AC1, AC2 and AC3
+  # are accepted below. AC4 is open. Follow-ups, not refusals: no loop test fails when the stored run query reads the
+  # wrong field or loses its order, when a change to the list drops the search position, or when the reducer drops its
+  # send receipt topic or the orchestrator its completed delegation topic.
+  ac_binding_provenance:
+    dod-omn28637-lost-first-index-entry:
+      - label: AC1
+        criterion_hash: "4bf65da838b639807facec7cc4da09307c3d82f7de914d7d852c5205086a5274"
+        proposed_by: "lane=q-rsd-loopkeep-1800"
+        accepted_by: "lane=q-rsd-loopkeepreader-2255"
+        accepted_at: "2026-12-28T00:36:20Z"
+    dod-omn28637-two-paths-into-one-part:
+      - label: AC2
+        criterion_hash: "8704515b9d0845c5a1eee798cbe388d29603cc9cb15471feae3bab6281dba5e6"
+        proposed_by: "lane=q-rsd-loopkeep-1800"
+        accepted_by: "lane=q-rsd-loopkeepreader-2255"
+        accepted_at: "2026-12-28T00:36:20Z"
+    dod-omn28637-own-deadline-per-call:
+      - label: AC3
+        criterion_hash: "f49f1c5672af76d81bf8a083ca21f05e558d3ba69bd6015d8d718789b2bddcd3"
+        proposed_by: "lane=q-rsd-loopkeep-1800"
+        accepted_by: "lane=q-rsd-loopkeepreader-2255"
+        accepted_at: "2026-12-28T00:36:20Z"
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: true
