@@ -162,6 +162,33 @@ def test_a_longer_window_the_old_runtime_refuses_does_not_hide_a_shorter_one() -
     assert verdict.replayed == 2
 
 
+def test_a_windowed_read_does_not_stand_in_for_the_same_readers_no_since_read() -> None:
+    def refusing_no_since(
+        asked: ModelWorkLedgerQueryRequest,
+    ) -> ModelWorkLedgerQueryResult:
+        if asked.since is not None:
+            return _ok(asked)
+        return _ok(asked).model_copy(
+            update={
+                "status": "refused",
+                "refusal": ModelWorkLedgerWindowBoundRefusal(
+                    max_window_days=2, suggestion="ask for a shorter window"
+                ),
+            }
+        )
+
+    lines = [
+        _line("reader:board"),
+        _line("reader:board", filters="none", window_s="none"),
+    ]
+    verdict = _replay(lines, old=_ok, new=refusing_no_since)
+    assert not verdict.passed
+    assert verdict.replayed == 2
+    assert [(r.reader, r.window_s, r.code) for r in verdict.new_refusals] == [
+        ("reader:board", None, "window_over_bound")
+    ]
+
+
 def test_every_kind_a_live_reader_sends_builds_a_valid_request() -> None:
     seen: list[ModelWorkLedgerQueryRequest] = []
 

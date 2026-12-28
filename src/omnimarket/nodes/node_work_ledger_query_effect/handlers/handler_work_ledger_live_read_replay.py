@@ -71,13 +71,21 @@ class HandlerWorkLedgerLiveReadReplay:
         """Compare, for each reader, kind and flags, the longest window the running runtime answers.
 
         A window bound refuses the longest window first, so a proposed runtime that answers it
-        answers the shorter ones. Passes only when something was compared, every window was
+        answers the shorter ones. A read with no since asks for the runtime's own default window,
+        which no stated window stands in for, so it is compared on its own. Passes only when something was compared, every window was
         readable and the proposed runtime refused nothing the running one answered.
         """
         shapes = self.shapes(request.lines)
         groups: dict[tuple[object, ...], list[ModelWorkLedgerLiveReadShape]] = {}
         for shape in shapes.shapes:
-            key = (shape.reader, shape.kind, shape.scope, shape.full, shape.paged)
+            key = (
+                shape.reader,
+                shape.kind,
+                shape.scope,
+                shape.full,
+                shape.paged,
+                shape.window_s is None,
+            )
             groups.setdefault(key, []).append(shape)
         new_refusals: list[ModelWorkLedgerNewRefusal] = []
         replayed = 0
