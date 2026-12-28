@@ -20,14 +20,9 @@ import json
 import os
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_sync_written_files import (
-    HandlerSyncWrittenFiles,
-)
-from omnimarket.nodes.node_hook_cloud_forward_effect.models.model_sync_written_files import (
-    ModelSyncWrittenFiles,
-)
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_cloud_spool import (
     CloudSpool,
 )
@@ -38,12 +33,20 @@ OFFSETS_FILENAME = "offsets.json"
 STATE_FILENAME = "state.json"
 
 
+def _fsync(path: Path) -> None:
+    """``fsync`` a file or folder. One moved or removed since is passed over: the folder's flush records that."""
+    with contextlib.suppress(FileNotFoundError):
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
 def _write_atomic(path: Path, data: bytes) -> None:
     tmp = path.with_name(f".{path.name}.tmp")
-    with open(tmp, "wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
+    tmp.write_bytes(data)
+    _fsync(tmp)
     tmp.replace(path)
 
 
@@ -102,17 +105,11 @@ class ForwardSpool:
         return path
 
     def held(self) -> list[Path]:
-        try:
-            names = sorted(
-                entry.name
-                for entry in os.scandir(self.held_dir)
-                if entry.is_file()
-                and entry.name.endswith(".json")
-                and not entry.name.startswith(".")
-            )
-        except FileNotFoundError:
-            return []
-        return [self.held_dir / name for name in names]
+        return sorted(
+            path
+            for path in self.held_dir.glob("*.json")
+            if path.is_file() and not path.name.startswith(".")
+        )
 
     def release(self, record: Path) -> None:
         """Move a held record into the outbox, under the same name."""
@@ -142,18 +139,21 @@ class ForwardSpool:
         return moved
 
     def sync(self) -> None:
-        """Put the records written or moved since the last call on disk, with the folders that name them."""
-        HandlerSyncWrittenFiles.handle(
-            ModelSyncWrittenFiles(
-                files=tuple(self._written),
-                folders=(
-                    self.outbox.directory,
-                    self.held_dir,
-                    self.directory,
-                    self.directory.parent,
-                ),
-            )
-        )
+        """Put the records written or moved since the last call on disk, with the folders that name them.
+
+        Each is flushed by its own ``fsync``, never the whole file system (OMN-28013). The files go first,
+        several at a time so the file system can commit them together. A failed flush is raised, so a caller
+        never records progress over a write that did not reach the disk.
+        """
+        with ThreadPoolExecutor() as pool:
+            list(pool.map(_fsync, self._written))
+        for folder in (
+            self.outbox.directory,
+            self.held_dir,
+            self.directory,
+            self.directory.parent,
+        ):
+            _fsync(folder)
         self._written.clear()
 
     def read_offsets(self, topic: str) -> dict[int, int] | None:
