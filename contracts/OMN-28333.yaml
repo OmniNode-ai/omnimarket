@@ -11,6 +11,38 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28333-whole-ticket-list:
+      - label: AC1
+        criterion_hash: "5f753712abc419b8fda3227d26ccd9a9445b4a78986ecd19a0fe9234d178a9a4"
+        proposed_by: "lane=q-rsd-closerscope-0120"
+        accepted_by: "lane=q-rsd-closerlistreader-1330"
+        accepted_at: "2026-12-28T20:31:59Z"
+    dod-omn28333-ticket-list-unread:
+      - label: AC2
+        criterion_hash: "a1fc563fa00cbe1eb13ada9bcae30a05c0e68cd630c7c4942cbc2da84bfec73a"
+        proposed_by: "lane=q-rsd-closerscope-0120"
+        accepted_by: "lane=q-rsd-closerlistreader-1330"
+        accepted_at: "2026-12-28T20:31:59Z"
+    dod-omn28333-left-out-by-reason:
+      - label: AC3
+        criterion_hash: "867716b91219fa6608126178bd08d308d62533b874c06602731689c127f280f7"
+        proposed_by: "lane=q-rsd-closerscope-0120"
+        accepted_by: "lane=q-rsd-closerlistreader-1330"
+        accepted_at: "2026-12-28T20:31:59Z"
+    dod-omn28333-unread-list-on-the-schedule:
+      - label: AC2
+        criterion_hash: "a1fc563fa00cbe1eb13ada9bcae30a05c0e68cd630c7c4942cbc2da84bfec73a"
+        proposed_by: "lane=q-rsd-closerlist2-1040"
+        accepted_by: "lane=q-rsd-closerlistreader-1330"
+        accepted_at: "2026-12-28T20:31:59Z"
+    dod-omn28333-ticket-list-age-from-the-writer:
+      - label: AC2
+        criterion_hash: "a1fc563fa00cbe1eb13ada9bcae30a05c0e68cd630c7c4942cbc2da84bfec73a"
+        proposed_by: "lane=q-rsd-closerlistage-1335"
+        accepted_by: "lane=q-rsd-closerlistreader-1330"
+        accepted_at: "2026-12-28T20:31:59Z"
 requirements:
   - id: req-omn28333-whole-ticket-list
     statement: A run of the closer reads the tickets of the whole list that it can judge.
