@@ -3,8 +3,9 @@
 """A test run with no spool folder declared stores and publishes no event (OMN-28158).
 
 The guard is in the emit handler, so it must hold with no ``conftest.py`` at all. Each
-case runs a child pytest with ``--noconftest`` in an environment that holds only what
-the case names. ``XDG_RUNTIME_DIR`` puts the child's default folder inside ``tmp_path``.
+case runs a child in an environment that holds only what the case names: a child pytest
+with ``--noconftest``, or, for the real run, the same file under plain Python.
+``XDG_RUNTIME_DIR`` puts the child's default folder inside ``tmp_path``.
 """
 
 from __future__ import annotations
@@ -130,3 +131,32 @@ def test_a_declared_folder_keeps_the_events(tmp_path: Path) -> None:
     assert "publisher accepted True" in said
     assert _files(declared)
     assert _files(run_folder) == []
+
+
+def test_a_real_run_with_no_declared_folder_keeps_the_events(tmp_path: Path) -> None:
+    """A process pytest did not start keeps its events in the default folder."""
+    run_folder = tmp_path / "run"
+    run_folder.mkdir()
+    script = tmp_path / "real_run.py"
+    script.write_text(_CHILD + "\ntest_emit()\n", encoding="utf-8")
+
+    done = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=tmp_path,
+        env={
+            "PYTHONPATH": str(_SOURCE_ROOT),
+            "XDG_RUNTIME_DIR": str(run_folder),
+            "ONEX_EMIT_EFFECT_SPOOL_ONLY": "true",
+        },
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "refused" not in done.stdout
+    for label in ("collection", "test", "own-adapter"):
+        assert f"{label} accepted" in done.stdout
+    assert "publisher accepted True" in done.stdout
+    assert _files(run_folder)
