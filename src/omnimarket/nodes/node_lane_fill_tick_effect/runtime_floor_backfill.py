@@ -12,6 +12,7 @@ nothing.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import subprocess
 import uuid
@@ -25,10 +26,6 @@ from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_locat
 
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
-)
-from omnimarket.handlers.linear_snapshot_file import (
-    SnapshotUnreadError,
-    newest_snapshot,
 )
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.lab_alarm_delivery import (
@@ -74,6 +71,8 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_history import (
     record_read,
 )
 
+_LOG = logging.getLogger(__name__)
+
 ALARM_CONDITION = "lane_fill_under_floor"
 ALARM_SUBJECT = "lab-fill"
 STATE_FILE = "under-floor.json"
@@ -83,12 +82,45 @@ CLONES_ENV = "OMNI_HOME"
 #: The backfill's skips that the pass names line by line (OMN-28285).
 _NAMED_SKIPS = frozenset({"two-unchanged-jobs", "no-criteria"})
 _TICKET = re.compile(r"(?<![\w-])OMN-\d+")
+_SNAPSHOT_NAME = re.compile(r"linear-\d{4}-\d{2}-\d{2}\.json")
 
 Deliver = Callable[[ModelLabAlarmDeliveryRequest], ModelLabAlarmDeliveryResult]
 
 
 class _OutOfTimeError(Exception):
     """The pass has no time left for another read of the clones."""
+
+
+class SnapshotUnreadError(Exception):
+    """The ticket snapshot could not be read; the text is the reason."""
+
+
+def newest_snapshot(
+    directories: tuple[Path, ...], now: datetime, max_age_s: int
+) -> Path:
+    """The newest ``linear-<date>.json`` of the declared directories, readable and fresh."""
+    found = [
+        path
+        for directory in directories
+        for path in directory.glob("linear-*.json")
+        if _SNAPSHOT_NAME.fullmatch(path.name)
+    ]
+    if not found:
+        raise SnapshotUnreadError("no linear-<date>.json in the snapshot directory")
+    newest = max(found, key=lambda path: path.name)
+    try:
+        with newest.open("rb") as handle:
+            handle.read(1)
+        age = now.timestamp() - newest.stat().st_mtime
+    except OSError as exc:
+        raise SnapshotUnreadError(
+            f"{newest.name} not readable ({type(exc).__name__})"
+        ) from exc
+    if age > max_age_s:
+        raise SnapshotUnreadError(
+            f"stale: {newest.name} is {int(age // 3600)} hours old"
+        )
+    return newest
 
 
 def read_ticket_snapshot(path: Path) -> ModelFloorSnapshot:
@@ -118,6 +150,11 @@ def _watcher_unread(env: Mapping[str, str]) -> str:
 
 
 Bound = Callable[[], float]
+
+
+def log_step(name: str) -> None:
+    """A step run in the pass's own process has no one to tell but the debug log."""
+    _LOG.debug("floor step part %s", name)
 
 
 def read_clone(clone: Path, bound: Bound, *args: str) -> str:
@@ -252,8 +289,8 @@ def _site_repos(
 def _queued_tickets(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
     """The ticket cell of every line the queue holds, in any state."""
     named: set[str] = set()
-    for name in queue.rows():
-        cells = (queue.document(name) or "").split("\t")
+    for document in queue.documents().values():
+        cells = document.split("\t")
         if len(cells) > 1:
             named.add(cells[1])
     return tuple(sorted(named))
@@ -323,11 +360,12 @@ def floor_keeper(
     ends: datetime,
     open_changes_step: ProtocolOpenChangeStep | None = None,
     job_history: JobHistoryReader | None = None,
+    step: Callable[[str], None] = log_step,
 ) -> ProtocolFloorKeeper:
     """The floor step of one pass, which has until ``ends``.
 
     ``open_changes_step`` stores the lines of open red or conflicting pull requests first, at or over the floor too
-    (OMN-28003 AC10).
+    (OMN-28003 AC10). ``step`` is told the name of each part (``FLOOR_STEPS``) as it starts.
     """
     settings = ModelFloorBackfillSettings.model_validate(
         load_packaged_contract_section("node_lane_fill_tick_effect", "floor_backfill")
@@ -339,6 +377,7 @@ def floor_keeper(
         open_skipped: dict[str, int] = {}
         open_unread: tuple[str, ...] = ()
         if open_changes_step is not None and not reading.refusal:
+            step("open-changes")
             until = ends - timedelta(seconds=settings.store_reserve_s)
             if (until - now()).total_seconds() >= settings.derive_min_s:
                 opened, skipped_open, open_unread = open_changes_step(
@@ -380,6 +419,7 @@ def floor_keeper(
                 f"skipped: {max(0, left)}s left, under the {settings.derive_min_s}s "
                 "the derivation needs"
             )
+        step("snapshot")
         try:
             path = newest_snapshot(snapshot_dirs, now(), settings.snapshot_max_age_s)
             if derive:
@@ -391,6 +431,7 @@ def floor_keeper(
         if reading.refusal:
             unread.append(f"fill-pass: refused {reading.refusal}")
         if snapshot is not None:
+            step("queued-tickets")
             try:
                 queued = _queued_tickets(queue)
             except (OSError, ValueError, RuntimeError) as exc:
@@ -398,6 +439,7 @@ def floor_keeper(
                 snapshot = None
         repos: tuple[ModelSiteRepo, ...] = ()
         if snapshot is not None:
+            step("clone-reads")
             repos, unread_repos, cut_at = _site_repos(
                 env, settings, lambda: (derive_until - now()).total_seconds()
             )
@@ -408,6 +450,7 @@ def floor_keeper(
 
         jobs: dict[str, Any] = {}
         if snapshot is not None and job_history is not None:
+            step("job-history")
             try:
                 jobs = ended_jobs(
                     job_history(
@@ -426,6 +469,7 @@ def floor_keeper(
                 # With no history every line is derived, and the pass says why.
                 unread.append(f"job-history: {exc}"[:200])
 
+        step("derive")
         plan = decision.handle(
             ModelFloorPlanRequest(
                 reading=reading,
@@ -459,11 +503,15 @@ def floor_keeper(
                     if each.reason in _NAMED_SKIPS
                 ]
                 candidates = [line.tsv for line in derived.lines]
+            step("store")
             for line in candidates:
                 if len(accepted) >= reading.floor - reading.count:
                     break
                 taken, refused = split_lines(
-                    line, require_read_at=True, open_changes=open_changes
+                    line,
+                    require_read_at=True,
+                    open_changes=open_changes,
+                    umbrella_tickets=queue.umbrella_tickets,
                 )
                 if refused:
                     skipped["intake-refused"] += 1
@@ -485,6 +533,7 @@ def floor_keeper(
             accepted = {}
             unread.append(f"lane-queue: {type(exc).__name__}: {exc}"[:200])
 
+        step("alarm")
         alarm, failure = "", ""
         if plan.alarm_detail:
             attempted = True

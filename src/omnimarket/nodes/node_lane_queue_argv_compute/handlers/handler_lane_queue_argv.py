@@ -17,6 +17,7 @@ VALUE_FLAGS = (
     ("--ticket", "ticket"),
     ("--parent", "parent"),
     ("--priority-class", "priority_class"),
+    ("--escalation-reason", "escalation_reason"),
     ("--repo", "repo"),
     ("--owner", "owner"),
     ("--effort", "effort"),

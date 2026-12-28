@@ -83,7 +83,9 @@ class _Runner:
         self.cost = cost
         self.started: list[str] = []
 
-    async def run(self, repo: str, timeout_s: float) -> ModelSweepRun:
+    async def run(
+        self, repo: str, timeout_s: float, *, dry_run: bool = False
+    ) -> ModelSweepRun:
         self.started.append(repo)
         self.clock.now += self.cost
         if repo in self.fail:
@@ -284,7 +286,9 @@ def test_sweep_timeout_cut_by_the_budget_is_not_a_node_failure() -> None:
     clock = _Clock()
 
     class _Timeout(_Runner):
-        async def run(self, repo: str, timeout_s: float) -> ModelSweepRun:
+        async def run(
+            self, repo: str, timeout_s: float, *, dry_run: bool = False
+        ) -> ModelSweepRun:
             return ModelSweepRun(failure="TimeoutError: ", timed_out=True)
 
     cut = asyncio.run(

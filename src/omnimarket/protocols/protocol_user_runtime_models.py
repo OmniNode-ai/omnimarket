@@ -28,5 +28,9 @@ class ProtocolTenantServedModels(Protocol):
         """The machine and model that answer for the tenant, or None when no attached machine serves a model."""
         ...
 
+    async def away_machine(self, tenant_id: str | None) -> str | None:
+        """The tenant's machine that went away, or None when the caller has no tenant or none went away."""
+        ...
+
 
 __all__ = ["ProtocolTenantServedModels", "ProtocolUserRuntimeModels"]

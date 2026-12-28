@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect import cli_stack, cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import HintLine
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect import dplus_support as sup
@@ -53,6 +53,9 @@ _NAMED |= {"@"}
 # Amended 2026-12-24 (OMN-26620 AC201, the operator's choice): + starts a follow-up,
 # with one spelling.
 _NAMED |= {"+"}
+# Amended 2026-12-25 (OMN-26620 AC232, the operator's choice): ←→ moves between the
+# buttons of the update window, with one spelling.
+_NAMED |= {"←→"}
 _KEY = re.compile(r"^(?:ctrl\+[a-z]|[a-z])$")
 #: How a hint's key is pressed.
 _PRESS = {
@@ -60,6 +63,7 @@ _PRESS = {
     "?": "question_mark",
     "/": "slash",
     "↑↓": "down",
+    "←→": "right",
     "pgup": "pageup",
     "pgdn": "pagedown",
     "type": "a",
@@ -249,6 +253,13 @@ async def test_every_hinted_key_does_something(
         return await real_docker(self, *args, **kwargs)
 
     monkeypatch.setattr(cli_tui.OnexTui, "docker_state", counted_docker)
+
+    # Docker's footer names s, and pressing it runs the real `onex stack start`:
+    # compose is faked so the run never starts the stack on this machine.
+    async def compose(_cmd: list[str]) -> tuple[int, str, str]:
+        return 0, "", ""
+
+    monkeypatch.setattr(cli_stack, "run_compose", compose)
     idle = []
     for key in await _hint_keys(page):
         app = sup.app()

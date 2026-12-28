@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_canonical_architecture_facts_effect
+version: "1.0.0"
+pack: operator_tooling
+display_name: "Canonical Architecture Facts Effect"
+description: "Reads one change or a stretch of commits from git for the architecture check"
+entry_points:
+  onex.nodes:
+    node_canonical_architecture_facts_effect: "omnimarket.nodes.node_canonical_architecture_facts_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+dependencies:
+  - "omnibase_core>=0.42.0,<0.43.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "architecture", "ratchet", "git"]
+node_role: "effect"
+ticket: "OMN-28642"

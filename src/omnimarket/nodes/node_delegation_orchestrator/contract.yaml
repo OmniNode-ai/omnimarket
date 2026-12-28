@@ -564,6 +564,13 @@ externally_consumed_topics:
   # Runtime profile: runtime (A2A delegation bridge effect node)
   # OMN-11058: verified subscriber exists; classified intentionally_external
 
+# OMN-18925: what a re-ask states to the model after an earlier attempt failed the
+# named blocking rule. Rule text only; nothing from the refused answer is added.
+reask_directives:
+  final_artifact_only: >-
+    Reply with the final artifact only. Put nothing outside the code block: no
+    introduction before it and no explanation after it.
+
 escalation:
   max_attempts: 10
   # OMN-13215: the shelled ``cli_agents`` tier was removed. Every tier — including

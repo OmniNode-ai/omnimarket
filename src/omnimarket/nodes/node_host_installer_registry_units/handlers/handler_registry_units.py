@@ -34,6 +34,10 @@ from xml.sax.saxutils import escape
 
 import yaml
 
+from omnimarket.handlers.lock_environment import (
+    ensure_environment,
+    environment_fingerprint,
+)
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
 from omnimarket.handlers.rules_overlay_root_declared import declared_overlay_root
@@ -52,10 +56,13 @@ from omnimarket.handlers.scm.scm_branch_checkout import (
     pushed_revision,
     require_entry_file,
 )
-from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_registry_units.handlers.agent_wake_unit import (
     run_agent_wake,
+)
+from omnimarket.nodes.node_host_installer_registry_units.handlers.branch_install_prune import (
+    process_texts,
+    prune_branch_installs,
 )
 from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
     Applier,
@@ -315,6 +322,27 @@ def default_hosts() -> ModelLabHostsTable:
     return resolve_lab_hosts_table()
 
 
+def _carries(source: Path, module: str) -> bool:
+    path = source.joinpath(*module.split("."))
+    return path.is_dir() or path.with_suffix(".py").is_file()
+
+
+def load_environment_extras(contract_path: Path | None = None) -> list[str]:
+    """The optional dependency groups every built unit environment carries (contract ``environment.extras``)."""
+    document = yaml.safe_load(
+        (contract_path or NODE_DIR / "contract.yaml").read_text(encoding="utf-8")
+    )
+    return [str(name) for name in (document.get("environment") or {}).get("extras", [])]
+
+
+def load_extra_branch_revisions(contract_path: Path | None = None) -> int:
+    """The number of unnamed branch-install revisions this node's contract declares an install keeps."""
+    document = yaml.safe_load(
+        (contract_path or NODE_DIR / "contract.yaml").read_text(encoding="utf-8")
+    )
+    return int(document["branch_installs"]["extra_revisions_kept"])
+
+
 SECONDS_PER_DAY = 86400
 
 
@@ -444,19 +472,45 @@ class HandlerRegistryUnits:
                     request = planned
                 if unit.get("kind") == "agent_wake_units":
                     project, _ = self.project_for(request, unit)
-                    return run_agent_wake(
+                    done = run_agent_wake(
                         request,
                         unit,
                         run=lambda command: self.run(list(command)),
                         project=project,
                     )
-                if unit.get("platform") == "systemd":
-                    return self.dispatch_systemd(request, unit)
-                return self.dispatch(request, unit)
+                elif unit.get("platform") == "systemd":
+                    done = self.dispatch_systemd(request, unit)
+                else:
+                    done = self.dispatch(request, unit)
+                return self.after_install(request, done)
         except InstallInProgressError as exc:
             return self.result(request, EXIT_INSTALL_IN_PROGRESS, error=f"{exc}\n")
         except (OSError, ValueError) as exc:
             return self.result(request, 1, error=f"{exc}\n")
+
+    def after_install(
+        self, request: ModelRegistryUnitsRequest, result: ModelRegistryUnitsResult
+    ) -> ModelRegistryUnitsResult:
+        """After a successful install, remove the unit's superseded branch-install revision folders."""
+        if request.mode != "install" or result.status != "success":
+            return result
+        root = Path(request.registry_root)
+        states = {entry for entry in (root / ".onex_state").glob("*") if entry.is_dir()}
+        states |= {
+            root / str(declared["state_directory"])
+            for declared in self.units.values()
+            if declared.get("state_directory")
+        }
+        removed = prune_branch_installs(
+            registry_root=root,
+            home=Path(request.home),
+            unit=request.unit,
+            installed=Path(result.project),
+            state_directories=sorted(states),
+            extra_revisions=load_extra_branch_revisions(),
+            run=self.run,
+        )
+        return result.model_copy(update={"stdout": result.stdout + removed})
 
     @contextmanager
     def install_lock(
@@ -890,14 +944,22 @@ class HandlerRegistryUnits:
         rendered = [
             f"{name}={value}" for name, value in self.environment(request, unit).items()
         ]
-        # OMN-19998: ``uv run`` syncs <project>/.venv in place, and a process importing mid-sync fails with
-        # ModuleNotFoundError. A project with a lock gets its environment built beside the live one and swapped in; the
-        # probe then runs against it without syncing.
-        managed = fingerprint(project, python) is not None
+        # OMN-28506: ``uv run`` syncs <project>/.venv in place, and a process importing mid-sync fails with
+        # ModuleNotFoundError. A project with a lock runs from an environment built once for that lock, which ``.venv``
+        # links to; the probe then runs against it without syncing.
+        managed = environment_fingerprint(project, python) is not None
         if managed:
-            failed = refresh_aside(self.run, uv, python, project)
-            if failed is not None:
-                return failed
+            built = ensure_environment(
+                self.run,
+                uv,
+                python,
+                project,
+                programs=self.unit_programs(project),
+                processes=lambda: process_texts(self.run, Path("/proc")),
+                extras=load_environment_extras(),
+            )
+            if built.cause:
+                return subprocess.CompletedProcess([uv, "sync"], 1, "", built.cause)
         live = canonical and (project / ".venv" / "bin" / "python").exists()
 
         def check(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -927,6 +989,34 @@ class HandlerRegistryUnits:
             return probe
         # The unit's install proof is also one pass that must exit 0: a unit whose inputs do not exist on this host is not loaded.
         return check(list(pass_argv))
+
+    def unit_programs(self, project: Path) -> list[str]:
+        """The modules the units start that this project carries, with the workers a unit's own contract declares."""
+        source = project / "src"
+        found: set[str] = set()
+        for unit in self.units.values():
+            module = str(unit.get("module") or "")
+            parts = module.split(".")
+            if not module or not _carries(source, module):
+                continue
+            found.add(module)
+            for end in range(len(parts), 1, -1):
+                contract = source.joinpath(*parts[:end]) / "contract.yaml"
+                if not contract.is_file():
+                    continue
+                document = yaml.safe_load(contract.read_text(encoding="utf-8")) or {}
+                worker = document.get("worker") or {}
+                declared = [
+                    worker.get("module"),
+                    *(e.get("module") for e in worker.get("also_serves") or []),
+                ]
+                found.update(
+                    str(name)
+                    for name in declared
+                    if name and _carries(source, str(name))
+                )
+                break
+        return sorted(found)
 
     def config_target(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
@@ -1807,16 +1897,31 @@ class HandlerRegistryUnits:
             path: (path.read_bytes() if path.exists() else None)
             for path in (service_path, timer_path)
         }
+        drop_ins = {
+            f"drop_in_{name}": unit_dir / f"{label}.service.d" / name
+            for name in unit.get("retired_drop_ins") or []
+        }
+        for path in drop_ins.values():
+            if path.is_file():
+                previous[path] = path.read_bytes()
         changed = (
             previous[service_path] != service.encode()
             or previous[timer_path] != timer.encode()
+            or any(path.is_file() for path in drop_ins.values())
         )
         if changed:
             keep_previous(
                 state,
                 request.unit,
-                {"service": service_path, "timer": timer_path, "record": record},
+                {
+                    "service": service_path,
+                    "timer": timer_path,
+                    "record": record,
+                    **drop_ins,
+                },
             )
+        for path in drop_ins.values():
+            path.unlink(missing_ok=True)
         for path, body in ((service_path, service), (timer_path, timer)):
             staged = path.with_name(f".{path.name}.staged")
             staged.write_text(body, encoding="utf-8")

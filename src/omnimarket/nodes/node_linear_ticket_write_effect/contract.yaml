@@ -39,6 +39,11 @@ operations:
       Search the team's tickets by text, any state, with optional state, parent and assignee
       filters and a limit of 1 to 100; one entry per match, best match first. The duplicate check
       before a create. Read-only: never replayed.
+  - name: list_comments
+    description: >
+      List every comment created after an exact instant, in every team: ticket, id, created time
+      and the body's first line only. A window too large to read whole is marked incomplete.
+      Read-only: never replayed.
   - name: comment
     description: Post a comment through the Linear adapter.
   - name: transition

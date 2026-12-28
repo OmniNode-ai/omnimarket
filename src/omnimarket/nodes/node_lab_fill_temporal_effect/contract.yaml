@@ -121,6 +121,7 @@ lane_queue:
   # max_parallel, a count of lines placed side by side, integer of 1 or more. No value is written here, and a pass that
   # cannot read the record refuses by name before it leases a line. Set it with: onex settings set lane_queue_limits max_parallel <n>.
   # Keys min_lanes and max_lanes are optional: the fill-tick's floor and ceiling on running lanes (OMN-28116).
+  # Key queue_low_seconds is optional: the fill-tick's warning time (OMN-28003 AC15).
   # What one placement in flight holds, measured in the fill pod on 2026-12-24 from six out-of-memory kills at 4 GiB with 20 in
   # flight: about 220 MiB of resident memory (the runner process about 110, its child about 40, its node call about 80),
   # over a pass process of about 200.
@@ -130,6 +131,13 @@ lane_queue:
   # looked for, in seconds. No value is written here. While the record does not hold both, the rule is off and every line
   # is sent as before. Set them with: onex settings set lane_queue_empty_endings <key> <n>.
   empty_endings_overlay: lane_queue_empty_endings
+  # queue-place refuses a line whose ticket's newest TERMINAL in the ledger store is blocked for the line's repository and
+  # host, unless the line names that lane in addresses-block or different-task-from; a read with no whole answer holds the
+  # line (OMN-28304). The read is lane_rows' own, over the TERMINAL rows of this long back (30 days), asking for the
+  # newest row_limit rows that match: the store refuses a paged read of the whole lookback for its row count.
+  resend_block:
+    lookback_seconds: 2592000
+    row_limit: 50
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
   bounds:
@@ -198,6 +206,29 @@ lane_queue:
     max_ticket_reads: 4
     budget_seconds: 45
     read_timeout_seconds: 30
+  # Every lab reading the sprint closer is missing becomes one read-only line (OMN-28330): the plan step reads the newest
+  # list the closer put on the bus and loads one line per requirement, once per requirement text and set of merged changes.
+  owed_readings:
+    # The settings store record holding the limit and the age, and their only holder: keys max_lines_per_pass (integer of 1
+    # or more) and max_list_age_seconds (integer of 1 or more). No value is written here, and until the record holds both
+    # no line is loaded. Set them with: onex settings set lane_queue_owed_readings <key> <n>.
+    limits_overlay: lane_queue_owed_readings
+    topic: onex.evt.omnimarket.sprint-closer-readings-owed.v1
+    bus_lane: dev
+    window_seconds: 30
+    line_host: lab
+    record_command: "onex ticket record-reading"
+  # A draft whose lane asked for a second reader becomes one line per head (OMN-27838): the plan step reads the MSG and
+  # TERMINAL rows of the lookback that carry the words, over the lane_rows command, and loads the line through the same load.
+  # How far back the read looks and how many lines a pass may load are operating limits, held only by the settings store's
+  # second_reader_limits record (lookback_seconds, max_lines_per_pass). With no record the pass loads no reading line and
+  # says so. Set both at once: onex settings set second_reader_limits document
+  # '{"lookback_seconds": <n>, "max_lines_per_pass": <n>}'.
+  second_reader_lines:
+    term: second reader
+    phrase: wants a second reader
+    limits_overlay: second_reader_limits
+    line_host: lab
   # The append command of a line that ends refused: the step environment's command_env, the host's name (the unit's own, else the
   # machine's), and the lane the append is made as. The STATUS row names the line, never this lane.
   ledger_append:
@@ -232,3 +263,10 @@ lane_queue:
     # 2026-12-21T20:15Z to 2026-12-22T00:05Z, OMN-26673). It was "0" while a runner on another host was pinned there; since
     # OMN-27840 that runner places its lane on any host with a slot.
     ONEX_REMOTE_LANE_HOST_RUNNER: required
+
+# The plan step reads the closer's list of owed lab readings by position (OMN-28330).
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.sprint-closer-readings-owed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.sprint-closer-readings-owed.v1, operation: DESCRIBE}

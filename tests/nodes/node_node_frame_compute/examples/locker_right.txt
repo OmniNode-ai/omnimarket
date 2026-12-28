@@ -1,0 +1,8 @@
+def size_class(parcel: Parcel, small_limit_cm: int) -> SizeClass:
+    return SizeClass.SMALL if parcel.longest_cm <= small_limit_cm else SizeClass.LARGE
+
+
+def price_cents(parcel: Parcel, size_class: SizeClass) -> int:
+    base = 300 if size_class is SizeClass.SMALL else 500
+    over = max(0, parcel.weight_grams - 2000)
+    return base + (100 if parcel.fragile else 0) + 50 * ((over + 999) // 1000)

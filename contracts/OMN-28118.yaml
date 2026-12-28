@@ -88,6 +88,15 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_wiring.py::test_merge_commit_judges_only_what_the_merge_authored -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn28118-test-side-scope
+    description: A test-side path alone does not touch its node at the hook or in CI; the node's contract, handlers and models, including handler and model files named with a _test suffix, are still judged.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_wiring.py::test_a_test_side_path_alone_does_not_touch_its_node -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn28118-registered-callers
     description: The public gate recognizes the registered CLI and skill dispatch without executing either caller.
     source: manual

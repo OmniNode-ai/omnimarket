@@ -66,10 +66,9 @@ CONTEXT_COMPACTION_FALLBACK_TOPIC_V1 = "onex.evt.omnimarket.context-compaction-f
 CONTEXT_COMPACTION_INSTALLED_TOPIC_V1 = "onex.evt.omnimarket.context-compaction-installed.v1"  # onex-topic-allow: canonical topic registry; producer contract follows with the install-confirm compute (OMN-21112)
 CONTEXT_COMPACTION_INSTALL_MISMATCH_TOPIC_V1 = "onex.evt.omnimarket.context-compaction-install-mismatch.v1"  # onex-topic-allow: canonical topic registry; producer contract follows with the install-confirm compute (OMN-21112)
 CONTEXT_COMPACTION_INSTALL_UNCERTAIN_TOPIC_V1 = "onex.evt.omnimarket.context-compaction-install-uncertain.v1"  # onex-topic-allow: canonical topic registry; producer contract follows with the install-confirm compute (OMN-21112)
-DELEGATION_CALL_COMPLETED_TOPIC_V1 = "onex.evt.omnimarket.delegation-call-completed.v1"  # onex-topic-allow: canonical topic registry; declared in node_llm_delegation_projection contract.yaml subscribe_topics
+DELEGATION_CALL_COMPLETED_TOPIC_V1 = "onex.evt.omnimarket.delegation-call-completed.v1"  # onex-topic-allow: canonical topic registry; declared in node_delegation_routing_feedback_reducer contract.yaml subscribe_topics
 DELEGATION_ESCALATION_TRIGGERED_TOPIC_V1 = "onex.evt.omnimarket.delegation-escalation-triggered.v1"  # onex-topic-allow: canonical topic registry; declared in node_delegation_routing_feedback_reducer contract.yaml subscribe_topics
 DELEGATION_ALL_TIERS_FAILED_TOPIC_V1 = "onex.evt.omnimarket.delegation-all-tiers-failed.v1"  # onex-topic-allow: canonical topic registry; declared in node_delegation_routing_feedback_reducer contract.yaml subscribe_topics
-DELEGATION_PROJECTION_SNAPSHOT_TOPIC_V1 = "onex.evt.omnimarket.delegation-projection-snapshot.v1"  # onex-topic-allow: canonical topic registry; declared in node_llm_delegation_projection contract.yaml publish_topics
 ROUTING_FEEDBACK_UPDATED_TOPIC_V1 = "onex.evt.omnimarket.routing-feedback-updated.v1"  # onex-topic-allow: canonical topic registry; declared in node_delegation_routing_feedback_reducer contract.yaml publish_topics
 
 # GitHub PR merge event (OMN-13226). Published by the pr-merged-publisher GHA

@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-26094
+title: "A newer push stops the test groups of the run it replaces"
+summary: "The test groups started with always(), which GitHub honours after a run is cancelled. A replaced run kept up to 20 machines and the new run waited for them. The groups now end with their run."
+delivers: [AC5]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26094-replaced-run-stops
+    statement: "The test groups of ci.yml end when their run is cancelled, and still start after a skipped ancestor."
+    acceptance:
+      - id: AC5
+        statement: "AC5: the test groups of omnimarket's ci.yml end when a newer push cancels their run, and still start after a skipped ancestor -- falsifier: uv run pytest tests/ci/test_replaced_run_stops_omn26094.py -q fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: The condition of the test groups at the pushed head.
+    command: uv run pytest tests/ci/test_replaced_run_stops_omn26094.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26094-replaced-run-stops
+    description: "The condition holds no always() and still names both results. Red at the merge base."
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_replaced_run_stops_omn26094.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .

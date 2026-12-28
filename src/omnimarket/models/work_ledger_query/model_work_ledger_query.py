@@ -35,6 +35,7 @@ from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
     ModelWorkLedgerRefusal,
     ModelWorkLedgerRowBoundRefusal,
     ModelWorkLedgerStateRefusal,
+    ModelWorkLedgerWindowBoundRefusal,
 )
 
 _LANE = r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
@@ -61,6 +62,9 @@ class EnumWorkLedgerQueryKind(StrEnum):
     # digest lines of a window, and pause_check's pause rows plus the rows naming one repository.
     WINDOW_DIGEST = "window-digest"
     REPO_ROWS = "repo-rows"
+    # The rows stored since ``since`` whose stored time is more than ``stored_delay_over_seconds``
+    # after their own stamp, counted per writer (OMN-24400).
+    LATE_ROWS = "late-rows"
 
 
 #: The queries answered from ``work_ledger_state`` (OMN-21948): a page of the
@@ -171,6 +175,14 @@ class ModelWorkLedgerQueryRequest(BaseModel):
     # A paged rows answer carries lines and no typed rows; a point answer carries lines and no typed
     # entities (OMN-27756). The reader prints lines only.
     lines_only: bool = False
+    # late-rows only: a row counts when ingested_at minus row_ts is over this many seconds.
+    # Left out of a dump when unset: a query node on an older model refuses an unknown key, even a null one.
+    stored_delay_over_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        allow_inf_nan=False,
+        exclude_if=lambda value: value is None,
+    )
     # latest-state (OMN-23606): which kind of subject to read (a lane or a ticket), the tickets to read
     # (``tickets``; a lane filter is ``lanes``), and the row types (``kinds``) and the newest-at start
     # (``since``) the entries are narrowed to.
@@ -200,6 +212,13 @@ class ModelWorkLedgerQueryRequest(BaseModel):
 
     @model_validator(mode="after")
     def _history_boundary(self) -> ModelWorkLedgerQueryRequest:
+        if self.query is EnumWorkLedgerQueryKind.LATE_ROWS:
+            if self.since is None or self.stored_delay_over_seconds is None:
+                raise ValueError(
+                    "a late-rows read names its since and stored_delay_over_seconds"
+                )
+        elif self.stored_delay_over_seconds is not None:
+            raise ValueError("stored_delay_over_seconds applies to late-rows only")
         if self.query is EnumWorkLedgerQueryKind.OPEN_RULINGS:
             # Three forms (OMN-18645): a ticket's open rulings; the rulings since a lane's newest
             # CLAIM (``lane``, optionally an earlier ``since``); the ruling at one key (``row_ref``).
@@ -412,6 +431,17 @@ class ModelWorkLedgerParity(BaseModel):
     days: tuple[ModelWorkLedgerParityDay, ...]
 
 
+class ModelWorkLedgerLateWriter(BaseModel):
+    """One writer's rows that were stored too long after their own stamp (OMN-24400)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The row's ``principal=`` cell, else its ``host=`` cell, else ``unnamed``.
+    writer: str
+    rows: int = Field(ge=1)
+    max_delay_seconds: float
+
+
 class ModelWorkLedgerQueryResult(BaseModel):
     """The answer. ``error`` set means the node could not read the database:
     no section is an answer then, and a caller must not read empty as none."""
@@ -442,7 +472,8 @@ class ModelWorkLedgerQueryResult(BaseModel):
             ModelWorkLedgerRefusal
             | ModelWorkLedgerStateRefusal
             | ModelWorkLedgerFullReadRefusal
-            | ModelWorkLedgerRowBoundRefusal,
+            | ModelWorkLedgerRowBoundRefusal
+            | ModelWorkLedgerWindowBoundRefusal,
             Field(discriminator="code"),
         ]
         | None
@@ -469,6 +500,11 @@ class ModelWorkLedgerQueryResult(BaseModel):
     # latest-state (OMN-23606): one keyset page of newest-row-per-subject entries; ``watermark`` and
     # ``page_size`` and ``next_cursor`` are the point queries' own fields.
     latest: tuple[ModelWorkLedgerLatestEntry, ...] = ()
+    # late-rows (OMN-24400): the late rows counted per writer, most rows first; ``matched`` is their
+    # total. Left out of a dump when empty, so a reader on an older model accepts every other answer.
+    late_writers: tuple[ModelWorkLedgerLateWriter, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
 
 
 __all__ = [
@@ -485,6 +521,7 @@ __all__ = [
     "ModelWorkLedgerHoldInForce",
     "ModelWorkLedgerInbox",
     "ModelWorkLedgerInboxEntry",
+    "ModelWorkLedgerLateWriter",
     "ModelWorkLedgerOpenClaim",
     "ModelWorkLedgerParity",
     "ModelWorkLedgerParityDay",

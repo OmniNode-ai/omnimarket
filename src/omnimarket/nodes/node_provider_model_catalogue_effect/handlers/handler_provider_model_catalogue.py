@@ -18,6 +18,7 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.routing import byok_provider_backends as byok
 from omnimarket.handlers.routing.byok_model_discovery import get_models_json
 from omnimarket.nodes.node_provider_model_catalogue_effect.models.model_provider_model_catalogue import (
     ModelProviderModelCatalogueRequest,
@@ -49,7 +50,6 @@ def find_unlisted_models(
     payload: Any,
     *,
     contract_path: Path = BIFROST_CONTRACT_PATH,
-    catalogue_path: Path = CATALOGUE_PATH,
 ) -> dict[str, str]:
     """Check served model_name, including placement peers, and BYOK defaults."""
     ids = catalogue_model_ids(payload)
@@ -62,12 +62,12 @@ def find_unlisted_models(
             raise ValueError(f"{backend_id} has no model_name")
         if model not in ids:
             missing[backend_id] = model
-    catalogue = yaml.safe_load(catalogue_path.read_text(encoding="utf-8"))
-    for row in catalogue["providers"]:
-        if row["provider"] == "openrouter":
-            for model in row["default_models"]:
-                if model not in ids:
-                    missing[f"{row['backend_id']}:default:{model}"] = model
+    # The loader, not the file: the defaults sit in the model overlay (OMN-20555).
+    for plan in byok.byok_provider_plans("openrouter"):
+        row = byok.load_byok_plan_catalog()["openrouter", plan]
+        for model in row.default_models:
+            if model not in ids:
+                missing[f"{row.backend_id}:default:{model}"] = model
     return missing
 
 

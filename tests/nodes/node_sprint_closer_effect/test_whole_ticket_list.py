@@ -11,33 +11,41 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
-from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.models.model_linear_snapshot import (
     ModelLinearSnapshot,
     ModelSnapshotAttachment,
     ModelSnapshotIssue,
 )
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
-from omnimarket.nodes.node_sprint_closer_effect.handlers import sprint_closer_falsifier
+from omnimarket.nodes.node_sprint_closer_effect.handlers import (
+    sprint_closer_closeout,
+    sprint_closer_falsifier,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_ticket_choice import (
+    HandlerSprintCloserTicketChoice,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_ticket_list_read import (
+    HandlerSprintCloserTicketListRead,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LiveSprintCloserSources,
     TicketReadOrder,
-)
-from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_ticket_list import (
-    choose_tickets,
-    read_ticket_list,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumLeftOutReason,
     ModelCriterionFalsifier,
     ModelSprintCloserPlan,
+    ModelTicketChoice,
+    ModelTicketChoiceRequest,
+    ModelTicketListRead,
+    ModelTicketListReadRequest,
 )
+from tests.helpers.operating_limits import limits
 
 pytestmark = pytest.mark.unit
 
@@ -84,6 +92,24 @@ def _snapshot(*issues: ModelSnapshotIssue) -> ModelLinearSnapshot:
     return ModelLinearSnapshot(operator="me-id", issues=issues)
 
 
+def choose_tickets(
+    snapshot: ModelLinearSnapshot, read_numbers: Mapping[str, int]
+) -> ModelTicketChoice:
+    return HandlerSprintCloserTicketChoice().handle(
+        ModelTicketChoiceRequest(snapshot=snapshot, read_numbers=dict(read_numbers))
+    )
+
+
+@pytest.fixture(autouse=True)
+def _at_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(HandlerSprintCloserTicketListRead, "_now", lambda _self: NOW)
+
+
+def _read(folder: Path) -> ModelTicketListRead:
+    handler = HandlerSprintCloserTicketListRead()
+    return handler.handle(ModelTicketListReadRequest(folder=str(folder)))
+
+
 def _write_list(folder: Path, *issues: ModelSnapshotIssue, age: timedelta) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "linear-2026-12-25.json"
@@ -98,8 +124,21 @@ class _Store:
         self.document = document
 
     async def read_current(self, overlay_id: str) -> dict[str, object] | None:
-        assert overlay_id == "node_sprint_closer_effect"
+        assert overlay_id == "sprint_closer_ticket_list"
         return None if self.document is None else {"document": dict(self.document)}
+
+
+_DECLARED: list[_Store] = []
+
+
+@pytest.fixture(autouse=True)
+def _declared_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    _DECLARED.clear()
+    monkeypatch.setattr(
+        sprint_closer_closeout,
+        "declared_store_from_inputs",
+        lambda *_args, **_kwargs: _DECLARED[-1] if _DECLARED else None,
+    )
 
 
 def _stored_age() -> _Store:
@@ -110,14 +149,22 @@ class _NoTicketSystem:
     """Any read or write of a ticket is a failure of the case."""
 
     def __getattr__(self, name: str) -> Callable[..., Any]:
+        if name == "run":
+            # Not a ticket call: the run hands its time limit to the ticket node when it has one.
+            raise AttributeError(name)
         raise AssertionError(f"the ticket system was asked for {name}")
 
 
 def _sources(folder: Path, store: _Store) -> LiveSprintCloserSources:
+    # The handler reads the store the process declares.
+    _DECLARED.append(store)
     return LiveSprintCloserSources(
         linear=cast(Any, _NoTicketSystem()),
         dod=cast(Any, _NoTicketSystem()),
-        read_list=partial(read_ticket_list, folder, store=cast(Any, store), now=NOW),
+        ticket_list_dir=str(folder),
+        ticket_list=HandlerSprintCloserTicketListRead(),
+        ticket_choice=HandlerSprintCloserTicketChoice(),
+        limits_reader=limits,
     )
 
 
@@ -252,14 +299,10 @@ def test_ticket_list_unread_when_the_host_holds_no_copy_of_the_age(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
-
-    def no_store(*_args: object, **_kwargs: object) -> None:
-        return None
-
-    monkeypatch.setattr(declared_source, "resolve_declared_overlay_store", no_store)
     _write_list(tmp_path, _merged(1), age=timedelta())
-    with pytest.raises(Exception, match="ticket_list_max_age_s"):
-        read_ticket_list(tmp_path, now=NOW)
+    read = _read(tmp_path)
+    assert read.snapshot is None
+    assert "ticket_list_max_age_s" in (read.unread or "")
 
 
 def test_ticket_list_unread_ends_run_once_with_the_reason_and_a_failure(

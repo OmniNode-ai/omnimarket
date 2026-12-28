@@ -120,7 +120,7 @@ def test_effect_fallback_uuid_is_not_a_provider_generation_id() -> None:
     [
         ("gen-1764-abcdef", "gen-1764-abcdef"),
         ("  chatcmpl-9x  ", "chatcmpl-9x"),
-        (str(uuid4()), None),
+        pytest.param(str(uuid4()), None, id="fallback-uuid"),
         ("", None),
         ("   ", None),
         (None, None),

@@ -10,13 +10,28 @@ ONEX node type: COMPUTE — deterministic scan, no LLM calls.
 
 from __future__ import annotations
 
+import asyncio
+import datetime as dt
 import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import overload
+from uuid import UUID
 
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.handlers.declared_row_count import (
+    DeclaredRowCountError,
+    count_sweep_claim_rows,
+)
+from omnimarket.handlers.declared_table_sizes import (
+    ModelDatabaseSizes,
+    SizeConnect,
+    read_declared_table_sizes,
+    table_size_interval_seconds,
+)
 from omnimarket.handlers.lab_database_psql import (
     lab_database_psql_argv,
     lab_database_psql_env,
@@ -109,6 +124,10 @@ class DatabaseSweepRequest(BaseModel):
         None  # table_name → hours; overrides global
     )
     dry_run: bool = False
+    # Set means the run answers only the claim row count for that delivery id.
+    claim_delivery_id: UUID | None = None
+    # Set means the run answers only the table sizes of the declared databases.
+    table_sizes: bool = False
 
 
 class DatabaseSweepResult(BaseModel):
@@ -133,6 +152,9 @@ class DatabaseSweepResult(BaseModel):
     # scan must never be reported as ``tables_empty=0`` — that is indistinguishable
     # from a clean scan and is how five empty ledger tables stayed invisible.
     table_scan_error: str = ""
+    claim_row_count: int | None = None
+    claim_read_error: str = ""
+    table_size_results: list[ModelDatabaseSizes] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -630,7 +652,12 @@ def _classify_migration_buckets(
 class NodeDatabaseSweep:
     """Scan projection tables and migration state across all ONEX databases."""
 
-    def __init__(self, psql_runner: PsqlRunner | None = None) -> None:
+    def __init__(
+        self,
+        psql_runner: PsqlRunner | None = None,
+        claim_counter: Callable[[str], int] | None = None,
+        size_connect: SizeConnect | None = None,
+    ) -> None:
         """Wire the psql probe collaborator.
 
         Production leaves ``psql_runner`` None → the helpers resolve the live
@@ -641,8 +668,74 @@ class NodeDatabaseSweep:
         module global is still honored.
         """
         self._psql_runner: PsqlRunner | None = psql_runner
+        self._claim_counter: Callable[[str], int] | None = claim_counter
+        self._size_connect: SizeConnect | None = size_connect
+        # In-process stamp for the runtime-tick schedule, the idiom
+        # node_retention_cleanup uses.
+        self._last_size_run: dt.datetime | None = None
 
-    def handle(self, request: DatabaseSweepRequest) -> DatabaseSweepResult:
+    def _read_claim_row_count(
+        self, delivery_id: UUID, dry_run: bool
+    ) -> DatabaseSweepResult:
+        """Answer only the claim row count; a failed read is an error, not zero."""
+        counter = self._claim_counter or count_sweep_claim_rows
+        try:
+            count = counter(str(delivery_id))
+        except DeclaredRowCountError as exc:
+            return DatabaseSweepResult(
+                status="error", dry_run=dry_run, claim_read_error=str(exc)
+            )
+        return DatabaseSweepResult(
+            status="healthy", dry_run=dry_run, claim_row_count=count
+        )
+
+    def _read_table_sizes(self, dry_run: bool) -> DatabaseSweepResult:
+        """Answer only the declared databases' sizes; any unread one is an error."""
+        sizes = read_declared_table_sizes(connect=self._size_connect)
+        failed = any(s.alarm or s.error for s in sizes)
+        return DatabaseSweepResult(
+            status="error" if failed else "healthy",
+            dry_run=dry_run,
+            table_size_results=sizes,
+        )
+
+    def _size_run_is_due(self, now: dt.datetime) -> bool:
+        interval = dt.timedelta(seconds=table_size_interval_seconds())
+        if self._last_size_run is not None and now - self._last_size_run < interval:
+            return False
+        self._last_size_run = now
+        return True
+
+    async def handle_async(
+        self, request: DatabaseSweepRequest | ModelRuntimeTick
+    ) -> DatabaseSweepResult | None:
+        """Runtime entry point: the blocking reads run off the event loop."""
+        return await asyncio.to_thread(self._dispatch, request)
+
+    @overload
+    def handle(self, request: DatabaseSweepRequest) -> DatabaseSweepResult: ...
+
+    @overload
+    def handle(self, request: ModelRuntimeTick) -> DatabaseSweepResult | None: ...
+
+    def handle(
+        self, request: DatabaseSweepRequest | ModelRuntimeTick
+    ) -> DatabaseSweepResult | None:
+        return self._dispatch(request)
+
+    def _dispatch(
+        self, request: DatabaseSweepRequest | ModelRuntimeTick
+    ) -> DatabaseSweepResult | None:
+        if isinstance(request, ModelRuntimeTick):
+            if not self._size_run_is_due(request.now.astimezone(dt.UTC)):
+                return None
+            return self._read_table_sizes(dry_run=False)
+        if request.table_sizes:
+            return self._read_table_sizes(request.dry_run)
+        if request.claim_delivery_id is not None:
+            return self._read_claim_row_count(
+                request.claim_delivery_id, request.dry_run
+            )
         omni_home = request.omni_home or os.environ.get("OMNI_HOME", "")
         analytics_db = "omnidash_analytics"
 
@@ -671,11 +764,11 @@ class NodeDatabaseSweep:
 
         # Mark Drizzle-defined tables that are missing from DB
         db_table_names = {r.table_name for r in table_results}
-        for dt in drizzle_tables - db_table_names:
-            if request.table is None or request.table == dt:
+        for missing in drizzle_tables - db_table_names:
+            if request.table is None or request.table == missing:
                 table_results.append(
                     ModelTableHealthResult(
-                        table_name=dt,
+                        table_name=missing,
                         status="MISSING",
                         drizzle_defined=True,
                         message="defined in Drizzle schema but table does not exist in DB",

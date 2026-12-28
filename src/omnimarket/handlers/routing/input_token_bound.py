@@ -23,14 +23,20 @@ discounted, at two per token.
 
 The size of prompt a local member may be offered comes from its server and from
 the settings, never from a table of server names (OMN-23885). The server states
-its window per place (``served_window_reader``). The bound is that window less
-the backend's own output reserve, less a wrapper margin; for a server that
-states none it is the member's ``max_context_tokens``, the settings store's
-declaration, less the margin. A prompt whose upper bound is above that is still offered
-when the server's own token count is within it. :func:`input_bound_members` applies
-this on every selection path: the reducer, the same-tier sibling probe,
-``first_eligible_tier``, ``next_eligible_tier`` and ``backend_id_for_tier``. A
-server that cannot be read is skipped, and the log names the reason.
+its window per place (``served_window_reader``). A prompt is offered when that window,
+less a wrapper margin and the prompt, leaves the backend's whole ``max_tokens`` for the
+answer, so an answer is not cut off where another server could give it whole. Only a
+window that cannot hold ``max_tokens`` beside any prompt is not held to that: it would be
+skipped for every prompt. It is offered every prompt that leaves a useful answer, the
+settings store's shortest one (``smallest_answer``), and with no such setting any answer
+at all. Whoever sends the prompt cuts the answer to the room (:func:`clamp_max_tokens`).
+For a server that states no window the bound is the member's ``max_context_tokens``,
+the settings store's declaration, less the margin. A prompt whose upper bound is above
+that is still offered when the server's own token count is within it.
+:func:`input_bound_members` applies this on every selection path: the reducer, the
+same-tier sibling probe, ``first_eligible_tier``, ``next_eligible_tier`` and
+``backend_id_for_tier``. A server that cannot be read is skipped, and the log names the
+reason.
 """
 
 from __future__ import annotations
@@ -38,19 +44,23 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol
 
 from omnimarket.handlers.routing.served_window_reader import (
     ServedWindowReader,
     default_served_window_reader,
 )
+from omnimarket.handlers.routing.smallest_answer import smallest_answer_tokens
+from omnimarket.models.delegation.model_answer_room import ModelAnswerRoom
 
 __all__ = [
     "LOCAL_TIER_NAME",
     "SERVER_UNREADABLE",
     "WRAPPER_MARGIN_TOKENS",
+    "NoOutputRoomError",
     "ProtocolServedBackend",
+    "backend_answer_room",
     "clamp_max_tokens",
     "input_bound_members",
     "input_skip_reason",
@@ -90,6 +100,10 @@ def _letter_run_tokens(run: str) -> float:
     if len(_CASE_SWITCH.findall(run)) >= 2:
         return float(len(run))
     return len(run) * _LETTER_TOKENS
+
+
+class NoOutputRoomError(ValueError):
+    """The server's window does not hold the prompt and a useful answer."""
 
 
 def input_token_upper_bound(text: str) -> int:
@@ -137,6 +151,37 @@ class ProtocolServedBackend(Protocol):
     def max_tokens(self) -> int: ...
 
 
+def _least_answer(window: int, max_tokens: int) -> int:
+    """The fewest answer tokens worth sending a prompt for.
+
+    The settings store's shortest answer, one token where it holds none. Never more than
+    half of the window, so no setting shuts a small server out for every prompt.
+    """
+    half = max((window - WRAPPER_MARGIN_TOKENS) // 2, 1)
+    return min(max_tokens, smallest_answer_tokens() or 1, half)
+
+
+def _answer_room(
+    prompt_tokens: int,
+    window: int,
+    needed: int,
+    whole: int,
+    count: Callable[[], int | None],
+) -> ModelAnswerRoom:
+    """What ``window`` leaves for the answer, counted by the server when ``whole`` does not fit."""
+    if window - WRAPPER_MARGIN_TOKENS - prompt_tokens < whole:
+        counted = count()
+        if counted is not None:
+            # Neither figure is under the text's own; the count may hold the template too.
+            prompt_tokens = min(prompt_tokens, counted)
+    return ModelAnswerRoom(
+        window_tokens=window,
+        prompt_tokens=prompt_tokens,
+        wrapper_tokens=WRAPPER_MARGIN_TOKENS,
+        needed_tokens=needed,
+    )
+
+
 def clamp_max_tokens(
     prompt: str,
     tier_name: str,
@@ -152,8 +197,8 @@ def clamp_max_tokens(
     Applied at dispatch to the resolved backend. The prompt is counted by the
     server when the upper bound does not already leave room for ``max_tokens``.
     A tier other than the local one, and a server that states no window, keep
-    ``max_tokens``. A prompt that leaves no room for one output token is refused
-    with ``ValueError`` rather than sent with ``max_tokens`` 1.
+    ``max_tokens``. A prompt that leaves no room for a useful answer is refused
+    with :class:`NoOutputRoomError` rather than sent for an answer that is cut off.
     """
     if tier_name != LOCAL_TIER_NAME:
         return max_tokens
@@ -161,17 +206,43 @@ def clamp_max_tokens(
     window = reader.window(endpoint_url).window_per_place
     if window is None:
         return max_tokens
-    room = window - WRAPPER_MARGIN_TOKENS - input_token_upper_bound(prompt)
-    if room < max_tokens:
-        counted = reader.count(endpoint_url, model_name, prompt)
-        if counted is not None:
-            room = window - WRAPPER_MARGIN_TOKENS - counted
-    if room < 1:
-        raise ValueError(
-            f"prompt leaves no output room on {backend_ref}: "
-            f"window {window}, margin {WRAPPER_MARGIN_TOKENS}, room {room}"
-        )
-    return min(max_tokens, room)
+    prompt_tokens = input_token_upper_bound(prompt)
+    if window - WRAPPER_MARGIN_TOKENS - prompt_tokens >= max_tokens:
+        return max_tokens
+    room = _answer_room(
+        prompt_tokens,
+        window,
+        _least_answer(window, max_tokens),
+        max_tokens,
+        lambda: reader.count(endpoint_url, model_name, prompt),
+    )
+    if not room.enough:
+        raise NoOutputRoomError(f"no output room on {backend_ref}: {room.refusal()}")
+    return min(max_tokens, room.left)
+
+
+def backend_answer_room(
+    backend: ProtocolServedBackend,
+    prompt: str,
+    served: ServedWindowReader | None = None,
+    *,
+    upper_bound: int | None = None,
+) -> ModelAnswerRoom | None:
+    """What ``backend``'s server leaves for the answer, or ``None`` when it states no window."""
+    reader = served or default_served_window_reader()
+    window = reader.window(backend.endpoint_url).window_per_place
+    if window is None:
+        return None
+    max_tokens = backend.max_tokens
+    holds_whole = max_tokens < window - WRAPPER_MARGIN_TOKENS
+    needed = max_tokens if holds_whole else _least_answer(window, max_tokens)
+    return _answer_room(
+        input_token_upper_bound(prompt) if upper_bound is None else upper_bound,
+        window,
+        needed,
+        needed,
+        lambda: reader.count(backend.endpoint_url, backend.model_name, prompt),
+    )
 
 
 def input_skip_reason(
@@ -188,16 +259,16 @@ def input_skip_reason(
     declaration bounds the member.
     """
     reader = served or default_served_window_reader()
-    bound = member.max_context_tokens
     if backend is not None:
-        stated = reader.window(backend.endpoint_url)
-        if stated.unreadable_reason is not None:
-            return f"{SERVER_UNREADABLE}: {stated.unreadable_reason}"
-        if stated.window_per_place is not None:
-            # The settings declaration is held against the characters-over-four
-            # estimate by selection; it is not a count of server tokens.
-            bound = stated.window_per_place - backend.max_tokens
-    bound -= WRAPPER_MARGIN_TOKENS
+        unreadable = reader.window(backend.endpoint_url).unreadable_reason
+        if unreadable is not None:
+            return f"{SERVER_UNREADABLE}: {unreadable}"
+        # The settings declaration is held against the characters-over-four
+        # estimate by selection; it is not a count of server tokens.
+        room = backend_answer_room(backend, prompt, reader, upper_bound=upper_bound)
+        if room is not None:
+            return None if room.enough else room.refusal()
+    bound = member.max_context_tokens - WRAPPER_MARGIN_TOKENS
     tokens = input_token_upper_bound(prompt) if upper_bound is None else upper_bound
     if tokens <= bound:
         return None

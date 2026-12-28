@@ -89,6 +89,7 @@ _DEFAULT_WAIT_S = {
     "replace_criterion": 60.0,
     "remove_criterion": 60.0,
     "search": 60.0,
+    "list_comments": 120.0,
 }
 
 
@@ -298,6 +299,12 @@ def _command(operation: str) -> click.Command:
             type=click.IntRange(1, MAX_SEARCH_LIMIT),
             help="Most tickets to return.",
         )(decorated)
+    elif operation == "list_comments":
+        decorated = click.option(
+            "--since",
+            required=True,
+            help="Only comments created after this ISO instant.",
+        )(decorated)
     else:
         decorated = click.argument("ticket_id")(decorated)
     if operation in ("read", "read_batch"):
@@ -353,6 +360,7 @@ _HELP: dict[str, str] = {
     "replace_criterion": "Replace one criterion line, named by its exact current text.",
     "remove_criterion": "Remove one criterion line, named by its exact current text.",
     "search": "Search tickets by text, with optional state, parent and assignee filters; the duplicate check before a create.",
+    "list_comments": "List the comments created after --since: ticket, id and first line.",
 }
 
 for _operation in (
@@ -365,6 +373,7 @@ for _operation in (
     "replace_criterion",
     "remove_criterion",
     "search",
+    "list_comments",
 ):
     ticket_group.add_command(_command(_operation))
 

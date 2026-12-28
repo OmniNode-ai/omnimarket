@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""A pass under the floor places the shortfall plus the lanes that ended since the previous pass (OMN-28003 AC11).
+"""A pass places the shortfall plus the lanes that ended since the previous pass (OMN-28003 AC11, OMN-19998).
 
-Every test runs ``main`` twice over one queue store: the first pass is at the floor and places nothing, the second reads
-lane rows in which some lanes ended between the two.
+Every test but one runs ``main`` twice over one queue store: the first pass is at or over the floor with nothing ended
+and places nothing, the second reads lane rows in which some lanes ended between the two.
 """
 
 from __future__ import annotations
@@ -136,16 +136,45 @@ def test_room_for_lanes_ended_since_previous_pass_never_passes_the_ceiling(
     assert (kept["ended"], kept["room"], kept["placed"]) == (4, 2, 2)
 
 
-def test_no_top_up_at_the_floor_whatever_ended_since_previous_pass(
+def test_lanes_ended_since_previous_pass_are_replaced_at_the_floor(
+    tmp_path: Path,
+) -> None:
+    """A count that reads exactly at the floor falls under it before the next pass when lanes are ending."""
+    lab = _Rows(tmp_path)
+    lab.live = _lanes("a", "b", "c")
+    lab.tick(T0, floor=3)
+    lab.ended = {n: T0 + timedelta(minutes=4) for n in ("d", "e")}
+    kept = lab.tick(LATER, floor=3)
+    assert (kept["running"], kept["ended"], kept["room"], kept["placed"]) == (
+        3,
+        2,
+        2,
+        2,
+    )
+
+
+def test_floor_30_running_30_and_7_ended_since_previous_pass_gives_room_for_7(
+    tmp_path: Path,
+) -> None:
+    """The reading of 2026-12-26 14:02Z: this pass took room 0, and the next one read 18 running."""
+    lab = _Rows(tmp_path)
+    lab.live = tuple(f"live-{n}" for n in range(30))
+    lab.tick(T0, floor=30)
+    lab.ended = {f"ended-{n}": T0 + timedelta(minutes=4) for n in range(7)}
+    # A dry run reads the room before the one-worker test queue bounds how many lines can start in time.
+    kept = lab.tick(LATER, floor=30, dry=True)
+    assert (kept["running"], kept["ended"], kept["room"]) == (30, 7, 7)
+
+
+def test_over_the_floor_by_more_than_ended_since_previous_pass_places_nothing(
     tmp_path: Path,
 ) -> None:
     lab = _Rows(tmp_path)
-    lab.live = _lanes("a", "b")
-    lab.ended = {}
+    lab.live = _lanes("a", "b", "c", "d")
     lab.tick(T0, floor=2)
-    lab.ended = {"c": T0 + timedelta(minutes=4)}
+    lab.ended = {"e": T0 + timedelta(minutes=4)}
     kept = lab.tick(LATER, floor=2)
-    assert (kept["room"], kept["placed"]) == (0, 0)
+    assert (kept["ended"], kept["room"], kept["placed"]) == (1, 0, 0)
 
 
 def test_only_lanes_ended_since_previous_pass_and_counted_as_running_add_room(
@@ -198,3 +227,18 @@ def test_a_dry_run_leaves_the_mark_of_lanes_ended_since_previous_pass(
     assert (dry["ended"], dry["room"]) == (1, 2)
     real = lab.tick(LATER + timedelta(minutes=1), floor=3)
     assert (real["ended"], real["room"]) == (1, 2)
+
+
+def test_top_up_at_the_floor_with_an_empty_queue_counts_no_pass_under_and_stores_no_line(
+    tmp_path: Path,
+) -> None:
+    """The room the ended lanes open at the floor is no shortfall: the floor step stores nothing and counts no pass."""
+    lab = _Rows(tmp_path)
+    lab.live = _lanes("a", "b", "c")
+    lab.tick(T0, floor=3)
+    lab.ended = {n: T0 + timedelta(minutes=4) for n in ("d", "e")}
+    for at in (LATER, LATER + timedelta(minutes=10)):
+        kept = lab.tick(at, floor=3)
+        floor = kept["floor"]
+        assert isinstance(floor, dict)
+        assert (floor["passes_under"], floor["stored"]) == (0, [])

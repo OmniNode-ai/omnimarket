@@ -40,7 +40,10 @@ from omnimarket.nodes.node_handler_exercise_generator_compute.models.model_handl
 )
 from tests.nodes.node_code_graph_effect.code_graph_support import overlay
 
-pytestmark = pytest.mark.unit
+# The module fixtures read every file under src/ and build the code graph: more work than
+# the suite's 300 s per-test limit holds on a shared runner, where the timeout kills the
+# worker and the split reads it as a crash.
+pytestmark = [pytest.mark.unit, pytest.mark.timeout(900)]
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -150,3 +153,7 @@ def test_generated_event_per_handler_names_a_model_whose_default_raises(
     outcome = _payload(row, _ModelWhoseDefaultReadsTheEnvironment)
     assert isinstance(outcome, str)
     assert "KeyError" in outcome
+
+
+def test_generated_event_per_handler_module_carries_its_own_time_limit() -> None:
+    assert [mark.args for mark in pytestmark if mark.name == "timeout"] == [(900,)]

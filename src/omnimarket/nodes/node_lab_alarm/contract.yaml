@@ -73,6 +73,8 @@ description: >
   OMN-24400, OMN-28167) reads the age of the newest stored ledger row from the live source, the work-ledger query node.
   A newest row older than the overlay's bound, no row in the overlay's window, or a source that cannot be read is a
   breach, alarming after persist_runs consecutive runs: an unreadable source is itself an alarm. No ledger file is read.
+  With the overlay's max_store_delay_seconds set, a second subject alarms on rows stored in the same window more than
+  that long after their own stamp (OMN-24400), naming each writer and its count from the query node's late-rows read.
 
   The lane-drift and container-unhealthy conditions (HandlerLaneCensus, verbs lane-drift and container-unhealthy, OMN-24425)
   read one lane census snapshot, from the overlay's file or declared command. A finding of container_unhealthy kind alarms the
@@ -101,6 +103,11 @@ description: >
   docker command). It is ALARM for each container whose count is above its own bound, OK when none is, and INDETERMINATE when a
   container or the manifest cannot be read or the lane declares no bound: an unreadable source never reads as healthy, and it
   dominates an alarm found on the containers that could be read.
+  When the overlay's container_restarts block declares kubernetes, every container of each listed lab namespace is read too
+  (kubectl get pods through the overlay's argv prefix, read only). It is ALARM for each container killed for its memory limit,
+  named at once, and for each restarted more often than its declared bound, subject <namespace>/<pod>/<container>; a namespace
+  that cannot be read or holds no container is INDETERMINATE, never healthy. Alarms read from any source are delivered even
+  when another source is unreadable, and an ALARM clears no episode. The identity behind the prefix needs get and list on pods.
 
   The db-standby condition (HandlerDbStandby, verb db-standby, OMN-28366) reads a database primary's replication slots over one
   read-only login. It is ALARM when the declared standby's slot is missing, has lost the log it needs, is not connected, or is
@@ -126,6 +133,13 @@ description: >
   each node the API server answers it cannot reach (502 or a dial error), one subject per node, cleared by that node's next
   successful read; OK when every Ready kubelet answered; INDETERMINATE when a read was not made (no permission, the API
   server down, no node list), never healthy.
+
+  The deployment-not-ready condition (HandlerDeploymentNotReady, verb deployment-not-ready, OMN-28596) lists the Deployments
+  of every namespace the overlay names. It is ALARM, one subject per <namespace>/<deployment>, when a Deployment has had fewer
+  ready copies than it wants for longer than max_not_ready_seconds of the settings store's record
+  node_lab_alarm_deployment_not_ready, timed from the run that first saw it short; INDETERMINATE, never OK, when that bound is
+  unset or a namespace was not read. The identity behind kubectl_command needs list on deployments (apps) in each listed
+  namespace and no other right for it; declared as a draft, applied by no script.
 
   The host-down condition (HandlerHostDownAlarm, verb host-down, OMN-28167) connects to every available row of the lab host
   table from the host that runs it and applies node_host_down_compute's down rule. It is ALARM for each host silent past the
@@ -237,6 +251,10 @@ cli_handlers:
     handler:
       name: HandlerNodeUnreachable
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_node_unreachable
+  - operation: deployment_not_ready
+    handler:
+      name: HandlerDeploymentNotReady
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready
   - operation: host_down
     handler:
       name: HandlerHostDownAlarm
@@ -382,6 +400,10 @@ topics:
   node_unreachable_run_started: onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   node_unreachable_run_completed: onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   node_unreachable_run_failed: onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  deployment_not_ready_requested: onex.cmd.omnimarket.lab-alarm-deployment-not-ready-requested.v1
+  deployment_not_ready_run_started: onex.evt.omnimarket.lab-alarm-deployment-not-ready-started.v1
+  deployment_not_ready_run_completed: onex.evt.omnimarket.lab-alarm-deployment-not-ready-completed.v1
+  deployment_not_ready_run_failed: onex.evt.omnimarket.lab-alarm-deployment-not-ready-failed.v1
   host_down_requested: onex.cmd.omnimarket.lab-alarm-host-down-requested.v1
   host_down_run_started: onex.evt.omnimarket.lab-alarm-host-down-started.v1
   host_down_run_completed: onex.evt.omnimarket.lab-alarm-host-down-completed.v1
@@ -435,6 +457,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-node-unreachable-started.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-completed.v1
   - onex.evt.omnimarket.lab-alarm-node-unreachable-failed.v1
+  - onex.evt.omnimarket.lab-alarm-deployment-not-ready-started.v1
+  - onex.evt.omnimarket.lab-alarm-deployment-not-ready-completed.v1
+  - onex.evt.omnimarket.lab-alarm-deployment-not-ready-failed.v1
   - onex.evt.omnimarket.lab-alarm-host-down-started.v1
   - onex.evt.omnimarket.lab-alarm-host-down-completed.v1
   - onex.evt.omnimarket.lab-alarm-host-down-failed.v1
@@ -562,8 +587,8 @@ alarm_sources:
   - {condition: stale_indeterminate, severity: digest, review_name: none (a watched condition read INDETERMINATE on its last runs), basis: default, posts_via: router, operation: stale_indeterminate,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_stale_indeterminate.py:42}
   - {condition: container_restarts, severity: fix-cause, review_name: none (a lane container restarted above its bound; the alarm carries the crash line), basis: default, posts_via: router, operation: container_restarts,
-     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_container_restarts.py:206,
-     cause: "a lane container crashed and restarted past its declared bound (dev broker segfault in abort_old_txes, 2026-12-07T23:30:49Z); fix the crash, the alarm names its log line"}
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_container_restarts.py:301,
+     cause: "a lane container crashed and restarted past its declared bound (dev broker segfault in abort_old_txes, 2026-12-07T23:30:49Z), or a container of a lab Kubernetes namespace was killed for its memory limit; fix the crash or the limit, the alarm names the log line or the termination reason"}
   - {condition: db_standby, severity: page, review_name: none (the database standby stopped or fell behind or the primary keeps too much log for a slot), basis: default, posts_via: router, operation: db_standby,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_db_standby.py:49}
   - {condition: failed_jobs, severity: fix-cause, review_name: none (a Job of a lab Kubernetes namespace ended Failed; the alarm names the CronJob and the Job's failure reason), basis: default, posts_via: router, operation: failed_jobs,
@@ -579,6 +604,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_k3s_datastore.py:47}
   - {condition: node_unreachable, severity: page, review_name: "none (a Ready lab node whose kubelet the API server cannot reach)", basis: default, posts_via: router, operation: node_unreachable,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_node_unreachable.py:43}
+  - {condition: deployment_not_ready, severity: page, review_name: "none (a Deployment of a lab namespace short of ready copies past the bound)", basis: default, posts_via: router, operation: deployment_not_ready,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_deployment_not_ready.py:44}
   - {condition: host_down, severity: page, review_name: "none (a lab host stopped answering its observers)", basis: default, posts_via: router, operation: host_down,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_host_down_alarm.py:54}
   - {condition: idle_runner_waiting_job, severity: fix-cause, review_name: none (CI runners of one label idle while jobs of another wait past the bound), basis: default, posts_via: router, operation: idle_runner_waiting_job,
