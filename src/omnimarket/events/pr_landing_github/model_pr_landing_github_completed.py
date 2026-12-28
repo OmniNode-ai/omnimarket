@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_mode import (
     EnumPrLandingGithubMode,
@@ -40,6 +40,7 @@ from omnimarket.github_landing.model_github_http_exchange import (
 from omnimarket.models.model_github_pr_merge_state_fact import (
     GithubPrMergeStateField,
 )
+from omnimarket.models.model_landing_holds import ModelLandingHolds
 
 _CONDITIONAL_READS = frozenset(
     {
@@ -56,15 +57,13 @@ _PR_STATE_OPERATIONS = frozenset(
 )
 
 
-class ModelPrLandingGithubCompleted(BaseModel):
+class ModelPrLandingGithubCompleted(ModelLandingHolds):
     """An operation finished (enforce) or its requests were recorded (dry_run).
 
     enforce: one HTTP status per request and the last response's quota reading.
     dry_run: the recorded requests only; no status and no quota, because
     nothing was sent.
     """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     correlation_id: UUID
     operation: EnumPrLandingGithubOperation

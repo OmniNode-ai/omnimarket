@@ -14,13 +14,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from decimal import Decimal
 from uuid import uuid4
 
+from omnimarket.enums.enum_cost_basis import EnumCostBasis
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.enums.enum_harness_rung_refusal import EnumHarnessRungRefusal
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
-from omnimarket.handlers.container.container_claude_credit import pricing_of
 from omnimarket.handlers.routing import routing_tiers_path as rtp
 from omnimarket.handlers.routing.claude_api_credits import (
     CreditsReader,
@@ -46,7 +45,6 @@ from omnimarket.models.overlay_documents.model_claude_api_credits_overlay import
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.claude_credit_guard import (
     GUARD_PREFIX,
-    measured_usage,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_result import (
     ModelLlmDelegationCallResult,
@@ -159,9 +157,7 @@ class HandlerClaudeApiBackendCall:
         unsent = _nothing_was_charged(result)
         if unsent is not None:
             return self._refused(request, unsent)
-        return self._judged(
-            request, backend, credits, result, time.monotonic() - started
-        )
+        return self._judged(request, backend, result, time.monotonic() - started)
 
     @staticmethod
     def _call_request(
@@ -195,7 +191,6 @@ class HandlerClaudeApiBackendCall:
         self,
         request: ModelHarnessBackendCallRequest,
         backend: ModelClaudeApiBackend,
-        credits: ModelClaudeApiCreditsOverlay,
         result: ModelLlmDelegationCallResult,
         wall_seconds: float,
     ) -> ModelHarnessBackendCallResult:
@@ -210,11 +205,12 @@ class HandlerClaudeApiBackendCall:
             else None
         )
         accepted = verdict is not None and verdict.accepted
-        cost: Decimal | None = None
-        if result.tokens_out > 0:
-            cost = pricing_of(credits).measured_cost(
-                measured_usage(result, uuid4(), _ROUTE, backend.model_name), batch=False
-            )
+        # The guard priced the answer from the setting that admitted it, or not at all.
+        cost = (
+            None
+            if result.cost_basis is EnumCostBasis.UNKNOWN
+            else result.actual_cost_usd
+        )
         failure = result.failure_class.value if result.failure_class else "unknown"
         record = ModelHarnessAttemptRecord(
             request_id=request.request_id,
@@ -222,7 +218,7 @@ class HandlerClaudeApiBackendCall:
             tier=_TIER,
             backend_id=backend.backend_id,
             harness=_ROUTE,
-            model_name=result.served_model_id or backend.model_name,
+            model_name=result.served_model_id if result.success else backend.model_name,
             tokens_in=result.tokens_in,
             tokens_out=result.tokens_out,
             cost_usd=cost,
