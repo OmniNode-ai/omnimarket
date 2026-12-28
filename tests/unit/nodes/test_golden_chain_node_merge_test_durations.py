@@ -52,6 +52,7 @@ async def _over_the_bus(payload: bytes) -> list[Any]:
     handler = getattr(importlib.import_module(declared["module"]), declared["class"])
     models = importlib.import_module(contract["input_model"]["module"])
     (command,) = contract["event_bus"]["subscribe_topics"]
+    assert command == "onex.cmd.omnimarket.test-shard-order.v1"
     terminal = contract["terminal_event"]
     assert contract["event_bus"]["publish_topics"] == [terminal]
     bus = EventBusInmemory()
@@ -79,6 +80,7 @@ def test_golden_chain_answers_a_command_on_the_declared_topics() -> None:
 
     (answer,) = asyncio.run(_over_the_bus(payload))
 
+    assert answer.topic == "onex.evt.omnimarket.test-shard-ordered.v1"
     assert json.loads(answer.value)["item_order"] == [1, 0]
 
 
