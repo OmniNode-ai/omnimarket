@@ -1475,7 +1475,7 @@ class Ran:
         self.ran: list[str] = []
         self.fails = fails
 
-    def start_run(self) -> Any:
+    def start_run(self, **_reader: bool) -> Any:
         return run_limits()
 
     def ticket_read_limits(self) -> Any:
@@ -1987,6 +1987,30 @@ def test_one_claim_one_request_at_the_starter_refuses_a_missing_lane_before_the_
     assert "ONEX_SPRINT_CLOSER_BUS_LANE" in err
     assert start.entry()["state"] == "approved"
     assert (start.system.lanes, start.system.sent, start.plans) == ([], [], [])
+
+
+@pytest.mark.parametrize("road", ["composed", "through-the-read-node"])
+def test_one_claim_one_request_at_the_starter_reads_the_approval_on_the_command_lane(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, road: str
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_strict_approval_read import (
+        HandlerStrictApprovalRead,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+        closer_ticket_call,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
+        StrictApprovalReader,
+    )
+
+    lane = use_lane(monkeypatch, tmp_path, Topic([grant(7)]), bus_lane="loader-lane")
+    reader = (
+        None
+        if road == "composed"
+        else StrictApprovalReader(HandlerStrictApprovalRead().handle, bus_lane=LANE)
+    )
+    assert_granted(closer_ticket_call(LANE, reader).approval())
+    assert lane.asked == [LANE]
 
 
 def test_one_claim_one_request_at_the_starter_has_no_lane_default_in_the_contract() -> (
