@@ -137,6 +137,8 @@ def test_golden_the_rendered_service_passes_the_template_arguments_and_the_probe
             mode="dry-run",
             project_path=str(branch),
             expected_revision=revision,
+            host_name="host-a",
+            watcher_serve_host="host-a",
         )
     )
     assert result.status == "success", result.stderr

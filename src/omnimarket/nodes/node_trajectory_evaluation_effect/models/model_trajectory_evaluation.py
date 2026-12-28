@@ -7,11 +7,13 @@ the handler and be refused ``input_invalid`` where a consumer can see it,
 rather than fail coercion at the bus and go to the dead-letter topic.
 
 The four outcome classes carry no handling wall-clock time, so a replayed
-command produces identical bytes. Time lives on the envelope.
+command produces identical bytes. Handling time lives on the envelope. The one
+time in an outcome is the backend's own status timestamp, which it recorded.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 from uuid import UUID
@@ -35,7 +37,7 @@ class EnumTrajectoryEvaluationReason(StrEnum):
     # Failed: retryable.
     GUARD_RATE_LIMITED = "guard_rate_limited"
     GUARD_UNRESOLVED = "guard_unresolved"
-    EVALUATOR_RATE_LIMITED = "evaluator_rate_limited"
+    BACKEND_RATE_LIMITED = "backend_rate_limited"
     EVALUATOR_TRANSPORT = "evaluator_transport"
 
 
@@ -57,7 +59,7 @@ class ModelTrajectoryEvaluationSubmit(_ModelFrozen):
     completion_tokens: int | None = None
     latency_ms: int | None = None
     quality_score: float | None = None
-    gate_result: str | None = None
+    gate_result: bool | str | None = None
     prompt_text: str | None = None
     response_text: str | None = None
 
@@ -106,6 +108,7 @@ class ModelTrajectoryEvaluationStatus(_ModelFrozen):
     backend_receipt_id: str
     verdict_state: Literal["completed", "pending"]
     verdict: str | None = None
+    backend_status_at: datetime | None = None
 
 
 ModelTrajectoryEvaluationCommand = (
@@ -135,6 +138,14 @@ class ModelEvaluationPacing(_ModelFrozen):
     daily_reserved_credits: int = Field(ge=0)
     credits_per_full_text_command: int = Field(ge=0)
     credits_per_metadata_command: int = Field(ge=0)
+
+
+class ModelEvaluatorRetry(_ModelFrozen):
+    """The contract's ``evaluator_retry`` block."""
+
+    max_retries: int = Field(ge=0)
+    backoff_seconds: int = Field(gt=0)
+    max_wait_seconds: int = Field(ge=0)
 
 
 class ModelStatusPoll(_ModelFrozen):

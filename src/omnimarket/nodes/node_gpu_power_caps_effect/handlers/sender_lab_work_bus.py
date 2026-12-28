@@ -34,9 +34,8 @@ from typing import Any
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus
 from omnimarket.handlers.runtime_dispatch_budget import RUNTIME_DISPATCH_BUDGET_SECONDS
-from omnimarket.lab_work.bus import LabWorkCaller
+from omnimarket.lab_work.bus import LabWorkCaller, unanswered_receipt
 from omnimarket.models.model_lab_work_unit import (
-    EnumLabWorkUnitStatus,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
 )
@@ -84,7 +83,7 @@ class SenderLabWorkBus:
             try:
                 return pool.submit(asyncio.run, self._bounded_send(request)).result()
             except (LabRunBusError, OSError) as exc:
-                return _infra_error(request, f"{type(exc).__name__}: {exc}")
+                return unanswered_receipt(request, f"{type(exc).__name__}: {exc}")
 
     async def _bounded_send(
         self, request: ModelLabWorkUnitRequest
@@ -96,7 +95,7 @@ class SenderLabWorkBus:
                 self._send(request), timeout=self.max_wait_seconds
             )
         except TimeoutError:
-            return _infra_error(
+            return unanswered_receipt(
                 request,
                 f"no terminal for unit {request.work_unit_id} from "
                 f"{request.target_host} within {self.max_wait_seconds:g}s, the "
@@ -112,19 +111,3 @@ class SenderLabWorkBus:
                 return await caller.dispatch(request)
             finally:
                 await caller.stop()
-
-
-def _infra_error(
-    request: ModelLabWorkUnitRequest, detail: str
-) -> ModelLabWorkUnitReceipt:
-    return ModelLabWorkUnitReceipt(
-        work_unit_id=request.work_unit_id,
-        target_host=request.target_host,
-        host="",
-        repo=request.repo,
-        commit_sha=request.commit_sha,
-        lane=request.lane,
-        kind=request.kind,
-        status=EnumLabWorkUnitStatus.INFRA_ERROR,
-        detail=detail[:2000],
-    )

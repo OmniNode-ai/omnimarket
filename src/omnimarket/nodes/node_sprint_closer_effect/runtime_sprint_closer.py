@@ -48,6 +48,7 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_close
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LiveSprintCloserSources,
     live_sources_from_env,
+    readings_owed_held_reason,
     readings_owed_publication_error,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
@@ -364,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     sources = live_sources(_home_root(ap, args.home_root))
     try:
-        plan = plan.model_copy(update={"limits": sources.start_run()})
+        plan = plan.model_copy(update={"limits": sources.start_run(own_reader=True)})
     except LimitsUnreadError as exc:
         # No ticket has been read, commented on or changed.
         sys.stderr.write(f"{exc}\n")
@@ -395,7 +396,10 @@ def main(argv: list[str] | None = None) -> int:
         trigger="manual",
         readings_owed=readings_owed_of(outcomes),
     )
-    publish_error = readings_owed_publication_error(sources, listing)
+    not_sent = readings_owed_held_reason(plan.dry_run)
+    publish_error = (
+        None if not_sent else readings_owed_publication_error(sources, listing)
+    )
     sys.stderr.write(
         ModelSprintCloserRunResult(
             workflow_id="run-once",
@@ -403,6 +407,7 @@ def main(argv: list[str] | None = None) -> int:
             outcomes=tuple(outcomes),
             readings_owed=listing.readings_owed,
             readings_owed_publish_error=publish_error,
+            readings_owed_not_sent_reason=not_sent,
         ).model_dump_json()
         + "\n"
     )

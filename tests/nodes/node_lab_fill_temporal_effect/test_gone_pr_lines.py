@@ -30,6 +30,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import gone_pr, lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     judge,
 )
@@ -103,6 +106,7 @@ class _Lab:
             now=self.now,
             bounds=BOUNDS,
             gone_pr=reader,
+            places=HandlerQueuePlaces(),
         )
 
 

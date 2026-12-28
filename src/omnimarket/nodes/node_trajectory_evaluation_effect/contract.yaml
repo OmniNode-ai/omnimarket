@@ -163,6 +163,22 @@ evaluation_pacing:
   credits_per_full_text_command: 250
   credits_per_metadata_command: 0
 
+# A 429, 502, 503 or 504 from the evaluator is retried with a doubling backoff,
+# Retry-After taken as a floor. A wait longer than max_wait_seconds is not slept:
+# the node has a bounded runtime, and the command is reported failed and retryable.
+evaluator_retry:
+  max_retries: 3
+  backoff_seconds: 1
+  max_wait_seconds: 30
+
+# The hand publisher, `onex trajectory-eval submit` and `poll` (cli.py), sends both
+# command topics. It reads them from this contract and lives in this directory, so
+# the contract-surface check (OMN-28118) does not count it as a caller. The
+# criterion that accepts the publisher is still open.
+caller_owed:
+  ticket: OMN-20091
+  criterion: AC2
+
 status_poll:
   interval_seconds: 10
   max_wait_seconds: 120

@@ -15,6 +15,10 @@ import pytest
 from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility import (
     decide_eligibility,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_falsifier import (
+    IGNORED_SETTINGS,
+    judge_wrapping,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models import (
     EnumCloserAction,
     EnumCloserVerdict,
@@ -170,3 +174,65 @@ def test_a_proposed_binding_nobody_accepted_does_not_meet_a_criterion(
     assert outcome.verdict is EnumCloserVerdict.LEAVE
     assert "transition" not in tracker.writes
     assert any("AC1" in m for m in outcome.missing)
+
+
+@pytest.mark.parametrize(
+    ("falsifier", "command"),
+    [
+        (
+            "env MODE=strict uv run pytest tests/test_one.py -q",
+            "MODE=strict uv run pytest tests/test_one.py -q",
+        ),
+        (
+            "uv run pytest tests/test_one.py -q",
+            "env PYTHONDONTWRITEBYTECODE=1 timeout 600 uv run pytest tests/test_one.py",
+        ),
+    ],
+)
+def test_settings_that_agree_close(
+    tmp_path: Path, falsifier: str, command: str
+) -> None:
+    tracker = Linear(one_criterion(falsifier))
+    outcome = run_closer(tracker, passing(command), tmp_path)
+    assert outcome.action is EnumCloserAction.SET_DONE, outcome.missing
+
+
+@pytest.mark.parametrize(
+    ("falsifier", "command"),
+    [
+        (
+            "uv run pytest tests/test_one.py -q",
+            "MODE=loose uv run pytest tests/test_one.py -q",
+        ),
+        (
+            "MODE=strict uv run pytest tests/test_one.py -q",
+            "MODE=loose uv run pytest tests/test_one.py -q",
+        ),
+        (
+            "MODE=strict uv run pytest tests/test_one.py -q",
+            "uv run pytest tests/test_one.py -q",
+        ),
+        (
+            "uv run pytest tests/test_one.py -q",
+            "export MODE=loose && uv run pytest tests/test_one.py -q",
+        ),
+        (
+            "MODE='a b' uv run pytest tests/test_one.py -q",
+            "uv run pytest tests/test_one.py -q",
+        ),
+    ],
+)
+def test_settings_that_differ_or_cannot_be_read_leave_it_open(
+    tmp_path: Path, falsifier: str, command: str
+) -> None:
+    tracker = Linear(one_criterion(falsifier))
+    outcome = run_closer(tracker, passing(command), tmp_path)
+    assert outcome.verdict is EnumCloserVerdict.LEAVE
+    assert any(m.startswith("AC1 is open:") for m in outcome.missing)
+    assert "transition" not in tracker.writes
+
+
+def test_an_and_inside_a_quote_does_not_split_the_command() -> None:
+    asked = "uv run pytest tests/test_one.py -q"
+    ran = 'uv run pytest tests/test_one.py -q -k "a \\" && b"'
+    assert judge_wrapping(asked, ran, IGNORED_SETTINGS) == ("same",)

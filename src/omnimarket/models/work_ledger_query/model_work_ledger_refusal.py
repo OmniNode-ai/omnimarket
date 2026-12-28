@@ -77,9 +77,26 @@ class ModelWorkLedgerRowBoundRefusal(BaseModel):
     suggestion: str = Field(min_length=1)
 
 
+class ModelWorkLedgerWindowBoundRefusal(BaseModel):
+    """A read window longer than the declared maximum is refused before any row is read (OMN-26609).
+
+    ``asked_window_days`` is the window rounded up to whole days, and absent for a read with no start,
+    which is a read of the whole record. ``max_window_days`` is the declared maximum.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    code: Literal["window_over_bound"] = "window_over_bound"
+    retryable: Literal[False] = False
+    max_window_days: int = Field(ge=1)
+    asked_window_days: int | None = Field(default=None, ge=1)
+    suggestion: str = Field(min_length=1)
+
+
 __all__ = [
     "ModelWorkLedgerFullReadRefusal",
     "ModelWorkLedgerRefusal",
     "ModelWorkLedgerRowBoundRefusal",
     "ModelWorkLedgerStateRefusal",
+    "ModelWorkLedgerWindowBoundRefusal",
 ]

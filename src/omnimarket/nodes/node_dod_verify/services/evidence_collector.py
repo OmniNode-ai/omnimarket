@@ -208,6 +208,11 @@ from omnimarket.nodes.node_dod_verify.services.gate_phase_trace import (
 from omnimarket.nodes.node_dod_verify.services.integration_proof_budget import (
     integration_proof_ceiling_s,
 )
+from omnimarket.nodes.node_dod_verify.services.lab_host_reading import (
+    BusLabHostReader,
+    ProtocolLabHostReader,
+    read_on_lab_host,
+)
 from omnimarket.nodes.node_dod_verify.services.local_gh_reads import (
     REAL_GH_ENV,
     install_gh_shim,
@@ -864,11 +869,14 @@ _PNPM_INVOCATION_RE = re.compile(
 # OMN-26725: a command check that runs ``onex lab-work`` gets the verifier's bus lane in
 # ``ONEX_LAB_WORK_BUS_LANE``; the lane is the one its SCM reads use (``ONEX_DOD_VERIFY_SCM_BUS_LANE``,
 # default ``dev``).
+# OMN-25856: the head is the bare word or the canonical ``.../scripts/onex`` wrapper path, which
+# may close a quote. ``uv run onex`` is rewritten to that path before these patterns are read.
+_ONEX_HEAD: Final[str] = r"(?:(?<![\w./-])onex|/scripts/onex[\x22\x27]?)"
 _LAB_WORK_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![\w./-])onex\s+lab-work(?![\w-])"
+    _ONEX_HEAD + r"\s+lab-work(?![\w-])"
 )
 # OMN-26878: any command check that runs ``onex`` (not only ``onex lab-work``) resolves it.
-_ONEX_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(r"(?<![\w./-])onex(?![\w./-])")
+_ONEX_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(_ONEX_HEAD + r"(?![\w./-])")
 LAB_WORK_BUS_LANE_ENV: Final[str] = "ONEX_LAB_WORK_BUS_LANE"
 _VERIFIER_BUS_LANE_ENV: Final[str] = "ONEX_DOD_VERIFY_SCM_BUS_LANE"
 _VERIFIER_DEFAULT_BUS_LANE: Final[str] = "dev"
@@ -2508,7 +2516,11 @@ class EvidenceCollector:
         must_fail_runner: ProtocolMustFailTreeRunner | None = None,
         ticket_reader: ProtocolDodTicketCriteriaReader | None = None,
         local_done_gate_receipts: ProtocolLocalDoneGateReceiptSource | None = None,
+        lab_reader: ProtocolLabHostReader | None = None,
     ) -> None:
+        # OMN-28460: sends an item whose tool is missing here to a lab host. None means
+        # the lab bus this node's contract declares, built on first use.
+        self._lab_reader = lab_reader
         # Receipts local Done gate runs published on the bus; None reads the
         # store under the evidence home, built on first use.
         self._local_done_gate_receipts = local_done_gate_receipts
@@ -3966,6 +3978,9 @@ class EvidenceCollector:
                 )
             ]
 
+    # OMN-28460: set by the lab-item job, which executes this one item and no other, and sends nothing to a lab host.
+    only_item: str | None = None
+
     # OMN-28442: set when the caller answers lab checks from their recorded runs, so none is started here.
     lab_checks_by_record: bool = False
 
@@ -4101,9 +4116,18 @@ class EvidenceCollector:
         )
         if self._gate_ended is not None:
             return [self._gate_phase_result(label, description, started=False)]
+        if self.only_item is not None and label != self.only_item:
+            return [
+                ModelEvidenceCheckResult(
+                    evidence_id=label,
+                    description=description,
+                    status=EnumEvidenceCheckStatus.SKIPPED,
+                    message="NOT_STARTED: this run reads another item only",
+                )
+            ]
         try:
             with self._trace.phase(f"item:{label}", PHASE_ITEM):
-                return self._execute_item(
+                group = self._execute_item(
                     item,
                     ticket_id,
                     path,
@@ -4112,6 +4136,18 @@ class EvidenceCollector:
                     goal_id,
                     contract_schema_version,
                 )
+            if (
+                self.only_item is None
+                and execution_audience is EnumDodVerifyExecutionAudience.HOSTED
+            ):
+                group[0] = read_on_lab_host(
+                    group[0],
+                    reader=self._lab_reader or BusLabHostReader(_CONTRACT_PATH),
+                    contract_path=_CONTRACT_PATH,
+                    ticket_id=ticket_id,
+                    subject=self.contract_subject,
+                )
+            return group
         except GatePhaseBoundExceeded as exc:
             self._gate_ended = exc
             return [self._gate_phase_result(label, description, started=True)]
@@ -4400,6 +4436,7 @@ class EvidenceCollector:
             runner=runner,
             repo_dir=repo_dir,
             timeout_seconds=max(1, int(clamp_to_budget(_check_timeout_s()))),
+            cited_tickets=(ticket_id,),
         )
         return [self._with_control(head, control), *results[1:]]
 
@@ -6633,6 +6670,18 @@ class EvidenceCollector:
 
         self._product_clone_pins = pins
         return pins
+
+    def pin_checkout(self, repo_root: Path, revision: str) -> None:
+        """Compare this checkout against ``revision``, the one a lab-item job was asked to read (OMN-28460).
+
+        A lab job's tree is detached, with no upstream to compare against. A tree that
+        lacks the revision, is behind it or has modified tracked files is still refused.
+        """
+        root = os.path.realpath(repo_root)
+        self._product_clone_pins = {
+            **self._load_product_clone_pins(),
+            root: ModelProductClonePin(repo_root=root, pinned_sha=revision),
+        }
 
     def _pinned_product_clone_resolution(
         self,
