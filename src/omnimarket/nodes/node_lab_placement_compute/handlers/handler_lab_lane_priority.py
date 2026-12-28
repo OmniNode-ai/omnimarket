@@ -213,9 +213,14 @@ class HandlerLabLanePriority:
         return None
 
     def classify(self, request: ModelLanePriorityRequest) -> tuple[str, str]:
-        """The lane's class and its source: red-check, declared, class-line, ticket, factory-epic, repository or default.
+        """The lane's class and its source: p0-line, red-check, declared, class-line, ticket, factory-epic, repository or
+        default.
+
+        A lane that is a queue line marked P0 takes the contract's first class, whatever else it names (OMN-24520).
 
         A red check named by the lane takes the contract's class only when that outranks the class the lane would take."""
+        if request.p0:
+            return self._rules.classes[0], "p0-line"
         cls, source = self._classify_without_checks(request)
         declared = self._rules.red_checks
         if declared is not None and self.red_checks_of(request):
@@ -256,6 +261,7 @@ class HandlerLabLanePriority:
             "declared",
             "class-line",
             "red-check",
+            "p0-line",
         ):
             return None
         named = class_line(request.ticket_text)

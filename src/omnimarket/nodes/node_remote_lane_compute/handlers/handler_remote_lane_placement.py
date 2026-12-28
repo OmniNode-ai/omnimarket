@@ -61,6 +61,12 @@ engine until it is undrained, on every rung of the ladder; its verdict reads ``d
 drain mark rides the host's capacity advertisement; the pool snapshot reads it there and the reading's
 admission refusal names it (``admission: draining ...``), and a request's own ``draining_hosts`` are
 refused the same way. No second reader and no machine-local drain state stands behind the verdict.
+
+Waiting P0 lines (OMN-24520): the caller sends the count of P0 lines waiting in the shared lane queue
+record. A lane not marked P0 takes a place only when the hosts open to it have more free lane slots than
+that count; a pin does not narrow the count. Otherwise no host is picked and the refusal is a
+``PRIORITY-HOLDBACK`` line. The marks a launching host keeps of its own waiting lanes
+are not read here.
 """
 
 from __future__ import annotations
@@ -445,6 +451,36 @@ class HandlerRemoteLanePlacement:
         self._engines = load_engine_ladder() if engines is None else engines
         self._stop_fsm = stop_fsm
 
+    def _p0_holdback(
+        self,
+        request: ModelRemoteLanePlacementRequest,
+        blocked: dict[str, str],
+    ) -> tuple[str | None, frozenset[str]]:
+        """The refusal that keeps an unmarked lane off the places waiting P0 lines need, and the hosts holding them."""
+        if request.p0 or not request.waiting_p0_lines:
+            return None, frozenset()
+        # A P0 line is bound to no pin, repair target or input of this lane.
+        unpinned = request.model_copy(
+            update={"pinned_host": None, "repair_target": None, "required_inputs": ()}
+        )
+        _, reasons = _select(unpinned, blocked)
+        judged = _drift_judged(request)
+        free = {
+            r.name: effective_lane_slots(r)
+            for r in request.readings
+            if reasons.get(r.name, "lab-host-first") == "lab-host-first"
+            and not (judged and _venv_reason(request, r) is not None)
+        }
+        total = sum(max(0, n) for n in free.values())
+        if not 0 < total <= request.waiting_p0_lines:
+            return None, frozenset()
+        refusal = (
+            f"PRIORITY-HOLDBACK: the pool has {total} free slot(s), held for "
+            f"{request.waiting_p0_lines} waiting P0 line(s); an unmarked lane waits "
+            "for the next placement"
+        )
+        return refusal, frozenset(name for name, n in free.items() if n > 0)
+
     def handle(
         self, request: ModelRemoteLanePlacementRequest
     ) -> ModelRemoteLanePlacementResult:
@@ -495,6 +531,8 @@ class HandlerRemoteLanePlacement:
                     reason=(
                         f"stopped: {result.refusal}"
                         if result.outcome == EnumRemoteLaneOutcome.STOPPED
+                        else f"held: {result.refusal}"
+                        if (result.refusal or "").startswith("PRIORITY-HOLDBACK:")
                         else f"no-capacity: {result.outcome.value}"
                     ),
                 )
@@ -584,15 +622,28 @@ class HandlerRemoteLanePlacement:
                 else:
                     outcome = EnumRemoteLaneOutcome.VENV_UNKNOWN
                 pick = None
-        input_line: str | None = None
+        refusal_line: str | None = None
+        if pick is not None:
+            held, holding = self._p0_holdback(request, blocked)
+            if held is not None:
+                for name in holding:
+                    if reasons.get(name, "lab-host-first") == "lab-host-first":
+                        reasons[name] = held
+                reasons[pick.name] = held
+                refusal_line = held
+                pick = None
         if pick is not None:
             outcome = EnumRemoteLaneOutcome.ADMITTED
-        elif outcome is EnumRemoteLaneOutcome.NO_HOST and request.required_inputs:
+        elif (
+            refusal_line is None
+            and outcome is EnumRemoteLaneOutcome.NO_HOST
+            and request.required_inputs
+        ):
             # The send is refused before it is made: a host would take the lane but for its inputs.
             would_take, _ = _select(request, blocked, check_inputs=False)
             if would_take is not None:
                 outcome = EnumRemoteLaneOutcome.INPUT_ABSENT
-                input_line = (
+                refusal_line = (
                     f"{would_take.name} {reasons.get(would_take.name, 'input-absent')}"
                 )
 
@@ -613,7 +664,7 @@ class HandlerRemoteLanePlacement:
             outcome=outcome,
             venv_drift=venv_drift,
             reconcile=reconcile,
-            refusal=input_line,
+            refusal=refusal_line,
             stop_gate=gate,
             repair_pin_refused=repair_pin_line(request, pick),
         )

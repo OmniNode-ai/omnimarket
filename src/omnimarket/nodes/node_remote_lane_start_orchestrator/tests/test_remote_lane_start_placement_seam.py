@@ -100,6 +100,9 @@ UNSUPPLIED = frozenset(
         "lane",
         "stop_gate",
         "required_inputs",
+        # OMN-24520: the orchestrator reads no lane queue record yet.
+        "p0",
+        "waiting_p0_lines",
     }
 )
 #: The result fields the orchestrator reads.

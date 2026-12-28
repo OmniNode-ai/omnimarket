@@ -107,7 +107,7 @@ placement:
 # takes, in order: the class its caller declared, the `Class:` line of its ticket's text, the class the contract
 # lists its ticket (or its parent ticket) under, `factory_class` when its ticket's parent is a factory epic of the
 # private overlay (`lane_priority.factory_epics`), the class the contract lists its repository under, else
-# `other`. A ticket with no `Class:` line falls back down that list and the result says so. A private
+# `other`. A lane the caller marks as a P0 queue line (`p0`) takes the first class below, whatever else it names. A ticket with no `Class:` line falls back down that list and the result says so. A private
 # repository's class is data of the private overlay, never of this public contract: the caller passes it as
 # `private_repos` and it is merged over the contract's.
 priority:
