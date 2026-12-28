@@ -19,6 +19,9 @@ import pytest
 from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
 )
+from omnimarket.nodes.node_delegation_health_compute import (
+    runtime_local_rung_ruling_tick as tick,
+)
 from omnimarket.nodes.node_delegation_health_compute.models.model_delegation_health import (
     EnumDelegationHealthFindingKind,
     EnumDelegationHealthVerdict,
@@ -174,3 +177,27 @@ def test_an_overlay_with_no_local_rung_is_unreadable_never_ok(tmp_path: Path) ->
     )
     assert code == EXIT_UNREADABLE
     assert rows == []
+
+
+def test_the_units_entry_reads_each_endpoints_model_list_and_appends_the_row(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The unit's entry reads each endpoint's model list and appends the row."""
+    rows: list[str] = []
+    seen: list[float] = []
+    serving = _serving({**ALL_GOOD, 8003: OTHER})
+
+    def read(url: str, timeout_s: float) -> object | None:
+        seen.append(timeout_s)
+        return serving(url)
+
+    monkeypatch.setattr(tick, "load_delegation_routing_overlay", _overlay)
+    monkeypatch.setattr(tick, "read_responder_json", read)
+    monkeypatch.setattr(tick, "bus_appender", lambda: rows.append)
+    code = tick.main(["--state-dir", str(tmp_path)])
+    assert code == EXIT_WRONG_MODEL
+    assert len(rows) == 1
+    assert "local-lead" in rows[0]
+    assert OTHER in rows[0]
+    timeout = tick.load_rules().served_model_read_timeout_seconds
+    assert set(seen) == {timeout}
