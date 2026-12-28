@@ -6,6 +6,14 @@ delivers: [AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26927-done-write-holds-no-other-ticket:
+    - label: AC6
+      criterion_hash: "sha256:7146430fb9946a12f560b701ee16ba5233d558903fc7314cca609ac823d9ff00"
+      proposed_by: lane=q-donelock26927-0535
+      accepted_by: lane=q-rd9473b-0835
+      accepted_at: "2026-12-28T09:02:28Z"
 requirements:
   - id: req-omn26927-shared-command-runs-once
     statement: One command shared by many evidence items runs once per collector run, and a failing shared command fails every item.
