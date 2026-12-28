@@ -28,6 +28,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_credential_sl
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_earlier_model_attempt import (
     ModelEarlierModelAttempt,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.models.model_reply_charge_evidence import (
+    ModelReplyChargeEvidence,
+)
 
 
 class ModelLlmDelegationCallResult(BaseModel):
@@ -48,6 +51,16 @@ class ModelLlmDelegationCallResult(BaseModel):
     @property
     def local_output_ceiling(self) -> int | None:
         return self._local_output_ceiling
+
+    _charge_evidence: ModelReplyChargeEvidence | None = PrivateAttr(default=None)
+
+    def record_charge_evidence(self, evidence: ModelReplyChargeEvidence) -> None:
+        """Carry what the reply said of its charge to the credit guard, off the wire (OMN-27099)."""
+        self._charge_evidence = evidence
+
+    @property
+    def charge_evidence(self) -> ModelReplyChargeEvidence | None:
+        return self._charge_evidence
 
     request_id: str
     success: bool

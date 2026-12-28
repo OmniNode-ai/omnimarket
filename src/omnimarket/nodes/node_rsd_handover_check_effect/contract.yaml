@@ -15,6 +15,8 @@ description: >
   An added evidence item whose pytest run also passes on the merge base with the change's test files
   is NOT-READY.
   A missing contract, a refused command and the time limit are CANNOT-CHECK, never READY.
+  Apart from the hand-over, its handler_rsd_first_look_record command records the first look at a
+  complete contract; the hand-over does not call it.
 input_model:
   name: ModelRsdHandoverCheckRequest
   module: omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check
@@ -36,6 +38,20 @@ handler_routing:
       event_model:
         name: ModelRsdHandoverCheckRequest
         module: omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check
+    - operation: read_recorded_contract
+      handler:
+        name: HandlerRsdRecordedContractRead
+        module: omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_recorded_contract_read
+      event_model:
+        name: ModelRsdRecordedContractRequest
+        module: omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_recorded_contract_read
+    - operation: record_first_look
+      handler:
+        name: HandlerRsdFirstLookRecord
+        module: omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_first_look_record
+      event_model:
+        name: ModelFirstLookCall
+        module: omnimarket.models.model_rsd_first_look
 # The job runs this check in its own worktree on its own host: direct invocation, no bus topics.
 descriptor:
   node_archetype: effect
@@ -120,3 +136,9 @@ handover_check:
         - "--no-cov"
         - "-m"
         - not kafka
+# The first look at a complete contract (OMN-28620): where its records lie under the DoD evidence
+# home, and the two node commands it asks.
+first_look:
+  store_folder: rsd_binding_first_look
+  rule_command: omnimarket.nodes.node_dod_evidence_binds_check_compute
+  early_check_command: omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_first_look

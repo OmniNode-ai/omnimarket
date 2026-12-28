@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28625
+title: "The landing watcher holds every pull request when no goal rule could be loaded"
+summary: >-
+  A pass of the landing watcher facts program that finds neither the goal rule nor the ticket scope holds every judged
+  pull request by name instead of treating the rule as switched off, and logs that the goal rule is missing. Entries
+  without a usable number or a full head are sorted out before any key is made. An unreadable rule still ends the pass.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28625-missing-holds:
+      - label: AC1
+        criterion_hash: "sha256:0773eeb3f981d8581d04d8bed88d2c349d03a22cd8ff1d5b0b4a83b1b982ca6b"
+        proposed_by: lane=q-rsd-goalrule-1310
+        accepted_by: lane=q-goalrulereader2-1650
+        accepted_at: "2026-12-27T18:32:02Z"
+      - label: AC1
+        criterion_hash: "sha256:0773eeb3f981d8581d04d8bed88d2c349d03a22cd8ff1d5b0b4a83b1b982ca6b"
+        proposed_by: lane=q-rsd-goalrule-1310
+        accepted_by: lane=q-rsd-goalmovereader2-2210
+        accepted_at: "2026-12-27T23:12:39Z"
+    dod-omn28625-loaded-unreadable-missing:
+      - label: AC2
+        criterion_hash: "sha256:3a5df8c258bbfdf8a58b243dc08a0605e5b60268d984ff8f09e3a3c265c4d544"
+        proposed_by: lane=q-rsd-goalrule-1310
+        accepted_by: lane=q-rulereader-1505
+        accepted_at: "2026-12-27T15:44:56Z"
+      - label: AC2
+        criterion_hash: "sha256:3a5df8c258bbfdf8a58b243dc08a0605e5b60268d984ff8f09e3a3c265c4d544"
+        proposed_by: lane=q-rsd-goalrule-1310
+        accepted_by: lane=q-rsd-goalmovereader2-2210
+        accepted_at: "2026-12-27T23:12:39Z"
+    dod-omn28625-program-without-rule:
+      - label: AC3
+        criterion_hash: "sha256:a89cf33eabb32a58a73cb20d4411d7672a24c36f5ca3b58cbadce6edb96a934e"
+        proposed_by: lane=q-rsd-goalrule-1310
+        accepted_by: lane=q-rulereader-1505
+        accepted_at: "2026-12-27T15:44:56Z"
+      - label: AC3
+        criterion_hash: "sha256:a89cf33eabb32a58a73cb20d4411d7672a24c36f5ca3b58cbadce6edb96a934e"
+        proposed_by: lane=q-rsd-goalrule-1310
+        accepted_by: lane=q-rsd-goalmovereader2-2210
+        accepted_at: "2026-12-27T23:12:39Z"
+requirements:
+  - id: req-omn28625-goal-rule-missing
+    statement: A missing goal rule holds every pull request.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a pass that finds neither the goal rule nor the ticket scope holds every open pull request that would have been judged, with the reason that the goal rule was not loaded, while a bot under an undeclared login keeps its own reason; the facts it writes, read back, name exactly those held keys and none that may land"
+      - id: AC2
+        statement: "AC2: with the rule, the scope or both loaded the verdicts are those of the one admission rule as before, an unreadable rule still ends the pass by name without new facts, and a rule that was loaded in one pass and is missing in the next holds in the next"
+      - id: AC3
+        statement: "AC3: integrated: on a lab host one pass of the changed program over the real watcher state without a goal rule writes no open pull request that may land, and its log says that the goal rule is missing also when no pull request is open"
+evidence_requirements:
+  - kind: tests
+    description: Run the watcher facts node's tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_watcher_facts_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28625-missing-holds
+    description: A pass without rule or scope holds every judged pull request, read back from the facts file and event.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_watcher_facts_effect -q --no-cov -n 0 -p no:randomly -k goal_rule_missing_holds
+        cwd: .
+  - id: dod-omn28625-loaded-unreadable-missing
+    description: Loaded, unreadable and missing rules give their own answers, also over following passes.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_watcher_facts_effect -q --no-cov -n 0 -p no:randomly -k goal_rule_loaded_unreadable_missing
+        cwd: .
+  - id: dod-omn28625-program-without-rule
+    description: >-
+      The program as the host unit runs it, with no rule anywhere, writes no pull request that may land and logs that
+      the rule is missing, with and without open pull requests. The pass over the real watcher state is a lab
+      observation recorded on the pull request.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_watcher_facts_effect -q --no-cov -n 0 -p no:randomly -k integrated_goal_rule_missing
+        cwd: .
+  - id: dod-omn28625-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      typed not-loaded answer the handler holds on.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_watcher_facts_effect/models/model_watcher_facts.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class ModelGoalRuleNotLoaded' > /dev/null"
+        cwd: .
+  - id: dod-omn28625-integration-proof
+    description: Run the watcher facts node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28625 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_watcher_facts_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .
