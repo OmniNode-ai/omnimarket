@@ -4,9 +4,13 @@
 
 from __future__ import annotations
 
+import subprocess
+from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import pytest
+import yaml
 
 from omnimarket.nodes.node_landing_ready_limit_effect import HandlerLandingReadyLimit
 from omnimarket.nodes.node_landing_ready_limit_effect.container.container_ready_limit import (
@@ -220,6 +224,44 @@ def test_a_repository_the_record_does_not_declare_changes_nothing() -> None:
 
 
 _GATE = "repo-evidence / dod-verify"
+_REAL_RUN = subprocess.run
+_OWED = {"label": "AC6", "proposed_by": "lane=writer"}
+_ACCEPTED = {**_OWED, "accepted_by": "lane=reader"}
+
+
+def _contract(
+    *records: dict[str, str],
+    delivers: tuple[str, ...] = ("AC6",),
+    place: str = "context",
+    binds: tuple[str, ...] = (),
+) -> dict[str, object]:
+    """A ticket contract that records acceptance in one of the two places a contract may."""
+    item: dict[str, object] = {"id": "dod-1", "binds_ac": list(binds)}
+    context: dict[str, object] = {}
+    if place == "item":
+        item["ac_bindings"] = list(records)
+    else:
+        context["ac_binding_provenance"] = {"dod-1": list(records)}
+    return {"delivers": list(delivers), "dod_evidence": [item], "context": context}
+
+
+@pytest.fixture(autouse=True)
+def contracts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
+    """Git's answer for a contract: ``head`` at a head, ``base`` at the landing branch; None is not there."""
+    found: dict[str, Any] = {"head": _contract(_ACCEPTED), "base": None, "asked": []}
+
+    def show(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        found["asked"].append(argv)
+        ref = argv[-1].partition(":")[0]
+        contract = found["base" if ref == "origin/HEAD" else "head"]
+        code = 128 if contract is None else 0
+        return subprocess.CompletedProcess(argv, code, yaml.safe_dump(contract), "")
+
+    monkeypatch.setenv("OMNIBASE_PATH", str(tmp_path))
+    monkeypatch.setattr(subprocess, "run", show)
+    return found
+
+
 _PASSED = ((_GATE, "completed", "success", "2026-12-25T11:00:00Z"),)
 
 
@@ -344,3 +386,134 @@ def test_ready_limit_proven_unlabelled_needs_a_passing_line_at_the_head(
 def test_ready_limit_proven_unlabelled_full_limit_brings_none() -> None:
     rows = _rows(Ports([change(1), change(2), _proven(3)]))
     assert {n: r.move for n, r in rows.items()} == {1: "keep", 2: "keep", 3: "wait"}
+
+
+@pytest.mark.parametrize(
+    "contract",
+    [
+        _contract(_OWED),
+        _contract(_OWED, place="item"),
+        _contract({**_OWED, "accepted_by": "lane=writer"}),
+        _contract(_ACCEPTED, {"label": "AC7", "proposed_by": "lane=writer"}),
+        _contract(_ACCEPTED, binds=("AC7",)),
+        _contract(),
+    ],
+    ids=["provenance", "item", "self", "added-undelivered", "no-record", "none"],
+)
+def test_ready_limit_proven_unlabelled_unaccepted_binding_keeps_the_draft(
+    contracts: dict[str, Any], contract: dict[str, object]
+) -> None:
+    """A passed evidence check is not an acceptance: the contract at the head is read."""
+    contracts["head"] = contract
+    ports = Ports([_proven(1)])
+    (row,) = run(ports).plans[0].rows
+    assert (row.move, ports.writes) == ("leave", [])
+    assert "second lane" in row.why
+
+
+@pytest.mark.parametrize("place", ["context", "item"])
+def test_ready_limit_proven_unlabelled_acceptance_is_read_from_both_places(
+    contracts: dict[str, Any], tmp_path: Path, place: str
+) -> None:
+    contracts["head"] = _contract(_ACCEPTED, place=place)
+    assert _rows(Ports([_proven(1)]))[1].move == "return"
+    at = f"{1:040x}:contracts/{REST}.yaml"
+    assert ["git", "-C", str(tmp_path / REPO), "show", at] in contracts["asked"]
+
+
+def test_ready_limit_proven_unlabelled_old_unaccepted_binding_is_not_new(
+    contracts: dict[str, Any],
+) -> None:
+    """A binding the landing branch already holds does not keep the draft, unless the change delivers it."""
+    old = {"label": "AC1", "proposed_by": "lane=old"}
+    contracts["head"] = _contract(_ACCEPTED, old)
+    contracts["base"] = _contract(old)
+    assert _rows(Ports([_proven(1)]))[1].move == "return"
+    contracts["head"] = _contract(_ACCEPTED, old, delivers=("AC1", "AC6"))
+    assert _rows(Ports([_proven(1)]))[1].move == "leave"
+
+
+def test_ready_limit_proven_unlabelled_unread_contract_keeps_the_draft(
+    contracts: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    contracts["head"] = None
+    why = "binding acceptance at its head not read"
+    assert _rows(Ports([_proven(1)]))[1].why == why
+    contracts["head"] = _contract(_ACCEPTED)
+    monkeypatch.delenv("OMNIBASE_PATH")
+    monkeypatch.delenv("ONEX_WORKSPACE_CONFIG_ROOT", raising=False)
+    assert _rows(Ports([_proven(1)]))[1].why == why
+
+
+def test_ready_limit_proven_unlabelled_retry_reads_the_bindings_again(
+    contracts: dict[str, Any],
+) -> None:
+    """A return that stopped left the label on: a binding added since still keeps it a draft."""
+    contracts["head"] = _contract(_OWED)
+    ports = Ports([waiting(1)])
+    (row,) = run(ports).plans[0].rows
+    assert (row.move, row.labelled, ports.writes) == ("leave", True, [])
+    contracts["head"] = None
+    assert _rows(Ports([waiting(1)]))[1].move == "return"
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Stays draft.",
+        "Please keep this draft until that is checked.",
+        "Draft until #2711 is on dev.",
+        "It stays a draft.",
+        "Leave it as a draft for now.",
+        "This remains in draft.",
+        "This change will not close the ticket.",
+        "The second criterion is not yet proven.",
+    ],
+)
+def test_ready_limit_proven_unlabelled_says_it_stays_a_draft(sentence: str) -> None:
+    ports = Ports([_proven(1, body=f"{_proven(1).body}\n\n{sentence}")])
+    (row,) = run(ports).plans[0].rows
+    assert (row.move, ports.writes) == ("leave", [])
+    assert row.why.startswith("its body says it is not ready")
+
+
+def test_ready_limit_proven_unlabelled_lab_line_runs_on_to_its_result() -> None:
+    body = f"Lab: host=h1 head={1:040x} command=`t`\nobserved=3 passed"
+    assert _rows(Ports([_proven(1, body=body)]))[1].move == "return"
+
+
+def test_ready_limit_proven_unlabelled_only_the_evidence_check_is_judged() -> None:
+    other = ("unit", "completed", "failure", "")
+    assert _rows(Ports([_proven(1, check_runs=(other, *_PASSED))]))[1].move == "return"
+    other = ("unit", "completed", "success", "")
+    assert _rows(Ports([_proven(1, check_runs=(other,))]))[1].why == f"{_GATE} not read"
+
+
+def test_ready_limit_proven_unlabelled_reads_the_contract_git_holds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Real git: the head's contract and the landing branch's, under the workspace root."""
+    monkeypatch.setattr(subprocess, "run", _REAL_RUN)
+    clone = tmp_path / REPO
+    (clone / "contracts").mkdir(parents=True)
+
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        argv = ["git", "-C", str(clone), *identity, "-c", "commit.gpgsign=false", *args]
+        return _REAL_RUN(
+            argv, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def commit(contract: dict[str, object]) -> str:
+        path = clone / "contracts" / f"{REST}.yaml"
+        path.write_text(yaml.safe_dump(contract), encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "c", "--no-verify")
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    git("update-ref", "refs/remotes/origin/HEAD", commit({"delivers": []}))
+    owed, accepted = commit(_contract(_OWED)), commit(_contract(_ACCEPTED))
+    for head, move in ((owed, "leave"), (accepted, "return")):
+        body = f"Lab: host=h1 head={head} observed=3 passed"
+        assert _rows(Ports([_proven(1, head_sha=head, body=body)]))[1].move == move
