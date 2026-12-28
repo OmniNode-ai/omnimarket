@@ -49,7 +49,7 @@ requirements:
     statement: A scheduled run whose version row is not accepted ends as failed and says why.
     acceptance:
       - id: AC4
-        statement: "AC4: a scheduled run whose version row is not accepted by the work record ends as failed and says why; the report file is still written, last-run.json holds a typed delivery with its reason, and only accepted and duplicate end with exit code 0"
+        statement: "AC4: a scheduled run whose version row is not accepted by the work record ends as failed and says why: the report file is still written, last-run.json holds a typed delivery (accepted, duplicate, refused, unknown outcome, no command, no version lines, no host name, not attempted) with its reason, and only accepted and duplicate end with exit code 0"
 evidence_requirements:
   - kind: tests
     description: Run the node's tests.
