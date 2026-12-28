@@ -59,8 +59,16 @@ class ModelSecondReaderReadyEndings(BaseModel):
     claim_work_kinds: tuple[str, ...]
     #: The cell a CLAIM with no work kind must carry for its ending to ask.
     claim_cell_without_work_kind: str = Field(min_length=1)
-    #: A lane whose name ends so is a reader, and its ending never asks.
-    reader_lane_suffix: str = Field(min_length=1)
+    #: A lane whose name matches one of these, or whose CLAIM carries one of the reader work kinds, is a reader. Its
+    #: ending never asks, and its verdict answers the head it names.
+    reader_lane_patterns: tuple[str, ...]
+    reader_work_kinds: tuple[str, ...]
+    #: A reader's ending with no ready and no not-ready value is a verdict only with one of these outcomes.
+    verdict_outcomes: tuple[str, ...]
+    #: The result value of a reader that reached no verdict.
+    cannot_check: str = Field(min_length=1)
+    #: The words of the TERMINAL read: every ending that can ask, withdraw or answer a head carries them.
+    endings_term: str = Field(min_length=1)
 
 
 class ModelSecondReaderRequest(BaseModel):
@@ -128,6 +136,10 @@ class ModelSecondReaderPassRequest(BaseModel):
     limits_store: Any = None
     #: Count every eligible head; load and settle nothing.
     dry_run: bool = False
+    #: The free places of the running lanes, which bound the lines of one pass beside the stored limit.
+    free_places: int | None = Field(default=None, ge=0)
+    #: A change whose title carries one of these gets its line first; the rest follow. Oldest request first in each.
+    first_terms: tuple[str, ...] = ()
     read_rows: Callable[..., list[dict[str, Any]]]
     read_limits: Callable[..., ModelSecondReaderLimits]
     load: Callable[..., tuple[dict[str, Any], Sequence[Any]]]

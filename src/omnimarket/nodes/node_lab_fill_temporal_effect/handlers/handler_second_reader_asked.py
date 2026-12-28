@@ -5,7 +5,8 @@
 Two kinds of row ask. A MSG or TERMINAL that carries the request words asks, with or without a CLAIM, as ``asked`` reads
 it. A writer's TERMINAL that carries ``pr=``, ``head=`` and only READY result cells asks too, once it is bound to the
 writer's own CLAIM of new or continued work; it is handed on as the same row with the words appended. A NOT-READY ending
-of the same head withdraws the standing request. The newest request of a change wins. A CLAIM never asks. Pure.
+of the same head withdraws the standing request. The newest request of a change wins. A CLAIM never asks. A head a
+reader gave a verdict on, accepted or refused, asks no more, whoever asks. Pure.
 """
 
 from __future__ import annotations
@@ -92,10 +93,33 @@ def _bound(rows: list[_Row], covers_from: datetime) -> dict[int, _Row]:
     return ends
 
 
-def _writers_claim(claim: _Row, endings: ModelSecondReaderReadyEndings) -> bool:
-    """A CLAIM of new or continued work, and not a reader's."""
-    if claim.lane.endswith(endings.reader_lane_suffix):
+def _reader(
+    lane: str, claim: _Row | None, endings: ModelSecondReaderReadyEndings
+) -> bool:
+    """A lane its CLAIM declares a reader, or one named as a reader."""
+    if claim is not None and claim.cells.get("work-kind") in endings.reader_work_kinds:
+        return True
+    return any(re.search(shape, lane) for shape in endings.reader_lane_patterns)
+
+
+def _verdict(
+    row: _Row, results: list[str], endings: ModelSecondReaderReadyEndings
+) -> bool:
+    """Whether a reader's ending accepted or refused what it read."""
+    if endings.cannot_check in results:
         return False
+    if endings.ready in results or endings.not_ready in results:
+        return True
+    return row.cells.get("outcome", "") in endings.verdict_outcomes
+
+
+def _same_head(one: str, other: str) -> bool:
+    """Two head cells that name one commit; either may be abbreviated."""
+    return one.startswith(other) or other.startswith(one)
+
+
+def _writers_claim(claim: _Row, endings: ModelSecondReaderReadyEndings) -> bool:
+    """A CLAIM of new or continued work."""
     kind = claim.cells.get("work-kind", "")
     if kind:
         return kind in endings.claim_work_kinds
@@ -117,6 +141,7 @@ class HandlerSecondReaderAsked:
         asking: dict[str, ModelSecondReaderRow] = {}
         heads: dict[str, str] = {}
         unbound: dict[str, str] = {}
+        answered: dict[str, list[str]] = defaultdict(list)
         for index, row in enumerate(rows):
             if row.kind not in ("MSG", "TERMINAL"):
                 continue
@@ -130,15 +155,17 @@ class HandlerSecondReaderAsked:
                 named = _PR_CELL.fullmatch(row.cells.get("pr", ""))
                 head = row.cells.get("head", "")
                 pr = named[1] if named and _HEAD_CELL.fullmatch(head) else ""
+                claim = ends.get(index)
+                reader = _reader(row.lane, claim, endings)
+                if reader and pr and _verdict(row, results, endings):
+                    answered[pr].append(head)
                 if endings.not_ready in results:
                     standing = heads.get(pr, "")
-                    if standing and (
-                        standing.startswith(head) or head.startswith(standing)
-                    ):
+                    if standing and _same_head(standing, head):
                         del asking[pr], heads[pr]
                     continue
-                if endings.cells_ask and pr and set(results) == {endings.ready}:
-                    claim = ends.get(index)
+                ready = set(results) == {endings.ready}
+                if endings.cells_ask and pr and ready and not reader:
                     if claim is None:
                         unbound[pr] = (
                             f"a READY ending of lane {row.lane} is bound to no CLAIM"
@@ -149,6 +176,10 @@ class HandlerSecondReaderAsked:
                         )
             for change, (head, _, _) in asked((said,), request.phrase).items():
                 asking[change], heads[change] = said, head
+        for change, verdicts in answered.items():
+            standing = heads.get(change, "")
+            if standing and any(_same_head(standing, head) for head in verdicts):
+                del asking[change], heads[change]
         return ModelSecondReaderAskedResult(asking=asking, unbound=unbound)
 
 

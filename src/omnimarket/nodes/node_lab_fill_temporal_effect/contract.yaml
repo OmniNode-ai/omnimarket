@@ -252,15 +252,22 @@ lane_queue:
     line_host: lab
     # A writer that ends READY needs no words: a TERMINAL carrying pr=, head= and only the ready value in these result
     # cells asks too, once it is bound to a CLAIM of new or continued work, and the not-ready value of the same head
-    # withdraws the request. A CLAIM with no work kind asks only if it carries the named cell, and a lane whose name ends
-    # with the suffix is a reader, whose ending never asks. The same lookback and stored limit hold.
+    # withdraws the request. A CLAIM with no work kind asks only if it carries the named cell. A reader is a lane whose
+    # CLAIM carries a reader work kind or whose name matches a reader pattern: its ending never asks, and its verdict
+    # (a result value, or one of the verdict outcomes, and never cannot_check) answers the head it names, so that head
+    # gets no further line. The same lookback and stored limit hold.
     ready_endings:
       cells: [rsd-check, rsd-handover]
       ready: READY
       not_ready: NOT-READY
       claim_work_kinds: [continuation]
       claim_cell_without_work_kind: delivers
-      reader_lane_suffix: "-v"
+      # A stored reading line ends in -v; q-rd... and ...reader-HHMM are the names reading jobs are written under.
+      reader_lane_patterns: ['-v$', '^q-rd[0-9]', 'reader[0-9a-z]?-[0-9][0-9][0-9][0-9][a-z]?$']
+      reader_work_kinds: [review]
+      verdict_outcomes: [done, completed, refused]
+      cannot_check: CANNOT-CHECK
+      endings_term: head=
   # The append command of a line that ends refused: the step environment's command_env, the host's name (the unit's own, else the
   # machine's), and the lane the append is made as. The STATUS row names the line, never this lane.
   ledger_append:

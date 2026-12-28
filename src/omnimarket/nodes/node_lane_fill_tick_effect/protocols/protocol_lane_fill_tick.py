@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Protocol
 
@@ -70,6 +70,24 @@ class ProtocolSettingsReader(Protocol):
     """Reads the operator's placement settings from the queue's store; raises ``LaneQueueInputError`` when it cannot."""
 
     def __call__(self) -> ModelLaneQueueSettings: ...
+
+
+class ProtocolPendingLines(Protocol):
+    """The queue's store, as far as counting its waiting lines needs it."""
+
+    def pending(self) -> Sequence[str]: ...
+
+
+class ProtocolReaderLoader(Protocol):
+    """Loads the reading lines of the waiting drafts, never more than the free places."""
+
+    def __call__(
+        self,
+        free: int,
+        lanes: ModelLaneRows,
+        window: tuple[datetime, datetime],
+        /,
+    ) -> None: ...
 
 
 class ProtocolLanePlanner(Protocol):

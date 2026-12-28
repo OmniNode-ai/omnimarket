@@ -22,7 +22,9 @@ description: >
   takes room = the floor less the running count plus the lanes that ended since the previous pass, never below zero and
   never above the ceiling less the running count, leases lines from the declared lane queue, places
   each through the settings' runner and settles it, then prints one FILL line (and QUEUE-EMPTY when under the floor
-  with nothing pending). The floor and ceiling are min_lanes and max_lanes of the settings record lane_queue_limits where
+  with nothing pending). Before the lease, a pass with free places (ceiling less running) stores the second-reader lines
+  of the waiting drafts, customer changes first and then the oldest, never more than those places or the stored limit
+  (node_lab_fill_temporal_effect's second_reader_lines). The floor and ceiling are min_lanes and max_lanes of the settings record lane_queue_limits where
   it holds them, else --min-lanes and --max-lanes, and the FILL line names which. Where that record holds
   queue_low_seconds, a pass whose stored lines are fewer than the lanes placed in that time prints QUEUE-LOW. A pass under the floor with nothing queued derives lines from the newest Linear snapshot through
   the queue backfill compute and stores those the queue's intake accepts; a count under the floor for two passes raises

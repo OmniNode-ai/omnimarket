@@ -2093,6 +2093,8 @@ def queue_second_reader_lines(
     *,
     limits_store: ProtocolOverlayStore | None = None,
     dry_run: bool = False,
+    free_places: int | None = None,
+    first_terms: tuple[str, ...] = (),
 ) -> ModelSecondReaderPassResult:
     """Load one line for each draft whose lane asked for a second reader or ended READY, once per head (OMN-27838)."""
     decision, handler = HandlerSecondReaderAsked(), HandlerSecondReaderPass()
@@ -2106,6 +2108,8 @@ def queue_second_reader_lines(
             lanes_window=lanes_window,
             limits_store=limits_store,
             dry_run=dry_run,
+            free_places=free_places,
+            first_terms=first_terms,
             read_rows=_status_rows,
             read_limits=read_second_reader_limits,
             load=load_text,
@@ -2117,6 +2121,45 @@ def queue_second_reader_lines(
             settled_prefix=SECOND_READER_PREFIX,
         )
     )
+
+
+def load_second_reader_lines(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    lanes: ModelLaneRows,
+    lanes_window: tuple[datetime, datetime],
+    *,
+    limits_store: ProtocolOverlayStore | None = None,
+    free_places: int | None = None,
+    first_terms: tuple[str, ...] = (),
+) -> None:
+    """A scheduled pass's read of the reading lines: what it could not read is named on stderr and never stops the pass."""
+    try:
+        unread = queue_second_reader_lines(
+            config,
+            queue,
+            env,
+            now,
+            lanes,
+            lanes_window,
+            limits_store=limits_store,
+            free_places=free_places,
+            first_terms=first_terms,
+        ).unread
+    except (
+        LaneQueueError,
+        LaneQueueInputError,
+        NodeOverlayError,
+        OSError,
+        RuntimeError,
+        ValueError,
+        LookupError,
+    ) as exc:
+        unread = (f"pass failed: {type(exc).__name__}: {exc}",)
+    for why in unread:
+        sys.stderr.write(f"lane-queue SECOND-READER-UNREAD {why}\n")
 
 
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
@@ -2284,28 +2327,15 @@ def _answer(
         since = until - timedelta(seconds=bounds.claim_lookback_seconds)
         lanes = lane_rows(config["lane_rows"], since, until, env, cache=queue)
         # Before the lease, so this pass can take the line. A read that fails never stops the plan.
-        try:
-            second_unread = queue_second_reader_lines(
-                config,
-                queue,
-                env,
-                now,
-                lanes,
-                (since, until),
-                limits_store=limits_store,
-            ).unread
-        except (
-            LaneQueueError,
-            LaneQueueInputError,
-            NodeOverlayError,
-            OSError,
-            RuntimeError,
-            ValueError,
-            LookupError,
-        ) as exc:
-            second_unread = (f"pass failed: {type(exc).__name__}: {exc}",)
-        for why in second_unread:
-            sys.stderr.write(f"lane-queue SECOND-READER-UNREAD {why}\n")
+        load_second_reader_lines(
+            config,
+            queue,
+            env,
+            now,
+            lanes,
+            (since, until),
+            limits_store=limits_store,
+        )
         plan = plan_tick(
             queue,
             placer=placer,

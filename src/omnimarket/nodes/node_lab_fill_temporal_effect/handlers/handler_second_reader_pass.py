@@ -26,6 +26,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderAskedRequest,
     ModelSecondReaderDraft,
+    ModelSecondReaderLine,
     ModelSecondReaderPassRequest,
     ModelSecondReaderPassResult,
     ModelSecondReaderReadyEndings,
@@ -49,31 +50,28 @@ def _ready_ending_rows(
     endings: ModelSecondReaderReadyEndings,
     waiting: set[str],
 ) -> tuple[list[dict[str, Any]], str]:
-    """The TERMINAL rows that carry a result cell, and every CLAIM and TERMINAL of each lane whose READY one names a
-    waiting draft; the second value says why an ending may not ask, where either read is not whole."""
+    """The TERMINAL rows that name a head, and every CLAIM and TERMINAL of each lane whose one names a waiting draft;
+    the second value says why an ending may not ask, where either read is not whole."""
     rows_config, until = request.config["lane_rows"], request.lanes_window[1]
     omitted: list[str] = []
     ended: list[dict[str, Any]] = []
     history: list[dict[str, Any]] = []
     try:
-        for cell in endings.cells:
-            ended += request.read_rows(
-                rows_config,
-                argv,
-                since,
-                until,
-                ("TERMINAL",),
-                f"{cell}=",
-                (),
-                omitted,
-            )
-        ready = tuple(f"{cell}={endings.ready}" for cell in endings.cells)
+        ended = request.read_rows(
+            rows_config,
+            argv,
+            since,
+            until,
+            ("TERMINAL",),
+            endings.endings_term,
+            (),
+            omitted,
+        )
         lanes = sorted(
             {
                 str(row["row_lane"])
                 for row in ended
-                if any(said in str(row["raw_row"]) for said in ready)
-                and _cell(row, "pr").rpartition("/")[2] in waiting
+                if _cell(row, "pr").rpartition("/")[2] in waiting
             }
         )
         if lanes:
@@ -182,23 +180,43 @@ class HandlerSecondReaderPass:
                     return lane
             return queued(pr)
 
-        result = second_reader_lines(
-            ModelSecondReaderRequest(
-                rows=tuple(decided.asking.values()),
-                drafts=drafts,
-                read_at=request.now(),
-                max_lines=len(drafts) if request.dry_run else limits.max_lines_per_pass,
-                phrase=phrase,
-                line_host=str(declared["line_host"]),
-            ),
-            head_delivers_reader(env, clone_root, timeout, watcher),
-            head_accepted(clone_root, timeout),
-            held=held,
-            settled=lambda key: (
-                queue.document(request.settled_prefix + key) is not None
-            ),
-        )
-        unread = [*result.unread]
+        most = limits.max_lines_per_pass
+        if request.free_places is not None:
+            most = min(most, request.free_places)
+        bound = len(drafts) if request.dry_run else most
+        read_delivers = head_delivers_reader(env, clone_root, timeout, watcher)
+        accepted = head_accepted(clone_root, timeout)
+
+        def later(change: str) -> bool:
+            title = drafts.get(change, ModelSecondReaderDraft()).title.lower()
+            return not any(term.lower() in title for term in request.first_terms)
+
+        lines: list[ModelSecondReaderLine] = []
+        unread: list[str] = []
+        # The first terms' changes, then the rest; the line read keeps the oldest request first inside each.
+        for group in (False, True):
+            result = second_reader_lines(
+                ModelSecondReaderRequest(
+                    rows=tuple(
+                        row
+                        for change, row in decided.asking.items()
+                        if later(change) is group
+                    ),
+                    drafts=drafts,
+                    read_at=request.now(),
+                    max_lines=bound - len(lines),
+                    phrase=phrase,
+                    line_host=str(declared["line_host"]),
+                ),
+                read_delivers,
+                accepted,
+                held=held,
+                settled=lambda key: (
+                    queue.document(request.settled_prefix + key) is not None
+                ),
+            )
+            lines += result.lines
+            unread += result.unread
         unread += [
             f"{pr}: {why}"
             for pr, why in decided.unbound.items()
@@ -206,20 +224,20 @@ class HandlerSecondReaderPass:
         ]
         if incomplete:
             unread.append(incomplete)
-        eligible = len(result.lines)
+        eligible = len(lines)
         counted = ModelSecondReaderPassResult(
             unread=tuple(unread),
             eligible=eligible,
             would_load=min(eligible, limits.max_lines_per_pass),
         )
-        if request.dry_run or not result.lines:
+        if request.dry_run or not lines:
             return counted
         answer, refused = request.load(
             config,
             queue,
             env,
             request.now,
-            "".join(f"{each.raw}\n" for each in result.lines),
+            "".join(f"{each.raw}\n" for each in lines),
         )
         for each_refused in refused:
             sys.stderr.write(
@@ -229,7 +247,7 @@ class HandlerSecondReaderPass:
             f"lane-queue SECOND-READER added {answer['added']}, refused {len(refused)}\n"
         )
         # A refused line has its own ledger row; it is settled too, so a head is answered once.
-        for line in result.lines:
+        for line in lines:
             queue.put_document(request.settled_prefix + line.key, line.lane)
         return counted
 

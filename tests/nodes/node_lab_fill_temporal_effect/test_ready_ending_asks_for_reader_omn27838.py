@@ -12,17 +12,25 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
+from omnimarket.models.lane_settlement import ModelLaneSettlement
 from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
+    ModelLaneQueueLimits,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderLimits,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
 from tests.nodes.node_lab_fill_temporal_effect import (
     test_second_reader_lines_omn27838 as harness,
 )
@@ -40,7 +48,7 @@ import json, sys
 rows = json.load(open(sys.argv[1]))
 query = json.loads(sys.stdin.read())
 with open(sys.argv[1] + ".queries", "a") as log:
-    log.write(query.get("term", "") + "\n")
+    log.write(json.dumps(query) + "\n")
 def stamp(row):
     return row["raw_row"].partition(" | ")[0]
 if len(sys.argv) > 3 and query.get("term") == sys.argv[2] and query["since"] <= sys.argv[3] <= query["until"]:
@@ -337,11 +345,34 @@ def test_a_claim_that_carries_the_words_asks_nothing(tmp_path: Path) -> None:
 def test_the_history_read_names_the_lanes(tmp_path: Path) -> None:
     case = _Case(tmp_path)
     assert case.plan() == [case.name()]
-    terms = (tmp_path / "rows.json.queries").read_text().splitlines()
-    assert {"rsd-check=", "rsd-handover=", "lane="} <= set(terms)
+    terms = {query.get("term", "") for query in _queries(tmp_path)}
+    assert {"head=", "lane="} <= terms
 
 
-@pytest.mark.parametrize("term", ["lane=", "rsd-check="])
+def _queries(root: Path) -> list[dict[str, Any]]:
+    log = (root / "rows.json.queries").read_text()
+    return [json.loads(line) for line in log.splitlines()]
+
+
+def test_the_history_read_keeps_its_lanes_when_it_is_read_in_halves(
+    tmp_path: Path,
+) -> None:
+    case = _Case(tmp_path)
+    closing = case.row("TERMINAL", WRITER, "ticket=OMN-1 | outcome=blocked", "", 3)
+    case.rows = [case.claim(hours=4), closing, case.ending()]
+    hidden = closing["raw_row"].partition(" | ")[0]
+    reader = (
+        f"{sys.executable} {tmp_path / 'reader.py'} {tmp_path / 'rows.json'} "
+        f"lane= {hidden}"
+    )
+    key = fill.load_queue_config(str(tmp_path))["lane_rows"]["command_env"]
+    case.plan(**{key: reader})
+    history = [query for query in _queries(tmp_path) if query.get("term") == "lane="]
+    assert len(history) > 1
+    assert all(query["lanes"] == [WRITER] for query in history)
+
+
+@pytest.mark.parametrize("term", ["lane=", "head="])
 def test_incomplete_history_queues_nothing_and_says_so(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], term: str
 ) -> None:
@@ -466,3 +497,280 @@ def test_a_refused_line_is_counted_apart_from_an_added_one(
     monkeypatch.setattr(fill, "load_text", one_refused)
     case.plan()
     assert "lane-queue SECOND-READER added 1, refused 1" in capsys.readouterr().err
+
+
+def _reading(
+    case: _Case,
+    lane: str,
+    cells: str = "outcome=done | rsd-check=NO-CHANGE",
+    head: str | None = None,
+    hours: int = 1,
+) -> dict[str, str]:
+    """The ending of a lane that read the draft."""
+    head = case.head if head is None else head
+    said = f"ticket=OMN-1 | {cells} | pr={PR} | head={head}"
+    return case.row("TERMINAL", lane, said, "second reading", hours)
+
+
+@pytest.mark.parametrize(
+    ("lane", "asks"),
+    [
+        ("q-rd1-0605", False),
+        ("q-rd9098d-0620", False),
+        ("q-rsd-readyasksreader-1400", False),
+        ("q-rsd-goaljoinreaderb-1625", False),
+        ("q-rsd-capreader2-0955", False),
+        # A job that builds a reader is a writer.
+        ("q-readercaller27838-1900", True),
+        ("q-readerlines27838-0552", True),
+    ],
+)
+def test_a_reader_is_known_without_the_v_ending(
+    tmp_path: Path, lane: str, asks: bool
+) -> None:
+    case = _Case(tmp_path)
+    case.rows = [case.claim(lane), case.ending(lane)]
+    lines = case.plan()
+    assert lines == ([case.name()] if asks else [])
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [
+        "outcome=done | rsd-check=NO-CHANGE",
+        "outcome=done | arm=control | rsd=control",
+        "outcome=completed | rsd-check=NO-CHANGE",
+        "outcome=refused | rsd-check=NO-CHANGE",
+        "outcome=partial | rsd-check=NOT-READY",
+        "outcome=partial | rsd-check=READY",
+    ],
+)
+@pytest.mark.parametrize("asked_by", ["ready_ending", "words"])
+def test_a_head_a_reader_answered_gets_no_new_reader(
+    tmp_path: Path, cells: str, asked_by: str
+) -> None:
+    case = _Case(tmp_path)
+    if asked_by == "words":
+        case.rows = [case.ask()]
+    case.rows.append(_reading(case, "q-rd7-0605", cells))
+    # The writer says it again afterwards: the head is still answered.
+    case.rows.append(case.ask(lane="q-again"))
+    lines = case.plan()
+    assert lines == []
+
+
+def test_a_review_claim_marks_a_reader_of_any_name(tmp_path: Path) -> None:
+    case = _Case(tmp_path)
+    case.rows += [
+        case.claim("q-check", "ticket=OMN-1 | work-kind=review"),
+        _reading(case, "q-check", head=case.head[:10]),
+    ]
+    lines = case.plan()
+    assert lines == []
+
+
+@pytest.mark.parametrize(
+    ("lane", "cells"),
+    [
+        ("q-rd7-0605", "outcome=blocked | rsd-check=NO-CHANGE"),
+        ("q-rd7-0605", "outcome=partial | rsd-check=NO-CHANGE"),
+        ("q-rd7-0605", "outcome=died"),
+        ("q-rd7-0605", "outcome=done | rsd-check=CANNOT-CHECK"),
+        # A writer that found nothing to change is no reader.
+        ("q-fix7-0605", "outcome=done | rsd-check=NO-CHANGE"),
+    ],
+)
+def test_an_ending_without_a_readers_verdict_leaves_the_head_asking(
+    tmp_path: Path, lane: str, cells: str
+) -> None:
+    case = _Case(tmp_path)
+    case.rows.append(_reading(case, lane, cells))
+    lines = case.plan()
+    assert lines == [case.name()]
+
+
+@pytest.mark.parametrize("result", ["NO-CHANGE", "READY"])
+def test_a_verdict_on_an_old_head_leaves_the_new_head_asking(
+    tmp_path: Path, result: str
+) -> None:
+    case = _Case(tmp_path)
+    cells = f"outcome=done | rsd-check={result}"
+    case.rows.append(_reading(case, "q-rd7-0605", cells, head="0" * 40))
+    lines = case.plan()
+    assert lines == [case.name()]
+
+
+def _tick(
+    case: _Case,
+    *,
+    running: int = 0,
+    with_registry: bool = True,
+    flags: tuple[str, ...] = (),
+    limits_store: Any = None,
+) -> list[str]:
+    """Run the ten-minute fill job's own entry over the case; answer the lanes its runner was asked to place."""
+    state, plans = case.root / "state", case.root / "plans"
+    state.mkdir(exist_ok=True)
+    plans.mkdir(exist_ok=True)
+    settings = lane_queue.ModelLaneQueueSettings(
+        max_running_lanes=40,
+        runner="/runner.py",
+        place_flags=("--flag",),
+        secret_folder="/folder",
+        secret_names=(),
+    )
+    case.queue().put_document(fill.SETTINGS_KEY, settings.model_dump_json())
+    key = fill.load_queue_config(str(case.root))["lane_rows"]["command_env"]
+    environ = {
+        key: f"{sys.executable} {case.root / 'reader.py'} {case.root / 'rows.json'}",
+        "ONEX_PR_WATCHER_STATE": str(
+            case.root / ".claude_scratch" / "pr-watcher" / "state.json"
+        ),
+    }
+    if with_registry:
+        environ["OMNI_HOME"] = str(case.root)
+    names = frozenset(f"r{number}" for number in range(running))
+    ended = {
+        row["row_lane"]: datetime.fromisoformat(row["raw_row"].partition(" | ")[0])
+        for row in case.rows
+        if row["row_type"] == "TERMINAL"
+    }
+    placed: list[str] = []
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        placed.append(line.lane)
+        return 0, f"PLACED lane={line.lane}"
+
+    code = runtime_fill_tick.main(
+        [
+            "--state-dir",
+            str(state),
+            "--plans-today-dir",
+            str(plans),
+            # No pass is under this floor, so none raises the floor alarm.
+            "--min-lanes",
+            "1",
+            "--max-lanes",
+            "40",
+            *flags,
+        ],
+        store=case.store,
+        environ=environ,
+        read_lanes=lambda _since, _until: fill.ModelLaneRows(
+            claimed=names, running=names, terminal_at=ended
+        ),
+        settle_lanes=lambda lanes: ModelLaneSettlement(
+            live=len(lanes.running), running=lanes.running
+        ),
+        make_placer=lambda _settings: place,
+        now=lambda: datetime.now(UTC),
+        limits_store=limits_store,
+    )
+    assert code == 0
+    return placed
+
+
+def test_the_ten_minute_fill_job_stores_and_places_the_reading_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = _Case(tmp_path)
+    _written(case, monkeypatch)
+    stores: list[Any] = []
+
+    def stored(*_args: Any, **kwargs: Any) -> ModelSecondReaderLimits:
+        stores.append(kwargs.get("store"))
+        return ModelSecondReaderLimits(lookback_seconds=172800, max_lines_per_pass=4)
+
+    monkeypatch.setattr(fill, "read_second_reader_limits", stored)
+    # The given store holds no queue limits; the queue's own read answers without it.
+    monkeypatch.setattr(
+        fill,
+        "read_queue_limits",
+        lambda *_args, **_kwargs: ModelLaneQueueLimits(max_parallel=20),
+    )
+    given = InMemoryOverlayStore()
+    placed = _tick(case, limits_store=given)
+    assert _lines(case) == [case.name()]
+    assert placed == [case.name()]
+    assert stores == [given]
+
+
+@pytest.mark.parametrize(("running", "most"), [(38, 2), (39, 1), (40, 0), (45, 0)])
+def test_the_fill_job_stores_no_more_lines_than_there_are_free_places(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, running: int, most: int
+) -> None:
+    case = _Case(tmp_path)
+    _more_drafts(case, (8, 9))
+    _written(case, monkeypatch)
+    _tick(case, running=running)
+    assert len(_lines(case)) == most
+    # With no free place the ledger is not read for requests at all.
+    assert (case.root / "rows.json.queries").exists() == bool(most)
+
+
+def test_the_fill_job_takes_customer_changes_first_then_the_oldest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = _Case(tmp_path)
+    case.rows = []
+    for number, hours, title in (
+        (7, 2, "feat(OMN-1): change"),
+        (8, 30, "feat(OMN-1): change"),
+        (9, 1, "fix(OMN-1): the Customer sign-in"),
+    ):
+        pr = f"omnimarket#{number}"
+        facts = {**case.facts, "title": title}
+        if pr == PR:
+            case.facts = facts
+        else:
+            case.others[pr] = facts
+        cells = f"ticket=OMN-1 | pr={pr}"
+        claim = f"{cells} | delivers=AC1"
+        case.rows.append(case.row("CLAIM", f"q-w{number}", claim, "", hours + 1))
+        ending = f"{cells} | head={case.head} | rsd-check=READY"
+        case.rows.append(case.row("TERMINAL", f"q-w{number}", ending, "", hours))
+    _written(case, monkeypatch)
+    order: list[str] = []
+    for _ in range(3):
+        # One free place each pass: the one line it stores is the next in order.
+        before = set(_lines(case))
+        _tick(case, running=39)
+        order += [name.split("-")[2] for name in set(_lines(case)) - before]
+    assert order == ["9", "8", "7"]
+
+
+def test_the_fill_job_goes_on_when_the_read_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    case = _Case(tmp_path)
+    _written(case, monkeypatch)
+
+    def refuse(*_args: Any, **_kwargs: Any) -> ModelSecondReaderLimits:
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(fill, "read_second_reader_limits", refuse)
+    _tick(case)
+    said = capsys.readouterr()
+    assert "SECOND-READER-UNREAD pass failed: RuntimeError: store down" in said.err
+    assert "FILL running=0" in said.out
+
+
+@pytest.mark.parametrize("shape", ["dry_run", "no_registry"])
+def test_the_fill_job_loads_nothing_on_a_dry_pass_or_without_the_clones(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    shape: str,
+) -> None:
+    case = _Case(tmp_path)
+    _written(case, monkeypatch)
+    _tick(
+        case,
+        with_registry=shape != "no_registry",
+        flags=("--dry-run",) if shape == "dry_run" else (),
+    )
+    assert _lines(case) == []
+    said = capsys.readouterr().err
+    assert ("SECOND-READER-OFF" in said) == (shape == "no_registry")
