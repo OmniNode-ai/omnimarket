@@ -12,6 +12,14 @@ delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn22990-target-host-cap:
+      - label: AC1
+        criterion_hash: "sha256:6dae70c759b45e9ba50769281e4825076fa7656f7b2d819cc338f8883745fcbb"
+        proposed_by: lane=q-slotcap22990-0635
+        accepted_by: lane=q-rd9477b-1040
+        accepted_at: '2026-12-28T11:47:02Z'
 requirements:
   - id: req-target-host-cap
     statement: A lane start is refused on the target host when the host already runs its cap of lane units.
