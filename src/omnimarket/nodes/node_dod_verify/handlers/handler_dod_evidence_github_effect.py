@@ -54,6 +54,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 from typing import Final
 from uuid import uuid4
@@ -81,13 +82,8 @@ from omnimarket.models.model_github_gateway_io import (
     ModelMergedPrResult,
     ModelRepoFileResult,
 )
-from omnimarket.nodes.node_dod_verify.handlers.check_run_rules import (
-    _check_run_is_own_or_ambiguous,
-    _is_green_check_run,
-    _latest_check_run,
-)
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
-    REGISTRY_OWNER,
+    _REGISTRY_OWNER,
     DodEvidenceLocalSource,
     canonical_clone,
 )
@@ -118,6 +114,7 @@ from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import 
     ModelTicketMergedPr,
 )
 from omnimarket.nodes.node_dod_verify.services import merged_pr_facts
+from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import parse_change
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import clamp_to_budget
 from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
     REPO_EVIDENCE_CHECK_NAME,
@@ -139,6 +136,13 @@ _HANDLER_ID = "node_dod_verify.dod_evidence_github_effect"
 # ``gh pr checks``-shaped lookups (none as of OMN-15709; kept for parity with
 # historical fixtures/tests that still assert against this constant).
 _GH_CHECK_GREEN_STATES = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
+
+# Raw Checks API ``conclusion`` values (lowercase) that are NOT a failure —
+# OMN-15709's ``commits/{sha}/check-runs`` rollup carries ``status`` +
+# ``conclusion`` separately rather than ``gh pr checks``' single normalized
+# ``state`` string; a run only counts as green when ``status == "completed"``
+# AND its conclusion is one of these.
+_GH_CHECK_RUN_GREEN_CONCLUSIONS = frozenset({"success", "skipped", "neutral"})
 
 # OMN-20838: the local read source (PR watcher state plus canonical clones).
 # A module attribute so a test can substitute a fixture source.
@@ -381,6 +385,93 @@ def _unreachable_remedy_text(cause: EnumEvidenceUnverifiableCause) -> str:
         "returns a bare 404 for a repo absent from the App installation) — "
         "the required-context set was never observed"
     )
+
+
+def _is_green_check_run(run: dict[str, object]) -> bool:
+    """A raw Checks-API check-run is green iff it completed with a
+    non-failing conclusion — the two-field (``status``/``conclusion``)
+    equivalent of ``gh pr checks``' single normalized ``state`` string."""
+    status = str(run.get("status") or "").lower()
+    conclusion = str(run.get("conclusion") or "").lower()
+    return status == "completed" and conclusion in _GH_CHECK_RUN_GREEN_CONCLUSIONS
+
+
+def _latest_check_run_key(run: dict[str, object]) -> tuple[int, str, int]:
+    """Sort key implementing OMN-15852's latest-completed-run-wins ordering
+    for check-runs sharing a single ``(name, sha)`` pair — a rerun creates a
+    NEW check-run object rather than replacing the old one, so the raw
+    Checks API can carry multiple entries for one required context name on
+    one commit.
+
+    Tier 0 (completed): ordered by the run's own ``completed_at``. GitHub's
+    check-run timestamps are fixed-width ISO-8601 UTC (``...Z``), so plain
+    string comparison is chronologically correct — no datetime parsing, no
+    parse-failure branch to fail open through.
+
+    Tier 1 (not completed — queued/in_progress/etc.): sorts AFTER every
+    completed run. A rerun only starts once the prior attempt has finished,
+    so an in-progress run is chronologically the most recent attempt for
+    this context — it must not be shadowed by an earlier COMPLETED run
+    (semantics guard: never credit in-progress).
+
+    Within either tier, ties (identical ``completed_at``, or multiple
+    simultaneously-pending runs) are broken by the greatest ``id`` —
+    GitHub assigns check-run ids in monotonically increasing creation
+    order, which settles the OMN-15446 same-second case independent of
+    fetch/list ordering.
+    """
+    status = str(run.get("status") or "").lower()
+    completed_at = run.get("completed_at")
+    completed_at_str = completed_at if isinstance(completed_at, str) else ""
+    run_id = run.get("id")
+    run_id_int = run_id if isinstance(run_id, int) else -1
+    tier = 0 if status == "completed" else 1
+    return (tier, completed_at_str, run_id_int)
+
+
+def _latest_check_run(
+    runs: list[dict[str, object]],
+) -> dict[str, object] | None:
+    """Collapse ``runs`` (already filtered to a single required-context name
+    on a single commit sha) to the one run that authoritatively represents
+    that context's CURRENT state, per :func:`_latest_check_run_key`. Returns
+    ``None`` for an empty input, matching the "context produced zero runs
+    here" case callers already handle."""
+    if not runs:
+        return None
+    return max(runs, key=_latest_check_run_key)
+
+
+def _check_run_is_own_or_ambiguous(
+    run: dict[str, object],
+    pr_head_branch: str,
+    suite_branch: dict[int, str | None],
+) -> bool:
+    """Whether ``run`` counts toward the PR's OWN evidence rollup.
+
+    OMN-15709 (ruling R-b): ``check_suite.pull_requests[]`` is empty on real
+    GitHub responses (43/43 in the OCC #5745/#5749 trace) and cannot
+    discriminate, so branch attribution is done via the check-run's
+    ``check_suite.id`` resolved against a ``commits/{sha}/check-suites``
+    listing's ``head_branch``. A run is:
+
+    * OWN — its suite resolves to a branch and that branch IS the PR's own
+      ``headRefName``. Included.
+    * AMBIGUOUS — its suite is missing from the listing, has no ``id``, or
+      the listing carries a null/empty ``head_branch`` for it. Attribution
+      cannot be proven either way, so this fails closed and is included
+      (never silently excluded — AC2).
+    * PROVABLY FOREIGN — its suite resolves to a DIFFERENT, known branch.
+      Excluded: a different branch's PASS or FAIL must not influence this
+      PR's own evidence.
+    """
+    suite = run.get("check_suite")
+    suite_id = suite.get("id") if isinstance(suite, dict) else None
+    if isinstance(suite_id, int) and suite_id in suite_branch:
+        branch = suite_branch[suite_id]
+        if branch is not None:
+            return branch == pr_head_branch
+    return True  # ambiguous: unresolved suite id or null head_branch
 
 
 def _read_required_contexts(
@@ -2004,6 +2095,28 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
 
 _GATE_GIT_TIMEOUT_S: Final[int] = 60
 
+_COMMIT_SHA = re.compile(r"[0-9a-fA-F]{40}")
+
+
+def merge_verdict(
+    repo: str, number: int, answer: ModelMergedPrResult | str
+) -> bool | None:
+    """Whether ``repo#number`` is merged, from one gateway answer (OMN-26934).
+
+    ``None`` means unreadable: a text instead of an answer, an answer for another
+    pull request, or a state that contradicts its own merge facts.
+    """
+    if isinstance(answer, str):
+        return None
+    if answer.repo.casefold() != repo.casefold() or answer.pr_number != number:
+        return None
+    if answer.state == "MERGED":
+        sha = answer.merge_commit_sha or ""
+        return True if answer.merged and _COMMIT_SHA.fullmatch(sha) else None
+    if answer.state in ("OPEN", "CLOSED") and not answer.merged:
+        return False
+    return None
+
 
 def _gate_git(repo_path: str, *args: str) -> tuple[int, str]:
     """One read-only git command in ``repo_path``; ``(rc, stdout)``. Never raises."""
@@ -2126,18 +2239,23 @@ class HandlerDurableEvidenceGateEffect:
     def read_change_merged(self, change: str) -> bool | None:
         """Whether a ``delivered_by`` change is merged; ``None`` when unreadable.
 
-        ``change`` is the ``[owner/]repo#n`` form ``delivered_by_entries``
-        admits; a bare repository is one of the registry owner's.
+        A bare repository is one of the registry owner's; another owner's change
+        is not read.
         """
-        repo, _, number = change.partition("#")
-        event = self._lookup(
-            ModelDodEvidenceGithubLookupCommand(
-                operation=EnumDodEvidenceGithubOperation.FETCH_PR_MERGE_STATE,
-                repo=repo if "/" in repo else f"{REGISTRY_OWNER}/{repo}",
-                pr_number=int(number),
-            )
-        )
-        return event.merged if event.resolved else None
+        reference = parse_change(change)
+        if reference is None:
+            return None
+        repo, _, number = reference.partition("#")
+        if "/" not in repo:
+            repo = f"{_REGISTRY_OWNER}/{repo}"
+        if repo.split("/")[0].casefold() != _REGISTRY_OWNER.casefold():
+            return None
+        try:
+            answer = self._github.gateway_merged_pr(repo, int(number))
+        except Exception:
+            logger.warning("merge state of %s is unreadable", reference, exc_info=True)
+            return None
+        return merge_verdict(repo, int(number), answer)
 
 
 __all__ = [

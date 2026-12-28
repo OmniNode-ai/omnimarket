@@ -85,11 +85,19 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/ci/test_repo_evidence_verifier_tag_delivered_by_omn26934.py -k reusable_pin -q -n 0 --no-cov -p no:cacheprovider
         cwd: .
   - id: dod-omn26934-ac4
-    description: "The production gate handler gives the Done gate a merge reader: a merged delivered_by change passes, an open, closed or unreadable one refuses naming the change. Fails at the merge base, where the handler passes no reader."
+    description: "The production gate handler gives the Done gate a merge reader: a merged delivered_by change no longer refuses the ticket, and an open, closed unmerged or unreadable one refuses naming the change. Fails at the merge base, where the handler passes no reader. No second worker has checked this criterion yet."
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC4]
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_dod_verify -q -k live_gate_reads_delivered_by_change
+        cwd: .
+  - id: dod-omn26934-ac4-integration-proof
+    description: "Run the live-gate, verdict and merged_pr read tests at the pushed revision on a lab worker. It binds no criterion."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26934-ac4 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_dod_verify/test_omn26934_live_gate_reads_delivered_by_change.py tests/nodes/node_dod_verify/test_omn26934_merge_verdict.py tests/nodes/node_github_repo_gateway_effect/test_omn26934_merged_pr_facts.py -q --no-cov
         cwd: .
