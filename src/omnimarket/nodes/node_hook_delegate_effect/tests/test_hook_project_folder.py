@@ -955,6 +955,7 @@ _SLOW = {
     "colours": "password\x1b[0m\nis\x1b[0m\n" * (_MANY // 20),
     "colours_written": "password\\e[0m\nis\\e[0m\n" * (_MANY // 22) + "password\\e[0m",
     "colours_and_signs": "password\\e[0m\n=\\e[0m\n" * (_MANY // 21) + "password",
+    "colours_and_escapes": "pass\x1b[mword\\t\nis%0A\x1b[m\n" * (_MANY // 24),
     "colours_in_names": "pass\x1b[mword\nis\n" * (_MANY // 15),
     "small_tables_apart": "x\n" + "k\tpwd\n\t\n\n" * (_MANY // 9),
     "table_of_short_keys": "a,api_key\n" + "a,ab12cd\n" * (_MANY // 9),
@@ -1530,8 +1531,9 @@ def test_file_contents_a_named_password_behind_an_escape_is_hidden(
         ("\x1b[0m\x1b[1m\x1b[31m", "\x1b[0m"),
         ("\\u001b[1;31m", "\\u001b[0m"),
         (f"\\033[{_TWO_COLOURS}m", "\\033[0m"),
+        ("\\\\u001b[1;31m", "\\\\\\\\u001b[0m"),
     ],
-    ids=["grep", "ripgrep", "json", "shell"],
+    ids=["grep", "ripgrep", "json", "shell", "json_in_json"],
 )
 @pytest.mark.parametrize(
     ("line", "secret"),
@@ -1557,26 +1559,30 @@ def test_file_contents_a_secret_with_a_colour_inside_is_hidden(
     assert result.split("\n")[::2] == ["first", "last"]
 
 
-_KEY_LINES = "\n".join(f"{at:02}{_RANDOM[at % 9 :]}{_RANDOM}"[:64] for at in range(26))
+_LONG_KEY = "\n".join(f"{at:02}{_RANDOM[at % 9 :]}{_RANDOM}"[:64] for at in range(26))
 
 
 @pytest.mark.parametrize(
     ("on", "off"),
-    [("\x1b[01;31m\x1b[K", "\x1b[m\x1b[K"), ("\\e[1;31m", "\\e[0m")],
-    ids=["raw", "written"],
+    [
+        ("\x1b[01;31m\x1b[K", "\x1b[m\x1b[K"),
+        ("\\e[1;31m", "\\e[0m"),
+        ("\\\\e[1;31m", "\\\\e[0m"),
+    ],
+    ids=["raw", "written", "written_twice"],
 )
 @pytest.mark.parametrize(
     ("text", "secret"),
     [
         (
-            f"-----BEGIN RSA <PRIVATE KEY>-----\n{_KEY_LINES}\n-----END RSA PRIVATE KEY-----",
-            _KEY_LINES,
+            f"-----BEGIN RSA <PRIVATE KEY>-----\n{_LONG_KEY}\n-----END RSA PRIVATE KEY-----",
+            _LONG_KEY,
         ),
         (
-            f"-----<BEGIN> OPENSSH PRIVATE KEY-----\n{_KEY_LINES}\n-----END OPENSSH PRIVATE KEY-----",
-            _KEY_LINES,
+            f"-----<BEGIN> OPENSSH PRIVATE KEY-----\n{_LONG_KEY}\n-----END OPENSSH PRIVATE KEY-----",
+            _LONG_KEY,
         ),
-        (f"<Private-Lines>: 26\n{_KEY_LINES}\nPrivate-MAC: 00", _KEY_LINES),
+        (f"<Private-Lines>: 26\n{_LONG_KEY}\nPrivate-MAC: 00", _LONG_KEY),
         (f"<requirepass> {_SHORT}", _SHORT),
         (f'cmd = ["mysql", "--<password>", "{_SHORT}"]', _SHORT),
         (f"args:\n  - --<password>\n  - {_SHORT}", _SHORT),

@@ -149,7 +149,7 @@ _GOES_ON_BELOW = ("+", "||", "??", "? ", ": ", ".concat", "or ")
 #: Line breaks that ``split("\n")`` leaves in a line. They are asked as spaces.
 _OTHER_BREAKS = str.maketrans(dict.fromkeys("\x1c\x1d\x1e\x85\u2028\u2029", " "))
 #: A colour, raw or as code writes it. It may stand inside a key or its name.
-_COLOURS = re.compile(r"(?:\x1b|\\(?i:x1b|u001b|0?33|e))\[[\d;:?]{0,80}[A-Za-z]")
+_COLOURS = re.compile(r"(?:\x1b|\\{1,4}(?i:x1b|u001b|0?33|e))\[[\d;:?]{0,80}[A-Za-z]")
 #: Another sign written in letters and digits, as in ``\\nghp_...``. A key right behind it
 #: does not start a word, so it is also looked for with a space there.
 _ESCAPES = re.compile(
