@@ -5,8 +5,8 @@ ticket_id: OMN-28681
 title: "A delegation request command that writes no row by design stops logging an error"
 summary: >-
   The delegation projection writer holds a request command's prompt and writes no row. It is to answer such a delivery
-  with the declared reason skipped, and only such a delivery. This change carries the checks and the generated frame of
-  that one decision; the decision's body and the writer's call of it are still open.
+  with the declared reason skipped, and only such a delivery. This change carries the decision, the writer's call of it
+  and the checks of both.
 delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
@@ -45,6 +45,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes -q --no-cov -n 0 -p no:randomly -k request_noop_runtime_entry
+        cwd: .
+  - id: dod-omn28681-writer-faults
+    description: >-
+      Deliveries through the writer's real entry, twice in a row, from two threads and after an exception, with the
+      provider wired by its plugin, absent and failing.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_projection_request_noop_compute/test_request_noop_runtime_entry_builder.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn28681-deploy-head-content
     description: >-

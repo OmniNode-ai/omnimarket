@@ -1,0 +1,157 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Handler of node_projection_request_noop_compute."""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING
+
+from omnimarket.enums.enum_request_noop import EnumRequestNoop
+from omnimarket.models.model_projection_request_noop import (
+    ModelProjectionRequestNoopComputeRequest,
+    ModelProjectionRequestNoopComputeResult,
+    ModelRequestNoopFacts,
+)
+from omnimarket.protocols.protocol_projection_request_noop import (
+    ProtocolProjectionRequestNoop,
+)
+
+if TYPE_CHECKING:
+    from omnibase_core.models.runtime.model_domain_plugin import (
+        ModelDomainPluginConfig,
+        ModelDomainPluginResult,
+    )
+
+logger = logging.getLogger(__name__)
+
+PLUGIN_ID = "projection_request_noop"
+# The registry's key: typed as a plain class, since a protocol is abstract.
+_DECISION: type = ProtocolProjectionRequestNoop
+
+
+class HandlerProjectionRequestNoopCompute:
+    """Handler of the node."""
+
+    def handle(
+        self,
+        request: ModelProjectionRequestNoopComputeRequest,
+    ) -> ModelProjectionRequestNoopComputeResult:
+        request_noop_value = request_noop(
+            facts=request.facts,
+        )
+        return ModelProjectionRequestNoopComputeResult(
+            request_noop=request_noop_value,
+        )
+
+
+def request_noop(
+    facts: ModelRequestNoopFacts,
+) -> EnumRequestNoop:
+    """Say whether a delivery that wrote no row did so by design.
+
+    The facts of one delivery: is_request, the delivery is the delegation
+    request command; projected, something was written; has_tenant, a tenant
+    is known for it; has_run_id, it names the run (the non-blank
+    correlation_id the prompt is held under); has_prompt, it carries a
+    non-blank prompt; held, its prompt is kept in the hold.
+
+    Answer ATTEST_SKIPPED only when is_request is true, projected is false,
+    has_tenant is true, has_run_id is true, has_prompt is true and held is
+    true. Every other combination of the six facts answers SAY_NOTHING.
+    """
+    if (
+        facts.is_request
+        and not facts.projected
+        and facts.has_tenant
+        and facts.has_run_id
+        and facts.has_prompt
+        and facts.held
+    ):
+        return EnumRequestNoop.ATTEST_SKIPPED
+    return EnumRequestNoop.SAY_NOTHING
+
+
+class PluginProjectionRequestNoop:
+    """Registers the handler above under ``ProtocolProjectionRequestNoop``.
+
+    A domain plugin, found through the ``onex.domain_plugins`` entry point. It
+    opens nothing, subscribes to nothing and holds no rule.
+    """
+
+    @property
+    def plugin_id(self) -> str:
+        return PLUGIN_ID
+
+    @property
+    def display_name(self) -> str:
+        return "Projection Request No-op"
+
+    def should_activate(self, _config: ModelDomainPluginConfig) -> bool:
+        return True
+
+    async def initialize(
+        self, _config: ModelDomainPluginConfig
+    ) -> ModelDomainPluginResult:
+        return self._done("nothing to initialize")
+
+    async def wire_handlers(
+        self, config: ModelDomainPluginConfig
+    ) -> ModelDomainPluginResult:
+        """Register the decision's handler under its protocol."""
+        from omnibase_core.models.runtime.model_domain_plugin import (
+            ModelDomainPluginResult,
+        )
+
+        registry = config.container.service_registry
+        if registry is None:
+            logger.warning("ServiceRegistry unavailable, no-op decision not registered")
+            return ModelDomainPluginResult.skipped(
+                plugin_id=self.plugin_id, reason="ServiceRegistry not available"
+            )
+        try:
+            await registry.register_instance(
+                _DECISION, HandlerProjectionRequestNoopCompute()
+            )
+        except Exception as exc:
+            logger.exception("Failed to register ProtocolProjectionRequestNoop")
+            return ModelDomainPluginResult.failed(
+                plugin_id=self.plugin_id, error_message=str(exc)
+            )
+        return ModelDomainPluginResult(
+            plugin_id=self.plugin_id,
+            success=True,
+            message="ProtocolProjectionRequestNoop provider registered",
+            services_registered=[ProtocolProjectionRequestNoop.__name__],
+        )
+
+    async def wire_dispatchers(
+        self, _config: ModelDomainPluginConfig
+    ) -> ModelDomainPluginResult:
+        return self._skipped("provider-only plugin; no dispatch routes")
+
+    async def start_consumers(
+        self, _config: ModelDomainPluginConfig
+    ) -> ModelDomainPluginResult:
+        return self._skipped("provider-only plugin; no topic subscriptions")
+
+    async def shutdown(
+        self, _config: ModelDomainPluginConfig
+    ) -> ModelDomainPluginResult:
+        return self._done("nothing to close")
+
+    def _done(self, message: str) -> ModelDomainPluginResult:
+        from omnibase_core.models.runtime.model_domain_plugin import (
+            ModelDomainPluginResult,
+        )
+
+        return ModelDomainPluginResult(
+            plugin_id=self.plugin_id, success=True, message=message
+        )
+
+    def _skipped(self, reason: str) -> ModelDomainPluginResult:
+        from omnibase_core.models.runtime.model_domain_plugin import (
+            ModelDomainPluginResult,
+        )
+
+        return ModelDomainPluginResult.skipped(plugin_id=self.plugin_id, reason=reason)

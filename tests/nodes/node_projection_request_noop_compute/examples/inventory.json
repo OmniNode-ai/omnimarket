@@ -1,10 +1,11 @@
 {
-  "note": "Programs wrote the structure. The one decision, request_noop, has no body yet. No model was called for code.",
+  "note": "Programs wrote the structure, a lab model wrote the body of the one decision, and the lines listed under hand_written_lines are by hand.",
   "run": [
     "frame program (node_node_frame_compute) on frame_request.json gives frame_output.json",
     "move_to_shared.py shared_request.json frame_output.json gives shared_output.json",
     "write_node_documents.py documents_request.json shared_output.json gives documents_output.json",
-    "--apply <root> writes the files; --check <root> names every file that differs"
+    "--apply <root> writes the files; --check <root> names every file that differs",
+    "the body of request_noop is the function in the model's answer, put in place of the frame's open function"
   ],
   "generated_files": [
     {
@@ -39,8 +40,10 @@
       "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
       "program": "frame program, then move_to_shared.py",
       "request": "frame_request.json, shared_request.json",
-      "sha256": "30b09065a44b07673139607eb2cd37837aea2cbcda15a568c7aeb9809ea0064f",
-      "hand_lines": 0
+      "sha256": "d9a6db8655ded426473253817279502d760b8404222f131b779149f3624cf4a0",
+      "hand_lines": 0,
+      "frame_sha256": "30b09065a44b07673139607eb2cd37837aea2cbcda15a568c7aeb9809ea0064f",
+      "named_body": "request_noop"
     },
     {
       "file": "src/omnimarket/protocols/protocol_projection_request_noop.py",
@@ -113,17 +116,12 @@
       "why": "the Protocol and the written rule, from the earlier change"
     },
     {
-      "file": "pyproject.toml",
-      "lines": 1,
-      "why": "the onex.nodes entry point of the node"
-    },
-    {
       "file": "inventory.json",
       "lines": "all",
       "why": "this inventory"
     },
     {
-      "file": "the decision and delivery test files and their two duration entries",
+      "file": "the frozen decision and runtime entry tests and their duration entries",
       "lines": "not structure",
       "why": "checks written apart from the structure; no program above writes them"
     }
@@ -132,8 +130,66 @@
     "node_contract_serialize_compute": "its document holds a metadata block and advanced_features (retry and breaker numbers) and no input_model, output_model or handler, so nothing of it would survive"
   },
   "open": [
-    "the body of request_noop",
-    "the writer does not ask the decision yet and no provider is registered; documents_request.json names the writer as caller, which holds only once that caller is in the same change",
-    "the decision test imports the models from the node's old place; only import lines need to move"
+    "the count in the running factory"
+  ],
+  "decision": {
+    "function": "request_noop",
+    "written_by": "a lab model",
+    "tries": 1,
+    "repairs": 0,
+    "question_sha256": "df4c0737d2a43541f02dbdf131b234994098847a51757d50343bf99da62de574",
+    "answer_sha256": "572d07d4c520c39b4714753f90ea1873aa682dbc2530fe2510b5dff5b91ab1de",
+    "tokens_in": 840,
+    "tokens_out": 294,
+    "expected_answer_tokens": 305,
+    "size_limit": "unknown",
+    "lines": "63-72"
+  },
+  "hand_written_lines": [
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/cloud_run_prompt_store.py",
+      "lines": "16,31-34,84-85,90,103,135-138,140,143-156",
+      "why": "the store says whether it kept the prompt; the capture returns the facts it computes; the tenant hold moved out"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "5,9-15,23-26,37-43,48-52,75-90,98-101,112,149-187",
+      "why": "one slot per delivery; the tenant hold moved here from the helper module; the runner leaves the facts in it; the writer takes the container, asks the service and writes the reason"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
+      "lines": "6-8,16-30,74-158",
+      "why": "the provider plugin, which holds no rule, its imports and the lookup key; added after the frame"
+    },
+    {
+      "file": "pyproject.toml",
+      "lines": "1489,2122-2123",
+      "why": "the node's and the plugin's entry points"
+    },
+    {
+      "file": "tests/chains/test_event_chain_gate_projection_write.py",
+      "lines": "183,533",
+      "why": "a real container instead of none"
+    },
+    {
+      "file": "tests/nodes/node_projection_delegation/test_delegation_runtime_writer.py",
+      "lines": "32,149,217",
+      "why": "a real container at construction"
+    },
+    {
+      "file": "tests/unit/nodes/node_projection_delegation/test_boundary_failure_ack_omn27557.py",
+      "lines": "19,109,128,169",
+      "why": "a real container at construction"
+    },
+    {
+      "file": "tests/nodes/node_projection_request_noop_compute/test_request_noop_runtime_entry_builder.py",
+      "lines": "1-451",
+      "why": "more deliveries, written by the builder of the caller"
+    },
+    {
+      "file": "contracts/OMN-28681.yaml",
+      "lines": "8-9,49-59",
+      "why": "summary and one evidence item"
+    }
   ]
 }
