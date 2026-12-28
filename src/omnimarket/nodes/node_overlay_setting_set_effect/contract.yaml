@@ -92,6 +92,20 @@ settable_settings:
     path: file_entry_budget
     document_model: "omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_settings:ModelLabWorkSettings"
     first_document: {}
+  # OMN-28167: the folder on a lab host's RAM mount and the bytes one run may hold there. With either one unset every
+  # lab test run uses the drive.
+  - overlay_id: node_lab_work_unit_effect
+    loader_asserted: false
+    key: ram_root
+    path: ram_root
+    document_model: "omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_settings:ModelLabWorkSettings"
+    first_document: {}
+  - overlay_id: node_lab_work_unit_effect
+    loader_asserted: false
+    key: ram_share_bytes
+    path: ram_share_bytes
+    document_model: "omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_settings:ModelLabWorkSettings"
+    first_document: {}
   # OMN-17427: the Concord bridge's settings (namespace, images, delivery and reconnect times, backup). The node's contract
   # holds the defaults; the document holds only what differs from them.
   - overlay_id: node_concord_bridge_effect

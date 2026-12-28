@@ -4,14 +4,18 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC119: the file-entry budget of a lab test run is read from the settings store record the node
-  contract names, not from a folder of the secrets store.
-delivers: ["AC119"]
+  This change delivers AC124: a placed lab test run writes its temp folder and package environment under the stored RAM
+  root, falls back to the drive with a word in its receipt, and keeps its work tree on the drive.
+delivers: ["AC124"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn28167-ram-lane-work:
+      - label: AC124
+        criterion_hash: 'sha256:94bff55de630f4d57fc8a7ae0ea558b29d4b1704c4a3376219f6dcd890e4bb25'
+        proposed_by: 'lane=q-ramwrite28167-1835'
     dod-omn28167-budget-from-the-settings-record:
       - label: AC119
         criterion_hash: 'sha256:f5cb05a76975e4fe8a25313002736979d637de11b096258d4f5315af0975d7cd'
@@ -139,6 +143,11 @@ requirements:
     acceptance:
       - id: "AC119"
         statement: "AC119: isolated: the file-entry budget of a lab test run is read from the settings store record the node contract names and the settings command declares, not from a folder of the secrets store; a record without the key, or a store that cannot be read, runs the test and says which -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect/test_file_budget_settings_record_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-ram-lane-work"
+    statement: "The temp folders and package environments of a lab test run go to RAM, and nothing that is the only copy of work does."
+    acceptance:
+      - id: "AC124"
+        statement: "AC124: isolated: on the lab hosts that declare a RAM mount the test temp folders and package environments of a lab lane are written to a size-limited tmpfs, a lane over its share falls back to disk with a word in its receipt, and no folder that holds the only copy of the work of a lane lies on tmpfs -- falsifier: uv run pytest tests/nodes/test_lab_host_ram_lane_work_omn28167.py -q"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -387,4 +396,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_work_unit_effect/test_file_budget_settings_record_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-ram-lane-work"
+    description: >-
+      One RAM folder per run, removed however the run ends; root and share are stored settings; over share, no mount and
+      no room run on the drive and say so; the memory limit grows or the start is refused; emptying the root keeps every
+      commit; the receipt names the bytes. The test file does not exist at the merge base, so the check fails there.
+    source: "manual"
+    binds_ac: ["AC124"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/test_lab_host_ram_lane_work_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."

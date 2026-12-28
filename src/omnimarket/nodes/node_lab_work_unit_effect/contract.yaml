@@ -69,6 +69,10 @@ handler_routing:
       handler:
         name: "HandlerHostCapacityAdvertiseEffect"
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_host_capacity_advertise_effect"
+    - operation: "run_lab_work_process"
+      handler:
+        name: "HandlerLabWorkProcessEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_process_effect"
 # Where the lab can see this node run (OMN-28118).
 lab_proof_surface:
   runs_by: host_unit
@@ -147,6 +151,20 @@ test_run:
     key: file_entry_budget
   budget_poll_seconds: 2
   budget_exceeded_reason: file-entry-budget-exceeded
+# A run's temp folder and package environment go under the host's RAM mount when
+# the settings record holds both the root and the share per run (OMN-28167). The
+# folder there is one per run and may be emptied at any moment: work trees, bare
+# caches, logs and state stay under the work root on the drive. A run over its
+# share, or a host without the mount, runs on the drive and its receipt says so.
+ram_run:
+  overlay_id: node_lab_work_unit_effect
+  root_key: ram_root
+  share_key: ram_share_bytes
+  folder: lab-work
+  # Kinds a second attempt on the drive is safe for; a pytest argv counts too.
+  restartable_kinds: [test, build, lint]
+  poll_seconds: 2
+  memory_set_timeout_seconds: 30
 metadata:
   transport_type: kafka
   description: "Lab work unit effect, hosted by a serve process on each pool host and reached over the bus"
