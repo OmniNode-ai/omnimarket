@@ -53,6 +53,7 @@ class ModelBatchPullSettings(BaseModel):
     session_topic: str = Field(min_length=1)
     response_topic: str = Field(min_length=1)
     attached_window_s: float = Field(gt=0)
+    away_window_s: float = Field(gt=0)
     max_records: int = Field(ge=1)
     max_wait_s: float = Field(ge=0)
     max_response_bytes: int = Field(gt=0)

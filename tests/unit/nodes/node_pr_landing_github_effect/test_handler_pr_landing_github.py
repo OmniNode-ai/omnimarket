@@ -163,8 +163,6 @@ async def test_enqueue_reads_first_then_enqueues_at_the_expected_head() -> None:
     ("scenario", "reason"),
     [
         ("arm_auto_merge_refused_draft", EnumPrLandingGithubFailureReason.DRAFT),
-        ("arm_auto_merge_refused_hold_label", EnumPrLandingGithubFailureReason.HELD),
-        ("arm_auto_merge_refused_hold_title", EnumPrLandingGithubFailureReason.HELD),
         (
             "arm_auto_merge_refused_head_moved",
             EnumPrLandingGithubFailureReason.HEAD_MOVED,
@@ -250,7 +248,7 @@ _MUTATION_OK = ModelGithubHttpResponse(
         )
     ),
 )
-async def test_p1_the_arm_mutation_is_sent_only_when_neither_draft_nor_held(
+async def test_p1_the_arm_mutation_is_sent_only_when_not_draft(
     draft: bool, labels: tuple[str, ...], title: str
 ) -> None:
     transport = _ScriptedTransport(
@@ -264,9 +262,9 @@ async def test_p1_the_arm_mutation_is_sent_only_when_neither_draft_nor_held(
         gate_facts_factory=lambda _: passing_gate_facts(),
         command_pending=pending_command(command),
     ).handle(command)
-    held = bool({"do-not-merge", "WIP"} & set(labels)) or title != "feat: a change"
+    # A hold word in the title or a label stops nothing (OMN-28628).
     mutation_sent = len(transport.sent) == 2
-    assert mutation_sent is (not draft and not held)
+    assert mutation_sent is (not draft)
     assert isinstance(result, ModelPrLandingGithubCompleted) is mutation_sent
 
 

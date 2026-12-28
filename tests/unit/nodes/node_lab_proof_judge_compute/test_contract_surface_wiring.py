@@ -277,3 +277,67 @@ def test_merge_commit_judges_only_what_the_merge_authored(
     git("add", "--", str(brought_in))
     assert judge.main(command) == 1
     assert "REFUSED node_brought_in_effect" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("changed", "touches"),
+    [
+        ("tests/test_handler.py", False),
+        ("tests/fixtures/recorded.json", False),
+        ("node_tests/conftest.py", False),
+        ("node_tests/test_handler.py", False),
+        ("contract.yaml", True),
+        ("handlers/handler_example.py", True),
+        ("metadata.yaml", True),
+        # Production names the test-side definition also matches.
+        ("handlers/handler_customer_path_container_test.py", True),
+        ("models/model_customer_path_container_test.py", True),
+    ],
+)
+def test_a_test_side_path_alone_does_not_touch_its_node(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    changed: str,
+    touches: bool,
+) -> None:
+    """The hook (index) and CI (diff) judge the same nodes, in both directions."""
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args: str) -> None:
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "core.hooksPath=/dev/null",
+                *args,
+            ],
+            check=True,
+            env=scrub_git_location_env(os.environ),
+        )
+
+    node = Path("src/omnimarket/nodes/node_example_effect")
+    node.mkdir(parents=True)
+    (node / "contract.yaml").write_text("runtime_profiles: [effects]\n")
+    git("init", "-q")
+    git("add", "--", str(node))
+    git("commit", "-qm", "base")
+
+    path = node / changed
+    path.parent.mkdir(parents=True, exist_ok=True)
+    previous = path.read_text() if path.exists() else ""
+    path.write_text(previous + "# changed\n")
+    git("add", "--", str(path))
+    expected = 1 if touches else 0
+    assert judge.main(["contract-surface", *_hook_flags(), str(path)]) == expected
+    # pre-commit passes no filename for a deletion, so the diff alone must agree.
+    assert judge.main(["contract-surface", *_hook_flags()]) == expected
+    git("commit", "-qm", "change")
+    assert judge.main(["contract-surface", "--changed-since", "HEAD~1"]) == expected
+    assert ("REFUSED node_example_effect" in capsys.readouterr().err) == touches

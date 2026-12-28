@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28614
+title: "A failed workflow terminal event that names a tenant ends only that tenant's run"
+summary: >-
+  The gateway terminal writer keeps the tenant a publisher-malformed terminal names and looks the run up by the pair of
+  tenant and correlation id. The correlation id alone is used only for an event that names no tenant, while one tenant
+  holds it. AC2 (the reading on a running lab lane) is not delivered here.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28614-ac1-named-tenant:
+      - label: AC1
+        criterion_hash: "sha256:714a4e9d537ae2b9ee3cc679344617ffb63d6f16277b4d028398a15e4c74c05c"
+        proposed_by: lane=q-tenantterminal28614-1001
+        accepted_by: lane=q-rd9378-1050
+        accepted_at: '2026-12-27T11:13:32Z'
+requirements:
+  - id: req-omn28614-named-tenant
+    statement: "A failed workflow terminal event ends only the named tenant's run."
+    acceptance:
+      - id: AC1
+        statement: "AC1: isolated: a failed workflow terminal event that names a tenant ends only that tenant's run, on both failure topics, and the lookup on the run number alone is used only for an event that names no tenant while one tenant holds the number -- falsifier: uv run pytest tests/nodes/node_gateway_workflow_terminal_effect/test_failed_event_tenant_omn17061.py -q fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: "Two tenants, both directions, both failure topics; red at the merge base."
+    command: uv run pytest tests/nodes/node_gateway_workflow_terminal_effect/test_failed_event_tenant_omn17061.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28614-ac1-named-tenant
+    description: "A named tenant ends its own run only, on both failure topics."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_gateway_workflow_terminal_effect/test_failed_event_tenant_omn17061.py -q --no-cov
+        cwd: .
+  - id: dod-omn28614-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head: the writer of the refused-command terminal carries the tenant.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_gateway_workflow_terminal_effect/handlers/handler_gateway_workflow_terminal.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | sed -n '/def _malformed_command_update/,/def _publish_dead_letter/p' | grep 'tenant_id=tenant_id,' > /dev/null"
+        cwd: .
+  - id: dod-omn28614-integration-proof
+    description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28614 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_gateway_workflow_terminal_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

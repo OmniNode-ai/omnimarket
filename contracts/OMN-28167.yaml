@@ -4,13 +4,35 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC32: a host on battery stops itself by its own declared charge and runtime limits, read from the
-  settings store, and not by the low-battery flag of its UPS. It also delivers AC34: the net unit installer takes a GPU
-  power limit from the settings store over any number the units file carries.
-delivers: ["AC32", "AC34"]
+  This change delivers AC63: a delegation that runs in its caller's own process reads the customer-slot reserve from the
+  lane's snapshot store and names a slot outside it.
+delivers: ["AC63"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28167-stall-alert-logs-once:
+      - label: AC42
+        criterion_hash: 'sha256:889b23ac797a1c49842c138052fd94b4cd4d26b98f30e117ef5c3a9f61226fdb'
+        accepted_by: 'lane=reader-0518'
+        accepted_at: '2026-12-27T06:53:08Z'
+    dod-omn28167-cap-node-stored-limit:
+      - label: AC62
+        criterion_hash: 'sha256:1c90cd6935d5229acf4bf27a6e3ab59bda008b35b8501c0f932b56ca2b69a3a2'
+        accepted_by: 'lane=q-rd9261b-0944'
+        accepted_at: '2026-12-27T10:15:33Z'
+    dod-omn28167-reserve-settable:
+      - label: "AC64"
+        criterion_hash: "sha256:132e5160009f5c3c073a05ccd0afa11b07a9882ae7f2084a055b443cfa8affd6"
+        proposed_by: "lane=reason2-2010"
+        accepted_by: "lane=q-fwreada9333-0748"
+        accepted_at: "2026-12-27T08:17:27Z"
+    dod-omn28167-in-process-house-slot:
+      - label: AC63
+        criterion_hash: 'sha256:c2d26173196106bd175b4a79d51cb65c43cc0187d6e0c98a29541f32a48f48cd'
+        accepted_by: 'lane=q-rd9254-1955'
+        accepted_at: '2026-12-27T23:44:15Z'
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
@@ -29,6 +51,10 @@ requirements:
     acceptance:
       - id: "AC7"
         statement: "AC7: isolated: with customer_reserved_slots set to 1 in the settings store, a request of the house tenant to a server of two slots names a slot outside the reserve and a request of any other tenant names none; with the contract default 0, with no store, or with a server that states no slot count, the body is unchanged -- falsifier: uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q in omnimarket fails at the merge base and passes on the change"
+      - id: "AC64"
+        statement: "AC64: isolated: the settings command declares customer_reserved_slots of node_llm_delegation_call_effect, so that the first set creates the record a delegation reads and a count the reader cannot use is refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_customer_reserved_slots_setting_omn18925.py -q in omnimarket fails at the merge base and passes on the change"
+      - id: "AC63"
+        statement: "AC63: isolated: a delegation that runs in its caller's own process, which declares no settings store, reads the customer-slot reserve from the lane's snapshot store, searched where the settings get command searches, and names a slot outside it; a declared store is read before the lane's; a reserve that cannot be read keeps the number of places the node contract states -- falsifier: uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q --no-cov in omnimarket fails at the merge base and passes on the change"
   - id: "req-omn28167-late-answer-kept"
     statement: "The delegate-skill time budget is a measured setting and a late answer is kept."
     acceptance:
@@ -94,12 +120,33 @@ requirements:
     acceptance:
       - id: "AC34"
         statement: "AC34: isolated: the net unit installer takes a GPU power limit from the settings store, by host and card name, over any number the units file carries, and refuses a card with no stored limit -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-stall-alert-logs-once"
+    statement: "A stall alert that cannot be published says so once per key, not on every window."
+    acceptance:
+      - id: "AC42"
+        statement: "AC42: isolated: the consumer flow stall alert logs a publish that fails once per idempotency key, and once when publishing for that consumer and topic succeeds again, while the terminal event still records every delivery -- falsifier: uv run pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q -k once_per_key in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-cap-node-reads-the-stored-limit"
+    statement: "A run of the power cap node holds each card to the limit the settings store holds."
+    acceptance:
+      - id: "AC62"
+        statement: "AC62: isolated: node_gpu_power_caps_effect takes each card's limit from the settings record gpu_power_limits, over any number the units file carries, and refuses a card with no stored limit before any write -- falsifier: uv run pytest tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn28167-cap-node-stored-limit"
+    description: >-
+      A units file that carries 500 and a store that holds 300 sets 300; a unit with no number takes the store's; a card
+      or host with no stored limit, an unanswered store and a limit outside the card's range write nothing; the default
+      reader is the installer's. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC62"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28167-backup-must-succeed"
     description: >-
       A required CronJob that is stale, never succeeded or absent alarms once; a recent success and a new CronJob not
@@ -281,7 +328,8 @@ dod_evidence:
           tests/nodes/node_failure_alarm_router_effect/test_host_unit_restarts_omn28167.py tests/nodes/node_host_installer_net_units/test_host_net_units_card_budget_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_low_battery_omn28167.py
-          tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py -q --no-cov
+          tests/nodes/node_host_installer_net_units/test_host_net_units_power_limits_omn28167.py
+          tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q --no-cov
         cwd: "."
   - id: "dod-omn28167-volume-walk-kept"
     description: "A finished run folder is walked once; a held or changed one again; the unit reads at the idle io class."
@@ -290,4 +338,34 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_lab_run_walk_kept_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-stall-alert-logs-once"
+    description: >-
+      Three windows with no channel write one ERROR, a new renotify key one more, and the first publish one recovery
+      line. At the merge base every window writes an ERROR, so the check fails there.
+    source: "manual"
+    binds_ac: ["AC42"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -p no:randomly -k once_per_key"
+        cwd: "."
+  - id: "dod-omn28167-reserve-settable"
+    description: >-
+      The settings command declares the reserve count: the first set creates the record a delegation reads, and a count the
+      reader cannot use is refused. All four tests fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC64"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_overlay_setting_set_effect/test_customer_reserved_slots_setting_omn18925.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-in-process-house-slot"
+    description: >-
+      With no declared store, the lane store's reserve is named by both chat body builders; a declared store is read
+      before the lane's; a store that does not answer keeps a slot; a lane store with no record says so.
+    source: "manual"
+    binds_ac: ["AC63"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q --no-cov -p no:randomly"
         cwd: "."
