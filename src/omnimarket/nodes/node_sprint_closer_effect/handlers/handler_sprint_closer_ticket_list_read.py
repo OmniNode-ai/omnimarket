@@ -7,7 +7,8 @@ writer's state document beside it, and the list file's write time. The writer co
 ticket system refuses, so the write time alone would make it fresh. It writes a marker holding the previous good read,
 then the list, then the new state, so a state read before the list never says it is newer than it is. A list or a state
 that is absent or unreadable, a list older than the stored age or dated after now, and one that holds a ticket twice are
-not used.
+not used. Neither is a list the state does not describe, by the writer's own proof, nor one with no whole reading
+behind it: the writer keeps a first read that stopped at its page limit as a partial list with a fresh read time.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from omnimarket.models.model_linear_snapshot import (
     ModelLinearSnapshot,
     ModelLinearSnapshotState,
 )
+from omnimarket.nodes.node_linear_snapshot_effect import snapshot_publication
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_live_approval import (
     read_stored,
 )
@@ -123,6 +125,23 @@ class HandlerSprintCloserTicketListRead:
         if twice:
             return ModelTicketListRead(
                 unread=f"{newest.name} holds {', '.join(twice)} more than once"
+            )
+        # The writer's own two facts about the pair read above: the state describes this list, and a whole reading of the
+        # tickets stands behind it (a full read time of zero is its mark for none).
+        try:
+            described = snapshot_publication.matches_generation(
+                newest, state_body, body
+            )
+        except (OSError, ValueError):
+            described = False
+        if not described:
+            return ModelTicketListRead(
+                unread=f"{STATE_FILE} does not describe {newest.name}"
+            )
+        if datetime.fromisoformat(state.last_full_read_at).timestamp() <= 0:
+            return ModelTicketListRead(
+                unread=f"{newest.name} has no whole reading behind it (state {state.last_attempt_status}"
+                f": {state.last_attempt_reason})"
             )
         return ModelTicketListRead(
             snapshot=snapshot,

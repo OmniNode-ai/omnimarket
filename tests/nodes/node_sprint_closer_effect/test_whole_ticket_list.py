@@ -588,7 +588,7 @@ def test_ticket_list_unread_by_the_writers_state_ends_run_once_as_failed(
 def test_ticket_list_unread_by_the_writers_state_at_no_step_of_a_publication(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The real writer, read after each file it writes: the old instant until the new state is in place."""
+    """The real writer, read after each file it writes: unread until its state describes the list again."""
     later = T0 + timedelta(minutes=2)
     seed(tmp_path)
     _DECLARED.append(_stored_age())
@@ -609,5 +609,30 @@ def test_ticket_list_unread_by_the_writers_state_at_no_step_of_a_publication(
     names = [name for name, _ in seen]
     assert names[0] == names[-1] == STATE_NAME
     assert f"linear-{T0.date()}.json" in names[1:-1]
-    assert [instant for _, instant in seen[:-1]] == [_stamp(T0)] * (len(seen) - 1)
+    assert [instant for _, instant in seen[:-1]] == [None] * (len(seen) - 1)
     assert seen[-1][1] == _stamp(later)
+
+
+def test_ticket_list_unread_when_the_first_read_stopped_at_the_page_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real writer keeps the first pages as a partial list with a fresh read; that list is not the whole one."""
+    result = run(tmp_path, Script(page([node(1)], more=True)), Clock(T0), max_pages=1)
+    assert result.status == "partial"
+    monkeypatch.setattr(HandlerSprintCloserTicketListRead, "_now", lambda _self: T0)
+    os.utime(result.path, (T0.timestamp(), T0.timestamp()))
+    assert "partial" in _unread(tmp_path, _stored_age())
+
+
+def test_ticket_list_unread_when_the_newest_list_is_not_the_one_the_state_describes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A state younger than the list beside it says nothing about that list."""
+    seed(tmp_path)
+    monkeypatch.setattr(HandlerSprintCloserTicketListRead, "_now", lambda _self: T0)
+    listed_path = tmp_path / f"linear-{T0.date()}.json"
+    other = tmp_path / f"linear-{T0.date() + timedelta(days=1)}.json"
+    other.write_text(_snapshot(_merged(9)).model_dump_json(by_alias=True), "utf-8")
+    for path in (listed_path, other):
+        os.utime(path, (T0.timestamp(), T0.timestamp()))
+    assert "does not describe" in _unread(tmp_path, _stored_age())
