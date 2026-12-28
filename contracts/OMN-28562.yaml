@@ -8,8 +8,10 @@ summary: >-
   revision decides and anything unproven is unread, which writes nothing. A live close takes one claim of one ticket's grant
   by one compare-and-write, under one bus lane and the stored limits read before it. The claimed run writes nothing; the
   starter reads the ticket and grant again, commits the claim to sending and sends once, and only a bus that did not open
-  gives the grant back. Only the projection's exact keyless notice is passed over. AC6 stays open for a second reader.
-delivers: [AC7]
+  gives the grant back. Only the projection's exact keyless notice is passed over. A person writes a ticket's first grant with the
+  settings command, as the whole record and by the revision it was read at; a claim in use stands as stored. AC6 stays open for a
+  second reader.
+delivers: [AC9]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -57,6 +59,8 @@ requirements:
         statement: "AC7: a live close needs a claim for exactly one ticket and one run, committed fresh on the held revision by the program that starts the run, and that claim allows one request to the ticket system: a second start, a second worker, a restart, a lost answer, a claim that is withdrawn as seen, expired, used, or made for another ticket or run sends nothing more"
       - id: AC8
         statement: "AC8: a settings record without a key is passed over only when it validates as the projection's own notice from its right source with projected exactly true, no setting field and no duplicate member; every other one leaves the approval unread"
+      - id: AC9
+        statement: "AC9: the first entry of an approval for one ticket is written by the settings command: a set or a removal of either key of that record without the revision it was read at is refused before any read, every live entry that is claimed or sending stays byte for byte, a new or changed entry is in state approved only, a refusal names ticket and state and publishes nothing, and an entry written so is claimed exactly once by the closer's own strict reader"
 evidence_requirements:
   - kind: tests
     description: Run the strict approval read tests.
@@ -162,6 +166,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k only_the_genuine_notice
         cwd: .
+  - id: dod-omn28562-entry-by-revision
+    description: >-
+      The settings command writes an approval entry by revision only, a claim in use stands as stored, and the closer's
+      strict reader claims a written entry once, over a stand-in store that keeps revisions.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_approval_entry_written_by_revision.py -q -k approval_entry_is_written_by_revision
+        cwd: .
   - id: dod-omn28562-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
@@ -177,5 +192,5 @@ dod_evidence:
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28562 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/handlers/overlay_store/test_strict_approval_read.py -q --no-cov -n 0 -p no:randomly'
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28562 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/handlers/overlay_store/test_strict_approval_read.py tests/nodes/node_overlay_setting_set_effect/test_approval_entry_written_by_revision.py -q --no-cov -n 0 -p no:randomly'
         cwd: .

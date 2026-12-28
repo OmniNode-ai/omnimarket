@@ -54,6 +54,9 @@ class ModelSettableSetting(BaseModel):
     # the age bound does not apply (the store's revision check still refuses a write built on a replaced record). Every row of one
     # overlay id carries the same value.
     loader_asserted: bool = True
+    # OMN-28562: True, a set or a removal of this key names the revision the record was read at (``expected_revision``),
+    # or it is refused before any read.
+    revision_required: bool = False
 
     @model_validator(mode="after")
     def _placeholders_agree(self) -> ModelSettableSetting:

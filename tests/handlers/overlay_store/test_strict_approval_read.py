@@ -818,8 +818,8 @@ async def put(store: Any, tickets: list[str], entries: dict[str, Any]) -> int:
             based_on_revision=based_on,
             audit=ModelOverlaySettingAudit(
                 overlay_id=RECORD,
-                key="approved_ticket_ids",
-                setting_path="approved_ticket_ids",
+                key="document",
+                setting_path="document",
                 actor="test",
                 previous_present=False,
                 previous_value=None,

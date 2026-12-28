@@ -4,11 +4,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import json
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
 from omnimarket.models.closer_run_verdict import (
@@ -464,6 +473,15 @@ class ModelCloseReady(BaseModel):
     evidence_head: str = ""
 
 
+def _raw(entry: object) -> str:
+    """An entry as stored: 1 and 1.0, or two spellings of one time, are not the same."""
+    return json.dumps(entry, sort_keys=True)
+
+
+def _entry_state(entry: object) -> object:
+    return entry.get("state") if isinstance(entry, Mapping) else None
+
+
 class ModelSprintCloserLiveApproval(BaseModel):
     """The ``sprint_closer_live_approval`` record: the tickets a live run may write for, each named in full."""
 
@@ -471,6 +489,49 @@ class ModelSprintCloserLiveApproval(BaseModel):
 
     approved_ticket_ids: tuple[str, ...]
     entries: dict[str, ModelSprintCloserApprovalEntry] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _a_write_keeps_claims_in_use(cls, data: object, info: ValidationInfo) -> object:
+        """A settings write (OMN-28562): the context holds the stored document, and the raw entries are compared.
+
+        A claimed or sending entry stands as stored, byte for byte, and a new or changed entry is in state approved and
+        replaces nothing, an approved or a used one. With no stored document in the context nothing is judged.
+        """
+        if not info.context or "live_document" not in info.context:
+            return data
+        if not isinstance(data, Mapping):
+            return data
+        proposed = data.get("entries", {})
+        if not isinstance(proposed, Mapping):
+            return data  # the field's own validation refuses it
+        live = info.context["live_document"]
+        held = live.get("entries") if isinstance(live, Mapping) else None
+        if not isinstance(held, Mapping):
+            held = {}
+        for ticket in sorted({*held, *proposed}):
+            before, after = held.get(ticket), proposed.get(ticket)
+            if ticket in held and ticket in proposed and _raw(before) == _raw(after):
+                continue
+            if ticket in held and _entry_state(before) in ("claimed", "sending"):
+                state = _entry_state(before)
+                why = "is in use and stands as stored"
+            elif ticket not in proposed:
+                continue
+            elif _entry_state(after) != "approved":
+                state = _entry_state(after)
+                why = "is written in state approved only"
+            elif ticket in held and _entry_state(before) not in ("approved", "used"):
+                state = _entry_state(before)
+                why = "is replaced only when approved or used"
+            else:
+                continue
+            raise PydanticCustomError(
+                "overlay_write_rule",
+                "entry {ticket} in state {state} {why}",
+                {"ticket": ticket, "state": str(state), "why": why},
+            )
+        return data
 
 
 class ModelLiveApprovalReading(BaseModel):
