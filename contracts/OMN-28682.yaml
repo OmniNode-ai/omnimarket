@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28682
+title: "The hourly version report credits a merged change to the job that named it first"
+summary: >-
+  The checks of the two decisions and of the report's printed counts are written and frozen. The node that decides
+  and the report's caller are not in this change, so the checks fail and no criterion is delivered yet. The bindings
+  below are proposed for the change that writes them. No second worker has checked a criterion.
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28682-first-naming
+    statement: A merged change is credited to the job that named it first.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a merged change belongs to the job whose row named it earliest, whatever the order of the claims, and to nobody when two versions named it at the same instant"
+      - id: AC2
+        statement: "AC2: the hourly row and the written report show the corrected counts and the number of merged changes without an owner, and the comparison of the arms stays byte for byte the same"
+evidence_requirements:
+  - kind: tests
+    description: Run the checks of the first naming rule.
+    command: uv run --frozen pytest tests/nodes/node_first_naming_owner_compute/test_first_naming_owner.py tests/nodes/node_rsd_arm_outcomes_compute/test_first_naming_publication.py -q --no-cov -n 0
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28682-first-naming-owner
+    description: The recorded case and the rule's rows, asked one by one, give the owner by first naming.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_first_naming_owner_compute/test_first_naming_owner.py -q --no-cov -n 0 -p no:randomly -k first_naming_owner
+        cwd: .
+  - id: dod-omn28682-first-naming-publication
+    description: Two publications through the hourly tick carry the corrected counts and the count without an owner.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_first_naming_publication.py -q --no-cov -n 0 -p no:randomly -k first_naming_publication
+        cwd: .
+  - id: dod-omn28682-integration-proof
+    description: Run the report and owner tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28682 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_first_naming_owner_compute tests/nodes/node_rsd_arm_outcomes_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .
