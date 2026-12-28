@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -835,58 +835,29 @@ class _ReconcilePass:
             self._clone_lock_policy = load_clone_lock_policy()
         return self._clone_lock_policy
 
-    def restore_cut_history(self) -> None:
-        """Make each registry clone whose history was cut short whole again (OMN-18984).
+    def restore_cut_history(self, listed: list[str]) -> None:
+        """Make each listed clone whose history was cut short whole again (OMN-18984).
 
         A clone cut short answers ``merge-base`` and ``rev-list`` wrongly with no error, and a
-        fetch of its branch leaves it cut. A check names it and changes nothing.
+        fetch of its branch leaves it cut. A check names it and changes nothing. A folder the
+        host's clone list does not name may be cut on purpose: it is named and left alone.
         """
         for clone in sorted(self.root.iterdir()):
             marker = clone / ".git" / "shallow"
-            if clone.is_symlink() or not marker.is_file():
-                continue
-            if self.request.mode == "check":
-                self._history_fact(clone, _cut(marker), "check mode changes nothing")
-                continue
             cut = ""
             try:
+                if clone.is_symlink() or not marker.is_file():
+                    continue
                 cut = _cut(marker)
-                with self._sync_lock(clone):
-                    # Another holder of the lock may have repaired it meanwhile.
-                    if not marker.is_file():
-                        continue
-                    cut = _cut(marker)
-                    fetch = self.command(
-                        [
-                            "git",
-                            "-C",
-                            str(clone),
-                            "-c",
-                            "gc.auto=0",
-                            "-c",
-                            "maintenance.auto=false",
-                            "fetch",
-                            "--quiet",
-                            "--unshallow",
-                            "--no-tags",
-                            "origin",
-                        ],
-                        owner=True,
+                if clone.name not in listed:
+                    self.say(
+                        f"history cut short: clone={clone.name} {cut}; "
+                        "not in the host's clone list, left alone"
                     )
-                    if fetch.returncode == 0 and not marker.exists():
-                        self.say(
-                            f"history cut short: clone={clone.name} {cut}; "
-                            "restored to full history"
-                        )
-                        continue
-                    errors = fetch.stderr.strip().splitlines()
-                    self._history_fact(
-                        clone,
-                        cut,
-                        f"not restored: fetch exited {fetch.returncode}: "
-                        f"{errors[0] if errors else 'the history is still cut'}",
-                        refused=True,
-                    )
+                elif self.request.mode == "check":
+                    self._history_fact(clone, cut, "check mode changes nothing")
+                else:
+                    self._restore_history(clone, marker, cut)
             except ReconcileStopError as exc:
                 self._history_fact(
                     clone, cut, f"not restored: {exc.detail}", refused=True
@@ -900,7 +871,80 @@ class _ReconcilePass:
                     refused=True,
                 )
             except OSError as exc:
-                self._history_fact(clone, cut, f"not restored: {exc}", refused=True)
+                if clone.name in listed:
+                    self._history_fact(clone, cut, f"not restored: {exc}", refused=True)
+                else:
+                    self.say(f"history not read: clone={clone.name}: {exc}")
+
+    def _restore_history(self, clone: Path, marker: Path, cut: str) -> None:
+        """Fetch the missing history under the sync lock, then read it back.
+
+        A plain git process takes no lock of ours, so the verdict is what the clone holds
+        after the fetch, never the fetch's exit code alone.
+        """
+        with self._sync_lock(clone):
+            # Another holder of the lock may have repaired it meanwhile.
+            if not marker.is_file():
+                return
+            cut = _cut(marker)
+            # The source is named and the ref map is empty, so no ref moves, whatever
+            # the clone's own settings map or prune.
+            fetch = self.command(
+                [
+                    "git",
+                    "-C",
+                    str(clone),
+                    "-c",
+                    "gc.auto=0",
+                    "-c",
+                    "maintenance.auto=false",
+                    "-c",
+                    "fetch.writeCommitGraph=false",
+                    "fetch",
+                    "--quiet",
+                    "--unshallow",
+                    "--no-tags",
+                    "--no-prune",
+                    "--no-prune-tags",
+                    "--no-recurse-submodules",
+                    "--no-write-fetch-head",
+                    "--refmap=",
+                    "origin",
+                    "HEAD",
+                ],
+                owner=True,
+            )
+            still_cut = marker.exists()
+            whole = (
+                not still_cut
+                and self.command(
+                    ["git", "-C", str(clone), "rev-list", "--quiet", "--all"],
+                    owner=True,
+                ).returncode
+                == 0
+            )
+            if whole:
+                how = (
+                    "restored to full history"
+                    if fetch.returncode == 0
+                    else "history is whole, though the repair's fetch exited "
+                    f"{fetch.returncode}"
+                )
+                self.say(f"history cut short: clone={clone.name} {cut}; {how}")
+                return
+            errors = fetch.stderr.strip().splitlines()
+            left = (
+                "the history is still cut"
+                if still_cut
+                else "a commit of the history is missing"
+            )
+            self._history_fact(
+                clone,
+                cut,
+                f"not restored: fetch exited {fetch.returncode}: "
+                f"{errors[0] if errors else left}",
+                refused=True,
+            )
 
     def _history_fact(
         self, clone: Path, cut: str, outcome: str, *, refused: bool = False
@@ -937,19 +981,33 @@ class _ReconcilePass:
 
     def clones(self, repos: list[str]) -> None:
         self.plan_owner(repos)
-        self.restore_cut_history()
+        self.restore_cut_history(repos)
 
-        def fetch() -> None:
+        def fetch() -> dict[str, str]:
+            unrefreshed: dict[str, str] = {}
             for repo in repos:
-                self.git(
-                    self.root / repo,
-                    "fetch",
-                    "--quiet",
-                    "--prune",
-                    "origin",
-                    self.request.branch,
-                    owner=True,
-                )
+                clone = self.root / repo
+                try:
+                    # The lock the repair takes: the two never run over each other.
+                    with (
+                        self._sync_lock(clone)
+                        if (clone / ".git").is_dir()
+                        else nullcontext()
+                    ):
+                        self.git(
+                            clone,
+                            "fetch",
+                            "--quiet",
+                            "--prune",
+                            "origin",
+                            self.request.branch,
+                            owner=True,
+                        )
+                except TimeoutError:
+                    unrefreshed[repo] = "the clone's sync lock stayed held"
+                except OSError as exc:
+                    unrefreshed[repo] = str(exc)
+            return unrefreshed
 
         fetch()
         before = {
@@ -978,7 +1036,12 @@ class _ReconcilePass:
                     ],
                     owner=True,
                 )
-        fetch()
+        for repo, why in fetch().items():
+            line = f"REFUSED refresh: clone={repo}; not refreshed: {why}"
+            self.say(line)
+            self.facts.append(
+                ModelSurfaceUnhealthyFact(surface=f"refresh:{repo}", reason=line)
+            )
         for repo in repos:
             clone = self.root / repo
             health = self.verify("clone-health", "--clone", str(clone))

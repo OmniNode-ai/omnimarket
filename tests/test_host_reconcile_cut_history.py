@@ -18,11 +18,15 @@ import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.models.model_host_reconcile import ModelHostReconcileRunResult
+from omnimarket.nodes.node_host_reconcile_effect.handlers.handler_host_reconcile_effect import (
+    _ReconcilePass,
+)
 from tests.test_host_reconcile_effect import (
     RecordingEvaluator,
     RecordingPublisher,
     command,
     handler,
+    publish_topics,
     run_git,
     setup_workspace,
 )
@@ -134,7 +138,48 @@ def git_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def history_fetches(log: Path) -> list[str]:
     calls = log.read_text().splitlines() if log.exists() else []
-    return [line for line in calls if "--unshallow --no-tags" in line]
+    # The run's own fetch: it turns Git's automatic maintenance off.
+    return [line for line in calls if "gc.auto=0" in line and "--unshallow" in line]
+
+
+# What a repair may change: the cut mark, the objects (history and Git's own
+# maintenance files) and the two lock files of the clone sync.
+REPAIR_MAY_CHANGE = (
+    ".git/shallow",
+    ".git/objects/",
+    f".git/refs/{LOCK_NAME}",
+    f".git/{LOCK_NAME}",
+)
+
+
+def every_file(clone: Path, trees: list[Path]) -> dict[str, bytes]:
+    """Each file of the clone and its worktrees that a repair must not touch."""
+    found: dict[str, bytes] = {}
+    for top in (clone, *trees):
+        for path in sorted(top.rglob("*")):
+            name = path.relative_to(top).as_posix()
+            if path.is_file() and not name.startswith(REPAIR_MAY_CHANGE):
+                found[f"{top.name}/{name}"] = path.read_bytes()
+    return found
+
+
+def refs_and_heads(clone: Path, trees: list[Path]) -> dict[str, str]:
+    return {
+        "branches": run_git(clone, "for-each-ref", "refs/heads"),
+        "remote branches": run_git(clone, "for-each-ref", "refs/remotes"),
+        "tags": run_git(clone, "for-each-ref", "refs/tags"),
+        "HEAD": " ".join(run_git(p, "rev-parse", "HEAD") for p in (clone, *trees)),
+        "index": " ".join(run_git(p, "ls-files", "--stage") for p in (clone, *trees)),
+        "worktree list": run_git(clone, "worktree", "list", "--porcelain"),
+    }
+
+
+def advance_remote(tmp_path: Path, branch: str = "dev") -> str:
+    seed = tmp_path / "seed"
+    (seed / "tracked").write_text("later\n")
+    run_git(seed, "commit", "-am", "later")
+    run_git(seed, "push", "--quiet", "origin", branch)
+    return run_git(seed, "rev-parse", "HEAD")
 
 
 def run(
@@ -142,6 +187,15 @@ def run(
 ) -> ModelHostReconcileRunResult:
     return handler(RecordingEvaluator(), RecordingPublisher()).handle(
         command(root, mode, **updates)
+    )
+
+
+def one_pass(root: Path) -> _ReconcilePass:
+    return _ReconcilePass(
+        command(root),
+        RecordingEvaluator(),
+        RecordingPublisher(),
+        publish_topics()[0],
     )
 
 
@@ -165,14 +219,15 @@ def lock_is_free(clone: Path) -> bool:
     return True
 
 
-@pytest.mark.parametrize("name", ["omnimarket", "unlisted_registry_clone"])
+@pytest.mark.parametrize("name", ["omnimarket", "omnibase_infra"])
 def test_reconcile_restores_cut_history_and_names_the_cut(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     root = workspace(tmp_path, monkeypatch)
     clone = root / name
-    if not clone.exists():
-        extra_clone(tmp_path, clone)
+    if name == "omnibase_infra":
+        # Its scripts are untracked files of the fixture; they must survive too.
+        assert (clone / "scripts/reconcile_verify_movement.py").is_file()
     trees = linked_worktrees(tmp_path, clone)
     boundary = cut(clone)
     assert [merge_base(tree) for tree in trees] == [1, 1]
@@ -212,8 +267,7 @@ def test_reconcile_restores_cut_history_or_refuses_by_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, remote: str
 ) -> None:
     root = workspace(tmp_path, monkeypatch)
-    clone = root / "unlisted_registry_clone"
-    extra_clone(tmp_path, clone)
+    clone = root / "omnimarket"
     boundary = cut(clone)
     if remote == "absent":
         run_git(clone, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
@@ -230,7 +284,7 @@ def test_reconcile_restores_cut_history_or_refuses_by_name(
     lines = history_lines(result)
     assert len(lines) == 1
     assert lines[0].startswith(
-        f"REFUSED history cut short: clone=unlisted_registry_clone "
+        f"REFUSED history cut short: clone=omnimarket "
         f"cut_at={CUT_AT_TEXT} boundary={boundary}; not restored: "
     )
     assert (clone / ".git/shallow").read_text() == marker
@@ -300,7 +354,6 @@ def test_reconcile_restores_cut_history_in_check_mode_writes_nothing(
     ]
     assert (clone / ".git/shallow").read_text().strip() == boundary
     assert history_fetches(log) == []
-    assert not (clone / ".git/refs" / LOCK_NAME).exists()
 
 
 @pytest.mark.parametrize("lock_path", [f"refs/{LOCK_NAME}", LOCK_NAME])
@@ -364,3 +417,244 @@ def test_reconcile_restores_cut_history_never_outside_the_registry(
     assert result.exit_code == 0
     assert history_lines(result) == []
     assert [(c / ".git/shallow").read_text().strip() for c in outside] == markers
+
+
+def test_reconcile_restores_cut_history_of_listed_clones_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder the host's clone list does not name may be cut on purpose."""
+    root = workspace(tmp_path, monkeypatch)
+    scratch = extra_clone(tmp_path, root / "job_scratch_copy")
+    boundary = cut(scratch)
+    before = every_file(scratch, [])
+    log = git_log(tmp_path, monkeypatch)
+
+    result = run(root)
+
+    assert result.exit_code == 0
+    assert history_lines(result) == [
+        f"history cut short: clone=job_scratch_copy cut_at={CUT_AT_TEXT} "
+        f"boundary={boundary}; not in the host's clone list, left alone"
+    ]
+    assert (scratch / ".git/shallow").read_text().strip() == boundary
+    assert every_file(scratch, []) == before
+    assert not (scratch / ".git/refs" / LOCK_NAME).exists()
+    assert history_fetches(log) == []
+
+
+def test_reconcile_restores_cut_history_and_changes_nothing_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A clone whose own settings would move refs on an ordinary fetch."""
+    root = workspace(tmp_path, monkeypatch)
+    clone = root / "omnimarket"
+    trees = linked_worktrees(tmp_path, clone)
+    run_git(clone, "branch", "mirror", "origin/dev~1")
+    run_git(
+        clone,
+        "config",
+        "--add",
+        "remote.origin.fetch",
+        "+refs/heads/dev:refs/heads/mirror",
+    )
+    run_git(clone, "update-ref", "refs/remotes/origin/gone", "origin/dev")
+    for key, value in (
+        ("fetch.prune", "true"),
+        ("fetch.pruneTags", "true"),
+        ("fetch.recurseSubmodules", "true"),
+        ("fetch.writeCommitGraph", "true"),
+        ("remote.origin.tagOpt", "--tags"),
+    ):
+        run_git(clone, "config", key, value)
+    run_git(clone, "tag", "local-only", "origin/dev")
+    cut(clone)
+    advance_remote(tmp_path)
+    run_git(tmp_path / "seed", "tag", "upstream-tag")
+    run_git(tmp_path / "seed", "push", "--quiet", "origin", "upstream-tag")
+    # The repair alone: the run's ordinary refresh is a different step.
+    monkeypatch.setattr(_ReconcilePass, "plan_owner", lambda *_: None)
+    reconcile = one_pass(root)
+    before = refs_and_heads(clone, trees)
+    files = every_file(clone, trees)
+
+    reconcile.restore_cut_history(["omnimarket"])
+
+    assert not (clone / ".git/shallow").exists()
+    assert refs_and_heads(clone, trees) == before
+    assert every_file(clone, trees) == files
+    assert [merge_base(tree) for tree in trees] == [0, 0]
+
+
+SECOND_PROCESS = {
+    "branch": 'git -C "{clone}" branch made-meanwhile HEAD',
+    "commit": (
+        'git -C "{tree}" -c user.name=Other -c user.email=other '
+        "commit --quiet --allow-empty -m meanwhile"
+    ),
+    "refresh": "{fetch} origin",
+    "whole refresh": '{fetch} --unshallow origin || [ ! -e "{clone}/.git/shallow" ]',
+    "cutting refresh": "{fetch} --depth=1 origin dev",
+}
+
+
+def plant(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clone: Path,
+    moment: str,
+    action: str,
+) -> Path:
+    """Run ``action`` as another process before, during or after the repair's fetch."""
+    real = shutil.which("git")
+    ran = tmp_path / "second.ran"
+    script = tmp_path / "second.sh"
+    script.write_text(
+        f'#!/bin/sh\n[ -e "{ran}" ] && exit 0\n'
+        f'PATH="{Path(str(real)).parent}:$PATH"\n'
+        "unset GIT_DIR GIT_PROTOCOL\n"
+        f'{action} >"{tmp_path}/second.log" 2>&1\necho $? >"{ran}"\n'
+    )
+    script.chmod(0o755)
+    if moment == "middle":
+        # The fetch has read the cut mark and is being served.
+        pack = tmp_path / "upload-pack.sh"
+        pack.write_text(f'#!/bin/sh\n"{script}"\nexec git-upload-pack "$@"\n')
+        pack.chmod(0o755)
+        run_git(clone, "config", "remote.origin.uploadpack", str(pack))
+        return ran
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    shim = bin_dir / "git"
+    before = f'"{script}"; exec "{real}" "$@"'
+    after = f'"{real}" "$@"; rc=$?; "{script}"; exit $rc'
+    body = before if moment == "start" else after
+    shim.write_text(
+        f'#!/bin/sh\ncase "$*" in *--unshallow*) {body};; esac\nexec "{real}" "$@"\n'
+    )
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return ran
+
+
+@pytest.mark.parametrize("moment", ["start", "middle", "end"])
+@pytest.mark.parametrize("other", list(SECOND_PROCESS))
+def test_reconcile_restores_cut_history_while_another_process_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moment: str, other: str
+) -> None:
+    """A plain git process takes no lock of ours: its work survives, the answer is true."""
+    root = workspace(tmp_path, monkeypatch)
+    clone = root / "omnimarket"
+    trees = linked_worktrees(tmp_path, clone)
+    boundary = cut(clone)
+    later = advance_remote(tmp_path)
+    ran = plant(
+        tmp_path,
+        monkeypatch,
+        clone,
+        moment,
+        SECOND_PROCESS[other].format(
+            clone=clone,
+            tree=trees[0],
+            # Its own upload-pack, so the planted one is not run from inside itself.
+            fetch=f'git -C "{clone}" -c remote.origin.uploadpack=git-upload-pack '
+            "fetch --quiet",
+        ),
+    )
+    monkeypatch.setattr(_ReconcilePass, "plan_owner", lambda *_: None)
+    reconcile = one_pass(root)
+    kept = run_git(clone, "rev-parse", "one")
+
+    reconcile.restore_cut_history(["omnimarket"])
+
+    assert ran.read_text().strip() == "0", (tmp_path / "second.log").read_text()
+    if other == "branch":
+        assert run_git(clone, "rev-parse", "made-meanwhile")
+    elif other == "commit":
+        assert run_git(clone, "rev-parse", "one~1") == kept
+    elif other == "refresh":
+        assert run_git(clone, "rev-parse", "origin/dev") == later
+    elif other == "whole refresh" and moment != "end":
+        # At the end Git itself refuses to complete an already whole clone.
+        assert run_git(clone, "rev-parse", "origin/dev") == later
+    lines = [s for s in reconcile.diagnostics if "history cut short: " in s]
+    assert len(lines) == 1
+    assert f"boundary={boundary}" in lines[0]
+    if (clone / ".git/shallow").exists():
+        assert lines[0].startswith("REFUSED ")
+        assert "not restored: " in lines[0]
+    else:
+        assert not lines[0].startswith("REFUSED ")
+        assert run_git(clone, "rev-list", "--count", "--all")
+    assert lock_is_free(clone)
+
+
+@pytest.mark.parametrize("exit_code", [0, 128])
+def test_reconcile_restores_cut_history_never_reports_a_half_repair_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_code: int
+) -> None:
+    """The mark is gone and the history it stood for never arrived."""
+    root = workspace(tmp_path, monkeypatch)
+    clone = root / "omnimarket"
+    cut_clone = tmp_path / "half"
+    run_git(
+        tmp_path,
+        "clone",
+        "--quiet",
+        "--depth=1",
+        f"file://{tmp_path / 'remote.git'}",
+        str(cut_clone),
+    )
+    shutil.rmtree(clone / ".git")
+    shutil.move(cut_clone / ".git", clone / ".git")
+    real = shutil.which("git")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    shim = bin_dir / "git"
+    shim.write_text(
+        f'#!/bin/sh\ncase "$*" in *--unshallow*) rm "{clone}/.git/shallow"; '
+        f'exit {exit_code};; esac\nexec "{real}" "$@"\n'
+    )
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(_ReconcilePass, "plan_owner", lambda *_: None)
+    reconcile = one_pass(root)
+
+    reconcile.restore_cut_history(["omnimarket"])
+
+    lines = [s for s in reconcile.diagnostics if "history cut short: " in s]
+    assert len(lines) == 1
+    assert lines[0].startswith("REFUSED history cut short: clone=omnimarket ")
+    assert "a commit of the history is missing" in lines[0] or exit_code != 0
+
+
+def test_reconcile_restores_cut_history_refresh_takes_the_same_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = workspace(tmp_path, monkeypatch)
+    clone = root / "omnimarket"
+    later = advance_remote(tmp_path)
+    old = run_git(clone, "rev-parse", "origin/dev")
+    results: list[ModelHostReconcileRunResult] = []
+    with (clone / ".git/refs" / LOCK_NAME).open("w") as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        thread = threading.Thread(target=lambda: results.append(run(root)))
+        thread.start()
+        time.sleep(4)
+        assert thread.is_alive()
+        assert run_git(clone, "rev-parse", "origin/dev") == old
+    thread.join(timeout=60)
+    assert run_git(clone, "rev-parse", "origin/dev") == later
+
+
+def test_reconcile_restores_cut_history_reports_a_refresh_that_never_got_the_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = workspace(tmp_path, monkeypatch)
+    clone = root / "omnimarket"
+    with (clone / ".git/refs" / LOCK_NAME).open("w") as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        result = run(root, step_timeout_s=2)
+    assert result.exit_code == 2
+    assert [s.surface for s in result.surfaces if s.surface.startswith("refresh:")] == [
+        "refresh:omnimarket"
+    ]

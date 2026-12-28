@@ -49,6 +49,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_host_reconcile_cut_history.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: .
+  - id: dod-omn18984-reconcile-repair-changes-nothing-else
+    description: The repair moves no ref under the clone's own settings, leaves an unlisted folder alone and stays true while another process writes. Fails at the merge base.
+    source: manual
+    binds_ac:
+      - AC13
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_host_reconcile_cut_history.py -k 'nothing_else or listed_clones_only or another_process or half_repair' -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: .
   - id: dod-omn18984-integration-proof
     description: Run the reconcile tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual
