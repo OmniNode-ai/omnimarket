@@ -18,6 +18,7 @@ from __future__ import annotations
 import itertools
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -42,6 +43,7 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubFailureReason,
     EnumPrLandingGithubMode,
     EnumPrLandingGithubOperation,
+    ModelGithubQuotaFloor,
     ModelGithubRunAttempt,
     ModelPrLandingGithubCompleted,
     ModelPrLandingGithubFailed,
@@ -49,6 +51,7 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
 )
 from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     FakeGithubLandingTransport,
+    ModelFixtureScenario,
     load_scenario,
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
@@ -464,6 +467,44 @@ async def test_the_floor_is_per_resource() -> None:
         )
     )
     assert isinstance(armed, ModelPrLandingGithubCompleted)
+
+
+@pytest.mark.parametrize("from_floor", [-1, 0, 1], ids=["under", "at", "above"])
+@pytest.mark.parametrize(
+    "name",
+    ["arm_auto_merge_200", "arm_auto_merge_clean_merges", "enqueue_200"],
+    ids=["arm", "merge", "enqueue"],
+)
+async def test_a_write_is_held_to_the_floor_its_own_policy_read_reported(
+    name: str, from_floor: int
+) -> None:
+    """The reading that arrives with the policy read decides whether the write leaves."""
+    contract = Path(__file__).resolve().parents[4] / (
+        "src/omnimarket/nodes/node_pr_landing_github_effect/contract.yaml"
+    )
+    floor = ModelGithubQuotaFloor.from_contract(contract).min_remaining["graphql"]
+    recorded = load_scenario(name).model_dump(mode="json")
+    recorded["exchanges"][0]["response"]["headers"] = _headers(
+        floor + from_floor, "graphql", reset=4_000_000_000
+    )
+    scenario = ModelFixtureScenario.model_validate(recorded)
+    transport = FakeGithubLandingTransport(scenario)
+    command = _scenario_cmd(name)
+
+    result = await HandlerPrLandingGithubEffect(
+        transport,
+        gate_facts_factory=lambda _: passing_gate_facts(),
+        command_pending=pending_command(command),
+    ).handle(command)
+
+    policy_read, write = (exchange.request for exchange in scenario.exchanges)
+    if from_floor < 0:
+        assert isinstance(result, ModelPrLandingGithubFailed)
+        assert result.reason is EnumPrLandingGithubFailureReason.QUOTA_FLOOR
+        assert transport.sent == [policy_read]
+    else:
+        assert isinstance(result, ModelPrLandingGithubCompleted)
+        assert transport.sent == [policy_read, write]
 
 
 async def test_a_response_without_quota_headers_is_refused_not_defaulted() -> None:
