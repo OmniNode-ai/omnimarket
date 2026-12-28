@@ -57,6 +57,7 @@ from omnimarket.nodes.node_host_reconcile_effect.protocols import (
     ProtocolHostReconcileEventPublisher,
 )
 
+from . import host_units
 from . import pinned_trees as trees
 from .adapter_holder import (
     ReconcileStopError,
@@ -66,6 +67,7 @@ from .adapter_holder import (
     read_holder,
     terminate_holder,
 )
+from .adapter_schedule_cli import host_unit_targets
 from .clone_lock_state import describe_lock_line, load_clone_lock_policy
 from .reconcile_failure_alarm import (
     append_friction,
@@ -77,6 +79,7 @@ from .venv_build_lock_facts import venv_build_lock_fact
 from .venv_floor_facts import venv_floor_fact
 
 _INSTALLER_MODULE = "omnimarket.nodes.node_host_installer_registry_units"
+_UNITS_MODULE = "omnimarket.nodes.node_host_reconcile_effect.runtime_host_units"
 
 # What creating or reclaiming the lock raises on a root mounted read-only or
 # denied to the caller.
@@ -1478,6 +1481,53 @@ class _ReconcilePass:
             if row.action != "rerendered":
                 self.say(trees.drift_line(tree, revision, facts, row.action))
 
+    def unit_sweep_pass(self) -> None:
+        """Compare every registry unit on every lab host, from the one host the contract names (OMN-28581).
+
+        It never changes the run's verdict or exit code: a pass that cannot run says so. Check mode
+        installs nothing and sends nothing.
+        """
+        try:
+            text = host_units.contract_text()
+            policy, _ = host_units.load_policy(text)
+            targets, sweeper, roots = host_unit_targets(policy, self.env)
+            names = (self.host, self.env.get("ONEX_LEDGER_HOST_NAME", ""))
+            if not any(
+                t.name == sweeper and host_units.is_this_host(t, names) for t in targets
+            ):
+                return
+            sweep = host_units.HostUnitsSweep(
+                text=text,
+                root=self.root,
+                run=host_units.run_bounded,
+                local_command=[sys.executable, "-m", _UNITS_MODULE],
+                local_names=names,
+                roots=roots or (str(self.root),),
+            )
+            repair = self.request.mode != "check"
+            for report in sweep.sweep(targets, repair=repair):
+                self.say(
+                    f"unit sweep {report.host}: compared={report.compared}/{report.declared} "
+                    f"differs={len(report.differs)} installed={len(report.installed)} "
+                    f"unread={len(report.unread)}"
+                )
+                if not (repair and report.needs_report):
+                    continue
+                failed = append_friction(
+                    append_command=self.request.ledger_append_command,
+                    host=self.host,
+                    row=host_units.message_row(
+                        report, to=policy.report_to, at=datetime.now(UTC)
+                    ),
+                )
+                if failed or not self.request.ledger_append_command.strip():
+                    self.say(
+                        f"WARNING: unit sweep MSG for {report.host} not written: "
+                        f"{failed or 'no ledger append command'}"
+                    )
+        except (OSError, ValueError, KeyError) as exc:
+            self.say(f"WARNING: unit sweep not run: {type(exc).__name__}: {exc}")
+
     def required_input_pass(self) -> None:
         """Refuse by name, before its next run, each installed unit that lacks a required input (OMN-27963)."""
         home = self.env.get("HOME", "")
@@ -1557,6 +1607,8 @@ class _ReconcilePass:
             self.guards()
             self.pinned_tree_pass()
             self.required_input_pass()
+            # Before finish, so the verdict lines stay the last diagnostics.
+            self.unit_sweep_pass()
             code: Literal[0, 2, 3, 4, 5, 6] = self.finish(governed, sp)
             if self.missing_inputs and code == 0:
                 code = 2

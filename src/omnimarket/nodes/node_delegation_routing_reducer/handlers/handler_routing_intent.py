@@ -4,7 +4,8 @@
 
 It reads the models the tenant's own connected machines serve from the gateway session events on the bus, through the
 bus record reader the container holds, and gives them to the routing decision. A tenant with no connected machine, and a
-runtime with no reader, get the decision they had before.
+runtime with no reader, get the decision they had before. When the request was not routed to a connected machine, the
+machine that was away when it was routed is named in the decision's rationale.
 """
 
 from __future__ import annotations
@@ -17,7 +18,10 @@ from omnibase_core.models.delegation.wire import ModelRoutingIntent
 from omnimarket.handlers.tenant_runtime_models import (
     container_tenant_runtime_models,
 )
-from omnimarket.models.model_tenant_machine_model import ModelTenantMachineModel
+from omnimarket.models.model_tenant_machine_model import (
+    OWN_MACHINE_AWAY_MARKER,
+    ModelTenantMachineModel,
+)
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
 )
@@ -46,7 +50,23 @@ class HandlerRoutingIntent(RoutingIntentDecider):
         """
         machine = await self._tenant_machine(intent.payload.tenant_id)
         # The decision reads its overlay, quota and secret stores with blocking clients.
-        return await asyncio.to_thread(self.decide, intent, tenant_machine=machine)
+        decision = await asyncio.to_thread(self.decide, intent, tenant_machine=machine)
+        if (
+            machine is None
+            and intent.payload.tenant_id
+            and self._served is not None
+            and not intent.payload.backend_id
+        ):
+            away = await self._served.away_machine(intent.payload.tenant_id)
+            if away is not None:
+                said = (
+                    f"{OWN_MACHINE_AWAY_MARKER}The connected machine {away!r} was away when this request "
+                    "was routed, so another model answers it."
+                )
+                return decision.model_copy(
+                    update={"rationale": decision.rationale + said}
+                )
+        return decision
 
     async def _tenant_machine(
         self, tenant_id: str | None
