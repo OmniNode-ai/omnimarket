@@ -8,6 +8,7 @@ from enum import StrEnum
 
 
 class EnumAgentMessageRefusal(StrEnum):
+    REPLY_SIGNER_UNAVAILABLE = "reply_signer_unavailable"
     MISSING_RECIPIENT = "missing_recipient"
     MISSING_THREAD = "missing_thread"
     EMPTY_TEXT = "empty_text"
@@ -27,6 +28,7 @@ class EnumAgentMessageRefusal(StrEnum):
 
 #: Process exit code per refusal: 2 for a request the caller must fix, 3 for a broker problem.
 REFUSAL_EXIT_CODES: dict[EnumAgentMessageRefusal, int] = {
+    EnumAgentMessageRefusal.REPLY_SIGNER_UNAVAILABLE: 3,
     EnumAgentMessageRefusal.MISSING_RECIPIENT: 2,
     EnumAgentMessageRefusal.MISSING_THREAD: 2,
     EnumAgentMessageRefusal.EMPTY_TEXT: 2,

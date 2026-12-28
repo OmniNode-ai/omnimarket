@@ -37,6 +37,7 @@ class ModelAgentMessage(BaseModel):
         exclude=True,
         description="A send's own id, kept by every retry, so the node gives a resend the same event id.",
     )
+    require_signed_reply: bool = Field(default=False, exclude=True)
     sender_verified: bool = Field(
         default=False,
         exclude=True,

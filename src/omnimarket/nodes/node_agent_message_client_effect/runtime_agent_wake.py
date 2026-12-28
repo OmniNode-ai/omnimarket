@@ -104,8 +104,16 @@ def run_pass(
     workspace_root: Path | None,
 ) -> ModelAgentWakeReport:
     path = Path(config.state_file)
+    state = read_state(path)
+    if state.unreported_replies:
+        # Flush before a second interruption can replace the checkpoint.
+        # Repeated diagnostics share the inbound id. Never repeat a send.
+        _log(
+            {"failed": [f.model_dump(mode="json") for f in state.interrupted_replies()]}
+        )
+        state = state.model_copy(update={"unreported_replies": ()})
     return handler.handle(
-        ModelAgentWakeRequest(config=config, state=read_state(path)),
+        ModelAgentWakeRequest(config=config, state=state),
         runtime=bus_runtime(
             BusSettings(bus_lane=config.bus_lane, omnibase_path=workspace_root)
         ),

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """One pass of the agent waker (OMN-28238): read the agent's messages, start one turn each, send the answer.
 
-Messages are taken oldest first, one turn at a time. A message is counted before its turn starts, so a crash
-never gives it more than the declared attempts, and it is marked done before nothing else once its answer is
-handed to the bus, so it is answered once. A send the bus refuses is not repeated: it may already be spooled.
+Count attempts before each turn and reserve the inbound id before publishing its reply.
+A restart in the publication window reports an unknown outcome and never sends it again.
+Only a known pre-publication signing failure can retry within the turn budget.
 
 An answer never starts a turn, so two wakers cannot keep a round going; a thread also carries at most
 ``max_exchanges_per_thread`` answers in one window (with every thread read, the count is over all of them). Turns are bounded by ``max_turns_per_hour``; a message over
@@ -15,6 +15,7 @@ The answer goes to the sender, in the sender's thread; only the alarm goes to ``
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -43,6 +44,7 @@ from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_wake i
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.refusal import (
     AgentMessageRefusalError,
+    EnumAgentMessageRefusal,
 )
 from omnimarket.nodes.node_agent_message_client_effect.ports.protocol_agent_turn import (
     AgentTurnError,
@@ -156,8 +158,10 @@ class HandlerAgentWake:
         )
         answered: list[str] = []
         refused: list[ModelAgentWakeRefusal] = []
-        failed: list[ModelAgentWakeFailure] = []
+        # Intermediate checkpoints must retain any earlier unknown outcomes.
+        failed = list(state.interrupted_replies())
         held = 0
+        awaiting_reply_signer = False
         stopped = False
         alarm_sent = False
         retry_after: float | None = None
@@ -176,9 +180,8 @@ class HandlerAgentWake:
             )
         waiting: list[datetime] = []
 
-        def done(message: ModelAgentMessage) -> None:
-            nonlocal state
-            state = state.model_copy(
+        def retired(message: ModelAgentMessage) -> ModelAgentWakeState:
+            return state.model_copy(
                 update={
                     "handled": {
                         **state.handled,
@@ -191,6 +194,10 @@ class HandlerAgentWake:
                     },
                 }
             )
+
+        def done(message: ModelAgentMessage) -> None:
+            nonlocal state
+            state = retired(message)
             checkpoint(state)
 
         def refuse(message: ModelAgentMessage, reason: EnumAgentWakeRefusal) -> None:
@@ -247,6 +254,8 @@ class HandlerAgentWake:
             )
             checkpoint(state)
         for index, message in enumerate(pending):
+            if message.message_id in state.handled:
+                continue
             if message.sender not in config.allowed_senders:
                 refuse(message, EnumAgentWakeRefusal.SENDER_NOT_ALLOWED)
                 continue
@@ -284,6 +293,20 @@ class HandlerAgentWake:
                 free_at = state.turns_at[-config.max_turns_per_hour] + _HOUR
                 retry_after = max(1.0, (free_at - now).total_seconds())
                 break
+            # Only eligible work needs this check. A missing reply identity
+            # must not consume an assignment or spend the turn budget.
+            try:
+                with runtime.open_node() as node:
+                    ready = node.can_sign_reply(config.agent_name)
+            except (AgentMessageRefusalError, TimeoutError):
+                ready = False
+            if not ready:
+                awaiting_reply_signer = True
+                rest = pending[index:]
+                held = len(rest)
+                waiting.extend(m.sent_at for m in rest)
+                break
+
             attempt = state.attempts.get(message.message_id, 0) + 1
             state = state.model_copy(
                 update={
@@ -302,19 +325,43 @@ class HandlerAgentWake:
                 cause = str(exc)
                 final = attempt >= config.max_attempts_per_message
             else:
-                try:
-                    runtime.send(
-                        ModelAgentMessageSendRequest(
-                            to=message.sender,
-                            thread=message.thread,
-                            kind="answer",
-                            platform=config.platform,
-                            text=reply_text(config, message, answer),
-                            sender=config.agent_name,
-                        )
+                reply_id = hashlib.sha256(
+                    f"wake:{config.agent_name}:{message.message_id}".encode()
+                ).hexdigest()
+                reply = ModelAgentMessageSendRequest(
+                    to=message.sender,
+                    thread=message.thread,
+                    kind="answer",
+                    stable_id=reply_id,
+                    require_signed_reply=True,
+                    platform=config.platform,
+                    text=reply_text(config, message, answer),
+                    sender=config.agent_name,
+                )
+                # Persist a conservative restart view only. Normal completion
+                # replaces it, including a refusal known to precede publication.
+                checkpoint(
+                    retired(message).model_copy(
+                        update={
+                            "unreported_replies": (
+                                *state.unreported_replies,
+                                message.message_id,
+                            ),
+                            "exchanges_at": (*state.exchanges_at, clock()),
+                        }
                     )
+                )
+                try:
+                    runtime.send(reply)
                 except AgentMessageRefusalError as exc:
                     cause = f"send_{exc.code.value}"
+                    final = (
+                        exc.code is not EnumAgentMessageRefusal.REPLY_SIGNER_UNAVAILABLE
+                        or attempt >= config.max_attempts_per_message
+                    )
+                except TimeoutError:
+                    # Publication may have succeeded before acknowledgement.
+                    cause = "send_timeout"
                     final = True
             if not cause:
                 state = state.model_copy(
@@ -362,6 +409,7 @@ class HandlerAgentWake:
         state = state.model_copy(
             update={
                 "since": next_since,
+                "unreported_replies": (),
                 "handled": {
                     i: at for i, at in state.handled.items() if at >= next_since
                 },
@@ -379,6 +427,7 @@ class HandlerAgentWake:
             unverified=result.unverified,
             rejections=len(result.rejections),
             awaiting_registration=awaiting_registration,
+            awaiting_reply_signer=awaiting_reply_signer,
             state=state,
         )
 

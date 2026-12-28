@@ -146,6 +146,11 @@ concord_relay:
 
 # Bounds of the waker and of one turn (OMN-28228); the code holds no default of its own. max_turns_per_hour_ceiling
 # is the most any agent_wake settings may declare, so no overlay of that block reaches it.
+# Before reserving a turn, the receiver checks the reply signing identity.
+# While unavailable, keep eligible messages pending for the next safety pass.
+# Recheck the actual signature before any automated answer is published.
+# Reserve each inbound id on disk before publication. Report interrupted
+# delivery as unknown on restart. Never infer success or send it again.
 agent_wake_bounds:
   max_prompt_bytes: 65536
   read_limit: 1000                  # the most topic messages one pass reads
@@ -168,7 +173,7 @@ agent_wake:
   max_turns_per_hour: 30            # at most agent_wake_bounds.max_turns_per_hour_ceiling
   max_exchanges_per_thread: 20      # answers in one thread within the window below; over it a message is refused
   exchange_window_seconds: 3600
-  max_attempts_per_message: 2       # turns one message may cost; a refused send is never repeated
+  max_attempts_per_message: 2       # turns one message may cost; only failures known to precede publication may retry
   max_consecutive_failures: 3       # then the waker stops and sends one alarm
   max_message_chars: 8000
   max_reply_chars: 4000

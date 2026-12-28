@@ -32,6 +32,9 @@ class FakeAgentMessageNode:
         #: Senders whose sends the node would sign and a reader verify.
         self.signing_senders: frozenset[str] = frozenset()
 
+    def can_sign_reply(self, sender: str) -> bool:
+        return True
+
     def send(self, message: ModelAgentMessage) -> None:
         self.sends += 1
         self.topic.append(

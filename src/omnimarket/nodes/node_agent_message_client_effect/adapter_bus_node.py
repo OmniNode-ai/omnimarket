@@ -82,6 +82,12 @@ class _LoopThreadNode:
         self._loop = loop
         self._node = node
 
+    def can_sign_reply(self, sender: str) -> bool:
+        future = asyncio.run_coroutine_threadsafe(
+            self._node.can_sign_reply(sender), self._loop
+        )
+        return future.result(timeout=_CALL_TIMEOUT_SECONDS)
+
     def send(self, message: ModelAgentMessage) -> str | None:
         future = asyncio.run_coroutine_threadsafe(self._node.send(message), self._loop)
         return future.result(timeout=_CALL_TIMEOUT_SECONDS)
@@ -160,6 +166,7 @@ def open_bus_node(
 
 _REFUSAL_FOR_NODE_REFUSAL: dict[EnumNodeRefusal, EnumAgentMessageRefusal] = {
     EnumNodeRefusal.BROKER_NOT_DECLARED: EnumAgentMessageRefusal.UNDECLARED_BROKER,
+    EnumNodeRefusal.REPLY_SIGNER_UNAVAILABLE: EnumAgentMessageRefusal.REPLY_SIGNER_UNAVAILABLE,
     EnumNodeRefusal.INVALID_MESSAGE: EnumAgentMessageRefusal.BROKER_REFUSED,
     EnumNodeRefusal.PUBLISH_FAILED: EnumAgentMessageRefusal.BROKER_REFUSED,
     EnumNodeRefusal.READ_FAILED: EnumAgentMessageRefusal.BROKER_REFUSED,
@@ -216,10 +223,15 @@ class _NodeBackedBusNode:
     def __init__(self, handler: HandlerAgentMessage) -> None:
         self._handler = handler
 
+    async def can_sign_reply(self, sender: str) -> bool:
+        return await self._handler.can_sign_reply(sender)
+
     async def send(self, message: ModelAgentMessage) -> str | None:
         result = await self._handler.handle(
             ModelNodeRequest(
-                operation=EnumAgentMessageOperation.SEND, message=_wire_message(message)
+                operation=EnumAgentMessageOperation.SEND,
+                message=_wire_message(message),
+                require_signed_reply=message.require_signed_reply,
             )
         )
         _raise_for_refusal(result)

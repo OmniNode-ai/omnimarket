@@ -24,6 +24,10 @@ class ModelAgentMessageRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     operation: EnumAgentMessageOperation
+    require_signed_reply: bool = Field(
+        default=False,
+        description="Local send constraint. Never emit an unsigned or unverifiable automated reply.",
+    )
     message: dict[str, object] | None = Field(
         default=None,
         description="send: the message, in the wire spelling (from, to, thread, kind, text, sent_at, platform).",

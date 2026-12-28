@@ -14,6 +14,8 @@ from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_messag
 
 
 class ProtocolAgentMessageBusNode(Protocol):
+    async def can_sign_reply(self, sender: str) -> bool: ...
+
     async def send(self, message: ModelAgentMessage) -> str | None: ...
 
     async def read(

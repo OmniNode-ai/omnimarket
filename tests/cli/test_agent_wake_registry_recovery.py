@@ -18,12 +18,16 @@ from omnimarket.enums.enum_agent_message_verification_reason import (
 from omnimarket.models.agent_message.model_agent_message_rejection import (
     ModelAgentMessageRejection,
 )
+from omnimarket.nodes.node_agent_message_client_effect import runtime_agent_wake
 from omnimarket.nodes.node_agent_message_client_effect.adapter_bus_node import (
     agent_message_node_factory,
     bus_runtime,
 )
 from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_wake import (
     HandlerAgentWake,
+)
+from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message import (
+    ModelAgentMessage,
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message_request import (
     ModelAgentMessageReadRequest,
@@ -35,11 +39,6 @@ from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_wake i
     ModelAgentWakeState,
 )
 from omnimarket.nodes.node_agent_message_client_effect.runtime import BusSettings
-from omnimarket.nodes.node_agent_message_client_effect.runtime_agent_wake import (
-    _public_lookup,
-    read_state,
-    write_state,
-)
 from omnimarket.nodes.node_agent_message_effect.handlers.handler_agent_message import (
     HandlerAgentMessage,
 )
@@ -180,9 +179,15 @@ def test_listener_can_report_missing_public_records_without_a_prompt_or_signing_
 ):
     directory = FakeAgentDirectory()
     config = _config()
-    assert asyncio.run(_public_lookup(config, lambda: directory)) == "unresolved"
+    assert (
+        asyncio.run(runtime_agent_wake._public_lookup(config, lambda: directory))
+        == "unresolved"
+    )
     directory.registered[RELAY] = make_agent(RELAY, "test-only").registered()
-    assert asyncio.run(_public_lookup(config, lambda: directory)) == "resolved"
+    assert (
+        asyncio.run(runtime_agent_wake._public_lookup(config, lambda: directory))
+        == "resolved"
+    )
     assert directory.held_keys == {}
 
 
@@ -192,13 +197,55 @@ def test_directory_fault_is_not_a_bus_failure_or_a_log_of_the_exception(
     def unavailable() -> FakeAgentDirectory:
         raise OSError("do not expose this diagnostic")
 
-    assert asyncio.run(_public_lookup(_config(), unavailable)) == "unavailable"
+    assert (
+        asyncio.run(runtime_agent_wake._public_lookup(_config(), unavailable))
+        == "unavailable"
+    )
     assert capsys.readouterr() == ("", "")
 
 
-@pytest.mark.parametrize(("newer", "withdraw"), [(1, False), (501, False), (501, True)])
+def test_timeout_after_publication_never_repeats_the_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    h = Harness(_config(), FakeTurn())
+    send = h.node.send
+
+    def timeout(message: ModelAgentMessage) -> None:
+        send(message)
+        raise TimeoutError
+
+    monkeypatch.setattr(h.node, "send", timeout)
+    h.node.topic.append(_message(1))
+    assert h.run().failed[0].cause == "send_timeout"
+    h.run()
+    assert len(h.turn.prompts) == len(h.answers) == 1
+
+
+@pytest.mark.parametrize(
+    ("newer", "withdraw", "reply_outage", "legacy"),
+    [
+        (1, False, None, True),
+        (501, False, None, True),
+        (501, True, None, True),
+        (1, False, "missing", True),
+        (1, False, "missing", False),
+        (1, False, "denied", True),
+        (1, False, "denied", False),
+        (1, False, "during", True),
+        (1, False, "during", False),
+        (1, False, "owner", True),
+        (1, False, "owner", False),
+        (1, False, "rotate", True),
+        (1, False, "rotate", False),
+    ],
+)
 def test_signed_request_survives_registry_outage_and_checkpoint_restart(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, newer: int, withdraw: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    newer: int,
+    withdraw: bool,
+    reply_outage: str | None,
+    legacy: bool,
 ) -> None:
     monkeypatch.setenv("ONEX_EMIT_EFFECT_SPOOL_ONLY", "true")
     relay = make_agent(RELAY, "User:test-relay")
@@ -270,17 +317,20 @@ def test_signed_request_survives_registry_outage_and_checkpoint_restart(
         unsigned["text"] = f"unsigned noise {index}"
         bus.records.append((bus.records[0][0], json.dumps(unsigned).encode()))
     path = tmp_path / "checkpoint.json"
-    write_state(path, ModelAgentWakeState(started_at=FIXED_NOW, since=FIXED_NOW))
+    runtime_agent_wake.write_state(
+        path, ModelAgentWakeState(started_at=FIXED_NOW, since=FIXED_NOW)
+    )
     turn = FakeTurn()
 
     def run_pass() -> ModelAgentWakeReport:
         return HandlerAgentWake().handle(
             ModelAgentWakeRequest(
-                config=_config(lookback_seconds=5), state=read_state(path)
+                config=_config(lookback_seconds=5),
+                state=runtime_agent_wake.read_state(path),
             ),
             runtime=runtime,
             turn=turn,
-            checkpoint=lambda state: write_state(path, state),
+            checkpoint=lambda state: runtime_agent_wake.write_state(path, state),
             clock=lambda: now,
         )
 
@@ -289,6 +339,75 @@ def test_signed_request_survives_registry_outage_and_checkpoint_restart(
     assert first.unverified == newer
     assert turn.prompts == []
     directory.registered[RELAY] = registration
+    if reply_outage == "owner":
+        real_turn = turn.run
+
+        def change_login(prompt: str) -> str:
+            nonlocal login
+            login = relay.principal
+            return real_turn(prompt)
+
+        with monkeypatch.context() as outage:
+            outage.setattr(directory, "legacy_allowed", legacy)
+            outage.setattr(turn, "run", change_login)
+            failed = run_pass()
+        login = hermes.principal
+        assert not failed.answered
+        assert len(bus.records) == newer + 1
+        retry = run_pass()
+        assert (
+            failed.failed[0].cause,
+            len(turn.prompts),
+            len(bus.records) - newer - 1,
+        ) == ("send_sender_mismatch", 1, 0)
+        assert not retry.answered
+        assert request.message.message_id in failed.state.handled
+        return
+    if reply_outage in ("during", "rotate"):
+        real_turn = turn.run
+
+        def lose_signer(prompt: str) -> str:
+            nonlocal hermes
+            if reply_outage == "rotate":
+                hermes = make_agent("hermes", hermes.principal, key_id="hermes-key-2")
+                directory.registered["hermes"] = hermes.registered()
+            else:
+                directory.held_keys.clear()
+            return real_turn(prompt)
+
+        with monkeypatch.context() as outage:
+            outage.setattr(directory, "legacy_allowed", legacy)
+            outage.setattr(turn, "run", lose_signer)
+            failed = run_pass()
+            assert failed.failed[0].cause == "send_reply_signer_unavailable"
+            assert not failed.answered
+            assert len(bus.records) == newer + 1
+            assert failed.state.attempts == {request.message.message_id: 1}
+            assert run_pass().awaiting_reply_signer
+            assert len(turn.prompts) == 1
+        directory.held_keys = {"hermes": hermes.signing_key()}
+    elif reply_outage:
+        # Incoming verification recovered first. Do not spend a turn, consume
+        # the assignment or let a legacy answer escape without a signature.
+        async def denied(name: str) -> None:
+            raise PermissionError("reply signer unavailable")
+
+        with monkeypatch.context() as outage:
+            outage.setattr(directory, "legacy_allowed", legacy)
+            if reply_outage == "denied":
+                outage.setattr(directory, "signing_key", denied)
+            else:
+                outage.delitem(directory.held_keys, "hermes")
+            for _ in range(2):
+                blocked = run_pass()
+                assert not turn.prompts
+                assert blocked.awaiting_reply_signer
+                assert blocked.held == 1
+                assert not blocked.state.turns_at
+                assert not blocked.answered
+                assert request.message.message_id not in blocked.state.handled
+                assert not blocked.state.attempts
+                assert len(bus.records) == newer + 1
     if newer > 500:
         # The ordinary inbox keeps its newest records. The wake path sees
         # the oldest unhandled assignment even when a whole page arrived later.
@@ -310,7 +429,8 @@ def test_signed_request_survives_registry_outage_and_checkpoint_restart(
     assert repeated.answered == ()
     assert not repeated.refused
     assert repeated.state.since == now - timedelta(seconds=5)
-    [prompt] = turn.prompts
+    assert len(turn.prompts) == (2 if reply_outage in ("during", "rotate") else 1)
+    prompt = turn.prompts[-1]
     assert "original assignment" in prompt
     assert "unsigned noise" not in prompt
     replies = runtime.read(ModelAgentMessageReadRequest(to=RELAY, thread=THREAD))
