@@ -15,6 +15,8 @@ description: >
   An added evidence item whose pytest run also passes on the merge base with the change's test files
   is NOT-READY.
   A missing contract, a refused command and the time limit are CANNOT-CHECK, never READY.
+  It also removes each added Python source line in turn, runs the change's own tests and the tests
+  that name a changed file, and answers NOT-READY naming the lines they stay green without.
   Apart from the hand-over, its handler_rsd_first_look_record command records the first look at a
   complete contract; the hand-over does not call it.
 input_model:
@@ -82,6 +84,8 @@ metadata:
 #                        processor takes two to five times the recorded time.
 #   ticket_bus_lane      the bus lane of the ticket node that reads the live ticket for criteria drift.
 #   ticket_read_timeout_s  seconds one such read may wait, within the check's time limit.
+#   planted_time_limit_s   seconds the planted-line part may take, inside time_limit_s.
+#   planted_untried_suffixes  file suffixes whose added lines line removal cannot try.
 #   repositories         per public repository, the hooks of the stage no commit runs, the checks CI runs as
 #                        commands, and the tests run for every change. Listed are the ones that
 #                        named a fault in the changes returned after a hand-over.
@@ -94,6 +98,8 @@ handover_check:
   heavy_test_seconds: 60
   ticket_bus_lane: dev
   ticket_read_timeout_s: 90
+  planted_time_limit_s: 240
+  planted_untried_suffixes: [".sh", ".yaml", ".yml", ".sql", ".toml", ".js", ".ts", ".tsx"]
   repositories:
     omnimarket:
       hook_stage: manual
