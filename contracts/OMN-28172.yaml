@@ -6,6 +6,14 @@ delivers: [AC18]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28172-nested-pytest-temp-folder:
+      - label: AC18
+        criterion_hash: "93c12256006cdbb2b523fad714cfab9e3d104100d3aec1c817e2d599d6efaa63"
+        proposed_by: "lane=q-tmplock28172-1635"
+        accepted_by: "lane=q-rd9535-2112"
+        accepted_at: "2026-12-28T22:03:11Z"
 requirements:
   - id: req-omn28172-busy-runner-limit
     statement: A runner that is never idle for long still ends at its declared folder limits, and no job loses a file it uses.
