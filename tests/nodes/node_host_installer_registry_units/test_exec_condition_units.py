@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: MIT
 """Registry units that carry an ExecCondition line.
 
-Units job-log-filler-systemd and landing-join-j8-systemd must render with the line
+Unit landing-join-j8-systemd must render with the line
 'ExecCondition=/usr/bin/systemctl --user -q is-active onex-pr-watcher-serve.service'.
 A control unit (overlay-store-refresh-systemd) must not contain that line.
 
-review-gate-context-probe-systemd starts where this host writes the PR state: several hosts run the watcher
-serve unit and one writes, so its rendered condition reads the host's own tick record and is run here.
+job-log-filler-systemd and review-gate-context-probe-systemd start where this host writes the PR state: several
+hosts run the watcher serve unit and one writes, so their rendered condition reads the host's own tick record and
+is run here.
 """
 
 from __future__ import annotations
@@ -41,10 +42,7 @@ EXEC_CONDITION_LINE = (
     "ExecCondition=/usr/bin/systemctl --user -q is-active onex-pr-watcher-serve.service"
 )
 
-CONDITION_UNITS = (
-    "job-log-filler-systemd",
-    "landing-join-j8-systemd",
-)
+CONDITION_UNITS = ("landing-join-j8-systemd",)
 
 CONTROL_UNIT = "overlay-store-refresh-systemd"
 
@@ -93,16 +91,18 @@ def test_control_unit_does_not_render_exec_condition_line(
 
 
 PROBE_UNIT = "review-gate-context-probe-systemd"
+FILLER_UNIT = "job-log-filler-systemd"
+STATE_WRITER_UNITS = (FILLER_UNIT, PROBE_UNIT)
 
 
-def render_probe(tmp_path: Path) -> str:
+def render_writer_unit(tmp_path: Path, unit_name: str) -> str:
     service, _timer = HandlerRegistryUnits(base.Recorder()).render_systemd(
         base.request(
             tmp_path,
-            unit=PROBE_UNIT,
+            unit=unit_name,
             path_overrides={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "skill_roots")},
         ),
-        load_units()[PROBE_UNIT],
+        load_units()[unit_name],
         tmp_path / "registry",
         "/usr/bin/uv",
         sys.executable,
@@ -144,19 +144,25 @@ def write_ticks(tmp_path: Path, *rows: tuple[int, bool]) -> None:
         pytest.param(((120, False), (30, True)), id="last-tick-may-not-write"),
     ],
 )
-def test_probe_skips_on_a_host_that_does_not_write_the_state(
-    tmp_path: Path, rows: tuple[tuple[int, bool], ...] | None
+@pytest.mark.parametrize("unit_name", STATE_WRITER_UNITS)
+def test_unit_skips_on_a_host_that_does_not_write_the_state(
+    tmp_path: Path, unit_name: str, rows: tuple[tuple[int, bool], ...] | None
 ) -> None:
     if rows is not None:
         write_ticks(tmp_path, *rows)
-    assert 1 <= start_condition(render_probe(tmp_path)) <= 254
+    assert 1 <= start_condition(render_writer_unit(tmp_path, unit_name)) <= 254
+
+
+def test_filler_starts_on_the_writing_host(tmp_path: Path) -> None:
+    write_ticks(tmp_path, (900, True), (60, False))
+    assert start_condition(render_writer_unit(tmp_path, FILLER_UNIT)) == 0
 
 
 def test_probe_starts_on_the_writing_host_and_its_last_result_is_ok(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     write_ticks(tmp_path, (900, True), (60, False))
-    service = render_probe(tmp_path)
+    service = render_writer_unit(tmp_path, PROBE_UNIT)
     assert start_condition(service) == 0
 
     _env(monkeypatch, tmp_path, clean=True, tick=datetime.now(UTC))
