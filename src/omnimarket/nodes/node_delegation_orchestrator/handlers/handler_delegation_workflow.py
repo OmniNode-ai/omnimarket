@@ -26,7 +26,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -1777,20 +1777,49 @@ _TEXT_OUTPUT_SHAPES = frozenset(
 )
 
 
-def _load_reask_directives() -> Mapping[str, str]:
-    """The contract's rule text per blocking rule a re-ask states (OMN-18925)."""
+def _load_reask_mapping(key: str) -> Mapping[str, str]:
+    """One of the contract's per-rule re-ask declarations (OMN-18925)."""
     with _CONTRACT_PATH.open(encoding="utf-8") as handle:
-        return dict(yaml.safe_load(handle)["reask_directives"])
+        return dict(yaml.safe_load(handle)[key])
 
 
-_REASK_DIRECTIVES = _load_reask_directives()
+_REASK_DIRECTIVES = _load_reask_mapping("reask_directives")
+_REASK_LIMIT_DIRECTIVES = _load_reask_mapping("reask_limit_directives")
+# The gate's refusal of a count the prompt states ends "... allows at most N".
+_PROMPT_LIMIT_IN_DETAIL_RE = re.compile(r"allows at most (\d+)")
+
+
+def _broken_length_limits(
+    evaluations: Sequence[ModelQualityRuleEvaluation],
+) -> dict[str, int]:
+    """The limit of each declared length rule that refused this answer (OMN-18925).
+
+    A rule's own threshold where the verdict records one, else the count the
+    refusal names. A scored rule refused the answer only when no blocking rule
+    did, so it is not stated beside one.
+    """
+    vetoed = any(not e.passed and e.enforcement == "blocking" for e in evaluations)
+    broken: dict[str, int] = {}
+    for evaluation in evaluations:
+        if (
+            evaluation.passed
+            or evaluation.rule not in _REASK_LIMIT_DIRECTIVES
+            or (vetoed and evaluation.enforcement != "blocking")
+        ):
+            continue
+        if evaluation.threshold is not None:
+            broken[evaluation.rule] = evaluation.threshold
+        elif named := _PROMPT_LIMIT_IN_DETAIL_RE.search(evaluation.detail or ""):
+            broken[evaluation.rule] = int(named.group(1))
+    return broken
 
 
 def _with_reask_directives(workflow: DelegationWorkflowState, prompt: str) -> str:
     """Append the text of each rule an earlier attempt of this run failed.
 
-    OMN-18925. Read from the attempt history's rule names, never from the
-    refused answer. A first ask has no history and is returned unchanged.
+    OMN-18925. Read from the attempt history's rule names and the thresholds
+    those attempts broke, never from the refused answer. A first ask has
+    neither and is returned unchanged.
     """
     failed = {
         rule
@@ -1798,6 +1827,11 @@ def _with_reask_directives(workflow: DelegationWorkflowState, prompt: str) -> st
         for rule in attempt.deterministic_failure_rules
     }
     texts = [text for rule, text in _REASK_DIRECTIVES.items() if rule in failed]
+    texts += [
+        text.format(limit=workflow.reask_limits[rule])
+        for rule, text in _REASK_LIMIT_DIRECTIVES.items()
+        if rule in workflow.reask_limits
+    ]
     return "\n\n".join([prompt, *texts])
 
 
@@ -3026,6 +3060,9 @@ class DelegationWorkflowState:
         default_factory=list
     )
     best_answered_draft: ModelAnsweredDraft | None = None
+    # OMN-18925: the threshold of each length rule a refused attempt broke, by
+    # rule name; the next ask states it.
+    reask_limits: dict[str, int] = field(default_factory=dict)
     # OMN-13535: cumulative metered spend across ALL attempted tiers (not just the
     # final accepted one). Each attempt recorded into ``escalation_history`` adds
     # its served tokens + measured metered cost here BEFORE the inference state is
@@ -5556,6 +5593,7 @@ class HandlerDelegationWorkflow:
         ).strip()
         if len(tiers_declaring_backend(rejected_backend_ref)) < 2:
             rejected_backend_ref = ""
+        workflow.reask_limits.update(_broken_length_limits(result.rule_evaluations))
         rejected_attempt_cost_usd = self._record_escalation_attempt(
             workflow,
             ModelDelegationEscalationAttempt(

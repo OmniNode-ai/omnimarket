@@ -571,6 +571,14 @@ reask_directives:
     Reply with the final artifact only. Put nothing outside the code block: no
     introduction before it and no explanation after it.
 
+# OMN-18925: what a re-ask states after a length rule refused an answer. {limit}
+# is the number the quality gate applied to that rule: the count the prompt
+# states, or the threshold the task class declares.
+reask_limit_directives:
+  within_word_limit: "Keep the whole answer to at most {limit} words."
+  within_sentence_limit: "Keep the whole answer to at most {limit} sentences."
+  concise: "Keep the whole answer to at most {limit} words."
+
 escalation:
   max_attempts: 10
   # OMN-13215: the shelled ``cli_agents`` tier was removed. Every tier — including
