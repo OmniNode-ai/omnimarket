@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_lane_open_claim_compute
+version: 0.1.0
+description: Say whether a new CLAIM of one lane name may be written, from the lane's stored CLAIM and closing rows.
+entry_points:
+  onex.nodes:
+    node_lane_open_claim_compute: omnimarket.nodes.node_lane_open_claim_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+- pydantic>=2.0
+license: MIT
+authors:
+- OmniNode Team
+tags:
+- compute
+pack: operator_tooling
+display_name: Lane Open Claim Compute
+node_role: compute

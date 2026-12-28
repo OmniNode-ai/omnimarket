@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: OMN-28694
-title: "The model, the checks and the node frame for one open CLAIM per lane name"
+title: "One open CLAIM per lane name: the decision and the append step"
 summary: >-
-  A checked model, the checks of the one-open-claim decision and the append step, and the records and protocol the node
-  frame program wrote for that decision. The decision's body and the append step's change are not in this change.
+  A checked model and checks, a decision node for one open CLAIM per lane name, and the ledger append step asking it
+  under its database lock when the setting lane_open_claims is refuse. Absent or off changes nothing.
 delivers: [AC1]
 is_seam_ticket: false
 interface_change: false

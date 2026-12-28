@@ -554,12 +554,12 @@ class PostgresLedgerStore:
         return seqs
 
     def lane_rows(self, lanes: Sequence[str]) -> str:
-        """The CLAIM and TERMINAL rows of ``lanes``, oldest first, rows the projection wrote included."""
+        """The CLAIM and TERMINAL rows of ``lanes`` in sequence order, rows the projection wrote included."""
         records = self._read(
             "history",
             f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 "
             "AND row_type IN ('CLAIM', 'TERMINAL') AND row_lane = ANY($2::text[]) "
-            "ORDER BY row_ts, ledger_seq NULLS FIRST",
+            "ORDER BY ledger_seq NULLS FIRST, row_ts",
             self._ledger_id,
             list(lanes),
         )

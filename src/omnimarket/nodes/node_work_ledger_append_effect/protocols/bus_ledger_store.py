@@ -49,7 +49,10 @@ class ProtocolBusLedgerStore(Protocol):
         ...
 
     def lane_rows(self, lanes: Sequence[str]) -> str:
-        """The CLAIM and TERMINAL rows of ``lanes``, as ledger text (OMN-21090)."""
+        """The CLAIM and TERMINAL rows of ``lanes``, as ledger text (OMN-21090).
+
+        In the store's sequence order, the whole history and never a window: a later row is one the store
+        took later, and a row with no sequence stands before the numbered ones (OMN-28694)."""
         ...
 
     def holds_cell(self, cell: str) -> bool:

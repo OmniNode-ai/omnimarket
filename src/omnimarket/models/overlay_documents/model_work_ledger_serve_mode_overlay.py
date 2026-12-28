@@ -6,10 +6,14 @@
 ledger file, the default and the state with no record) or ``bus`` (the database alone, judged by the
 reducer's guards). ``judge_window_hours`` is how far back the database judge reads rows for the guards
 that read the ledger before a row (ids, hold surfaces, CLAIMs, rulings); the file judge read the live
-file, which rolls at least daily. No value is a secret.
+file, which rolls at least daily. ``lane_open_claims`` says whether the append step refuses a new CLAIM of
+the lane runner while another of the same lane name is open (``refuse``) or not (``off``); absent is off.
+No value is a secret.
 """
 
 from __future__ import annotations
+
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -24,6 +28,7 @@ class ModelWorkLedgerServeModeOverlay(BaseModel):
     schema_version: int = Field(default=1, ge=1)
     append_mode: EnumLedgerAppendMode = EnumLedgerAppendMode.FILE
     judge_window_hours: int = Field(default=24, ge=1, le=24 * 14)
+    lane_open_claims: Literal["off", "refuse"] | None = None
 
     @field_validator("append_mode")
     @classmethod
