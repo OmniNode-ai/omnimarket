@@ -40,6 +40,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_failed_
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled import (
     HandlerLabRolloutScheduled,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_record_proven_build import (
+    HandlerRecordProvenBuild,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelLabRolloutSettings,
 )
@@ -99,6 +102,29 @@ def load_lab_branch_deploy_settings() -> dict[str, Any]:
     block = config["lab_branch_deploy"]
     assert isinstance(block, dict)
     return {str(key): value for key, value in block.items()}
+
+
+def create_record_proven_handler(
+    *,
+    reader: ProtocolLabSettingsReader,
+    runner: ProtocolCommandRunner,
+    proven: ProtocolProvenBuild,
+    clock: Callable[[], datetime] | None = None,
+) -> HandlerRecordProvenBuild | None:
+    """The hand-record handler over the same reads and check a roll uses, or ``None`` with no namespace bound."""
+    keys = load_lab_rollout_keys()
+    namespace = (reader.read(keys["namespace"]) or "").strip()
+    if not namespace:
+        return None
+    ctx = LabRolloutContext(reader, keys, runner)
+    return HandlerRecordProvenBuild(
+        namespace=namespace,
+        registry=ImageTagReader(ctx),
+        workloads=WorkloadReader(ctx),
+        check=DeclaredCheck(ctx),
+        proven=proven,
+        clock=clock or (lambda: datetime.now(UTC)),
+    )
 
 
 def create_handler(
@@ -223,6 +249,7 @@ def create_handler(
 
 __all__: list[str] = [
     "create_handler",
+    "create_record_proven_handler",
     "load_lab_alarm_channel_settings",
     "load_lab_branch_deploy_settings",
     "load_lab_rollout_keys",

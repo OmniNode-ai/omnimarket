@@ -52,7 +52,8 @@ def test_the_contract_claims_no_deleted_criterion_text() -> None:
     # criterion, AC32 the parted ledger rows read, AC35 the pinned tree check
     # receipt, AC38 the history import of carried rows, AC44 the declared write of
     # an empty lab proof lane list, AC45 every reader of that list refusing it,
-    # AC49 the ticket and pull request rows read narrowed in the store.
+    # AC49 the ticket and pull request rows read narrowed in the store, AC50 the
+    # damaged package drift in the PR watcher's environment.
     assert labels == {
         "AC1",
         "AC2",
@@ -69,4 +70,5 @@ def test_the_contract_claims_no_deleted_criterion_text() -> None:
         "AC44",
         "AC45",
         "AC49",
+        "AC50",
     }

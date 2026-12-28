@@ -7,12 +7,21 @@ summary: >-
   The scheduled lab update rolled one namespace to the newest build in the registry, and nothing updated the stability
   namespace. A roll whose check passed now records its tag. A second unit of the same node follows that record: it never
   rolls to a newer build than the recorded one, and rolls nothing when there is no record or the registry does not list
-  its tag. The apply command passes the tier it is given. Delivers AC1, AC2 and AC3; AC4, the unit on the lab host, stays
-  unbound.
-delivers: ["AC1", "AC2", "AC3"]
+  its tag. The apply command passes the tier it is given. A build applied outside the scheduled roll is now recorded by one
+  command of the same node once it is running and passes the roll's check; that change delivers AC1. AC2 and AC3 were
+  delivered by the first change and AC4, the unit on the lab host, stays unbound.
+delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28156-records-hand-applied-build:
+      - label: AC1
+        criterion_hash: "sha256:5b8437632733452c2bfb10f54dc83beac83e0e675861ee98d548759a221c3f9a"
+        proposed_by: "lane=q-fix9405b-2033"
+        accepted_by: "lane=q-rd9405c-2157"
+        accepted_at: "2026-12-27T23:58:30Z"
 requirements:
   - id: "req-omn28156-follows-proven-build"
     statement: >-
@@ -38,6 +47,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_proven_build.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28156-records-hand-applied-build"
+    description: >-
+      The host run records a build applied outside the scheduled roll only when it is running, ready, listed and passes
+      the check; each refusal leaves the recorded tag as it was.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_rollout_scheduled_effect/test_proven_build.py -k records -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28156-integration-proof"
     description: >-

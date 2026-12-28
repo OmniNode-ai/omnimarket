@@ -353,7 +353,8 @@ class ModelGithubGatewayRequest(BaseModel):
 
 # --- discriminated result models (one shape per operation) ------------------
 
-_OverallState = Literal["green", "red", "pending"]
+# "unread": fewer status contexts were read than the head has (OMN-20912).
+_OverallState = Literal["green", "red", "pending", "unread"]
 
 
 class ModelCheckContext(BaseModel):

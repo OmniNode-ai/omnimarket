@@ -32,6 +32,10 @@ import socket
 from pathlib import PurePosixPath
 from typing import Literal
 
+from omnimarket.handlers.delegation_scenario_settings import (
+    ProtocolSettingStore,
+    SecretStoreSettingsReader,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     EnumLabWorkUnitStatus,
     ModelLabWorkUnitReceipt,
@@ -41,9 +45,11 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
     LocalShellLabWorkExecutor,
     ProtocolLabWorkRunner,
+    load_test_run_config,
 )
 
 logger = logging.getLogger(__name__)
+
 
 DEFAULT_ALLOWED_OWNERS: frozenset[str] = frozenset({"OmniNode-ai"})
 DEFAULT_ALLOWED_EXECUTABLES: frozenset[str] = frozenset(
@@ -67,6 +73,9 @@ DEFAULT_ALLOWED_EXECUTABLES: frozenset[str] = frozenset(
     }
 )
 
+#: Construction reads nothing; a read logs in through the host's own store identity.
+_STORE_READER = SecretStoreSettingsReader()
+
 
 class HandlerLabWorkUnitEffect:
     """EFFECT handler: run one lab work unit addressed to this host."""
@@ -78,6 +87,7 @@ class HandlerLabWorkUnitEffect:
         *,
         allowed_owners: frozenset[str] = DEFAULT_ALLOWED_OWNERS,
         allowed_executables: frozenset[str] = DEFAULT_ALLOWED_EXECUTABLES,
+        settings_store: ProtocolSettingStore = _STORE_READER,
     ) -> None:
         # The pool name comes from the serve command line (a deployment fact);
         # a bare construction falls back to this machine's short host name.
@@ -85,6 +95,7 @@ class HandlerLabWorkUnitEffect:
         self._runner = runner or LocalShellLabWorkExecutor()
         self._owners = allowed_owners
         self._executables = allowed_executables
+        self._settings_store = settings_store
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -102,7 +113,41 @@ class HandlerLabWorkUnitEffect:
         refusal = self.refusal(request)
         if refusal is not None:
             return refusal
-        return await asyncio.to_thread(self._runner.run, request, self._host)
+        if not self._is_test_run(request):
+            return await asyncio.to_thread(self._runner.run, request, self._host)
+        budget = await self._stored_budget()
+        if budget is None:
+            receipt = await asyncio.to_thread(self._runner.run, request, self._host)
+            detail = "; ".join(
+                part
+                for part in (receipt.detail, "file-entry budget not stored")
+                if part
+            )
+            return receipt.model_copy(update={"detail": detail})
+        return await asyncio.to_thread(
+            self._runner.run, request, self._host, file_entry_budget=budget
+        )
+
+    @staticmethod
+    def _is_test_run(request: ModelLabWorkUnitRequest) -> bool:
+        return request.kind == "test" or any(
+            PurePosixPath(word).name == "pytest" for word in request.argv
+        )
+
+    async def _stored_budget(self) -> int | None:
+        try:
+            setting = load_test_run_config().file_entry_budget_setting
+            secret = await self._settings_store.read(setting.folder, setting.key)
+        except Exception as exc:
+            logger.warning("file-entry budget not read: %s", type(exc).__name__)
+            return None
+        if secret is None:
+            return None
+        try:
+            value = int(secret.get_secret_value().strip())
+        except ValueError:
+            return None
+        return value if value > 0 else None
 
     def refusal(
         self, request: ModelLabWorkUnitRequest
