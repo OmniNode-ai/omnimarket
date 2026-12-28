@@ -55,6 +55,7 @@ class ProtocolDrainStore(Protocol):
         ...
 
 
+@runtime_checkable
 class ProtocolLaneSource(Protocol):
     """How many lanes and units run on a host now. ``running`` raises OSError or ValueError when the host cannot be read."""
 

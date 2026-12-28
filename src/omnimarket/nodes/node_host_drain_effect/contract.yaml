@@ -17,7 +17,8 @@ description: >
   and advertises it on every beat. The mark is on the bus where every launcher and the lab fill read it; no machine keeps a
   drain state of its own and no file holds one. A serve takes the mark only from its own lane's bus, so a deployment whose
   hosts serve on more than one lane names the others in the bus block's also_lanes: the command is written to each, and the
-  host reads draining only when every lane reads the mark (OMN-28167). Anything unread, any count above 0, a mark held in memory or a host with
+  host reads draining only when every lane reads the mark; its units, lane names and guard hold are read over every
+  lane as well, and a lane that cannot be read leaves the count unreadable (OMN-28167). Anything unread, any count above 0, a mark held in memory or a host with
   no host read is NOT SAFE, and an unreadable count is never a measured zero. A host held by its own guard (heat, memory,
   swap, slots: its advertisement carries a capacity refusal) reads HELD, which is neither a failure nor SAFE.
   The idle-only runner stop first sets the runner's host draining and reads it back, so no start is admitted

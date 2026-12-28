@@ -38,8 +38,6 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.nodes.node_host_drain_effect.adapters.bus_drain import (
-    AdvertisedLaneSource,
-    BusAdvertisementSource,
     SyncBus,
 )
 from omnimarket.nodes.node_host_drain_effect.adapters.host_reads import (
@@ -76,7 +74,10 @@ from omnimarket.nodes.node_host_drain_effect.overlay import (
     ModelHostDrainOverlay,
     load_overlay,
 )
-from omnimarket.nodes.node_host_drain_effect.protocols import ProtocolDrainStore
+from omnimarket.nodes.node_host_drain_effect.protocols import (
+    ProtocolDrainStore,
+    ProtocolLaneSource,
+)
 
 _REFUSED = {
     EnumDrainOutcome.FAILED,
@@ -126,10 +127,10 @@ def build_store_and_sink(
     ProtocolDrainStore,
     ProtocolEmissionSink,
     Literal["in_memory", "real"],
-    BusAdvertisementSource | None,
+    ProtocolLaneSource | None,
 ]:
     """The store and the chain-event sink of the overlay's profile, the backend label the chains carry, and the
-    advertisement source the bus profile reads the hosts from (None for in_memory).
+    lane source the bus profile reads the hosts from (None for in_memory).
 
     The store reads the clock the caller gives (the same one the handler is built with), else the wall clock. The bus profile
     opens the bus unless the caller hands one in.
@@ -149,7 +150,7 @@ def build_store_and_sink(
             clock=now,
         )
     )
-    return made.store, sink, "real", made.source
+    return made.store, sink, "real", made.lanes
 
 
 class _NoLanes:
@@ -193,7 +194,7 @@ def run(
         return datetime.now(UTC)
 
     try:
-        store, sink, backend, source = build_store_and_sink(
+        store, sink, backend, advertised = build_store_and_sink(
             overlay,
             environ,
             lane_stores=lane_stores,
@@ -235,7 +236,7 @@ def run(
         _print(stopped)
         return 0 if stopped.outcome is EnumRunnerStopOutcome.STOPPED else 1
     # The host's lanes and units are read from its own capacity advertisements, the same ones every launcher reads.
-    lanes = AdvertisedLaneSource(source) if source is not None else _NoLanes()
+    lanes = advertised if advertised is not None else _NoLanes()
     host_reads = tuple(CommandHostRead(r) for r in overlay.host_reads)
     drain = HandlerHostDrain(
         overlay.drain,
@@ -266,9 +267,8 @@ def run(
     return 1 if result.outcome in _REFUSED else 0
 
 
-def main(
-    argv: Sequence[str] | None = None, *, lane_stores: HandlerDrainLaneStores
-) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
+    """The entry of ``onex-host-drain`` and of ``python -m``: both call it with no argument."""
     environ = os.environ
     try:
         overlay = load_overlay(environ)
@@ -279,5 +279,5 @@ def main(
         sys.argv[1:] if argv is None else argv,
         overlay=overlay,
         environ=environ,
-        lane_stores=lane_stores,
+        lane_stores=HandlerDrainLaneStores(),
     )

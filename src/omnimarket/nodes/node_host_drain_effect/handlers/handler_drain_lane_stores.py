@@ -9,9 +9,14 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
+from omnimarket.models.model_host_capacity_advertisement import (
+    ModelHostCapacityAdvertisement,
+)
 from omnimarket.nodes.node_host_drain_effect.adapters.bus_drain import (
+    AdvertisedLaneSource,
     BusAdvertisementSource,
     BusDrainCommandPublisher,
+    host_advertisements,
 )
 from omnimarket.nodes.node_host_drain_effect.adapters.stores import BusDrainStore
 from omnimarket.nodes.node_host_drain_effect.models.model_drain_lane_stores import (
@@ -21,7 +26,10 @@ from omnimarket.nodes.node_host_drain_effect.models.model_drain_lane_stores impo
 from omnimarket.nodes.node_host_drain_effect.models.model_host_drain import (
     ModelDrainMark,
 )
-from omnimarket.nodes.node_host_drain_effect.protocols import ProtocolDrainStore
+from omnimarket.nodes.node_host_drain_effect.protocols import (
+    ProtocolAdvertisementSource,
+    ProtocolDrainStore,
+)
 
 
 class EveryLaneDrainStore(BaseModel):
@@ -76,6 +84,59 @@ class EveryLaneDrainStore(BaseModel):
         return tuple(sorted(hosts))
 
 
+class _Reading:
+    """One reading of one lane, replayed as that lane's advertisement source."""
+
+    def __init__(self, heard: tuple[ModelHostCapacityAdvertisement, ...]) -> None:
+        self._heard = heard
+
+    def advertisements(self) -> tuple[ModelHostCapacityAdvertisement, ...]:
+        return self._heard
+
+
+class EveryLaneSource:
+    """A host's units, lane names and hold, read over every bus lane (OMN-28167)."""
+
+    def __init__(self, sources: tuple[ProtocolAdvertisementSource, ...]) -> None:
+        self._sources = sources
+
+    def running(self, host_name: str) -> int:
+        """Each serve counts its own units; every serve names the same host's lane scopes, so one name is one lane.
+
+        A lane whose reading cannot be taken leaves the whole count unreadable (ValueError).
+        """
+        units = 0
+        names: set[str] = set()
+        for source in self._sources:
+            reading = _Reading(source.advertisements())
+            lane = AdvertisedLaneSource(reading)
+            lane.running(host_name)
+            names.update(lane.names(host_name))
+            units += max(
+                ad.running_units for ad in host_advertisements(reading, host_name)
+            )
+        return units + len(names)
+
+    def _lane(self, source: ProtocolAdvertisementSource) -> AdvertisedLaneSource:
+        return AdvertisedLaneSource(_Reading(source.advertisements()))
+
+    def names(self, host_name: str) -> tuple[str, ...]:
+        found: set[str] = set()
+        for source in self._sources:
+            found.update(self._lane(source).names(host_name))
+        return tuple(sorted(found))
+
+    def held_reason(self, host_name: str) -> str:
+        for source in self._sources:
+            try:
+                reason = self._lane(source).held_reason(host_name)
+            except ValueError:
+                continue
+            if reason:
+                return reason
+        return ""
+
+
 class HandlerDrainLaneStores:
     """One bus store per lane; with no further lane, the single bus store unchanged."""
 
@@ -111,5 +172,9 @@ class HandlerDrainLaneStores:
                 if settings.also_lanes
                 else stores[0]
             ),
-            source=sources[0],
+            lanes=(
+                EveryLaneSource(tuple(sources))
+                if settings.also_lanes
+                else AdvertisedLaneSource(sources[0])
+            ),
         )

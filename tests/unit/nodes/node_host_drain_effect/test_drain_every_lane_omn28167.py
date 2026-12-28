@@ -9,7 +9,10 @@ do. The verb's further lane is opened through ``open_sync_bus``, which the test 
 from __future__ import annotations
 
 import json
+import sys
+import tomllib
 from collections.abc import Mapping
+from importlib.metadata import EntryPoint
 from pathlib import Path
 
 import pytest
@@ -21,10 +24,14 @@ from omnimarket.nodes.node_host_drain_effect.adapters.bus_drain import (
     BusAdvertisementSource,
     SyncBus,
 )
-from omnimarket.nodes.node_host_drain_effect.adapters.fakes import FixedLaneSource
+from omnimarket.nodes.node_host_drain_effect.adapters.fakes import (
+    FixedLaneSource,
+    LoopbackBus,
+)
 from omnimarket.nodes.node_host_drain_effect.adapters.stores import InMemoryDrainStore
 from omnimarket.nodes.node_host_drain_effect.handlers.handler_drain_lane_stores import (
     EveryLaneDrainStore,
+    EveryLaneSource,
     HandlerDrainLaneStores,
 )
 from omnimarket.nodes.node_host_drain_effect.handlers.handler_host_drain import (
@@ -38,6 +45,7 @@ from omnimarket.nodes.node_host_drain_effect.models.model_host_drain import (
 from omnimarket.nodes.node_host_drain_effect.overlay import (
     ModelDrainBusSettings,
     ModelHostDrainOverlay,
+    load_example_overlay,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import (
     draining_until_from_tools,
@@ -196,3 +204,83 @@ def test_overlay_refuses_a_further_lane_that_is_not_another_lane(
     timing = {"window_seconds": 1, "cache_seconds": 0, "timeout_seconds": 1}
     with pytest.raises(ValidationError):
         ModelDrainBusSettings.model_validate({**block, **timing})
+
+
+@pytest.mark.parametrize(
+    ("own_units", "other_units", "other_lanes", "count"),
+    [
+        # Only the further lane's serve is busy.
+        (0, 3, [], 3),
+        # Each serve counts its own units; a lane scope both serves read on the host is one lane.
+        (2, 3, ["drain-fix"], 6),
+        # The further lane's serve did not read the host's lanes: unreadable, never zero.
+        (0, 0, None, None),
+        (0, 0, [], 0),
+    ],
+)
+def test_drain_and_status_count_what_the_serve_of_every_lane_runs(
+    own_units: int,
+    other_units: int,
+    other_lanes: list[str] | None,
+    count: int | None,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A host is safe to power down only when the serve of every declared lane runs nothing."""
+    declared = _two_lane_overlay()
+    assert declared.bus is not None
+    # One window per lane serves a command's reads; a write makes the next read listen again.
+    overlay = declared.model_copy(
+        update={"bus": declared.bus.model_copy(update={"cache_seconds": 60.0})}
+    )
+    own_lanes = ["drain-fix"] if other_lanes == ["drain-fix"] else []
+    with (
+        _fleet(own_lanes, units=own_units) as (first, _),
+        _fleet(other_lanes, units=other_units) as (second, _),
+    ):
+        monkeypatch.setattr(cli, "open_sync_bus", lambda *_: second)
+        for verb in ("drain", "status"):
+            code = cli.run(
+                lane_stores=HandlerDrainLaneStores(),
+                argv=[verb, "--host", HOST],
+                overlay=overlay,
+                environ={overlay.emission.home_env: str(tmp_path)},
+                sync_bus=first,
+            )
+            result = json.loads(capsys.readouterr().out)
+            assert code == 0
+            assert result["draining"] is True
+            assert result["lanes_running"] == count
+            assert result["safe"] is (count == 0)
+            line = result["status_line"]
+            assert line.endswith(": SAFE to power down") is (count == 0)
+            assert ("[drain-fix]" in line) is (other_lanes == ["drain-fix"])
+
+
+def test_a_hold_by_the_guard_of_a_further_lane_serve_is_read() -> None:
+    own = LoopbackBus([HOST], clock=clock, lanes={HOST: []})
+    other = LoopbackBus([HOST], clock=clock, lanes={HOST: []}, held={HOST: "heat"})
+    assert EveryLaneSource((own, other)).held_reason(HOST) == "heat"
+
+
+def test_a_lane_whose_serve_advertised_nothing_leaves_the_count_unreadable() -> None:
+    own = LoopbackBus([HOST], clock=clock, lanes={HOST: []})
+    silent = LoopbackBus(
+        [HOST], clock=clock, lanes={HOST: []}, silent=frozenset({HOST})
+    )
+    with pytest.raises(ValueError, match="advertised nothing"):
+        EveryLaneSource((own, silent)).running(HOST)
+
+
+def test_the_console_script_runs_a_verb_as_the_installed_script_calls_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``onex-host-drain`` calls its entry point with no argument."""
+    pyproject = Path(__file__).resolve().parents[4] / "pyproject.toml"
+    scripts = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["scripts"]
+    entry = EntryPoint("onex-host-drain", scripts["onex-host-drain"], "console_scripts")
+    monkeypatch.setattr(cli, "load_overlay", lambda _: load_example_overlay())
+    monkeypatch.setattr(sys, "argv", ["onex-host-drain", "draining"])
+    assert entry.load()() == 0
+    assert capsys.readouterr().err == ""

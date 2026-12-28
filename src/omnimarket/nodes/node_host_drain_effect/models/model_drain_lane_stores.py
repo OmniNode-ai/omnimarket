@@ -9,14 +9,14 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
-from omnimarket.nodes.node_host_drain_effect.adapters.bus_drain import (
-    BusAdvertisementSource,
-    SyncBus,
-)
+from omnimarket.nodes.node_host_drain_effect.adapters.bus_drain import SyncBus
 from omnimarket.nodes.node_host_drain_effect.overlay import (
     ModelHostDrainOverlay,
 )
-from omnimarket.nodes.node_host_drain_effect.protocols import ProtocolDrainStore
+from omnimarket.nodes.node_host_drain_effect.protocols import (
+    ProtocolDrainStore,
+    ProtocolLaneSource,
+)
 
 
 class ModelDrainLaneStoresRequest(BaseModel):
@@ -32,9 +32,9 @@ class ModelDrainLaneStoresRequest(BaseModel):
 
 
 class ModelDrainLaneStores(BaseModel):
-    """The store that writes and reads every lane, and the advertisements of the overlay's own lane."""
+    """The store that writes and reads every lane, and the lane source reading every lane."""
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
     store: ProtocolDrainStore
-    source: BusAdvertisementSource
+    lanes: ProtocolLaneSource
