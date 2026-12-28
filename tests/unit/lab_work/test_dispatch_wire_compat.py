@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from collections.abc import Awaitable, Callable
 from typing import Literal
 
 import pytest
@@ -184,3 +186,94 @@ def test_error_unit_with_a_code_draft_keeps_the_field_on_the_wire() -> None:
     assert payload["code_draft"] is not None
     with pytest.raises(ValidationError):
         _PreviousRequest.model_validate(payload)
+
+
+def test_the_host_says_it_took_a_unit_before_its_receipt() -> None:
+    async def scenario() -> list[tuple[str, dict[str, object]]]:
+        bus = EventBusInmemory(environment="local", group="wire-taken")
+        await bus.start()
+        topics = load_lab_work_topics()
+        seen: list[tuple[str, dict[str, object]]] = []
+
+        def keep(topic: str) -> Callable[[object], Awaitable[None]]:
+            async def on_message(message: object) -> None:
+                body = json.loads(getattr(message, "value", b""))
+                seen.append((topic, body["payload"]))
+
+            return on_message
+
+        for topic in (topics.taken, topics.success):
+            await bus.subscribe(topic, on_message=keep(topic), group_id=f"p-{topic}")
+        host = LabWorkHost(
+            bus,
+            HandlerLabWorkUnitEffect("h1", _Runner()),
+            HandlerHostCapacityAdvertiseEffect(_Reader()),
+        )
+        await host.start()
+        caller = LabWorkCaller(bus, wait_slack_seconds=5)
+        await caller.start()
+        await host.advertise_once()
+        await caller.dispatch(_request("h1"))
+        await caller.stop()
+        await host.stop()
+        await bus.close()
+        return seen
+
+    seen = asyncio.run(scenario())
+    topics = load_lab_work_topics()
+    assert [topic for topic, _ in seen] == [topics.taken, topics.success]
+    assert seen[0][1] == {
+        "work_unit_id": "lw-0123456789abcdef",
+        "taken_by": "h1",
+        "lane": "test-lane",
+    }
+
+
+class _LookingRunner(_Runner):
+    """Records what the bus had already carried when the unit began to run."""
+
+    def __init__(self, seen: list[str]) -> None:
+        super().__init__()
+        self._seen = seen
+        self.seen_at_start: list[str] = []
+
+    def run(
+        self, request: ModelLabWorkUnitRequest, host_name: str
+    ) -> ModelLabWorkUnitReceipt:
+        deadline = time.monotonic() + 2
+        while not self._seen and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.seen_at_start = list(self._seen)
+        return super().run(request, host_name)
+
+
+def test_the_host_says_it_took_a_unit_before_it_runs_it() -> None:
+    """A unit that runs longer than the limit must already read as taken."""
+
+    async def scenario() -> list[str]:
+        bus = EventBusInmemory(environment="local", group="wire-taken-first")
+        await bus.start()
+        topics = load_lab_work_topics()
+        seen: list[str] = []
+
+        async def on_taken(message: object) -> None:
+            seen.append(topics.taken)
+
+        await bus.subscribe(topics.taken, on_message=on_taken, group_id="taken-probe")
+        runner = _LookingRunner(seen)
+        host = LabWorkHost(
+            bus,
+            HandlerLabWorkUnitEffect("h1", runner),
+            HandlerHostCapacityAdvertiseEffect(_Reader()),
+        )
+        await host.start()
+        caller = LabWorkCaller(bus, wait_slack_seconds=5)
+        await caller.start()
+        await host.advertise_once()
+        await caller.dispatch(_request("h1"))
+        await caller.stop()
+        await host.stop()
+        await bus.close()
+        return runner.seen_at_start
+
+    assert asyncio.run(scenario()) == [load_lab_work_topics().taken]
