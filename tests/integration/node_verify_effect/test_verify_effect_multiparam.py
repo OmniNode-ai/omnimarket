@@ -22,6 +22,9 @@ from uuid import UUID, uuid4
 import pytest
 
 from omnimarket.nodes.node_verify_effect.handlers.handler_verify import HandlerVerify
+from omnimarket.nodes.node_verify_effect.models.enum_verify_check_state import (
+    EnumVerifyCheckState,
+)
 from omnimarket.nodes.node_verify_effect.models.model_verify_check import (
     ModelVerifyCheck,
 )
@@ -34,21 +37,27 @@ class _StubChecker:
     """Returns a fixed ModelVerifyCheck (no I/O)."""
 
     def __init__(self, name: str, *, passed: bool, critical: bool) -> None:
-        self._name = name
+        self.name = name
+        self.critical = critical
         self._passed = passed
-        self._critical = critical
 
     async def check(self, correlation_id: UUID) -> ModelVerifyCheck:
         return ModelVerifyCheck(
-            name=self._name,
+            name=self.name,
             passed=self._passed,
-            critical=self._critical,
+            critical=self.critical,
             message="OK" if self._passed else "DOWN",
+            state=EnumVerifyCheckState.PASSED
+            if self._passed
+            else EnumVerifyCheckState.FAILED,
         )
 
 
 class _RaisingChecker:
     """Raises to exercise the handler's exception-capture path."""
+
+    name = "optional_probe"
+    critical = False
 
     async def check(self, correlation_id: UUID) -> ModelVerifyCheck:
         raise RuntimeError("probe connection refused")
@@ -82,11 +91,18 @@ def _noncritical_fail() -> list[_StubChecker]:
 @pytest.mark.parametrize(
     ("checkers", "dry_run", "expect_pass", "expect_n_checks", "expect_warns"),
     [
-        pytest.param(None, True, True, 3, 1, id="dry-run-vacuous-pass"),
+        # OMN-28673: a dry run looks at nothing and so is not healthy.
+        pytest.param(None, True, False, 3, 1, id="dry-run-not-checked"),
         pytest.param(_all_pass(), False, True, 3, 0, id="all-checkers-pass"),
         pytest.param(_critical_fail(), False, False, 3, 0, id="critical-fail-blocks"),
         pytest.param(
-            _noncritical_fail(), False, True, 2, 1, id="noncritical-fail-warns-only"
+            # OMN-28673: data_flow has no reader here, so it is named and warns.
+            _noncritical_fail(),
+            False,
+            True,
+            3,
+            2,
+            id="noncritical-fail-warns-only",
         ),
     ],
 )
@@ -117,7 +133,10 @@ async def test_verify_effect_multiparam(
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_verify_effect_negative_control_raising_checker_captured() -> None:
-    """A checker that raises is captured as a non-critical failure + warning."""
+    """A non-critical checker that raises is an ERROR plus a warning.
+
+    OMN-28673: the raising checker keeps its declared name and criticality.
+    """
     handler = HandlerVerify(
         checkers=[
             _RaisingChecker(),  # type: ignore[list-item]
@@ -126,8 +145,9 @@ async def test_verify_effect_negative_control_raising_checker_captured() -> None
     )
     result = await handler.handle(ModelVerifyInput(correlation_id=uuid4()))
     # The raising checker did not crash the phase; it surfaced as a warning.
-    assert len(result.warnings) == 1
-    assert "probe connection refused" in result.warnings[0]
+    assert any("probe connection refused" in w for w in result.warnings)
+    raised = next(c for c in result.checks if c.name == "optional_probe")
+    assert raised.state is EnumVerifyCheckState.ERROR
     # Critical runtime check still passed, so the loop is not blocked.
     assert result.all_critical_passed is True
-    assert any(not c.passed for c in result.checks)
+    assert raised.critical is False
