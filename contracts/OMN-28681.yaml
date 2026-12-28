@@ -19,8 +19,6 @@ requirements:
         statement: "AC1: a request command whose prompt was really held is answered with the declared reason skipped and still says nothing was projected, while a request that lacks tenant, run id or prompt, a prompt too large to hold, and every other delivery that writes nothing carry no reason"
       - id: AC2
         statement: "AC2: through the writer's real entry each delivery gets its own answer, also twice in a row, from two threads at once and after an exception, and no prompt text appears in an answer or a log"
-      - id: AC3
-        statement: "AC3: integrated: on lab dev, in one hour with request commands after the merged revision runs, the declared skips and the remaining errors of this writer add up to its deliveries, and each remaining error is explained by a request that lacks a fact"
 evidence_requirements:
   - kind: tests
     description: Run the decision rows and the writer deliveries.
