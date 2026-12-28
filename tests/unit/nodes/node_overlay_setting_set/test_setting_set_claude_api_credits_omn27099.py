@@ -42,6 +42,14 @@ def _set(key: str, value: JsonValue) -> ModelOverlaySettingSetRequest:
     [
         ("month_days", 30),
         ("counter", {"connect_timeout_seconds": 5, "lock_timeout_ms": 5000}),
+        (
+            "counter",
+            {
+                "connect_timeout_seconds": 5,
+                "lock_timeout_ms": 5000,
+                "database": "7000000000000000000/invented",
+            },
+        ),
         ("accounts.one", _account()),
         ("never_send", ["an-invented-private-name"]),
     ],

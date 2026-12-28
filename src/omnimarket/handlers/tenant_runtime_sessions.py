@@ -35,11 +35,19 @@ class SessionRuntimeDirectory:
     """A tenant holds a machine while a session that machine attached in the window has not ended."""
 
     def __init__(
-        self, reader: ProtocolBusRecordReader, *, topic: str, window_s: float
+        self,
+        reader: ProtocolBusRecordReader,
+        *,
+        topic: str,
+        window_s: float,
+        away_window_s: float | None = None,
     ) -> None:
         self._reader = reader
         self._topic = topic
         self._window = timedelta(seconds=window_s)
+        self._away_window = (
+            timedelta(seconds=away_window_s) if away_window_s is not None else None
+        )
 
     async def _attached(self, tenant_id: str) -> dict[str, ModelRuntimeSessionEvent]:
         """The newest attached event of each machine the tenant holds, by machine name."""
@@ -86,6 +94,28 @@ class SessionRuntimeDirectory:
             runtime_id: tuple(sorted(attached[runtime_id].served_models))
             for runtime_id in sorted(attached)
         }
+
+    async def away_machine(self, tenant_id: str) -> str | None:
+        """The tenant's machine that served models in the away window but is no longer held, or None when none."""
+        if self._away_window is None:
+            return None
+        since = datetime.now(UTC) - self._away_window
+        newest: dict[str, ModelRuntimeSessionEvent] = {}
+        served: set[str] = set()
+        for record in await self._reader.read_since(self._topic, since):
+            event = session_event(record.value)
+            if event is None or event.tenant_id != tenant_id:
+                continue
+            seen = newest.get(event.edge_instance_id)
+            if seen is None or event.emitted_at >= seen.emitted_at:
+                newest[event.edge_instance_id] = event
+            if event.served_models:
+                served.add(event.edge_instance_id)
+        attached = await self._attached(tenant_id)
+        away = [name for name in served if name not in attached]
+        if not away:
+            return None
+        return max(away, key=lambda name: newest[name].emitted_at)
 
 
 __all__ = ["SessionRuntimeDirectory", "session_event"]
