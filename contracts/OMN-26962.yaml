@@ -16,6 +16,12 @@ context:
       proposed_by: lane=q-gp26962-1215c
       accepted_by: lane=orchestrator-31d9-swarm
       accepted_at: '2026-12-05T22:05:00Z'
+    dod-omn26962-ac6-ordinary-place:
+    - label: AC6
+      criterion_hash: 0a8789018e0fe93c779cda7aa319f0d8ee2f907631123aae0d1c659880a66301
+      proposed_by: lane=q-queueage26962-0450
+      accepted_by: lane=q-rd9472-0635
+      accepted_at: '2026-12-28T11:36:44Z'
 delivers: ["AC6"]
 interface_change: false
 interfaces_touched: []
