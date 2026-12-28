@@ -79,8 +79,9 @@ _FROM_JOIN_RE = re.compile(
 
 # CTE names declared via WITH ... AS / , <name> AS ( are local relations, not
 # base tables; collect them so a view reading its own CTE is not flagged.
+# The optional ``[NOT] MATERIALIZED`` hint does not change that.
 _CTE_RE = re.compile(
-    r"(?:WITH|,)\s+(?P<name>[a-zA-Z_][a-zA-Z0-9_]*)\s+AS\s*\(",
+    r"(?:WITH|,)\s+(?P<name>[a-zA-Z_]\w*)\s+AS(\s+(NOT\s+)?MATERIALIZED)?\s*\(",
     re.IGNORECASE,
 )
 

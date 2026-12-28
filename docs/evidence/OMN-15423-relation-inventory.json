@@ -13420,7 +13420,8 @@
         "src/omnimarket/nodes/node_projection_savings/migrations/089_savings_aggregate_views_per_tenant.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/094_savings_overview_measured_provenance.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/097_savings_overview_all_runs.sql",
-        "src/omnimarket/nodes/node_projection_savings/migrations/100_savings_overview_token_directions.sql"
+        "src/omnimarket/nodes/node_projection_savings/migrations/100_savings_overview_token_directions.sql",
+        "src/omnimarket/nodes/node_projection_savings/migrations/105_savings_views_read_one_tenant.sql"
       ],
       "blocked_reasons": [],
       "classification_evidence": "owning node migration plus referenced table domains",
@@ -13661,7 +13662,8 @@
         "src/omnimarket/nodes/node_projection_savings/migrations/101_delegation_savings_unpriced_single_pass.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/102_delegation_savings_unpriced_matches_refresh.sql",
         "src/omnimarket/nodes/node_projection_savings/migrations/103_delegation_savings_free_runs_zero.sql",
-        "src/omnimarket/nodes/node_projection_savings/migrations/104_delegation_savings_free_model_zero.sql"
+        "src/omnimarket/nodes/node_projection_savings/migrations/104_delegation_savings_free_model_zero.sql",
+        "src/omnimarket/nodes/node_projection_savings/migrations/105_savings_views_read_one_tenant.sql"
       ],
       "blocked_reasons": [],
       "classification_evidence": "owning node migration plus referenced table domains",

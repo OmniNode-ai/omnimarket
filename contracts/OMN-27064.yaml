@@ -10,7 +10,8 @@ summary: >-
   its singleton check over a table already re-keyed per tenant. The ticket's own AC1 and AC2 concern the projection writers' database binding and are not proved here, so this
   change delivers neither; AC3 below is this change's own and restates no part of AC1 or AC2. A later change adds AC4:
   on cloud dev the savings writer, once started, stopped on one delegation event whose row the amounts check refused.
-delivers: ["AC4"]
+  A further change adds AC11: a read of either savings view for one tenant computes that tenant's rows only.
+delivers: ["AC11"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -28,6 +29,12 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: a savings row whose costs carry more than six decimals is stored under the table amounts rule, and a row the database check refuses goes to the writer dead-letter topic with the constraint named and the next event is projected -- falsifier: uv run pytest -q tests/test_omn27474_savings_amounts_column_scale.py tests/test_projection_error_classification_omn13634.py"
+  - id: "req-omn27064-savings-read-one-tenant"
+    statement: >-
+      A savings publish reads its own tenant's rows and writes less temporary data, with the same published row.
+    acceptance:
+      - id: "AC11"
+        statement: "AC11: on a seeded Postgres at work_mem 4MB, a savings publish's read of projection_delegation_savings and projection_cost_savings_overview for one tenant returns what the previous definitions returned and writes less temporary data than they do, and a small tenant beside a large one writes none -- falsifier: uv run pytest -q tests/test_omn27064_savings_publish_read_temp_bytes_real_postgres.py"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -78,4 +85,25 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/test_omn27474_savings_amounts_column_scale.py tests/test_projection_error_classification_omn13634.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27064-savings-read-one-tenant"
+    description: >-
+      On a scratch Postgres, both savings views serve every column as the previous definitions did, and the writer's
+      read writes less temporary data, none for a small tenant; without migration 105 the block counts fail.
+    source: "manual"
+    binds_ac: ["AC11"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_omn27064_savings_publish_read_temp_bytes_real_postgres.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27064-savings-read-integration-proof"
+    description: >-
+      On a lab host with a scratch Postgres, at the pushed sha, all eight tests run and pass; a skipped run fails the
+      check. It binds no acceptance criterion; the Lab line of the pull request carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27064 --kind test -- sh -c \"env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn27064_savings_publish_read_temp_bytes_real_postgres.py -q --no-cov | grep -F '8 passed'\""
         cwd: "."
