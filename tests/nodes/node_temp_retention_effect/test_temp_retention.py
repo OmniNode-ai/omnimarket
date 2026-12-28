@@ -735,6 +735,95 @@ def test_entry_removed_once_now_moves_past_its_ctime(tmp_path: Path) -> None:
     assert report.removed_count == 1
 
 
+def _linked_outside(tmp_path: Path, name: str, path: Path) -> None:
+    """Add a link to ``path`` from a tree the pass never reads, which refreshes its change time."""
+    other = tmp_path / "other-tree"
+    other.mkdir(exist_ok=True)
+    os.link(path, other / name)
+
+
+def _change_time_cutoff() -> float:
+    """A moment after every change made so far and before every later one."""
+    time.sleep(0.05)
+    moment = time.time()
+    time.sleep(0.05)
+    return moment
+
+
+def _pass_with_cutoff(tmp_path: Path, cutoff: float) -> ModelRetentionPass:
+    return run_pass(
+        host(tmp_path),
+        bounds(),
+        now=cutoff + WINDOWS.retain_hours * HOUR,
+        uid=UID,
+        dry_run=False,
+        references=nothing_held,
+        used_percent=used(10.0),
+    )
+
+
+def _write_old(path: Path, stamp: float) -> Path:
+    path.write_text("x")
+    os.utime(path, (stamp, stamp))
+    return path
+
+
+def test_hard_linked_old_files_are_not_kept_by_a_refreshed_change_time(
+    tmp_path: Path,
+) -> None:
+    """A link made in another tree refreshes the change time; only the modification time counts."""
+    root = make_tmp(tmp_path)
+    old_stamp = time.time() - 30 * HOUR
+    folder = root / "ended-lane-copy"
+    folder.mkdir()
+    nested = _write_old(folder / "nested.txt", old_stamp)
+    top = _write_old(root / "top-file", old_stamp)
+    single = _write_old(root / "single-link", old_stamp)
+    os.utime(folder, (old_stamp, old_stamp))
+    cutoff = _change_time_cutoff()
+    _linked_outside(tmp_path, "nested", nested)
+    _linked_outside(tmp_path, "top", top)
+    single.chmod(0o600)  # a fresh change time on a single-link file still counts
+    report = _pass_with_cutoff(tmp_path, cutoff)
+    assert sorted(report.removed) == [str(folder), str(top)]
+    assert single.exists()
+    assert (tmp_path / "other-tree" / "nested").read_text() == "x"
+
+
+def test_hard_linked_file_modified_inside_the_window_keeps_its_folder(
+    tmp_path: Path,
+) -> None:
+    root = make_tmp(tmp_path)
+    old_stamp = time.time() - 30 * HOUR
+    folder = root / "rewritten"
+    folder.mkdir()
+    nested = _write_old(folder / "nested.txt", old_stamp)
+    _linked_outside(tmp_path, "nested", nested)
+    os.utime(folder, (old_stamp, old_stamp))
+    cutoff = _change_time_cutoff()
+    nested.write_text("y")
+    report = _pass_with_cutoff(tmp_path, cutoff)
+    assert folder.exists()
+    assert report.kept_count == 1
+
+
+def test_folder_given_a_fresh_hard_linked_file_inside_the_window_stays(
+    tmp_path: Path,
+) -> None:
+    """The linked file keeps its old modification time; the folder that received it does not."""
+    root = make_tmp(tmp_path)
+    old_stamp = time.time() - 30 * HOUR
+    source = _write_old(tmp_path / "source", old_stamp)
+    folder = root / "received-a-link"
+    folder.mkdir()
+    os.utime(folder, (old_stamp, old_stamp))
+    cutoff = _change_time_cutoff()
+    os.link(source, folder / "linked")
+    report = _pass_with_cutoff(tmp_path, cutoff)
+    assert (folder / "linked").exists()
+    assert report.kept_count == 1
+
+
 def recheck_host(root: Path) -> ModelTempRetentionHost:
     return ModelTempRetentionHost(
         name="pool-a",

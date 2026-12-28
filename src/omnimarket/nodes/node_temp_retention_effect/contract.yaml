@@ -14,8 +14,9 @@ description: >-
   owner is the user running the pass, no live process holds it (a working directory inside it, or its path in a
   command line, environment or open file; the live processes are read again just before each removal, so an entry
   a process opens after the first read of a root is reported busy and kept), nothing under it was modified or
-  changed inside the retention window (the newest of the modification and change times, against the long window,
-  or the short one once the filesystem is past the pressure mark), and it holds no socket, pipe or other
+  changed inside the retention window (the newest of the modification and change times, or the modification time
+  alone for a non-directory with more than one link, against the long window, or the short one once the filesystem
+  is past the pressure mark), and it holds no socket, pipe or other
   filesystem and no locked file (an entry whose own name matches a declared lock pattern, or that holds anywhere
   inside it a file the kernel lists as locked, is kept; a lock-named file inside an entry is not a lock, OMN-26097).
   The pressure mark reads the
