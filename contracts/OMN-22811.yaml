@@ -21,6 +21,12 @@ context:
       criterion_hash: 2d31f3016ae52567999c1e23ed49c754d921bc4758ea8633a0647e1a1af527c1
       proposed_by: lane=dod-closeout-bind-2026-11-26T2145Z-c2
       accepted_by: lane=dod-closeout-accept-2026-11-26T2145Z-c2
+    dod-omn22811-ac4:
+    - label: AC4
+      criterion_hash: 718ea8ef2f921502ceca7b96361de36072fd3ff5ed94275a018053e07e43d7e9
+      proposed_by: lane=q-redrive22811b-2015
+      accepted_by: lane=q-rd9416-2235
+      accepted_at: '2026-12-28T23:41:05Z'
 requirements:
 - id: req-omn22811-dlq-redrive
   statement: A refused projection record's dead-letter envelope names its source, and a redrive node re-projects it once its tenant is registered.
