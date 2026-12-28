@@ -82,7 +82,7 @@ def run(
     linear = Linear(description)
     sources = world.sources(linear)
 
-    def read() -> Sequence[bytes]:
+    def read(_window_s: float) -> Sequence[bytes]:
         if broken:
             raise ConnectionError("broker refused")
         return publications or []

@@ -111,6 +111,28 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k ticket_list_unread_by_the_writers_state
         cwd: .
+  - id: dod-omn28333-scheduled-result-and-real-sources
+    description: >-
+      The scheduled run's result carries the list counts and the read time, and the sources a real run builds read the
+      hourly list from the registry root.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k 'left_out_by_reason_is_carried_to_the_result_of_a_scheduled_run or whole_ticket_list_is_read_by_the_sources_a_real_run_builds'
+        cwd: .
+  - id: dod-omn28333-ticket-list-age-read-each-run
+    description: >-
+      The greatest age of the list is read at each run from the store the run limits are read from, so a value stored
+      after the worker started is used.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k ticket_list_unread_until_the_age_stored_after
+        cwd: .
   - id: dod-omn28333-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the

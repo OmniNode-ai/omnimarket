@@ -221,7 +221,7 @@ async def test_repeatedly_failing_ticket_resumes_without_rerunning_finished(
         linear=cast(Any, linear),
         **listed(sorted(linear.tickets)),
         dod=cast(Any, dod),
-        limits_reader=lambda: limits(batch_width=1),
+        limits_reader=lambda _own: limits(batch_width=1),
         closeout=AllowingCloseout(),
     )
     wf_id = f"closer-{uuid.uuid4()}"

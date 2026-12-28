@@ -139,7 +139,8 @@ class SprintCloserActivities:
     @activity.defn(name=LIST_ACTIVITY)
     def list_tickets(self, plan_json: str) -> str:
         try:
-            limits = self._sources.start_run()
+            # A reader of this run's own, so a limit stored since the worker started counts.
+            limits = self._sources.start_run(own_reader=True)
         except LimitsUnreadError as exc:
             # Nothing of any ticket has been read: the run ends here, naming the unread keys.
             raise ApplicationError(

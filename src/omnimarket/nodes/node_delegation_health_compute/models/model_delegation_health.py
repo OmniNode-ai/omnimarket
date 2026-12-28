@@ -77,7 +77,10 @@ class ModelRung(_Frozen):
     tier: str = Field(min_length=1)
     backend_id: str = Field(min_length=1)
     provider: str = Field(min_length=1)
-    model: str = Field(min_length=1)
+    #: The model the rung's own route declares; blank is a route that declares none.
+    model: str = ""
+    #: The ids the rung's endpoint lists as served; empty when the caller read none.
+    served_models: tuple[str, ...] = ()
 
 
 class ModelCauseCount(_Frozen):
@@ -108,7 +111,6 @@ class ModelDelegationHealthRequest(_Frozen):
     unresolved_tiers: tuple[str, ...] = ()
     outcomes: ModelOutcomeCounts | None = None
     lanes_running: int = Field(default=0, ge=0)
-    required_local_model: str = ""
     hook_model_calls: tuple[ModelModelCount, ...] | None = None
     model_attempts: tuple[ModelModelAttemptCount, ...] | None = None
     model_failure_bound: ModelModelFailureBound | None = None
@@ -138,6 +140,8 @@ class ModelDelegationHealthVerdict(_Frozen):
     findings: tuple[ModelDelegationHealthFinding, ...] = ()
     not_judged: tuple[str, ...] = ()
     evidence: tuple[str, ...] = ()
+    #: Local-tier backends whose served model was not read.
+    unread_rungs: tuple[str, ...] = ()
     summary: str
 
 
@@ -149,7 +153,7 @@ class ModelDelegationHealthRules(_Frozen):
     timeout_min_events: int = Field(ge=1)
     expected_rung_rule: EnumExpectedRungRule
     required_local_tier: str = Field(min_length=1)
-    local_model_variant_separator: str = Field(min_length=1)
+    served_model_read_timeout_seconds: int = Field(ge=1)
     agent_call_outside_delegation_max: int = Field(ge=0)
     exit_codes: dict[EnumDelegationHealthVerdict, int]
     smoke_command: str = Field(min_length=1)

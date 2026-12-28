@@ -10,13 +10,17 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from temporalio.testing import WorkflowEnvironment
 
+from omnimarket.handlers import operating_limits
 from omnimarket.models.model_linear_snapshot import (
     ModelLinearSnapshot,
     ModelSnapshotAttachment,
@@ -28,7 +32,6 @@ from omnimarket.nodes.node_linear_snapshot_effect.handlers import (
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers import (
     sprint_closer_falsifier,
-    sprint_closer_live_approval,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_ticket_choice import (
     HandlerSprintCloserTicketChoice,
@@ -40,17 +43,23 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
     LiveSprintCloserSources,
     TicketReadOrder,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
+    WORKFLOW_NAME,
+    SprintCloserActivities,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumLeftOutReason,
     ModelCriterionFalsifier,
     ModelSprintCloserPlan,
+    ModelSprintCloserRunResult,
+    ModelSprintCloserTicketList,
     ModelTicketChoice,
     ModelTicketChoiceRequest,
     ModelTicketListRead,
     ModelTicketListReadRequest,
     ModelTicketOutcome,
 )
-from tests.helpers.operating_limits import limits
+from tests.helpers.operating_limits import LimitsStore, limits
 from tests.nodes.node_linear_snapshot_effect.test_rate_limit_backoff import (
     T0,
     Clock,
@@ -61,7 +70,17 @@ from tests.nodes.node_linear_snapshot_effect.test_rate_limit_backoff import (
     seed,
 )
 from tests.nodes.node_sprint_closer_effect import closer_seam
+from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
 from tests.nodes.node_sprint_closer_effect.listed_seam import listed
+from tests.nodes.node_sprint_closer_effect.test_sprint_closer_workflow import (
+    QUEUE as SCHEDULED_QUEUE,
+)
+from tests.nodes.node_sprint_closer_effect.test_sprint_closer_workflow import (
+    _plan as scheduled_plan,
+)
+from tests.nodes.node_sprint_closer_effect.test_sprint_closer_workflow import (
+    _worker as scheduled_worker,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -173,10 +192,11 @@ _DECLARED: list[_Store] = []
 @pytest.fixture(autouse=True)
 def _declared_store(monkeypatch: pytest.MonkeyPatch) -> None:
     _DECLARED.clear()
+    # The store the process names, or none: the age is read from it as the run limits are.
     monkeypatch.setattr(
-        sprint_closer_live_approval,
-        "declared_store_from_inputs",
-        lambda *_args, **_kwargs: _DECLARED[-1] if _DECLARED else None,
+        operating_limits,
+        "_process_store",
+        lambda **_: _DECLARED[-1] if _DECLARED else None,
     )
 
 
@@ -195,7 +215,7 @@ class _NoTicketSystem:
 
 
 def _sources(folder: Path, store: _Store) -> LiveSprintCloserSources:
-    # The handler reads the store the process declares.
+    # The handler reads the store the process names.
     _DECLARED.append(store)
     return LiveSprintCloserSources(
         linear=cast(Any, _NoTicketSystem()),
@@ -203,7 +223,7 @@ def _sources(folder: Path, store: _Store) -> LiveSprintCloserSources:
         ticket_list_dir=str(folder),
         ticket_list=HandlerSprintCloserTicketListRead(),
         ticket_choice=HandlerSprintCloserTicketChoice(),
-        limits_reader=limits,
+        limits_reader=lambda _own: limits(),
     )
 
 
@@ -364,10 +384,7 @@ def test_ticket_list_unread_when_the_age_could_not_be_read(
     assert "ticket_list_max_age_s" in _unread(tmp_path, _Store(document))
 
 
-def test_ticket_list_unread_when_the_host_holds_no_copy_of_the_age(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
+def test_ticket_list_unread_when_the_process_names_no_store(tmp_path: Path) -> None:
     _write_list(tmp_path, _merged(1), age=timedelta())
     read = _read(tmp_path)
     assert read.snapshot is None
@@ -461,7 +478,7 @@ def _from_the_list_to_the_write(
         linear=closer_seam.linear_client(tracker, tmp_path, approved=("OMN-1",)),
         dod=cast(Any, closer_seam.Dod(closer_seam.passing())),
         closeout=closer_seam.AllowingCloseout(),
-        limits_reader=limits,
+        limits_reader=lambda _own: limits(),
         **listed(["OMN-1"]),
     )
     plan = _plan(dry_run=False)
@@ -636,3 +653,73 @@ def test_ticket_list_unread_when_the_newest_list_is_not_the_one_the_state_descri
     for path in (listed_path, other):
         os.utime(path, (T0.timestamp(), T0.timestamp()))
     assert "does not describe" in _unread(tmp_path, _stored_age())
+
+
+def _not_a_merged_change(source: str) -> ModelSnapshotAttachment:
+    return ModelSnapshotAttachment(sourceType=source, metadata={"status": "merged"})
+
+
+async def test_left_out_by_reason_is_carried_to_the_result_of_a_scheduled_run(
+    tmp_path: Path,
+) -> None:
+    """The scheduled workflow's own result carries what the list step counted (no ticket is chosen here)."""
+    _write_list(
+        tmp_path,
+        _issue(3, RUNS),
+        _merged(4, "no requirement here"),
+        _issue(5, RUNS, attachments=(_not_a_merged_change("slack"),)),
+        age=timedelta(minutes=1),
+    )
+    sources = _sources(tmp_path, _stored_age())
+    sources.ticket_read_limits = stored_limits()
+    async with await WorkflowEnvironment.start_time_skipping() as environment:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            async with scheduled_worker(environment.client, sources, pool):
+                raw = await environment.client.execute_workflow(
+                    WORKFLOW_NAME,
+                    scheduled_plan(dry_run=True),
+                    id=f"closer-{uuid.uuid4()}",
+                    task_queue=SCHEDULED_QUEUE,
+                )
+    result = ModelSprintCloserRunResult.model_validate_json(raw)
+    assert result.listed == 3, "the scheduled result dropped `listed`"
+    assert result.left_out == {
+        EnumLeftOutReason.NO_MERGED_CHANGE: 2,
+        EnumLeftOutReason.NO_LABELLED_REQUIREMENT: 1,
+    }, "the scheduled result dropped `left_out`"
+    assert result.list_read_at == _stamp(NOW - timedelta(minutes=1)), (
+        "the scheduled result dropped `list_read_at`"
+    )
+
+
+def test_whole_ticket_list_is_read_by_the_sources_a_real_run_builds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``live_sources`` wires the list read and the choice over the registry root's list folder."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ONEX_SPRINT_CLOSER_STATE_DIR", str(tmp_path / "state"))
+    store = LimitsStore()
+    store.records["sprint_closer_ticket_list"] = {
+        "ticket_list_max_age_s": int(MAX_AGE.total_seconds())
+    }
+    monkeypatch.setattr(operating_limits, "_process_store", lambda **_: store)
+    _write_list(
+        tmp_path / ".claude_scratch" / "plans-today",
+        _merged(1),
+        _issue(2, RUNS, attachments=(_not_a_merged_change("slack"),)),
+        age=timedelta(),
+    )
+    sources = runtime_sprint_closer.live_sources(tmp_path)
+    sources.ticket_read_limits = stored_limits()
+    answered = ModelSprintCloserTicketList.model_validate_json(
+        SprintCloserActivities(sources, cast(Any, None)).list_tickets(
+            _plan().model_dump_json()
+        )
+    )
+    assert answered.list_unread is None, (
+        "the run could not read the list it was wired to"
+    )
+    assert answered.ticket_ids == ("OMN-1",), (
+        "a merged attachment that is not a GitHub one counted as a merged change"
+    )
+    assert answered.listed == 2
