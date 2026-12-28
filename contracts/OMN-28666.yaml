@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28666
+title: "One pure node decides whether a waiting test job runs outside"
+summary: >-
+  node_ci_overflow_compute answers from one request whether a waiting test job goes to outside runners, with one named
+  reason and both signals. The frame is written by a program from the declared interface; five functions were written
+  by a lab model. Nothing is started anywhere. AC3 of the ticket is not delivered here and stays open.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28666-decision-tables:
+      - label: AC1
+        criterion_hash: "532454d096fdf0c9c30c9004f35e0e567c33bf73a46abe7b86e22b9db8b43f40"
+        proposed_by: "lane=q-rsd-latchgen-0245"
+        accepted_by: "lane=q-rsd-latchreader-0530"
+        accepted_at: "2026-12-28T08:34:00Z"
+    dod-omn28666-request-only:
+      - label: AC2
+        criterion_hash: "b75fcb8eb3f833d35d45feabcf8840b3449dcbf43a1331b76d9d80d665b5bd06"
+        proposed_by: "lane=q-rsd-latchgen-0245"
+        accepted_by: "lane=q-rsd-latchreader-0530"
+        accepted_at: "2026-12-28T08:34:00Z"
+requirements:
+  - id: req-omn28666-decision
+    statement: One pure node decides whether a waiting test job runs outside.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the node answers every case of the design's tables C1 to C5 and every frozen check of the separate check ticket, and each planted wrong version of those tables is refused by a named check"
+      - id: AC2
+        statement: "AC2: a pull request that stands on an old base gets the same answer as one on the present base for the same readings, or the difference is stated and measured"
+evidence_requirements:
+  - kind: tests
+    description: Run the node's tests.
+    command: uv run --frozen pytest tests/nodes/node_ci_overflow_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28666-decision-tables
+    description: >-
+      The visible frozen cases, the builder's cases, discovery and the planted wrong versions of the design's tables.
+      The hidden part of the frozen checks is run by a separate reader and is not part of this item.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_ci_overflow_compute -q --no-cov -n 0 -p no:randomly -k ci_overflow_decision
+        cwd: .
+  - id: dod-omn28666-request-only
+    description: >-
+      The same readings give the same answer whatever commit or ref is asked about, with another clock and other
+      environment settings; planted bodies that read either are refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_ci_overflow_compute -q --no-cov -n 0 -p no:randomly -k old_base_same_answer
+        cwd: .
+  - id: dod-omn28666-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      node's decision function.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_ci_overflow_compute/handlers/handler_ci_overflow_compute.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def choose_reason(' > /dev/null"
+        cwd: .
+  - id: dod-omn28666-integration-proof
+    description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28666 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ci_overflow_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .
