@@ -20,7 +20,9 @@ from omnimarket.models.model_endpoint_probe import (
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_setup import (
     KEYLESS_PROVIDERS,
+    SETUP_PROVIDERS,
     URL_PROVIDERS,
+    of_the_ten,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
     ModelSetupPlan,
@@ -122,19 +124,21 @@ def ask_choices(
     """Prompt for the provider, model and URL a terminal run was not given."""
     providers = byok_provider_backends.load_byok_provider_catalog()
     if provider is None:
-        choices = tuple(dict.fromkeys((*providers, *URL_PROVIDERS)))
+        from omnimarket.handlers.model_provider_labels import SHOWN_ADDABLE
+
         default = (
             default_provider
-            if default_provider in choices
+            if default_provider in SETUP_PROVIDERS
             else byok_provider_backends.first_key_backend().provider
         )
-        provider = str(
-            click.prompt(
-                "Provider",
-                type=click.Choice(choices),
-                default=default if default in choices else None,
-            )
+        # Not a click.Choice: it would ask again, and a key piped after a refused
+        # name would be read as the next name and printed.
+        typed = click.prompt(
+            f"Provider ({', '.join(SHOWN_ADDABLE)})",
+            type=str,
+            default=default if default in SETUP_PROVIDERS else None,
         )
+        (provider,) = of_the_ten([typed])
     if provider in URL_PROVIDERS and url is None:
         url = str(click.prompt("Server base URL (http://<host>:<port>)", type=str))
     backend = providers.get(provider) if provider not in URL_PROVIDERS else None

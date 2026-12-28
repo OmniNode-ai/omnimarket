@@ -19,6 +19,15 @@ Failure modes, listed before the tests:
   T10 a flat-rate subscription is offered with no ruling row
   T11 a provider outside the ten is asked for its key before it is refused
 
+``onex setup`` with no ``--provider`` (it asks for one), and with ``--plan FILE``:
+  T19 the question offers, or takes, a provider outside the ten
+  T20 a refused name is asked again, so a piped key is read as the next name and printed
+  T21 a plan names a provider outside the ten, alone or after one of the ten, and a key is
+      read, from a pipe or at a terminal, for it or for the one before it
+  T22 the setup saved by an older build holds one, and running it again reads its key
+  T23 the refusal goes too far: one of the ten is refused, by either of Z.AI's names, or
+      a saved provider whose key is kept stops a person who adds one of the ten
+
 A request for JSON (``response_format``) on an Anthropic key:
   T12 the run stops before anything is sent
   T13 the OpenAI field is sent to Anthropic
@@ -38,9 +47,10 @@ import asyncio
 import contextlib
 import io
 import json
+import re
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -48,10 +58,11 @@ from typing import Any, NamedTuple
 from unittest.mock import Mock
 from uuid import uuid4
 
+import click
 import pytest
 import yaml
 from click.testing import CliRunner
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from omnimarket.cli.cli_secret import models_group
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
@@ -864,3 +875,228 @@ def test_ac7_no_hidden_prompt_opens_at_a_terminal(
 
     _models_add("openai", _KeyInput("", terminal=True), home)
     assert len(prompts) == 1, "the control: one of the ten does open the prompt"
+
+
+class _LineInput(_KeyInput):
+    """A pipe that hands over one line at a time, so what was not asked for stays in it."""
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        return self.readline() if size else super().read(size)
+
+    def read1(self, size: int | None = -1, /) -> bytes:
+        return self.read(size)
+
+    def left(self) -> str:
+        return self.getvalue()[self.tell() :].decode()
+
+
+class _SetupRun(NamedTuple):
+    done: Any
+    catalog: list[tuple[str, str | None]]
+    applied: list[tuple[str, ...]]
+
+    @property
+    def said(self) -> str:
+        return " ".join(self.done.output.split())
+
+
+@pytest.fixture
+def setup_run(
+    lists: _Lists, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Callable[..., _SetupRun]:
+    """``onex setup`` up to the first call that would leave it: the model list of a
+    provider (recorded, refused), or the workflow that installs (recorded, stopped)."""
+    from omnibase_core.cli.cli_commands import cli
+
+    from omnimarket.nodes.node_onex_setup_effect import cli as setup_cli
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_workflow import (
+        HandlerSetupWorkflow,
+    )
+
+    catalog: list[tuple[str, str | None]] = []
+    applied: list[tuple[str, ...]] = []
+
+    def discover(*, url: str, key: Any = None, **_: Any) -> Any:
+        catalog.append((url, key.get_secret_value() if key else None))
+        raise OSError("no network in this test")
+
+    def handle(self: Any, plan: Any) -> Any:
+        applied.append(tuple(one.provider for one in plan.providers))
+        raise click.ClickException("stopped by the test before anything is installed")
+
+    monkeypatch.setattr(setup_cli, "discover_models", discover)
+    monkeypatch.setattr(HandlerSetupWorkflow, "handle", handle)
+
+    def run(stdin: _KeyInput, *args: str) -> _SetupRun:
+        done = CliRunner().invoke(
+            cli,
+            ["setup", *args],
+            input=stdin,
+            env={
+                "HOME": str(tmp_path / "home"),
+                "OMNIBASE_PATH": None,
+                "ONEX_HOME": None,
+            },
+        )
+        return _SetupRun(done, catalog, applied)
+
+    return run
+
+
+_ASKING = ("--interactive", "--component", "delegation", "--workspace")
+_OUTSIDE = pytest.mark.parametrize(
+    "name", ["deepseek", "hopscotch"], ids=["catalog", "retired"]
+)
+_REFUSED = "is not a provider onex can set up. Nothing was saved."
+
+
+@_OUTSIDE
+def test_ac7_setup_that_asks_for_the_provider_refuses_one_outside_the_ten(
+    name: str, setup_run: Callable[..., _SetupRun], tmp_path: Path
+) -> None:
+    """T19 and T20."""
+    secret = _key("", "outside")
+    stdin = _LineInput(f"{name}\n{secret}\n")
+    run = setup_run(stdin, *_ASKING, str(tmp_path / "ws"))
+
+    assert run.done.exit_code != 0, run.said
+    assert f"{name} {_REFUSED}" in run.said
+    assert stdin.left() == f"{secret}\n", "the key was read"
+    assert secret not in run.said
+    assert (run.catalog, run.applied) == ([], [])
+    assert _stored(f"llm.{name}.api_key") is None
+
+
+def test_ac7_setup_that_asks_for_the_provider_offers_the_ten(
+    setup_run: Callable[..., _SetupRun], tmp_path: Path
+) -> None:
+    """T19: read from the question itself."""
+    run = setup_run(_LineInput(""), *_ASKING, str(tmp_path / "ws"))
+    asked = re.search(r"Provider \(([^)]*)\)", run.said)
+    assert asked is not None, run.said
+    ten = [*(one.typed for one in KEYED), "local"]
+    assert sorted(asked[1].split(", ")) == sorted(ten)
+
+
+@pytest.mark.parametrize(
+    ("typed", "stored"), [("openai", "openai"), ("zai", "glm"), ("glm", "glm")]
+)
+def test_ac7_setup_that_asks_for_the_provider_takes_one_of_the_ten(
+    typed: str, stored: str, setup_run: Callable[..., _SetupRun], tmp_path: Path
+) -> None:
+    """T23, and the control for the refusal: here the key is read and used."""
+    (one,) = [p for p in KEYED if p.stored == stored]
+    stdin = _LineInput(f"{typed}\n{one.key}\n")
+    run = setup_run(stdin, *_ASKING, str(tmp_path / "ws"))
+    assert stdin.left() == ""
+    assert [key for _, key in run.catalog] == [one.key], run.said
+
+
+def _plan(tmp_path: Path, *names: str) -> tuple[str, str]:
+    path = tmp_path / "plan.json"
+    rows = [{"provider": name, "models": [_MODEL]} for name in names]
+    path.write_text(json.dumps({"workspace": str(tmp_path / "ws"), "providers": rows}))
+    return ("--plan", str(path))
+
+
+@pytest.mark.parametrize(
+    "names",
+    [("deepseek",), ("hopscotch",), ("openai", "deepseek")],
+    ids=["catalog", "retired", "after-one-of-the-ten"],
+)
+@pytest.mark.parametrize("terminal", [False, True], ids=["pipe", "terminal"])
+def test_ac7_a_setup_plan_with_a_provider_outside_the_ten_is_refused(
+    names: tuple[str, ...],
+    terminal: bool,
+    setup_run: Callable[..., _SetupRun],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """T21."""
+    prompts: list[str] = []
+
+    def getpass(prompt: str = "") -> str:
+        prompts.append(prompt)
+        return KEYED[1].key
+
+    monkeypatch.setattr("omnimarket.nodes.node_onex_setup_effect.cli.getpass", getpass)
+    stdin = _KeyInput(f"{_key('', 'outside')}\n", terminal=terminal)
+    how = "--interactive" if terminal else "--no-interactive"
+    run = setup_run(stdin, *_plan(tmp_path, *names), "--yes", how)
+
+    assert run.done.exit_code != 0, run.said
+    assert f"{names[-1]} {_REFUSED}" in run.said
+    assert (stdin.asked, prompts) == (0, []), "a key was read before the refusal"
+    assert run.applied == []
+
+
+def test_ac7_a_setup_plan_with_one_of_the_ten_goes_on(
+    setup_run: Callable[..., _SetupRun], tmp_path: Path
+) -> None:
+    """T23, and the control for the refusal of a plan."""
+    stdin = _KeyInput(f"{KEYED[1].key}\n")
+    run = setup_run(stdin, *_plan(tmp_path, "openai"), "--yes", "--no-interactive")
+    assert stdin.asked > 0
+    assert run.applied == [("openai",)], run.said
+
+
+@pytest.fixture
+def saved_deepseek(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The setup an older build saved, when it still took deepseek."""
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_workflow import (
+        HandlerSetupWorkflow,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
+        ModelSetupPlan,
+    )
+
+    workspace = tmp_path / "ws"
+    saved = ModelSetupPlan.model_validate(
+        {
+            "workspace": workspace,
+            "providers": [{"provider": "deepseek", "models": [_MODEL]}],
+        }
+    )
+    monkeypatch.setattr(HandlerSetupWorkflow, "saved_plan", lambda *_: saved)
+    return workspace
+
+
+def test_ac7_a_saved_setup_does_not_read_a_key_for_a_provider_outside_the_ten(
+    saved_deepseek: Path, setup_run: Callable[..., _SetupRun]
+) -> None:
+    """T22."""
+    stdin = _KeyInput(f"{_key('', 'outside')}\n")
+    run = setup_run(
+        stdin,
+        *("--action", "repair", "--yes", "--no-interactive"),
+        *("--workspace", str(saved_deepseek)),
+    )
+    assert run.done.exit_code != 0, run.said
+    assert f"deepseek {_REFUSED}" in run.said
+    assert stdin.asked == 0, "the key was read before the refusal"
+    assert run.applied == []
+
+
+def test_ac7_a_saved_provider_with_its_key_does_not_stop_one_of_the_ten(
+    saved_deepseek: Path,
+    setup_run: Callable[..., _SetupRun],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T23: a key saved earlier keeps working while openai is added next to it."""
+    from omnimarket.nodes.node_onex_setup_effect import cli as setup_cli
+    from omnimarket.nodes.node_onex_setup_effect import cli_workflow
+
+    kept = {"deepseek": SecretStr("synthetic-kept")}
+    monkeypatch.setattr(
+        cli_workflow,
+        "stored_key_for_unchanged_provider",
+        lambda _saved, provider, _url: kept.get(provider),
+    )
+    monkeypatch.setattr(
+        setup_cli, "_ask_choices", lambda *_, **__: ("openai", _MODEL, None)
+    )
+    run = setup_run(
+        _KeyInput(f"{KEYED[1].key}\n"),
+        *("--action", "configure", "--yes", *_ASKING, str(saved_deepseek)),
+    )
+    assert run.applied == [("deepseek", "openai")], run.said
