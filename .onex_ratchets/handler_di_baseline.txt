@@ -531,7 +531,7 @@ src/omnimarket/nodes/node_delegation_failure_explanation_compute/handlers/handle
 src/omnimarket/nodes/node_delegation_gate_eval_compute/handlers/handler_delegation_gate_eval.py 1
 src/omnimarket/nodes/node_delegation_health_compute/handlers/handler_delegation_health.py 3
 src/omnimarket/nodes/node_delegation_health_compute/models/model_delegation_health.py 4
-src/omnimarket/nodes/node_delegation_health_compute/runtime_local_rung_ruling_tick.py 3
+src/omnimarket/nodes/node_delegation_health_compute/runtime_local_rung_ruling_tick.py 2
 src/omnimarket/nodes/node_delegation_orchestrator/contract_topics.py 1
 src/omnimarket/nodes/node_delegation_orchestrator/dispatchers/dispatcher_delegation_request.py 1
 src/omnimarket/nodes/node_delegation_orchestrator/dispatchers/dispatcher_delegation_workflow.py 1
