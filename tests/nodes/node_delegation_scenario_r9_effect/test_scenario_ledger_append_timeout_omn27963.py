@@ -9,17 +9,28 @@ The append command waits for its receipt for ``--timeout-s`` seconds (default 60
 
 from __future__ import annotations
 
+import json
+import shlex
 import sys
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 
 from omnimarket.handlers.delegation_readiness_scenario import (
     ModelReadinessRuntime,
     with_receipt_wait,
 )
+from omnimarket.handlers.delegation_scenario_settings import ProtocolSettingStore
+from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.handler_scenario_r8 import (
+    build_runner as build_r8_runner,
+)
 from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.handler_scenario_r8 import (
     load_runtime as load_r8_runtime,
+)
+from omnimarket.nodes.node_delegation_scenario_r9_effect.handlers.handler_scenario_r9 import (
+    build_runner as build_r9_runner,
 )
 from omnimarket.nodes.node_delegation_scenario_r9_effect.handlers.handler_scenario_r9 import (
     load_runtime as load_r9_runtime,
@@ -42,6 +53,19 @@ _LATE_RECEIPT = (
     'print(\'{"status": "pending"}\')\n'
     "sys.exit(75)\n"
 )
+
+# Records the argv it was given and answers accepted.
+_RECORDING_APPEND = (
+    "import json, sys\n"
+    "with open(sys.argv[1], 'w', encoding='utf-8') as handle:\n"
+    "    handle.write(json.dumps(sys.argv[2:]))\n"
+    'print(\'{"status": "accepted"}\')\n'
+)
+
+
+class _EmptySettingsStore(ProtocolSettingStore):
+    async def read(self, folder: str, name: str) -> SecretStr | None:
+        return None
 
 
 @pytest.mark.parametrize("load_runtime", [load_r8_runtime, load_r9_runtime])
@@ -77,3 +101,25 @@ def test_scenario_ledger_append_timeout_wait_at_the_limit_is_refused() -> None:
     declared["ledger_append_receipt_wait_seconds"] = 60
     with pytest.raises(ValueError, match="must be below"):
         ModelReadinessRuntime.model_validate(declared)
+
+
+@pytest.mark.parametrize("which", ["r8", "r9"])
+def test_scenario_ledger_append_timeout_runner_passes_the_wait(
+    which: str, tmp_path: Path
+) -> None:
+    recorded: Path = tmp_path / "argv.json"
+    env: dict[str, str] = {
+        "OMNI_HOME": str(tmp_path),
+        "ONEX_LEDGER_BUS_APPEND_COMMAND": shlex.join(
+            [sys.executable, "-c", _RECORDING_APPEND, str(recorded)]
+        ),
+    }
+    if which == "r8":
+        handler = build_r8_runner(
+            env, settings_store=_EmptySettingsStore(), settings_home=tmp_path
+        )
+    else:
+        handler = build_r9_runner(env)
+    handler._append(ROW)
+    argv: list[str] = json.loads(recorded.read_text(encoding="utf-8"))
+    assert argv[:2] == ["--timeout-s", "40"], argv
