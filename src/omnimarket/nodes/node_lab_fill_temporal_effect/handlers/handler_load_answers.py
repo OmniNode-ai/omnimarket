@@ -48,17 +48,19 @@ class HandlerLoadAnswers:
 
     def handle(self, request: ModelLoaderNoticeRequest) -> ModelLoaderNotice:
         """The MSG row. The refusal is quoted, so words it reports are not read as the row's own, and the markers a
-        MSG may not carry are cut out."""
+        MSG may not carry are cut out. The ledger takes an id once and builds it from the second and the sender, so
+        the sender names the refused line."""
         said = request.reason.replace("|", "/").replace('"', "'")
         for marker in CONSENT_MARKERS:
             said = said.replace(marker, "[marker]")
         said = " ".join(said.split())[:REASON_CHARS]
         stamp = request.at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        sender = f"{request.sender}.{request.lane}"
         named = "" if request.ticket == NO_TICKET else f" | ticket={request.ticket}"
         return ModelLoaderNotice(
             row=(
-                f"{stamp} | MSG | from={request.sender} | to={request.loader} "
-                f"| id={stamp}-{request.sender}{named} "
+                f"{stamp} | MSG | from={sender} | to={request.loader} "
+                f"| id={stamp}-{sender}{named} "
                 f'| your stored line {request.lane} ended refused: "{said}"'
             )
         )

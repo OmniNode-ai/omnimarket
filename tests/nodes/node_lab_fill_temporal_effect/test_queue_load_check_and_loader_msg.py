@@ -19,7 +19,11 @@ from typing import Any
 
 import pytest
 
-from omnimarket.handlers.ledger_row_grammar import row_refusals
+from omnimarket.handlers.ledger_row_grammar import (
+    GOVERNED_LEDGER_NAMES,
+    refusal_for_state,
+    row_refusals,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
@@ -92,6 +96,10 @@ class _Door:
         monkeypatch.setattr(fill, "ledger_appender", lambda *_: self._append)
 
     def _append(self, rows: str, _request_id: str) -> str:
+        # As the ledger does: a request with an id already declared is refused whole.
+        name = min(GOVERNED_LEDGER_NAMES)
+        if why := refusal_for_state(rows, "\n".join(self.rows), name):
+            return f"append refused: {why}"
         self.rows.extend(rows.splitlines())
         return ""
 
@@ -123,11 +131,18 @@ class _Door:
         source.write_text(text, encoding="utf-8")
         return self.run("queue-load", "--file", str(source), *extra, environ=environ)
 
-    def place_refused(self, reason: str) -> None:
-        """The launch step over the stored lines, each refused as a blocked resend with ``reason``."""
+    def _stub_pass(self, reason: str) -> None:
+        """One pass with room for every line, no lane running and nothing read from a host or the ledger."""
         ruling = lane_queue.ModelResendRuling(outcome="refused-resend", reason=reason)
+        settings = lane_queue.ModelLaneQueueSettings(
+            max_running_lanes=4,
+            runner="/runner.py",
+            place_flags=("--parent", "p"),
+            secret_folder="/folder",
+            secret_names=(),
+        )
         for name, stub in {
-            "placement_settings": lambda _queue: None,
+            "placement_settings": lambda _queue: settings,
             "store_secrets": lambda *_: {},
             "runner_placer": lambda *_: lambda _line: (0, "placed"),
             "start_look": lambda *_: None,
@@ -139,8 +154,18 @@ class _Door:
             "already_met_reader": lambda *_: None,
             "empty_endings_reader": lambda *_: None,
             "resend_reader": lambda *_: lambda *_: ruling,
+            "queue_owed_criteria": lambda *_: {},
+            "queue_owed_readings": lambda *_, **__: {"unread": []},
+            "queue_second_reader_lines": lambda *_, **__: (),
+            "lane_rows": lambda *_, **__: fill.ModelLaneRows(frozenset(), frozenset()),
+            "reader_from_config": lambda *_, **__: None,
+            "drafts_from_config": lambda *_, **__: None,
         }.items():
             self.monkeypatch.setattr(fill, name, stub)
+
+    def place_refused(self, reason: str) -> None:
+        """The launch step over the stored lines, each refused as a blocked resend with ``reason``."""
+        self._stub_pass(reason)
         plan = lane_queue.plan_tick(
             self.queue,
             placer="run-1",
@@ -150,7 +175,10 @@ class _Door:
             bounds=BOUNDS,
             places=HandlerQueuePlaces(),
         )
-        self.monkeypatch.setattr(sys, "stdin", io.StringIO(plan.model_dump_json()))
+        self.place(plan.model_dump_json())
+
+    def place(self, plan: str) -> None:
+        self.monkeypatch.setattr(sys, "stdin", io.StringIO(plan))
         assert self.run("queue-place") == 0
 
 
@@ -234,7 +262,7 @@ def test_queue_load_msg_a_stored_line_that_ends_refused_tells_its_loader_once(
     door.place_refused("REFUSED-RESEND OMN-1: q-old ended blocked")
 
     (message,) = door.messages
-    assert " | from=lane-queue-fill | to=q-loader | id=" in message
+    assert " | from=lane-queue-fill.q-a | to=q-loader | id=" in message
     assert " | ticket=OMN-1 | " in message
     assert "q-a" in message
     assert "q-old ended blocked" in message
@@ -276,6 +304,46 @@ def test_queue_load_msg_when_a_later_load_changes_a_claimed_jobs_delivers(
     (message,) = door.messages
     assert " | to=q-first | " in message
     assert "needs-split" in message
+
+
+def test_queue_load_msg_two_lines_refused_in_one_second_each_tell_their_loader(
+    door: _Door,
+) -> None:
+    assert door.load(_line("q-a"), "--lane", "q-first") == 0
+    assert door.load(_line("q-b"), "--lane", "q-second") == 0
+    queue = door.queue
+    batch = fill.LedgerRowBatch(
+        fill.load_queue_config(str(door.root)), {}, lambda: NOW, queue=queue
+    )
+    for lane in ("q-a", "q-b"):
+        assert queue.lease(lane, "run-1")
+        assert queue.refuse(lane, "run-1", "no host takes it")
+        batch.refused()(lane, "OMN-1", "no host takes it")
+    batch.flush()
+
+    assert [row.split(" | ")[3] for row in door.messages] == [
+        "to=q-first",
+        "to=q-second",
+    ]
+
+
+def test_queue_load_msg_when_the_plan_step_refuses_the_line(
+    door: _Door, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert door.load(_line("q-a"), "--lane", "q-loader") == 0
+    door._stub_pass("unused")
+    # The ticket was declared an umbrella after the line was stored, so the plan step refuses it before any lease.
+    door.monkeypatch.setattr(
+        fill, "pass_umbrella_tickets", lambda: frozenset({"OMN-1"})
+    )
+    capsys.readouterr()
+    assert door.run("queue-plan", environ={fill.ENV_STEP_KEY: "run-1/plan"}) == 0
+    door.place(capsys.readouterr().out)
+
+    assert (door.queue.row("q-a") or {}).get("state") == "refused"
+    (message,) = door.messages
+    assert " | to=q-loader | " in message
+    assert "umbrella" in message
 
 
 def test_queue_load_msg_when_the_line_is_retired(door: _Door) -> None:
