@@ -139,7 +139,7 @@ dod_evidence:
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-omn19684-privacy --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/e2e/test_only_own_models_omn26620_a32.py -q --no-cov -n 0"
         cwd: "."
   - id: "dod-longest-file-starts-first-ac9"
-    description: "A group is listed longest recorded file first and both parallel steps pass --no-loadscope-reorder. Red on the planner and ci.yml at the merge base."
+    description: "A group is listed longest recorded file first, both parallel steps pass --no-loadscope-reorder, and node_merge_test_durations keeps folder conftest fixtures under that order. Red on the planner and ci.yml at the merge base."
     source: "manual"
     checks:
       - check_type: "test_passes"

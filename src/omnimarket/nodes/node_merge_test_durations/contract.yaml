@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeMergeTestDurations
+name: "node_merge_test_durations"
+contract_name: "node_merge_test_durations"
+node_name: "node_merge_test_durations"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Orders a test shard: pytest collects the planned files in folder order, so every
+  folder keeps its conftest fixtures, and starts the tests in the plan's order,
+  longest recorded file first. Pure: no clock, no I/O.
+input_model:
+  name: "ModelTestOrderRequest"
+  module: "omnimarket.nodes.node_merge_test_durations.models.model_test_order_request"
+  description: "The planned files in start order and the file of each collected test."
+output_model:
+  name: "ModelTestOrderResult"
+  module: "omnimarket.nodes.node_merge_test_durations.models.model_test_order_result"
+  description: "The collection order of the files and the start order of the tests."
+handler:
+  module: "omnimarket.nodes.node_merge_test_durations.handlers.handler_merge_test_durations"
+  class: "HandlerMergeTestDurations"
+  input_model: "omnimarket.nodes.node_merge_test_durations.models.model_test_order_request.ModelTestOrderRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  handlers:
+    - operation: "test_shard.order"
+      handler:
+        name: "HandlerMergeTestDurations"
+        module: "omnimarket.nodes.node_merge_test_durations.handlers.handler_merge_test_durations"
+      description: "Order the planned files of one shard."
+# No bus topic: pytest loads the handler module as a plugin inside the test
+# process (`-p`), in the two full-suite steps of ci.yml.
+runtime_dispatch:
+  callers:
+    - path: ".github/workflows/ci.yml"
+lab_proof_surface:
+  runs_by: command
+  reason: "pytest loads the handler module as a plugin in the test process; the node subscribes to no topic."
+  substitute_proof:
+    how: "One full-suite test group run with the plugin on a lab host at the change's exact head, against the same group on dev"
+    host_classes: [lab]
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 1000
+replay:
+  deterministic: true
+runtime_profiles:
+  - main
+metadata:
+  description: "Collects a shard's test files in folder order and starts them longest first."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-28"
+  tags:
+    - compute
+    - ci
+    - test-shards
+    - pure

@@ -2113,6 +2113,8 @@ jobs:
       # The machine has four cores and one pytest process used one of them, so four
       # workers share a group. `--dist loadfile` keeps a file's tests in one worker, in order;
       # `--no-loadscope-reorder` starts files in plan order, longest first, not by test count.
+      # The plan's order is not folder order, which loses conftest fixtures, so node
+      # merge_test_durations (`-p`) collects in folder order and starts in plan order.
       # A worker that dies fails the test it was running, by name.
       - name: Run pytest (full suite)
         if: vars.ENABLE_SMART_TESTS != 'true' || needs.detect-changes.outputs.is_full_suite == 'true'
@@ -2133,6 +2135,7 @@ jobs:
           mapfile -t together < <(printf '%s\n' "${shard_files[@]}" | grep -vxF -f <(printf '%s\n' "${alone[@]}"))
           if (( ${#alone[@]} )); then
             uv run pytest "${alone[@]}" \
+              -p omnimarket.nodes.node_merge_test_durations.handlers.handler_merge_test_durations \
               --store-durations \
               --clean-durations \
               --durations-path .test_durations.${{ matrix.split }} \
@@ -2158,6 +2161,7 @@ jobs:
             exit "$rc"
           fi
           uv run pytest "${together[@]}" \
+            -p omnimarket.nodes.node_merge_test_durations.handlers.handler_merge_test_durations \
             --store-durations \
             --durations-path .test_durations.${{ matrix.split }} \
             -n 4 --dist loadfile --no-loadscope-reorder \
