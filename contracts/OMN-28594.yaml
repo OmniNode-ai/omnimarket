@@ -72,8 +72,9 @@ dod_evidence:
         cwd: .
   - id: dod-omn28594-live-run
     description: >-
-      A command that is not dry keeps its messages, flag, log and calls. These tests also pass at the merge base, so
-      they are no evidence of a change; they fail when publishing is removed for every run.
+      A command that is not dry keeps its messages, flag, log and calls, and one handler sends nothing for a dry
+      command and then all twelve for a live one. The paired test fails at the merge base; the live tests fail when
+      publishing is removed for every run.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC3]

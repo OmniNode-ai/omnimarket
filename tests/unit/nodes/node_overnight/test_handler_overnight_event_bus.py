@@ -330,6 +330,27 @@ def test_live_run_keeps_its_messages_and_halt_action(
     assert recorders.halt_actions == ["already_met"]
 
 
+def test_live_run_keeps_its_messages_beside_a_dry_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The dry flag alone decides: the same handler sends nothing, then all twelve."""
+    home = _scratch_home(tmp_path, monkeypatch)
+    recorders = _Recorders()
+    handler = _handler(recorders, home)
+
+    handler.handle(_cmd(dry_run=True))
+
+    assert recorders.bus.calls == []
+
+    handler.handle(_cmd())
+
+    assert [topic for topic, _ in recorders.bus.calls] == [
+        *([TOPIC_OVERNIGHT_PHASE_START, TOPIC_OVERNIGHT_PHASE_END] * 5),
+        TOPIC_OVERNIGHT_COMPLETE,
+        TOPIC_OVERNIGHT_START,
+    ]
+
+
 @pytest.mark.parametrize("self_loop", [True, False], ids=["next_start", "one_shot"])
 @pytest.mark.parametrize("dispatch", [True, False], ids=["dispatch", "no_dispatch"])
 @pytest.mark.parametrize(
