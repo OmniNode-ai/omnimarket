@@ -146,7 +146,7 @@ def _colour_names(source: str) -> list[str]:
 
 
 @pytest.mark.parametrize("name", _files())
-def test_a_file_of_the_setup_node_writes_no_literal(name: str) -> None:
+def test_the_pages_hold_no_literal(name: str) -> None:
     """LS4, LS5, LS7."""
     assert _written(name, (_NODE / name).read_text(encoding="utf-8")) == []
 
