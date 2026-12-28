@@ -4,12 +4,15 @@
 
 One fill pass started five lanes on one host within 29 seconds: each launcher read the same three engines
 against a cap of four, because its slot marks and lock are local to the launching host. The count now happens
-where the engine starts, under a lock local to that host.
+where the engine starts, under a lock local to that host. The defaults and the named host row are exercised here too.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -209,3 +212,77 @@ def test_the_cap_is_the_pool_reading_of_the_host_row(
     assert read_host_lane_cap("box-2") == 6
     with pytest.raises(ValueError, match="no lab host table row"):
         read_host_lane_cap("h3")
+
+
+@pytest.mark.unit
+def test_the_default_cap_reader_holds_the_host_row_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        handler_module,
+        "resolve_lab_hosts_table",
+        lambda: SimpleNamespace(
+            hosts=(
+                SimpleNamespace(
+                    name="h",
+                    cap=2,
+                    target="u@h.example",
+                    fallback_targets=(),
+                    hostnames=(),
+                ),
+            )
+        ),
+    )
+    handler = HandlerLaneGuardUnit(
+        read_table=lambda: _running(2),
+        spawn=lambda *_a, **_k: _Started(),
+        lock_path=tmp_path / "admission.lock",
+    )
+    result = handler.handle(_start("a"))
+    assert (result.refusal_code, result.lane_cap, result.started_pid) == (
+        "host_lane_cap",
+        2,
+        None,
+    )
+
+
+@pytest.mark.unit
+def test_the_default_table_reader_sees_a_real_tagged_engine(tmp_path: Path) -> None:
+    unit = f"onexlane-capprobe-{os.getpid()}"
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        env={**os.environ, "ONEX_LANE_GUARD": unit},
+        start_new_session=True,
+    )
+    try:
+        handler = HandlerLaneGuardUnit(
+            cap_reader=lambda _h: 1,
+            spawn=lambda *_a, **_k: _Started(),
+            lock_path=tmp_path / "admission.lock",
+        )
+        result = handler.handle(_start("a"))
+        assert result.refusal_code == "host_lane_cap"
+        assert unit in result.running_units
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+@pytest.mark.unit
+def test_the_named_host_row_is_the_one_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(handler_module, "local_host_short_name", lambda: "local-row")
+    seen: list[str] = []
+
+    def cap(host_name: str) -> int:
+        seen.append(host_name)
+        return 0
+
+    handler = _handler(tmp_path, [], cap)
+    handler.handle(_start("a"))
+    handler.handle(_start("a").model_copy(update={"host_name": None}))
+    words = ["run", "--unit", "onexlane-new-1", "--lane", "new", "--", "true"]
+    assert main(["--host-name", "named-row", *words], handler) == 75
+    assert main(words, handler) == 75
+    assert seen == ["h", "local-row", "named-row", "local-row"]
