@@ -23,6 +23,7 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation imp
 )
 from omnimarket.nodes.node_projection_dlq_redrive_effect.handlers._delegation_boundary import (
     DelegationRedriveBoundary,
+    _RedriveWriter,
 )
 from omnimarket.nodes.node_projection_dlq_redrive_effect.handlers._quarantine_delegation import (
     DelegationQuarantineProjection,
@@ -263,3 +264,28 @@ async def test_refused_records_are_counted_and_named() -> None:
     assert _counts(report, FAILED_TOPIC).replayed == 0
     assert store.rows == {}
     assert sorted(n.offset for n in report.named) == [0, 1, 2]
+
+
+async def test_the_default_loader_writes_the_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No loader is injected, so the loader and the boundary the handler defaults to are what run."""
+    store = Store()
+
+    async def _open(writer: _RedriveWriter) -> None:
+        vars(writer)["_db"] = store
+        vars(writer)["_publish_fn"] = AsyncMock()
+
+    async def _close(writer: _RedriveWriter) -> None:
+        return None
+
+    monkeypatch.setattr(_RedriveWriter, "open_databases", _open)
+    monkeypatch.setattr(_RedriveWriter, "close_databases", _close)
+    handler = HandlerProjectionDlqRedrive(
+        quarantine_reader=lambda: Quarantine([_quarantined(FAILED_TOPIC, _terminal())])
+    )
+    result = await handler.handle(
+        ModelProjectionDlqRedriveRequest(from_quarantine=True, write=True)
+    )
+    assert result.verdict is EnumRedriveVerdict.REDRIVEN
+    assert store.rows[CID]["tenant_id"] == TENANT
