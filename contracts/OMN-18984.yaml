@@ -92,3 +92,15 @@ context:
         proposed_by: lane=q-rsd-cidepth-1805
         accepted_by: lane=q-cidepthreader-2030
         accepted_at: '2026-12-27T22:55:02Z'
+    dod-omn18984-reconcile-restores-history:
+      - label: AC13
+        criterion_hash: sha256:ff17624a2c04b6651122fb64d7fffb4608744b39591a30407b1b05b588b98e79
+        proposed_by: lane=q-rsd-reconcilefix2-0500
+        accepted_by: lane=q-rsd-reconcilereader2-0835
+        accepted_at: '2026-12-28T10:01:54Z'
+    dod-omn18984-reconcile-repair-changes-nothing-else:
+      - label: AC13
+        criterion_hash: sha256:ff17624a2c04b6651122fb64d7fffb4608744b39591a30407b1b05b588b98e79
+        proposed_by: lane=q-rsd-reconcilefix2-0500
+        accepted_by: lane=q-rsd-reconcilereader2-0835
+        accepted_at: '2026-12-28T10:01:54Z'
