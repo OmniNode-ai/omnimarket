@@ -86,6 +86,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_reading_step.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn28592-second-start-guards
+    description: >-
+      Each thing that stops a second start is held by itself: the last look of the tick and of the queue verbs, the
+      second the reading already covers, a claim in the second of a crash and each thing the record can take back.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_second_start_guards.py tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_tick_and_instant.py tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_each_condition.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn28592-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
