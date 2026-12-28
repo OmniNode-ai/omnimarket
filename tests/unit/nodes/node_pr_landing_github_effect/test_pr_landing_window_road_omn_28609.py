@@ -757,6 +757,22 @@ async def test_target_or_admission_changes_before_send_bad_grant(
     assert world.merges == []
 
 
+async def test_target_or_admission_changes_before_send_base_tip_moves_during_the_reads(
+    store: Any,
+) -> None:
+    open_window(store)
+    world = World(store)
+
+    def on_facts() -> None:
+        world.tip = "c" * 40
+
+    world.on_facts = on_facts
+    result = await world.handler().handle(command())
+    assert refusal(result) == "mismatch_base_sha"
+    assert world.merges == []
+    assert row(store).state.value == "unsent"
+
+
 # --- AC4: used up in one step --------------------------------------------------
 
 
@@ -791,6 +807,44 @@ async def test_grant_survives_race_crash_and_replay_other_change_first(
     result = await world.handler().handle(command())
     assert isinstance(result, ModelPrLandingGithubCompleted), result
     assert len(world.merges) == 1
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"dispatch_id": "d-2"},
+        {"pr_number": 8},
+        {"head_sha": "b" * 40, "goal_binding": None},
+    ],
+    ids=["dispatch", "number", "head"],
+)
+async def test_grant_survives_race_crash_and_replay_misfit_command_leaves_window_open(
+    store: Any, over: dict[str, object]
+) -> None:
+    open_window(store)
+    world = World(store)
+    before = store.load(ROW_KEY)
+    assert refusal(await world.handler().handle(command(**over))).startswith(
+        "mismatch_"
+    )
+    assert store.load(ROW_KEY) == before
+    assert world.merges == []
+    result = await world.handler().handle(command())
+    assert isinstance(result, ModelPrLandingGithubCompleted), result
+    assert len(world.merges) == 1
+
+
+async def test_grant_survives_race_crash_and_replay_row_names_another_grant(
+    store: Any,
+) -> None:
+    open_window(store)
+    named = row(store).model_copy(update={"grant_id": "g-other"})
+    store.put(ROW_KEY, named.model_dump_json())
+    before = store.load(ROW_KEY)
+    world = World(store)
+    assert refusal(await world.handler().handle(command())) == "not_the_windows_change"
+    assert store.load(ROW_KEY) == before
+    assert world.merges == []
 
 
 async def test_grant_survives_race_crash_and_replay_unreadable_binding(

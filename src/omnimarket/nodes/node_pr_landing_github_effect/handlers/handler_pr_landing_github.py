@@ -490,6 +490,41 @@ def _one_grant(
     return found, None
 
 
+def _misfit_of_command(
+    store: ProtocolPrLandingWindowStore,
+    row: ModelPrLandingWindowRow,
+    command: ModelPrLandingGithubRequest,
+    now: datetime,
+) -> EnumPrLandingWindowRefusal | None:
+    """Why this command is not the one the window's single grant names, else None.
+
+    Asked before the window is used up. Only what the command itself carries is
+    compared; the base, the ticket and the method are the grant's own here and
+    are judged against the change after the window is owned. A missing, second,
+    unreadable or timed-out grant is left to the owner, which names it.
+    """
+    prefix = f"landing_window|grant|{row.repository}|{row.window_number}|"
+    grants = tuple(_parse_grant(payload) for payload in store.load_prefix(prefix))
+    if len(grants) != 1 or grants[0] is None:
+        return None
+    grant = grants[0]
+    if row.grant_id not in (None, grant.grant_id):
+        return EnumPrLandingWindowRefusal.NOT_THE_WINDOWS_CHANGE
+    asked = ModelPrLandingWindowTarget(
+        repository=command.repository,
+        pr_number=command.pr_number,
+        pr_node_id=command.pr_node_id or "",
+        head_sha=command.required_head_sha(),
+        base_ref=grant.base_ref,
+        base_sha=grant.base_sha,
+        ticket=grant.ticket,
+        dispatch_id=command.dispatch_id or "",
+        method=command.merge_method,
+    )
+    why = grant_matches((grant,), asked, now)[1]
+    return why if why is not None and why.name.startswith("MISMATCH_") else None
+
+
 def _guard_names() -> tuple[str, str]:
     """The workflow table and key column the may-be-sent mark is guarded on."""
     return (
@@ -1024,6 +1059,7 @@ class HandlerPrLandingGithubEffect:
             stored = store.load(window_key)
             row = _parse_window_row(stored.payload)
             cause: EnumPrLandingWindowRefusal | None = None
+            misfit: EnumPrLandingWindowRefusal | None = None
             consumed: ModelPrLandingWindowRow | None = None
             if row is None:
                 cause = reasons.BINDING_UNREADABLE
@@ -1034,7 +1070,11 @@ class HandlerPrLandingGithubEffect:
                 or row.pr_node_id != command.pr_node_id
             ):
                 cause = reasons.NOT_THE_WINDOWS_CHANGE
-            else:
+            elif (
+                misfit := _misfit_of_command(
+                    store, row, command, datetime.fromtimestamp(self._clock(), UTC)
+                )
+            ) is None:
                 consumed = row.model_copy(
                     update={
                         "state": EnumPrLandingWindowState.CONSUMED,
@@ -1042,24 +1082,32 @@ class HandlerPrLandingGithubEffect:
                         "dispatch_id": command.dispatch_id,
                     }
                 )
-            outcome = store.first_act(
-                record_key,
-                json.dumps({"outcome": "holds", "execution_id": execution}),
-                json.dumps(
-                    {
-                        "outcome": "refused",
-                        "execution_id": execution,
-                        "reason": (cause or reasons.NOT_THE_WINDOWS_CHANGE).value,
-                    }
-                ),
-                window_key,
-                stored.version,
-                None if consumed is None else consumed.model_dump_json(),
+            # A command the single grant does not name takes nothing: no
+            # dispatch record, and the window stays open for the one it names.
+            outcome = (
+                "misfit"
+                if misfit
+                else store.first_act(
+                    record_key,
+                    json.dumps({"outcome": "holds", "execution_id": execution}),
+                    json.dumps(
+                        {
+                            "outcome": "refused",
+                            "execution_id": execution,
+                            "reason": (cause or reasons.NOT_THE_WINDOWS_CHANGE).value,
+                        }
+                    ),
+                    window_key,
+                    stored.version,
+                    None if consumed is None else consumed.model_dump_json(),
+                )
             )
         except Exception:
             # Unclear counts as not done: nothing is sent.
             _log.exception("the window store cannot be read or written")
             raise _RefusedError(refused(command, reasons.STORE_UNREADABLE)) from None
+        if misfit is not None:
+            raise _RefusedError(refused(command, misfit))
         if outcome == "duplicate":
             raise _RefusedError(refused(command, reasons.NOT_MINE))
         if outcome == "lost" or consumed is None:
@@ -1232,6 +1280,11 @@ class HandlerPrLandingGithubEffect:
         differs = admission_holds(grant.admission, admission)
         if differs is not None:
             raise stop(differs[0])
+        # The base tip is read a second time, as late as a read may still await.
+        branch = await exchange.send(branch_request(command.repository, state.base_ref))
+        commit = branch.body.get("commit") if isinstance(branch.body, dict) else None
+        if (commit.get("sha") if isinstance(commit, dict) else None) != tip:
+            raise stop(reasons.MISMATCH_BASE_SHA)
         # Grant, setting and quota are read before the gate, whose last act is
         # the second read of the workflow row: nothing follows it but the mark.
         if one_grant() != grant:
