@@ -17,7 +17,7 @@ transitions (T6). The orchestrator owns:
   conflict request per (head, base head) (OMN-20750, AC-M9), never an arm or
   enqueue (the arm gate already withholds on DIRTY);
 * before that gate, the ledger's gate facts (OMN-20866, :mod:`.gate_facts`): a
-  green head of a PR a HOLD row holds, of a lab-proof repository with no PASS
+  green head that needs a grant, of a lab-proof repository with no PASS
   lab proof for the head, or whose facts cannot be read is kept pending, its
   reason named on the transition, and read again on the next poll;
 * the completion bound per state entry (R2a, R2b): applied on the tick, tagged
@@ -147,6 +147,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workf
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts import (
     decide_gate,
+    marker_holds,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_admission import (
     decide_goal,
@@ -282,6 +283,9 @@ class PrLandingOrchestratorConfig:
     served_base_refs: frozenset[str] = frozenset({"dev", "main"})
     # Repositories landing through a merge queue; every other repo arms auto-merge.
     queue_repos: frozenset[str] = frozenset()
+    # A PR into grant_base of any repository not named here needs a grant (OMN-28628).
+    grant_free_repos: frozenset[str] = frozenset()
+    grant_base: str = "main"
     # Repositories whose PR-state observations (the PR watcher's feed) prompt
     # a read, as a push prompt does. Every other repository's observation is
     # dropped.
@@ -293,6 +297,13 @@ class PrLandingOrchestratorConfig:
     # OMN-20866: how old a goal judgment may be and still allow an arm. The
     # contract declares it; None reads no judgment (a hand-built config).
     goal_fact_max_age: timedelta | None = None
+
+    def requires_grant(self, repository: str, base_ref: str | None) -> bool:
+        """An unread base needs the grant too, unless the repository needs none."""
+        return repository not in self.grant_free_repos and base_ref in (
+            None,
+            self.grant_base,
+        )
 
     def github_mode_for(self, repository: str) -> EnumPrLandingGithubMode:
         return self.github_mode_by_repository.get(repository, self.github_mode)
@@ -408,6 +419,7 @@ class _Leg:
         observation: ModelPrLandingObservation,
         *,
         withheld_reason: str | None = None,
+        holds_read: tuple[str, ...] = (),
     ) -> bool:
         """Return whether the reducer took a transition.
 
@@ -435,6 +447,7 @@ class _Leg:
                 intents=output.intents,
                 transitioned_at=observation.observed_at,
                 withheld_reason=withheld_reason,
+                holds_without_force=(*holds_read, *self.row.marker_holds),
             )
         )
         self._terminal(before, after, observation.observed_at)
@@ -446,8 +459,11 @@ class _Leg:
         observation: ModelPrLandingObservation,
         *,
         withheld_reason: str | None = None,
+        holds_read: tuple[str, ...] = (),
     ) -> None:
-        moved = await self.apply(observation, withheld_reason=withheld_reason)
+        moved = await self.apply(
+            observation, withheld_reason=withheld_reason, holds_read=holds_read
+        )
         evaluations = 0
         while (
             moved
@@ -527,7 +543,15 @@ class _Leg:
                 withheld=EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED,
                 detail="PR tickets do not match the admitted tickets",
             )
-        if gate is None or landing is None or landing.draft or landing.held:
+        if landing is None or landing.draft or landing.held:
+            return ModelPrLandingGateDecision()
+        if self.config.requires_grant(landing.repository, self.row.base_ref):
+            return ModelPrLandingGateDecision(
+                withheld=EnumPrLandingWithheldReason.GRANT_REQUIRED,
+                detail=f"a PR into {self.config.grant_base} of "
+                f"{landing.repository} needs a grant",
+            )
+        if gate is None:
             return ModelPrLandingGateDecision()
         port = self.ports.gate_facts
         if port is None:
@@ -1366,6 +1390,7 @@ async def _apply_snapshot(
             "merge_state_status": fact.mergeable_state,
             "base_sha": fact.base_sha,
             "github_armed": fact.auto_merge_armed or bool(fact.in_merge_queue),
+            "marker_holds": marker_holds(fact.title, fact.labels),
         }
     )
     observations = snapshot_observations(
@@ -1442,12 +1467,14 @@ async def _apply_head_checks(
         # push. Wait for a served, settled snapshot before reading arm evidence.
         verdict = verdict.model_copy(update={"verdict": EnumHeadCheckVerdict.PENDING})
     withheld_reason: str | None = None
+    holds_read: tuple[str, ...] = ()
     if verdict.verdict is EnumHeadCheckVerdict.GREEN:
         gate = await leg.gate_decision(message.head_sha)
+        holds_read = tuple(f"hold_row:{hold_id}" for hold_id in gate.hold_ids)
         if gate.withheld is None:
             gate = leg.goal_decision(message.head_sha)
         if gate.withheld is not None:
-            # A hold in force, no PASS lab proof for this head, or facts that
+            # A grant needed, no PASS lab proof for this head, or facts that
             # cannot be read: never armed. The head stays pending, its reason
             # named on the transition, and the next poll is a full read (no
             # etag) so a RELEASE or a new PASS is seen without a new push.
@@ -1487,6 +1514,7 @@ async def _apply_head_checks(
             arm_method=arm_method,
         ),
         withheld_reason=withheld_reason,
+        holds_read=holds_read,
     )
     # A head first read green while the newest PR read was dirty (the arm gate withholds the arm).
     leg.conflict_request(green=verdict.verdict is EnumHeadCheckVerdict.GREEN)

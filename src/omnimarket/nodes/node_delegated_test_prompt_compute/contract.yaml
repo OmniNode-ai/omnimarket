@@ -45,6 +45,13 @@ handler_routing:
       handler:
         name: "HandlerDelegatedTestPrompt"
         module: "omnimarket.nodes.node_delegated_test_prompt_compute.handlers.handler_delegated_test_prompt"
+lab_proof_surface:
+  runs_by: command
+  reason: "The onex test-loop command runs this node in process; it subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: compute
   purity: pure
@@ -60,10 +67,18 @@ outputs:
   excerpt_truncated:
     type: str
 runtime_dispatch:
+  # Started by `onex test-loop run`: DelegatedTestLoopPorts calls build_prompt_bundle in process.
+  # Nothing publishes the command topic.
+  callers:
+    - path: src/omnimarket/delegated_test_loop/loop_ports.py
   command_topic: "onex.cmd.omnimarket.delegated-test-prompt-requested.v1"
   terminal_events:
     success: "onex.evt.omnimarket.delegated-test-prompt-completed.v1"
     failure: "onex.evt.omnimarket.delegated-test-prompt-failed.v1"
+# The request topic has no publisher; the named criterion reads the declared caller.
+caller_owed:
+  ticket: OMN-28363
+  criterion: AC1
 metadata:
   transport_type: inmemory
   description: "Delegated Test Prompt Compute (no external transport)"

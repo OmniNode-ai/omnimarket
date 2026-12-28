@@ -71,6 +71,22 @@ class HandlerHostDriftCheck:
                         kind=EnumDriftKind.MISSING_VENV, subject=venv.venv_path
                     )
                 )
+        if profile.watcher_venv is not None:
+            watcher_venv = profile.resolve(profile.watcher_venv)
+            declared_above = {v.venv_path for v in derived.venvs}
+            if (
+                watcher_venv not in seen.present_venvs
+                and watcher_venv not in declared_above
+            ):
+                findings.append(
+                    ModelDriftFinding(
+                        kind=EnumDriftKind.MISSING_VENV, subject=watcher_venv
+                    )
+                )
+        findings.extend(
+            ModelDriftFinding(kind=EnumDriftKind.DAMAGED_PACKAGE, subject=line)
+            for line in seen.damaged_packages
+        )
         if derived.prepush_workroot is not None and not seen.workroot_present:
             findings.append(
                 ModelDriftFinding(

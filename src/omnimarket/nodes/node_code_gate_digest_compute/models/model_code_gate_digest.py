@@ -86,6 +86,18 @@ class ModelGateFinding(BaseModel):
     message: str = Field(default="", max_length=MAX_FINDING_MESSAGE_CHARS)
 
 
+class ModelWholeGateFinding(BaseModel):
+    """One finding with its message uncut (OMN-28665)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    gate: EnumCodeGate
+    line: int = Field(..., ge=0)
+    code: str = Field(..., min_length=1)
+    message: str = ""
+    message_length: int = Field(default=0, ge=0)
+
+
 class ModelCodeGateDigest(BaseModel):
     """What the gates said, bounded. ``clean`` only when every gate ran clean."""
 
@@ -108,6 +120,19 @@ class ModelCodeGateDigest(BaseModel):
         "the infra faults; line numbers are left out, so a finding that only "
         "moved keeps its fingerprint. Empty when clean.",
     )
+    # OMN-28665: every finding and its whole text, beside the cut fields above.
+    # Excluded from every dump and never part of the fingerprint.
+    whole_findings: tuple[ModelWholeGateFinding, ...] | None = Field(
+        default=None, exclude=True
+    )
+    whole_digest_text: str | None = Field(default=None, exclude=True)
+    whole_digest_length: int | None = Field(default=None, ge=0, exclude=True)
+    input_at_limit: bool = Field(
+        default=False,
+        exclude=True,
+        description="A tool output filled its limit, so whether it was cut is "
+        "unknown and there is no whole form.",
+    )
 
 
 __all__ = [
@@ -121,4 +146,5 @@ __all__ = [
     "ModelCodeGateDigestRequest",
     "ModelGateFinding",
     "ModelGateToolOutput",
+    "ModelWholeGateFinding",
 ]

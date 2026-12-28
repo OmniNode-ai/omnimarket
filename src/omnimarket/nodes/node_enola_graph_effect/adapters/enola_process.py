@@ -16,6 +16,7 @@ import io
 import os
 import subprocess
 import tarfile
+import tempfile
 import zipfile
 from collections.abc import Callable, Collection, Iterator, Sequence
 from pathlib import Path
@@ -23,6 +24,7 @@ from pathlib import Path
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.nodes.node_enola_graph_effect.models.model_enola_graph import (
+    ModelEnolaRelease,
     ModelEnolaRepo,
     ModelEnolaSettings,
 )
@@ -70,15 +72,8 @@ def verified_binary(settings: ModelEnolaSettings) -> Path:
     return path
 
 
-def install_binary(settings: ModelEnolaSettings, fetch: Fetch) -> Path:
-    """Take the one binary out of the wheel after both digests match."""
-    release = settings.release
-    wheel = fetch(settings.wheel_url, settings.limits.timeout_seconds)
-    actual = hashlib.sha256(wheel).hexdigest()
-    if actual != release.wheel_sha256:
-        raise EnolaRefusedError(
-            f"the wheel hashes to {actual}, the published value is {release.wheel_sha256}"
-        )
+def _extract_binary(release: ModelEnolaRelease, wheel: bytes) -> bytes:
+    """The binary inside a wheel whose digest matched, when its digest matches too."""
     with zipfile.ZipFile(io.BytesIO(wheel)) as archive:
         binary = archive.read(release.wheel_member)
     actual = hashlib.sha256(binary).hexdigest()
@@ -86,12 +81,55 @@ def install_binary(settings: ModelEnolaSettings, fetch: Fetch) -> Path:
         raise EnolaRefusedError(
             f"the binary hashes to {actual}, the pin is {release.binary_sha256}"
         )
+    return binary
+
+
+def _binary_from_source(release: ModelEnolaRelease, source: Path) -> bytes:
+    """The pinned binary out of a host file that is the binary or the wheel."""
+    if not source.is_file():
+        raise EnolaRefusedError(f"{source} is not a regular file")
+    try:
+        data = source.read_bytes()
+    except OSError as exc:
+        raise EnolaRefusedError(f"{source} cannot be read: {exc}") from exc
+    actual = hashlib.sha256(data).hexdigest()
+    if actual == release.binary_sha256:
+        return data
+    if actual == release.wheel_sha256:
+        return _extract_binary(release, data)
+    raise EnolaRefusedError(
+        f"{source} hashes to {actual}, the binary pin is {release.binary_sha256} "
+        f"and the wheel pin is {release.wheel_sha256}"
+    )
+
+
+def install_binary(
+    settings: ModelEnolaSettings, fetch: Fetch, source: Path | None = None
+) -> Path:
+    """Put the pinned binary in place, from ``source`` with no fetch, else the wheel."""
+    release = settings.release
+    if source is not None:
+        binary = _binary_from_source(release, source)
+    else:
+        wheel = fetch(settings.wheel_url, settings.limits.timeout_seconds)
+        actual = hashlib.sha256(wheel).hexdigest()
+        if actual != release.wheel_sha256:
+            raise EnolaRefusedError(
+                f"the wheel hashes to {actual}, the published value is {release.wheel_sha256}"
+            )
+        binary = _extract_binary(release, wheel)
     path = binary_path(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
-    staged = path.with_suffix(".new")
-    staged.write_bytes(binary)
-    staged.chmod(0o555)
-    staged.replace(path)
+    fd, staged_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    staged = Path(staged_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(binary)
+        staged.chmod(0o555)
+        staged.replace(path)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
     return path
 
 
