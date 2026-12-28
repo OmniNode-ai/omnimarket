@@ -214,7 +214,15 @@ class HandlerRsdHandoverCheck:
             (f"evidence {item} {value}", partial(parts.evidence, item, value))
             for item, value in parts.evidence_tests(contract)
         ]
-        return found, list(dict.fromkeys([*plan.changed, *plan.direct, *plan.every]))
+        # Line removal runs the tests of this change, a slow changed file too: without it a
+        # line that file covers would read as stays-green. A change with none takes the rest.
+        slow = [
+            path
+            for path in plan.left
+            if path in changed and not path.startswith("tests/integration/")
+        ]
+        own = list(dict.fromkeys([*plan.changed, *slow, *plan.direct]))
+        return found, own or list(plan.every)
 
     def _planted(
         self,
@@ -259,6 +267,7 @@ class HandlerRsdHandoverCheck:
                         runner.git_unbounded("worktree", "remove", "--force", str(tree))
             except TimeLimitError:
                 timed_out = True
+        notes.append(f"{_PLANTED}: {tried} of {len(candidates)} tried")
         if green:
             notes += [f"red: planted:{path}:{number}" for path, number, _ in green]
             listed = "\n".join(
@@ -272,7 +281,7 @@ class HandlerRsdHandoverCheck:
             )
         if untried:
             raise CannotCheckError(f"not tried by line removal: {', '.join(untried)}")
-        notes.append(f"{_PLANTED}: {tried} tried, 0 stay green")
+        notes.append(f"{_PLANTED}: none stays green")
         passed.add(_PLANTED)
         passed.write()
 

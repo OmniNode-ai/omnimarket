@@ -15,8 +15,8 @@ description: >
   An added evidence item whose pytest run also passes on the merge base with the change's test files
   is NOT-READY.
   A missing contract, a refused command and the time limit are CANNOT-CHECK, never READY.
-  It also removes each added source line in turn and lists those whose removal leaves every
-  selected test green as NOT-READY.
+  It also removes each added Python source line in turn, runs the change's own tests and the tests
+  that name a changed file, and answers NOT-READY naming the lines they stay green without.
   Apart from the hand-over, its handler_rsd_first_look_record command records the first look at a
   complete contract; the hand-over does not call it.
 input_model:

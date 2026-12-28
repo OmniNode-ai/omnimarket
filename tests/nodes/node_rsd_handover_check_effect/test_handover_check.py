@@ -784,7 +784,8 @@ def test_planted_line_stays_green_none_when_every_line_is_needed(
     result = _check(_added_source(tmp_path, _READS_BOTH))
 
     assert result.line == "RSD-HANDOVER READY", result
-    assert "planted lines: 2 tried, 0 stay green" in result.notes
+    assert "planted lines: 2 of 2 tried" in result.notes
+    assert "planted lines: none stays green" in result.notes
 
 
 def test_planted_line_stays_green_past_its_time_limit_cannot_check(
@@ -814,3 +815,18 @@ def test_planted_line_stays_green_time_limit_comes_from_the_settings_store() -> 
     resolved = resolve_policy(policy, _Store({"planted_time_limit_s": 7}))
 
     assert resolved.planted_time_limit_s == 7
+
+
+def test_planted_line_stays_green_reads_a_changed_test_file_left_to_ci(
+    tmp_path: Path,
+) -> None:
+    """A slow changed file is left out of the test parts, not out of line removal."""
+    root = _added_source(
+        tmp_path,
+        _READS_BOTH,
+        **{"config/test_file_durations.json": '{"tests/test_behaviour.py": 61}'},
+    )
+    result = _check(root, policy=_policy(heavy_test_seconds=60))
+
+    assert "test files left to CI: 1" in result.notes
+    assert result.line == "RSD-HANDOVER READY", result
