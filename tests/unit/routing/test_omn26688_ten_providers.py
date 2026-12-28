@@ -1,0 +1,692 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""onex's ten providers, each set up under its own name with its own key (OMN-26688).
+
+Every expected address, name and key below is written out here, not read from the
+catalogue, so a wrong catalogue row fails too.
+
+Failure modes, listed before the tests:
+  T1  one provider's key or address overwrites another's
+  T2  the names glm and zai split Z.AI into two providers
+  T3  opencode and opencode-go, on one host, swap addresses or keys
+  T4  openai_compatible loses the address the person typed
+  T5  local is asked for a key, or one is stored for it
+  T6  a call goes to another provider's address, or carries another's key
+  T7  a name onex does not know falls back to some route
+  T8  one provider's price is used for another's call, a provider's own price
+      loses to models.dev, or an unknown price is shown as zero
+  T9  a provider is named by its id, or by another name than its own docs use
+  T10 a flat-rate subscription is offered with no ruling row
+  T11 a provider outside the ten is asked for its key before it is refused
+
+Fakes only at the edges: the model lists, Z.AI's plan probe, the pinned test
+delegation and the outbound call. The commands, the key store, the routes and the key lookup are real.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import threading
+from collections.abc import Iterator
+from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, NamedTuple
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+import yaml
+from click.testing import CliRunner
+
+from omnimarket.cli.cli_secret import models_group
+from omnimarket.handlers import model_catalog
+from omnimarket.handlers.model_provider_labels import MODEL_LABELS
+from omnimarket.handlers.routing import byok_model_discovery
+from omnimarket.handlers.routing.byok_catalog_providers import (
+    load_byok_catalog_plan_rulings,
+)
+from omnimarket.handlers.routing.byok_plan_detection import ModelByokPlanDetection
+from omnimarket.handlers.routing.byok_provider_backends import (
+    byok_backend_provider,
+    byok_model_price_with_source,
+    load_byok_plan_catalog,
+    resolve_byok_provider_backend,
+)
+from omnimarket.handlers.routing.delegation_backend_resolution import (
+    ModelResolvedDelegationBackend,
+)
+from omnimarket.handlers.routing.local_byok_route import (
+    registered_local_model_routes,
+    resolve_pinned_byok_route,
+)
+from omnimarket.inference.local_byok_credential_adapter import (
+    LocalByokCredentialStore,
+    registered_local_byok_providers,
+)
+from omnimarket.models.priced_spend import priced_spend
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+    port_local_delegation_dispatch as dispatch,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
+    handler_llm_delegation_call as effect,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
+    setup_provider_traits,
+)
+
+pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
+
+_SETUP = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
+_MODEL = "fixture-model-1"
+#: The address a person types for the hosted server of their own choice.
+_TYPED = "https://models.example.com/v1"
+
+
+class _Provider(NamedTuple):
+    stored: str  #: the id its key is stored under
+    typed: str  #: the name a person types
+    label: str  #: the name its own docs use
+    chat: str  #: where its calls go
+    key: str
+
+
+def _key(prefix: str, name: str) -> str:
+    return f"{prefix}synthetic-omn26688-{name}-never-printed"
+
+
+#: The nine with a key. The addresses are from each provider's own API docs.
+KEYED = (
+    _Provider(
+        "gemini",
+        "gemini",
+        "Google Gemini",
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        _key("AIza", "gemini"),
+    ),
+    _Provider(
+        "openai",
+        "openai",
+        "OpenAI",
+        "https://api.openai.com/v1/chat/completions",
+        _key("sk-", "openai"),
+    ),
+    _Provider(
+        "openrouter",
+        "openrouter",
+        "OpenRouter",
+        "https://openrouter.ai/api/v1/chat/completions",
+        _key("sk-or-", "openrouter"),
+    ),
+    _Provider(
+        "reflection",
+        "reflection",
+        "Reflection AI",
+        "https://api.reflection.ai/openai/v1/chat/completions",
+        _key("", "reflection"),
+    ),
+    _Provider(
+        "anthropic",
+        "anthropic",
+        "Anthropic",
+        "https://api.anthropic.com/v1/messages",
+        _key("sk-ant-", "anthropic"),
+    ),
+    _Provider(
+        "glm",
+        "zai",
+        "Z.AI",
+        "https://api.z.ai/api/paas/v4/chat/completions",
+        _key("", "zai"),
+    ),
+    _Provider(
+        "opencode",
+        "opencode",
+        "OpenCode",
+        "https://opencode.ai/inference/openai/v1/chat/completions",
+        _key("", "opencode"),
+    ),
+    _Provider(
+        "opencode-go",
+        "opencode-go",
+        "OpenCode Go",
+        "https://opencode.ai/inference/go/openai/v1/chat/completions",
+        _key("", "opencode-go"),
+    ),
+    _Provider(
+        "openai_compatible",
+        "openai_compatible",
+        "OpenAI-Compatible",
+        "https://models.example.com/v1/chat/completions",
+        _key("", "openai-compatible"),
+    ),
+)
+#: The tenth takes an address and no key (spec decision 3, 2026-12-28).
+LOCAL = ("local", "Local Provider")
+
+
+@pytest.fixture
+def state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Every store the commands write, under ``tmp_path``."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    folder = tmp_path / "state"
+    folder.mkdir()
+    db_path = folder / "delegation.sqlite"
+    for module in (
+        "omnimarket.inference.local_byok_credential_adapter",
+        _SETUP,
+    ):
+        monkeypatch.setattr(f"{module}.default_evidence_db_path", lambda: db_path)
+    monkeypatch.setenv("BIFROST_OVERLAY_PATH", str(folder / "bifrost_overrides.yaml"))
+    return folder
+
+
+class _Lists:
+    """Each provider's list-models endpoint: records the URL and headers it was sent."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    def __call__(
+        self, *, url: str, extra_headers: dict[str, str] | None = None, **_: Any
+    ) -> Any:
+        self.calls.append((url, json.dumps(extra_headers or {})))
+        return {
+            "data": [{"id": _MODEL, "object": "model"}],
+            "models": [
+                {
+                    "name": f"models/{_MODEL}",
+                    "supportedGenerationMethods": ["generateContent"],
+                }
+            ],
+        }
+
+
+@pytest.fixture
+def lists(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, state: Path) -> _Lists:
+    """The model lists and the pinned test delegation, both answered here."""
+    found = _Lists()
+    monkeypatch.setattr(byok_model_discovery, "get_models_json", found)
+    runs: list[str] = []
+
+    def endpoint(backend_id: str) -> str:
+        overlay = state / "bifrost_overrides.yaml"
+        rows = yaml.safe_load(overlay.read_text("utf-8")) if overlay.exists() else {}
+        return next(
+            (
+                str(row["endpoint_url"])
+                for row in rows.get("backends") or []
+                if row["backend_id"] == backend_id
+            ),
+            "stub",
+        )
+
+    def pinned(backend_id: str, model: str | None = None) -> tuple[int, str, str]:
+        runs.append(backend_id)
+        receipt = tmp_path / f"run-{len(runs)}" / "receipt.json"
+        receipt.parent.mkdir()
+        receipt.write_text(
+            json.dumps(
+                {
+                    "status": "success",
+                    "backend_id": backend_id,
+                    "model": model or _MODEL,
+                    "endpoint": endpoint(backend_id),
+                }
+            ),
+            encoding="utf-8",
+        )
+        return 0, "hello\n", f"receipt: {receipt}\n"
+
+    monkeypatch.setattr(f"{_SETUP}.run_pinned_delegation", pinned)
+
+    # Z.AI has two plans, and a new key is tried on both over the network.
+    async def general(provider: str, _key: object, **_: object) -> Any:
+        return ModelByokPlanDetection(
+            provider=provider, plan="general_api", outcome="detected"
+        )
+
+    monkeypatch.setattr(
+        "omnimarket.handlers.handler_model_keys.detect_byok_plan", general
+    )
+    return found
+
+
+class _LocalServer(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        body = json.dumps({"object": "list", "data": [{"id": _MODEL}]}).encode()
+        self.send_response(200 if self.path == "/v1/models" else 404)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_: Any) -> None:
+        pass
+
+
+@pytest.fixture
+def local_server() -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _LocalServer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+class _KeyInput(io.BytesIO):
+    """Standard input that records whether anything read it."""
+
+    def __init__(self, text: str, *, terminal: bool = False) -> None:
+        super().__init__(text.encode())
+        self.asked = 0
+        self._terminal = terminal
+
+    def isatty(self) -> bool:
+        return self._terminal
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        # click tells a binary stream by reading zero bytes from it.
+        self.asked += size != 0
+        return super().read(size)
+
+    def read1(self, size: int | None = -1, /) -> bytes:
+        self.asked += size != 0
+        return super().read1(size)
+
+
+def _add_all_ten(local_server: str) -> None:
+    """``onex models add`` for all ten, one after another, into one store."""
+    runner = CliRunner()
+    for one in KEYED:
+        address = ("--url", _TYPED) if one.stored == "openai_compatible" else ()
+        done = runner.invoke(
+            models_group,
+            ["add", one.typed, *address, "--model", _MODEL],
+            input=f"{one.key}\n",
+        )
+        assert done.exit_code == 0, (one.typed, done.output, done.exception)
+        assert one.key not in done.output, one.typed
+    stdin = _KeyInput("a key nobody asked for\n")
+    done = runner.invoke(
+        models_group,
+        ["add", LOCAL[0], "--url", local_server, "--model", _MODEL],
+        input=stdin,
+    )
+    assert done.exit_code == 0, (done.output, done.exception)
+    assert stdin.asked == 0, "Local Provider asked for a key"
+
+
+def _stored(ref: str) -> str | None:
+    return asyncio.run(LocalByokCredentialStore().get_secret(ref))
+
+
+def _route(provider: str) -> ModelResolvedDelegationBackend:
+    row = resolve_byok_provider_backend(provider)
+    assert row is not None, provider
+    route = resolve_pinned_byok_route(row.backend_id)
+    assert route is not None, provider
+    return route
+
+
+# ------------------------------------------------------------------------- AC1
+
+
+def test_ac1_all_ten_keep_their_own_key_and_address(
+    lists: _Lists, local_server: str
+) -> None:
+    """T1-T5: checked after the tenth is added, so a later add that replaced an
+    earlier one shows."""
+    _add_all_ten(local_server)
+
+    offered = {p.provider for p in setup_provider_traits().offered()}
+    assert offered == {one.stored for one in KEYED} | {LOCAL[0]}
+    for one in KEYED:
+        assert _stored(f"llm.{one.stored}.api_key") == one.key, one.stored
+        route = _route(one.stored)
+        assert route.endpoint_ref == one.chat, one.stored
+        assert route.model_id == _MODEL, one.stored
+        assert route.secret_ref is not None
+        assert _stored(route.secret_ref) == one.key, one.stored
+
+    (local,) = registered_local_model_routes("research")
+    assert local.endpoint_ref == f"{local_server}/v1/chat/completions"
+    assert local.secret_ref is None
+    registered = set(registered_local_byok_providers())
+    assert {one.stored for one in KEYED} <= registered
+    assert LOCAL[0] not in registered, "Local Provider has a stored key"
+
+
+def test_ac1_each_model_list_is_read_with_only_its_own_key(
+    lists: _Lists, local_server: str
+) -> None:
+    """T1, T3: no provider's list request carries another provider's key."""
+    _add_all_ten(local_server)
+
+    for one in KEYED:
+        hosts = {url.split("/")[2] for url, sent in lists.calls if one.key in sent}
+        assert hosts == {one.chat.split("/")[2]}, one.stored
+    for url, sent in lists.calls:
+        assert sum(one.key in sent for one in KEYED) == 1, url
+        if "opencode.ai" in url:
+            go = "/inference/go/" in url
+            assert (_key("", "opencode-go") in sent) is go, url
+
+
+# ------------------------------------------------------------------------- AC2
+
+
+class _Sent(NamedTuple):
+    url: str
+    headers: dict[str, str]
+    payload: dict[str, Any]
+
+
+#: Long enough to pass the research task's own quality gate, so one call is made.
+_ANSWER = (
+    "### ANSWER\nAccording to Smith (2020) and the theorem in section 3, the "
+    "tradeoff is significant because the evidence shows X; therefore we conclude "
+    "Y. See references [12] for the methodical analysis and the risk profile."
+)
+
+
+def _delegate(backend_id: str, monkeypatch: pytest.MonkeyPatch) -> _Sent:
+    """One delegation pinned to ``backend_id`` through the real local dispatch: it
+    finds the route and the key itself. Only the outbound call is answered here,
+    and the records of the run are not kept."""
+    sent: list[_Sent] = []
+
+    def post(
+        *,
+        endpoint_url: str,
+        payload: dict[str, Any],
+        extra_headers: dict[str, str],
+        **_: Any,
+    ) -> transport.ModelTransportResponse:
+        sent.append(_Sent(endpoint_url, dict(extra_headers), dict(payload)))
+        native = endpoint_url.endswith("/v1/messages")
+        body: dict[str, Any] = (
+            {
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "text", "text": _ANSWER}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 11, "output_tokens": 22},
+            }
+            if native
+            else {
+                "choices": [{"message": {"content": _ANSWER}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 11, "completion_tokens": 22},
+            }
+        )
+        return transport.ModelTransportResponse(
+            status_code=200, json_body={"model": payload["model"], **body}, latency_ms=1
+        )
+
+    monkeypatch.setattr(transport, "post_chat_completion", post)
+    monkeypatch.setattr(effect, "_is_endpoint_healthy", lambda _: True)
+    monkeypatch.setattr(effect, "_get_served_model_ids", lambda _: None)
+    monkeypatch.setattr(dispatch, "RunStepRecorder", Mock())
+    port = dispatch.LocalDelegationDispatchPort(
+        effect_handler=effect.HandlerLlmDelegationCall(),
+        evidence_db=Mock(),
+        effect_process_boundary=False,
+    )
+    monkeypatch.setattr(port, "_project_evidence", Mock())
+    monkeypatch.setattr(port, "_quota_snapshot", Mock(return_value=None))
+    monkeypatch.setattr(port, "_deliver_quota_observation", Mock())
+    receipt = asyncio.run(
+        port.dispatch(
+            prompt="Explain the tradeoff and cite the evidence.",
+            task_type="research",
+            correlation_id=uuid4(),
+            max_tokens=256,
+            source_file_path=None,
+            source_session_id=None,
+            wait=True,
+            execution_timeout_seconds=30,
+            terminal_delivery_margin_seconds=5,
+            quality_contract_mode="extend_task_class",
+            acceptance_criteria=(),
+            tenant_id="acme",
+            backend_id=backend_id,
+        )
+    )
+    assert len(sent) == 1, receipt
+    assert receipt["status"] == "completed", receipt
+    return sent[0]
+
+
+@pytest.mark.parametrize("one", KEYED, ids=lambda one: one.stored)
+def test_ac2_delegation_posts_to_its_own_address_with_its_own_key(
+    one: _Provider,
+    lists: _Lists,
+    local_server: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T3, T4, T6: all ten are set up, so another provider's key is there to be
+    picked by mistake."""
+    _add_all_ten(local_server)
+
+    sent = _delegate(_route(one.stored).backend_id, monkeypatch)
+
+    assert sent.url == one.chat
+    carried = json.dumps(sent.headers)
+    assert [p.stored for p in KEYED if p.key in carried] == [one.stored]
+    if one.stored == "anthropic":
+        # docs: the Messages API takes the key in x-api-key, with a version header.
+        assert sent.headers.get("x-api-key") == one.key
+        assert "anthropic-version" in sent.headers
+    else:
+        assert sent.headers["Authorization"] == f"Bearer {one.key}"
+    if one.stored.startswith("opencode"):
+        # the ruling row's page asks a client to name itself and its conversation
+        assert sent.headers["User-Agent"].startswith("onex")
+        assert sent.headers["x-opencode-session"].startswith("ses_")
+
+
+def test_ac2_a_local_provider_is_called_at_its_address_with_no_key(
+    lists: _Lists, local_server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T5, T6: nine keys are stored and none goes to the keyless server."""
+    _add_all_ten(local_server)
+    (route,) = registered_local_model_routes("research")
+
+    sent = _delegate(route.backend_id, monkeypatch)
+
+    assert sent.url == f"{local_server}/v1/chat/completions"
+    carried = json.dumps(sent.headers)
+    assert not [p.stored for p in KEYED if p.key in carried]
+    assert "Authorization" not in sent.headers
+
+
+@pytest.mark.parametrize("name", ["not-a-provider", "opencode-pro", "openai-2", ""])
+def test_ac2_a_name_onex_does_not_know_has_no_route(
+    name: str, lists: _Lists, local_server: str
+) -> None:
+    """T7: the ten resolve in the same store, so a None is not a broken lookup."""
+    _add_all_ten(local_server)
+    for one in KEYED:
+        assert _route(one.stored).endpoint_ref == one.chat
+
+    assert resolve_byok_provider_backend(name) is None
+    assert resolve_pinned_byok_route(f"byok-{name}") is None
+
+
+# ------------------------------------------------------------------------- AC3
+
+
+def test_ac3_each_of_the_ten_has_the_name_its_own_docs_use() -> None:
+    """T2, T9: the CLI and the TUI say the same name for each."""
+    named = {one.stored: one.label for one in KEYED} | {LOCAL[0]: LOCAL[1]}
+    for provider, label in named.items():
+        assert MODEL_LABELS[provider] == label
+        assert cli_tui._label(provider) == label
+    assert {p.provider: p.label for p in setup_provider_traits().offered()} == named
+
+
+def _index(prices: dict[tuple[str, str], float]) -> model_catalog.ModelsDevIndex:
+    """A models.dev copy that states one price for each (provider, model)."""
+    return model_catalog.ModelsDevIndex(
+        models={
+            (str(model_catalog.models_dev_provider_id(provider)), model): {
+                "cost": {"input": price, "output": price}
+            }
+            for (provider, model), price in prices.items()
+        },
+        fetched_at="2026-12-28T06:00:00Z",
+        stale=False,
+        error=None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("provider", "own", "prices", "source"),
+    [
+        # Z.AI states a price for its own model; models.dev states another below.
+        ("glm", True, ("0.15", "0.50"), "byok_provider_backends"),
+        ("reflection", False, ("0.4", "0.4"), "models.dev"),
+        # The same model id, which models.dev prices for Reflection AI only.
+        ("opencode", False, None, None),
+    ],
+    ids=["own-price", "models-dev", "unknown"],
+)
+def test_ac3_a_recorded_call_is_named_and_priced(
+    provider: str,
+    own: bool,
+    prices: tuple[str, str] | None,
+    source: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T8: own price, else models.dev, else unknown and never zero."""
+    row = resolve_byok_provider_backend(provider)
+    assert row is not None
+    model = row.model_prices[0].model_name if own else _MODEL
+    index = _index({("glm", model): 9, ("reflection", _MODEL): 0.4})
+    monkeypatch.setattr(model_catalog, "pricing_models_dev_index", lambda: index)
+
+    named = byok_backend_provider(row.backend_id)
+    priced = byok_model_price_with_source(
+        row.backend_id,
+        row.endpoint_url,
+        model,
+        models_dev_price=model_catalog.models_dev_price_with_read_time,
+    )
+    spend = priced_spend(
+        {"cost_usd": "0.0021", "model_name": model, "delegated_to": row.backend_id}
+    )
+
+    assert named == provider
+    if prices is None:
+        assert priced is None
+        assert spend is None
+    else:
+        assert priced is not None
+        assert priced[0] == (Decimal(prices[0]), Decimal(prices[1]))
+        assert priced[1] == source
+        assert spend == Decimal("0.0021")
+
+
+# ------------------------------------------------------------------------- AC4
+
+
+def test_ac4_every_offered_subscription_has_a_ruling_row() -> None:
+    """T10: found by how the provider bills, not by a word in its name."""
+    offered = {p.provider for p in setup_provider_traits().offered()}
+    subscriptions = {
+        row.provider
+        for row in load_byok_plan_catalog().values()
+        if row.provider in offered
+        and row.customer_routable
+        and row.limit_model.billing == "flat_rate_quota"
+    }
+    assert "opencode-go" in subscriptions, "the check no longer sees a subscription"
+
+    rulings = {ruling.provider: ruling for ruling in load_byok_catalog_plan_rulings()}
+    assert subscriptions <= set(rulings), "offered with no ruling row"
+    go = rulings["opencode-go"]
+    assert go.doc_url == "https://opencode.ai/docs/console/go"
+    assert "other coding agents" in go.quote
+
+
+# ------------------------------------------------------------------------- AC7
+
+
+def _models_add(name: str, stdin: _KeyInput, home: Path) -> Any:
+    return CliRunner().invoke(
+        models_group, ["add", name, "--model", _MODEL], input=stdin
+    )
+
+
+def _setup(name: str, stdin: _KeyInput, home: Path) -> Any:
+    from omnibase_core.cli.cli_commands import cli
+
+    return CliRunner().invoke(
+        cli,
+        [
+            *("setup", "--yes", "--no-interactive", "--component", "delegation"),
+            *("--workspace", str(home / "ws"), "--provider", name, "--model", _MODEL),
+        ],
+        input=stdin,
+        env={"HOME": str(home), "OMNIBASE_PATH": None, "ONEX_HOME": None},
+    )
+
+
+_COMMANDS = pytest.mark.parametrize(
+    "command", [_models_add, _setup], ids=["models-add", "setup"]
+)
+
+
+@_COMMANDS
+@pytest.mark.parametrize("name", ["deepseek", "hopscotch"], ids=["catalog", "retired"])
+def test_ac7_a_provider_outside_the_ten_is_refused_before_its_key_is_read(
+    command: Any, name: str, lists: _Lists, tmp_path: Path
+) -> None:
+    """T11: the key is on standard input, and nothing reads it."""
+    stdin = _KeyInput(f"{_key('', 'outside')}\n")
+    done = command(name, stdin, tmp_path / "home")
+
+    assert done.exit_code != 0, done.output
+    assert "is not a provider onex can" in " ".join(done.output.split())
+    assert stdin.asked == 0, "the key was read before the refusal"
+    assert lists.calls == []
+    assert _stored(f"llm.{name}.api_key") is None
+
+
+@_COMMANDS
+def test_ac7_the_same_input_is_read_for_one_of_the_ten(
+    command: Any, lists: _Lists, tmp_path: Path
+) -> None:
+    """The control for T11: an unread input above is a refusal, not a blind check."""
+    stdin = _KeyInput(f"{KEYED[1].key}\n")
+    command("openai", stdin, tmp_path / "home")
+    assert stdin.asked > 0
+
+
+@pytest.mark.parametrize("name", ["deepseek", "hopscotch"], ids=["catalog", "retired"])
+def test_ac7_no_hidden_prompt_opens_at_a_terminal(
+    name: str, lists: _Lists, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """T11 at a terminal, where the key comes from a prompt and not from a pipe."""
+    prompts: list[str] = []
+
+    def getpass(prompt: str = "") -> str:
+        prompts.append(prompt)
+        return KEYED[1].key
+
+    monkeypatch.setattr("omnimarket.cli.cli_secret.getpass", getpass)
+    home = tmp_path / "home"
+    done = _models_add(name, _KeyInput("", terminal=True), home)
+    assert done.exit_code != 0, done.output
+    assert prompts == []
+
+    _models_add("openai", _KeyInput("", terminal=True), home)
+    assert len(prompts) == 1, "the control: one of the ten does open the prompt"
