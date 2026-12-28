@@ -1579,13 +1579,103 @@ class HandlerCreateTicket:
         can be null, and only when data.issue.assignee is an explicit JSON null. A field
         that is missing, blank, not text or named by an error of a partial answer is
         unread, never unassigned. A value is empty unless the reading is known.
-
-        Not written yet: every field answers unread, so no guarded Done is written.
         """
-        del answer  # read by the body that is still to be written
-        unread = ModelFieldSeen(reading=EnumFieldReading.UNREAD)
+
+        def unread() -> ModelFieldSeen:
+            return ModelFieldSeen(reading=EnumFieldReading.UNREAD, value="")
+
+        def known(value: str) -> ModelFieldSeen:
+            return ModelFieldSeen(reading=EnumFieldReading.KNOWN, value=value)
+
+        def is_error_path(error_path: Any, field_path: list[str]) -> bool:
+            if not isinstance(error_path, list):
+                return False
+            if len(error_path) > len(field_path):
+                return False
+            for index, part in enumerate(error_path):
+                if not isinstance(part, str) or part != field_path[index]:
+                    return False
+            return True
+
+        def blocked(field_path: list[str], error_paths: list[Any]) -> bool:
+            return any(
+                is_error_path(error_path, field_path) for error_path in error_paths
+            )
+
+        def lookup(root: Any, keys: list[str]) -> tuple[bool, Any]:
+            current: Any = root
+            for key in keys:
+                if not isinstance(current, dict) or key not in current:
+                    return False, None
+                current = current[key]
+            return True, current
+
+        try:
+            parsed: Any = json.loads(answer)
+        except Exception:
+            return ModelJudgedTicketSeen(
+                issue_id=unread(), state_id=unread(), assignee_id=unread()
+            )
+
+        error_paths: list[Any] = []
+        if isinstance(parsed, dict):
+            errors: Any = parsed.get("errors")
+            if isinstance(errors, list):
+                for error in errors:
+                    if isinstance(error, dict):
+                        error_paths.append(error.get("path"))
+
+        issue_present, issue_value = (
+            lookup(parsed, ["data", "issue"])
+            if isinstance(parsed, dict)
+            else (False, None)
+        )
+        if not issue_present or not isinstance(issue_value, dict):
+            return ModelJudgedTicketSeen(
+                issue_id=unread(), state_id=unread(), assignee_id=unread()
+            )
+
+        issue_id_path: list[str] = ["issue", "id"]
+        state_id_path: list[str] = ["issue", "state", "id"]
+        assignee_id_path: list[str] = ["issue", "assignee", "id"]
+
+        if blocked(issue_id_path, error_paths):
+            issue_id_field = unread()
+        else:
+            present, value = lookup(issue_value, ["id"])
+            if present and isinstance(value, str) and value.strip() != "":
+                issue_id_field = known(value)
+            else:
+                issue_id_field = unread()
+
+        if blocked(state_id_path, error_paths):
+            state_id_field = unread()
+        else:
+            present, value = lookup(issue_value, ["state", "id"])
+            if present and isinstance(value, str) and value.strip() != "":
+                state_id_field = known(value)
+            else:
+                state_id_field = unread()
+
+        if blocked(assignee_id_path, error_paths):
+            assignee_id_field = unread()
+        else:
+            assignee_present, assignee_value = lookup(issue_value, ["assignee"])
+            if assignee_present and assignee_value is None:
+                assignee_id_field = ModelFieldSeen(
+                    reading=EnumFieldReading.NULL, value=""
+                )
+            else:
+                present, value = lookup(issue_value, ["assignee", "id"])
+                if present and isinstance(value, str) and value.strip() != "":
+                    assignee_id_field = known(value)
+                else:
+                    assignee_id_field = unread()
+
         return ModelJudgedTicketSeen(
-            issue_id=unread, state_id=unread, assignee_id=unread
+            issue_id=issue_id_field,
+            state_id=state_id_field,
+            assignee_id=assignee_id_field,
         )
 
     @staticmethod
@@ -1597,11 +1687,35 @@ class HandlerCreateTicket:
         unread when any of the three readings is unread; else changed when the issue id,
         the state id or the assignee differs (a null assignee matches only an expected
         null); else match.
-
-        Not written yet: it answers unread, so no guarded Done is written.
         """
-        del expected, seen  # compared by the body that is still to be written
-        return EnumExpectedMatch.UNREAD
+        if (
+            seen.issue_id.reading is EnumFieldReading.UNREAD
+            or seen.state_id.reading is EnumFieldReading.UNREAD
+            or seen.assignee_id.reading is EnumFieldReading.UNREAD
+        ):
+            return EnumExpectedMatch.UNREAD
+        if (
+            seen.issue_id.reading is not EnumFieldReading.KNOWN
+            or seen.issue_id.value != expected.issue_id
+        ):
+            return EnumExpectedMatch.CHANGED
+        if (
+            seen.state_id.reading is not EnumFieldReading.KNOWN
+            or seen.state_id.value != expected.state_id
+        ):
+            return EnumExpectedMatch.CHANGED
+        if seen.assignee_id.reading is EnumFieldReading.NULL:
+            if expected.assignee_id is not None:
+                return EnumExpectedMatch.CHANGED
+        elif seen.assignee_id.reading is EnumFieldReading.KNOWN:
+            if (
+                expected.assignee_id is None
+                or seen.assignee_id.value != expected.assignee_id
+            ):
+                return EnumExpectedMatch.CHANGED
+        else:
+            return EnumExpectedMatch.CHANGED
+        return EnumExpectedMatch.MATCH
 
     def _judged_read(
         self, ticket_id: str, expected: ModelExpectedTicket, *, written: bool = False

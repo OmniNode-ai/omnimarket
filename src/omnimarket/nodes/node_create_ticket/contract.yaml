@@ -25,9 +25,9 @@ description: >
   not_written (nothing was written), reads_done (the mutation answered with success for this
   issue, the ticket reads Done, and exactly one new move into Done, by this writer's identity,
   from the expected state into the target, stands in the history) or unresolved (anything
-  else). The reading of the three fields and their comparison are not written yet: until they
-  are, every such request is refused done_expected_unread with nothing written. reads_done does not claim that this attempt made the move: another attempt of the same
-  identity may have. The tracker offers no atomic comparison, so a change made between the last
+  else). A field that is missing, blank, not text or named by an error of a partial answer is
+  unread, never unassigned, and an unread field refuses the request. reads_done does not claim
+  that this attempt made the move: another attempt of the same identity may have. The tracker offers no atomic comparison, so a change made between the last
   read and the mutation is not excluded.
 
 dependencies:
