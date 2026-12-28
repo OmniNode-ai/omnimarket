@@ -2127,10 +2127,8 @@ class LocalDelegationDispatchPort:
         # runner, so a request that names tests has them run wherever this port
         # is built. Before, nothing passed a runner anywhere, and every code
         # answer was refused as INSUFFICIENT whatever its tests said.
-        self._named_test_runner: _NamedTestRunner = (
+        self._named_test_runner: _NamedTestRunner = HandlerNamedTestRun().counted(
             named_test_runner
-            if named_test_runner is not None
-            else HandlerNamedTestRun().handle
         )
         # OMN-19987: where each numbered step of a run is published. By default
         # the same emit effect the terminal uses (spool, then the bus).

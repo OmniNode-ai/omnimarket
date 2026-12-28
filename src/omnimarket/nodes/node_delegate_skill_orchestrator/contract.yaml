@@ -695,6 +695,14 @@ handler:
   class: HandlerDelegateSkill
   input_model: omnimarket.models.delegation.wire.model_delegate_skill_request.ModelDelegateSkillRequest
 
+# HandlerNamedTestRun is built in process by both delegation roads, which call its counted runner. It subscribes to nothing, so it
+# is declared here and not in handler_routing.
+in_process_handlers:
+  named_test_run:
+    handler:
+      module: "omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_named_test_run"
+      class: "HandlerNamedTestRun"
+
 handler_routing:
   routing_strategy: operation_match
   handlers:
