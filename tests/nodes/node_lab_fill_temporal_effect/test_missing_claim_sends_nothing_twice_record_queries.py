@@ -36,7 +36,11 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger
 pytestmark = pytest.mark.unit
 
 # The real clock: the reader takes its upper mark from it when its caller names none.
-NOW = datetime.now(UTC).replace(microsecond=0)
+# Noon of yesterday, given to the reader as its clock: a read a few hours back stays inside one day of the record,
+# whatever hour the test runs at.
+NOW = (datetime.now(UTC) - timedelta(days=1)).replace(
+    hour=12, minute=0, second=0, microsecond=0
+)
 _CONFIG = {
     "command_env": "READ",
     "command_args": [],
@@ -126,7 +130,9 @@ def _node(monkeypatch: pytest.MonkeyPatch, *records: ModelWorkLedgerRowRecord) -
 
 
 def _read(sent: dict[str, datetime], row_limit: int = 4000) -> dict[str, Any]:
-    reader = fill.send_reader({**_CONFIG, "row_limit": row_limit}, {"READ": "read"})
+    reader = fill.send_reader(
+        {**_CONFIG, "row_limit": row_limit}, {"READ": "read"}, lambda: NOW
+    )
     return dict(reader(sent))
 
 
