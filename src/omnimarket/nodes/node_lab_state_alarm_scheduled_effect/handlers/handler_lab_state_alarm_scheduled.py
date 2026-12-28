@@ -7,19 +7,36 @@ time; the tick that is due loads the alarm overlay, reads the lab verdicts and r
 event. The runtime binds RuntimeLabVerdictSource, which reads the sources the runtime can reach and names the others in the
 run event. A refused overlay, a missing alarm overlay or an unbound verdict source is a failed run event that names it,
 never a silent skip.
+
+The same tick asks every declared model server for its health (OMN-28118), so one that stops answering raises the same
+alarm. Declared means an entry of the endpoint registry the endpoint health node reads. A server that gives no answer, or
+answers at or above ``not_serving_from_status``, is NOT WORKING; a serving machine that sleeps gives no answer. A registry
+that cannot be read is its own UNKNOWN source, never a quiet run. The bounds are the ``model_server_alarm`` section of the
+alarm node's contract.
 """
 
 from __future__ import annotations
 
+import os
+import re
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
-from typing import Literal
+from importlib.resources import files
+from pathlib import Path
+from typing import Any, Literal
 
+import httpx
+import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.node_overlay_reader import (
+    SWARM_REGISTRY_ENV,
+    SWARM_REGISTRY_NODE,
+    NodeOverlayError,
     NodeOverlayNotFoundError,
     load_structured_overlay,
+    resolve_overlay_file,
 )
 from omnimarket.handlers.overlay_store.overlay_errors import (
     SETTINGS_UNLOADABLE_ERRORS,
@@ -49,6 +66,13 @@ from omnimarket.nodes.node_lab_state_alarm_scheduled_effect.protocols import (
 )
 
 NODE_NAME = "node_lab_state_alarm_scheduled_effect"
+
+# The alarm node's declared bounds, read once as that package's data, the way ScheduleGate reads its own.
+_MODEL_SERVER_BOUNDS: dict[str, Any] = yaml.safe_load(
+    (files("omnimarket.nodes.node_lab_state_alarm_effect") / "contract.yaml").read_text(
+        encoding="utf-8"
+    )
+)["model_server_alarm"]
 
 
 class UnboundLabVerdictSource:
@@ -96,6 +120,87 @@ class HandlerLabStateAlarmScheduled:
             detail=detail,
         )
 
+    def _model_server_verdicts(
+        self, now: datetime
+    ) -> tuple[tuple[ModelLabSourceVerdict, ...], int]:
+        """One verdict per declared model server and one for the list they are declared in, with the servers' count."""
+        bounds = _MODEL_SERVER_BOUNDS
+
+        def verdict(
+            source_id: str,
+            title: str,
+            state: Literal["WORKING", "NOT WORKING", "UNKNOWN"],
+            reason: str = "",
+        ) -> ModelLabSourceVerdict:
+            return ModelLabSourceVerdict(
+                id=source_id,
+                title=title,
+                kind="model_server",
+                state=state,
+                probed_at=now,
+                published_at=now,
+                age_s=0,
+                max_age_s=bounds["verdict_max_age_s"],
+                reason=reason,
+                summary="",
+                subjects=(),
+            )
+
+        def ask(url: str) -> int | None:
+            try:
+                return httpx.get(url, timeout=bounds["probe_timeout_s"]).status_code
+            except (httpx.HTTPError, httpx.InvalidURL, OSError):
+                return None
+
+        list_title = "Declared model servers"
+        try:
+            path = resolve_overlay_file(
+                SWARM_REGISTRY_NODE,
+                Path(os.devnull),
+                env_var=SWARM_REGISTRY_ENV,
+                environ=self._environ,
+            )
+            document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            declared = {
+                str(entry["id"]): str(entry.get("base_url", "")).rstrip("/")
+                + str(
+                    entry.get("health_check_path", bounds["default_health_check_path"])
+                )
+                for entry in document.get("endpoints", [])
+            }
+        except (
+            NodeOverlayError,
+            OSError,
+            yaml.YAMLError,
+            AttributeError,
+            KeyError,
+            TypeError,
+        ) as exc:
+            reason = f"the endpoint registry cannot be read ({type(exc).__name__})"
+            return (verdict("model_servers", list_title, "UNKNOWN", reason),), 0
+        if not declared:
+            return (), 0
+        # All at once, so silent servers cost one time limit together and not one each.
+        with ThreadPoolExecutor(max_workers=len(declared)) as pool:
+            answers = tuple(pool.map(ask, declared.values()))
+        verdicts = [verdict("model_servers", list_title, "WORKING")]
+        for server, status in zip(declared, answers, strict=True):
+            serving = status is not None and status < bounds["not_serving_from_status"]
+            note = (
+                "no answer to its health check"
+                if status is None
+                else f"its health check answered HTTP {status}"
+            )
+            verdicts.append(
+                verdict(
+                    f"model_server_{re.sub(r'[^a-z0-9_]', '_', server.lower())}",
+                    f"Model server {server}",
+                    "WORKING" if serving else "NOT WORKING",
+                    "" if serving else f"{server}: {note}",
+                )
+            )
+        return tuple(verdicts), len(declared)
+
     def handle(self, request: ModelRuntimeTick) -> ModelScheduleRunEvent | None:
         try:
             overlay = self._gate.declaration()
@@ -131,18 +236,23 @@ class HandlerLabStateAlarmScheduled:
             return self._event(
                 request, "failed", "no lab verdict source is bound in the runtime"
             )
+        servers, server_count = self._model_server_verdicts(now)
         alarm = self._alarm
         if alarm is None:
             alarm = HandlerLabStateAlarm()
         result = alarm.handle(
             ModelLabStateAlarmRequest(
-                now=now, verdicts=verdicts, state=self._state, overlay=alarm_overlay
+                now=now,
+                verdicts=verdicts + servers,
+                state=self._state,
+                overlay=alarm_overlay,
             )
         )
         self._state = result.state
         detail = (
             f"raised={len(result.raised)} escalated={len(result.escalated)} "
-            f"cleared={len(result.cleared)} undelivered={len(result.undelivered)}"
+            f"cleared={len(result.cleared)} undelivered={len(result.undelivered)} "
+            f"model_servers={server_count}"
         )
         unbound = getattr(self._source, "unbound_kinds", ())
         if unbound:
