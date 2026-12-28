@@ -256,7 +256,8 @@ def test_size_read_counts_only_what_the_lane_alone_holds(tmp_path: Path) -> None
     (own / "env" / "own-part").write_bytes(b"o" * MIB)
     os.link(own / "env" / "own-part", own / "copy" / "own-part")
     (nested / "log").write_bytes(b"l" * MIB)
-    (own / "away").symlink_to(store)
+    # A link with a long target holds a block of its own on ext4; this one is short, so only following it would count.
+    (own / "away").symlink_to("../store")
     one = (own / "env" / "own-part").stat().st_blocks * 512
     held = held_bytes([str(own), str(nested), str(tmp_path / "missing")])
     assert sum(held.values()) == 2 * one
