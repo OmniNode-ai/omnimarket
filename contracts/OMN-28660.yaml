@@ -11,6 +11,20 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28660-fresh-read-at-start:
+      - label: AC1
+        criterion_hash: "sha256:f727025950f22d6d9ac63f8f3b96e710ecd6eb65e3709f9194bf0e5181370b04"
+        proposed_by: lane=q-closerfresh-0105
+        accepted_by: lane=q-closerfreshreader-0335
+        accepted_at: "2026-12-28T04:16:46Z"
+    dod-omn28660-failed-read-refuses:
+      - label: AC2
+        criterion_hash: "sha256:4be52fff7c05e44b29ca5f623e06eb1c6013c365aca914d3d7d1046adc187298"
+        proposed_by: lane=q-closerfresh-0105
+        accepted_by: lane=q-closerfreshreader-0335
+        accepted_at: "2026-12-28T04:16:46Z"
 requirements:
   - id: req-omn28660-fresh-read
     statement: A run of the ticket closer sees limits that were stored after its worker started.
