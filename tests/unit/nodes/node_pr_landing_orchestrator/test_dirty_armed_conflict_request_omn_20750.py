@@ -313,7 +313,7 @@ async def test_a_red_armed_dirty_head_gets_no_request() -> None:
     assert _conflict_requests(emitted) == []
 
 
-async def test_a_held_pr_gone_dirty_gets_no_request() -> None:
+async def test_a_marked_pr_gone_dirty_gets_the_request_any_pr_gets() -> None:
     handler = _handler()
     await _green_and_armed(handler)
     emitted = await _read(
@@ -321,5 +321,5 @@ async def test_a_held_pr_gone_dirty_gets_no_request() -> None:
         5,
         _fact(base_sha=BASE_DIRTY, mergeable_state="dirty", labels=("do-not-merge",)),
     )
-    assert _conflict_requests(emitted) == []
+    assert len(_conflict_requests(emitted)) == 1
     assert _arms(emitted) == []

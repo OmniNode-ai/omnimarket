@@ -14,6 +14,7 @@ from omnibase_core.enums.enum_delegation_traffic_class import (
     EnumDelegationTrafficClass,
 )
 
+from omnimarket.enums.enum_cost_basis import EnumCostBasis
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
@@ -117,6 +118,9 @@ class Caller:
             content="the claude answer",
             tokens_in=1000,
             tokens_out=100,
+            actual_cost_usd=Decimal("0.003"),
+            cost_basis=EnumCostBasis.CLOUD_API_COST,
+            served_model_id="example-model",
             http_status=200,
         )
 

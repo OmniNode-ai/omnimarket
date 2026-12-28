@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# A compute node of its own, not a second operation of node_rsd_handover_check_effect: that node
+# runs commands in a pushed worktree at the hand-over, and this decision runs nothing and reads
+# only the start papers it is given. An effect node decides nothing (canonical shapes).
+name: node_rsd_early_check_compute
+lifecycle: experimental
+node_type: COMPUTE_GENERIC
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: >
+  RSD early check. From the papers a job had at its start it says, per question, what a check
+  before the start could have said: a duplicate criterion label, a claimed label the ticket does
+  not have, a claimed set that differs from the continued contract, a control already true at the
+  base, and the unbound criteria or invalid mapping of a rendered contract, as the hand-over
+  function names them. It prints; it refuses nothing, changes no job text and no queue door.
+  Beside those it judges one recorded contract file locally, freezes the answers of a frozen row
+  set and counts them after class, stop and truth are joined. At a job's "this contract is
+  complete now" it decides whether that is the first look and what its record is, from what the
+  evidence-binds rule said of each changed entry. The hand-over check's node asks and stores.
+input_model:
+  name: ModelStartPapers
+  module: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_check
+output_model:
+  name: ModelEarlyCheckResult
+  module: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_check
+handler:
+  module: omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_early_check
+  class: HandlerRsdEarlyCheck
+  input_model: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_check.ModelStartPapers
+  output_model: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_check.ModelEarlyCheckResult
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - operation: check_early
+      handler:
+        name: HandlerRsdEarlyCheck
+        module: omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_early_check
+      event_model:
+        name: ModelStartPapers
+        module: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_check
+    - operation: summarise_early
+      handler:
+        name: HandlerRsdEarlySummary
+        module: omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_early_summary
+      event_model:
+        name: ModelEarlySummaryRequest
+        module: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_early_summary
+    - operation: check_local
+      handler:
+        name: HandlerRsdLocalCheck
+        module: omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_local_check
+      event_model:
+        name: ModelRsdRecordedContract
+        module: omnimarket.models.model_rsd_recorded_contract
+    - operation: observe_rows
+      handler:
+        name: HandlerRsdObserveRows
+        module: omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_observe_rows
+      event_model:
+        name: ModelObserveRequest
+        module: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_observed
+    - operation: judge_first_look
+      handler:
+        name: HandlerRsdFirstLook
+        module: omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_first_look
+      event_model:
+        name: ModelFirstLookJudgement
+        module: omnimarket.models.model_rsd_first_look
+    - operation: score_answers
+      handler:
+        name: HandlerRsdScoreAnswers
+        module: omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_score_answers
+      event_model:
+        name: ModelScoreRequest
+        module: omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_observed
+# Run by hand over rows on standard input: direct invocation, no bus topics.
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 60000
+  runtime_profiles: []
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "The command python -m omnimarket.nodes.node_rsd_early_check_compute, run by hand with start-paper rows on standard input."
+  on_demand:
+    command: cat FOLDER/*.json | uv run python -m omnimarket.nodes.node_rsd_early_check_compute
+    owner: OmniNode Platform Team
+metadata:
+  transport_type: local

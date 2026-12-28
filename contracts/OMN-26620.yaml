@@ -8,7 +8,7 @@ summary: "The onex Textual TUI shows a header of at most four lines, task cards,
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC104, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195, AC196, AC197, AC198, AC199, AC200, AC201, AC202, AC203, AC205, AC206, AC207, AC208, AC209, AC210, AC211, AC212, AC213, AC214, AC215, AC216, AC217, AC218, AC219, AC220, AC221, AC222, AC223, AC224, AC225, AC226, AC227, AC228, AC229, AC230, AC231, AC232, AC233, AC234, AC235, AC236, AC237, AC238]
+delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC104, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172, AC180, AC181, AC182, AC185, AC186, AC187, AC188, AC189, AC190, AC191, AC192, AC193, AC194, AC195, AC196, AC197, AC198, AC199, AC200, AC201, AC202, AC203, AC205, AC206, AC207, AC208, AC209, AC210, AC211, AC212, AC213, AC214, AC215, AC216, AC217, AC218, AC219, AC220, AC221, AC222, AC223, AC224, AC225, AC226, AC227, AC228, AC229, AC230, AC231, AC232, AC233, AC234, AC235, AC236, AC237, AC238, AC242]
 requirements:
 - id: req-omn26620-tui-refresh
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
@@ -200,6 +200,11 @@ requirements:
     statement: 'AC237: where the exact list cannot be used (an older onex without one, an own package index, packages the person added, a system that is too old for a part), onex installs the way it did before and claims no numbers it does not know. An onex that pip, pipx or a developer copy brought is not changed, and onex shows the line that updates it; Falsifier: tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_exact_parts_omn26620_a34.py tests/e2e/test_onex_update_for_the_window_omn26620_a34.py tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py -k ac237'
   - id: AC238
     statement: 'AC238: the release run writes the list by itself, checks it for all three systems, installs onex by it and updates the release before to the new one. If one of these fails, nothing is released; Falsifier: tests/ci/test_onex_parts_list_omn26620_a34.py -k ac238'
+- id: req-omn26620-tests-leave-the-stack-alone
+  statement: 'A test run leaves the shipped stack and Docker on the machine as they were.'
+  acceptance:
+  - id: AC242
+    statement: 'AC242: a run of the onex setup tests never starts or changes the shipped stack or Docker on the computer that runs it, and a test that asks for it is refused and fails; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_run_never_starts_the_shipped_stack_omn26620.py'
 evidence_requirements:
 - kind: tests
   description: The twelve OMN-26620 test files pass.
@@ -419,6 +424,16 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: curl -fsS -m 20 https://pypi.org/pypi/omninode-onex/0.0.3/json | python3 -c "import json,sys; assert json.load(sys.stdin)['info']['version'] == '0.0.3'"
+    cwd: .
+- id: dod-omn26620-onex-011-pin
+  description: 'AC104: the customer package omninode-onex pins omnimarket 0.4.366 or later, so customers get the check that keeps more kinds of keys with Claude. The test fails at the merge base, which pins 0.4.363, and passes at the head.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC104
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_011_code -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26620-onex-010-pin
   description: 'AC230: the customer package omninode-onex is 0.0.10 and pins omnimarket 0.4.363 or later, the first release that loads only the parts that differ. The test fails at the merge base, which pins 0.4.361, and passes at the head.'
@@ -1340,4 +1355,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: 'uv run pytest tests/unit/handlers/test_named_keys_stay_with_claude_omn26620_a36.py -k "grows_in_step or slow_pattern" -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+- id: dod-omn26620-stack-guard
+  description: 'AC242: a stand-in for docker refuses every command that starts or changes the shipped stack or Docker, and fails the test that asked for it. The new test file needs this stand-in, so it cannot pass at the merge base.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC242
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_run_never_starts_the_shipped_stack_omn26620.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
