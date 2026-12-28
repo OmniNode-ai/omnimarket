@@ -6,24 +6,21 @@ A red PR whose required contexts are still running gets no worker yet (worker 29
 ``CI Summary`` pending). An unread required set fails closed (any pending check holds); a context pending longer than
 the contract's ``pending_required.bound_minutes`` holds nothing.
 
-A context whose red copy a newer run has not reached yet is still running too (OMN-19998). Marking a draft ready starts
-a new run at the same head, and the draft run's ``CI Summary`` and ``lint`` stay red until that run gets to them:
-omnimarket#9298, #9352, #9443 and #9445 were each given two workers that found nothing to repair. A red counts only when
-it is the newest run's: no check is running that started after it ended, or nothing shows a newer run of its workflow.
-These names have no age bound, which is a pending context's: the newer run's own checks end, or go red and count.
+A summary check left red by an older run is still being decided too (OMN-19998). Marking a draft ready starts a new run
+at the same head, and the draft run's ``CI Summary`` and ``lint`` stay red until that run gets to them:
+omnimarket#9298, #9352, #9443 and #9445 were each given two workers that found nothing to repair. The record names no
+workflow, so the only proof of a newer run is a check the summary waits for (``pending_required.summed_checks``) still
+running although it started after the summary ended red. It holds under the same bound as a pending context.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
-from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_landing_red_facts import (
-    LANDING_AGGREGATE_CHECKS,
-    REVIEWER_POOL_RE,
-)
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_pending_required_facts import (
     ModelPendingRequiredFacts,
 )
@@ -40,12 +37,14 @@ _BOUND_RE = re.compile(
     r"^pending_required:[ \t]*\n(?:[ \t]*#.*\n)*[ \t]+bound_minutes:[ \t]*([0-9.]+)[ \t]*$",
     re.MULTILINE,
 )
+# one line of JSON, which is also a YAML mapping
+_SUMMED_RE = re.compile(r"^[ \t]+summed_checks:[ \t]*(\{.*\})[ \t]*$", re.MULTILINE)
 
 
 def load_pending_required_policy(
     contract_text: str | None = None,
 ) -> ModelPendingRequiredPolicy:
-    """``pending_required.bound_minutes`` of the node's packaged contract, or of ``contract_text``; absent refuses."""
+    """The ``pending_required`` block of the node's packaged contract, or of ``contract_text``; absent refuses."""
     if contract_text is None:
         loader: Any = globals()["__loader__"]
         node_dir = __file__.rpartition("handlers")[0]
@@ -53,7 +52,13 @@ def load_pending_required_policy(
     found = _BOUND_RE.search(contract_text)
     if found is None:
         raise ValueError("contract declares no pending_required.bound_minutes")
-    return ModelPendingRequiredPolicy(bound_minutes=float(found.group(1)))
+    summed = _SUMMED_RE.search(contract_text)
+    if summed is None:
+        raise ValueError("contract declares no pending_required.summed_checks")
+    return ModelPendingRequiredPolicy(
+        bound_minutes=float(found.group(1)),
+        summed_checks=json.loads(summed.group(1)),
+    )
 
 
 def _hours_between(earlier: str, later: str) -> float | None:
@@ -63,37 +68,6 @@ def _hours_between(earlier: str, later: str) -> float | None:
     except (TypeError, ValueError):
         return None
     return (b - a).total_seconds() / 3600
-
-
-def reds_awaiting_newer_run(ci: Mapping[str, Any], head: str) -> list[str]:
-    """The record's reds at ``head`` (sorted) when none of them counts yet, else ``[]``.
-
-    A red does not count yet when a check is running that started after it ended and either its run has a job with a
-    newer passing copy (``stale_red`` lists its run id under another name: a newer run of that workflow exists) or it is
-    a summary check (``LANDING_AGGREGATE_CHECKS``), which is red only when a check it sums up is red by this rule. One
-    red that counts returns ``[]``; with nothing running every red stands. The hostile-review reds are set aside, as
-    everywhere in the landing red rules."""
-    if not head or ci.get("sha") != head:
-        return []
-    rows = [r for r in ci.get("runs") or () if len(r) > 3]
-    running = [str(r[3] or "") for r in rows if r[1] != "completed"]
-    ended = {str(r[0]): str(r[3] or "") for r in rows if r[1] == "completed"}
-    run_of = {str(f[0]): str(f[2]) for f in ci.get("red_facts") or () if f[2]}
-    replaced = {(str(n), str(i)) for n, ids in ci.get("stale_red") or () for i in ids}
-    aggregates = {n.casefold() for n in LANDING_AGGREGATE_CHECKS}
-    reds = sorted(
-        str(n) for n in ci.get("red") or () if not REVIEWER_POOL_RE.search(str(n))
-    )
-    for name in reds:
-        at = ended.get(name)
-        # a running check with no start stamp is a queued one, so it is newer
-        if not at or not any(not s or s > at for s in running):
-            return []
-        run = run_of.get(name)
-        superseded = any(i == run and n != name for n, i in replaced)
-        if not superseded and name.casefold() not in aggregates:
-            return []
-    return reds
 
 
 def pending_required_of(
@@ -137,20 +111,58 @@ def pending_required_of(
     return out
 
 
+def reds_awaiting_newer_run(
+    ci: Mapping[str, Any],
+    head: str,
+    required: Iterable[str] | None,
+    *,
+    now: str,
+    policy: ModelPendingRequiredPolicy,
+) -> list[str]:
+    """The required reds at ``head`` when each is a summary with a newer run going, else ``[]``.
+
+    A newer run is going when a check the summary waits for started after the summary ended red (a queued one has no
+    start stamp) and is within the bound, a queued one aged from that end. A red that is not required neither holds nor
+    frees the head. ``required`` None (unread) counts every red."""
+    stamps = {str(r[0]): str(r[3] or "") for r in ci.get("runs") or () if len(r) > 3}
+    needed = None if required is None else {str(n) for n in required}
+    reds = [str(n) for n in ci.get("red") or () if needed is None or str(n) in needed]
+    for name in reds:
+        at, summed = stamps.get(name), policy.summed_checks.get(name)
+        if not at or summed is None:
+            return []
+        going = pending_required_of(
+            {**ci, "last_red_completed_at": at},
+            head,
+            None,
+            now=now,
+            bound_minutes=policy.bound_minutes,
+        )
+        if not any(
+            re.search(summed, n) and (not stamps.get(n) or stamps[n] > at)
+            for n in going
+        ):
+            return []
+    return reds
+
+
 class HandlerListPendingRequired:
     """The required contexts still running on a head (pure, definition-B): the pending ones, and the reds of
     ``reds_awaiting_newer_run``, whose context is still being decided."""
 
     def handle(self, request: ModelPendingRequiredFacts) -> ModelPendingRequiredVerdict:
         ci = request.ci.model_dump(exclude_unset=True)
+        policy = load_pending_required_policy()
         pending = pending_required_of(
             ci,
             request.head,
             request.required,
             now=request.now,
-            bound_minutes=load_pending_required_policy().bound_minutes,
+            bound_minutes=policy.bound_minutes,
         )
-        waiting = reds_awaiting_newer_run(ci, request.head)
+        waiting = reds_awaiting_newer_run(
+            ci, request.head, request.required, now=request.now, policy=policy
+        )
         return ModelPendingRequiredVerdict(pending=tuple(sorted({*pending, *waiting})))
 
 

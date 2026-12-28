@@ -4,20 +4,10 @@
 
 from __future__ import annotations
 
-import re
-
 from pydantic import BaseModel, ConfigDict
 
 # Jobs that only report their sibling jobs' results (names match whole, ignoring case).
 LANDING_AGGREGATE_CHECKS: tuple[str, ...] = ("CI Summary", "validate-plugin", "ci")
-
-# The hostile-review family (OMN-20067): "Hostile Review Gate" and "Hostile Reviewer (adversarial gate)". By their
-# workflow's contract they never fail on a finding: a red is an upstream change-control preflight failure or a
-# degraded reviewer quorum. Neither is a code red. The "Hostile Review Thread Gate" (OMN-17427) is not in the
-# family: it fails on a finding left without a ``fixed-in <sha>`` or ``rejected: <reason>`` reply, the pull
-# request's own red that a worker clears with ``onex scm pr-thread-reply``. A reviewer rerun does not clear it, so it
-# stays in the worker's red names.
-REVIEWER_POOL_RE = re.compile(r"hostile review(?!\s+thread gate)", re.I)
 
 
 class ModelLandingRedFacts(BaseModel):
@@ -40,8 +30,4 @@ class ModelLandingRedFacts(BaseModel):
     aggregate_checks: tuple[str, ...] = LANDING_AGGREGATE_CHECKS
 
 
-__all__: list[str] = [
-    "LANDING_AGGREGATE_CHECKS",
-    "REVIEWER_POOL_RE",
-    "ModelLandingRedFacts",
-]
+__all__: list[str] = ["LANDING_AGGREGATE_CHECKS", "ModelLandingRedFacts"]
