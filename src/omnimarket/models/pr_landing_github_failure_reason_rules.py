@@ -16,6 +16,9 @@ from omnimarket.events.pr_landing_github.enum_pr_landing_github_mode import (
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_operation import (
     EnumPrLandingGithubOperation,
 )
+from omnimarket.models.pr_landing_window.enum_pr_landing_window_refusal import (
+    EnumPrLandingWindowRefusal,
+)
 
 if TYPE_CHECKING:
     from omnimarket.events.pr_landing_github.model_github_pr_state_fact import (
@@ -59,7 +62,11 @@ def check_failure_reason_rules(f: _FailureFields) -> None:
     # OMN-23777: an identity refusal is made before any request, so it has
     # no response, no status and no quota reading behind it either.
     no_request = f.reason in NO_REQUEST_REASONS
-    if f.quota is None and not no_response and not no_request:
+    # A window refusal can come before the first request or after several.
+    window = f.reason is Reason.WINDOW_REFUSED
+    if window:
+        EnumPrLandingWindowRefusal(f.detail)
+    if f.quota is None and not no_response and not no_request and not window:
         raise ValueError(
             f"a {f.reason.value} failure must carry the header quota reading"
         )

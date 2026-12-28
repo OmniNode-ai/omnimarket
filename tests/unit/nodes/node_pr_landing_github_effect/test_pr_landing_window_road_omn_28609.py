@@ -1,0 +1,929 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The window road of the writing part, against recording stand-ins (OMN-28609).
+
+Every store case runs over an in-memory store. With ``WINDOW_SCRATCH_PG_DSN``
+naming a scratch database that holds the two shipped tables, the same cases run
+over the real Postgres form too.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import uuid4
+
+import psycopg2
+import pytest
+from pydantic import SecretStr
+
+from omnimarket.events.pr_landing.model_pr_landing_observation import landing_key
+from omnimarket.github_landing.model_github_http_exchange import (
+    ModelGithubHttpRequest,
+    ModelGithubHttpResponse,
+)
+from omnimarket.handlers.floor_fill_state_store_postgres import (
+    PostgresFloorStateStore,
+)
+from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
+from omnimarket.models.pr_landing_window.model_pr_landing_window_admission import (
+    ModelPrLandingWindowAdmission,
+)
+from omnimarket.models.pr_landing_window.model_pr_landing_window_grant import (
+    ModelPrLandingWindowGrant,
+)
+from omnimarket.models.pr_landing_window.model_pr_landing_window_row import (
+    ModelPrLandingWindowRow,
+)
+from omnimarket.models.pr_landing_window.model_pr_landing_window_setting import (
+    ModelPrLandingWindowSetting,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_store_settings import (
+    ModelFloorFillStoreSettings,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
+    ModelStateRead,
+)
+from omnimarket.nodes.node_pr_landing_github_effect.handlers.handler_pr_landing_github import (
+    HandlerPrLandingGithubEffect,
+)
+from omnimarket.nodes.node_pr_landing_github_effect.models import (
+    ModelPrLandingGithubCompleted,
+    ModelPrLandingGithubFailed,
+    ModelPrLandingGithubRequest,
+)
+from omnimarket.nodes.node_pr_landing_github_effect.models.model_github_quota_reading import (
+    ModelGithubQuotaReading,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
+    EnumPrLandingFactState,
+    ModelPrLandingGateFacts,
+    ModelPrLandingLabPass,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workflow_row import (
+    ModelPrLandingWorkflowRow,
+)
+
+REPO = "OmniNode-ai/omnimarket"
+HEAD = "a" * 40
+TIP = "b" * 40
+COMMIT = "c" * 40
+NODE = "PR_7"
+ROW_KEY = f"landing_window|row|{REPO}"
+ACTIVE = ModelPrLandingWindowSetting(active=True, store_connect_timeout_seconds=5)
+PG_DSN = os.environ.get("WINDOW_SCRATCH_PG_DSN", "")
+KINDS = ["memory", "postgres"] if PG_DSN else ["memory"]
+
+
+class Crash(BaseException):
+    """The process dies: nothing may handle it."""
+
+
+class MemoryStore:
+    """The store protocol in one process: every write is one step."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, tuple[str, int]] = {}
+        self.workflow_version = 3
+        self.lock = threading.Lock()
+
+    def load(self, key: str) -> ModelStateRead:
+        payload, version = self.rows.get(key, (None, 0))
+        return ModelStateRead(payload=payload, version=version)
+
+    def load_prefix(self, prefix: str) -> tuple[str, ...]:
+        return tuple(self.rows[k][0] for k in sorted(self.rows) if k.startswith(prefix))
+
+    def compare_and_set(
+        self, key: str, expected_version: int, new_version: int, payload: str
+    ) -> bool:
+        with self.lock:
+            if self.rows.get(key, (None, 0))[1] != expected_version:
+                return False
+            self.rows[key] = (payload, new_version)
+            return True
+
+    def first_act(
+        self,
+        record_key: str,
+        won_payload: str,
+        lost_payload: str,
+        key: str,
+        expected_version: int,
+        payload: str | None,
+    ) -> str:
+        with self.lock:
+            if record_key in self.rows:
+                return "duplicate"
+            won = (
+                payload is not None
+                and self.rows.get(key, (None, 0))[1] == expected_version
+            )
+            if won:
+                self.rows[key] = (payload or "", expected_version + 1)
+            self.rows[record_key] = (won_payload if won else lost_payload, 1)
+            return "won" if won else "lost"
+
+    def compare_and_set_guarded(
+        self,
+        key: str,
+        expected_version: int,
+        payload: str,
+        *,
+        guard_table: str,
+        guard_key_column: str,
+        guard_key: str,
+        guard_version: int,
+    ) -> bool:
+        if self.workflow_version != guard_version:
+            return False
+        return self.compare_and_set(
+            key, expected_version, expected_version + 1, payload
+        )
+
+    # test controls
+    def put(self, key: str, payload: str) -> None:
+        self.rows[key] = (payload, self.rows.get(key, (None, 0))[1] + 1)
+
+    def delete(self, key: str) -> None:
+        self.rows.pop(key, None)
+
+    def move_workflow_row(self) -> None:
+        self.workflow_version += 1
+
+    def reset_workflow_row(self) -> None:
+        self.workflow_version = 3
+
+
+class PgStore(PostgresFloorStateStore):
+    """The real store over the scratch database, with the same test controls."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            ModelFloorFillStoreSettings(
+                dsn=SecretStr(PG_DSN),
+                schema_name="public",
+                table_name="floor_fill_state",
+                connect_timeout_seconds=5,
+            )
+        )
+        self.run("TRUNCATE floor_fill_state, pr_landing_workflow_state")
+        self.run(
+            "INSERT INTO pr_landing_workflow_state "
+            "(landing_key, tenant_id, state, in_flight, payload, version) "
+            "VALUES (%s, '', '', FALSE, '{}'::jsonb, 3)",
+            (landing_key(REPO, 7),),
+        )
+
+    def run(self, statement: str, args: tuple[object, ...] = ()) -> None:
+        connection = psycopg2.connect(PG_DSN)
+        try:
+            with connection, connection.cursor() as cursor:
+                cursor.execute(statement, args)
+        finally:
+            connection.close()
+
+    def put(self, key: str, payload: str) -> None:
+        version = self.load(key).version
+        assert self.compare_and_set(key, version, version + 1, payload)
+
+    def delete(self, key: str) -> None:
+        self.run("DELETE FROM floor_fill_state WHERE scope = %s", (key,))
+
+    def move_workflow_row(self) -> None:
+        self.run("UPDATE pr_landing_workflow_state SET version = version + 1")
+
+    def reset_workflow_row(self) -> None:
+        self.run("UPDATE pr_landing_workflow_state SET version = 3")
+
+
+@pytest.fixture(params=KINDS)
+def store(request: pytest.FixtureRequest) -> Any:
+    return MemoryStore() if request.param == "memory" else PgStore()
+
+
+@dataclass
+class World:
+    """The source host, the projections and the lander, all scripted."""
+
+    store: Any
+    head: str = HEAD
+    tip: str = TIP
+    title: str = "OMN-1 a change"
+    draft: bool = False
+    merge_state: str = "CLEAN"
+    armed: object = None
+    queued: bool = False
+    answer: str = "merged"
+    reads_merged: bool = False
+    pending: bool = True
+    goal: str = "admitted"
+    proof_head: str | None = HEAD
+    held: bool = False
+    setting: ModelPrLandingWindowSetting | None = ACTIVE
+    on_facts: Callable[[], None] | None = None
+
+    def __post_init__(self) -> None:
+        self.sent: list[ModelGithubHttpRequest] = []
+
+    # --- the source host ---
+
+    @property
+    def merges(self) -> list[ModelGithubHttpRequest]:
+        return [r for r in self.sent if "mergePullRequest(" in json.dumps(r.body)]
+
+    async def send(self, request: ModelGithubHttpRequest) -> ModelGithubHttpResponse:
+        self.sent.append(request)
+        await asyncio.sleep(0)
+        text = json.dumps(request.body)
+        body: dict[str, Any]
+        if "mergePullRequest(" in text:
+            if self.answer == "lost":
+                raise OSError("no answer")
+            if self.answer == "crash":
+                raise Crash
+            merge: dict[str, Any] = {
+                "number": 8 if self.answer == "other_number" else 7,
+                "merged": self.answer != "merged_false",
+                "mergeCommit": {"oid": COMMIT},
+            }
+            if self.answer == "no_commit":
+                merge["mergeCommit"] = None
+            if self.answer == "bad_commit":
+                merge["mergeCommit"] = {"oid": "abc"}
+            body = {"data": {"mergePullRequest": {"pullRequest": merge}}}
+            if self.answer == "no_data":
+                body = {"data": None}
+        elif "mergeStateStatus" in text:
+            body = {"data": {"repository": self._repository()}}
+        elif "/branches/" in request.path:
+            body = {"commit": {"sha": self.tip}}
+        elif request.method == "GET":
+            body = {
+                "number": 7,
+                "merged": self.reads_merged,
+                "head": {"sha": self.head},
+                "merge_commit_sha": COMMIT if self.reads_merged else None,
+            }
+        else:
+            body = {}
+        return ModelGithubHttpResponse(
+            status=200,
+            headers={
+                "x-ratelimit-limit": "5000",
+                "x-ratelimit-remaining": "4000",
+                "x-ratelimit-used": "1000",
+                "x-ratelimit-reset": "4000000000",
+                "x-ratelimit-resource": "graphql",
+            },
+            body=body,
+        )
+
+    def _repository(self) -> dict[str, Any]:
+        return {
+            "autoMergeAllowed": True,
+            "pullRequest": {
+                "id": NODE,
+                "number": 7,
+                "headRefOid": self.head,
+                "baseRefName": "dev",
+                "baseRefOid": self.tip,
+                "isDraft": self.draft,
+                "title": self.title,
+                "labels": {"nodes": []},
+                "state": "OPEN",
+                "merged": False,
+                "autoMergeRequest": self.armed,
+                "isInMergeQueue": self.queued,
+                "isMergeQueueEnabled": False,
+                "mergeStateStatus": self.merge_state,
+            },
+        }
+
+    # --- the projections and the workflow row ---
+
+    def facts(self, _config: object) -> Any:
+        world = self
+
+        class Reader:
+            async def read(
+                self,
+                repository: str,
+                pr_number: int,
+                head_sha: str,
+                read_at: datetime,
+            ) -> ModelPrLandingGateFacts:
+                if world.on_facts is not None:
+                    hook, world.on_facts = world.on_facts, None
+                    hook()
+                passes: tuple[ModelPrLandingLabPass, ...] = ()
+                if world.proof_head is not None:
+                    passes = (
+                        ModelPrLandingLabPass(
+                            source="ledger_readback",
+                            ref="proof-1",
+                            head_sha=world.proof_head,
+                            result="PASS",
+                        ),
+                    )
+                holds: list[dict[str, str]] = []
+                if world.held:
+                    holds.append(
+                        {
+                            "hold_id": "h-1",
+                            "pr": "omnimarket#7",
+                            "raw_row": "HOLD | pr=omnimarket#7",
+                        }
+                    )
+                return ModelPrLandingGateFacts.model_validate(
+                    {
+                        "repository": repository,
+                        "pr_number": pr_number,
+                        "head_sha": head_sha,
+                        "read_at": read_at,
+                        "holds_state": EnumPrLandingFactState.KNOWN,
+                        "holds": holds,
+                        "ledger_newest_projected_at": datetime.now(UTC),
+                        "lab_state": EnumPrLandingFactState.KNOWN,
+                        "lab_passes": passes,
+                    }
+                )
+
+        return Reader()
+
+    async def load_landing(self, key: str) -> tuple[str, int]:
+        row = ModelPrLandingWorkflowRow(
+            landing_key=key,
+            repository=REPO,
+            pr_number=7,
+            updated_at=datetime.now(UTC),
+            goal=ModelPrLandingGoalJudged.model_validate(
+                {
+                    "correlation_id": uuid4(),
+                    "repository": REPO,
+                    "pr_number": 7,
+                    "head_sha": HEAD,
+                    "verdict": self.goal,
+                    "reason": "scripted",
+                    "observed_at": datetime.now(UTC),
+                }
+            ),
+        )
+        return row.model_dump_json(), 3
+
+    async def command_pending(self, *_: object) -> bool:
+        return self.pending
+
+    def read_setting(self) -> ModelPrLandingWindowSetting | None:
+        return self.setting
+
+    def handler(self) -> HandlerPrLandingGithubEffect:
+        return HandlerPrLandingGithubEffect(
+            self,
+            gate_facts_factory=self.facts,
+            command_pending=self.command_pending,
+            window_setting=self.read_setting,
+            window_store=lambda _setting: self.store,
+            load_landing=self.load_landing,
+        )
+
+
+def command(**over: object) -> ModelPrLandingGithubRequest:
+    fields: dict[str, object] = {
+        "correlation_id": uuid4(),
+        "operation": "arm_auto_merge",
+        "mode": "enforce",
+        "repository": REPO,
+        "pr_number": 7,
+        "head_sha": HEAD,
+        "pr_node_id": NODE,
+        "window_number": 1,
+        "dispatch_id": "d-1",
+    }
+    fields.update(over)
+    return ModelPrLandingGithubRequest.model_validate(fields)
+
+
+def plain(operation: str, **extra: object) -> ModelPrLandingGithubRequest:
+    return command(
+        operation=operation,
+        window_number=None,
+        dispatch_id=None,
+        **{"pr_node_id": None, **extra},
+    )
+
+
+def open_window(store: Any, node: str = NODE, **grant_over: object) -> None:
+    """A person's event: the grant row and the bound, open window row."""
+    at_issue = ModelPrLandingWindowAdmission(
+        head_sha=HEAD,
+        base_ref="dev",
+        base_sha=TIP,
+        dispatch_pending=True,
+        goal_verdict="admitted",
+        holds=(),
+        kill_switch=False,
+        mode="enforce",
+        proof_head_sha=HEAD,
+    )
+    fields: dict[str, object] = {
+        "grant_id": "g-1",
+        "window_number": 1,
+        "repository": REPO,
+        "pr_number": 7,
+        "pr_node_id": NODE,
+        "head_sha": HEAD,
+        "base_ref": "dev",
+        "base_sha": TIP,
+        "ticket": "OMN-1",
+        "dispatch_id": "d-1",
+        "method": "SQUASH",
+        "issued_at": datetime.now(UTC) - timedelta(minutes=1),
+        "expires_at": datetime.now(UTC) + timedelta(hours=1),
+        "issuer": "person",
+        "admission": at_issue,
+        "admission_digest": ModelPrLandingWindowGrant.digest_of(at_issue),
+    }
+    fields.update(grant_over)
+    grant = ModelPrLandingWindowGrant.model_validate(fields)
+    store.put(grant_key(grant.grant_id), grant.model_dump_json())
+    store.put(
+        ROW_KEY,
+        ModelPrLandingWindowRow.model_validate(
+            {
+                "window_number": 1,
+                "state": "open",
+                "repository": REPO,
+                "pr_node_id": node,
+            }
+        ).model_dump_json(),
+    )
+
+
+def grant_key(grant_id: str) -> str:
+    return f"landing_window|grant|{REPO}|1|{grant_id}"
+
+
+def row(store: Any) -> ModelPrLandingWindowRow:
+    return ModelPrLandingWindowRow.model_validate_json(store.load(ROW_KEY).payload)
+
+
+def refusal(result: object) -> str:
+    assert isinstance(result, ModelPrLandingGithubFailed), result
+    assert result.reason.value == "window_refused", result
+    return result.detail
+
+
+# --- AC2: one squash, every other write refused --------------------------------
+
+
+async def test_window_refuses_every_other_mutation_one_squash(store: Any) -> None:
+    open_window(store)
+    world = World(store)
+    result = await world.handler().handle(command())
+    assert isinstance(result, ModelPrLandingGithubCompleted), result
+    assert len(world.merges) == 1
+    assert "mergeCommit { oid }" in json.dumps(world.merges[0].body)
+    assert world.merges[0].body["variables"] == {
+        "id": NODE,
+        "method": "SQUASH",
+        "head": HEAD,
+    }
+    assert (row(store).state.value, row(store).merge_commit_sha) == (
+        "reconciled",
+        COMMIT,
+    )
+
+
+OTHER_WRITES = [
+    ("arm_auto_merge", {"pr_node_id": NODE}),
+    ("enqueue", {"pr_node_id": NODE}),
+    ("disarm", {"pr_node_id": NODE, "armed_method": "auto_merge"}),
+    ("update_branch", {}),
+    ("rerun_runs", {"run_ids": (5,)}),
+    ("rerun_check_copy", {"run_ids": (5,)}),
+    ("rerun_cancelled_job", {"job_id": 5}),
+    ("rerun_summary_job", {"job_id": 5}),
+    ("close", {"comment_body": "x"}),
+    ("comment", {"comment_body": "x"}),
+    ("retarget", {"new_base": "main"}),
+]
+
+
+@pytest.mark.parametrize(("operation", "extra"), OTHER_WRITES)
+async def test_window_refuses_every_other_mutation_without_window_number(
+    operation: str, extra: dict[str, object]
+) -> None:
+    world = World(MemoryStore())
+    result = await world.handler().handle(plain(operation, **extra))
+    assert refusal(result) == "write_outside_window"
+    assert world.sent == []
+
+
+async def test_window_refuses_every_other_mutation_unreadable_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = World(MemoryStore())
+
+    def broken() -> None:
+        raise RuntimeError("the store did not answer")
+
+    monkeypatch.setattr(world, "read_setting", broken)
+    result = await world.handler().handle(plain("comment", comment_body="x"))
+    assert refusal(result) == "setting_unreadable"
+    assert world.sent == []
+
+
+@pytest.mark.parametrize("setting", [None, "inactive"])
+async def test_window_refuses_every_other_mutation_only_while_set(
+    setting: str | None,
+) -> None:
+    world = World(MemoryStore())
+    world.setting = None
+    if setting:
+        world.setting = ACTIVE.model_copy(update={"active": False})
+    result = await world.handler().handle(plain("comment", comment_body="x"))
+    assert isinstance(result, ModelPrLandingGithubCompleted)
+    assert len(world.sent) == 1
+
+
+@pytest.mark.parametrize(
+    ("operation", "extra"),
+    [("rerun_runs", {"run_ids": (5, 6)}), ("close", {"comment_body": "x"})],
+)
+async def test_window_refuses_every_other_mutation_switched_on_between_writes(
+    operation: str, extra: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World(MemoryStore())
+    world.setting = None
+    inner = world.send
+
+    async def switch_on_after_first(
+        request: ModelGithubHttpRequest,
+    ) -> ModelGithubHttpResponse:
+        response = await inner(request)
+        world.setting = ACTIVE
+        return response
+
+    monkeypatch.setattr(world, "send", switch_on_after_first)
+    result = await world.handler().handle(plain(operation, **extra))
+    assert refusal(result) == "write_outside_window"
+    assert len(world.sent) == 1
+
+
+@pytest.mark.parametrize(
+    ("over", "reason"),
+    [
+        ({"armed": {"mergeMethod": "SQUASH"}}, "armed"),
+        ({"armed": "yes"}, "armed_state_unreadable"),
+        ({"armed": {}}, "armed_state_unreadable"),
+        ({"queued": True}, "queued"),
+        ({"merge_state": "UNSTABLE"}, "not_clean"),
+        ({"draft": True}, "is_draft"),
+    ],
+)
+async def test_window_refuses_every_other_mutation_of_an_unfit_change(
+    over: dict[str, Any], reason: str
+) -> None:
+    store = MemoryStore()
+    open_window(store)
+    world = World(store, **over)
+    assert refusal(await world.handler().handle(command())) == reason
+    assert world.merges == []
+    assert row(store).state.value == "unsent"
+
+
+async def test_window_refuses_every_other_mutation_window_setting_withdrawn() -> None:
+    store = MemoryStore()
+    open_window(store)
+    world = World(store, setting=None)
+    assert refusal(await world.handler().handle(command())) == "write_outside_window"
+    assert world.sent == []
+    assert row(store).state.value == "open"
+
+
+# --- AC3: a change before the send ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("over", "reason"),
+    [
+        ({"tip": "d" * 40}, "mismatch_base_sha"),
+        ({"head": "d" * 40}, "mismatch_head_sha"),
+        ({"title": "OMN-2 a change"}, "mismatch_ticket"),
+        ({"pending": False}, "admission_changed"),
+        ({"goal": "held"}, "admission_changed"),
+        ({"held": True}, "admission_changed"),
+        ({"proof_head": HEAD[:12]}, "proof_missing"),
+        ({"proof_head": None}, "proof_missing"),
+    ],
+)
+async def test_target_or_admission_changes_before_send(
+    store: Any, over: dict[str, Any], reason: str
+) -> None:
+    open_window(store)
+    world = World(store, **over)
+    assert refusal(await world.handler().handle(command())) == reason
+    assert world.merges == []
+    assert (row(store).state.value, row(store).reason) == ("unsent", reason)
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("withdrawn", "no_grant"),
+        ("expired", "expired_grant"),
+        ("second", "second_grant"),
+        ("malformed", "malformed_grant"),
+        ("setting", "admission_changed"),
+        ("workflow_row", "mark_lost"),
+    ],
+)
+async def test_target_or_admission_changes_before_send_during_the_reads(
+    store: Any, change: str, reason: str
+) -> None:
+    open_window(store)
+    world = World(store)
+
+    def apply() -> None:
+        stored = store.load(grant_key("g-1")).payload
+        if change == "withdrawn":
+            store.delete(grant_key("g-1"))
+        elif change == "expired":
+            data = json.loads(stored)
+            data["expires_at"] = datetime.now(UTC).isoformat()
+            store.put(grant_key("g-1"), json.dumps(data))
+        elif change == "second":
+            store.put(grant_key("g-2"), stored)
+        elif change == "malformed":
+            store.put(grant_key("g-1"), '{"grant_id": "g-1"}')
+        elif change == "setting":
+            world.setting = None
+        else:
+            store.move_workflow_row()
+
+    world.on_facts = apply
+    assert refusal(await world.handler().handle(command())) == reason
+    assert world.merges == []
+    assert row(store).state.value == "unsent"
+
+
+@pytest.mark.parametrize(
+    ("over", "reason"),
+    [
+        ({"grant_id": "g-1", "pr_number": 8}, "mismatch_pr_number"),
+        ({"admission_digest": "0" * 64}, "admission_digest_wrong"),
+        (
+            {"expires_at": datetime.now(UTC) - timedelta(seconds=1)},
+            "expired_grant",
+        ),
+    ],
+)
+async def test_target_or_admission_changes_before_send_bad_grant(
+    over: dict[str, object], reason: str
+) -> None:
+    store = MemoryStore()
+    open_window(store, **over)
+    world = World(store)
+    assert refusal(await world.handler().handle(command())) == reason
+    assert world.merges == []
+
+
+# --- AC4: used up in one step --------------------------------------------------
+
+
+async def test_grant_survives_race_crash_and_replay_two_workers(store: Any) -> None:
+    open_window(store)
+    world = World(store)
+    both = await asyncio.gather(
+        world.handler().handle(command()), world.handler().handle(command())
+    )
+    assert len(world.merges) == 1
+    lost = [r for r in both if isinstance(r, ModelPrLandingGithubFailed)]
+    assert [refusal(r) for r in lost] == ["not_mine"]
+    assert refusal(await world.handler().handle(command())) == "not_mine"
+    assert (
+        refusal(await world.handler().handle(command(dispatch_id="d-2")))
+        == "not_the_windows_change"
+    )
+    assert len(world.merges) == 1
+
+
+async def test_grant_survives_race_crash_and_replay_other_change_first(
+    store: Any,
+) -> None:
+    open_window(store)
+    world = World(store)
+    before = store.load(ROW_KEY)
+    other = command(pr_number=8, pr_node_id="PR_8", dispatch_id="d-8")
+    assert refusal(await world.handler().handle(other)) == "not_the_windows_change"
+    assert store.load(ROW_KEY) == before
+    record = store.load(f"landing_window|dispatch|{REPO}|1|d-8").payload
+    assert json.loads(record)["outcome"] == "refused"
+    result = await world.handler().handle(command())
+    assert isinstance(result, ModelPrLandingGithubCompleted), result
+    assert len(world.merges) == 1
+
+
+async def test_grant_survives_race_crash_and_replay_unreadable_binding(
+    store: Any,
+) -> None:
+    world = World(store)
+    assert refusal(await world.handler().handle(command())) == "binding_unreadable"
+    open_window(store)
+    assert refusal(await world.handler().handle(command())) == "not_mine"
+    assert row(store).state.value == "open"
+    assert world.merges == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["lost", "no_commit", "bad_commit", "merged_false", "other_number", "no_data"],
+)
+async def test_grant_survives_race_crash_and_replay_unclear_answer(
+    store: Any, answer: str
+) -> None:
+    open_window(store)
+    world = World(store, answer=answer)
+    assert refusal(await world.handler().handle(command())) == "outcome_uncertain"
+    assert row(store).state.value == "uncertain"
+    assert refusal(await world.handler().handle(command())) == "not_mine"
+    assert len(world.merges) == 1
+
+
+async def test_grant_survives_race_crash_and_replay_read_back(store: Any) -> None:
+    """A lost answer and an independent read that shows the merge with its commit."""
+    open_window(store)
+    world = World(store, answer="lost", reads_merged=True)
+    result = await world.handler().handle(command())
+    assert isinstance(result, ModelPrLandingGithubCompleted), result
+    assert row(store).merge_commit_sha == COMMIT
+    assert len(world.merges) == 1
+
+
+@pytest.mark.parametrize(
+    ("where", "state"), [("reads", "consumed"), ("send", "may_be_sent")]
+)
+async def test_grant_survives_race_crash_and_replay_crash(
+    store: Any, where: str, state: str
+) -> None:
+    open_window(store)
+    world = World(store)
+
+    def die() -> None:
+        raise Crash
+
+    if where == "reads":
+        world.on_facts = die
+    else:
+        world.answer = "crash"
+    with pytest.raises(Crash):
+        await world.handler().handle(command())
+    assert row(store).state.value == state
+    sent = len(world.merges)
+    world.answer = "merged"
+    assert refusal(await world.handler().handle(command())) == "not_mine"
+    assert len(world.merges) == sent
+
+
+async def test_grant_survives_race_crash_and_replay_quota(
+    store: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A floor met after the policy read is known unsent, not uncertain."""
+    open_window(store)
+    world = World(store)
+    handler = world.handler()
+    reading = ModelGithubQuotaReading(
+        identity="t",
+        resource="graphql",
+        limit=5000,
+        remaining=1,
+        used=4999,
+        reset=4_000_000_000,
+    )
+
+    def floor_after_reads() -> None:
+        monkeypatch.setattr(handler, "floor_refusal", lambda *_: reading)
+
+    world.on_facts = floor_after_reads
+    result = await handler.handle(command())
+    assert isinstance(result, ModelPrLandingGithubFailed)
+    assert world.merges == []
+    assert row(store).state.value == "unsent"
+
+
+def test_grant_survives_race_crash_and_replay_window_fields_stay_off_the_wire() -> None:
+    dumped = plain("comment", comment_body="x").model_dump(mode="json")
+    assert "window_number" not in dumped
+    assert "dispatch_id" not in dumped
+    with pytest.raises(ValueError, match="set together"):
+        command(dispatch_id=None)
+    with pytest.raises(ValueError, match="one squash"):
+        command(merge_method="MERGE")
+
+
+async def test_grant_survives_race_crash_and_replay_stale_recovery(
+    store: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both winning orders of a workflow-row writer against the may-be-sent mark."""
+    open_window(store)
+    world = World(store)
+    world.on_facts = store.move_workflow_row
+    assert refusal(await world.handler().handle(command())) == "mark_lost"
+    assert world.merges == []
+
+    open_window(store)
+    later = World(store)
+    store.delete(f"landing_window|dispatch|{REPO}|1|d-1")
+    inner = later.send
+
+    async def recover_after_mark(
+        request: ModelGithubHttpRequest,
+    ) -> ModelGithubHttpResponse:
+        if "mergePullRequest(" in json.dumps(request.body):
+            store.move_workflow_row()
+        return await inner(request)
+
+    monkeypatch.setattr(later, "send", recover_after_mark)
+    store.reset_workflow_row()
+    result = await later.handler().handle(command())
+    assert isinstance(result, ModelPrLandingGithubCompleted), result
+    assert len(later.merges) == 1
+    assert row(store).state.value == "reconciled"
+
+
+def test_grant_survives_race_crash_and_replay_first_act_is_one_step(
+    store: Any,
+) -> None:
+    """Two threads on one dispatch id: one wins, one is a duplicate, one record."""
+    open_window(store)
+    version = store.load(ROW_KEY).version
+    taken = row(store).model_copy(update={"execution_id": "x"}).model_dump_json()
+    outcomes: list[str] = []
+    barrier = threading.Barrier(2)
+
+    def act(name: str) -> None:
+        barrier.wait()
+        outcomes.append(
+            store.first_act(
+                "landing_window|dispatch|r|1|d",
+                json.dumps({"outcome": "holds", "who": name}),
+                json.dumps({"outcome": "refused", "who": name}),
+                ROW_KEY,
+                version,
+                taken,
+            )
+        )
+
+    threads = [threading.Thread(target=act, args=(n,)) for n in ("a", "b")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(outcomes) == ["duplicate", "won"]
+    assert store.load(ROW_KEY).version == version + 1
+    record = json.loads(store.load("landing_window|dispatch|r|1|d").payload)
+    assert record["outcome"] == "holds"
+
+
+def test_grant_survives_race_crash_and_replay_guard_holds_the_row() -> None:
+    """Real Postgres only: an uncommitted writer of the workflow row is waited for."""
+    if not PG_DSN:
+        assert KINDS == ["memory"]
+        return
+    store = PgStore()
+    open_window(store)
+    version = store.load(ROW_KEY).version
+    writer = psycopg2.connect(PG_DSN)
+    answers: list[bool] = []
+    try:
+        with writer.cursor() as cursor:
+            cursor.execute("UPDATE pr_landing_workflow_state SET version = version + 1")
+        mark = threading.Thread(
+            target=lambda: answers.append(
+                store.compare_and_set_guarded(
+                    ROW_KEY,
+                    version,
+                    "{}",
+                    guard_table="pr_landing_workflow_state",
+                    guard_key_column="landing_key",
+                    guard_key=landing_key(REPO, 7),
+                    guard_version=3,
+                )
+            )
+        )
+        mark.start()
+        mark.join(timeout=1.0)
+        assert mark.is_alive(), "the mark must wait for the writer"
+        writer.commit()
+        mark.join(timeout=10.0)
+    finally:
+        writer.close()
+    assert answers == [False]
+    assert store.load(ROW_KEY).version == version

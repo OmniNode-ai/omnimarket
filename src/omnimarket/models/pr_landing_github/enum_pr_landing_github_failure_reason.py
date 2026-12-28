@@ -38,6 +38,9 @@ class EnumPrLandingGithubFailureReason(StrEnum):
     HELD = "held"
     # The ledger or proof gate stopped the operation before a mutation.
     GATE_WITHHELD = "gate_withheld"
+    # The limited mode of the one-target window sent nothing or claims no merge;
+    # the detail is one EnumPrLandingWindowRefusal value.
+    WINDOW_REFUSED = "window_refused"
     PR_NOT_OPEN = "pr_not_open"
     # The base the command was decided on moved, or cannot be read (OMN-28008).
     BASE_MOVED = "base_moved"

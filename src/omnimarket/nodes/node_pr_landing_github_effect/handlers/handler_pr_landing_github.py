@@ -30,6 +30,17 @@ Rules this handler enforces (knowledge-base#94, revision 1 of the plan):
 - **Required contexts (OMN-20866).** read_head_checks asked with a base branch
   also reads that branch's required status contexts (classic protection and
   the rulesets in force), so the classifier judges only what blocks a merge.
+- **The one-target window (OMN-28609).** With the stored setting
+  ``landing_window`` active, or unreadable, an enforced write without a window
+  number is refused, asked again before each single write. A command with one
+  takes the window road: it takes the bound window row and its dispatch record
+  in one transaction, then matches exactly one current grant, reads the
+  admission facts and the grant again, marks "may be sent" in one transaction
+  with the workflow row's version, and sends one squash at most once. Merged is
+  claimed only with the merge commit; anything else is uncertain. What it does
+  not do: prove authority at the very moment of sending (the source host
+  compares the head alone, as for every merge today), and reopen or recover a
+  window.
 - **An arm already in place holds (OMN-20866).** When the policy read shows
   auto-merge already armed at the expected head, the arm completes without
   sending the mutation again. An enqueue completes the same way when the PR
@@ -44,11 +55,21 @@ Rules this handler enforces (knowledge-base#94, revision 1 of the plan):
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
+import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
+from pydantic import SecretStr, ValidationError
+
+from omnimarket.config.settings import get_settings
+from omnimarket.events.pr_landing.model_pr_landing_observation import landing_key
 from omnimarket.events.pr_landing_github.model_github_check_run_fact import (
     required_contexts_from_branch_body,
     required_contexts_from_rules_body,
@@ -59,6 +80,7 @@ from omnimarket.github_landing.github_landing_requests import (
     branch_rules_request,
     head_check_runs_request,
     merge_at_head_request,
+    pull_request_request,
     run_jobs_request,
     workflow_run_request,
 )
@@ -71,7 +93,14 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
+from omnimarket.handlers.floor_fill_state_store_postgres import (
+    PostgresFloorStateStore,
+)
 from omnimarket.handlers.github_quota_readings import GithubQuotaReadings
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
 from omnimarket.inference.secret_store_resolver import resolve_api_key_async
 from omnimarket.models.model_github_pr_merge_state_fact import (
     ModelGithubPrMergeStateFact,
@@ -79,12 +108,40 @@ from omnimarket.models.model_github_pr_merge_state_fact import (
 from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
     ModelLandingFrozenTriple,
 )
+from omnimarket.models.pr_landing_window.enum_pr_landing_window_event import (
+    EnumPrLandingWindowEvent,
+)
+from omnimarket.models.pr_landing_window.enum_pr_landing_window_refusal import (
+    EnumPrLandingWindowRefusal,
+)
+from omnimarket.models.pr_landing_window.enum_pr_landing_window_state import (
+    EnumPrLandingWindowState,
+)
+from omnimarket.models.pr_landing_window.model_pr_landing_window_admission import (
+    ModelPrLandingWindowAdmission,
+)
+from omnimarket.models.pr_landing_window.model_pr_landing_window_grant import (
+    ModelPrLandingWindowGrant,
+)
+from omnimarket.models.pr_landing_window.model_pr_landing_window_row import (
+    ModelPrLandingWindowRow,
+)
+from omnimarket.models.pr_landing_window.model_pr_landing_window_setting import (
+    ModelPrLandingWindowSetting,
+)
+from omnimarket.models.pr_landing_window.model_pr_landing_window_target import (
+    ModelPrLandingWindowTarget,
+)
 from omnimarket.nodes.contract_topics import contract_secret_ref, contract_section
+from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_store_settings import (
+    ModelFloorFillStoreSettings,
+)
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.landing_app_transport_source import (
     LandingAppTransportSource,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.pending_command import (
     is_command_pending,
+    load_landing_row,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubFailureReason,
@@ -109,13 +166,26 @@ from omnimarket.nodes.node_pr_landing_github_effect.protocols import (
     LandingIdentityRefusedError,
     ProtocolLandingMutationTransportSource,
     ProtocolPrLandingGithubTransport,
+    ProtocolPrLandingWindowStore,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
+    load_contract_config,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts import (
+    decide_gate,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts_reader import (
     ProjectionGateFactsReader,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_admission import (
+    decide_goal,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.mutation_gate import (
     GateFactsFactory,
     mutation_refusal,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
+    decode_row,
 )
 
 _log = logging.getLogger(__name__)
@@ -141,7 +211,272 @@ _APP_IDENTITY_OPERATIONS = frozenset(
     }
 )
 
+# The operations that change nothing on GitHub. Every other one is a write.
+_READ_OPERATIONS = frozenset(
+    {
+        EnumPrLandingGithubOperation.READ_HEAD_CHECKS,
+        EnumPrLandingGithubOperation.READ_PR_STATE,
+    }
+)
+_WINDOW_SETTING_ID = "landing_window"
+_TICKET = re.compile(r"\bOMN-\d+\b")
+_FULL_OID = re.compile(r"[0-9a-f]{40}")
+
 Result = ModelPrLandingGithubCompleted | ModelPrLandingGithubFailed
+# The workflow row of one change: its stored payload and version, or None.
+LoadLanding = Callable[[str], Awaitable[tuple[str, int] | None]]
+WindowSettingReader = Callable[[], ModelPrLandingWindowSetting | None]
+
+
+def read_window_setting() -> ModelPrLandingWindowSetting | None:
+    """The stored ``landing_window``; None only when there is no such record.
+
+    A store that does not answer or a malformed record raises, so that it is
+    never read as "not set".
+    """
+    try:
+        return load_store_setting(_WINDOW_SETTING_ID, ModelPrLandingWindowSetting)
+    except NodeOverlayNotFoundError:
+        return None
+
+
+# --- the window's four decisions (pure) -------------------------------------
+
+
+def grant_matches(
+    grants: Sequence[ModelPrLandingWindowGrant | None],
+    target: ModelPrLandingWindowTarget,
+    now: datetime,
+) -> tuple[ModelPrLandingWindowGrant | None, EnumPrLandingWindowRefusal | None]:
+    """Return the matching grant or the first refusal reason."""
+    if not grants:
+        return None, EnumPrLandingWindowRefusal.NO_GRANT
+    if len(grants) > 1:
+        return None, EnumPrLandingWindowRefusal.SECOND_GRANT
+    grant = grants[0]
+    if grant is None:
+        return None, EnumPrLandingWindowRefusal.MALFORMED_GRANT
+    if grant.issued_at > now:
+        return None, EnumPrLandingWindowRefusal.FUTURE_GRANT
+    if grant.expires_at <= now:
+        return None, EnumPrLandingWindowRefusal.EXPIRED_GRANT
+    if grant.repository != target.repository:
+        return None, EnumPrLandingWindowRefusal.MISMATCH_REPOSITORY
+    if grant.pr_number != target.pr_number:
+        return None, EnumPrLandingWindowRefusal.MISMATCH_PR_NUMBER
+    if grant.pr_node_id != target.pr_node_id:
+        return None, EnumPrLandingWindowRefusal.MISMATCH_PR_NODE_ID
+    if grant.head_sha != target.head_sha:
+        return None, EnumPrLandingWindowRefusal.MISMATCH_HEAD_SHA
+    if grant.base_ref != target.base_ref:
+        return None, EnumPrLandingWindowRefusal.MISMATCH_BASE_REF
+    if grant.base_sha != target.base_sha:
+        return None, EnumPrLandingWindowRefusal.MISMATCH_BASE_SHA
+    if grant.ticket != target.ticket:
+        return None, EnumPrLandingWindowRefusal.MISMATCH_TICKET
+    if grant.dispatch_id != target.dispatch_id:
+        return None, EnumPrLandingWindowRefusal.MISMATCH_DISPATCH_ID
+    if grant.method != target.method:
+        return None, EnumPrLandingWindowRefusal.MISMATCH_METHOD
+    return grant, None
+
+
+def window_allows(
+    operation: str,
+    merge_method: str,
+    expected_head_sha: str,
+    state: ModelGithubPrStateFact,
+    armed_readable: bool,
+) -> EnumPrLandingWindowRefusal | None:
+    """Return the first landing-window refusal, or None when an immediate squash is allowed."""
+    if operation != "arm_auto_merge" or merge_method != "SQUASH":
+        return EnumPrLandingWindowRefusal.NOT_AN_IMMEDIATE_SQUASH
+    if not armed_readable:
+        return EnumPrLandingWindowRefusal.ARMED_STATE_UNREADABLE
+    if state.state != "open" or state.merged:
+        return EnumPrLandingWindowRefusal.NOT_OPEN
+    if state.draft:
+        return EnumPrLandingWindowRefusal.IS_DRAFT
+    if state.head_sha != expected_head_sha:
+        return EnumPrLandingWindowRefusal.HEAD_MOVED
+    if state.mergeable_state != "clean":
+        return EnumPrLandingWindowRefusal.NOT_CLEAN
+    if state.auto_merge_armed:
+        return EnumPrLandingWindowRefusal.ARMED
+    if state.in_merge_queue is not False:
+        return EnumPrLandingWindowRefusal.QUEUED
+    if state.merge_queue_enabled is not False:
+        return EnumPrLandingWindowRefusal.MERGE_QUEUE_REQUIRED
+    return None
+
+
+def admission_holds(
+    at_issue: ModelPrLandingWindowAdmission, now: ModelPrLandingWindowAdmission
+) -> tuple[EnumPrLandingWindowRefusal, str] | None:
+    """Return refusal for a landing-window admission or None if still admitted."""
+    for name in (
+        "head_sha",
+        "base_ref",
+        "base_sha",
+        "dispatch_pending",
+        "goal_verdict",
+        "holds",
+        "kill_switch",
+        "mode",
+        "proof_head_sha",
+    ):
+        if getattr(now, name) is None:
+            return (EnumPrLandingWindowRefusal.ADMISSION_UNREAD, name)
+    if now.kill_switch is True:
+        return (EnumPrLandingWindowRefusal.KILL_SWITCH, "kill_switch")
+    if now.proof_head_sha != now.head_sha:
+        return (EnumPrLandingWindowRefusal.PROOF_MISSING, "proof_head_sha")
+    if now.dispatch_pending is False:
+        return (EnumPrLandingWindowRefusal.ADMISSION_CHANGED, "dispatch_pending")
+    for name in (
+        "head_sha",
+        "base_ref",
+        "base_sha",
+        "dispatch_pending",
+        "goal_verdict",
+        "holds",
+        "kill_switch",
+        "mode",
+        "proof_head_sha",
+    ):
+        if getattr(now, name) != getattr(at_issue, name):
+            return (EnumPrLandingWindowRefusal.ADMISSION_CHANGED, name)
+    return None
+
+
+def window_step(
+    state: EnumPrLandingWindowState, event: EnumPrLandingWindowEvent
+) -> EnumPrLandingWindowState | None:
+    """Return the next landing-window state, or None if the event is refused."""
+    if (
+        state == EnumPrLandingWindowState.CLOSED
+        and event == EnumPrLandingWindowEvent.OPEN
+    ):
+        return EnumPrLandingWindowState.OPEN
+    if (
+        state == EnumPrLandingWindowState.OPEN
+        and event == EnumPrLandingWindowEvent.CONSUME
+    ):
+        return EnumPrLandingWindowState.CONSUMED
+    if (
+        state == EnumPrLandingWindowState.CONSUMED
+        and event == EnumPrLandingWindowEvent.MARK
+    ):
+        return EnumPrLandingWindowState.MAY_BE_SENT
+    if (
+        state == EnumPrLandingWindowState.CONSUMED
+        and event == EnumPrLandingWindowEvent.REFUSE
+    ):
+        return EnumPrLandingWindowState.UNSENT
+    if (
+        state == EnumPrLandingWindowState.CONSUMED
+        and event == EnumPrLandingWindowEvent.RECOVER
+    ):
+        return EnumPrLandingWindowState.UNSENT
+    if (
+        state == EnumPrLandingWindowState.MAY_BE_SENT
+        and event == EnumPrLandingWindowEvent.ANSWER_MERGED
+    ):
+        return EnumPrLandingWindowState.RECONCILED
+    if (
+        state == EnumPrLandingWindowState.MAY_BE_SENT
+        and event == EnumPrLandingWindowEvent.ANSWER_UNKNOWN
+    ):
+        return EnumPrLandingWindowState.UNCERTAIN
+    if (
+        state == EnumPrLandingWindowState.MAY_BE_SENT
+        and event == EnumPrLandingWindowEvent.RECOVER
+    ):
+        return EnumPrLandingWindowState.UNCERTAIN
+    if (
+        state
+        in (
+            EnumPrLandingWindowState.CONSUMED,
+            EnumPrLandingWindowState.UNSENT,
+            EnumPrLandingWindowState.RECONCILED,
+        )
+        and event == EnumPrLandingWindowEvent.CLOSE
+    ):
+        return EnumPrLandingWindowState.CLOSED
+    return None
+
+
+def window_merge_at_head_request(
+    pr_node_id: str, expected_head_sha: str
+) -> ModelGithubHttpRequest:
+    """The one squash of a window: the shared merge, also asking for the merge commit."""
+    shared = merge_at_head_request(pr_node_id, "SQUASH", expected_head_sha)
+    body = dict(shared.body or {})
+    body["query"] = str(body["query"]).replace(
+        "number merged }", "number merged mergeCommit { oid } }"
+    )
+    return shared.model_copy(update={"body": body})
+
+
+def _postgres_window_store(
+    setting: ModelPrLandingWindowSetting,
+) -> ProtocolPrLandingWindowStore:
+    table = contract_section(_CONTRACT_PATH, "window_store", "table")
+    schema = contract_section(_CONTRACT_PATH, "window_store", "schema")
+    dsn = get_settings().omnibase_infra_db_url.get_secret_value().strip()
+    if not dsn or not isinstance(table, str) or not isinstance(schema, str):
+        raise ValueError("the window store is not configured")
+    return PostgresFloorStateStore(
+        ModelFloorFillStoreSettings(
+            dsn=SecretStr(dsn),
+            schema_name=schema,
+            table_name=table,
+            connect_timeout_seconds=setting.store_connect_timeout_seconds,
+        )
+    )
+
+
+def _parse_grant(payload: str) -> ModelPrLandingWindowGrant | None:
+    try:
+        return ModelPrLandingWindowGrant.model_validate_json(payload)
+    except ValidationError:
+        return None
+
+
+def _parse_window_row(payload: str | None) -> ModelPrLandingWindowRow | None:
+    if payload is None:
+        return None
+    try:
+        return ModelPrLandingWindowRow.model_validate_json(payload)
+    except ValidationError:
+        return None
+
+
+def _armed_state_readable(body: Any) -> bool:
+    """``autoMergeRequest`` must be null or an object naming its merge method."""
+    try:
+        armed = body["data"]["repository"]["pullRequest"]["autoMergeRequest"]
+    except (KeyError, TypeError):
+        return False
+    return armed is None or (
+        isinstance(armed, dict) and isinstance(armed.get("mergeMethod"), str)
+    )
+
+
+def _merge_commit_of_answer(body: object, pr_number: int) -> str | None:
+    """The merge commit only when the answer names the asked change and merged=true."""
+    if not isinstance(body, dict):
+        return None
+    data = body.get("data")
+    merge = data.get("mergePullRequest") if isinstance(data, dict) else None
+    pr = merge.get("pullRequest") if isinstance(merge, dict) else None
+    if not isinstance(pr, dict) or body.get("errors"):
+        return None
+    if pr.get("number") != pr_number or pr.get("merged") is not True:
+        return None
+    commit = pr.get("mergeCommit")
+    oid = commit.get("oid") if isinstance(commit, dict) else None
+    return oid if isinstance(oid, str) and _FULL_OID.fullmatch(oid) else None
 
 
 class _RefusedError(Exception):
@@ -171,6 +506,7 @@ class _Exchange:
         self.command = command
         self._transport = transport
         self._identity = handler.identity if identity is None else identity
+        self.identity = self._identity
         self.sent: list[ModelGithubHttpRequest] = []
         self.statuses: list[int] = []
         self.quota: ModelGithubQuotaReading | None = None
@@ -300,7 +636,15 @@ class HandlerPrLandingGithubEffect:
         command_pending: Callable[
             [ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[bool]
         ] = is_command_pending,
+        window_setting: WindowSettingReader = read_window_setting,
+        window_store: Callable[
+            [ModelPrLandingWindowSetting], ProtocolPrLandingWindowStore
+        ] = _postgres_window_store,
+        load_landing: LoadLanding = load_landing_row,
     ) -> None:
+        self._window_setting = window_setting
+        self._window_store = window_store
+        self._load_landing = load_landing
         self._transport = transport
         # Mutations go out as the writer App (OMN-23777). With no source given
         # and no transport injected (the production wiring) the App source is
@@ -353,6 +697,10 @@ class HandlerPrLandingGithubEffect:
                 http_statuses=(),
                 quota=None,
             )
+        if request.window_number is None and request.operation not in _READ_OPERATIONS:
+            closed = await self._window_closes()
+            if closed is not None:
+                return self._window_refused(request, closed)
         identity: str | None = None
         transport: ProtocolPrLandingGithubTransport | None = None
         if (
@@ -371,7 +719,11 @@ class HandlerPrLandingGithubEffect:
             transport = self._transport or await self._live_transport()
         exchange = _Exchange(self, request, transport, identity=identity)
         try:
-            result: Result = await self._run(exchange)
+            result: Result = (
+                await self._run(exchange)
+                if request.window_number is None
+                else await self._window_merge(exchange)
+            )
         except _RefusedError as refused:
             result = refused.failed
         _log.info(
@@ -409,6 +761,409 @@ class HandlerPrLandingGithubEffect:
             quota=None,
         )
 
+    # --- the window -----------------------------------------------------------
+
+    async def _window_closes(self) -> EnumPrLandingWindowRefusal | None:
+        """Why a write without a window number may not be sent now, or None."""
+        try:
+            setting = await asyncio.to_thread(self._window_setting)
+        except Exception:
+            _log.exception("the landing_window setting cannot be read")
+            return EnumPrLandingWindowRefusal.SETTING_UNREADABLE
+        if setting is None or not setting.active:
+            return None
+        return EnumPrLandingWindowRefusal.WRITE_OUTSIDE_WINDOW
+
+    def _window_refused(
+        self,
+        command: ModelPrLandingGithubRequest,
+        reason: EnumPrLandingWindowRefusal,
+    ) -> ModelPrLandingGithubFailed:
+        _log.info(
+            "pr-landing window refused %s %s#%s: %s",
+            command.operation.value,
+            command.repository,
+            command.pr_number,
+            reason.value,
+        )
+        return ModelPrLandingGithubFailed(
+            correlation_id=command.correlation_id,
+            operation=command.operation,
+            mode=command.mode,
+            repository=command.repository,
+            pr_number=command.pr_number,
+            head_sha=command.head_sha,
+            reason=EnumPrLandingGithubFailureReason.WINDOW_REFUSED,
+            detail=reason.value,
+            http_status=None,
+            retry_after_seconds=None,
+            pr_state=None,
+            quota=None,
+        )
+
+    async def _send_write(
+        self, exchange: _Exchange, request: ModelGithubHttpRequest
+    ) -> ModelGithubHttpResponse:
+        """One write without a window number, asked about right before it is sent."""
+        closed = await self._window_closes()
+        if closed is not None:
+            raise _RefusedError(self._window_refused(exchange.command, closed))
+        return await exchange.send(request)
+
+    async def _window_merge(self, exchange: _Exchange) -> ModelPrLandingGithubCompleted:
+        """One grant, one change, at most one squash, and an ending that is true.
+
+        The store calls block on purpose: nothing else of this process may run
+        between the "may be sent" mark and the send.
+        """
+        command = exchange.command
+        number = command.window_number
+        if number is None or command.dispatch_id is None:
+            raise ValueError("not a window command")
+        reasons = EnumPrLandingWindowRefusal
+        refused = self._window_refused
+        try:
+            setting = self._window_setting()
+        except Exception:
+            _log.exception("the landing_window setting cannot be read")
+            raise _RefusedError(refused(command, reasons.SETTING_UNREADABLE)) from None
+        if setting is None or not setting.active:
+            raise _RefusedError(refused(command, reasons.WRITE_OUTSIDE_WINDOW))
+
+        # First act: own the dispatch, and the bound window row, before any
+        # decision about the change.
+        window_key = f"landing_window|row|{command.repository}"
+        record_key = f"landing_window|dispatch|{command.repository}|{number}|{command.dispatch_id}"
+        execution = uuid4().hex
+        try:
+            store = self._window_store(setting)
+            stored = store.load(window_key)
+            row = _parse_window_row(stored.payload)
+            cause: EnumPrLandingWindowRefusal | None = None
+            consumed: ModelPrLandingWindowRow | None = None
+            if row is None:
+                cause = reasons.BINDING_UNREADABLE
+            elif (
+                window_step(row.state, EnumPrLandingWindowEvent.CONSUME) is None
+                or row.window_number != number
+                or row.repository != command.repository
+                or row.pr_node_id != command.pr_node_id
+            ):
+                cause = reasons.NOT_THE_WINDOWS_CHANGE
+            else:
+                consumed = row.model_copy(
+                    update={
+                        "state": EnumPrLandingWindowState.CONSUMED,
+                        "execution_id": execution,
+                        "dispatch_id": command.dispatch_id,
+                    }
+                )
+            outcome = store.first_act(
+                record_key,
+                json.dumps({"outcome": "holds", "execution_id": execution}),
+                json.dumps(
+                    {
+                        "outcome": "refused",
+                        "execution_id": execution,
+                        "reason": (cause or reasons.NOT_THE_WINDOWS_CHANGE).value,
+                    }
+                ),
+                window_key,
+                stored.version,
+                None if consumed is None else consumed.model_dump_json(),
+            )
+        except Exception:
+            # Unclear counts as not done: nothing is sent.
+            _log.exception("the window store cannot be read or written")
+            raise _RefusedError(refused(command, reasons.STORE_UNREADABLE)) from None
+        if outcome == "duplicate":
+            raise _RefusedError(refused(command, reasons.NOT_MINE))
+        if outcome == "lost" or consumed is None:
+            raise _RefusedError(
+                refused(command, cause or reasons.NOT_THE_WINDOWS_CHANGE)
+            )
+
+        # The owner: every refusal from here to the mark ends the row unsent.
+        version = stored.version + 1
+        try:
+            state, guard = await self._window_admit(exchange, store, setting, consumed)
+        except _RefusedError as stop:
+            self._end_unsent(store, window_key, version, consumed, stop.failed.detail)
+            raise
+        except Exception:
+            _log.exception("the window's last reads failed")
+            self._end_unsent(
+                store, window_key, version, consumed, reasons.ADMISSION_UNREAD.value
+            )
+            raise _RefusedError(refused(command, reasons.ADMISSION_UNREAD)) from None
+
+        marked = consumed.model_copy(
+            update={"state": EnumPrLandingWindowState.MAY_BE_SENT}
+        )
+        source = contract_section(_CONTRACT_PATH, "window_store", "workflow_table")
+        column = contract_section(_CONTRACT_PATH, "window_store", "workflow_key_column")
+        try:
+            landed = store.compare_and_set_guarded(
+                window_key,
+                version,
+                marked.model_dump_json(),
+                guard_table=str(source),
+                guard_key_column=str(column),
+                guard_key=landing_key(command.repository, command.pr_number),
+                guard_version=guard,
+            )
+        except Exception:
+            # Unclear: send nothing, leave the row for a reader.
+            _log.exception("the may-be-sent mark is unclear")
+            raise _RefusedError(refused(command, reasons.MARK_LOST)) from None
+        if not landed:
+            self._end_unsent(
+                store, window_key, version, consumed, reasons.MARK_LOST.value
+            )
+            raise _RefusedError(refused(command, reasons.MARK_LOST))
+
+        commit = await self._send_window_merge(exchange, state)
+        event = (
+            EnumPrLandingWindowEvent.ANSWER_MERGED
+            if commit
+            else EnumPrLandingWindowEvent.ANSWER_UNKNOWN
+        )
+        ended = marked.model_copy(
+            update={
+                "state": window_step(marked.state, event),
+                "merge_commit_sha": commit,
+                "reason": None if commit else reasons.OUTCOME_UNCERTAIN.value,
+            }
+        )
+        try:
+            written = store.compare_and_set(
+                window_key, version + 1, version + 2, ended.model_dump_json()
+            )
+        except Exception:
+            _log.exception("the window's ending could not be written")
+            written = False
+        if not written or commit is None:
+            raise _RefusedError(refused(command, reasons.OUTCOME_UNCERTAIN))
+        return exchange.completed(pr_state=state)
+
+    def _end_unsent(
+        self,
+        store: ProtocolPrLandingWindowStore,
+        window_key: str,
+        version: int,
+        consumed: ModelPrLandingWindowRow,
+        reason: str,
+    ) -> None:
+        state = window_step(consumed.state, EnumPrLandingWindowEvent.REFUSE)
+        ended = consumed.model_copy(update={"state": state, "reason": reason})
+        try:
+            store.compare_and_set(
+                window_key, version, version + 1, ended.model_dump_json()
+            )
+        except Exception:
+            _log.exception("the unsent ending could not be written")
+
+    async def _window_admit(
+        self,
+        exchange: _Exchange,
+        store: ProtocolPrLandingWindowStore,
+        setting: ModelPrLandingWindowSetting,
+        consumed: ModelPrLandingWindowRow,
+    ) -> tuple[ModelGithubPrMergeStateFact, int]:
+        """The decisions of the owner and the last reads; the workflow row's version."""
+        command = exchange.command
+        reasons = EnumPrLandingWindowRefusal
+
+        def stop(reason: EnumPrLandingWindowRefusal) -> _RefusedError:
+            return _RefusedError(self._window_refused(command, reason))
+
+        response = await exchange.send(command.to_http_requests()[0])
+        try:
+            state = ModelGithubPrMergeStateFact.from_policy_read(response.body)
+        except (GithubPrStateParseError, ValueError):
+            raise stop(reasons.ADMISSION_UNREAD) from None
+        if (
+            state.pr_number != command.pr_number
+            or state.pr_node_id != command.pr_node_id
+        ):
+            raise stop(reasons.MISMATCH_PR_NODE_ID)
+        branch = await exchange.send(branch_request(command.repository, state.base_ref))
+        commit = branch.body.get("commit") if isinstance(branch.body, dict) else None
+        tip = commit.get("sha") if isinstance(commit, dict) else None
+        tickets = set(_TICKET.findall(state.title))
+        if not isinstance(tip, str) or len(tickets) != 1:
+            raise stop(reasons.ADMISSION_UNREAD)
+        target = ModelPrLandingWindowTarget(
+            repository=command.repository,
+            pr_number=command.pr_number,
+            pr_node_id=state.pr_node_id,
+            head_sha=state.head_sha,
+            base_ref=state.base_ref,
+            base_sha=tip,
+            ticket=tickets.pop(),
+            dispatch_id=command.dispatch_id or "",
+            method=command.merge_method,
+        )
+        prefix = f"landing_window|grant|{command.repository}|{consumed.window_number}|"
+
+        def one_grant() -> ModelPrLandingWindowGrant:
+            grants: Sequence[ModelPrLandingWindowGrant | None] = tuple(
+                _parse_grant(payload) for payload in store.load_prefix(prefix)
+            )
+            found, why = grant_matches(
+                grants, target, datetime.fromtimestamp(self._clock(), UTC)
+            )
+            if found is None:
+                raise stop(why or reasons.NO_GRANT)
+            if found.window_number != consumed.window_number:
+                raise stop(reasons.NO_GRANT)
+            if found.admission_digest != ModelPrLandingWindowGrant.digest_of(
+                found.admission
+            ):
+                raise stop(reasons.ADMISSION_DIGEST_WRONG)
+            return found
+
+        grant = one_grant()
+        why = window_allows(
+            command.operation.value,
+            command.merge_method,
+            command.required_head_sha(),
+            state,
+            _armed_state_readable(response.body),
+        )
+        if why is not None:
+            raise stop(why)
+
+        admission, guard = await self._window_admission(command, state, tip)
+        differs = admission_holds(grant.admission, admission)
+        if differs is not None:
+            raise stop(differs[0])
+        # Kill switch, mode, served base, wave cap, ledger freshness and the
+        # dispatch still pending: the refusals every merge already passes.
+        refusal_code, _holds = await mutation_refusal(
+            command.repository,
+            command.pr_number,
+            command.required_head_sha(),
+            clock=self._clock,
+            operation=command.operation,
+            base_ref=state.base_ref,
+            reader_factory=self._gate_facts_factory,
+            command_pending=lambda: self._command_pending(command, state),
+            title=state.title,
+            labels=state.labels,
+        )
+        if refusal_code is not None:
+            raise stop(reasons.GATE_REFUSED)
+        if one_grant() != grant:
+            raise stop(reasons.ADMISSION_CHANGED)
+        if not setting.active or self._window_setting() != setting:
+            raise stop(reasons.ADMISSION_CHANGED)
+        # A call the quota floor would refuse is known unsent, so ask before the mark.
+        if self.floor_refusal("graphql", exchange.identity) is not None:
+            raise stop(reasons.GATE_REFUSED)
+        return state, guard
+
+    async def _window_admission(
+        self,
+        command: ModelPrLandingGithubRequest,
+        state: ModelGithubPrStateFact,
+        base_sha: str,
+    ) -> tuple[ModelPrLandingWindowAdmission, int]:
+        """The admission facts read now, and the workflow row version they rest on."""
+        config = load_contract_config()
+        gate = config.gate_facts
+        if gate is None:
+            raise ValueError("the admission facts have no source")
+        head = command.required_head_sha()
+        started = datetime.fromtimestamp(self._clock(), UTC)
+        read = (command.repository, command.pr_number, head, started)
+        facts = await self._gate_facts_factory(gate).read(*read)
+        stored = await self._load_landing(
+            landing_key(command.repository, command.pr_number)
+        )
+        pending = await self._command_pending(command, state)
+        now = datetime.fromtimestamp(self._clock(), UTC)
+        if stored is None or not facts.matches_read(*read):
+            raise ValueError("the admission facts do not belong to this read")
+        decision = decide_gate(
+            facts,
+            now=now,
+            lab_proof_required=True,
+            ledger_freshness_bound=gate.ledger_freshness_bound,
+        )
+        holds = (
+            None
+            if decision.withheld is not None
+            and decision.withheld.value == "ledger_holds_unknown"
+            else decision.hold_ids
+        )
+        proof = next(
+            (p.head_sha for p in facts.lab_passes if p.ref == decision.lab_pass_ref),
+            "",
+        )
+        goal = "not_required"
+        if config.goal_fact_max_age is not None:
+            judged = decide_goal(
+                decode_row(stored[0]).goal,
+                head,
+                now=now,
+                max_age=config.goal_fact_max_age,
+            )
+            goal = "admitted" if judged.withheld is None else judged.withheld.value
+        return (
+            ModelPrLandingWindowAdmission(
+                head_sha=state.head_sha,
+                base_ref=state.base_ref,
+                base_sha=base_sha,
+                dispatch_pending=pending,
+                goal_verdict=goal,
+                holds=holds,
+                kill_switch=config.arm_policy.kill_switch,
+                mode=config.mutation_mode(command.repository, command.operation).value,
+                proof_head_sha=proof,
+            ),
+            stored[1],
+        )
+
+    async def _send_window_merge(
+        self, exchange: _Exchange, state: ModelGithubPrMergeStateFact
+    ) -> str | None:
+        """Send the one squash; the merge commit only when the change is shown merged."""
+        command = exchange.command
+        head = command.required_head_sha()
+        try:
+            response = await exchange.send(
+                window_merge_at_head_request(state.pr_node_id, head)
+            )
+        except Exception:
+            # After the mark every failure is uncertain, whatever its kind.
+            _log.warning("the window's merge got no usable answer", exc_info=True)
+            response = None
+        if response is not None:
+            commit = _merge_commit_of_answer(response.body, command.pr_number)
+            if commit is not None:
+                return commit
+        # One independent read; it is never a second request to merge.
+        try:
+            read = await exchange.send(
+                pull_request_request(command.repository, command.pr_number, etag=None)
+            )
+        except Exception:
+            return None
+        body = read.body if isinstance(read.body, dict) else {}
+        pr_head = body.get("head")
+        oid = body.get("merge_commit_sha")
+        if (
+            body.get("number") == command.pr_number
+            and body.get("merged") is True
+            and isinstance(pr_head, dict)
+            and pr_head.get("sha") == head
+            and isinstance(oid, str)
+            and _FULL_OID.fullmatch(oid)
+        ):
+            return oid
+        return None
+
     async def _live_transport(self) -> UrllibGithubLandingTransport:
         ref = contract_secret_ref(_CONTRACT_PATH, _SECRET_NAME)
         # env_var_fallback (OMN-14452): the lane resolver does not serve the
@@ -436,7 +1191,7 @@ class HandlerPrLandingGithubEffect:
         # update_branch, disarm and the post-decision writes (close with its comment,
         # comment, retarget, the job and check-copy re-runs): the planned requests in order.
         for planned in exchange.command.to_http_requests():
-            await exchange.send(planned)
+            await self._send_write(exchange, planned)
         return exchange.completed()
 
     # --- operations -----------------------------------------------------------
@@ -444,7 +1199,7 @@ class HandlerPrLandingGithubEffect:
     async def _rerun_runs(self, exchange: _Exchange) -> ModelPrLandingGithubCompleted:
         command = exchange.command
         for planned in command.to_http_requests():
-            await exchange.send(planned)
+            await self._send_write(exchange, planned)
         started: list[ModelGithubRunAttempt] = []
         for run_id in command.run_ids:
             attempt: int | None = None
@@ -669,7 +1424,7 @@ class HandlerPrLandingGithubEffect:
                 refusal_code,
                 pr_state=state,
             )
-        await exchange.send(mutation)
+        await self._send_write(exchange, mutation)
         return exchange.completed(pr_state=state, holds_without_force=holds_read)
 
 
@@ -716,4 +1471,11 @@ def _arm_refusal(
     return None
 
 
-__all__: list[str] = ["HandlerPrLandingGithubEffect"]
+__all__: list[str] = [
+    "HandlerPrLandingGithubEffect",
+    "admission_holds",
+    "grant_matches",
+    "read_window_setting",
+    "window_allows",
+    "window_step",
+]

@@ -147,6 +147,22 @@ class ModelPrLandingGithubRequest(BaseModel):
         ),
     )
 
+    window_number: int | None = Field(
+        default=None,
+        gt=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "arm_auto_merge only: the number of the one-target window this command "
+            "belongs to. Set with dispatch_id; such a command always takes the window road."
+        ),
+    )
+    dispatch_id: str | None = Field(
+        default=None,
+        min_length=1,
+        exclude_if=lambda value: value is None,
+        description="arm_auto_merge only: the dispatch the window's grant names.",
+    )
+
     comment_body: str | None = Field(
         default=None,
         min_length=1,
@@ -222,6 +238,13 @@ class ModelPrLandingGithubRequest(BaseModel):
             raise ValueError(
                 f"frozen_base_ref and frozen_base_sha are not used by {op.value}"
             )
+        if (self.window_number is None) is not (self.dispatch_id is None):
+            raise ValueError("window_number and dispatch_id are set together")
+        if self.window_number is not None and (
+            op is not EnumPrLandingGithubOperation.ARM_AUTO_MERGE
+            or self.merge_method != "SQUASH"
+        ):
+            raise ValueError("a window command is one squash arm_auto_merge")
         if self.etag is not None and op not in _CONDITIONAL_READS:
             raise ValueError(
                 f"etag is only valid on read_head_checks and read_pr_state, not {op.value}"

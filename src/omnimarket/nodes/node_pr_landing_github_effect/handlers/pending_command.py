@@ -42,7 +42,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store impor
 LoadLanding = Callable[[str], Awaitable[tuple[str, int] | None]]
 
 
-async def _load(key: str) -> tuple[str, int] | None:
+async def load_landing_row(key: str) -> tuple[str, int] | None:
     with CONTRACT_PATH.open(encoding="utf-8") as stream:
         source = yaml.load(stream, Loader=YAML_LOADER)["state_io"]
     if source["database"] != "omnibase_infra":
@@ -68,7 +68,7 @@ async def is_command_pending(
     command: ModelPrLandingGithubRequest,
     policy_read: ModelGithubPrStateFact,
     *,
-    load: LoadLanding = _load,
+    load: LoadLanding = load_landing_row,
 ) -> bool:
     """A stale refusal must not be undone by a later delivery of that request."""
     stored = await load(landing_key(command.repository, command.pr_number))
