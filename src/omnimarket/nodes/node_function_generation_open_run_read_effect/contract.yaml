@@ -77,6 +77,8 @@ handler_routing:
         module: "omnimarket.models.function_generation"
       topic: onex.evt.omnimarket.function-generation-page-due.v1
 metadata:
+  # The handler reads the stored runs with its own database connection (see db_io).
+  transport_type: database
   description: "Function generation open run reader."
   author: "OmniNode Team"
   license: "MIT"
