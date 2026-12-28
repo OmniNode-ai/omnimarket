@@ -134,7 +134,7 @@ requirements:
     statement: "A drain reaches every serve of a host, whichever bus lane that serve listens on."
     acceptance:
       - id: "AC120"
-        statement: "AC120: isolated: with a host whose serves listen on two bus lanes, one drain writes the mark to every lane the drain overlay declares, and a lane that does not read the mark ends the command drain_readback_failed and never reads SAFE."
+        statement: "AC120: isolated: with a host whose serves listen on two bus lanes, one drain writes the mark to every lane the drain overlay declares, and a lane that does not read the mark ends drain_readback_failed and never reads SAFE -- falsifier: `uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q`"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
