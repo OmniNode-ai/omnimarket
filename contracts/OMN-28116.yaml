@@ -347,7 +347,7 @@ dod_evidence:
     description: >-
       A refusal only the proposed runtime gives stops the replay and names the reader and window; one both give does
       not; nothing compared or an unreadable window never passes. A read counts only after the running runtime
-      answered it, and a reader it fails with none compared stops the replay. The file fails to import at the merge base.
+      answered it, and a window it fails stops the replay. The file fails to import at the merge base.
     source: "manual"
     binds_ac: ["AC36"]
     execution_scope: "hosted_and_local"

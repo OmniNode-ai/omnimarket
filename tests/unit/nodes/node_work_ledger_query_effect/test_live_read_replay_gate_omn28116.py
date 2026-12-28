@@ -181,6 +181,26 @@ def test_a_reader_the_running_runtime_fails_is_named_beside_one_it_answers(
     )
 
 
+@pytest.mark.parametrize(
+    ("failing", "code"),
+    [(_errored, "error"), (_raising, "raised_ValueError"), (_silent, "no_answer")],
+)
+def test_a_window_the_running_runtime_fails_is_named_when_a_shorter_one_compares(
+    failing, code: str
+) -> None:
+    def old(asked: ModelWorkLedgerQueryRequest):
+        return failing(asked) if NOW - asked.since > timedelta(days=2) else _ok(asked)
+
+    lines = [_line("reader:board", window_s=s * _DAY) for s in (1, 10)]
+    verdict = _replay(lines, old=old, new=_refusing_over(2))
+    assert not verdict.passed
+    assert verdict.replayed == 1
+    assert (
+        f"reader=reader:board window_s={10 * _DAY} kind=rows was not compared ({code})"
+        in verdict.reason
+    )
+
+
 def test_an_error_answer_or_a_raise_from_the_new_runtime_stops() -> None:
     def errored(asked: ModelWorkLedgerQueryRequest) -> ModelWorkLedgerQueryResult:
         return _ok(asked).model_copy(update={"error": "store unreadable"})

@@ -76,8 +76,8 @@ class HandlerWorkLedgerLiveReadReplay:
         which no stated window stands in for, so it is compared on its own. A shape counts as replayed
         only when the running runtime answered it, so the proposed one was asked too. Passes only when
         something was compared, every window was readable and the proposed runtime refused nothing the
-        running one answered. A reader of whom nothing was compared because the running runtime failed
-        (an error, a raise or no answer, not a refusal) also stops the proposal.
+        running one answered. A window the running runtime failed (an error, a raise or no answer, not
+        a refusal) also stops the proposal, even when a shorter one compares.
         """
         shapes = self.shapes(request.lines)
         groups: dict[tuple[object, ...], list[ModelWorkLedgerLiveReadShape]] = {}
@@ -96,7 +96,6 @@ class HandlerWorkLedgerLiveReadReplay:
         replayed = 0
         unreadable = shapes.unreadable
         for group in groups.values():
-            failed: str | None = None
             for shape in sorted(group, key=lambda s: s.window_s or 0, reverse=True):
                 try:
                     asked = self._request(shape, request.now)
@@ -106,9 +105,9 @@ class HandlerWorkLedgerLiveReadReplay:
                 code, refused = self._refusal_of(self._old, asked)
                 if code is not None:
                     # A refusal is the running runtime's answer to this window; a shorter
-                    # one may still compare. A failure says nothing about the reader.
+                    # one may still compare. A failure is no answer, so the window is reported.
                     if not refused:
-                        failed = failed or (
+                        uncompared.append(
                             f"reader={shape.reader} "
                             f"window_s={'none' if shape.window_s is None else shape.window_s} "
                             f"kind={shape.kind.value} was not compared ({code})"
@@ -126,9 +125,6 @@ class HandlerWorkLedgerLiveReadReplay:
                         )
                     )
                 break
-            else:
-                if failed is not None:
-                    uncompared.append(failed)
         reasons = [
             f"reader={r.reader} window_s={'none' if r.window_s is None else r.window_s} "
             f"kind={r.kind.value} is refused by the new runtime only ({r.code})"
