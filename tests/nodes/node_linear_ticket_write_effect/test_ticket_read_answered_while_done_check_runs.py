@@ -203,12 +203,12 @@ async def test_a_read_of_another_ticket_is_answered_during_the_done_check() -> N
 
 
 async def test_a_read_is_answered_behind_writes_queued_on_the_done_check() -> None:
-    """Writes waiting for the Done write hold places; a read still finds one."""
-    queued = [_comment(f"OMN-{number}") for number in range(2, 18)]
+    """Done writes waiting for the one running hold places; a read still finds one."""
+    queued = [_done(f"OMN-{number}") for number in range(2, 18)]
     core = _Core("OMN-1")
     async with _consuming(core, [_done("OMN-1"), *queued, _read("OMN-99")]):
         assert await _until(lambda: ("read", "OMN-99") in core.finished), core.started
-        # Writes stay one at a time: none started while the Done write ran.
+        # Done writes stay one at a time: no second one started while the first ran.
         assert [call for call in core.started if call[0] != "read"] == [
             ("transition", "OMN-1")
         ]

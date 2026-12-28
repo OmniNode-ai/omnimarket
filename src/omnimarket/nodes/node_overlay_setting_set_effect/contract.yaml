@@ -365,6 +365,31 @@ settable_settings:
     path: lookback_seconds
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings:ModelEmptyEndingsSettings"
     first_document: {}
+  # OMN-28621: the look at each job text before its start. Off until the record holds all four keys and enabled is true.
+  - overlay_id: lane_queue_start_look
+    loader_asserted: false
+    key: enabled
+    path: enabled
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look:ModelStartLookSettings"
+    first_document: {}
+  - overlay_id: lane_queue_start_look
+    loader_asserted: false
+    key: max_text_bytes
+    path: max_text_bytes
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look:ModelStartLookSettings"
+    first_document: {}
+  - overlay_id: lane_queue_start_look
+    loader_asserted: false
+    key: max_look_milliseconds
+    path: max_look_milliseconds
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look:ModelStartLookSettings"
+    first_document: {}
+  - overlay_id: lane_queue_start_look
+    loader_asserted: false
+    key: max_rows_file_bytes
+    path: max_rows_file_bytes
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look:ModelStartLookSettings"
+    first_document: {}
   # OMN-28330: the most lines one fill pass loads for owed lab readings, and the age past which the closer's list loads
   # none. No line is loaded until the record holds both keys.
   - overlay_id: lane_queue_owed_readings
@@ -552,6 +577,15 @@ settable_settings:
     key: overlay
     path: overlay
     document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily:ModelDailyOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-28366: the off-site database copy's bucket, region, prefix, storage class and part size. The job reads the record from the
+  # store on every run and no file holds it, so the first ``document`` set creates it. No login and no key is a part of it.
+  - overlay_id: node_work_ledger_copy_effect_offsite
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_database_offsite_copy:ModelOffsiteOverlay"
     first_document: {}
     whole_document: true
   # OMN-28222: the Concord inbox check a session start creates: on or off, schedule, the skip while Concord pushes messages and

@@ -45,6 +45,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -752,6 +753,10 @@ class LinearTicketHttpGateway:
             raise _LinearGraphQLError(f"Linear GraphQL error: {data['errors']}")
         return data
 
+    def read_document(self, query: str, variables: dict[str, object]) -> Any:
+        """One query answered whole; an error list beside data raises (OMN-28668)."""
+        return self._post(query, variables)
+
     def viewer_id(self) -> str:
         """The Linear user id this credential writes as (OMN-20355)."""
         viewer = self._post(_VIEWER_QUERY, {}).get("data", {}).get("viewer", {})
@@ -1311,7 +1316,28 @@ class HandlerCreateTicket:
             EnumTicketOperation.REPAIR_PROJECT,
         ):
             return self._project_operation(request)
-        return self._create(request)
+        if request.operation is EnumTicketOperation.CREATE:
+            return self._create(request)
+        # Named, never filed: an operation served elsewhere must not create a ticket.
+        return ModelCreateTicketResult(
+            status="refused",
+            ok=False,
+            refusal=f"operation_not_served: {request.operation}",
+        )
+
+    def document_query(self, query: str, variables: dict[str, object]) -> Any:
+        """One read-only tracker query under this node's rate-limit marks (OMN-28668)."""
+        blocked = self._copies.blocked_until()
+        if blocked is not None:
+            raise TicketRateLimitedError(blocked)
+        gateway = LinearTicketHttpGateway(self._linear_api_key())
+        try:
+            return gateway.read_document(query, variables)
+        except urllib.error.HTTPError as exc:
+            # Linear also names a rate limit in the body of a 400.
+            if is_rate_limit(exc) or (exc.code == 400 and b"RATELIMITED" in exc.read()):
+                raise self._note_rate_limit(exc) from exc
+            raise
 
     def _drop_copies(self, request: ModelCreateTicketRequest) -> None:
         """A write through the node drops the copy; one naming no ticket drops them all."""

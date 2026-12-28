@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-23860
 title: A lane the guard kills leaves an end record that the closeout notice carries
 summary: When the lane guard ends a lane's command for memory, runtime or a signal it writes one typed end record (cause, memory peak against the limit, runtime, and per worktree the branch, last pushed head, unpushed commit count and changed file count, read only), the host closeout sweep carries that record in the lane's closeout record, and a tree the record says holds unpushed work is removed only after its work is confirmed pushed.
+delivers:
+- AC6
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -15,6 +17,8 @@ requirements:
     statement: 'AC2: the end record lists per worktree the branch, last pushed head, unpushed commit count and changed file count, the closeout record for that lane carries it, and a tree with unpushed work is not removed until the work is pushed -- falsifier: uv run pytest tests/nodes/node_lane_closeout_sweep_effect -q -k end_record fails when the record field is removed or when that tree is removed'
   - id: AC3
     statement: 'AC3: integrated: on one lab host a planted command that allocates past a small declared memory limit is killed by the running guard, and its end record is read from the host and the closeout record carrying it from the same host -- falsifier: the kill leaves no end record, or the closeout record lacks the end cause'
+  - id: AC6
+    statement: 'AC6: isolated: the closeout sweep reads each final remote-lane receipt once, and a receipt already read is not read again on the next pass -- falsifier: `uv run pytest tests/nodes/node_lane_closeout_sweep_effect/test_receipt_reap.py -q` fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The two focused end_record test files at the pushed head; each fails at origin/dev where neither the guard nor the sweep knows an end record.
@@ -58,4 +62,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23860 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect tests/nodes/node_lane_closeout_sweep_effect -q --no-cov -n 0 -p no:randomly -k end_record
+    cwd: .
+- id: dod-omn23860-ac6-receipt-read-once
+  description: A final remote-lane receipt is opened on one sweep and not on the next, a receipt that is not final is opened on every sweep, and a read-only sweep writes no memo. Fails at the merge base, where every sweep reads every receipt.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lane_closeout_sweep_effect/test_receipt_reap.py -q
     cwd: .
