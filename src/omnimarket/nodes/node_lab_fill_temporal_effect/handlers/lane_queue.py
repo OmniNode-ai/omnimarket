@@ -81,6 +81,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     public_lab_refusals,
     read_at,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
+    ModelSecondReaderOutcome,
+)
 
 
 class StoppedBy(StrEnum):
@@ -178,6 +181,8 @@ class ModelLaneQueuePlan(BaseModel):
     umbrella_tickets: tuple[str, ...] | None = None
     #: Why this pass loaded no line from the closer's list of owed lab readings, or from one entry of it (OMN-28330).
     owed_readings_unread: tuple[str, ...] = ()
+    #: What this pass did with the changes that asked for a second reader; None when no plan pass read them.
+    second_readers: ModelSecondReaderOutcome | None = None
 
 
 class ModelLaneQueuePlacement(BaseModel):
