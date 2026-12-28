@@ -31,8 +31,8 @@ context:
     - label: AC3
       criterion_hash: sha256:a5de642a20729a090251f38cb345360fdcd2190f799897db9bf66f14cc0c94a3
       proposed_by: lane=q-rsd-overnightdry-0650
-      accepted_by: lane=q-rsd-overnightreader-0915
-      accepted_at: '2026-12-27T10:02:34Z'
+      accepted_by: lane=q-rd9362-0605
+      accepted_at: '2026-12-28T10:58:00Z'
 requirements:
   - id: req-omn28594-dry-run
     statement: A dry overnight command acts on nothing, and a command that is not dry acts as before.
