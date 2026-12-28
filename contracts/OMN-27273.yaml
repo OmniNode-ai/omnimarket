@@ -45,6 +45,14 @@ requirements:
       - id: "AC6"
         statement: "AC6: the Done-gate item dod-omn27273-smallest-window-refusal finishes inside its 300 s bound on a loaded lab host and still runs the same test -- falsifier: uv run --frozen pytest tests/nodes/node_reading_writer_effect/test_command_read_bound_split_omn27086.py -q --no-cov -n 0 -p no:randomly -k ledger_read_smallest_window_refusal"
 evidence_requirements: []
+context:
+  ac_binding_provenance:
+    dod-omn27273-smallest-window-refusal:
+    - label: AC6
+      criterion_hash: 9829ba0c9b2c5c17f17026255704604379bd97268f8add446ee424b32a76e6ce
+      proposed_by: lane=q-fix27273-0032
+      accepted_by: lane=q-rd9446-0150
+      accepted_at: '2026-12-28T13:07:09Z'
 emergency_bypass:
   enabled: false
   justification: ""
