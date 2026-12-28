@@ -31,6 +31,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     judge,
     repaired,
@@ -103,6 +106,7 @@ class _Lab:
             claimed=self.claimed,
             now=self.now,
             bounds=BOUNDS,
+            places=HandlerQueuePlaces(),
         )
 
     def launch(
@@ -1379,7 +1383,13 @@ def test_the_plan_reads_each_queued_key_once_not_once_per_question() -> None:
     queue.enqueue_documents(lane_queue.read_lines(lines))
     store.loads.clear()
     plan = lane_queue.plan_tick(
-        queue, placer="run-1", room=5, claimed=set(), now=T0, bounds=BOUNDS
+        queue,
+        placer="run-1",
+        room=5,
+        claimed=set(),
+        now=T0,
+        bounds=BOUNDS,
+        places=HandlerQueuePlaces(),
     )
     assert plan.leased == 5
     assert plan.pending == 40
@@ -1448,6 +1458,7 @@ def test_a_reopened_line_that_no_longer_passes_intake_is_refused_and_does_not_st
         crashed={"q-old": T0 - timedelta(minutes=5)},
         why={"q-old": "ended-partial"},
         notes={"q-old": {"blocker": "red check"}},
+        places=HandlerQueuePlaces(),
     )
     assert plan.take == ("q-ok",)
     assert plan.malformed == ("q-old",)

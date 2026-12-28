@@ -24,7 +24,9 @@ description: >
   range (since, optional until, both inclusive) that reaches past the 30 day window, read from the
   projection that holds the archive rolls (OMN-26330). A row-at read answers every row stamped at one
   instant with one kind, so a caller can look one row up by its timestamp and kind; zero rows is absent
-  and more than one is ambiguous, and the caller decides what each means. Every read emits a golden (answered) or error (refused) event.
+  and more than one is ambiguous, and the caller decides what each means. A rows read longer than the maximum
+  window the query node declares is read in parts of at most that maximum and returns every row once; a part that
+  is not read makes the whole read unreadable (OMN-26609). Every read emits a golden (answered) or error (refused) event.
 
 handler:
   module: omnimarket.nodes.node_work_ledger_reader_effect.handlers.handler_work_ledger_reader

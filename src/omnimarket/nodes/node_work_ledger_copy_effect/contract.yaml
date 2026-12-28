@@ -43,6 +43,11 @@ cli_operations:
     handler:
       module: omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily_freshness
       class: HandlerWorkLedgerDailyFreshness
+  # OMN-28366: a finished dump directory, encrypted here and written to a bucket as new objects only; the missing-day alarm is the bucket's side.
+  - operation: database_offsite_copy
+    handler:
+      module: omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_database_offsite_copy
+      class: HandlerDatabaseOffsiteCopy
 lab_proof_surface:
   runs_by: host_unit
   reason: "The hourly copy unit and the daily snapshot unit run the node's own commands; the node subscribes to no topic."
@@ -54,7 +59,7 @@ descriptor:
   node_archetype: effect
   purity: impure
   idempotent: true
-  side_effects: [file-copy, ledger-append]
+  side_effects: [file-copy, ledger-append, object-storage-write]
   timeout_ms: 600000
   runtime_profiles: [effects]
 runtime_dispatch:

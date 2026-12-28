@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28657
+title: "A lab job returns its whole output, and says so when it was cut"
+summary: >-
+  Step A: a request may name how many bytes of the end of a unit's output it wants, and the host answers with that
+  slice and with counts of what the output had and what was left out. A count the producer's record cannot carry is
+  lowered and named in the receipt; when the record limit was never read, no output is sent and the receipt says so. A
+  request without the field gets the message of before, byte for byte. No caller sends the field yet. AC1, AC2 and AC3
+  of the ticket stay open and are not listed here.
+delivers: [AC4]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28657-output-facts:
+      - label: AC4
+        criterion_hash: "77662a0ecdc32fb1ffd31f57d9bbf63bc0ae336b2ffd879b590d37ac407fadd8"
+        proposed_by: "lane=q-rsd-laboutputfix-0510"
+        accepted_by: "lane=q-rsd-laboutputreader2-0750"
+        accepted_at: "2026-12-28T09:04:02Z"
+requirements:
+  - id: req-omn28657-output-facts
+    statement: A host answers a named byte count with that much of the end of the output and its counts.
+    acceptance:
+      - id: AC4
+        statement: "AC4: a lab host answers a request that names a byte count with that many source bytes from the end of the output and with counts that say how many the output had and how many were left out, and answers a request without it with exactly the message of before"
+evidence_requirements:
+  - kind: tests
+    description: Run the output facts tests of the lab work unit node.
+    command: uv run --frozen pytest tests/nodes/node_lab_work_unit_effect -q --no-cov -n 0 -p no:randomly -k output_facts
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28657-output-facts
+    description: >-
+      The models, the runner and every route's wire payload: the end of the output with counts for a request that names
+      a byte count, lowered and named when the record cannot carry it, through the serve command too, and the message of
+      before for one that does not.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_work_unit_effect -q --no-cov -n 0 -p no:randomly -k output_facts
+        cwd: .
+  - id: dod-omn28657-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      handler that cuts and fills a receipt's output.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_work_unit_effect/handlers/handler_lab_work_unit_effect.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def lowered_note(' > /dev/null"
+        cwd: .
+  - id: dod-omn28657-integration-proof
+    description: Run the output facts tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28657 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_work_unit_effect -q --no-cov -n 0 -p no:randomly -k output_facts'
+        cwd: .
