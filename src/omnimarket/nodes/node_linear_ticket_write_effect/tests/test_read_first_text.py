@@ -8,6 +8,7 @@ tracker's HTTP answers are recorded here. All ticket text is invented.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import email.message
 import io
@@ -36,7 +37,11 @@ from pydantic import ValidationError
 
 from omnimarket.handlers.ticket import ticket_cli
 from omnimarket.handlers.ticket_read_copies import TicketReadCopies
+from omnimarket.inference.secret_store_resolver import SecretStoreConfigurationError
 from omnimarket.models.model_ticket_io import ModelCreateTicketRequest
+from omnimarket.models.secret_store.model_secret_resolution_error import (
+    SecretResolutionError,
+)
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_create_ticket import HandlerCreateTicket
 from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ticket_write import (
@@ -561,7 +566,7 @@ async def test_read_first_text_sends_queries_and_no_write(
 def test_read_first_text_never_falls_through_to_a_create(operation: str) -> None:
     created: list[str] = []
 
-    class Client:
+    class RecordedTicketFiler:
         def create_ticket(self, **fields: object) -> tuple[str, str]:
             created.append(str(fields["title"]))
             return "OMN-9", "u"
@@ -569,7 +574,7 @@ def test_read_first_text_never_falls_through_to_a_create(operation: str) -> None
     request = ModelCreateTicketRequest(title="must not be filed").model_copy(
         update={"operation": operation}
     )
-    result = HandlerCreateTicket(linear_client=Client()).handle(request)
+    result = HandlerCreateTicket(linear_client=RecordedTicketFiler()).handle(request)
     assert created == []
     assert result.ok is False
     assert result.refusal.startswith("operation_not_served: ")
@@ -723,3 +728,50 @@ async def test_first_text_batch_reads_no_more_tickets_at_once_than_the_bound(
     thread.join()
     assert seen == [2]
     assert [a.ticket_id for a in answers] == ids
+
+
+@pytest.mark.parametrize(
+    "error",
+    [SecretResolutionError, SecretStoreConfigurationError],
+    ids=["resolution", "configuration"],
+)
+async def test_first_text_batch_unresolved_key_is_a_failed_batch_never_an_unread_ticket(
+    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    tracker = Tracker(monkeypatch, {"OMN-1": Ticket(), "OMN-2": Ticket()})
+
+    def unresolved(_self: HandlerCreateTicket) -> str:
+        raise error("unresolved")
+
+    monkeypatch.setattr(HandlerCreateTicket, "_linear_api_key", unresolved)
+    terminal: Any = await _effect().handle(_request("OMN-1", "OMN-2"))
+    assert terminal.outcome == "failed"
+    assert terminal.reason == "secret_unavailable"
+    assert not hasattr(terminal, "result")
+    assert tracker.requests == []
+
+
+async def test_first_text_batch_one_hung_ticket_is_unread_and_the_others_are_answered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _serial(monkeypatch, 1)
+    gate = threading.Event()
+    Tracker(
+        monkeypatch,
+        {
+            "OMN-1": Ticket(issue_gate=gate),
+            "OMN-2": Ticket(),
+            "OMN-3": Ticket(),
+        },
+    )
+    try:
+        answers = await asyncio.wait_for(
+            _answers("OMN-1", "OMN-2", "OMN-3", read_timeout_s=1.0), 8
+        )
+    finally:
+        gate.set()
+    assert [a.ticket_id for a in answers] == ["OMN-1", "OMN-2", "OMN-3"]
+    _assert_refused(answers[0], "ticket_unread")
+    for answer in answers[1:]:
+        assert answer.reason == ""
+        assert answer.comparison_text == "the first wording"
