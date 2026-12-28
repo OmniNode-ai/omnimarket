@@ -9,22 +9,22 @@ run event. A refused overlay, a missing alarm overlay or an unbound verdict sour
 never a silent skip.
 
 The same tick asks every declared model server for its health (OMN-28118), so one that stops answering raises the same
-alarm. Declared means an entry of the endpoint registry the endpoint health node reads. A server that gives no answer, or
-answers at or above ``not_serving_from_status``, is NOT WORKING; a serving machine that sleeps gives no answer. A registry
-that cannot be read is its own UNKNOWN source, never a quiet run. The bounds are the ``model_server_alarm`` section of the
-alarm node's contract.
+alarm. Declared means an entry of the endpoint registry, or a local endpoint delegation routing declares; both are read
+from the settings store first. A routing endpoint is asked at ``/health`` on its server root. A server that gives no
+answer, or answers at or above ``not_serving_from_status``, is NOT WORKING; a serving machine that sleeps gives no answer.
+A list that cannot be read is an UNKNOWN source, never a quiet run. The bounds are the ``model_server_alarm`` section of
+the alarm node's contract.
 """
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from importlib.resources import files
-from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
 import yaml
@@ -36,19 +36,24 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     NodeOverlayNotFoundError,
     load_structured_overlay,
-    resolve_overlay_file,
 )
 from omnimarket.handlers.overlay_store.overlay_errors import (
     SETTINGS_UNLOADABLE_ERRORS,
 )
+from omnimarket.handlers.routing.routing_tiers_path import ROUTING_OVERLAY_STORE_ID
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
+from omnimarket.models.delegation.model_delegation_routing_overlay import (
+    EMPTY_DELEGATION_ROUTING_OVERLAY,
+    ModelDelegationRoutingOverlay,
+)
 from omnimarket.models.floor_17a.model_floor_17a import (
     ModelAlarmOverlay,
     ModelAlarmState,
     ModelLabSourceVerdict,
     ModelLabStateAlarmRequest,
 )
+from omnimarket.models.model_declared_model_servers import ModelDeclaredModelServers
 from omnimarket.models.schedule_trigger.model_schedule_trigger import (
     ModelScheduleRunEvent,
 )
@@ -153,37 +158,63 @@ class HandlerLabStateAlarmScheduled:
                 return None
 
         list_title = "Declared model servers"
+        unread: list[str] = []
+        declared: dict[str, str] = {}
+        registry_addresses: set[str] = set()
         try:
-            path = resolve_overlay_file(
+            registry = load_structured_overlay(
                 SWARM_REGISTRY_NODE,
-                Path(os.devnull),
-                env_var=SWARM_REGISTRY_ENV,
-                environ=self._environ,
+                ModelDeclaredModelServers,
+                self._environ,
+                file_env=SWARM_REGISTRY_ENV,
             )
-            document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-            declared = {
-                str(entry["id"]): str(entry.get("base_url", "")).rstrip("/")
-                + str(
-                    entry.get("health_check_path", bounds["default_health_check_path"])
+            for entry in registry.endpoints:
+                declared[entry.id] = entry.base_url.rstrip("/") + (
+                    entry.health_check_path or bounds["default_health_check_path"]
                 )
-                for entry in document.get("endpoints", [])
-            }
-        except (
-            NodeOverlayError,
-            OSError,
-            yaml.YAMLError,
-            AttributeError,
-            KeyError,
-            TypeError,
-        ) as exc:
-            reason = f"the endpoint registry cannot be read ({type(exc).__name__})"
-            return (verdict("model_servers", list_title, "UNKNOWN", reason),), 0
-        if not declared:
+                registry_addresses.add(urlsplit(entry.base_url).netloc)
+        except NodeOverlayNotFoundError:
+            pass  # no registry is declared, which is not a list that cannot be read
+        except (NodeOverlayError, OSError) as exc:
+            unread.append(
+                f"the endpoint registry cannot be read ({type(exc).__name__})"
+            )
+        try:
+            routing = load_structured_overlay(
+                ROUTING_OVERLAY_STORE_ID,
+                ModelDelegationRoutingOverlay,
+                self._environ,
+                files=False,
+                default=EMPTY_DELEGATION_ROUTING_OVERLAY,
+            )
+            local = routing.local_endpoints
+            asked_addresses = set(registry_addresses)
+            for backend in local.backends if local else ():
+                parts = urlsplit(backend.endpoint_url or "")
+                if parts.netloc in asked_addresses or backend.backend_id in declared:
+                    continue
+                asked_addresses.add(parts.netloc)
+                declared[backend.backend_id] = (
+                    f"{parts.scheme}://{parts.netloc}"
+                    f"{bounds['default_health_check_path']}"
+                )
+        except (NodeOverlayError, OSError) as exc:
+            unread.append(
+                f"the local endpoints routing declares cannot be read ({type(exc).__name__})"
+            )
+        if not declared and not unread:
             return (), 0
         # All at once, so silent servers cost one time limit together and not one each.
-        with ThreadPoolExecutor(max_workers=len(declared)) as pool:
+        with ThreadPoolExecutor(max_workers=max(1, len(declared))) as pool:
             answers = tuple(pool.map(ask, declared.values()))
-        verdicts = [verdict("model_servers", list_title, "WORKING")]
+        verdicts = [
+            verdict(
+                "model_servers",
+                list_title,
+                "UNKNOWN" if unread else "WORKING",
+                "; ".join(unread),
+            )
+        ]
         for server, status in zip(declared, answers, strict=True):
             serving = status is not None and status < bounds["not_serving_from_status"]
             note = (
