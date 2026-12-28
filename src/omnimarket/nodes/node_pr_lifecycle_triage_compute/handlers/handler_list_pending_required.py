@@ -8,9 +8,10 @@ the contract's ``pending_required.bound_minutes`` holds nothing.
 
 A summary check left red by an older run is still being decided too (OMN-19998). Marking a draft ready starts a new run
 at the same head, and the draft run's ``CI Summary`` and ``lint`` stay red until that run gets to them:
-omnimarket#9298, #9352, #9443 and #9445 were each given two workers that found nothing to repair. The record names no
-workflow, so the only proof of a newer run is a check the summary waits for (``pending_required.summed_checks``) still
-running although it started after the summary ended red. It holds under the same bound as a pending context.
+omnimarket#9298, #9352, #9443 and #9445 were each given two workers that found nothing to repair. The proof of a newer
+run is a check the summary waits for (``pending_required.summed_checks``) still running in a later workflow run than the
+summary's own. A time proves nothing: where ``CI Summary`` polls and ends at the first red gate, splits of the same run
+start after it. It holds under the same bound as a pending context.
 """
 
 from __future__ import annotations
@@ -110,6 +111,12 @@ def pending_required_of(
     return out
 
 
+def _run_number(value: Any) -> int:
+    """A workflow run id as a number (a later run has a higher one), 0 for a check no known run posted."""
+    text = str(value or "")
+    return int(text) if text.isdecimal() else 0
+
+
 def reds_awaiting_newer_run(
     ci: Mapping[str, Any],
     head: str,
@@ -120,15 +127,22 @@ def reds_awaiting_newer_run(
 ) -> list[str]:
     """The required reds at ``head`` when each is a summary with a newer run going, else ``[]``.
 
-    A newer run is going when a check the summary waits for started after the summary ended red (a queued one has no
-    start stamp) and is within the bound, a queued one aged from that end. A red that is not required neither holds nor
-    frees the head. ``required`` None (unread) counts every red."""
-    stamps = {str(r[0]): str(r[3] or "") for r in ci.get("runs") or () if len(r) > 3}
+    A newer run is going when a check the summary waits for is running in a later workflow run than the summary's own
+    and is within the bound, a queued one with no start stamp aged from the summary's end. An unknown run on either side
+    is no newer run. A red that is not required neither holds nor frees the head. ``required`` None (unread) counts
+    every red."""
+    ended = {str(r[0]): r for r in ci.get("red_facts") or () if len(r) > 3}
+    run_of = {
+        str(r[0]): _run_number(r[1])
+        for r in ci.get("pending_facts") or ()
+        if len(r) > 1
+    }
     needed = None if required is None else {str(n) for n in required}
     reds = [str(n) for n in ci.get("red") or () if needed is None or str(n) in needed]
     for name in reds:
-        at, summed = stamps.get(name), policy.summed_checks.get(name)
-        if not at or summed is None:
+        run_id, at = ended.get(name, (name, None, None, None))[2:4]
+        own, summed = _run_number(run_id), policy.summed_checks.get(name)
+        if not own or not at or summed is None:
             return []
         going = pending_required_of(
             {**ci, "last_red_completed_at": at},
@@ -137,10 +151,7 @@ def reds_awaiting_newer_run(
             now=now,
             bound_minutes=policy.bound_minutes,
         )
-        if not any(
-            re.search(summed, n) and (not stamps.get(n) or stamps[n] > at)
-            for n in going
-        ):
+        if not any(re.search(summed, n) and run_of.get(n, 0) > own for n in going):
             return []
     return reds
 

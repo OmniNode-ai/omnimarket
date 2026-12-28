@@ -362,6 +362,8 @@ LATER = "2026-10-05T14:50:00Z"
 SPLIT = "Tests (Split 1/12)"
 GROUP = "lint-group-6"
 REQUIRED = ["CI Summary", "lint"]
+OLD_RUN = "52099481096"
+NEW_RUN = "52187761829"
 
 
 def _rerun_ci(
@@ -369,10 +371,12 @@ def _rerun_ci(
     going: list[tuple[str, str]],
     at: str = RED_AT,
     rows: list[list[str]] | None = None,
+    red_run: str = OLD_RUN,
+    run: str = NEW_RUN,
 ) -> dict[str, Any]:
-    """A watcher record: ``red`` ended at ``at``; ``going`` are ``(name, started)`` checks still running, a queued
-    one with no start stamp."""
-    return _ci(
+    """A watcher record: ``red`` ended at ``at`` in ``red_run``; ``going`` are ``(name, started)`` checks still
+    running in ``run``, a queued one with no start stamp."""
+    ci = _ci(
         red,
         [
             *(_row(n, "failure", at=at) for n in red),
@@ -381,6 +385,9 @@ def _rerun_ci(
         ],
         pending=[n for n, _ in going],
     )
+    ci["red_facts"] = [[n, "failure", red_run, at] for n in red]
+    ci["pending_facts"] = [[n, run] for n, _ in going]
+    return ci
 
 
 def _held(
@@ -410,13 +417,56 @@ def test_lint_waits_for_its_own_groups_only() -> None:
     assert _held(ci) == []
 
 
-@pytest.mark.parametrize("started", ["2026-10-05T13:00:00Z", RED_AT])
-def test_a_summary_that_gave_up_while_its_own_checks_ran_still_counts(
-    started: str,
+@pytest.mark.parametrize("started", ["2026-10-05T13:00:00Z", RED_AT, LATER, ""])
+@pytest.mark.parametrize(
+    ("failed", "split", "required"),
+    [
+        pytest.param("Type Check", "Tests (Split 5/40)", ["CI Summary"], id="infra"),
+        pytest.param(
+            "Pyright Type Checking",
+            "Tests (Split 12/20)",
+            ["CI Naming Convention", "CI Summary"],
+            id="core",
+        ),
+        pytest.param(
+            "Hook Log Path Lint",
+            "Tests (Split 3/8)",
+            ["Agent Contract Validation", "CI Summary"],
+            id="claude",
+        ),
+        pytest.param("Lint", SPLIT, None, id="unread-required-set"),
+    ],
+)
+def test_the_only_runs_truly_red_summary_is_never_held(
+    failed: str, split: str, required: list[str] | None, started: str
 ) -> None:
-    """The only run: nothing the summary waits for started after it ended."""
-    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, started)])
+    """omnibase_infra, omnibase_core and omniclaude: ``CI Summary`` polls and ends at the first red gate, while
+    splits of the same run are queued, running, or start only after it."""
+    ci = _rerun_ci([failed, "CI Summary"], going=[(split, started)], run=OLD_RUN)
+    assert "CI Summary" not in _held(ci, required)
+
+
+@pytest.mark.parametrize(
+    ("red_run", "run"),
+    [("", NEW_RUN), (OLD_RUN, ""), ("", ""), (NEW_RUN, OLD_RUN), ("99", "100")],
+)
+def test_only_a_known_later_run_holds_the_summary(red_run: str, run: str) -> None:
+    """A check of an unknown or an earlier run proves nothing; ids are compared as numbers."""
+    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, LATER)], red_run=red_run, run=run)
+    assert _held(ci) == (["CI Summary"] if red_run == "99" else [])
+
+
+@pytest.mark.parametrize("missing", ["red_facts", "pending_facts"])
+def test_a_record_without_run_ids_holds_no_red(missing: str) -> None:
+    """A watcher from before the field: the head is judged as it was before this rule."""
+    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, LATER)])
+    del ci[missing]
     assert _held(ci) == []
+
+
+def test_a_newer_run_counts_from_its_start_not_from_the_old_summarys_end() -> None:
+    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, "2026-10-05T14:35:00Z")])
+    assert _held(ci) == ["CI Summary"]
 
 
 def test_an_old_summary_is_held_no_longer_than_the_pending_bound() -> None:
@@ -473,8 +523,10 @@ def test_a_red_that_is_not_required_does_not_free_the_old_summary() -> None:
     assert _held(ci, ["CI Summary"]) == ["CI Summary"]
 
 
-def test_a_run_row_with_no_stamp_column_is_not_read() -> None:
-    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, LATER)], rows=[["x", "completed"]])
+def test_a_short_run_id_row_is_not_read() -> None:
+    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, LATER)])
+    ci["red_facts"].append(["CI Summary", "failure"])
+    ci["pending_facts"].append([SPLIT])
     assert _held(ci) == ["CI Summary"]
 
 

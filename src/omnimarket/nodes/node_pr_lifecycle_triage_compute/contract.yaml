@@ -29,9 +29,9 @@ event_bus:
 # head off the worker queue.
 pending_required:
   bound_minutes: 30
-  # Each summary check and a pattern of the checks it waits for. One of those, running although it started after the
-  # summary ended red, is a newer run of the summary's own workflow (OMN-19998). A name that a second pull-request
-  # workflow also uses must not match.
+  # Each summary check and a pattern of the checks it waits for. One of those, running in a later workflow run than the
+  # red summary's own, is a newer run of the summary's own workflow (OMN-19998). The run ids are the watcher record's
+  # red_facts and pending_facts. A name that a second pull-request workflow also uses must not match.
   summed_checks: {"CI Summary": "^(Tests \\(Split |lint-group-)", "lint": "^lint-group-"}
 input_model:
   name: "ModelPrTriageInput"

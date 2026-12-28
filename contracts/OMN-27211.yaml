@@ -11,7 +11,7 @@ requirements:
     statement: A required summary check left red by an older run holds the head only while a check it waits for is running for a newer run, and no longer than the pending bound.
     acceptance:
       - id: AC6
-        statement: "AC6: the pending-required operation of the triage node names a head's required reds as still being decided when each is a summary check declared in pending_required.summed_checks and a check it waits for is running, started after that summary ended red and within pending_required.bound_minutes; a truly red required check of the only run is never named -- falsifier: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 fails at the merge base"
+        statement: "AC6: the pending-required operation of the triage node names a head's required reds as still being decided when each is a summary check declared in pending_required.summed_checks and a check it waits for is running in a later workflow run than that summary's own and within pending_required.bound_minutes; a truly red required check of the only run is never named -- falsifier: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: The pending-required rule tests pass at the pushed head.
