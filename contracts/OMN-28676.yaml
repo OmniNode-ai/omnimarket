@@ -38,41 +38,19 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
-- id: dod-omn28676-ac1
-  description: The right number of a file that was read passes, in a single answer and in one put together from parts.
+- id: dod-omn28676-numbers-in-files-read
+  description: The focused test file runs the real port, file tools and gate over the four criteria. The three AC1 cases, the
+    right number of a file that was read, fail at the merge base. The AC2, AC3 and AC6 cases hold what the gate already did, so
+    they pass there too and guard against a change that is too wide.
   source: manual
   binds_ac:
   - AC1
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/unit/delegation/test_grounding_in_files_read.py -q -k number_from_file
-    cwd: ${OMNI_HOME}/omnimarket
-- id: dod-omn28676-ac2
-  description: A number that stands nowhere, or only in a file that was unread, refused, listed or read for a dropped answer, is refused.
-  source: manual
-  binds_ac:
   - AC2
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/unit/delegation/test_grounding_in_files_read.py -q -k invented_number
-    cwd: ${OMNI_HOME}/omnimarket
-- id: dod-omn28676-ac3
-  description: Seven recorded runs without file calls and the calibration cases get the verdicts saved from the code before the change.
-  source: manual
-  binds_ac:
   - AC3
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/unit/delegation/test_grounding_in_files_read.py -q -k no_files_read
-    cwd: ${OMNI_HOME}/omnimarket
-- id: dod-omn28676-ac6
-  description: A limit or a ban written in a file is no rule for the answer.
-  source: manual
-  binds_ac:
   - AC6
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/delegation/test_grounding_in_files_read.py -q -k file_is_no_instruction
+    check_value: uv run pytest tests/unit/delegation/test_grounding_in_files_read.py -q
     cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn28676-integration-proof
   description: Run the tests of the numbers in files read at the pushed revision on a lab worker. It binds no criterion.
