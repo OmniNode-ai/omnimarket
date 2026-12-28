@@ -25,7 +25,12 @@ description: >
   carries the unit's tag; stop reaps the systemd scope when there is one, kills every tagged process
   (a setsid child included), re-reads the process table and answers confirmed_empty only when none is
   left. A start without a command, or past the 3 h hard cap, the 32G memory or 1600 percent CPU
-  ceiling, is a typed refusal.
+  ceiling, is a typed refusal. A lane start is also admitted on the target host (OMN-22990): under one
+  lock local to that host the running lane units are counted, and a start at or over the host's lane cap
+  from the settings store (the cap the lane host pool counts), or with that cap unread, is a typed
+  refusal. A launcher takes the same admission in the foreground with
+  python -m omnimarket.nodes.node_lane_guard_unit_effect.runtime_lane_guard_start
+  [--host-name H] run <guard program run flags> -- <command>, which exits 75 on a refusal.
 input_model:
   name: "ModelLaneGuardUnitRequest"
   module: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_guard_unit"
@@ -62,6 +67,12 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.lane-guard-unit-completed.v1"
     failure: "onex.evt.omnimarket.lane-guard-unit-failed.v1"
+lab_proof_surface:
+  runs_by: command
+  reason: "A lane launcher runs the guard on the host that runs the engine; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, which start real guarded processes"
+    host_classes: [lab]
 published_events:
   - event_type: ModelLaneGuardUnitResult
     topic: onex.evt.omnimarket.lane-guard-unit-completed.v1

@@ -12,10 +12,14 @@ It refuses, and sends nothing, when the limit of the key's account would be pass
 (``provider_billing``, so an ordered request goes on to the next account), when the model
 has no price, when the request holds an option that can add a charge the price does not
 state, and when the setting or the counter cannot be read. A call whose outcome is not
-known keeps its worst cost on the counter: the counter can read high, never low.
+known keeps its worst cost on the counter: the counter can read high, never low. An answer
+settles only when the reply itself names the requested model and measured both token
+counts; its cost is then priced once, from the setting that admitted it, and put on the
+result, which the receipt and the completed event are made from. Any other answer keeps
+its worst cost and has no price.
 
-A customer's key is not counted. With no ``claude_api_credits`` setting at all, a caller's
-single key works as before and an ordered request (the ``claude_api`` backends) is refused.
+A customer's key is not counted and does not need the setting. A process that finds no
+``claude_api_credits`` setting makes no call on a house key: it cannot know the limit.
 """
 
 from __future__ import annotations
@@ -24,14 +28,22 @@ import json
 import logging
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from decimal import Decimal
+from fractions import Fraction
+from math import ceil
 from typing import Literal
 from uuid import UUID, uuid4
 
+from omnimarket.enums.enum_cost_basis import EnumCostBasis
+from omnimarket.enums.enum_cost_source import EnumCostSource
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
+from omnimarket.handlers import answer_parts
 from omnimarket.handlers.container.container_claude_credit import (
     Admission,
     AdmissionFactory,
+    pricing_of,
     shared_admission,
 )
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
@@ -52,6 +64,7 @@ from omnimarket.models.claude_review_budget.model_review_budget_admission import
 from omnimarket.models.overlay_documents.model_claude_api_credits_overlay import (
     CREDIT_PERSONA,
     OVERLAY_ID,
+    ModelClaudeApiCreditsOverlay,
     is_house_claude_ref,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
@@ -68,6 +81,7 @@ GUARD_PREFIX = "claude_credit_"
 LIMIT_REFUSAL = f"{GUARD_PREFIX}limit"
 UNAVAILABLE_REFUSAL = f"{GUARD_PREFIX}counter_unavailable"
 UNBOUNDED_REFUSAL = f"{GUARD_PREFIX}cost_not_bounded"
+_NOT_SET = f"the {OVERLAY_ID} setting is not set"
 
 # The request fields whose cost the token prices state. Anything else (a faster service, a
 # region, a tool the provider runs and bills) can add a charge, so it is not sent.
@@ -87,6 +101,13 @@ _NATIVE_FIELDS = frozenset(
     }
 )
 _CHAT_OPTIONS = frozenset({"thinking", "reasoning_effort", "stop"})
+# The refusals the provider documents as made before a model ran. Another status, such as
+# a gateway's 408 or 499, does not say whether the tokens were billed.
+_NOT_BILLED = frozenset({400, 401, 402, 403, 404, 409, 413, 429, 529})
+# A workspace can default to US-only inference, which costs 1.1 times the listed price and
+# does not show in the request, so every reservation covers it.
+_US_ONLY = Fraction(11, 10)
+_LISTED_PRICE_GEOS = frozenset({None, "global", "not_available"})
 
 Post = Callable[[], ModelLlmDelegationCallResult]
 
@@ -132,6 +153,8 @@ def worst_case_quote(
             "messages": [request.system_prompt, request.prompt],
             "options": [request.provider_request_options, request.response_format],
         }
+        if request.file_tools_root:
+            extra.append("several requests for one answer")
     max_tokens = body["max_tokens"]
     if body["model"] != request.model_id:
         extra.append("another model")
@@ -142,8 +165,12 @@ def worst_case_quote(
     tokens = len(json.dumps(body, default=str).encode()) + WRAPPER_MARGIN_TOKENS
     return ModelReviewBudgetQuote(
         model_id=request.model_id,
-        blocks=(ModelReviewInputBlock(tokens=tokens, cache_ttl=_cache_ttl(body)),),
-        max_tokens=max_tokens,
+        blocks=(
+            ModelReviewInputBlock(
+                tokens=ceil(tokens * _US_ONLY), cache_ttl=_cache_ttl(body)
+            ),
+        ),
+        max_tokens=ceil(max_tokens * _US_ONLY),
     )
 
 
@@ -168,11 +195,61 @@ def measured_usage(
 def _zero_charge(result: ModelLlmDelegationCallResult) -> str | None:
     """Why a failed call cost nothing, or None when that is not known."""
     status = result.http_status
-    if status is not None and (400 <= status < 500 or status == 529):
+    if status in _NOT_BILLED:
         return f"provider_http_{status}"
     if result.credential_refusal is not None:
         return "no_key_value_so_nothing_was_sent"
     return None
+
+
+def _charge_unknown(
+    request: ModelLlmDelegationCallRequest,
+    result: ModelLlmDelegationCallResult,
+    quote: ModelReviewBudgetQuote,
+) -> str | None:
+    """Why an answer's cost cannot be stated from the reply, or None when it can."""
+    evidence = result.charge_evidence
+    if evidence is None or evidence.model != request.model_id:
+        return "the reply does not name the requested model"
+    if (
+        result.usage_source is not EnumUsageSource.MEASURED
+        or result.tokens_in < 1
+        or result.tokens_out < 1
+    ):
+        return "the reply does not state both token counts"
+    if evidence.inference_geo not in _LISTED_PRICE_GEOS:
+        return "the answer was not billed at the listed price"
+    if evidence.unsplit_cache_write_tokens and any(
+        block.cache_ttl == "1h" for block in quote.blocks
+    ):
+        return "the reply does not state the lifetime of a cache write"
+    return None
+
+
+def _priced(
+    result: ModelLlmDelegationCallResult, cost: Decimal | None
+) -> ModelLlmDelegationCallResult:
+    """``result`` at ``cost``, or with no price at all when there is none."""
+    if cost is None:
+        return result.model_copy(
+            update={
+                "actual_cost_usd": Decimal(0),
+                "opus_equivalent_cost_usd": Decimal(0),
+                "savings_usd": Decimal(0),
+                "cost_basis": EnumCostBasis.UNKNOWN,
+                "cost_source": EnumCostSource.ESTIMATED,
+                "price_source": None,
+                "price_read_at": None,
+            }
+        )
+    return result.model_copy(
+        update={
+            "actual_cost_usd": cost,
+            "savings_usd": result.opus_equivalent_cost_usd - cost,
+            "cost_basis": EnumCostBasis.CLOUD_API_COST,
+            "cost_source": EnumCostSource.ESTIMATED,
+        }
+    )
 
 
 class ClaudeCreditGuard:
@@ -201,7 +278,7 @@ class ClaudeCreditGuard:
         try:
             keys = self._credits().ordered_keys()
         except NodeOverlayNotFoundError:
-            return self._unavailable(request, f"the {OVERLAY_ID} setting is not set")
+            return self._unavailable(request, _NOT_SET)
         except Exception as exc:
             return self._unavailable(request, f"{OVERLAY_ID}: {type(exc).__name__}")
         if not keys:
@@ -230,7 +307,7 @@ class ClaudeCreditGuard:
             credits = self._credits()
             policy_version = credits.policy().version
         except NodeOverlayNotFoundError:
-            return post()
+            return self._unavailable(request, _NOT_SET)
         except Exception as exc:  # an unreadable limit is a refusal, never a pass
             return self._unavailable(request, f"{OVERLAY_ID}: {type(exc).__name__}")
         account = credits.account_of(key_ref)
@@ -265,9 +342,14 @@ class ClaudeCreditGuard:
             return self._unavailable(request, f"{type(exc).__name__}")
         if not decision.admitted:
             return self._not_admitted(request, account, decision)
-        result = post()
-        self._close(admit, command, account, request, result)
-        return result
+        # One reservation covers one POST. An answer read in parts can be asked for again
+        # after a server error whose charge is not known, so this one is read whole.
+        in_parts = answer_parts.listener.set(None)
+        try:
+            result = post()
+        finally:
+            answer_parts.listener.reset(in_parts)
+        return self._close(admit, credits, command, quote, account, request, result)
 
     @staticmethod
     def _then(
@@ -282,29 +364,36 @@ class ClaudeCreditGuard:
     def _close(
         self,
         admit: Admission,
+        credits: ModelClaudeApiCreditsOverlay,
         command: ModelReviewBudgetCommand,
+        quote: ModelReviewBudgetQuote,
         account: str,
         request: ModelLlmDelegationCallRequest,
         result: ModelLlmDelegationCallResult,
-    ) -> None:
-        """Replace the reservation by what is known of the call's cost."""
-        evidence = None if result.success else _zero_charge(result)
-        if evidence is not None:
-            closing = self._then(command, "release", zero_charge_evidence=evidence)
-        elif result.tokens_out > 0:
-            closing = self._then(
-                command,
-                "settle",
-                usage=measured_usage(
-                    result, command.call_id, account, request.model_id
-                ),
-            )
+    ) -> ModelLlmDelegationCallResult:
+        """Replace the reservation by what is known of the call's cost, and state that cost."""
+        if not result.success:
+            free = _zero_charge(result)
+            unknown = None if free is not None else "the call did not end in an answer"
+            closing = self._then(command, "release", zero_charge_evidence=free)
         else:
-            logger.warning(
-                "claude credit: the cost of a call on %s is not known; its worst cost stays counted",
-                account,
+            unknown = _charge_unknown(request, result, quote)
+            usage = measured_usage(result, command.call_id, account, request.model_id)
+            closing = self._then(command, "settle", usage=usage)
+            result = _priced(
+                result,
+                pricing_of(credits).measured_cost(usage, batch=False)
+                if unknown is None
+                else None,
             )
-            return
+        if unknown is not None:
+            logger.warning(
+                "claude credit: the cost of a call on %s is not known (%s); "
+                "its worst cost stays counted",
+                account,
+                unknown,
+            )
+            return result
         try:
             admit(closing)
         except Exception as exc:  # the answer is good; the reservation stays counted
@@ -313,6 +402,7 @@ class ClaudeCreditGuard:
                 account,
                 type(exc).__name__,
             )
+        return result
 
     def _not_admitted(
         self,

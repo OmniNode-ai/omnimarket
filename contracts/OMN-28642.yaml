@@ -1,0 +1,172 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-28642
+title: New logic lives only in node handlers and declarations only in contracts, checked against the merge base
+summary: A compute node judges each changed file that can hold code against its merge base and refuses new or grown logic
+  outside a handler; an effect node reads the change from git. omnimarket runs both in a job CI Summary needs and as a check-only
+  hook. The criteria for the other two repositories and the hosted refusal stay open.
+delivers:
+- AC1
+- AC2
+- AC3
+- AC6
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28642-refused-cases:
+    - label: AC1
+      criterion_hash: 6ce764665189bcd1ef7a03fbd465380a90206e956b70c2352e2a7278c1c6f12d
+      proposed_by: lane=canonratchet-1715
+    dod-omn28642-moved-logic:
+    - label: AC1
+      criterion_hash: 6ce764665189bcd1ef7a03fbd465380a90206e956b70c2352e2a7278c1c6f12d
+      proposed_by: lane=canonratchet-1715
+    dod-omn28642-accepted-cases:
+    - label: AC2
+      criterion_hash: 4d4f08cb6e914f7b3292eed341e110efa88d8e9627fe66fe9241e4c38200d7f1
+      proposed_by: lane=canonratchet-1715
+    dod-omn28642-wiring:
+    - label: AC3
+      criterion_hash: 13d2da9390c6a9bfd40df51a1c038e3da426f657913e20046974e600621755d9
+      proposed_by: lane=canonratchet-1715
+    dod-omn28642-git-facts:
+    - label: AC3
+      criterion_hash: 13d2da9390c6a9bfd40df51a1c038e3da426f657913e20046974e600621755d9
+      proposed_by: lane=canonratchet-1715
+    dod-omn28642-planted-handlers:
+    - label: AC1
+      criterion_hash: 6ce764665189bcd1ef7a03fbd465380a90206e956b70c2352e2a7278c1c6f12d
+      proposed_by: lane=canonratchet-1715
+    dod-omn28642-repair-share:
+    - label: AC6
+      criterion_hash: c122521bba009cd32d8c9e7976f511d0ffa21c211798bd409829577bd09ff1b7
+      proposed_by: lane=canonratchet-1715
+requirements:
+- id: req-omn28642-canonical-architecture
+  statement: New logic outside a node's handlers is refused before it merges.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a planted new helper module beside or inside handlers, logic in node.py, a grown old helper, a new
+      shared module with logic outside nodes and logic in a new model file are each refused, and the refusal names the file,
+      the line, the rule and the canonical place'
+  - id: AC2
+    statement: 'AC2: a new handler its contract names, a contract edit, a new model without logic and a shrunk helper are
+      each accepted'
+  - id: AC3
+    statement: 'AC3: omnimarket runs the check against the merge base in a CI job that CI Summary requires, and as a check-only
+      pre-commit hook'
+  - id: AC6
+    statement: 'AC6: the same node answers, per week, how many repairs touched a node and how many of them stayed in handlers,
+      contracts and models'
+- id: req-omn28642-still-open
+  statement: 'Not delivered by this change and still open on the ticket: criteria four and five, the same check in the other
+    two repositories, and criterion seven, the refusal seen in a hosted run.'
+evidence_requirements:
+- kind: tests
+  description: Run the tests of both nodes and of the wiring.
+  command: uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute tests/nodes/node_canonical_architecture_facts_effect
+    tests/ci/test_canonical_architecture_gate_wiring.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28642-refused-cases
+  description: Each planted break is refused with its file, line, rule and canonical place.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute -q --no-cov -n 0 -p no:randomly
+      -k refused
+    cwd: .
+- id: dod-omn28642-moved-logic
+  description: Handler logic moved into a helper, a handler its contract does not name and a file that comes back are refused.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute -q --no-cov -n 0 -p no:randomly
+      -k "handler_logic_moved or contract_does_not_name or comes_back"
+    cwd: .
+- id: dod-omn28642-accepted-cases
+  description: Each canonical change is accepted.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute -q --no-cov -n 0 -p no:randomly
+      -k accepted
+    cwd: .
+- id: dod-omn28642-wiring
+  description: The CI job CI Summary needs runs the check against the merge base, and the one hook only checks.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_canonical_architecture_gate_wiring.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn28642-git-facts
+  description: The change is read from git against its merge base, staged or committed.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_facts_effect/test_canonical_architecture_facts.py
+      -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn28642-planted-handlers
+  description: The ways past the handler rule that a reader planted are refused, from the git history.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_facts_effect/test_canonical_architecture_planted_changes.py
+      -q --no-cov -n 0 -p no:randomly -k "break and handler"
+    cwd: .
+- id: dod-omn28642-repair-share
+  description: The repairs of a week are counted by where they stayed.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute -q --no-cov -n 0 -p no:randomly
+      -k repair_share
+    cwd: .
+- id: dod-omn28642-deploy-head-content
+  description: 'Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries
+    the check node''s decision.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_canonical_architecture_check_compute/handlers/handler_canonical_architecture_check_compute.py?ref=$(git
+      rev-parse HEAD) --jq .content | base64 -d | grep 'def judge_change(' > /dev/null
+    cwd: .
+- id: dod-omn28642-integration-proof
+  description: Run the tests of both nodes and of the wiring at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git
+      rev-parse HEAD)" --lane dod-integration-proof-28642 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest
+      tests/nodes/node_canonical_architecture_check_compute tests/nodes/node_canonical_architecture_facts_effect tests/ci/test_canonical_architecture_gate_wiring.py
+      -q --no-cov -n 0 -p no:randomly
+    cwd: .

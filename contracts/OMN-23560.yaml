@@ -3,8 +3,18 @@ ticket_id: OMN-23560
 title: Refuse a new test file that is not in the test timing list
 summary: A change that adds a test file must add its time to config/test_file_durations.json in the same change. A new effect node, node_test_duration_record_check_effect, reads the files the change adds (git), refuses any test file pytest would collect that the record lacks and prints the exact command that times it and records it; the same node runs as a pre-commit hook and as a CI step of the lint job. The threshold test test_committed_record_leaves_fewer_than_fifty_test_files_unrecorded stays as the backstop and its limit is unchanged. This adds a check on changes; it widens no existing check.
 is_seam_ticket: false
+delivers:
+- AC6
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23560-ac6-caller-policy:
+      - label: AC6
+        criterion_hash: "72b0285b80333c3fed7660230a12cb772a06c72da0813191e83430e7892c7858"
+        proposed_by: "lane=q-durationrefresh23560-1935"
+        accepted_by: "lane=accept5-2050"
+        accepted_at: "2026-12-26T21:28:19Z"
 requirements:
 - id: req-omn23560-record-check
   statement: A pull request that adds a test file is refused unless the same change records the file's time in the committed duration record, and the refusal prints the command that records it.
@@ -19,6 +29,8 @@ requirements:
     statement: 'AC4: the node agrees with the splitter about which files count as test files -- falsifier: the seam test compares the node''s file set with scripts/ci/merge_test_durations.py over the real tree and fails if either side changes'
   - id: AC5
     statement: 'AC5: integrated: after the merge, the count of test files missing from the record on the development branch stays under 50 for 24 hours with no hand refresh -- falsifier: the freshness test run through lab-run on the development tip reads 50 or more at the start or after 24 hours'
+  - id: AC6
+    statement: 'AC6: isolated: the check, record and freshness operations judge the record a caller-named policy file describes, including one keyed by test id with a share limit, and freshness turns red at a warn count below that limit -- falsifier: uv run pytest tests/nodes/node_test_duration_record_check_effect -q -k other_repository_record picks no test at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The node's unit, golden chain, error chain and seam tests
@@ -56,4 +68,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23560 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/test_ci_shard_plan_record_freshness_omn17427.py -q --no-cov -p no:randomly'
+    cwd: .
+- id: dod-omn23560-ac6-caller-policy
+  description: A policy file named by the caller drives check, record and freshness over an invented record keyed by test id with a share limit and a warn count. At the merge base the test file does not exist.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_test_duration_record_check_effect -q -k other_repository_record --no-cov -n 0 -p no:randomly
     cwd: .

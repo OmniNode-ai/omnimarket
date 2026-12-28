@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28641
+title: "A program writes a node's whole handler from its one protocol, and the model writes plain step decisions only"
+summary: >-
+  A new compute node, node_node_frame_compute, writes from one protocol with full types and a few declared fields the
+  models, the handler and one plain typed decision without a body for each method, for the kinds compute and reducer.
+  The same request gives the same bytes. What it cannot express is refused by method and parameter and nothing is
+  written; the kind effect is refused as not built yet. The other criteria of the ticket stay open and are not listed.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28641-frame-and-refusals:
+      - label: AC1
+        criterion_hash: "37088a4901f438e3fa43667fb286cf4add960a9bd7b373c455a8b69aaaf7f0f4"
+        proposed_by: "lane=q-rsd-nodeframe-1725"
+        accepted_by: "lane=q-rsd-framereader2-2350"
+        accepted_at: "2026-12-28T00:40:00Z"
+requirements:
+  - id: req-omn28641-protocol-frame
+    statement: A program writes the frame of a compute or reducer node from its one protocol.
+    acceptance:
+      - id: AC1
+        statement: "AC1: from a protocol with full types and the declared fields a compute node writes models, handler and plain typed decisions without a body for the kinds compute and reducer, the same bytes on every run, and refuses by method and parameter a protocol it cannot express"
+evidence_requirements:
+  - kind: tests
+    description: Run the frame node's tests.
+    command: uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28641-frame-and-refusals
+    description: >-
+      A compute and a reducer frame equal the hand-written examples and are the same bytes in every process, and each
+      protocol that cannot be expressed is refused by method and parameter.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly -k 'frame_from_protocol or refused_protocol'
+        cwd: .
+  - id: dod-omn28641-integration-proof
+    description: Run the frame node tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28641 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .

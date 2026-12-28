@@ -251,3 +251,30 @@ def test_placement_cannot_check_a_requested_host_that_did_not_advertise() -> Non
     result = _place([_ad("h202", 0, 32)], evaluated_at=NOW, only_host="h105")
     assert result.refusal is EnumRefusalReason.COULD_NOT_CHECK
     assert result.verdicts[0].reason == "not the requested host"
+
+
+def test_capacity_refusal_newest_reading_wins_in_either_order_of_arrival() -> None:
+    refusal = "CPU pressure 65.0% > 60%"
+    fallback = _ad("worker-b", 7, 10)
+    for older, newer, expected_host in [
+        (
+            _ad("worker-a", 5, 10, age=2),
+            _ad("worker-a", 5, 10, age=1).model_copy(
+                update={"capacity_refusal": refusal}
+            ),
+            "worker-b",
+        ),
+        (
+            _ad("worker-a", 5, 10, age=2).model_copy(
+                update={"capacity_refusal": refusal}
+            ),
+            _ad("worker-a", 5, 10, age=1),
+            "worker-a",
+        ),
+    ]:
+        for worker_a_readings in ([older, newer], [newer, older]):
+            result = _place([*worker_a_readings, fallback], evaluated_at=NOW)
+            assert result.host_name == expected_host
+            if expected_host == "worker-b":
+                verdict = next(v for v in result.verdicts if v.host_name == "worker-a")
+                assert verdict.reason == f"capacity: {refusal}"

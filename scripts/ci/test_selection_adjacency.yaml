@@ -63,6 +63,13 @@ path_triggered_selected_paths:
       - src/omnimarket/nodes/node_test_selection_selector_compute/policy.yaml
     selected_paths:
       - tests/ci/test_selection_stage_evidence.py
+  # OMN-25070: any module an onex command loads can start to need a newer omnibase-core or
+  # omnibase-infra than pyproject.toml allows. fnmatch's * also matches the folders between.
+  - changed_globs:
+      - src/omnimarket/*.py
+      - pyproject.toml
+    selected_paths:
+      - tests/ci/test_onex_loads_on_lowest_allowed_omn25070.py
 
 # OMN-23719: modules made of node packages. A change reaching one of these
 # (directly, or through reverse_deps) selects the tests of the nodes it can

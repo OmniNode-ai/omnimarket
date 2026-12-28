@@ -117,6 +117,7 @@ def _run(write: bool) -> int:
         f"failed_rate={result.failed_rate} rows={result.rows_in_window} ledger={result.ledger} "
         f"unfinished_share={result.unfinished_share} failures_without_reason={result.failures_without_reason} "
         f"failures_without_reason_ids={','.join(result.failures_without_reason_ids) or 'none'} "
+        f"synthetic_left_out={result.synthetic_left_out} "
         f"reason={','.join(result.reasons) or 'none'}\n"
     )
     return 0

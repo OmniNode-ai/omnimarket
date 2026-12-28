@@ -61,6 +61,20 @@ class ModelPytestFailureDigest(BaseModel):
         description="sha256 over outcome, failing node id, exception type and "
         "top frame; empty for a pass.",
     )
+    # OMN-28665: the whole failure, beside the cut fields above. Excluded from
+    # every dump, so no stored or published digest changes, and never part of
+    # the fingerprint. None on a synthetic digest.
+    whole_message: str | None = Field(default=None, exclude=True)
+    whole_message_length: int | None = Field(default=None, ge=0, exclude=True)
+    whole_frames: str | None = Field(default=None, exclude=True)
+    whole_frames_length: int | None = Field(default=None, ge=0, exclude=True)
+    problem_count: int | None = Field(
+        default=None,
+        ge=1,
+        exclude=True,
+        description="Classified problems of all phases; the fields above describe "
+        "the first.",
+    )
 
 
 __all__ = [
