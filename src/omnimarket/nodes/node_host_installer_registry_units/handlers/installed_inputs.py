@@ -127,13 +127,15 @@ def with_installed_inputs(
             }
         if len(named) == 1:
             found["host_name"] = found["ledger_host_name"] = next(iter(named))
+    if not request.watcher_serve_host and own.get("ONEX_PR_WATCHER_SERVE_HOST"):
+        found["watcher_serve_host"] = own["ONEX_PR_WATCHER_SERVE_HOST"]
     if not request.marketplace_root and not found.get("marketplace_root"):
         recovered = _marketplace_root_from_record(home, unit)
         if recovered:
             found["marketplace_root"] = recovered
     update = {
         field: found[field]
-        for field in (*_RECOVERED, "ledger_host_name")
+        for field in (*_RECOVERED, "ledger_host_name", "watcher_serve_host")
         if found.get(field) and not getattr(request, field)
     }
     return request.model_validate({**request.model_dump(), **update})
