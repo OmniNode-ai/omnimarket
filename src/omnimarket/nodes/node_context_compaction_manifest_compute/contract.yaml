@@ -84,6 +84,9 @@ event_bus:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.context-compaction-manifest-requested.v1
+  callers:
+    - path: src/omnimarket/handlers/context_compaction_bundle.py
+    - path: src/omnimarket/nodes/node_transcript_manifest_effect/handlers/handler_transcript_manifest_source.py
 
 externally_consumed_topics:
   - onex.evt.omnimarket.context-compaction-manifest-completed.v1

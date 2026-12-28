@@ -67,6 +67,8 @@ event_bus:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.context-pack-render-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_context_pack_orchestrator/handlers/handler_context_pack_orchestrator.py
   terminal_events:
     success: onex.evt.omnimarket.context-pack-rendered.v1
 
