@@ -115,6 +115,11 @@ class ModelPrLandingWorkflowRow(BaseModel):
         default=None,
         description="The reducer's row; None until the first snapshot is applied.",
     )
+    marker_holds: tuple[str, ...] = Field(
+        default=(),
+        exclude_if=lambda value: not value,
+        description="Hold words the newest PR read carried; recorded, without force.",
+    )
     reads_issued: int = Field(
         default=0, ge=0, description="The last read id handed out (section 6)."
     )

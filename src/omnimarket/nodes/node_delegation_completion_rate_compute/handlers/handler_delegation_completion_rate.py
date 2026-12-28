@@ -21,6 +21,7 @@ from omnimarket.models.model_delegation_completion_rate import (
     ModelDelegationRateOverlay,
 )
 from omnimarket.models.model_reading import EnumReadingVerdict
+from omnimarket.projection.envelope import DATA_SOURCE_EXPERIMENT
 
 _NO_NUMBER = "-"
 
@@ -99,20 +100,28 @@ def judge(
 
 def count_day(
     overlay: ModelDelegationRateOverlay, rows: list[ModelDelegationEventFact]
-) -> tuple[float | None, tuple[str, ...]]:
-    """``unfinished_share`` and the ids of the unfinished rows with no typed cause or no words, oldest first."""
+) -> tuple[float | None, tuple[str, ...], int]:
+    """``unfinished_share``, ids of unfinished rows with no typed cause or no words, and synthetic rows left out, oldest first."""
     real = real_rows(overlay, rows)
-    unfinished = [r for r in real if r.terminal_ok is not True]
-    silent = sorted(
-        (
-            r
-            for r in unfinished
-            if not (r.failure_cause or "").strip() or r.says_why is False
-        ),
-        key=lambda r: r.event_time,
-    )
+    unfinished = [
+        r for r in real if r.terminal_ok is not True or r.quality_gate_passed is False
+    ]
+
+    def _silent(r: ModelDelegationEventFact) -> bool:
+        if r.quality_gate_passed is False and r.terminal_ok is True:
+            return r.says_why is False
+        return not (r.failure_cause or "").strip() or r.says_why is False
+
+    silent = sorted((r for r in unfinished if _silent(r)), key=lambda r: r.event_time)
     share = len(unfinished) / len(real) if real else None
-    return share, tuple(r.correlation_id or "no-correlation-id" for r in silent)
+    synthetic = sum(
+        1 for r in rows if not r.is_shadow and r.data_source == DATA_SOURCE_EXPERIMENT
+    )
+    return (
+        share,
+        tuple(r.correlation_id or "no-correlation-id" for r in silent),
+        synthetic,
+    )
 
 
 def judge_day(
@@ -136,7 +145,7 @@ def ledger_row(
     reasons: tuple[str, ...],
     numbers: tuple[int, int, float | None] | None,
     rows_in_window: int,
-    day_numbers: tuple[float | None, int] | None = None,
+    day_numbers: tuple[float | None, int, int | None] | None = None,
 ) -> str:
     """The STATUS row the floor's declared source reads: numbers and verdict, or the reason the rows were not read."""
     overlay = request.overlay
@@ -173,14 +182,16 @@ def ledger_row(
 
 
 def _day_cells(
-    overlay: ModelDelegationRateOverlay, numbers: tuple[float | None, int] | None
+    overlay: ModelDelegationRateOverlay,
+    numbers: tuple[float | None, int, int | None] | None,
 ) -> list[str]:
     if overlay.day is None:
         return []
-    share, count = (None, None) if numbers is None else numbers
+    share, count, synthetic = (None, None, None) if numbers is None else numbers
     return [
         f"unfinished_share={_NO_NUMBER if share is None else f'{share:.4f}'}",
         f"failures_without_reason={_NO_NUMBER if count is None else count}",
+        f"synthetic_left_out={_NO_NUMBER if synthetic is None else synthetic}",
         f"day_window_s={overlay.day.window_seconds}",
     ]
 
@@ -216,9 +227,10 @@ class HandlerDelegationCompletionRate:
         share: float | None = None
         silent: tuple[str, ...] = ()
         without_reason: int | None = None
+        synthetic_left_out: int | None = None
         if overlay.day is not None:
             day_rows, _ = in_window(request, overlay.day.window_seconds)
-            share, silent = count_day(overlay, day_rows)
+            share, silent, synthetic_left_out = count_day(overlay, day_rows)
             without_reason = len(silent)
             broken += judge_day(overlay.day, share, without_reason)
         reasons = tuple(broken)
@@ -241,11 +253,14 @@ class HandlerDelegationCompletionRate:
                 reasons,
                 (r_all, r_dep, failed_rate),
                 len(rows),
-                None if without_reason is None else (share, without_reason),
+                None
+                if without_reason is None
+                else (share, without_reason, synthetic_left_out),
             ),
             unfinished_share=share,
             failures_without_reason=without_reason,
             failures_without_reason_ids=silent,
+            synthetic_left_out=synthetic_left_out,
         )
 
 

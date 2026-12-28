@@ -16,6 +16,13 @@ node_version:
 description: Install a data-only plugin at the merged tip of its repository by revision, not version string.
   Build the tree whole from one commit, swap it in keeping the previous tree, set the installed revision,
   and roll back on a failed check (OMN-20689).
+# Where the lab can see the unit's run (OMN-28118).
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The onex-customer-plugin-update systemd user unit on a lab host runs the node's own tick module every hour; a runtime container cannot reach the host's plugin record."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head, then one tick of the installed unit read from its last-run record"
+    host_classes: [lab]
 input_model:
   name: ModelPluginSyncRequest
   module: omnimarket.nodes.node_host_drift_plugin_sync_effect.models.model_plugin_sync
@@ -43,6 +50,9 @@ event_bus:
   - onex.evt.omnimarket.host-drift-plugin-sync-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-drift-plugin-sync-requested.v1
+  # The hourly host unit runs this node's handler through runtime_customer_plugin_tick (OMN-26902).
+  host_unit:
+    unit: customer-plugin-update-systemd
 descriptor:
   node_archetype: effect
   runtime_profiles:

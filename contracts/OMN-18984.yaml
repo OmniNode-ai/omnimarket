@@ -6,7 +6,7 @@ ticket_id: OMN-18984
 title: "A canonical clone carrying .git/shallow silently returns wrong ancestry, and every local git answer read off it is wrong with no error (2nd occurrence)"
 summary: "The test fetched a missing commit with a depth limit into its own checkout, which marks a shared repository shallow for every worktree. The fetch now runs in a throwaway repository."
 delivers:
-  - AC7
+  - AC9
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,10 +16,18 @@ requirements:
     acceptance:
       - id: AC7
         statement: "AC7: the dep-health ledger test reads a commit its checkout lacks without marking the checkout shallow -- falsifier: omnimarket tests/ci/test_dep_health_debanked_fetch_omn18984.py, failing at the merge base"
+  - id: req-omn18984-ci-base-fetch
+    statement: "no workflow step fetches a base commit the clone holds, or with a depth that marks a shared clone shallow"
+    acceptance:
+      - id: AC9
+        statement: "AC9: no step of omnimarket's ci.yml fetches with a depth when the base commit is in the clone already, so the hosted steps run word for word in a worktree never mark a shared clone shallow, and a clone that lacks the commit still gets it -- falsifier: `uv run pytest -q tests/ci -k ci_steps_never_cut_shared_clone` fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: The cases fail at the merge base and pass with the change.
     command: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_dep_health_debanked_fetch_omn18984.py -q -n 0 --no-cov -p no:cacheprovider"
+  - kind: tests
+    description: The workflow steps run with real git fail at the merge base and pass with the change.
+    command: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_ci_steps_never_cut_shared_clone_omn18984.py -q -n 0 --no-cov -p no:cacheprovider"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -34,3 +42,20 @@ dod_evidence:
       - check_type: test_passes
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_dep_health_debanked_fetch_omn18984.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: .
+  - id: dod-omn18984-ci-base-fetch
+    description: The steps taken from the workflow files run with real git, fail at the merge base and pass with the change.
+    source: manual
+    binds_ac:
+      - AC9
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_ci_steps_never_cut_shared_clone_omn18984.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn18984-ci-base-fetch:
+      - label: AC9
+        criterion_hash: sha256:53006069502794c02da713f187d7b998be56f46c8cfb5c9f32ebc16f60a47b6b
+        proposed_by: lane=q-rsd-cidepth-1805
+        accepted_by: lane=q-cidepthreader-2030
+        accepted_at: '2026-12-27T22:55:02Z'

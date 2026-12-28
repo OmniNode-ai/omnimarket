@@ -9804,6 +9804,7 @@
         "node_test_selector_nightly_sender_scheduled_effect",
         "node_ticket_closer_scheduled_effect",
         "node_ticket_hand_edit_alarm_effect",
+        "node_undeclared_read_check_compute",
         "node_work_ledger_reader_effect",
         "node_work_ledger_reducer_scheduled_effect",
         "node_work_state_projection_scheduled_effect",
