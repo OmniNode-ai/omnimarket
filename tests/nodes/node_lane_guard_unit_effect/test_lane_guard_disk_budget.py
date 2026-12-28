@@ -81,7 +81,7 @@ class _Lab(HostLaneDiskBudgetPorts):
         # A unit is one name on the whole host, and tests run beside each other.
         self.tail = uuid4().hex[:6]
         self.runs.mkdir()
-        self.settings({"big": {**LIMIT, "runs_dir": str(self.runs)}})
+        self.settings({"big": {**LIMIT, "runs_dirs": ["/elsewhere", str(self.runs)]}})
 
     @property
     def store(self) -> FileOverlaySnapshot:
@@ -269,7 +269,7 @@ def test_size_read_counts_only_what_the_lane_alone_holds(tmp_path: Path) -> None
 
 def test_size_read_of_a_lane_outside_the_runs_folder_stops_nothing(lab: _Lab) -> None:
     unit = lab.start("grower", 6)
-    lab.settings({"big": {**LIMIT, "runs_dir": str(lab.root / "elsewhere")}})
+    lab.settings({"big": {**LIMIT, "runs_dirs": [str(lab.root / "elsewhere")]}})
     (reading,) = lab.check().readings
     assert reading.state is State.UNREAD
     assert "no run folder" in reading.why
@@ -294,7 +294,7 @@ def test_stored_limit_that_is_unusable_ends_the_pass_by_name(
     bad: dict[str, int],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    lab.settings({"big": {**LIMIT, "runs_dir": str(lab.runs), **bad}})
+    lab.settings({"big": {**LIMIT, "runs_dirs": [str(lab.runs)], **bad}})
     code = run(["--state-dir", str(lab.root / "state")], {"ONEX_HOST_NAME": "big"})
     assert code == 3
     line = json.loads(capsys.readouterr().out)
@@ -315,7 +315,7 @@ async def test_stored_limit_is_set_in_the_store_and_a_bad_row_writes_nothing() -
             }
         )
 
-    row = {**LIMIT, "runs_dir": "/runs"}
+    row = {**LIMIT, "runs_dirs": ["/runs"]}
     handler, bus, _ = build(live={})
     result = await handler.handle(request({"big": row}))
     record = json.loads(bus.on(result.loaded_topic)[-1][1])

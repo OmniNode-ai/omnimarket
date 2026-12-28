@@ -85,7 +85,7 @@ settable_settings:
     document_model: "omnimarket.models.model_gpu_power_limits:ModelGpuPowerLimitsOverlay"
     first_document: {}
   # OMN-28680: how much a guarded lane may hold in its own folders on a host, the share at which it is told, and the host's
-  # runs folder. No file of record holds it; a host that is not listed has no limit.
+  # runs folders. No file of record holds it; a host that is not listed has no limit.
   - overlay_id: lane_disk_limits
     loader_asserted: false
     key: hosts

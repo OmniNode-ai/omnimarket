@@ -197,19 +197,23 @@ class HandlerLaneDiskBudget:
         first = max(
             (p for p in table if p.tag == unit), key=lambda p: (p.age_s, -p.pid)
         )
-        runs, stands = Path(expanded(limit.runs_dir)), self._ports.folder_of(first.pid)
-        inside = (
-            Path(os.path.realpath(stands)).relative_to(runs).parts
-            if stands and Path(os.path.realpath(stands)).is_relative_to(runs)
-            else ()
+        stands = Path(os.path.realpath(self._ports.folder_of(first.pid) or os.sep))
+        runs = next(
+            (
+                folder
+                for folder in map(Path, map(expanded, limit.runs_dirs))
+                if stands.is_relative_to(folder)
+            ),
+            stands,
         )
+        inside = stands.relative_to(runs).parts
         if not inside or inside[0].startswith("."):
             return ModelLaneDiskReading(
                 unit=unit,
                 lane=lane,
                 state=State.UNREAD,
                 limit_bytes=limit_bytes,
-                why="its first process stands in no run folder of the declared runs folder",
+                why="its first process stands in no run folder of the declared runs folders",
             )
         run = runs / inside[0].removesuffix(".ctx")
         own = [str(run), f"{run}.ctx"]

@@ -57,7 +57,7 @@ handler_routing:
       input_model: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_disk_budget.ModelLaneDiskBudgetRequest"
       output_model: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_disk_budget.ModelLaneDiskBudgetResult"
 # OMN-28680: whose name the size check's rows carry and how they are written. The limit of each host, the share of it at which
-# the lane is told and the host's runs folder are the settings store's (overlay lane_disk_limits).
+# the lane is told and the host's runs folders are the settings store's (overlay lane_disk_limits).
 disk_budget:
   lane: lane-disk-budget
   ticket: OMN-28680

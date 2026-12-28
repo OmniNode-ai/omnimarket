@@ -22,9 +22,9 @@ class ModelLaneDiskLimit(BaseModel):
 
     limit_gib: int = Field(gt=0)
     warn_percent: int = Field(gt=0, lt=100)
-    runs_dir: str = Field(
+    runs_dirs: list[Annotated[str, StringConstraints(min_length=1)]] = Field(
         min_length=1,
-        description="The folder that holds one run folder per lane; $VAR is the host's.",
+        description="The folders that hold one run folder per lane; $VAR is the host's.",
     )
 
 
