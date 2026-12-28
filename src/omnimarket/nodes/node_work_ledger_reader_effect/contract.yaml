@@ -33,6 +33,18 @@ handler:
   class: HandlerWorkLedgerReader
   input_model: omnimarket.models.model_work_ledger_reader.ModelReaderRequest
 
+# A command's own ledger query (OMN-26609): the handler takes the command's query client and answers a
+# rows window over the query node's declared maximum in parts, in the node's own answer shape. The
+# command binds its client and the values below in the container; no topic feeds it.
+query_parts:
+  handler:
+    module: omnimarket.nodes.node_work_ledger_reader_effect.handlers.handler_work_ledger_query_parts
+    class: HandlerWorkLedgerQueryParts
+    input_model: omnimarket.models.work_ledger_query.ModelWorkLedgerQueryRequest
+  page_size: 500
+  max_pages: 3000
+  read_timeout_seconds: 60
+
 # HandlerWorkLedgerReader takes the overlay, the read port, the event sink and the clock as
 # constructor parameters, so a reader runs it through its own CLI, not handler_routing.
 
