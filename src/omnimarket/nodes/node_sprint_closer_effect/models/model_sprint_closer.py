@@ -9,7 +9,13 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    model_validator,
+)
 
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
 from omnimarket.models.closer_run_verdict import (
@@ -516,6 +522,10 @@ class ModelTicketOutcome(BaseModel):
     )
 
 
+# Validation context key: set only to replay a run recorded before the owner list could be refused.
+ACCEPT_RECORDED_OWNERS = "accept_recorded_owners"
+
+
 def _is_id_shaped(entry: str) -> bool:
     try:
         UUID(entry)
@@ -554,8 +564,10 @@ class ModelSprintCloserPlan(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _owner_list_can_match(self) -> ModelSprintCloserPlan:
+    def _owner_list_can_match(self, info: ValidationInfo) -> ModelSprintCloserPlan:
         """Owners are compared with the name the ticket read answers, so a list that can match nobody is refused."""
+        if info.context and info.context.get(ACCEPT_RECORDED_OWNERS):
+            return self
         ids = sum(_is_id_shaped(entry.strip()) for entry in self.owner_assignees)
         if ids:
             raise ValueError(

@@ -18,14 +18,15 @@ from typing import Any, cast
 
 import pytest
 from temporalio.api.enums.v1 import EventType
-from temporalio.client import Client, WorkflowFailureError
+from temporalio.client import Client, WorkflowFailureError, WorkflowHistory
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
 
 from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
     CloserRunVerdict,
 )
+from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LinearIssue,
     LiveSprintCloserSources,
@@ -409,3 +410,53 @@ async def test_owner_list_that_matches_nobody_ends_a_scheduled_run_unlisted(
     assert cause.type == "SprintCloserPlanRefused"
     assert why in cause.message
     assert list_calls == []
+
+
+STORED_PLAN_HISTORY = (
+    Path(__file__).parent
+    / "fixtures"
+    / "sprint_closer_history_stored_plan_no_owner.json"
+)
+
+
+async def test_owner_list_that_matches_nobody_lets_a_run_already_listed_replay() -> (
+    None
+):
+    """The history was recorded from a live run with no owner name, before such a plan was refused."""
+    history = WorkflowHistory.from_json(
+        "closer-recorded-stored-plan",
+        STORED_PLAN_HISTORY.read_text(encoding="utf-8"),
+    )
+    assert any(
+        event.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
+        for event in history.events
+    )
+
+    await Replayer(workflows=[SprintCloserWorkflow]).replay_workflow(history)
+
+
+async def test_owner_list_that_matches_nobody_is_named_by_the_read_command(
+    env: WorkflowEnvironment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read command answers a refused run with the reason, and that run replays."""
+
+    async def client(target: str, namespace: str) -> object:
+        return env.client
+
+    monkeypatch.setattr(runtime_sprint_closer, "_client", client)
+    stored = json.loads(_plan())
+    stored["owner_assignees"] = []
+    wf_id = f"closer-{uuid.uuid4()}"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        async with _worker(env.client, _listing_sources(), pool):
+            handle = await env.client.start_workflow(
+                WORKFLOW_NAME, json.dumps(stored), id=wf_id, task_queue=QUEUE
+            )
+            answered = await asyncio.wait_for(
+                runtime_sprint_closer.read_run("t", "n", wf_id), timeout=30
+            )
+            history = await handle.fetch_history()
+
+    assert "sprint closer plan refused" in answered
+    assert "owner_assignees is empty in a live run" in answered
+    await Replayer(workflows=[SprintCloserWorkflow]).replay_workflow(history)
