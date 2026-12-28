@@ -19,9 +19,11 @@ from pydantic import ValidationError
 from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.model_code_job import (
-    CODE_ANSWER_LIMITS_OVERLAY_ID,
     EnumCodeLimitState,
     ModelCodeLimitReading,
+)
+from omnimarket.models.model_code_limit_record import (
+    CODE_ANSWER_LIMITS_OVERLAY_ID,
     ModelCodeLimitRecord,
 )
 
