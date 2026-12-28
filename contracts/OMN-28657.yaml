@@ -13,6 +13,14 @@ delivers: [AC4]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28657-output-facts:
+      - label: AC4
+        criterion_hash: "77662a0ecdc32fb1ffd31f57d9bbf63bc0ae336b2ffd879b590d37ac407fadd8"
+        proposed_by: "lane=q-rsd-laboutputfix-0510"
+        accepted_by: "lane=q-rsd-laboutputreader2-0750"
+        accepted_at: "2026-12-28T09:04:02Z"
 requirements:
   - id: req-omn28657-output-facts
     statement: A host answers a named byte count with that much of the end of the output and its counts.
