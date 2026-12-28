@@ -365,7 +365,7 @@ def test_a_work_root_inside_the_ram_root_never_takes_the_ram_path(
     receipt = host.run(REPORT, work=host.ram / "work")
 
     assert "overlap" in receipt.detail
-    assert "lab-work" not in paths_of(receipt)[0]
+    assert Path(paths_of(receipt)[0]).parent == host.ram / "work" / "tmp"
 
 
 def test_a_run_that_cannot_be_started_again_stays_on_the_drive(host: Host) -> None:
