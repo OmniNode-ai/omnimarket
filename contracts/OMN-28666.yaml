@@ -6,7 +6,7 @@ title: "One pure node decides whether a waiting test job runs outside"
 summary: >-
   node_ci_overflow_compute answers from one request whether a waiting test job goes to outside runners, with one named
   reason and both signals. The frame is written by a program from the declared interface; five functions were written
-  by a lab model. Nothing is started anywhere. AC3 stays open.
+  by a lab model. Nothing is started anywhere. AC3 of the ticket is not delivered here and stays open.
 delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
@@ -19,8 +19,6 @@ requirements:
         statement: "AC1: the node answers every case of the design's tables C1 to C5 and every frozen check of the separate check ticket, and each planted wrong version of those tables is refused by a named check"
       - id: AC2
         statement: "AC2: a pull request that stands on an old base gets the same answer as one on the present base for the same readings, or the difference is stated and measured"
-      - id: AC3
-        statement: "AC3: integrated: on a lab runtime the node answers recorded questions in shadow, starts nothing, and each answer names both signals"
 evidence_requirements:
   - kind: tests
     description: Run the node's tests.
