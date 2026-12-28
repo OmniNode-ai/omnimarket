@@ -172,5 +172,5 @@ dod_evidence:
     binds_ac: [AC7]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q --no-cov -n 0 -p no:randomly -k handover_uncompleted_read
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_uncompleted_reads.py -q --no-cov -n 0 -p no:randomly -k handover_uncompleted_read
         cwd: .
