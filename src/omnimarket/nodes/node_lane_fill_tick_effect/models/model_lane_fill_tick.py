@@ -179,7 +179,7 @@ class ModelLaneFillTickResult(BaseModel):
         *,
         dry_run: bool,
         min_lanes: int,
-        ceiling: int = 0,
+        ceiling: int,
         running: int = 0,
         floor_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE,
         ceiling_source: EnumLaneBoundSource = EnumLaneBoundSource.COMMAND_LINE,

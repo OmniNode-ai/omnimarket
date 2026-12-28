@@ -188,6 +188,15 @@ def exit_code(result: ModelLaneFillTickResult) -> int:
     return _EXIT.get(result.refusal.kind, EXIT_INPUT_UNAVAILABLE)
 
 
+def _refusal_result(
+    min_lanes: int, kind: EnumLaneFillRefusal, detail: str, *, dry_run: bool
+) -> ModelLaneFillTickResult:
+    """A refusal of ``main``, which has no ceiling in force to report."""
+    return ModelLaneFillTickResult.refused_pass(
+        kind, detail, dry_run=dry_run, min_lanes=max(0, min_lanes), ceiling=0
+    )
+
+
 def _write_last_run(
     state_dir: Path, result: ModelLaneFillTickResult, at: datetime
 ) -> None:
@@ -550,11 +559,11 @@ def main(
     ):
         if not directory.is_dir():
             return finish(
-                ModelLaneFillTickResult.refused_pass(
+                _refusal_result(
+                    args.min_lanes,
                     EnumLaneFillRefusal.DIRECTORY_MISSING,
                     f"{name} {directory} is not a directory",
                     dry_run=args.dry_run,
-                    min_lanes=max(0, args.min_lanes),
                 ),
                 None,
             )
@@ -564,11 +573,11 @@ def main(
 
     def bad_bounds(detail: str) -> int:
         return finish(
-            ModelLaneFillTickResult.refused_pass(
+            _refusal_result(
+                args.min_lanes,
                 EnumLaneFillRefusal.BAD_BOUNDS,
                 detail,
                 dry_run=args.dry_run,
-                min_lanes=max(0, args.min_lanes),
             ),
             state_dir,
         )
@@ -775,11 +784,11 @@ def main(
             # After the placements, so no row holds back a start; written also when the pass fails part way.
             batch.flush()
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
-        result = ModelLaneFillTickResult.refused_pass(
+        result = _refusal_result(
+            args.min_lanes,
             EnumLaneFillRefusal.STORE_UNAVAILABLE,
             f"{type(exc).__name__}: {exc}"[:300],
             dry_run=args.dry_run,
-            min_lanes=max(0, args.min_lanes),
         )
     # After the pass, refused ones included: the parent lane hears which lines it left waiting or closed.
     if report is not None:
