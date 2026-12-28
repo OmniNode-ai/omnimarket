@@ -15,8 +15,8 @@ context:
     dod-omn28167-unit-own-temp-folder:
       - label: AC96
         criterion_hash: 'sha256:0f3dfd6225cb4f23858b16580b0a2f4399ad2352b8006fa2cfc4b31f587e66ef'
-        accepted_by: 'lane=q-rd9342c-0115'
-        accepted_at: '2026-12-28T02:34:00Z'
+        accepted_by: 'lane=q-rd9342e-0730'
+        accepted_at: '2026-12-28T08:32:19Z'
     dod-omn28167-stall-alert-logs-once:
       - label: AC42
         criterion_hash: 'sha256:889b23ac797a1c49842c138052fd94b4cd4d26b98f30e117ef5c3a9f61226fdb'
