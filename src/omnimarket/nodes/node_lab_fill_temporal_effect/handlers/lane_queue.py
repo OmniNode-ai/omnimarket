@@ -50,6 +50,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
     STATE_QUEUED,
     STATE_REFUSED,
     HandlerFloorFillWorkQueue,
+    awaits_second_start,
     is_unresolved,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
@@ -83,6 +84,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     read_at,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_send_reading import (
+    ModelLastLook,
     ModelSendReading,
 )
 
@@ -105,6 +107,8 @@ RUN_STOPPED = (
     "not tried: earlier lines of the run in a row found no host or a host fault"
 )
 RUN_OUT_OF_TIME = "not tried: the run had too little time left to place another line"
+SECOND_UNREAD = "second start: no last look at the record can be taken"
+SECOND_HELD = "second start: the record no longer allows it, or was not read in time"
 RUN_FULL = "not tried: the run placed as many lines as it had room for"
 STOPPED_BY_DONE = StoppedBy.DONE
 STOPPED_BY_DEADLINE = StoppedBy.DEADLINE
@@ -299,6 +303,12 @@ NO_TICKET = "-"
 #: Reads, by lane name and with no lookback, what the ledger holds of each sent line: lane to the time of its send in,
 #: lane to its complete reading out. A lane it could not read whole is left out.
 SendReader = Callable[[Mapping[str, datetime]], Mapping[str, ModelSendReading]]
+#: The read of one line's rows for the last look: queue, lane, when it was sent, the deadline.
+LineReader = Callable[
+    ["HandlerFloorFillWorkQueue", str, datetime, datetime], "ModelLastLook | None"
+]
+#: Whether a second start of a lane still stands for this placer, asked with the step's last moment to start.
+LastLook = Callable[[str, str, datetime], bool]
 
 
 def ended_status_row(lane: str, ticket: str, outcome: str, at: datetime) -> str:
@@ -600,6 +610,7 @@ def _settle_unplaced(
     line: ModelLaneQueueLine,
     verdict: ModelPlacementVerdict,
     on_refused: RefusedHook | None,
+    refused_code: int | None = None,
 ) -> None:
     """Refuse a held line with the runner's words, or put it back with the repair and the wait its refusal names."""
     if verdict.action == "refuse":
@@ -615,6 +626,7 @@ def _settle_unplaced(
         verdict.reason,
         delay_seconds=verdict.delay_seconds,
         counted=verdict.counted,
+        refused_code=refused_code,
     )
 
 
@@ -726,7 +738,7 @@ def _in_flight(
     if state == STATE_REFUSED:
         return False
     started = _age(dict(row), "started_at", now)
-    if started is not None and started < settle:
+    if started is not None and started < settle and not awaits_second_start(row):
         return True
     until = row.get("expires_at")
     return (
@@ -880,6 +892,7 @@ def launch_tick(
     already_met: AlreadyMet | None = None,
     empty_endings: EmptyEndings | None = None,
     resend: ResendGuard | None = None,
+    last_look: LastLook | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
     uncounted. Lines start until ``fill`` are placed (every leased one when it is None), so a run may lease more lines than its
@@ -939,7 +952,7 @@ def launch_tick(
         row = queue.row(lane) or {}
         if row.get("state") != STATE_LEASED or row.get("holder") != plan.placer:
             return said("already-settled", str(row.get("state", "")))
-        if row.get("started_at"):
+        if row.get("started_at") and not queue.second_start(row):
             # This step ran before and died between the start and the answer: the next plan reads the ledger for it.
             return said("unsettled", "an earlier attempt of this step started it")
         if stopped.is_set():
@@ -978,6 +991,18 @@ def launch_tick(
         ):
             out_of_time.set()
             return said("release", RUN_OUT_OF_TIME)
+        if queue.second_start(row):
+            # The last look stands at the start itself. Without it, or without its answer, nothing is launched.
+            if last_look is None:
+                queue.release(lane, plan.placer, SECOND_UNREAD, counted=False)
+                return said("release", SECOND_UNREAD)
+            if not last_look(lane, plan.placer, start_by):
+                return said("release", SECOND_HELD)
+            if now() > start_by and queue.release(
+                lane, plan.placer, RUN_OUT_OF_TIME, counted=False
+            ):
+                out_of_time.set()
+                return said("release", RUN_OUT_OF_TIME)
         prs = (*named_prs(line.pr, line.brief), *second_lane_prs(line.brief))
         if not queue.mark_started(lane, plan.placer, ticket=line.ticket, prs=prs):
             return said("lost-lease")
@@ -991,14 +1016,16 @@ def launch_tick(
             line.pr,
             code,
             output,
-            attempts=int(row.get("attempts", 0)),
+            attempts=int((queue.row(lane) or row).get("attempts", 0)),
             max_attempts=bounds.max_attempts,
         )
         count(verdict, line.host)
         if verdict.action == "placed":
             queue.complete(lane, plan.placer)
         else:
-            _settle_unplaced(queue, plan.placer, line, verdict, on_refused)
+            _settle_unplaced(
+                queue, plan.placer, line, verdict, on_refused, refused_code=code
+            )
         return said(verdict.action, verdict.reason, code)
 
     with ThreadPoolExecutor(bounds.max_parallel) as pool:

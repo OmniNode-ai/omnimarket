@@ -370,6 +370,7 @@ def test_missing_claim_sends_nothing_twice_for_a_proof_newer_than_the_stored_rea
     assert "q-a" not in plan.take
     world.place(plan)
     world.run()
+    world.run()
     assert [lane for lane, _ in world.started] == ["q-a"]
 
 
@@ -476,6 +477,8 @@ def test_missing_claim_sends_nothing_twice_and_stored_rows_read_as_the_whole_rec
             more = f" | status=no-host | host=none | exit=75 | n={n}"
         at = sent_at + timedelta(seconds=rng.choice([1, 3600, 86400, 90000, 260000]))
         record.append(_row(kind, "q-a", at, more))
+    # One row each: a read that hands one row twice is refused as a whole.
+    record = list({row["raw_row"]: row for row in record}.values())
     clock = [sent_at]
     reader = _Reader(clock)
     monkeypatch.setattr(subprocess, "run", reader)
@@ -613,7 +616,7 @@ def test_missing_claim_sends_nothing_twice_and_the_fill_tick_reads_after_placing
     assert world.lab.queue.readings(["q-1"])["q-1"]["upto"]
 
 
-def test_missing_claim_sends_nothing_twice_but_a_crash_is_acted_on_one_pass_later(
+def test_missing_claim_sends_nothing_twice_but_a_crash_is_acted_on_two_passes_later(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -624,8 +627,10 @@ def test_missing_claim_sends_nothing_twice_but_a_crash_is_acted_on_one_pass_late
         _claim(sent_at + timedelta(seconds=30)),
         _terminal(sent_at + timedelta(seconds=60), "failed"),
     ]
-    # The first pass finds the end and keeps the lane for its reading step, which the next pass judges.
+    # The first pass keeps the lane for its reading step, the next judges the end and keeps it for the full
+    # reading, and the third sends the line again.
     world.run(0)
+    world.run()
     assert world.started == []
     world.run()
     assert [lane for lane, _ in world.started] == ["q-a"]

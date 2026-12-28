@@ -120,6 +120,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     AlreadyMet,
     EmptyEndings,
     LaneQueueError,
+    LastLook,
     ModelLaneQueueBounds,
     ModelLaneQueueLine,
     ModelLaneQueuePlan,
@@ -2209,6 +2210,29 @@ def _until(text: str | None) -> datetime | None:
         raise LaneQueueError(f"--until is not an ISO 8601 time: {text}") from exc
 
 
+def last_look(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+) -> LastLook:
+    """What queue-place asks directly before a second start: the line's rows read once more, and the whole right to
+    start it computed again from them (OMN-28592)."""
+    read_line = functools.partial(
+        HandlerRecordReading.read_line,
+        config=config["lane_rows"],
+        environ=env,
+        now=now,
+    )
+
+    def stands(lane: str, placer: str, deadline: datetime) -> bool:
+        return HandlerSentLines.last_look(
+            queue, lane, placer, read_line=read_line, deadline=deadline
+        )
+
+    return stands
+
+
 def _place(
     args: argparse.Namespace,
     config: Mapping[str, Any],
@@ -2252,6 +2276,7 @@ def _place(
         if plan.take
         else None,
         resend=resend_reader(config, env, now) if plan.take else None,
+        last_look=last_look(config, queue, env, now),
     )
     for each in launched.placements:
         if each.outcome == RESEND_REFUSED:

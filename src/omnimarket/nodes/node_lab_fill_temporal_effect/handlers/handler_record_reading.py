@@ -18,9 +18,11 @@ import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
+from uuid import uuid4
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_send_reading import (
     ModelFailedProof,
+    ModelLastLook,
     ModelSendReading,
     ModelSentRows,
     ModelSentRowsReading,
@@ -63,6 +65,8 @@ NO_EVIDENCE = ModelStartEvidence(claim_at=None, end_at=None, failed_at=None)
 
 #: Lanes named by one read; a longer list is read in parts, each part whole or held.
 _LANES_A_READ = 100
+#: The queue store's name of the latest reading step; no lane name starts with ``@``.
+READING_STEP_KEY = "@reading-step"
 
 
 class HandlerRecordReading:
@@ -306,6 +310,8 @@ class HandlerRecordReading:
             if answer.get("matched") != total:
                 raise LaneQueueInputError("lane-rows: the total moved between pages")
             page = {str(row["raw_row"]) for row in answer["rows"]}
+            if len(page) != len(answer["rows"]):
+                raise LaneQueueInputError("lane-rows: a row came twice on one page")
             if page & paged_rows:
                 raise LaneQueueInputError("lane-rows: a row came on two pages")
             paged_rows |= page
@@ -329,6 +335,7 @@ class HandlerRecordReading:
         environ: Mapping[str, str],
         now: Callable[[], datetime] | None = None,
         deadline: datetime | None = None,
+        proofs: Mapping[str, str] | None = None,
     ) -> None:
         """The reading step: each sent lane's CLAIM, TERMINAL and STATUS rows read by name and kept in the queue.
 
@@ -338,7 +345,12 @@ class HandlerRecordReading:
         read takes a slot as final, is kept as read whole and not read again. A part whose every day was read is
         marked as reaching the upper mark; one that could not be read whole keeps the days it did read. Every request is
         bound by ``deadline``.
+
+        A day kept as read whole is not final: each step also reads again the one day of each lane that was checked
+        longest ago. ``proofs`` names the lanes whose line may be started a second time, each by the proof it rests on:
+        for such a lane every day from its send is read again, in a record of its own that goes on where it stopped.
         """
+        proofs = proofs or {}
         command = shlex.split(environ.get(str(config["command_env"]), ""))
         if not command:
             sys.stderr.write(f"lane-rows: {config['command_env']} is not set\n")
@@ -353,33 +365,82 @@ class HandlerRecordReading:
 
         mark = clock().replace(microsecond=0)
         seal = timedelta(seconds=int(config["seal_seconds"]))
+        # Every earlier completion stops counting here: a stored reading answers only when the latest step read its
+        # send whole and saved every day and row of it. Nothing is read when even this cannot be written.
+        step = str(uuid4())
+        queue.put_document(READING_STEP_KEY, step)
         stored = queue.readings(sent)
+        rows_now = queue.rows()
+        numbers = {lane: int(rows_now.get(lane, {}).get("send_no", 0)) for lane in sent}
         held = {
             lane: each
             for lane, at in sent.items()
             if (each := stored.get(lane, {})).get("sent") == at.isoformat()
+            and each.get("send_no", 0) == numbers[lane]
         }
         # Never read first, then the one read longest ago.
         lanes = sorted(
             sent,
             key=lambda lane: (held.get(lane, {}).get("turn", ""), sent[lane], lane),
         )
-        parts = [
+
+        def keep(lane: str, **more: Any) -> bool:
+            return queue.keep_reading(
+                lane, sent[lane].isoformat(), send_no=numbers[lane], **more
+            )
+
+        def took_turn(part: Sequence[str]) -> list[str]:
+            """The lanes of ``part`` whose turn was stored; a lane the store refuses is named."""
+            took = [lane for lane in part if keep(lane, turn=_stamp(clock()))]
+            if len(took) < len(part):
+                sys.stderr.write(
+                    f"lane-rows: the turn of {len(part) - len(took)} sent lanes was not stored\n"
+                )
+            return took
+
+        # The first part has the whole step, so it takes its turn as it begins. A lane whose turn cannot be stored
+        # cannot keep a reading either: it is left out, and the next lanes fill its place.
+        head: list[str] = []
+        refused = 0
+        while lanes and len(head) < _LANES_A_READ and remaining() > 0:
+            lane = lanes.pop(0)
+            if keep(lane, turn=_stamp(clock())):
+                head.append(lane)
+            else:
+                refused += 1
+        if refused:
+            sys.stderr.write(
+                f"lane-rows: the turn of {refused} sent lanes was not stored\n"
+            )
+        parts = [head] if head else []
+        parts += [
             lanes[at : at + _LANES_A_READ] for at in range(0, len(lanes), _LANES_A_READ)
         ]
 
-        def took_turn(part: Sequence[str]) -> None:
-            for lane in part:
-                queue.keep_reading(lane, sent[lane].isoformat(), turn=_stamp(clock()))
+        def again(lane: str) -> str:
+            """The one kept day of the lane whose last check is the oldest."""
+            kept = held.get(lane, {})
+            checked = kept.get("checked", {})
+            return min(
+                kept.get("days", ()),
+                key=lambda day: (checked.get(day, ""), day),
+                default="",
+            )
 
+        def read_again(lane: str) -> Sequence[str]:
+            """The days the full reading of this lane's proof already covers."""
+            full = held.get(lane, {}).get("full", {})
+            return full.get("days", ()) if full.get("id") == proofs.get(lane) else ()
+
+        turns = {lane: again(lane) for lane in sent}
         first = True
         while parts and remaining() > 0:
             part = parts.pop(0)
-            # The part that has the whole step takes its turn as it begins, so a step that is stopped starves nobody.
-            # A later part takes it only once it was read or failed on its own: cut by the deadline, it keeps its place.
-            if first:
-                took_turn(part)
+            # A later part takes its turn only once it was read or failed on its own: cut by the deadline, it keeps
+            # its place.
             whole = False
+            #: The lanes of which a day or a row of this step was not saved: no mark of theirs moves.
+            unsaved: set[str] = set()
             since = min(sent[lane] for lane in part).astimezone(UTC)
             try:
                 for low, high in _spans(min(since.replace(microsecond=0), mark), mark):
@@ -388,7 +449,11 @@ class HandlerRecordReading:
                         lane
                         for lane in part
                         if sent[lane] <= high
-                        and day not in held.get(lane, {}).get("days", ())
+                        and (
+                            day not in held.get(lane, {}).get("days", ())
+                            or day == turns[lane]
+                            or (lane in proofs and day not in read_again(lane))
+                        )
                     ]
                     if not need:
                         continue
@@ -396,12 +461,15 @@ class HandlerRecordReading:
                     ended = high.replace(hour=23, minute=59, second=59) == high
                     final = day if ended and mark - high >= seal else None
                     for lane in need:
-                        queue.keep_reading(
+                        if not keep(
                             lane,
-                            sent[lane].isoformat(),
                             rows=[r for r in rows if str(r.get("row_lane")) == lane],
                             day=final,
-                        )
+                            checked={day: _stamp(clock())},
+                            full=proofs.get(lane, ""),
+                            full_day=final,
+                        ):
+                            unsaved.add(lane)
             except _AnswerTooLargeError as exc:
                 if len(part) > 1 and not exc.over_rows:
                     half = len(part) // 2
@@ -413,7 +481,18 @@ class HandlerRecordReading:
             else:
                 whole = True
                 for lane in part:
-                    queue.keep_reading(lane, sent[lane].isoformat(), upto=_stamp(mark))
+                    if lane not in unsaved:
+                        keep(
+                            lane,
+                            upto=_stamp(mark),
+                            done=step,
+                            full=proofs.get(lane, ""),
+                            full_upto=_stamp(mark) if lane in proofs else "",
+                        )
+                if unsaved:
+                    sys.stderr.write(
+                        f"lane-rows: rows of {len(unsaved)} sent lanes were read and not saved\n"
+                    )
             if not first and (whole or remaining() > 0):
                 took_turn(part)
             first = False
@@ -430,9 +509,17 @@ class HandlerRecordReading:
         def read(sent: Mapping[str, datetime]) -> dict[str, ModelSendReading]:
             found: dict[str, ModelSendReading] = {}
             stored = queue.readings(sent)
+            rows_now = queue.rows()
+            step = queue.document(READING_STEP_KEY)
             for lane, at in sent.items():
                 kept = stored.get(lane, {})
                 if kept.get("sent") != at.isoformat() or not kept.get("upto"):
+                    continue
+                if not step or kept.get("done") != step:
+                    continue
+                if kept.get("send_no", 0) != int(
+                    rows_now.get(lane, {}).get("send_no", 0)
+                ):
                     continue
                 reading = send_reading(
                     at, list(kept["rows"].values()), end_kind=_end_identity
@@ -441,10 +528,96 @@ class HandlerRecordReading:
                     sys.stderr.write(f"lane-rows: {lane} has a row with no time\n")
                     continue
                 upto = datetime.fromisoformat(kept["upto"].replace("Z", "+00:00"))
-                found[lane] = reading.model_copy(update={"upto": upto})
+                full = kept.get("full", {})
+                found[lane] = reading.model_copy(
+                    update={
+                        "upto": upto,
+                        "full_id": full.get("id", "") if full.get("upto") else "",
+                    }
+                )
             return found
 
         return read
+
+    @staticmethod
+    def read_line(
+        queue: FloorFillQueue,
+        lane: str,
+        sent_at: datetime,
+        deadline: datetime,
+        *,
+        config: Mapping[str, Any],
+        environ: Mapping[str, str],
+        now: Callable[[], datetime],
+    ) -> ModelLastLook | None:
+        """The last look at one line: its rows from the last moment covered up to now, that second included, joined
+        with the stored ones and read by today's reader. None when it could not be read whole by ``deadline``; what was
+        read is kept either way."""
+        from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+            _end_identity,
+        )
+
+        command = shlex.split(environ.get(str(config["command_env"]), ""))
+        if not command:
+            sys.stderr.write(f"lane-rows: {config['command_env']} is not set\n")
+            return None
+        argv = [*command, *map(str, config["command_args"])]
+
+        def remaining() -> float:
+            return (deadline - now().astimezone(UTC)).total_seconds()
+
+        sent = sent_at.isoformat()
+        send_no = int((queue.row(lane) or {}).get("send_no", 0))
+        kept = queue.readings([lane]).get(lane, {})
+        same = (kept.get("sent"), kept.get("send_no", 0)) == (sent, send_no)
+        covered = kept.get("upto") if same else ""
+        since = (
+            datetime.fromisoformat(covered.replace("Z", "+00:00"))
+            if covered
+            else sent_at.astimezone(UTC).replace(microsecond=0)
+        )
+        mark = now().astimezone(UTC).replace(microsecond=0)
+        try:
+            for low, high in _spans(min(since, mark), mark):
+                rows = _send_rows(config, argv, [lane], low, high, remaining)
+                if not queue.keep_reading(
+                    lane,
+                    sent,
+                    send_no=send_no,
+                    rows=[r for r in rows if str(r.get("row_lane")) == lane],
+                ):
+                    return None
+        except LaneQueueInputError as exc:
+            sys.stderr.write(f"lane-rows: last look at {lane} not read: {exc}\n")
+            return None
+        if not queue.keep_reading(lane, sent, send_no=send_no, upto=_stamp(mark)):
+            return None
+        stored = list(queue.readings([lane])[lane]["rows"].values())
+        return last_reading(sent_at, stored, end_kind=_end_identity)
+
+    @staticmethod
+    def last_reading(
+        sent_at: datetime, rows: Sequence[Mapping[str, Any]], *, end_kind: EndKind
+    ) -> ModelLastLook | None:
+        """What the rows of one lane say for a last look: today's reading, and the newest end of the lane of any run."""
+        reading = send_reading(sent_at, rows, end_kind=end_kind)
+        if reading is None:
+            return None
+        ends = [
+            (when, end_kind(row))
+            for row in rows
+            if str(row["row_type"]) == "TERMINAL"
+            and (when := _when(row)) is not None
+            and when > sent_at
+        ]
+        newest = max((when for when, _ in ends), default=None)
+        return ModelLastLook(
+            reading=reading,
+            lane_end_at=newest,
+            lane_end_kinds=tuple(
+                sorted({kind for when, kind in ends if when == newest})
+            ),
+        )
 
 
 _stamp = HandlerRecordReading.stamp
@@ -460,3 +633,5 @@ _ends_at = HandlerRecordReading.ends_at
 _send_rows = HandlerRecordReading.send_rows
 read_sends = HandlerRecordReading.read_sends
 stored_reader = HandlerRecordReading.stored_reader
+read_line = HandlerRecordReading.read_line
+last_reading = HandlerRecordReading.last_reading

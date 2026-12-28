@@ -65,7 +65,11 @@ def full_reader(
             lease_ttl_seconds=600,
         )
         read_sends(queue, sent, {"seal_seconds": 900, **config}, environ, now)
-        return stored_reader(queue)(sent)
+        # Read from the send up to now for this answer: every row was read after any proof in it.
+        return {
+            lane: each.model_copy(update={"upto": None})
+            for lane, each in stored_reader(queue)(sent).items()
+        }
 
     return read
 

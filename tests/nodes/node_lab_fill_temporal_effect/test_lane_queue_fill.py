@@ -926,6 +926,7 @@ def _plan_after(
     restarts: int = 0,
     extra_env: dict[str, str] | None = None,
     kind: str = "",
+    sibling_waits: bool = True,
 ) -> tuple[lane_queue.ModelLaneQueuePlan, InMemoryFloorStateStore]:
     """The queue-plan verb over a store whose q-a was placed an hour ago and closed, with ``rows`` as the ledger."""
     cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
@@ -952,6 +953,10 @@ def _plan_after(
     queue = HandlerFloorFillWorkQueue(
         store=store, now=lambda: sent_at, lease_ttl_seconds=600
     )
+    if not sibling_waits:
+        # A never-started line of q-a's ticket goes before a second start; it is out of the way here.
+        assert queue.lease("q-b", "old-run")
+        assert queue.refuse("q-b", "old-run", "not under test")
     for _ in range(restarts + 1):
         assert queue.lease("q-a", "old-run")
         assert queue.mark_started("q-a", "old-run")
@@ -964,6 +969,9 @@ def _plan_after(
         **(extra_env or {}),
     }
     # The pass before this one: its plan read q-a as crashed and its reading step kept the rows the plan judges.
+    _read_as_the_pass_before(store, cfg, environ, crashed=("q-a",))
+    # It kept the crash with the send, and its reading step then read every row of the send again.
+    assert _run(["queue-plan", *root], store, environ) == 0
     _read_as_the_pass_before(store, cfg, environ, crashed=("q-a",))
     capsys.readouterr()
     assert _run(["queue-plan", *root], store, environ) == 0
@@ -982,6 +990,20 @@ def _terminal(at: datetime, outcome: str, text: str = CRASH_TEXT) -> dict[str, s
 
 def _claim(at: datetime) -> dict[str, str]:
     return _ledger_row("CLAIM", "q-a", at, "ticket=OMN-1")
+
+
+def test_a_second_start_waits_behind_a_first_start_of_its_ticket(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), "failed"),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows)
+    assert "q-b" in plan.take
+    assert "q-a" not in plan.take
+    assert _row_of(store, now)["state"] == "released"
 
 
 def test_a_lane_that_crashed_after_its_resend_is_refused_with_the_count(
@@ -1159,11 +1181,12 @@ def test_a_lane_that_ended_unfinished_is_sent_again_once(
         _claim(now - timedelta(minutes=50)),
         _terminal(now - timedelta(minutes=40), outcome, text),
     ]
-    plan, store = _plan_after(tmp_path, capsys, rows)
+    plan, store = _plan_after(tmp_path, capsys, rows, sibling_waits=False)
     assert "q-a" in plan.take
     assert plan.already_claimed == ()
     row = _row_of(store, now)
-    assert row["restarts"] == 1
+    # The re-send is counted once, when it is launched.
+    assert (row["restarts"], row["second"]["charge"]) == (0, {"restarts": 1})
     assert plan.never_started == ("q-a",)
 
 

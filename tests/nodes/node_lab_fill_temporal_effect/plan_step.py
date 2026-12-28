@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+import inspect
+from typing import Any
+
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_sent_lines import (
     CONFLICT_REASON,
     HELD_REASON,
@@ -16,10 +19,21 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueuePlan,
     ModelLaneQueueSettings,
     SendReader,
-    launch_tick,
     read_lines,
     retire_line,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    launch_tick as _launch_tick,
+)
+
+
+def launch_tick(*args: Any, **more: Any) -> Any:
+    """The launch step for tests that are not about the reading of the record: the last look before a second start
+    finds what the plan found."""
+    if "last_look" in inspect.signature(_launch_tick).parameters:
+        more.setdefault("last_look", lambda *_: True)
+    return _launch_tick(*args, **more)
+
 
 __all__ = [
     "CONFLICT_REASON",

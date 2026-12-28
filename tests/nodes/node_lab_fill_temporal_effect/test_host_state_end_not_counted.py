@@ -99,6 +99,8 @@ class _Lab:
             BOUNDS,
             start_by=T0 + timedelta(days=1),
             now=lambda: self.now,
+            # Not about the reading of the record: the last look finds what the plan found.
+            last_look=lambda *_: True,
         )
 
     def row(self) -> dict[str, object]:

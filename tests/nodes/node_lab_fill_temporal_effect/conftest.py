@@ -4,8 +4,12 @@
 
 from __future__ import annotations
 
+import importlib.util
+import sys
+import types
 from collections.abc import Mapping
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -13,6 +17,41 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fi
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
 )
+
+# On a tree without these modules the folder must still be collected, so that a test fails there on
+# what the pass does and not on an import. Where a module exists, nothing is replaced.
+_NODE = "omnimarket.nodes.node_lab_fill_temporal_effect"
+_NEW_MODULES = (
+    f"{_NODE}.handlers.handler_record_reading",
+    f"{_NODE}.handlers.handler_sent_lines",
+    f"{_NODE}.models.model_send_reading",
+    f"{_NODE}.models.model_sent_line",
+)
+_NEW_NAMES = {
+    f"{_NODE}.handlers.lane_queue": ("SendReader", "LineReader", "LastLook"),
+    f"{_NODE}.runtime_lane_queue_fill": ("_end_identity",),
+}
+
+
+def _stand_in(name: str) -> types.ModuleType:
+    def missing(attribute: str) -> MagicMock:
+        if attribute.startswith("__"):
+            raise AttributeError(attribute)
+        return MagicMock(name=f"{name}.{attribute}")
+
+    module = types.ModuleType(name)
+    module.__dict__["__getattr__"] = missing
+    return module
+
+
+for _name in _NEW_MODULES:
+    if importlib.util.find_spec(_name) is None:
+        sys.modules[_name] = _stand_in(_name)
+for _name, _wanted in _NEW_NAMES.items():
+    _module = importlib.import_module(_name)
+    for _attribute in _wanted:
+        if not hasattr(_module, _attribute):
+            setattr(_module, _attribute, MagicMock(name=f"{_name}.{_attribute}"))
 
 
 @pytest.fixture(autouse=True)

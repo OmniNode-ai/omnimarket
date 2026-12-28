@@ -88,6 +88,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_sent_line impor
 if TYPE_CHECKING:
     from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
         FloorFillQueue,
+        LineReader,
     )
 
 HELD_REASON = "no claim, end or failed start read after the send"
@@ -120,6 +121,63 @@ def judge_sent_line(
         EnumSentLineVerdict.STARTED
         if best_priority >= 2
         else EnumSentLineVerdict.FAILED
+    )
+
+
+def second_start_stands(
+    ground: str,
+    sent_at: datetime,
+    proof_at: datetime,
+    proof_code: int,
+    proof_identity: str,
+    claim_at: datetime | None,
+    end_at: datetime | None,
+    end_kinds: tuple[str, ...],
+    failed_at: datetime | None,
+    failed_codes: tuple[int, ...],
+    lane_end_at: datetime | None,
+    lane_end_kind: str,
+) -> bool:
+    claim_present = claim_at is not None and claim_at > sent_at
+    end_present = end_at is not None and end_at > sent_at
+    failed_present = failed_at is not None and failed_at > sent_at
+    lane_present = lane_end_at is not None and lane_end_at > sent_at
+    if ground == "end":
+        return (
+            end_present
+            and end_at == proof_at
+            and end_kinds == (proof_identity,)
+            and lane_present
+            and lane_end_at == proof_at
+            and lane_end_kind == proof_identity
+            and (claim_at is None or not claim_present or claim_at < proof_at)
+            and (failed_at is None or not failed_present or failed_at <= proof_at)
+        )
+    if ground == "failed":
+        return (
+            (failed_at is None or not failed_present or failed_at <= proof_at)
+            and (
+                not failed_present
+                or failed_at != proof_at
+                or failed_codes == (proof_code,)
+            )
+            and (claim_at is None or not claim_present or claim_at < proof_at)
+            and (end_at is None or not end_present or end_at < proof_at)
+        )
+    if ground == "refused":
+        return (
+            not claim_present
+            and not end_present
+            and (not failed_present or failed_codes == (proof_code,))
+        )
+    return False
+
+
+def proof_id(second: Mapping[str, Any]) -> str:
+    """Names the send and the proof a second start rests on; another proof or another send is another name."""
+    return "/".join(
+        str(second.get(key, ""))
+        for key in ("send_no", "ground", "at", "code", "identity")
     )
 
 
@@ -230,7 +288,10 @@ class HandlerSentLines:
             and "send_no" in row
             and (
                 queue.unresolved(row)
-                or (lane in crashed and row.get("state") == queue.state_done)
+                or (
+                    (lane in crashed or row.get("crash"))
+                    and row.get("state") == queue.state_done
+                )
             )
             and queue.live_holder(row) is None
             # A line closed without a placement was never sent by that closing.
@@ -254,9 +315,16 @@ class HandlerSentLines:
         It never fails the pass that runs it, whose lines are already placed; what it did not read is read later."""
         try:
             crashed = json.loads(queue.document(CRASHED_KEY) or "[]")
-            sent = _sends_to_read(queue, queue.rows(), crashed)
+            rows = queue.rows()
+            sent = _sends_to_read(queue, rows, crashed)
             if sent:
-                read_sends(queue, sent, config, environ, now, deadline)
+                proofs = {
+                    lane: proof_id(second)
+                    for lane in sent
+                    if (second := rows[lane].get("second"))
+                    and second.get("send_no") == int(rows[lane].get("send_no", 0))
+                }
+                read_sends(queue, sent, config, environ, now, deadline, proofs=proofs)
         except Exception as exc:
             sys.stderr.write(f"lane-rows: reading step failed: {type(exc).__name__}\n")
 
@@ -315,6 +383,23 @@ class HandlerSentLines:
         start is stored by the write that disposes of the line. A line sent before sends were numbered is not looked at."""
         sent = _sends_to_read(queue, rows, crashed)
         found = send_reader(sent) if sent else {}
+
+        def verified(
+            lane: str,
+            send_no: int,
+            reading_full: str,
+            fresh: bool,
+            proof: Mapping[str, Any],
+        ) -> tuple[bool, bool]:
+            """Keep the proof with the send; answers whether every row since the send was read again after it, and
+            whether the same proof was already kept by an earlier pass. A reading taken for this answer is such a
+            reading itself."""
+            second = {**proof, "send_no": send_no}
+            waited = rows[lane].get("second") == second
+            if not queue.mark_second(lane, send_no, proof):
+                return False, waited
+            return fresh or reading_full == proof_id(second), waited
+
         verdicts: dict[str, _SentVerdict] = {}
         crashes: dict[str, _JudgedCrash] = {}
         holding: list[ModelHolding] = []
@@ -334,6 +419,16 @@ class HandlerSentLines:
                 continue
             evidence = reading.evidence
             proofs = list(reading.proofs)
+            # The proof kept with the send stays one when the bounded reading that gave it no longer reaches it.
+            kept = row.get("second") or {}
+            if kept.get("send_no") == send_no and kept.get("ground") != "end":
+                proofs.append(
+                    ModelFailedProof(
+                        at=datetime.fromisoformat(kept["at"]),
+                        code=kept["code"],
+                        said=kept["said"],
+                    )
+                )
             if (ended_on_host := host_state.get(lane)) is not None:
                 stamp, status = ended_on_host
                 proofs.append(ModelFailedProof(at=stamp, code=75, said=status))
@@ -373,6 +468,13 @@ class HandlerSentLines:
             # A crash counts only as the newest event of this send.
             crash = crashed.get(lane)
             newest = ended and crash is not None and end_at == crash
+            # An end at the instant of a claim is not newer than it: nothing is started a second time on it.
+            unclaimed = (
+                evidence.claim_at is None
+                or end_at is None
+                or evidence.claim_at <= at
+                or evidence.claim_at < end_at
+            )
             if unresolved:
                 verdict = judge_sent_line(
                     ModelSentLine(started_at=at, clock_passed=passed), evidence
@@ -390,9 +492,39 @@ class HandlerSentLines:
                     lane, send_no, queue.start_started
                 ):
                     continue
-                verdicts[lane] = _SentVerdict(send_no, verdict, proof)
-            if newest and crash is not None:
-                crashes[lane] = _JudgedCrash(send_no, crash)
+                if verdict is EnumSentLineVerdict.FAILED and proof is not None:
+                    whole, waited = verified(
+                        lane,
+                        send_no,
+                        reading.full_id,
+                        reading.upto is None,
+                        {
+                            "ground": "failed",
+                            "at": proof.at.isoformat(),
+                            "code": proof.code,
+                            "said": proof.said,
+                        },
+                    )
+                    if whole:
+                        verdicts[lane] = _SentVerdict(send_no, verdict, proof)
+                    elif waited and passed:
+                        holding.append(ModelHolding(lane, send_no, CUT_REASON, at))
+                else:
+                    verdicts[lane] = _SentVerdict(send_no, verdict, proof)
+            if newest and unclaimed and crash is not None:
+                whole, _ = verified(
+                    lane,
+                    send_no,
+                    reading.full_id,
+                    reading.upto is None,
+                    {
+                        "ground": "end",
+                        "at": crash.isoformat(),
+                        "identity": next(iter(reading.end_kinds), ""),
+                    },
+                )
+                if whole:
+                    crashes[lane] = _JudgedCrash(send_no, crash)
         if on_holding is not None and holding:
             on_holding(tuple(holding))
         for each in holding:
@@ -400,6 +532,42 @@ class HandlerSentLines:
                 verdicts.pop(each.lane, None)
                 crashes.pop(each.lane, None)
         return _Judged(verdicts, crashes)
+
+    @staticmethod
+    def last_look(
+        queue: FloorFillQueue,
+        lane: str,
+        placer: str,
+        *,
+        read_line: LineReader,
+        deadline: datetime,
+    ) -> bool:
+        """Whether a second start of ``lane`` still stands on what the record holds now. The kept state is no
+        permission: the whole right is read again here, and without it the line is held with its send open."""
+        row = queue.row(lane) or {}
+        kept = row["second"]
+        sent_at = datetime.fromisoformat(str(row["started_at"]))
+        found = read_line(queue, lane, sent_at, deadline)
+        if found is not None:
+            reading = found.reading
+            identity = str(kept.get("identity", ""))
+            if second_start_stands(
+                str(kept["ground"]),
+                sent_at,
+                datetime.fromisoformat(kept["at"]),
+                int(kept.get("code", 0)),
+                identity,
+                reading.evidence.claim_at,
+                reading.evidence.end_at,
+                reading.end_kinds,
+                reading.evidence.failed_at,
+                tuple(sorted({each.code for each in reading.proofs})),
+                found.lane_end_at,
+                found.lane_end_kinds[0] if len(found.lane_end_kinds) == 1 else "?",
+            ):
+                return True
+        queue.unverify(lane, placer)
+        return False
 
     @staticmethod
     def dispose_failed_start(
@@ -688,7 +856,6 @@ class HandlerSentLines:
         every_claim = set(claimed)
         why = why or {}
         notes = notes or {}
-        claimed = set(claimed) - crashed.keys()
         settle = timedelta(seconds=bounds.settle_seconds)
         grace = timedelta(seconds=bounds.claim_grace_seconds)
         lookback = timedelta(seconds=bounds.claim_lookback_seconds)
@@ -696,9 +863,42 @@ class HandlerSentLines:
         gave_up: list[str] = []
         # One reading of the queue answers every question below: the live store answers a key at a time (722 keys took 24 s).
         rows = queue.rows()
+        claimed = set(claimed) - crashed.keys()
         # Kept for the reading step, which runs after the place step of this pass.
         queue.put_document(CRASHED_KEY, json.dumps(sorted(crashed)))
         changed: list[str] = []
+        # A crash the bounded reading sees of a numbered send is kept with it at once, and leaves only when disposed of.
+        for lane, at in crashed.items():
+            row = rows.get(lane) or {}
+            if "send_no" not in row or not row.get("started_at"):
+                continue
+            if at <= datetime.fromisoformat(str(row["started_at"])):
+                continue
+            if queue.keep_crash(
+                lane,
+                int(row["send_no"]),
+                {
+                    "at": at.isoformat(),
+                    "why": why.get(lane, "crashed"),
+                    "note": dict(notes.get(lane, {})),
+                },
+            ):
+                rows[lane] = queue.row(lane) or {}
+        kept_crashes = {
+            lane: crash
+            for lane, row in rows.items()
+            if (crash := row.get("crash"))
+            and crash.get("send_no") == int(row.get("send_no", 0))
+        }
+        crashed = {
+            **{
+                lane: datetime.fromisoformat(crash["at"])
+                for lane, crash in kept_crashes.items()
+            },
+            **crashed,
+        }
+        why = {**{lane: c["why"] for lane, c in kept_crashes.items()}, **why}
+        notes = {**{lane: c["note"] for lane, c in kept_crashes.items()}, **notes}
         _plan_old_sends(
             queue,
             rows,
@@ -767,7 +967,7 @@ class HandlerSentLines:
                 row.get("state") != queue.state_done
                 or age is None
                 or judged.at <= now - age
-                or not crash_age < lookback
+                or not (crash_age < lookback or lane in kept_crashes)
             ):
                 continue
             send_no = judged.send_no
@@ -863,7 +1063,9 @@ class HandlerSentLines:
         pr_merged: list[str] = []
         pr_closed: list[str] = []
         held_draft: list[str] = []
-        waiting = queue.pending(rows)
+        # First starts come first when places are chosen: a second start gets only what is left.
+        second = {lane for lane, row in rows.items() if queue.second_start(row)}
+        waiting = tuple(sorted(queue.pending(rows), key=lambda lane: lane in second))
         marked = [lane for lane in (*gave_up, *waiting) if queue.is_p0(lane)]
         for lane in waiting:
             if lane in take:
@@ -883,7 +1085,7 @@ class HandlerSentLines:
                 ):
                     already.append(lane)
                 continue
-            started = _age(row, "started_at", now)
+            started = None if lane in second else _age(row, "started_at", now)
             if started is not None and started < settle:
                 unsettled.append(lane)
                 continue
@@ -908,17 +1110,17 @@ class HandlerSentLines:
                     _told(on_refused, queue, lane, str(exc))
                     malformed.append(lane)
                 continue
-            second = second_lane_prs(line.brief)
-            held = not prs.isdisjoint(second) if second else line.ticket in tickets
+            other = second_lane_prs(line.brief)
+            held = not prs.isdisjoint(other) if other else line.ticket in tickets
             if held or not queue.lease(lane, placer, send_no=send_no):
                 continue
             if started is not None:
                 queue.clear_started(lane, placer)
             take.append(lane)
             tickets.add(line.ticket)
-            prs.update(named_prs(line.pr, line.brief), second)
-        # A resumed lease of an ordinary line never starts ahead of a P0 one.
-        take.sort(key=lambda lane: lane not in marked)
+            prs.update(named_prs(line.pr, line.brief), other)
+        # A resumed lease of an ordinary line never starts ahead of a P0 one, nor a second start ahead of a first.
+        take.sort(key=lambda lane: (lane in second, lane not in marked))
         # A line another lane claimed, or whose pull request merged, is finished rather than left unplaced.
         finished = {*take, *already, *pr_merged}
         p0_unplaced = tuple(

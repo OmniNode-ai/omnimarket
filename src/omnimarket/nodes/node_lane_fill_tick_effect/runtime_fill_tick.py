@@ -75,6 +75,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     already_met_reader,
     empty_endings_reader,
     lane_rows,
+    last_look,
     load_queue_config,
     placement_settings,
     runner_placer,
@@ -384,6 +385,7 @@ def lane_launcher(
             empty_endings=empty_endings_reader(config, env, now, queue)
             if plan.take
             else None,
+            last_look=last_look(config, queue, env, now),
         )
 
     return launch

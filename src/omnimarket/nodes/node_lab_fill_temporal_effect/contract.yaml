@@ -151,13 +151,16 @@ lane_queue:
   # Placing does not wait for the reading of the record by lane name. The plan step judges only what the queue stores. A
   # reading step runs after the place step, ends by one deadline (the step's own limit less ledger_append.timeout_seconds, the
   # limit of its last write; no setting names a time for the step itself), keeps the CLAIM, TERMINAL and STATUS rows of each
-  # send and the days it read whole, and takes the lanes in turn. What it reads counts from the next pass on, so a crash
-  # or a refused start is acted on one pass later than when the plan step read it itself. A failed start newer than the
-  # stored reading waits for a reading that reaches it.
-  # Two gaps stay open until the last look before a second start is built. A claim that comes into the record between the
-  # reading and a second start is not seen; that stretch is up to one pass, longer than when the plan step read it itself. And a
-  # day that ended lane_rows.seal_seconds before a reading is kept as read whole: a row that arrives behind it later than that
-  # is not seen, and its line stays held.
+  # send and the days it read whole, and takes the lanes in turn. What it reads counts from the next pass on. A day read
+  # whole is not final: each reading step also reads again the oldest-checked such day of each open send, one a pass.
+  # A second start, whether after a failed start, a crash or a partial end, first only marks its line. The line goes back to
+  # the queue after a full reading from its send to a time after the proof, which may take several passes, and directly before
+  # it is started the pass reads once more from the last covered time and judges the whole right anew. A reading that does not
+  # end in time starts nothing. Lines that start for the first time take the room first. A crash or partial end of a numbered
+  # send is stored with the send when first read and stays until it is acted on. A second start so comes about two passes
+  # later than under the earlier rule.
+  # Two gaps stay open. A row that comes into the record between the last look and the start is not seen. Nor is a row that
+  # arrives behind a day already read again by the full reading, or behind the time the full reading covered.
   # A send carries a number from the roll of this rule on, and only a numbered send is held when no claim of it is read. A
   # line sent before keeps the earlier rule until it is sent again: it may start twice, or stay done without a claim.
   bounds:

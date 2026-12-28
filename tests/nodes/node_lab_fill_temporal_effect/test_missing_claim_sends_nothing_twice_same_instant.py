@@ -89,8 +89,10 @@ def test_missing_claim_sends_nothing_twice_and_one_proof_told_twice_is_one(
 ) -> None:
     once = _passed(_sent(tmp_path / "once", answer), [_HOST])
     twice = _passed(_sent(tmp_path / "twice", answer), [_HOST, _HOST])
-    assert once == twice
     assert json.loads(once)[0] == ["q-a", "q-a"]
+    # One answer that hands a row twice may stand in for a row that never came: it is no reading.
+    assert json.loads(twice)[0] == ["q-a"]
+    assert json.loads(twice)[1]["held_reason"]
 
 
 def test_missing_claim_sends_nothing_twice_on_two_sources_of_one_instant(
@@ -113,7 +115,7 @@ def test_missing_claim_sends_nothing_twice_on_two_sources_of_one_instant(
     assert json.loads(same)[0] == ["q-a", "q-a"]
 
 
-def test_missing_claim_sends_nothing_twice_when_a_claim_is_delivered_twice(
+def test_missing_claim_sends_nothing_twice_when_an_answer_hands_a_claim_twice(
     tmp_path: Path,
 ) -> None:
     claim = _row("CLAIM", "q-a", T0 + timedelta(seconds=10), " | run=r1")
@@ -126,8 +128,9 @@ def test_missing_claim_sends_nothing_twice_when_a_claim_is_delivered_twice(
     end = _row("TERMINAL", "q-a", _AT, _DONE)
     once = _passed(_sent(tmp_path / "once", None), [claim, proof, end])
     twice = _passed(_sent(tmp_path / "twice", None), [claim, claim, proof, end])
-    assert once == twice
+    assert json.loads(once)[1]["start"] == "started"
     assert json.loads(twice)[0] == ["q-a"]
+    assert json.loads(twice)[1]["start"] == "unresolved"
 
 
 def test_missing_claim_sends_nothing_twice_on_two_claims_of_one_instant(
