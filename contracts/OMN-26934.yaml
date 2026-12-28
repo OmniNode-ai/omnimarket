@@ -7,6 +7,14 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 delivers: [AC4]
+context:
+  ac_binding_provenance:
+    dod-omn26934-ac4:
+    - label: AC4
+      criterion_hash: 10e8004699e824102edb2a5ef83f9b7a4f1a2f9166c57a1c2d8854ab94863f7a
+      proposed_by: lane=q-rsd-donereader-2235
+      accepted_by: lane=q-rsd-donecheck-0110
+      accepted_at: '2026-12-28T02:51:00Z'
 requirements:
   - id: req-omn26934-delivered-by
     statement: A change that delivers part of a multi-repository ticket binds the other criteria as delivered by their own changes.
