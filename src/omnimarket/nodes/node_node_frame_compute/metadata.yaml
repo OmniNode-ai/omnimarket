@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_node_frame_compute
+version: 0.1.0
+description: Write a node's models, handler and plain typed decisions without a body from one protocol with full types.
+entry_points:
+  onex.nodes:
+    node_node_frame_compute: omnimarket.nodes.node_node_frame_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+- pydantic>=2.0
+license: MIT
+authors:
+- OmniNode Team
+tags:
+- compute
+pack: operator_tooling
+display_name: Node Frame Compute
+node_role: compute

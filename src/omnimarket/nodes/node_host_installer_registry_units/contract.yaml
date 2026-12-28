@@ -120,6 +120,38 @@ command_line:
   defaults: {}
 # After a successful install, the unit's branch-install revision folders that no install record, rendered unit file,
 # kept previous copy or live process names are removed; this many of the newest of them are kept besides (OMN-26097).
+# OMN-28581: what the host reconcile (node_host_reconcile_effect) does with these units on every lab host. One host
+# (the holder of sweeping_role, else the first such host of the lab host table) compares every unit on every available
+# host without an excluded role, sends one MSG to report_to for each host with a difference or an unread unit, and
+# installs a stale unit only when it may be restarted by itself.
+# A unit under carries_other_work (cluster agent, containers, model servers, runners, long-running serves) or named in
+# external_installers is never installed by it, only reported.
+host_units_reconcile:
+  sweeping_role: desired-publisher
+  report_to: orchestrator
+  excluded_roles: [launcher]
+  installable_kinds: [registry_module_tick]
+  ssh_connect_timeout_s: 10
+  read_timeout_s: 600
+  install_timeout_s: 900
+  remote_path_prefix: "$HOME/.local/bin"
+  carries_other_work:
+    cluster_rollout: [lab-rollout, stability-rollout]
+    containers: [stability-refresh-serve-systemd]
+    lane_runners:
+      - host-drift-owner-dispatch-systemd
+      - lane-dispatch-systemd
+      - lab-fill-tick-systemd
+      - merged-change-runner-read-systemd
+    long_running_serves:
+      - work-ledger-serve-systemd
+      - temporal-server-systemd
+      - temporal-worker-systemd
+      - agent-message-relay-systemd
+      - test-selector-collect-serve-systemd
+  # Installers outside this contract that the reconcile never runs.
+  external_installers: [k3s-agent-systemd]
+
 branch_installs:
   extra_revisions_kept: 0
 # A project with a lock runs from <project>/.venvs/<fingerprint of lock, project file and interpreter>, built once, made
@@ -324,59 +356,6 @@ units:
     launchd_root: .local/state/omni/hook-cloud-send
     # The tick's own budget is 200 s (a store read is up to 30 s of it); this bound ends a tick whose budget did not.
     run_timeout_s: 280
-  # OMN-27000 phase 2: the lab forwarder of the via-lab route (node_hook_cloud_forward_effect), on the dev runtime host. Each tick
-  # reads the hook_cloud_forward settings and the machine's hook_cloud_capture route from the store, reads the lab broker's hook
-  # event topic from the offsets it keeps under ONEX_STATE_DIR, keeps the named hosts' events on disk and drains the released
-  # ones to the cloud dev batch ingest door. The broker login is the dev lane's, read from the host's machine identity file by
-  # the two variable names the settings hold; the door token is a file reference the settings hold.
-  hook-cloud-forward-systemd:
-    platform: systemd
-    kind: registry_module_tick
-    label: onex-hook-cloud-forward
-    template: templates/onex-registry-module-tick.service.tmpl
-    timer_template: templates/onex-registry-module-tick.timer.tmpl
-    schedule:
-      start_interval: 60
-      run_timeout_s: 240
-      run_at_load: true
-      description: every 60 s and at load
-    registry_project: omnimarket
-    tick_no_sync: true
-    interpreter_candidates:
-      - /usr/bin/python3.12
-      - /usr/bin/python3.13
-      - /usr/local/bin/python3.13
-    module: omnimarket.nodes.node_hook_cloud_forward_effect.runtime_hook_cloud_forward_tick
-    entry_file: src/omnimarket/nodes/node_hook_cloud_forward_effect/runtime_hook_cloud_forward_tick.py
-    project_path_override:
-      request_field: project_path
-      requires: clean git checkout that carries entry_file
-    environment_path_overrides:
-      - ONEX_SKILL_OVERLAY_ROOTS
-      - ONEX_HOOK_CLOUD_FORWARD_SPOOL_DIR
-    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
-    # OMN-27051 (operator rulings 2026-12-08T13:10:12Z and 13:15:15Z): the broker login is no longer loaded from the host env
-    # file by an EnvironmentFile line. The unit starts through the host store reader, which signs in with the host's bootstrap
-    # identity file, reads the two login names from these store keys under the host prefix and hands them to the program;
-    # the program starts only when both answer. The hook_cloud_forward setting source_sasl_username_env /
-    # source_sasl_password_env names these two variables.
-    store_environment:
-      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
-      interpreter: /usr/bin/python3
-      identity_file: .omnibase/.env
-      folder: /shared/env
-      timeout_s: 10
-      names:
-        HOOK_CLOUD_FORWARD_BROKER_USERNAME: "{host_prefix}_HOOK_CLOUD_FORWARD_BROKER_USERNAME"
-        HOOK_CLOUD_FORWARD_BROKER_PASSWORD: "{host_prefix}_HOOK_CLOUD_FORWARD_BROKER_PASSWORD"
-    environment:
-      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
-      OMNIBASE_PATH: "{registry_root}"
-      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
-      # The spool is named by its own variable, so no host file spells it.
-      ONEX_HOOK_CLOUD_FORWARD_SPOOL_DIR: "{registry_root}/.onex_state/hook_cloud_forward"
-    evidence_file: .local/state/omni/hook-cloud-forward/last-run.json
-    state_directory: .onex_state/hook-cloud-forward
   # OMN-27910: the delegation cloud forwarder (node_delegation_cloud_forward_effect), beside the runtime whose runs it carries.
   # Each tick reads the delegation_cloud_forward settings from the store, reads the runtime's delegation terminal topics from
   # the offsets it keeps in its spool under the unit's state directory, keeps the one named tenant's terminals and drains them to the cloud batch ingest door
@@ -917,6 +896,35 @@ units:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
     evidence_file: .local/state/omni/lane-ctx-ledger-dedupe/last-run.json
     state_directory: .onex_state/lane-ctx-ledger-dedupe
+  # The customer plugin (onex@omninode-tools) on a Linux lab host (OMN-26902): once an hour and at load one tick reads the
+  # default branch of its marketplace from the registry's omniclaude clone and moves the installed entry to the version that
+  # branch declares, with the staged manifest check and the kept previous tree of node_host_drift_plugin_sync_effect. The
+  # plugin, the clone and the marketplace file are the scheduled_plugin block of that node's contract.
+  customer-plugin-update-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-customer-plugin-update
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      # The node's own contract bound (timeout_ms 900000); far under the hour, so a hung tick ends before the next is due.
+      run_timeout_s: 900
+      run_at_load: true
+      description: every 3600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_host_drift_plugin_sync_effect.runtime_customer_plugin_tick
+    entry_file: src/omnimarket/nodes/node_host_drift_plugin_sync_effect/runtime_customer_plugin_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    evidence_file: .local/state/omni/customer-plugin-update/last-run.json
+    state_directory: .onex_state/customer-plugin-update
   # The lab host's ledger mirror (node_work_ledger_host_mirror_effect, OMN-25537): every 120 s a Linux lab host appends the
   # rows of the ledger of record it has not seen to <registry root>/.onex_state/ledger-mirror/host-ledger-mirror.md (authority rows, 1 day) and host-ledger-rulings.md (rulings and consents, 30 days), read over
   # the bus from the work ledger read node (the unit names the read command and the workspace config root the command resolves

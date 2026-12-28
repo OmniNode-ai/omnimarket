@@ -47,6 +47,13 @@ handler_routing:
       handler:
         name: "HandlerCodeGateDigest"
         module: "omnimarket.nodes.node_code_gate_digest_compute.handlers.handler_code_gate_digest"
+lab_proof_surface:
+  runs_by: command
+  reason: "The onex test-loop command runs this node in process; it subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: compute
   purity: pure
@@ -64,10 +71,18 @@ outputs:
   fingerprint:
     type: str
 runtime_dispatch:
+  # Started by `onex test-loop run`: DelegatedTestLoopPorts calls digest_code_gates in process.
+  # Nothing publishes the command topic.
+  callers:
+    - path: src/omnimarket/delegated_test_loop/loop_ports.py
   command_topic: "onex.cmd.omnimarket.code-gate-digest-requested.v1"
   terminal_events:
     success: "onex.evt.omnimarket.code-gate-digest-completed.v1"
     failure: "onex.evt.omnimarket.code-gate-digest-failed.v1"
+# The request topic has no publisher; the named criterion reads the declared caller.
+caller_owed:
+  ticket: OMN-28363
+  criterion: AC1
 metadata:
   transport_type: inmemory
   description: "Code gate digest — ruff, ruff format and mypy output over one delegated file to a bounded, fingerprinted digest (no external transport)"

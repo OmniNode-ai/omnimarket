@@ -66,7 +66,11 @@ def test_one_json_answer_is_kept_by_the_closers_reader(
 ) -> None:
     root = tmp_path / "evidence" if with_root else None
 
-    _ref, error, checks = _dod(tmp_path, "verified", root).run("OMN-1")
+    call = _dod(tmp_path, "verified", root)
+    # A run hands the reader its stored verification time; this reader is asked directly.
+    call.timeout_seconds = _declared("verify_timeout_s")
+
+    _ref, error, checks = call.run("OMN-1")
 
     assert error is None
     assert [c.status for c in checks] == [EnumCheckStatus.PASS]
@@ -88,6 +92,7 @@ def test_real_run_keeps_its_records_of_a_live_closer_whose_check_is_dry(
     assert outcome.verdict is EnumCloserVerdict.CLOSE
     assert linear.done == ["OMN-1"]
     assert clock.sleeps == [_declared(_WAIT)]
-    assert sources.unrun_max_tries == _declared(_TRIES)
+    assert sources.limits is not None
+    assert sources.limits.unrun_max_tries == _declared(_TRIES)
     assert (tmp_path / "spy.log").read_text().split() == ["collect", "collect"]
     assert not root.exists()

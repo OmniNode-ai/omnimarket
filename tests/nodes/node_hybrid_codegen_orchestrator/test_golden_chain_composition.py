@@ -56,7 +56,6 @@ from omnimarket.codegen.models import (
     ModelCodegenTypecheckOutcome,
     ModelCodegenValidationOutcome,
     ModelFileWriteCommand,
-    ModelFileWriteResult,
     ModelGeneratedCodeValidation,
     ModelLlmGenerateCommand,
     ModelLlmGenerateResult,
@@ -66,6 +65,9 @@ from omnimarket.contract_assembly.models import (
     EnumLintStatus,
     ModelContractAssemblyRequest,
     ModelContractDocument,
+)
+from omnimarket.models.codegen_file_write.model_file_write_result import (
+    ModelFileWriteResult,
 )
 from omnimarket.models.model_codegen_spec import ModelCodegenSpec
 from omnimarket.nodes.node_codegen_file_writer_effect.handlers.handler_codegen_file_writer import (

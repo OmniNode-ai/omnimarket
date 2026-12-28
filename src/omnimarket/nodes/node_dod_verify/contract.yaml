@@ -85,6 +85,19 @@ missing_tool:
     - uv
     - uvx
 
+# OMN-28460: an item recorded tool_not_available is sent, as a lab work unit of
+# node_lab_work_unit_effect, to a pool host that has the tool; only the receipt
+# answering that unit counts. job_argv runs in a checkout of the contract's
+# revision, so a repository whose locked environment lacks this package answers
+# no reading and its item stays not run.
+lab_reading:
+  bus_lane: dev
+  lane: dod-verify-lab-reading
+  collect_window_seconds: 25
+  timeout_seconds: 900
+  wait_slack_seconds: 60
+  job_argv: [uv, run, --frozen, python, -m, omnimarket.nodes.node_dod_verify, lab-item]
+
 descriptor:
   node_archetype: compute
   purity: pure
