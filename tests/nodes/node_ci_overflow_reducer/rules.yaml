@@ -1,0 +1,232 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# The rules the checks in this folder hold the reducer to. Records: code_interface.yaml.
+title: Rules of node_ci_overflow_reducer, as amended
+preamble: |
+  One place for each rule. The records and signatures are in `code_interface.yaml`.
+  No number here is a setting: every limit arrives inside an event.
+
+  "Open" means phase ASKED, RESERVED, STARTED, RUNNING or ENDED. "Closed" means STAYED,
+  ACCEPTED or GAVE_UP. `at` is the time the orchestrator received the cause of an event.
+  The reducer reads no clock, no environment and no setting, and stores no limit (the load
+  keeps the terms it was judged under).
+
+  `running_at` and `closed_at` are the `at` of the event that set them, and each is set once.
+  Every event that closes a record, under any rule, sets `closed_at`.
+sections:
+- name: R1 `fold_host(load, event) -> hosts`
+  text: |
+    A host is over when its load per core is at or over the load bar of the event's terms, or
+    when both CPU pressure and the pressure bar are present and pressure is at or over that bar.
+
+    Two times are stored for a host. `measured_at` is the host's own time exactly as it came
+    (`event.seen_at`); it is used only to decide "newer than the stored one" and against a repeat.
+    `seen_at` is the earlier of `measured_at` and the event's `at`; it is used only for freshness.
+
+    Nothing changes when `event.seen_at` is not newer than the greatest accepted `measured_at`
+    of that host (`load.measured`), or lies more than the reading age (`terms.max_age_seconds`)
+    before `at`, or more than the reading age after `at`. Otherwise the entry of that host is
+    replaced or added, the others are kept, and the entries are sorted by host name.
+- name: R2 `fold_load(load, event) -> load`
+  text: |
+    In this order.
+
+    1. `judged_at` is the greatest `at` of any host event the load took. A host event with an
+       earlier `at` changes nothing at all: not the terms, the hosts, `overtaxed_since` or anything
+       else.
+    2. When the event's terms differ from the load's terms in any field, the load is emptied
+       first (no hosts, no `overtaxed_since`), and the event is then folded. Nothing judged under
+       old terms survives. Only the greatest accepted `measured_at` of each host stays
+       (`load.measured`), apart from whether the host counts: a strictly newer measurement is
+       asked for before that host counts again.
+    3. R1. When R1 changes nothing, the load is unchanged (for other terms see point 2).
+    4. "Enough at a time" means at least `terms.min_hosts` distinct members of
+       `terms.runner_hosts` are over and were seen at most the reading age before the event's
+       `at`. A host that is no member never counts. Enough after R1: `overtaxed_since` stays when
+       it is set and there were also enough before R1 (both judged at the event's `at`), else it
+       becomes `at`. Not enough after R1: `overtaxed_since` becomes none, and `last_recovery_at`
+       becomes `at` when `overtaxed_since` was set.
+    5. A taken event sets `judged_at` to its `at`, stores the terms and the host's `measured_at`.
+- name: R3 `roll_day(today, at) -> day`
+  text: |
+    A later UTC date than `today.day` starts that day with every count zero. The same or an
+    earlier date changes nothing: the day never goes back.
+- name: R4 `fold_asked(state, event) -> records`
+  text: |
+    `asked_from` is the earlier of `ask.asked_at` and the first receipt (`at`), set once; every
+    deadline and the order of records use it. `records` are ordered by (`asked_from`, `ask_id`).
+    The question is stored as it came and compared as it came.
+
+    Known `ask_id` with the same content: only `last_asked_at` moves to `at`; it never goes back.
+    Known `ask_id` with other content: unchanged, and the reduced event carries the `ask_id` but
+    no record.
+
+    Unknown `ask_id`: the question is never taken (nothing is added, the reduced event carries the
+    `ask_id` and no record) when any of these holds:
+
+    - `ask_id` is not a UUID of version 7 (RFC 9562), or its first 48 bits are not exactly
+      `ask.asked_at` in whole milliseconds since 1970 UTC (`asked_at` has whole milliseconds; a
+      finer one is refused at the border);
+    - `ask.asked_at` is not later than `state.asked_floor`, whatever `at` and the limits are now;
+    - `ask.asked_at` is more than `event.max_age_seconds` after `at`.
+
+    A repeat of a known question is not subject to these three.
+
+    A new question that is taken: STAYED with NO_DECISION when `asked_from` is more than
+    `start_limit_seconds` before `at`; else STAYED with SUPERSEDED when any record of the same
+    repository, job and pull request has a higher (workflow run, attempt); else ASKED, and every
+    open record of the same repository, job and pull request with a lower one is closed with
+    SUPERSEDED (ASKED becomes STAYED, the other open phases become GAVE_UP). A closed record gets
+    `closed_at` = `at`.
+- name: R5 `fold_decided(record, offer) -> record`
+  text: |
+    Only an ASKED record that has a backlog changes (a stored FAILED reading is a backlog). Such a
+    record takes over the decision. First match:
+
+    1. The decision goes and has no job, or the job's repository and job key are not those of the
+       question: STAYED, NO_DECISION. This comes before every other match.
+    2. The decision stays: STAYED with its own reason, with or without a job.
+    3. `at` is more than the start limit after `asked_from`: STAYED, NO_DECISION. Exactly at the
+       limit is in time.
+    4. Nobody asked for more than `caller_gone_seconds` (`at - last_asked_at`): STAYED,
+       CALLER_GONE.
+    5. The routed `mode` is OFF: STAYED, SWITCHED_OFF. It is SHADOW: STAYED, SHADOW_ONLY.
+    6. The reason is MACHINES_OVERLOADED and any of these: STAYED, RUNNERS_FREE.
+       - the three records of terms are not equal in every field: those inside the decision, those
+         routed with it (`event.terms`) and those stored in the load;
+       - `overtaxed_since` of the load is not the one in the decision, or is none;
+       - fewer than `terms.min_hosts` distinct members of the routed `terms.runner_hosts` are
+         over with `seen_at` neither after `at` nor more than the reading age before it (R2's
+         "enough", applied without a new host event);
+       - `overtaxed_since` is less than the routed `overload_hold_seconds` before `at`.
+    7. No place is left (places left = the routed `day_limit` minus today's runs): STAYED,
+       DAY_LIMIT.
+    8. Else RESERVED, with `reserved_at` = `at`, `reserved_on` = the offer's day, and
+       `expires_at` = `reserved_at` + the routed `start_limit_seconds`, set once.
+
+    The values routed with the decision (`mode`, `day_limit`, `start_limit_seconds`,
+    `caller_gone_seconds`, `overload_hold_seconds`, `terms`) are the ones used; nothing is taken
+    from the copy inside the decision except as point 6 says. The offer carries the whole present
+    load, taken from the reducer's state in the same commit. `at` may be before the commit. This
+    check at the commit is the one that counts. A STAYED record gets `closed_at` = `at`.
+- name: Backlog
+  text: |
+    `backlog_read` changes only an ASKED record whose backlog is empty, and sets it. Every later
+    reading, newer or older, failed or not, changes nothing (`changed` false). So a decision is made
+    only on the one stored reading. A failed first reading is final for the question: the waiting
+    runs are unknown, the overload signal can still decide, and the job otherwise runs here.
+- name: R6 `fold_start(record, event) -> record`
+  text: |
+    Only RESERVED changes: ACCEPTED and UNKNOWN give STARTED, because the run may exist; REFUSED
+    gives GAVE_UP with START_REFUSED.
+- name: R7 `fold_seen(record, sighting) -> record`, for the run that names this question
+  text: |
+    A sighting counts only when the run's `repository`, `workflow_path`, `event` and `head_commit`
+    match the record's approved job (`record.decision.job`): the repository is the job's; the path
+    without a trailing `@<ref>` is `.github/workflows/<job.workflow_file>`; the event is
+    `workflow_dispatch`; the head commit is the question's. When one of the four is absent the
+    sighting changes nothing; a title alone never makes a run ours.
+
+    Only attempt 1 counts. The first run seen stays the own run; another run id changes nothing;
+    in one batch of `runs_seen` the lower run id is first. An own run that has ended never changes
+    again. RESERVED, STARTED and RUNNING: QUEUED gives STARTED but never moves RUNNING back;
+    IN_PROGRESS gives RUNNING with `running_at` set once to `at`; SUCCESS and FAILURE give ENDED;
+    NO_RESULT gives GAVE_UP with NO_RESULT. GAVE_UP keeps its phase and takes over the run. ASKED,
+    STAYED, ENDED and ACCEPTED are unchanged.
+
+    A run has ended when its status is SUCCESS, FAILURE or NO_RESULT.
+- name: R8 `fold_report(record, event) -> record`
+  text: |
+    The name of a report carries the attempt: `report_name(record, attempt)` is made of the job's
+    `report_prefix`, the question's `tested_commit`, the `ask_id` and the attempt. Only the exact
+    name of attempt 1 is accepted. Only ENDED changes, and only for its own run id: the name
+    present gives ACCEPTED; absent from a complete list gives GAVE_UP with NO_REPORT; absent from a
+    cut list changes nothing and is asked again. An expired report is not among the names.
+- name: R9 `fold_time(record, event) -> record`
+  text: |
+    Open records only, first match:
+
+    1. not asked again for more than `caller_gone_seconds`: CALLER_GONE;
+    2. ASKED more than `start_limit_seconds` after `asked_from`: NO_DECISION;
+    3. RESERVED or STARTED after `expires_at` (exactly at it is in time): START_TOO_LATE;
+    4. RUNNING or ENDED more than `finish_limit_seconds` after `running_at`, or after
+       `reserved_at` when it was never seen in progress: FINISH_TOO_LATE.
+
+    ASKED closes as STAYED, the others as GAVE_UP; `closed_at` = `at`.
+
+    There is no cancel: a run nobody waits for ends by the time limit of its own workflow.
+- name: R10 `is_due(record, event) -> bool`
+  text: |
+    True for RESERVED, STARTED, RUNNING and ENDED. True for GAVE_UP that was reserved, is not
+    START_REFUSED, whose own run is not known to have ended, and whose `reserved_at` is at most
+    `outside_lifetime_minutes` before `at`. False otherwise.
+- name: R11 `is_kept(record, event) -> bool`
+  text: |
+    True for an open record, for a due one, and for one closed at most `keep_minutes` before `at`.
+    `asked_floor` of the state is the greatest `asked_at` of any record ever pruned; it only rises.
+- name: R12 `count_step(today, step) -> day`
+  text: |
+    `step` is the record before, the record after and the price. Becomes RESERVED: one run more.
+    RESERVED becomes START_REFUSED: one run less, only when `reserved_on` is `today.day`. The own
+    run is seen ended for the first time: its minutes times the price are added once, to
+    `today.day`, also when the phase does not change. The day holds two sums: the minutes of a run
+    whose question had already closed when it was seen ended are counted apart from the total, in
+    `closed_estimated_micro_usd`; the others in `estimated_micro_usd`. Everything else: unchanged.
+    The limit counts reservations, on the day current when the reservation was committed.
+- name: R13 `reduce(state, event) -> reduction`
+  text: |
+    First R3 on `today`, with the event's `at`. Then the one fold for the event's kind, and R12 for
+    every record that changed. `time_passed` runs R9 on all records, then R11. `changed` is true
+    exactly when a record was added or its phase or backlog changed; a moved `last_asked_at` or a
+    host report is not a change. `due` is filled on `time_passed` with R10, and on `asked` with the
+    records this event closed as GAVE_UP; else it is empty. `records` and `due` are ordered by
+    (`asked_from`, `ask_id`). An event for an unknown `ask_id` changes no record. `ask_id` of the
+    reduced event is set for every event about one question (`asked`, `backlog_read`, `decided`,
+    `start_answered`, `report_read`). `today` in the reduced event is the rolled one.
+    `state` None means no row yet: an empty load, no records, today's date of `at` with every
+    count zero, and no floor.
+- name: Delivery
+  text: |
+    An event may arrive late or twice. A question starts at most one reservation.
+- name: Parts of the amendment that belong to another part
+  text: |
+    Nothing below is this node's to build.
+
+    | Part | Belongs to |
+    |---|---|
+    | Count distinct run ids of the repository before the threshold (a run on two pages counts once) | orchestrator step that reads the backlog |
+    | The expiry is copied from the record into the start command; the writer checks it by its own clock immediately before the dispatch request, after the look at the branch tip, and the deadline goes into the dispatch transport, which checks it as the last step before it calls the HTTP opener | orchestrator start step, writer |
+    | The values of `ModelDecided` are read by the orchestrator when it routes the decision, not copied from the compute | orchestrator |
+    | The compute copies the terms of the load it read into its decision | decision node |
+    | Before the dispatch the settings are read again: mode not ON, or the whole approved job entry not equal to the record's, sends no command, and `start_answered` UNKNOWN goes to the reducer | orchestrator start step |
+    | REFUSED only when the writer's answer proves that its caller held the claim of the key alone and sent no dispatch request (expired or branch moved, seen before the request), or that GitHub answered the holder's one request with a 4xx other than 408 and 429; a completed dry run and every answer without that proof are UNKNOWN; the answer carries `claim` and `request_sent`, and an answer without them is UNKNOWN | orchestrator, writer |
+    | No `run_cancel` operation, no `cancel_for`, no cancel output | orchestrator, writer |
+    | Superseding cannot recall a command already emitted: at most one further run for each superseded RESERVED question, which can start only until its expiry, stays counted and ends by its workflow's limit. No further guard | accepted bound |
+    | The workflow path is a new gateway field; a row that breaks its record raises in the gateway and gives no answer, so the question stays ASKED until its deadline and the job runs here; a row that is no record at all is dropped | gateway, orchestrator |
+    | The outside workflow takes the report's attempt from its own real attempt number, and the waiting job accepts only attempt 1's name | workflow files |
+    | A host entry is fresh in the decision node when `seen_at` is not after `now` and at most the reading age before it; a non-member never counts; two entries for one host are an unusable load (UNKNOWN) | decision node |
+    | `ask_id` is built as a version 7 UUID whose other free bits come from a SHA-256 over repository, run id, attempt and job; `asked_at` is written by the asker once, in whole milliseconds | asker, gateway, writer |
+    | Accepted price: a real question older than one already pruned runs here | accepted bound |
+    | A missing sighting stops nothing and a missing row can only make the backlog smaller | accepted bound |
+    | The moment between the writer's clock check and its call, and the time GitHub takes, stay open | accepted bound |
+    | A place can stay counted for a start that never happened | accepted bound |
+    | The minutes of runs nobody waits for are counted from the first enabled job; a cancel gets a plan of its own only with that number | accepted price |
+    | The model of the design gets the amendment's faults and runs again | design lane |
+- name: Not settled by the design or the amendment
+  text: |
+    The checks do not choose between the readings of these points.
+
+    - U1: rule R5 point 1 is "before every other match", while the backlog rule says `decided`
+      leaves an ASKED record without a backlog unchanged.
+    - U2: the amendment gives mode OFF and SHADOW no rank among the matches, and says both
+      "a decision that stays keeps its own reason" and "mode OFF gives SWITCHED_OFF". Above it
+      stands after CALLER_GONE, which is one reading; only STAYED is required where matches meet.
+    - U3: a report with other terms whose own reading R1 refuses: R2 says R1's refusal leaves the
+      load unchanged, the amendment says other terms empty it first.
+    - U4: whether emptying the load on other terms writes `last_recovery_at`.
+    - U5: the exact form of the report name with its attempt.
+    - U6: the reason of a RESERVED record, the text of `cause`, and whether a newer sighting of the
+      same status replaces `own_run`.
+    - U7: R13 fills `due` on `asked` for records closed as GAVE_UP; the cancel it may have served is
+      gone.
+    - U8: where the border is that refuses an `asked_at` finer than a millisecond.
