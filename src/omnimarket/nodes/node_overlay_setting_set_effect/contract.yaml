@@ -319,6 +319,14 @@ settable_settings:
     path: queue_low_seconds
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
     first_document: {}
+  # OMN-26962: places of each run for the oldest free lines not marked P0. With the key absent there are none. Set it only
+  # once the readers carry it, as for the keys above.
+  - overlay_id: lane_queue_limits
+    loader_asserted: false
+    key: ordinary_places
+    path: ordinary_places
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
+    first_document: {}
   # OMN-27838: how far back the lab fill reads for a second-reader request and how many lines one pass loads. The set
   # value replaces the record whole and the model needs both keys. With no record the fill loads no reading line.
   - overlay_id: second_reader_limits
