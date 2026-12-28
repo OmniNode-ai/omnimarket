@@ -539,14 +539,16 @@ def test_a_stopped_engine_is_told_first_and_its_folder_goes(data: Path) -> None:
     assert list((data / "root").iterdir()) == []
 
 
+# Each notice is written by its handler at once: a command ended before its last line still leaves what it was told.
 COUNT = (
-    "import signal,time,pathlib\n"
+    "import os,signal,time,pathlib\n"
     "got=[]\n"
-    "signal.signal(signal.SIGINT, lambda *a: got.append(1))\n"
+    "fd=os.open({told!r}, os.O_WRONLY | os.O_CREAT | os.O_APPEND)\n"
+    "signal.signal(signal.SIGINT, lambda *a: (got.append(1), os.write(fd, b'.')))\n"
     "pathlib.Path({up!r}).touch()\n"
     "while not got: time.sleep(0.01)\n"
     "time.sleep(1)\n"
-    "print(len(got))\n"
+    "print('reported')\n"
 )
 TOLD_TWICE = (
     "_send_notice(proc.pid, mode, unit_tmp is not None)",
@@ -564,11 +566,12 @@ def test_the_stop_notice_reaches_the_command_once_past_sudo(
     if fault:
         assert source.count(TOLD_TWICE[0]) == 1
         source = source.replace(*TOLD_TWICE)
-    counts = []
+    turns = []
     for turn in range(4):
         up = data / f"up{turn}"
         script = data / f"count{turn}.py"
-        script.write_text(COUNT.format(up=str(up)), encoding="utf-8")
+        told = data / f"told{turn}"
+        script.write_text(COUNT.format(up=str(up), told=str(told)), encoding="utf-8")
         process = _popen(
             data,
             f"told{turn}",
@@ -578,10 +581,12 @@ def test_the_stop_notice_reaches_the_command_once_past_sudo(
         )
         _wait_for(up)
         process.send_signal(signal.SIGTERM)
-        _, out, end = _end(process)
+        rc, out, end = _end(process)
         assert end["mode"] == mode
-        counts.append(int(out))
-    assert (max(counts) > 1) is fault, counts
+        turns.append((len(told.read_bytes()), rc, out.strip()))
+    assert (max(n for n, _, _ in turns) > 1) is fault, turns
+    if not fault:  # told once, and given the time to report
+        assert turns == [(1, 0, "reported")] * len(turns), turns
 
 
 @live
