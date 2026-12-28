@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, uuid5
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
@@ -23,6 +23,14 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_waiting_report imp
     ModelWaitingReportPlan,
     ModelWaitingReportRequest,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_tick import (
+    ProtocolRowBatch,
+)
+
+if TYPE_CHECKING:
+    from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+        LedgerRowBatch,
+    )
 
 _REASON_CHARS = 120
 #: Text the ledger refuses in a MSG; a runner's refusal may quote it.
@@ -177,6 +185,42 @@ class WaitingLineReads:
     _queue: FloorFillQueue
     _now: Callable[[], datetime]
     _holding: tuple[ModelHolding, ...]
+    _config: Mapping[str, Any]
+    _env: Mapping[str, str]
+    closed_send: Callable[[str, str, str], None]
+    closing: Callable[..., Callable[[str, str, str], None]]
+
+    def row_batch(self) -> LedgerRowBatch:
+        """The pass's status rows; an owed row is cleared once the ledger accepted it."""
+        from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+            LedgerRowBatch,
+            clear_told,
+        )
+
+        return LedgerRowBatch(
+            self._config,
+            self._env,
+            self._now,
+            on_accepted=clear_told(self._queue),
+        )
+
+    def send_hooks(self, batch: ProtocolRowBatch) -> dict[str, Any]:
+        """How the pass's plan step reads each sent line, and where its status rows, closed sends and holds go."""
+        from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+            send_reader,
+        )
+
+        return {
+            "send_reader": send_reader(self._config["lane_rows"], self._env, self._now),
+            "on_transition": batch.extend_one,
+            "on_send_closed": self.closed_send,
+            "on_holding": self.holding,
+            "on_queue_ended": self.closing(batch.ended(), "queue-ended: "),
+        }
+
+    def holding(self, lines: Sequence[ModelHolding]) -> None:
+        """Every line the pass is about to hold, told before the first of them is written."""
+        self._holding = tuple(lines)
 
     def _age(self, lane: str) -> int | None:
         from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
