@@ -9,6 +9,9 @@ notes say how much that is. A red that the base shows too is not this change's.
 
 Anything that cannot run, is refused or passes the time limit is CANNOT-CHECK, never READY; it says
 nothing about the change and stops no hand-over.
+
+If the base tip has moved past the merge base, the whole list runs once on HEAD merged with that tip
+in a scratch worktree, in place of HEAD alone; a merge conflict is NOT-READY naming the files.
 """
 
 from __future__ import annotations
@@ -116,6 +119,100 @@ class HandlerRsdHandoverCheck:
         base = runner.git("merge-base", request.base, "HEAD")
         if not (root / contract).is_file():
             raise CannotCheckError(f"missing contract {contract}")
+        tip = runner.git("rev-parse", f"{request.base}^{{commit}}")
+        if tip == base:
+            self._check_tree(request, budget, notes, runner, base, contract, root, base)
+            return
+        self._check_merged(request, budget, notes, runner, root, contract, base, tip)
+
+    def _check_merged(
+        self,
+        request: ModelRsdHandoverCheckRequest,
+        budget: DispatchBudget,
+        notes: list[str],
+        runner: BoundedCommands,
+        root: Path,
+        contract: str,
+        merge_base: str,
+        tip: str,
+    ) -> None:
+        with tempfile.TemporaryDirectory(prefix="rsd-handover-merged-") as tmp:
+            code, output = runner.run(
+                [
+                    "git",
+                    "-C",
+                    str(runner.root),
+                    "merge-tree",
+                    "--write-tree",
+                    "--name-only",
+                    "--no-messages",
+                    tip,
+                    "HEAD",
+                ],
+                "merge with the base tip",
+            )
+            lines = output.splitlines()
+            if not lines:
+                raise CannotCheckError(f"merge-tree exited {code} with no output")
+            if code == 1:
+                files = [line for line in lines[1:] if line]
+                raise NotReadyError(
+                    f"merge-conflict:{','.join(files)}", "\n".join(files)
+                )
+            if code != 0:
+                raise CannotCheckError(
+                    f"merge-tree exited {code}: {runner.tail(output)}"
+                )
+            tree = lines[0]
+            commit = runner.git(
+                "-c",
+                "user.name=rsd-handover",
+                "-c",
+                "user.email=rsd-handover@example.invalid",
+                "commit-tree",
+                tree,
+                "-p",
+                tip,
+                "-p",
+                "HEAD",
+                "-m",
+                "head merged with the base tip",
+            )
+            path = Path(tmp).resolve() / "merged"
+            runner.git("worktree", "add", "-q", "--detach", str(path), commit)
+            try:
+                checked = BoundedCommands(path, budget, request.output_tail_lines)
+                notes.append(
+                    f"checked head merged with the base tip {tip[:12]}; "
+                    "the base moved since the merge base"
+                )
+                self._check_tree(
+                    request,
+                    budget,
+                    notes,
+                    checked,
+                    tip,
+                    contract,
+                    root,
+                    merge_base,
+                    job_runner=runner,
+                )
+            finally:
+                runner.git_unbounded("worktree", "remove", "--force", str(path))
+
+    def _check_tree(
+        self,
+        request: ModelRsdHandoverCheckRequest,
+        budget: DispatchBudget,
+        notes: list[str],
+        runner: BoundedCommands,
+        base: str,
+        contract: str,
+        criteria_root: Path,
+        criteria_base: str,
+        job_runner: BoundedCommands | None = None,
+    ) -> None:
+        job_runner = job_runner or runner
         # The static checks run first and alone: they take seconds and name a contract fault
         # whatever the time limit leaves for the rest.
         self._static_contract_checks(request.ticket, runner, contract, base)
@@ -123,11 +220,11 @@ class HandlerRsdHandoverCheck:
         # text is live, so this is read on every run and never taken over from an earlier one.
         unread: CannotCheckError | None = None
         try:
-            self._criteria_drift(request, root, contract, base)
+            self._criteria_drift(request, criteria_root, contract, criteria_base)
         except CannotCheckError as exc:
             unread = exc
             notes.append(f"criteria drift: did not finish: {exc}")
-        if (root / "uv.lock").is_file():
+        if (runner.root / "uv.lock").is_file():
             code, output = runner.run(
                 ["uv", "sync", "-q", "--frozen"], "environment sync"
             )
@@ -142,7 +239,7 @@ class HandlerRsdHandoverCheck:
             settings = request.model_dump_json(
                 exclude={"correlation_id", "time_limit_s", "workers"}
             )
-            passed = _PassedParts(runner, base, settings)
+            passed = _PassedParts(job_runner, runner, base, settings)
             try:
                 parts.prepare()
                 self._run_parts(
@@ -302,10 +399,16 @@ class _PassedParts:
     message) takes them over; any change of the tree, the base or a setting starts from nothing.
     """
 
-    def __init__(self, runner: BoundedCommands, base: str, settings: str) -> None:
+    def __init__(
+        self,
+        job_runner: BoundedCommands,
+        runner: BoundedCommands,
+        base: str,
+        settings: str,
+    ) -> None:
         self._key = f"{runner.git('rev-parse', 'HEAD^{tree}')} {base} {settings}"
-        name = runner.git("rev-parse", "--git-path", "rsd-handover-passed.json")
-        self._path = runner.root / name
+        name = job_runner.git("rev-parse", "--git-path", "rsd-handover-passed.json")
+        self._path = job_runner.root / name
         self._names: set[str] = set()
         if self._path.is_file():
             document = json.loads(self._path.read_text(encoding="utf-8"))
