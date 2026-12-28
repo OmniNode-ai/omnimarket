@@ -71,7 +71,9 @@ def test_unread_reading_named_and_queued_each_with_its_cause_in_one_line() -> No
     assert line.lane.startswith(f"{PREFIX}-")
     assert line.ticket == "OMN-20867"
     assert line.repo == "omnimarket"
-    assert line.brief == [line.text, *result.unread_lines]
+    assert line.brief[:2] == [f"Read at: {NOW}", line.text]
+    assert line.brief[2 : 2 + len(result.unread_lines)] == list(result.unread_lines)
+    assert line.brief[-1].startswith("appends-criterion: AC")
     assert len(line.tsv.split("\t")) == 7
     assert "\n" not in line.tsv
     assert result.phase == "degraded"

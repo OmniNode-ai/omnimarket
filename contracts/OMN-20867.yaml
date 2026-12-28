@@ -253,7 +253,7 @@ dod_evidence:
         check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_lifecycle_orchestrator/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -cF 'env.ONEX_CI_RED_TRIAGE_ACT_RUNNER:true'"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn20867-unread-reading-queued"
-    description: "The hourly tick decision names each unread reading with its cause and gives one repair line, and the lab record check reads that decision as the runtime publish method serializes it. The test file is added by this pull request; it fails on the merge base."
+    description: "The running hourly tick names each reading it cannot take with its cause, sends the unread request to the decision compute and stores the one repair line in the lane queue; the lab record check reads that decision as the runtime publish method serializes it. The test files are added by this pull request; they fail on the merge base."
     source: "manual"
     checks:
       - check_type: "test_passes"

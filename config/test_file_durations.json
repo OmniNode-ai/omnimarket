@@ -2345,6 +2345,7 @@
   "tests/nodes/node_host_tree_install_effect/test_golden_chain_host_tree_install.py": 41.97,
   "tests/nodes/node_hourly_tick_decision_compute/test_golden_chain_hourly_tick_decision_compute.py": 0.3,
   "tests/nodes/node_hourly_tick_decision_compute/test_unread_reading_omn20867.py": 0.3,
+  "tests/nodes/node_hourly_tick_decision_compute/test_unread_reading_tick_omn20867.py": 2.0,
   "tests/nodes/node_hourly_tick_effect/test_golden_chain_hourly_tick_effect.py": 0.03,
   "tests/nodes/node_hourly_tick_effect/test_hourly_tick.py": 0.5,
   "tests/nodes/node_hourly_tick_effect/test_hourly_tick_ledger_store.py": 0.06,

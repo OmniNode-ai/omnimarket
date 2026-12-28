@@ -33,7 +33,8 @@ class ModelUnreadReading(BaseModel):
     @classmethod
     def _collapse_cause(cls, value: Any) -> Any:
         if isinstance(value, str):
-            value = " ".join(value.split())
+            # A queue line reads a backslash and n as a line break, so no backslash stays.
+            value = " ".join(value.replace("\\", "/").split())
             if not value:
                 raise ValueError("hourly-tick: unread reading cause is empty")
         return value

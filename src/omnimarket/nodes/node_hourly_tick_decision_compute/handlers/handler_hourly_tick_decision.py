@@ -10,6 +10,7 @@ cases in tests/fixtures/hourly_tick_parity.json).
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable
 from typing import Literal
@@ -25,6 +26,7 @@ from omnimarket.nodes.node_hourly_tick_decision_compute.models.model_hourly_tick
     ModelSweepResult,
     ModelTickState,
     ModelUnreadReading,
+    ModelUnreadRepairConfig,
 )
 
 HELD_CLASS_ORDER = ("floor_refused", "truncated", "unsourced", "transport", "timeout")
@@ -202,6 +204,38 @@ def unread_readings_for(
     return tuple(deduped)
 
 
+def repair_line_for(
+    cfg: ModelUnreadRepairConfig,
+    now: str,
+    readings: tuple[ModelUnreadReading, ...],
+    lines: tuple[str, ...],
+) -> ModelQueueLine:
+    """One queue line the lane queue's intake accepts: its Read at line and the criterion the repair appends."""
+    names = ", ".join(sorted(r.name for r in readings))
+    # A label of these readings' own, so two repairs on one ticket never claim one criterion.
+    label = (
+        f"AC{int(hashlib.sha256(names.encode()).hexdigest()[:8], 16) % 90000 + 10000}"
+    )
+    text = "Repair the hourly tick readings named below so the tick can take them."
+    return ModelQueueLine(
+        lane=f"{cfg.lane_prefix}-{now.replace('-', '').replace(':', '')}",
+        source="exception",
+        ticket=cfg.ticket,
+        repo=cfg.repo,
+        text=text,
+        brief=[
+            f"Read at: {now}",
+            text,
+            *lines,
+            f"First step: append this criterion with onex ticket append-criteria {cfg.ticket} --label {label} "
+            "--line-file <file holding the line>, unless the ticket already holds it:",
+            f"- [ ] {label}: the hourly tick takes these readings: {names} -- falsifier: the next hourly tick "
+            "still names one of them unread",
+            f"appends-criterion: {label}",
+        ],
+    )
+
+
 class HandlerHourlyTickDecision:
     """Stateless compute: probe the window, record the sweep outcome, or name unread readings."""
 
@@ -218,15 +252,7 @@ class HandlerHourlyTickDecision:
             if readings and not any(
                 lane.startswith(f"{cfg.lane_prefix}-") for lane in request.open_lanes
             ):
-                text = "Repair the hourly tick readings named below so the tick can take them."
-                repair_line = ModelQueueLine(
-                    lane=f"{cfg.lane_prefix}-{request.now.replace('-', '').replace(':', '')}",
-                    source="exception",
-                    ticket=cfg.ticket,
-                    repo=cfg.repo,
-                    text=text,
-                    brief=[text, *lines],
-                )
+                repair_line = repair_line_for(cfg, request.now, readings, lines)
             return ModelHourlyTickDecisionResult(
                 kind=request.kind,
                 phase="degraded" if readings else "completed",
