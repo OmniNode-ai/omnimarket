@@ -34,6 +34,13 @@ operations:
     description: >
       Read up to 200 tickets in one request through one Linear client; one result per ticket in
       request order, a ticket that cannot be read is marked unread and the others are unaffected.
+  - name: read_first_text
+    description: >
+      For up to 200 tickets, in request order: the creation time as the tracker states it and
+      either the text of the revision written at that time (its comparison projection, not the
+      markdown) with that revision's snapshot time, or one reason: ticket_unread, history_unread,
+      no_revision_at_creation, revision_unreadable or conflicting_revisions. Never the present
+      text. Read-only: never replayed.
   - name: search
     description: >
       Search the team's tickets by text, any state, with optional state, parent and assignee

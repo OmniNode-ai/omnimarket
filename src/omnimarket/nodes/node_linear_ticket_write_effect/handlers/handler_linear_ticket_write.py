@@ -23,11 +23,14 @@ import hashlib
 import json
 import logging
 import re
+import threading
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from importlib import resources
 from pathlib import Path
-from typing import Protocol, TypedDict
+from typing import Any, Protocol, TypedDict, cast
 from uuid import UUID, uuid5
 
 from omnibase_infra.handlers.done_write_receipt_guard import (
@@ -40,11 +43,13 @@ from omnibase_infra.utils.util_dlq_credential_redaction import (
 )
 
 from omnimarket.handlers.handler_lane_intake import LaneIntakeRefusedError
+from omnimarket.handlers.ticket_read_batch_bound import read_batch_concurrency
 from omnimarket.inference.secret_store_resolver import SecretStoreConfigurationError
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketRequest,
     ModelCreateTicketResult,
+    ModelTicketFirstText,
 )
 from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretResolutionError,
@@ -62,6 +67,8 @@ from omnimarket.nodes.node_create_ticket import (
     TicketGuardRefusedError,
     TicketGuardUnavailableError,
 )
+from omnimarket.occ_creation_revision import HISTORY_QUERY, ISSUE_QUERY
+from omnimarket.occ_criterion_normalizer import rich_text_comparison_text
 
 Result = (
     ModelTicketWriteCompleted
@@ -89,8 +96,211 @@ _READ_OPERATIONS = frozenset(
         EnumTicketOperation.LIST_OPEN,
         EnumTicketOperation.SEARCH,
         EnumTicketOperation.LIST_COMMENTS,
+        EnumTicketOperation.READ_FIRST_TEXT,
     }
 )
+
+
+_TRACKER_TIME = re.compile(
+    r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})"
+)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_LIST_TYPES = {"bullet_list", "ordered_list", "todo_list", "task_list"}
+_ALLOWED_ANCESTORS = {
+    "doc",
+    "blockquote",
+    "bullet_list",
+    "ordered_list",
+    "todo_list",
+    "task_list",
+    "list_item",
+}
+
+
+def tracker_instant(raw: object) -> tuple[int, str] | None:
+    """``(whole seconds, every fraction digit)`` of a time written with an offset."""
+    if not isinstance(raw, str):
+        return None
+    match = _TRACKER_TIME.fullmatch(raw)
+    if match is None:
+        return None
+    base, fraction, offset = match.group(1), match.group(2), match.group(3)
+    if offset == "Z":
+        offset = "+00:00"
+    try:
+        parsed = datetime.fromisoformat(base + offset)
+    except ValueError:
+        return None
+    delta = parsed - _EPOCH
+    seconds = delta.days * 86400 + delta.seconds
+    frac = (fraction or "").rstrip("0")
+    return (seconds, frac)
+
+
+def _node_is_readable(node: object, ancestors: tuple[str, ...]) -> bool:
+    if not isinstance(node, dict):
+        return False
+    node_type = node.get("type")
+    if not isinstance(node_type, str) or not node_type:
+        return False
+    if node_type in _LIST_TYPES and any(a not in _ALLOWED_ANCESTORS for a in ancestors):
+        return False
+    if "content" in node:
+        content = node["content"]
+        if not isinstance(content, list):
+            return False
+        for child in content:
+            if not _node_is_readable(child, (*ancestors, node_type)):
+                return False
+    if "attrs" in node and not isinstance(node["attrs"], dict):
+        return False
+    if node_type == "text" and not isinstance(node.get("text"), str):
+        return False
+    return True
+
+
+def document_is_readable(content: object) -> bool:
+    """Well formed, and no list sits where the projection would flatten it."""
+    if not isinstance(content, dict):
+        return False
+    if content.get("type") != "doc":
+        return False
+    if not isinstance(content.get("content"), list):
+        return False
+    return _node_is_readable(content, ())
+
+
+def first_revision(
+    history: object, created_at: str
+) -> tuple[str, str, dict[str, object] | None]:
+    """``(reason, snapshot time, content)`` of the revision written at ``created_at``.
+
+    Every revision is looked at. ``reason`` is empty when one is answered.
+    """
+    if not isinstance(history, list):
+        return ("history_unread", "", None)
+    creation = tracker_instant(created_at)
+    unreadable = False
+    matches: list[dict[str, object]] = []
+    for entry in history:
+        if not isinstance(entry, dict):
+            unreadable = True
+            continue
+        instant = tracker_instant(entry.get("contentDataSnapshotAt"))
+        if instant is None:
+            unreadable = True
+            continue
+        if creation is not None and instant == creation:
+            if not document_is_readable(entry.get("contentData")):
+                unreadable = True
+            matches.append(entry)
+    if unreadable:
+        return ("revision_unreadable", "", None)
+    if not matches:
+        return ("no_revision_at_creation", "", None)
+    first_key = json.dumps(matches[0].get("contentData"), sort_keys=True)
+    for entry in matches[1:]:
+        if json.dumps(entry.get("contentData"), sort_keys=True) != first_key:
+            return ("conflicting_revisions", "", None)
+    first = matches[0]
+    return (
+        "",
+        str(first["contentDataSnapshotAt"]),
+        cast("dict[str, object]", first["contentData"]),
+    )
+
+
+class ProtocolTicketDocuments(Protocol):
+    def document_query(self, query: str, variables: dict[str, object]) -> Any: ...
+
+
+@dataclass
+class _RateStop:
+    """Set on the first rate-limit answer, in the thread that got it: no query follows."""
+
+    hit: threading.Event = field(default_factory=threading.Event)
+    retry_at: datetime | None = None
+
+
+async def _first_text(
+    source: ProtocolTicketDocuments,
+    ticket_id: str,
+    timeout_s: float,
+    stop: _RateStop,
+) -> ModelTicketFirstText:
+    """One ticket's creation time and first text, or the one reason there is none."""
+    created_at = ""
+
+    def refused(reason: str) -> ModelTicketFirstText:
+        return ModelTicketFirstText.model_validate(
+            {
+                "ticket_id": ticket_id,
+                "created_at": created_at,
+                "reason": reason,
+                "retry_at": stop.retry_at if stop.hit.is_set() else None,
+            }
+        )
+
+    def send(query: str, key: str) -> Any:
+        if stop.hit.is_set():
+            raise TicketRateLimitedError(stop.retry_at)
+        try:
+            return source.document_query(query, {"id": key})
+        except TicketRateLimitedError as exc:
+            stop.retry_at = exc.retry_at
+            stop.hit.set()
+            raise
+
+    async def ask(query: str, key: str) -> Any:
+        data = await asyncio.wait_for(asyncio.to_thread(send, query, key), timeout_s)
+        return data["data"]
+
+    stage = "ticket_unread"
+    try:
+        issue = (await ask(ISSUE_QUERY, ticket_id))["issue"]
+        stated = issue["createdAt"]
+        if issue["identifier"] != ticket_id or tracker_instant(stated) is None:
+            return refused(stage)
+        created_at = stated
+        stage = "history_unread"
+        document_id = issue["documentContent"]["id"]
+        container = (await ask(HISTORY_QUERY, document_id))["documentContentHistory"]
+        reason, snapshot_at, content = first_revision(container["history"], created_at)
+        if reason or content is None:
+            return refused(reason)
+        return ModelTicketFirstText(
+            ticket_id=ticket_id,
+            created_at=created_at,
+            snapshot_at=snapshot_at,
+            comparison_text=rich_text_comparison_text(content),
+        )
+    except (SecretResolutionError, SecretStoreConfigurationError):
+        raise
+    except Exception as exc:
+        # The type name alone: exception text can carry adapter headers.
+        _LOG.warning("ticket first text: %s (%s)", stage, type(exc).__name__)
+        return refused(stage)
+
+
+async def _read_first_texts(
+    source: ProtocolTicketDocuments, request: ModelCreateTicketRequest
+) -> ModelCreateTicketResult:
+    """Every requested ticket in request order, at most read_batch's bound at once."""
+    contract = resources.files("omnimarket.nodes.node_create_ticket") / "contract.yaml"
+    slots = asyncio.Semaphore(read_batch_concurrency(Path(str(contract))))
+    stop = _RateStop()
+
+    async def bounded(ticket_id: str) -> ModelTicketFirstText:
+        async with slots:
+            return await _first_text(source, ticket_id, request.read_timeout_s, stop)
+
+    ids = dict.fromkeys(request.ticket_ids)
+    return ModelCreateTicketResult(
+        status="read_first_text",
+        operation=EnumTicketOperation.READ_FIRST_TEXT,
+        team=request.team,
+        first_texts=list(await asyncio.gather(*(bounded(t) for t in ids))),
+    )
 
 
 def _handler(lane: str) -> HandlerCreateTicket:
@@ -262,7 +472,14 @@ class HandlerLinearTicketWriteEffect:
             started = datetime.now(UTC)
             try:
                 core = self._factory(request.requested_by_lane)
-                result = await asyncio.to_thread(core.handle, request.ticket_request())
+                if request.operation is EnumTicketOperation.READ_FIRST_TEXT:
+                    result = await _read_first_texts(
+                        cast("ProtocolTicketDocuments", core), request.ticket_request()
+                    )
+                else:
+                    result = await asyncio.to_thread(
+                        core.handle, request.ticket_request()
+                    )
             except TicketRateLimitedError as exc:
                 _LOG.warning("linear ticket write: rate limited")
                 return failed(
