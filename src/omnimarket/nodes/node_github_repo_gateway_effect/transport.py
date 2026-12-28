@@ -23,7 +23,7 @@ environment variable.
 
 from __future__ import annotations
 
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, cast, runtime_checkable
 
 from pydantic import SecretStr
 
@@ -43,10 +43,10 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
-
-# A runaway paging guard: 50 pages of 100 contexts. Past it the answer is unread.
-_MAX_CONTEXT_PAGES = 50
 
 # Single-PR query mirroring the fields the read functions consume. Uses the same
 # inline-fragment shape as the merge-sweep list query (fragments live inside
@@ -348,16 +348,23 @@ class RealGitHubReadTransport(GitHubReadTransportProtocol):
         no ``totalCount`` to compare with, or a further page was left unread; a
         partial list counts at least one unread row.
         """
+        rollup_limits = cast(
+            "dict[str, int]",
+            load_packaged_contract_section(
+                "node_github_repo_gateway_effect", "check_rollup"
+            ),
+        )
+        max_pages = rollup_limits["max_context_pages"]
         nodes: list[dict[str, Any]] = []
         total: object = None
         more = False
-        for page in range(1, _MAX_CONTEXT_PAGES + 1):
+        for page in range(1, max_pages + 1):
             total = connection.get("totalCount")
             nodes.extend(n for n in connection.get("nodes") or [] if n)
             page_info = connection.get("pageInfo") or {}
             more = bool(page_info.get("hasNextPage"))
             cursor = page_info.get("endCursor")
-            if not (more and cursor and head_oid) or page == _MAX_CONTEXT_PAGES:
+            if not (more and cursor and head_oid) or page == max_pages:
                 break
             try:
                 data = graphql(

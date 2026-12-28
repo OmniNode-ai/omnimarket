@@ -19,6 +19,9 @@ from typing import Any
 import pytest
 
 from omnimarket.github_api import GitHubApiError
+from omnimarket.handlers.handler_packaged_contract_loader import (
+    load_packaged_contract_section,
+)
 from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
@@ -228,10 +231,36 @@ def test_partial_rollup_later_page_error_is_an_error_not_an_answer(
 def test_partial_rollup_stops_at_the_page_guard_as_unread(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(gateway, "_MAX_CONTEXT_PAGES", 2, raising=False)
+    monkeypatch.setattr(
+        gateway,
+        "load_packaged_contract_section",
+        lambda _node, _section: {"max_context_pages": 2},
+    )
     fake = _PagedGraphql(rows=list(_rollup(350)), total=350)
 
     result = _read(monkeypatch, fake, EnumGithubGatewayOperation.CI_CHECKS)
 
     assert result.overall == "unread"
     assert fake.cursors == [None, "100"]
+
+
+@pytest.mark.unit
+def test_partial_rollup_without_a_declared_page_guard_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        gateway, "load_packaged_contract_section", lambda _node, _section: {}
+    )
+    fake = _PagedGraphql(rows=list(_rollup(150)), total=150)
+
+    with pytest.raises(KeyError, match="max_context_pages"):
+        _read(monkeypatch, fake, EnumGithubGatewayOperation.CI_CHECKS)
+
+
+@pytest.mark.unit
+def test_partial_rollup_node_contract_declares_the_page_guard() -> None:
+    section = load_packaged_contract_section(
+        "node_github_repo_gateway_effect", "check_rollup"
+    )
+
+    assert section == {"max_context_pages": 50}
