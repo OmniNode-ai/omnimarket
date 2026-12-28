@@ -9,6 +9,18 @@ interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn18925-ladder-clause-checks:
+      - label: AC40
+        criterion_hash: "44e1cc9f63b999ff37e6f511cd4339b70333e944252fde2abcd03da86a1d4a3c"
+        proposed_by: "lane=q-fixc16b-1906"
+        accepted_by: "lane=q-rd9526-2022"
+        accepted_at: "2026-12-28T20:51:51Z"
+    dod-omn18925-ladder-clause-checks-deploy:
+      - label: AC40
+        criterion_hash: "44e1cc9f63b999ff37e6f511cd4339b70333e944252fde2abcd03da86a1d4a3c"
+        proposed_by: "lane=q-fixc16b-1906"
+        accepted_by: "lane=q-rd9526-2022"
+        accepted_at: "2026-12-28T20:51:51Z"
     dod-omn18925-bare-method-answer:
       - label: AC37
         criterion_hash: "9c12c9f44a1bbfbdd0d5b7b28da80d5ea833478a5965ec8f0f425b7cfbc63d93"
