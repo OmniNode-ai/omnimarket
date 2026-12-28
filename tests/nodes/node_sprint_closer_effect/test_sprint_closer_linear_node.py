@@ -216,7 +216,7 @@ def test_the_closer_carries_no_direct_linear_access() -> None:
 class FailingFirstTicketSources:
     """The first ticket's close attempt raises (a refused Done write, a failed terminal); the second closes."""
 
-    def start_run(self) -> ModelSprintCloserRunLimits:
+    def start_run(self, *, own_reader: bool = False) -> ModelSprintCloserRunLimits:
         return limits()
 
     def list_ticket_ids(self, plan: object) -> list[str]:
