@@ -118,6 +118,7 @@ published_events:
     # Starts node_codegen_handler_test_effect.
   - event_type: FileWriteCommand
     topic: onex.cmd.omnimarket.codegen-file-write.v1
+    # Starts node_codegen_file_writer_effect.
   - event_type: CodegenCompleted
     topic: onex.evt.omnimarket.hybrid-codegen-completed.v1
 

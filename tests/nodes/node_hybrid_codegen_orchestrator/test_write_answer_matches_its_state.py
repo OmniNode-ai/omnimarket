@@ -11,6 +11,7 @@ a whole, genuine answer of another run is not covered by these tests.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import os
 from collections.abc import Callable
@@ -18,6 +19,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+import yaml
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.runtime.auto_wiring.discovery import discover_contracts_from_paths
@@ -31,9 +33,6 @@ from omnimarket.codegen.models import (
     ModelCodegenHandlerTestResult,
     ModelCodegenPipelineState,
     ModelFileWriteCommand,
-)
-from omnimarket.models.codegen_file_write.model_file_write_result import (
-    ModelFileWriteResult,
 )
 from omnimarket.models.model_codegen_spec import ModelCodegenSpec
 from omnimarket.nodes.node_codegen_file_writer_effect.handlers.handler_codegen_file_writer import (
@@ -50,6 +49,24 @@ _ORCHESTRATOR_CONTRACT = (
     Path(__file__).resolve().parents[3]
     / "src/omnimarket/nodes/node_hybrid_codegen_orchestrator/contract.yaml"
 )
+
+
+def _declared_answer_model() -> type:
+    """The write-answer model the orchestrator's contract names.
+
+    Read from the contract so these tests load wherever the model is defined.
+    """
+    contract = yaml.safe_load(_ORCHESTRATOR_CONTRACT.read_text())
+    for entry in contract["handler_routing"]["handlers"]:
+        declared = entry["event_model"]
+        if declared["name"] == "ModelFileWriteResult":
+            module = importlib.import_module(declared["module"])
+            return getattr(module, declared["name"])
+    raise AssertionError("the contract declares no write answer")
+
+
+ModelFileWriteResult = _declared_answer_model()
+
 _FILES_WRITTEN = "onex.evt.omnimarket.codegen-files-written.v1"
 _COMPLETED = "onex.evt.omnimarket.hybrid-codegen-completed.v1"
 _PACKAGE = "omnimarket/nodes/node_greeter_compute"
