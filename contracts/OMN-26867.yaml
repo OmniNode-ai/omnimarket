@@ -9,6 +9,14 @@ delivers: [AC17]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26867-ac17-delegation-eval-triggers:
+      - label: AC17
+        criterion_hash: "sha256:fa60fb977bcdc65dd2d803b664f8326bbbbc1b48d6a56e6b454f2a7bc97a98d3"
+        proposed_by: lane=q-gb26867trigda-0650c
+        accepted_by: lane=q-rd8353b-0535
+        accepted_at: '2026-12-28T06:26:12Z'
 requirements:
   - id: req-omn26867-setup-writes-where-test-reads
     statement: Setup and the test of a local URL model name one overlay file, through the shared bifrost path binding seam.
