@@ -14,8 +14,8 @@ context:
   ac_binding_provenance:
     dod-omn28167-ram-lane-work:
       - label: AC124
-        criterion_hash: 'sha256:94bff55de630f4d57fc8a7ae0ea558b29d4b1704c4a3376219f6dcd890e4bb25'
-        proposed_by: 'lane=q-ramwrite28167-1835'
+        criterion_hash: 'sha256:58e0eec9955f332f0113f274671b2372593e30c3ddd86f598936d6360e3789ed'
+        proposed_by: 'lane=q-fix9524b-2210'
     dod-omn28167-budget-from-the-settings-record:
       - label: AC119
         criterion_hash: 'sha256:f5cb05a76975e4fe8a25313002736979d637de11b096258d4f5315af0975d7cd'
@@ -147,7 +147,7 @@ requirements:
     statement: "The temp folders and package environments of a lab test run go to RAM, and nothing that is the only copy of work does."
     acceptance:
       - id: "AC124"
-        statement: "AC124: isolated: on the lab hosts that declare a RAM mount the test temp folders and package environments of a lab lane are written to a size-limited tmpfs, a lane over its share falls back to disk with a word in its receipt, and no folder that holds the only copy of the work of a lane lies on tmpfs -- falsifier: uv run pytest tests/nodes/test_lab_host_ram_lane_work_omn28167.py -q"
+        statement: "AC124: isolated: on the lab hosts that declare a RAM mount the test temp folders and package environments of a lab lane are written to a size-limited tmpfs that the declared host RAM unit mounts, a lane over its share falls back to disk with a word in its receipt, and no folder that holds the only copy of the work of a lane lies on tmpfs -- falsifier: uv run pytest tests/nodes/test_lab_host_ram_lane_work_omn28167.py -q"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
