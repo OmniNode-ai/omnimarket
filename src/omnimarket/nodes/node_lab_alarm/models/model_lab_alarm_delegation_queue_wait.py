@@ -51,6 +51,10 @@ class ModelDelegationPickupRun(BaseModel):
     #: None when the terminal did not measure it; such a run is not counted.
     queue_wait_ms: int | None = None
     written_at: datetime
+    #: The run's terminal outcome; None when the terminal recorded none, and such a run is not judged.
+    terminal_ok: bool | None = None
+    #: The typed cause of a failed run; None on a passing run or when none was recorded.
+    terminal_failure_cause: str | None = None
 
 
 class ModelDelegationPickupPage(BaseModel):

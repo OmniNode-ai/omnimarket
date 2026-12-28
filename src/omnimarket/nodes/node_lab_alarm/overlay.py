@@ -205,6 +205,7 @@ SCHEDULABLE_VERBS = (
     "alarm-digest",
     "hygiene-last-run-stale",
     "delegation-queue-wait",
+    "delegation-check-tenant-failing",
 )
 
 
@@ -601,6 +602,15 @@ class ModelDelegationQueueWaitSettings(BaseModel):
     pickup_wait: ModelDelegationPickupWaitSettings | None = None
 
 
+class ModelDelegationCheckTenantSettings(BaseModel):
+    """The delegation check tenant failing condition (OMN-28022): which check tenants are watched."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: One source is read per tenant; the projection refuses a read without one.
+    tenants: tuple[str, ...] = Field(min_length=1)
+
+
 class ModelDelegationChainCanarySettings(BaseModel):
     """The delegation chain canary condition (OMN-24400): which workflow's newest completed run decides, and how old it may be."""
 
@@ -749,6 +759,8 @@ class ModelLabAlarmOverlay(BaseModel):
     hygiene_last_run_stale: ModelHygieneLastRunStaleSettings | None = None
     #: Read by the delegation-queue-wait verbs alone; absent, the other verbs run and these refuse it themselves.
     delegation_queue_wait: ModelDelegationQueueWaitSettings | None = None
+    #: Read by the delegation-check-tenant-failing verbs alone; absent, the other verbs run and these refuse it themselves.
+    delegation_check_tenant_failing: ModelDelegationCheckTenantSettings | None = None
     #: Read by the delegation-chain-canary verbs alone; absent, the overlay still loads and the other verbs run.
     delegation_chain_canary: ModelDelegationChainCanarySettings | None = None
     #: Read by the work-ledger-projection-stale verbs alone; absent, the overlay still loads and the other verbs run.
@@ -838,6 +850,7 @@ __all__ = [
     "ModelContainerRestartsSettings",
     "ModelDeclaredNode",
     "ModelDelegationChainCanarySettings",
+    "ModelDelegationCheckTenantSettings",
     "ModelDelegationPickupWaitSettings",
     "ModelDelegationQueueWaitSettings",
     "ModelDeployAgentUnitSettings",
