@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC118: a drain of a host whose serves listen on more than one bus lane writes the mark to every
+  This change delivers AC120: a drain of a host whose serves listen on more than one bus lane writes the mark to every
   declared lane and reads draining only when every lane reads it.
-delivers: ["AC118"]
+delivers: ["AC120"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -133,8 +133,8 @@ requirements:
   - id: "req-omn28167-drain-reaches-every-lane"
     statement: "A drain reaches every serve of a host, whichever bus lane that serve listens on."
     acceptance:
-      - id: "AC118"
-        statement: "AC118: isolated: with a host whose serves listen on two bus lanes, one drain writes the mark to every lane the drain overlay declares, and a lane that does not read the mark ends the command drain_readback_failed and never reads SAFE."
+      - id: "AC120"
+        statement: "AC120: isolated: with a host whose serves listen on two bus lanes, one drain writes the mark to every lane the drain overlay declares, and a lane that does not read the mark ends the command drain_readback_failed and never reads SAFE."
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -379,7 +379,7 @@ dod_evidence:
       Two buses carry two serves of one host: a drain marks both when the second lane is declared, and a lane that takes
       no mark fails the command. The overlay key does not exist at the merge base.
     source: "manual"
-    binds_ac: ["AC118"]
+    binds_ac: ["AC120"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q --no-cov -p no:randomly"

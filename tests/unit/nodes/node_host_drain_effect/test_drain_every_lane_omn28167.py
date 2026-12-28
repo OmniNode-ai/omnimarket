@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-28167 AC118: a host that serves on two bus lanes is drained on both, or the drain does not read as done.
+"""OMN-28167 AC120: a host that serves on two bus lanes is drained on both, or the drain does not read as done.
 
 Two in-memory buses carry two lanes, each with a ``LabWorkHost`` of the same host name, as two serve units of one host
 do. The verb's further lane is opened through ``open_sync_bus``, which the test points at the second bus.
