@@ -23,18 +23,11 @@ from omnimarket.projection.tenant_registry_resolution import (
 
 
 class _RedriveWriter(DelegationProjectionRunner):
-    """The delegation writer, with its database and producer closed by the caller
+    """The delegation writer, with its database opened and closed by the caller
     instead of by a consume loop."""
 
     async def open_databases(self) -> None:
         await self._connect_standalone_databases()
-
-    async def close_databases(self) -> None:
-        await self._close_standalone_databases()
-
-    async def stop_producer(self) -> None:
-        """Stop the producer the writer built to publish, if it built one."""
-        await self._stop_producer()
 
 
 class DelegationRedriveBoundary:
@@ -71,6 +64,6 @@ class DelegationRedriveBoundary:
 
     async def close(self) -> None:
         if isinstance(self._runner, _RedriveWriter) and self._owns_runner:
-            await self._runner.stop_producer()
-            await self._runner.close_databases()
+            # The runner's own shutdown also stops the producer it published with.
+            await self._runner.shutdown()
             self._runner = None

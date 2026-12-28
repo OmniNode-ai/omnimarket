@@ -204,7 +204,7 @@ async def test_real_postgres_replay_on_its_own_boundary_stops_its_producers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The handler's own boundary opens and closes real pools for each record;
-    only the broker client is a double."""
+    only the broker client is a double. Nothing it opened is left open."""
     _capped_tier(monkeypatch)
     producers: list[Any] = []
 
@@ -214,11 +214,13 @@ async def test_real_postgres_replay_on_its_own_boundary_stops_its_producers(
         return producer
 
     runs = [str(uuid5(NAMESPACE_URL, f"run-{n}")) for n in range(5)]
+    opened: list[AsyncpgAdapter] = []
     async with _delegation_database() as (dsn, writer_dsn):
 
         async def _open(writer: _RedriveWriter) -> None:
             database = AsyncpgAdapter(writer_dsn)
             await database.connect()
+            opened.append(database)
             vars(writer)["_db"] = database
 
         monkeypatch.setattr(_RedriveWriter, "open_databases", _open)
@@ -237,6 +239,8 @@ async def test_real_postgres_replay_on_its_own_boundary_stops_its_producers(
         assert result.verdict is EnumRedriveVerdict.REDRIVEN, result.quarantine
         stored = await _stored(dsn)
         assert sorted(r["correlation_id"] for r in stored[EVENTS]) == sorted(runs)
+    assert opened
+    assert not any(database.is_connected for database in opened)
     started = sum(p.start.await_count for p in producers)
     assert started > 0
     assert sum(p.stop.await_count for p in producers) == started

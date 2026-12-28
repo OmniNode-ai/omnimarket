@@ -289,11 +289,7 @@ def _stand_in_databases(monkeypatch: pytest.MonkeyPatch, store: Store) -> None:
     async def _open(writer: _RedriveWriter) -> None:
         vars(writer)["_db"] = store
 
-    async def _close(writer: _RedriveWriter) -> None:
-        return None
-
     monkeypatch.setattr(_RedriveWriter, "open_databases", _open)
-    monkeypatch.setattr(_RedriveWriter, "close_databases", _close)
 
 
 async def test_the_default_loader_writes_the_row(
