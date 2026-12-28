@@ -1814,6 +1814,7 @@ node_verification_sweep_orchestrator = "omnimarket.nodes.node_verification_sweep
 node_verified_dispatch_orchestrator = "omnimarket.nodes.node_verified_dispatch_orchestrator"
 node_verify_effect = "omnimarket.nodes.node_verify_effect"
 node_version_skew_detector = "omnimarket.nodes.node_version_skew_detector"
+node_versions_row_delivery_compute = "omnimarket.nodes.node_versions_row_delivery_compute"
 node_view_app_interface_effect = "omnimarket.nodes.node_view_app_interface_effect"
 node_view_receipt_endpoint_effect = "omnimarket.nodes.node_view_receipt_endpoint_effect"
 node_view_render_slack_effect = "omnimarket.nodes.node_view_render_slack_effect"
