@@ -1013,7 +1013,9 @@ def _offered(reason: str) -> str:
 
 @pytest.mark.parametrize("state", OBSOLETE)
 @pytest.mark.parametrize(
-    ("head", "said"), [(None, ("proves: AC5",)), ("AC5", ())], ids=["typed", "head"]
+    ("head", "said"),
+    [(None, ("proves: AC5",)), ("AC5", ()), (None, ())],
+    ids=["typed", "head", "quoted-only"],
 )
 def test_delivers_corrected_obsolete_quoted_label_at_queue_load(
     head: str | None,
