@@ -27,8 +27,8 @@ from omnimarket.nodes.node_linear_snapshot_effect.handlers import (
 )
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers import (
-    sprint_closer_closeout,
     sprint_closer_falsifier,
+    sprint_closer_live_approval,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_ticket_choice import (
     HandlerSprintCloserTicketChoice,
@@ -174,7 +174,7 @@ _DECLARED: list[_Store] = []
 def _declared_store(monkeypatch: pytest.MonkeyPatch) -> None:
     _DECLARED.clear()
     monkeypatch.setattr(
-        sprint_closer_closeout,
+        sprint_closer_live_approval,
         "declared_store_from_inputs",
         lambda *_args, **_kwargs: _DECLARED[-1] if _DECLARED else None,
     )

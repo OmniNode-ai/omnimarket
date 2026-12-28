@@ -16,11 +16,11 @@ requirements:
     statement: A run of the closer reads the tickets of the whole list that it can judge.
     acceptance:
       - id: AC1
-        statement: "AC1: a run takes its tickets from the hourly list whatever their project, the one read longest ago first, and the contract names no project"
+        statement: "AC1: a run of the closer takes its tickets from the hourly list of our open tickets, whatever their project: every ticket with a merged change whose labelled requirements the closer's own reader can all judge, the one read longest ago first, and the contract of the closer names no project -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect -q -k whole_ticket_list` fails at the merge base and passes on the change"
       - id: AC2
-        statement: "AC2: a list that is absent, unreadable or too old, and an unread age, end the run with that reason and no ticket is read or written"
+        statement: "AC2: a list that is absent, unreadable or older than the stored age, and an age that could not be read, each end the run with that reason, and no ticket is read, commented on or closed -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect -q -k ticket_list_unread` fails at the merge base and passes on the change"
       - id: AC3
-        statement: "AC3: the result counts the tickets left out by reason, and these and the chosen tickets add up to the whole list"
+        statement: "AC3: the result of a run counts the tickets of the list that it left out, by reason, and these counts and the chosen tickets add up to the whole list -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect -q -k left_out_by_reason` fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: Run the closer's tests.
