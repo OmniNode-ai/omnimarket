@@ -37,6 +37,10 @@ class ModelRsdRepositoryChecks(BaseModel):
         default=None, ge=0, description="This repository's own direct_test_seconds."
     )
     pytest_args: tuple[str, ...] = ()
+    not_run: tuple[str, ...] = Field(
+        default=(),
+        description="Tests known to be left out of the check, each said as not run in the answer.",
+    )
 
 
 class ModelRsdJobRecord(BaseModel):
@@ -73,7 +77,10 @@ class ModelRsdHandoverCheckRequest(BaseModel):
     heavy_test_seconds: float = Field(gt=0)
     ticket_bus_lane: str = Field(min_length=1)
     ticket_read_timeout_s: float = Field(gt=0)
-    checks: ModelRsdRepositoryChecks = ModelRsdRepositoryChecks()
+    checks: ModelRsdRepositoryChecks | None = Field(
+        default=None,
+        description="This repository's entry; None is a repository with no entry.",
+    )
     arm: str = Field(
         default="", description="The job's arm cell; only `none` gets a clause report."
     )

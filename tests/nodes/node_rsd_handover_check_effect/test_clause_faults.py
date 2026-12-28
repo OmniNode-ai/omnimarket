@@ -25,6 +25,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.handlers import (
     handler_rsd_handover_check as handover_module,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+    ChangeRuns,
     HandlerRsdHandoverCheck,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_clause_faults import (
@@ -880,7 +881,7 @@ def _reds(tmp_path: Path, files: dict[str, str]) -> list[Red]:
         [],
     )
     try:
-        return parts.tests(sorted(files))
+        return ChangeRuns().tests(parts, sorted(files))
     finally:
         parts.close()
 
@@ -919,10 +920,10 @@ def test_clause_fault_caught_for_the_right_reason_run_error_is_general(
         },
     )
 
-    assert reds
-    for red in reds:
-        assert "marker-of-the-run" not in red.tail
-        assert "ended in an error" in red.tail
+    tails = {red.item.split("::")[0]: red.tail for red in reds}
+    assert all("marker-of-the-run" not in tail for tail in tails.values())
+    assert "ended in an error" in tails["tests/test_broken.py"]
+    assert "marker-red" in tails["tests/test_red.py"], "the other file still ran"
 
 
 def _second_criterion(document: dict[str, Any], *clauses: dict[str, Any]) -> None:

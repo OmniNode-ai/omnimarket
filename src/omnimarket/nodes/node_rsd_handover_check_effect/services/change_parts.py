@@ -1,11 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The parts of one hand-over check that run side by side (OMN-28204).
+"""The trees and the evidence parts of one hand-over check (OMN-28204).
 
-Each part answers the reds it found. A red test or hook is read again on the base: what is red
-there too is not this change's. A test the change offers as evidence is the other way round: it
-must fail on the base with the change's test files, or it does not show the change. A hook reads the whole change as a commit would: the base checked
-out in a scratch tree with the change staged, because the hooks compare the index with HEAD.
+A test the change offers as evidence must fail on the base with the change's test files, or it
+does not show the change. A hook reads the whole change as a commit would: the base checked out
+in a scratch tree with the change staged, because the hooks compare the index with HEAD.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ import re
 import shlex
 import sys
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from functools import cached_property, partial
 from pathlib import Path
 from threading import Lock
@@ -44,8 +43,6 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands i
     CannotCheckError,
 )
 
-# pytest's summary line: the test's id, which may hold spaces, then " - " and the message.
-_FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", re.MULTILINE)
 _LOCAL_DONE_GATE = "local_done_gate"
 _TEST_CHECK = "test_passes"
 # A shell's exit codes for a command it could not start.
@@ -169,15 +166,15 @@ class ChangeParts:
         self.base = base
         self.checks = checks
         self.notes = notes
-        self._scratch = scratch
-        self._lock = Lock()
+        self.scratch = scratch
+        self.lock = Lock()
         self._items: dict[str, dict[str, Any]] = {}
         self._shadow: str | None = None
         venv = runner.root / ".venv" / "bin" / "python"
         self.python = str(venv) if venv.is_file() else sys.executable
 
     @property
-    def _env(self) -> Mapping[str, str]:
+    def env(self) -> Mapping[str, str]:
         """The job's environment for a command started in another tree: used as it is, never synced."""
         venv = self.runner.root / ".venv"
         if not venv.is_dir():
@@ -185,14 +182,14 @@ class ChangeParts:
         return {"UV_PROJECT_ENVIRONMENT": str(venv), "UV_NO_SYNC": "1"}
 
     @cached_property
-    def _staged_tree(self) -> Path:
+    def staged_tree(self) -> Path:
         tree = self.runner.git("rev-parse", "HEAD^{tree}")
         path = self._tree("staged")
         self.runner.git("read-tree", "-m", "-u", "HEAD", tree, cwd=path)
         return path
 
     @cached_property
-    def _base_tree(self) -> Path:
+    def base_tree(self) -> Path:
         return self._tree("base")
 
     @cached_property
@@ -239,7 +236,7 @@ class ChangeParts:
         """The control's import path: the earlier tree before the job's editable install."""
         src = tree / "src"
         roots = [src, tree] if src.is_dir() else [tree]
-        return {**self._env, "PYTHONPATH": os.pathsep.join(map(str, roots))}
+        return {**self.env, "PYTHONPATH": os.pathsep.join(map(str, roots))}
 
     def shadowed_in(self, tree: Path) -> str | None:
         """Why the control tree's package would not be the one imported, else None."""
@@ -264,150 +261,27 @@ class ChangeParts:
         return f"{packages[0]} does not import from the base tree: {self.runner.tail(output)}"
 
     def _tree(self, name: str) -> Path:
-        path = self._scratch / name
+        path = self.scratch / name
         self.runner.git("worktree", "add", "-q", "--detach", str(path), self.base)
         return path
 
     def close(self) -> None:
         """Remove the scratch trees, also when the time limit has passed."""
         for name in ("staged", "base", "control"):
-            if (self._scratch / name).exists():
+            if (self.scratch / name).exists():
                 self.runner.git_unbounded(
-                    "worktree", "remove", "--force", str(self._scratch / name)
+                    "worktree", "remove", "--force", str(self.scratch / name)
                 )
 
     def prepare(self) -> None:
         """The scratch tree every hook reads, made once before the parts start."""
         if self.checks.hooks:
-            _ = self._staged_tree
-
-    def hook(self, hook_id: str) -> list[Red]:
-        """One hook of the repository's own configuration that no commit runs and CI does."""
-        code, output = self._run_hook(hook_id, self._staged_tree)
-        if code == 0:
-            return []
-        if "No hook with id" in output:
-            self.notes.append(f"hook {hook_id}: not in this change's configuration")
-            return []
-        if "- hook id:" not in output:
-            raise CannotCheckError(
-                f"hook {hook_id} did not run: {self.runner.tail(output)}"
-            )
-        with self._lock:
-            base_code, _ = self._run_hook(hook_id, self._base_tree, "--all-files")
-        return self._own(hook_id, output, red_on_base=base_code != 0)
-
-    def _run_hook(self, hook_id: str, tree: Path, *extra: str) -> tuple[int, str]:
-        return self.runner.run(
-            [
-                self.python,
-                "-m",
-                "pre_commit",
-                "run",
-                hook_id,
-                "--hook-stage",
-                self.checks.hook_stage,
-                "--color",
-                "never",
-                *extra,
-            ],
-            f"hook {hook_id}",
-            cwd=tree,
-            env=self._env,
-        )
-
-    def command(self, name: str, argv: Sequence[str]) -> list[Red]:
-        """One check CI runs as a command of its own; ``{python}`` and ``{base}`` are filled in."""
-        filled = [a.format(python=self.python, base=self.base) for a in argv]
-        code, output = self.runner.run(filled, name, env=self._env)
-        if code == 0:
-            return []
-        if code != 1:
-            raise CannotCheckError(f"{name} exited {code}: {self.runner.tail(output)}")
-        with self._lock:
-            base_code, on_base = self.runner.run(
-                filled, name, cwd=self._base_tree, env=self._env
-            )
-        # Such a check prints its whole reading of the tree; what the base does not print is new.
-        known = set(on_base.splitlines())
-        new = [line for line in output.splitlines() if line not in known]
-        return self._own(
-            name,
-            "\n".join(new[: self.runner.tail_lines]) or output,
-            red_on_base=base_code != 0,
-        )
-
-    def _own(self, item: str, output: str, *, red_on_base: bool) -> list[Red]:
-        if red_on_base:
-            self.notes.append(f"{item}: red on the base too, not this change's")
-            return []
-        return [Red(item, self.runner.tail(output))]
-
-    def tests(self, files: Sequence[str]) -> list[Red]:
-        """The given test files in one process; a test that is red on the base too is not counted."""
-        report = self._scratch / f"tests-{uuid4().hex}.xml"
-        code, output = self._pytest(files, self.runner.root, f"--junitxml={report}")
-        if code == 0:
-            return []
-        failed = list(dict.fromkeys(_FAILED_TEST.findall(output)))
-        if not failed:
-            raise CannotCheckError(
-                f"pytest exited {code} and named no failing test: {self.runner.tail(output)}"
-            )
-        with self._lock:
-            red_files = {test.split("::")[0] for test in failed}
-            there = [
-                asked
-                for asked in files
-                if (file := asked.split("::")[0]) in red_files
-                and (self._base_tree / file).is_file()
-            ]
-            on_base = self._pytest(there, self._base_tree)[1] if there else ""
-        red_there = set(_FAILED_TEST.findall(on_base))
-        for test in failed:
-            if test in red_there:
-                self.notes.append(f"{test}: red on the base too, not this change's")
-        xml = report.read_text(encoding="utf-8") if report.is_file() else ""
-        return [
-            Red(test, self._own_text(xml, test))
-            for test in failed
-            if test not in red_there
-        ]
-
-    def _own_text(self, junit_xml: str, test_id: str) -> str:
-        """The end of this test's own failure; never the text of the run or of another test."""
-        texts = [
-            problem.text or problem.get("message") or ""
-            for case in (junit_cases(junit_xml, test_id) if junit_xml else ())
-            for problem in case
-            if problem.tag in ("failure", "error")
-        ]
-        if not texts:
-            return f"the run of {test_id} ended in an error; it has no text of its own"
-        return self.runner.tail("\n".join(texts))
-
-    def _pytest(self, tests: Sequence[str], tree: Path, *extra: str) -> tuple[int, str]:
-        return self.runner.run(
-            [
-                self.python,
-                "-m",
-                "pytest",
-                *tests,
-                "-q",
-                "-p",
-                "no:cacheprovider",
-                *self.checks.pytest_args,
-                *extra,
-            ],
-            "tests",
-            cwd=tree,
-            env=self._env,
-        )
+            _ = self.staged_tree
 
     def evidence(self, item: str, value: str) -> list[Red]:
         """One evidence command the change adds to its contract, run in the job's worktree."""
         code, output = self.runner.run(
-            ["bash", "-c", value], f"evidence {item}", env=self._env
+            ["bash", "-c", value], f"evidence {item}", env=self.env
         )
         if code == 0:
             return self._must_fail_at_base(item, value)
@@ -434,7 +308,7 @@ class ChangeParts:
                 f"{item}: not one pytest run; control impossible ({kind}): {reason}"
             )
             return []
-        with self._lock:
+        with self.lock:
             tree, facts = self._control_tree, self._diff_facts
         control = evaluate_must_fail_control(
             item=self._items[item],
@@ -472,7 +346,7 @@ class ChangeParts:
         """The item's own pytest run in the control tree, by its own launcher."""
         if self._shadow is not None:
             return ModelMustFailRunResult(detail=self._shadow[:300])
-        report = self._scratch / f"control-{uuid4().hex}.xml"
+        report = self.scratch / f"control-{uuid4().hex}.xml"
         code, _ = self.runner.run(
             [
                 *(run.launcher or (self.python, "-m", "pytest")),
@@ -484,25 +358,23 @@ class ChangeParts:
             "base control",
             cwd=request.repo_dir,
             env={
-                **self._env,
+                **self.env,
                 "PYTHONPATH": self.control_env(request.repo_dir)["PYTHONPATH"],
             },
         )
         xml = report.read_text(encoding="utf-8") if report.is_file() else ""
         return ModelMustFailRunResult(junit_xml=xml, exit_code=code)
 
-    def evidence_tests(self, contract: str) -> list[tuple[str, str]]:
+    def evidence_tests(
+        self, contract: str, before: str | None
+    ) -> list[tuple[str, str]]:
         """The test commands of the evidence items the change adds or edits.
 
         An item the change leaves alone passed before it. A check of another type reads a live
-        system or the forge: CI runs it.
+        system or the forge: CI runs it. ``before`` is the contract at the merge base.
         """
-        code, before = self.runner.run(
-            ["git", "-C", str(self.runner.root), "show", f"{self.base}:{contract}"],
-            "git show",
-        )
         text = (self.runner.root / contract).read_text(encoding="utf-8")
-        old = _evidence_of(before) if code == 0 else []
+        old = _evidence_of(before) if before is not None else []
         commands: list[tuple[str, str]] = []
         for item in _evidence_of(text):
             if item in old:

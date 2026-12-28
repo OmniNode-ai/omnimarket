@@ -33,7 +33,6 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_c
     ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
     ModelRsdJobRecord,
-    ModelRsdRepositoryChecks,
 )
 
 if TYPE_CHECKING:
@@ -107,9 +106,7 @@ def build_request(
         heavy_test_seconds=settings.heavy_test_seconds,
         ticket_bus_lane=settings.ticket_bus_lane,
         ticket_read_timeout_s=settings.ticket_read_timeout_s,
-        checks=settings.repositories.get(
-            repository_of(root), ModelRsdRepositoryChecks()
-        ),
+        checks=settings.repositories.get(repository_of(root)),
         arm=arm,
         clause_fault_time_limit_s=settings.clause_fault_time_limit_s,
         clause_faults_per_criterion_max=settings.clause_faults_per_criterion_max,
