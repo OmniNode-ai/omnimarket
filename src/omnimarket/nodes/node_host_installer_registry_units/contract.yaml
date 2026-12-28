@@ -3606,6 +3606,40 @@ units:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
     evidence_file: .local/state/omni/lab-disk-hygiene/last-run.json
     state_directory: .onex_state/lab-disk-hygiene
+  # OMN-28680: the size check of the lane guard node on a Linux pool host, one pass a minute. The settings store's
+  # lane_disk_limits row of the host holds the limit; a host with no row stops nothing, which is how it is switched off.
+  # The host's kept copy of the store answers. The run limit leaves room for the notice and the end of a stopped lane.
+  lane-disk-budget-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-lane-disk-budget
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 60
+      run_timeout_s: 300
+      run_at_load: true
+      description: every 60 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_lane_guard_unit_effect
+    entry_file: src/omnimarket/nodes/node_lane_guard_unit_effect/__main__.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment:
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+    environment_inputs:
+      ONEX_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_HOST_NAME]
+    evidence_file: .local/state/omni/lane-disk-budget/last-run.json
+    state_directory: .onex_state/lane-disk-budget
   # The uv cache class of the host retention node (node_host_retention_effect) on a Linux pool host: the node is host-local
   # (its contract forbids a shared runtime from subscribing to its command topic), so a host unit is its runner. Six hours,
   # the cadence of the lab disk hygiene unit; the pass is the uv cache, the pre-commit store and the ended lanes' run folders

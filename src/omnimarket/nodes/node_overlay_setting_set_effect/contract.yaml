@@ -84,6 +84,29 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.models.model_gpu_power_limits:ModelGpuPowerLimitsOverlay"
     first_document: {}
+  # OMN-28680: how much a guarded lane may hold in its own folders on a host, the share at which it is told, and the host's
+  # runs folder. No file of record holds it; a host that is not listed has no limit.
+  - overlay_id: lane_disk_limits
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.models.overlay_documents.model_lane_disk_limits_overlay:ModelLaneDiskLimitsOverlay"
+    first_document: {}
+  - overlay_id: lane_disk_limits
+    loader_asserted: false
+    key: hosts.{host}
+    path: hosts/{host}
+    document_model: "omnimarket.models.overlay_documents.model_lane_disk_limits_overlay:ModelLaneDiskLimitsOverlay"
+  - overlay_id: lane_disk_limits
+    loader_asserted: false
+    key: hosts.{host}.limit_gib
+    path: hosts/{host}/limit_gib
+    document_model: "omnimarket.models.overlay_documents.model_lane_disk_limits_overlay:ModelLaneDiskLimitsOverlay"
+  - overlay_id: lane_disk_limits
+    loader_asserted: false
+    key: hosts.{host}.warn_percent
+    path: hosts/{host}/warn_percent
+    document_model: "omnimarket.models.overlay_documents.model_lane_disk_limits_overlay:ModelLaneDiskLimitsOverlay"
   # OMN-17427: the Concord bridge's settings (namespace, images, delivery and reconnect times, backup). The node's contract
   # holds the defaults; the document holds only what differs from them.
   - overlay_id: node_concord_bridge_effect

@@ -25,7 +25,9 @@ description: >
   carries the unit's tag; stop reaps the systemd scope when there is one, kills every tagged process
   (a setsid child included), re-reads the process table and answers confirmed_empty only when none is
   left. A start without a command, or past the 3 h hard cap, the 32G memory or 1600 percent CPU
-  ceiling, is a typed refusal.
+  ceiling, is a typed refusal. disk_budget is one pass of a host timer: it reads the size of each running unit's own
+  folders, sends the lane one message at the stored share of the host's limit, and past the limit stops the unit and
+  names the cause disk_budget in its end record. It deletes nothing, and a host with no stored row has no limit.
 input_model:
   name: "ModelLaneGuardUnitRequest"
   module: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_guard_unit"
@@ -48,6 +50,28 @@ handler_routing:
         module: "omnimarket.nodes.node_lane_guard_unit_effect.handlers.handler_lane_guard_unit"
       input_model: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_guard_unit.ModelLaneGuardUnitRequest"
       output_model: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_guard_unit.ModelLaneGuardUnitResult"
+    - operation: "disk_budget"
+      handler:
+        name: "HandlerLaneDiskBudget"
+        module: "omnimarket.nodes.node_lane_guard_unit_effect.handlers.handler_lane_disk_budget"
+      input_model: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_disk_budget.ModelLaneDiskBudgetRequest"
+      output_model: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_disk_budget.ModelLaneDiskBudgetResult"
+# OMN-28680: whose name the size check's rows carry and how they are written. The limit of each host, the share of it at which
+# the lane is told and the host's runs folder are the settings store's (overlay lane_disk_limits).
+disk_budget:
+  lane: lane-disk-budget
+  ticket: OMN-28680
+  ledger_append_command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
+  ledger_append_timeout_seconds: 30
+  host_name_env: ONEX_HOST_NAME
+  store_snapshot_root: $HOME/.local/state/onex/overlay-store
+  stop_poll_seconds: 0.5
+lab_proof_surface:
+  runs_by: command
+  reason: "A lane's launcher runs the guard program, and a host timer the size check, on the lab host that runs the lane; no runtime attaches the node."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host with a user manager, planted faults included"
+    host_classes: [lab]
 descriptor:
   node_archetype: effect
   purity: effectful

@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28680
+title: "A size check ends a lab worker whose own folders pass a stored limit, and keeps its work"
+summary: >-
+  The lane guard node gets a second handler, one pass a minute from a host unit. It reads the size of each guarded lane's own
+  folders, sends the lane one message at the stored share of the limit, and past the limit stops the lane as an outside stop
+  does. The end record names the cause disk_budget with the bytes read and the limit. It removes no file. A host with no stored
+  row has no limit. AC5, the run on a lab host, is not delivered here: it needs the unit and one stored row on that host.
+delivers: [AC1, AC2, AC3, AC4, AC6]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28680-size-limit
+    statement: A guarded lane cannot go on growing past the size its host allows, and loses no work when it is stopped.
+    acceptance:
+      - id: AC1
+        statement: >-
+          AC1: isolated: a guarded worker whose own folders pass the stored size limit is stopped by the lane guard node's size check, its end record and one row of the work record name the cause disk_budget with the bytes read and the limit, and a worker under the limit is left alone -- falsifier: `uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_disk_budget.py -q -k budget_stop` fails at the merge base
+      - id: AC2
+        statement: >-
+          AC2: isolated: the guard deletes nothing when it stops a worker for its size, so a commit that is on no remote is still in the worker's tree afterwards and the end record counts it -- falsifier: `uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_disk_budget.py -q -k keeps_work` fails at the merge base
+      - id: AC3
+        statement: >-
+          AC3: isolated: a file that is also linked from outside the worker's folders, such as one of the shared package store, is not counted, and one linked only inside them is counted once -- falsifier: `uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_disk_budget.py -q -k size_read` fails at the merge base
+      - id: AC4
+        statement: >-
+          AC4: isolated: the limit, the share at which a worker is told and the host's runs folder come from the settings store by host, a host with no row stops nothing and the check says so in its result, and a stored row that is not usable ends the check by name -- falsifier: `uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_disk_budget.py -q -k stored_limit` fails at the merge base
+      - id: AC5
+        statement: >-
+          AC5: integrated: on one lab host a test worker that writes past a small stored limit is ended with cause disk_budget and a second worker beside it finishes -- falsifier: the end record read back on the lab host after a run of the size check there names another cause, or the second worker did not finish
+      - id: AC6
+        statement: >-
+          AC6: isolated: a worker whose own folders reach the stored share of the limit gets one message row that names the size, the limit and the largest entry, once per run, and goes on running -- falsifier: `uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_disk_budget.py -q -k warned` fails at the merge base
+evidence_requirements:
+  - kind: tests
+    description: Run the size limit tests of the lane guard.
+    command: uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_disk_budget.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28680-budget-stop
+    description: A growing lane is stopped with the named cause and one under the limit is left alone. At the merge base the tests fail.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_disk_budget.py -q --no-cov -n 0 -p no:randomly -k budget_stop
+        cwd: .
+  - id: dod-omn28680-keeps-work
+    description: An unpushed commit and the files of a stopped lane are still in its tree, and the end record counts them. At the merge base the tests fail.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_disk_budget.py -q --no-cov -n 0 -p no:randomly -k keeps_work
+        cwd: .
+  - id: dod-omn28680-size-read
+    description: A file linked from outside costs the lane nothing and one linked inside counts once. At the merge base the tests fail.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_disk_budget.py -q --no-cov -n 0 -p no:randomly -k size_read
+        cwd: .
+  - id: dod-omn28680-stored-limit
+    description: The limit comes from the store by host, its absence is said and stops nothing, and a bad row ends the check by name. At the merge base the tests fail.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_disk_budget.py -q --no-cov -n 0 -p no:randomly -k stored_limit
+        cwd: .
+  - id: dod-omn28680-warned
+    description: A lane near the limit is told once and runs on. At the merge base the tests fail.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_disk_budget.py -q --no-cov -n 0 -p no:randomly -k warned
+        cwd: .
+  - id: dod-omn28680-integration-proof
+    description: Run the lane guard's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28680 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

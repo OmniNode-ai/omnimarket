@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class EnumLaneGuardEndCause(StrEnum):
+    DISK_BUDGET = "disk_budget"
     OOM_KILL = "oom_kill"
     RUNTIME_MAX = "runtime_max"
     SIGNAL = "signal"
@@ -57,3 +58,8 @@ class ModelLaneGuardEndRecord(BaseModel):
     runtime_limit_s: int
     ended_at: str
     trees: tuple[ModelLaneGuardEndTree, ...] = Field(default=())
+    disk_held_bytes: int | None = Field(
+        default=None,
+        description="What the lane's own folders held when the guard stopped it for its size; None for every other cause.",
+    )
+    disk_limit_bytes: int | None = None
