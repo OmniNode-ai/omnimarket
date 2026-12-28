@@ -196,7 +196,6 @@ def test_merged_running_real_reader_uses_the_resolved_table_without_the_env(
     monkeypatch.delenv("ONEX_PR_WATCHER_STATE", raising=False)
     ledger = home / "ledger.md"
     ledger.write_text("")
-    monkeypatch.setenv("ONEX_LEDGER_PATH", str(ledger))
     overlay = home / "floor-overlay.yaml"
     overlay.write_text(
         yaml.safe_dump(

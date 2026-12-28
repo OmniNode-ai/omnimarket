@@ -1,0 +1,109 @@
+Parsing file CiOverflowLoad.tla
+Parsing file Integers.tla
+Parsing file FiniteSets.tla
+Parsing file Naturals.tla
+Parsing file Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module CiOverflowLoad
+Computing initial states...
+Error: Invariant NeverOvertaxed is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ judged = 0
+/\ now = 0
+/\ newest = 0
+/\ maxm = [a |-> -1, b |-> -1]
+/\ used = [a |-> -1, b |-> -1]
+/\ stTerms = 0
+/\ hosts = [ a |-> [m |-> -1, seen |-> -1, over |-> FALSE, terms |-> 0],
+  b |-> [m |-> -1, seen |-> -1, over |-> FALSE, terms |-> 0] ]
+/\ viol = {}
+/\ switchAt = -1
+/\ reading = ( <<"a", 0>> :> "unread" @@
+  <<"a", 1>> :> "unread" @@
+  <<"a", 2>> :> "unread" @@
+  <<"a", 3>> :> "unread" @@
+  <<"a", 4>> :> "unread" @@
+  <<"b", 0>> :> "unread" @@
+  <<"b", 1>> :> "unread" @@
+  <<"b", 2>> :> "unread" @@
+  <<"b", 3>> :> "unread" @@
+  <<"b", 4>> :> "unread" )
+/\ since = -1
+
+State 2: <Switch line 112, col 11 to line 113, col 61 of module CiOverflowLoad>
+/\ judged = 0
+/\ now = 1
+/\ newest = 0
+/\ maxm = [a |-> -1, b |-> -1]
+/\ used = [a |-> -1, b |-> -1]
+/\ stTerms = 0
+/\ hosts = [ a |-> [m |-> -1, seen |-> -1, over |-> FALSE, terms |-> 0],
+  b |-> [m |-> -1, seen |-> -1, over |-> FALSE, terms |-> 0] ]
+/\ viol = {}
+/\ switchAt = 1
+/\ reading = ( <<"a", 0>> :> "unread" @@
+  <<"a", 1>> :> "unread" @@
+  <<"a", 2>> :> "unread" @@
+  <<"a", 3>> :> "unread" @@
+  <<"a", 4>> :> "unread" @@
+  <<"b", 0>> :> "unread" @@
+  <<"b", 1>> :> "unread" @@
+  <<"b", 2>> :> "unread" @@
+  <<"b", 3>> :> "unread" @@
+  <<"b", 4>> :> "unread" )
+/\ since = -1
+
+State 3: <Next line 117, col 8 to line 118, col 33 of module CiOverflowLoad>
+/\ judged = 0
+/\ now = 1
+/\ newest = 0
+/\ maxm = [a |-> 0, b |-> -1]
+/\ used = [a |-> 0, b |-> -1]
+/\ stTerms = 0
+/\ hosts = [ a |-> [m |-> 0, seen |-> 0, over |-> TRUE, terms |-> 0],
+  b |-> [m |-> -1, seen |-> -1, over |-> FALSE, terms |-> 0] ]
+/\ viol = {}
+/\ switchAt = 1
+/\ reading = ( <<"a", 0>> :> "over" @@
+  <<"a", 1>> :> "unread" @@
+  <<"a", 2>> :> "unread" @@
+  <<"a", 3>> :> "unread" @@
+  <<"a", 4>> :> "unread" @@
+  <<"b", 0>> :> "unread" @@
+  <<"b", 1>> :> "unread" @@
+  <<"b", 2>> :> "unread" @@
+  <<"b", 3>> :> "unread" @@
+  <<"b", 4>> :> "unread" )
+/\ since = -1
+
+State 4: <Next line 117, col 8 to line 118, col 33 of module CiOverflowLoad>
+/\ judged = 0
+/\ now = 1
+/\ newest = 0
+/\ maxm = [a |-> 0, b |-> 0]
+/\ used = [a |-> 0, b |-> 0]
+/\ stTerms = 0
+/\ hosts = [ a |-> [m |-> 0, seen |-> 0, over |-> TRUE, terms |-> 0],
+  b |-> [m |-> 0, seen |-> 0, over |-> TRUE, terms |-> 0] ]
+/\ viol = {}
+/\ switchAt = 1
+/\ reading = ( <<"a", 0>> :> "over" @@
+  <<"a", 1>> :> "unread" @@
+  <<"a", 2>> :> "unread" @@
+  <<"a", 3>> :> "unread" @@
+  <<"a", 4>> :> "unread" @@
+  <<"b", 0>> :> "over" @@
+  <<"b", 1>> :> "unread" @@
+  <<"b", 2>> :> "unread" @@
+  <<"b", 3>> :> "unread" @@
+  <<"b", 4>> :> "unread" )
+/\ since = 0
+
+289 states generated, 282 distinct states found, 266 states left on queue.
+The depth of the complete state graph search is 5.
+The average outdegree of the complete state graph is 26 (minimum is 10, the maximum 31 and the 95th percentile is 31).
+exit=12

@@ -1,0 +1,66 @@
+---
+schema_version: "1.0.0"
+ticket_id: "OMN-28426"
+title: "The work ledger writer refuses fixture rows aimed at the ledger of record"
+summary: "The work-ledger append effect refuses, before its lock and with nothing appended, a row whose ticket is in the declared fixture range, and a delegation=na:sandbox-fixture row from a principal that is not a declared sandbox. The other criteria of the ticket are not delivered here."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: [AC5]
+context:
+  ac_binding_provenance:
+    dod-omn28426-ac5-fixture-refusal:
+      - label: AC5
+        criterion_hash: b42fbc531a9a8316fddc872b6b9f5c3a1c1abbc5c756a50f162e571ffd2bab3e
+        proposed_by: lane=q-writerguard28426-0220
+        accepted_by: lane=q-rd9347-1955
+        accepted_at: "2026-12-27T20:54:54Z"
+requirements:
+  - id: "req-omn28426-writer-refusal"
+    statement: |-
+      The writer of the work-ledger serve refuses a test fixture row and appends nothing.
+    acceptance:
+      - id: "AC5"
+        statement: |-
+          AC5: isolated: the writer of the work-ledger serve (omnimarket node_work_ledger_append_effect, extending its refusal before the lock) refuses with a named error, and appends nothing, a row whose ticket is in the declared fixture range or that carries delegation=na:sandbox-fixture from a principal that is not a declared sandbox -- falsifier: `uv run pytest tests/nodes/node_work_ledger_append_effect/test_fixture_row_refusal_omn28426.py -q` in omnimarket fails at the merge base and passes on the change
+evidence_requirements:
+  - kind: "tests"
+    description: "The fixture-row refusal tests pass."
+    command: "uv run pytest tests/nodes/node_work_ledger_append_effect/test_fixture_row_refusal_omn28426.py -q -n 0 --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn28426-ac5-fixture-refusal"
+    description: >-
+      AC5: in file mode and in bus mode on the in-memory store, the writer refuses a fixture ticket from any
+      principal and a sandbox-fixture row from an undeclared principal, never takes its lock and appends
+      nothing. The refusal cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_work_ledger_append_effect/test_fixture_row_refusal_omn28426.py -q -n 0 --no-cov"
+        cwd: "."
+  - id: "dod-omn28426-deploy-refusal"
+    description: >-
+      Hosted-runner offline deployment probe: the packaged append handler, with the policy read from the
+      packaged node contract, refuses a fixture row on the in-memory database port. It is not live serve proof.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen pytest tests/nodes/node_work_ledger_append_effect/test_fixture_row_refusal_omn28426.py -q -n 0 --no-cov -k nothing_lands"
+        cwd: "."
+  - id: "dod-omn28426-integration-proof"
+    description: >-
+      The running work-record serve refuses a fixture row by name. The probe row also carries a principal=
+      cell that is no writer's, which the writer refuses without this change too, so the row is never recorded
+      either way. Run after the serve has taken this revision. Only the local Done gate runs this unbound check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          onex work-ledger append --bus kafka --bus-lane dev --lane dod-omn28426 --host "$HOSTNAME" --request-id 28426000-0000-4000-8000-000000000001 <<< "2026-12-27T00:00:00Z | STATUS | lane=dod-omn28426 | principal=probe-no-such-writer | ticket=OMN-990021 | req=28426000-0000-4000-8000-000000000001 | refusal probe" | grep -q LEDGER-FIXTURE-ROW-REFUSED
+        cwd: "."

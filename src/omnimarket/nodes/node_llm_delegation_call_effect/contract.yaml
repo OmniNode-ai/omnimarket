@@ -194,6 +194,8 @@ customer_slot_reserve:
   setting_cache_seconds: 60
   slot_count_cache_seconds: 300
   no_slot_count_cache_seconds: 60
+  # The places kept when the stored reserve cannot be read: an unread reserve never reads as none.
+  reserved_slots_when_unread: 1
 
 # Transport default; a "transport" overlay document overrides runtime_profile.
 # report_every_seconds is the shortest time between two reports of an answer read while it is written (OMN-26620).

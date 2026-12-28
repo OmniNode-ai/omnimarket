@@ -10,6 +10,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
+from omnimarket.enums.enum_worker_not_placed_cause import EnumWorkerNotPlacedCause
+
 from ..models.model_landing_placement_wait import (
     ModelLandingPlacementWaitRequest,
     ModelLandingPlacementWaitResult,
@@ -22,7 +24,7 @@ DEFAULT_LEASE_S = 2700
 NO_RESULT_GATE_HOURS = 2.0
 FAILURES_LOG = "worker-failures.jsonl"
 NOT_PLACED = "not_placed"
-NO_CLONE = "no-clone"
+NO_CLONE = EnumWorkerNotPlacedCause.NO_CLONE.value
 PLACEMENT_REFUSED = "placement-refused"
 NO_HEAD = "no-head"
 WORKTREE_FAILED = "worktree-failed"

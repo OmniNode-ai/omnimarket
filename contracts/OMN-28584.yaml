@@ -7,12 +7,16 @@ summary: >-
   A compute node says, from the papers a job had at its start, what a check before the start could have said: per
   question a verdict with the labels it names. It prints and refuses nothing. Stage B calls the hand-over check's own
   contract function. Three local checks of one recorded contract file and a frozen-manifest count stand beside
-  them, in observation only. AC4, the replay over recorded jobs, stays open.
-delivers: [AC1, AC2, AC3]
+  them, in observation only. AC4, the replay over recorded jobs, stays open. The hand-over check stops a job
+  whose contract delivers less than the job was given (AC5), the list being read from the stored
+  work record; a given label the contract names in a delivered_by entry for another change does
+  not stop, and the READY line names that change.
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 # Second-worker reading of the acceptance records, at head b7acf769a4f1a46158600e874e2b0a00114bbae0.
+# AC5 read by another second worker at head 1293132beea1404534d522cf17cc9a1a52a347c3.
 context:
   ac_binding_provenance:
     dod-omn28584-start-papers:
@@ -33,6 +37,12 @@ context:
         proposed_by: "lane=q-rsd-earlycheck-0500"
         accepted_by: "lane=q-rsd-earlycheckreader2-0912"
         accepted_at: "2026-12-27T09:44:00Z"
+    dod-omn28584-handover-delivers:
+      - label: AC5
+        criterion_hash: "51b1284e7af6404711dbad61ea3e679342a4a593ebde56fa2a17d3b9971cf414"
+        proposed_by: "lane=q-rsd-earlylive3-2235"
+        accepted_by: "lane=q-rsd-earlyreader3-0130"
+        accepted_at: "2026-12-28T03:25:47Z"
 requirements:
   - id: req-omn28584-early-check
     statement: A check before the start says what the later checks would have said, and decides nothing.
@@ -43,6 +53,11 @@ requirements:
         statement: "AC2: a control already true at the base is a warning only when the job marks the criterion and the identical command picks a test there; other work is not applicable, a missing test is not judged"
       - id: AC3
         statement: "AC3: an unbound criterion and an invalid mapping of a rendered contract are named by the existing hand-over function"
+  - id: req-omn28584-handover-delivers
+    statement: A job whose contract delivers less than the job was given is stopped before the hand-over.
+    acceptance:
+      - id: AC5
+        statement: "AC5: the hand-over check names a delivered list that differs from the one the job was given, read from the stored work record, and never stops a job whose given list could not be read"
 evidence_requirements:
   - kind: tests
     description: Run the early check tests.
@@ -95,4 +110,23 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28584 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_early_check_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28584-handover-delivers
+    description: >-
+      The hand-over check names a delivered list that differs from the given one, lets a label named in
+      delivered_by for another change pass with that change named, and an unread list stops nothing.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_delivers_differs.py -q --no-cov -n 0 -p no:randomly -k "handover and delivers_differs"
+        cwd: .
+  - id: dod-omn28584-handover-integration-proof
+    description: Run the hand-over check and lane start tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28584 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect src/omnimarket/nodes/node_remote_lane_start_orchestrator/tests -q --no-cov -n 0 -p no:randomly'
         cwd: .
