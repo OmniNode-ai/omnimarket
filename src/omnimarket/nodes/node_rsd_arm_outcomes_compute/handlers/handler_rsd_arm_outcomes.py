@@ -24,6 +24,13 @@ from datetime import UTC, date, datetime, timedelta
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
+from omnimarket.models.model_first_naming import (
+    ModelFirstNamingOwnerComputeRequest,
+    ModelNamingFacts,
+)
+from omnimarket.nodes.node_first_naming_owner_compute import (
+    HandlerFirstNamingOwnerCompute,
+)
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.handlers.closing_rows import (
     decide_closing_row,
 )
@@ -340,7 +347,7 @@ def _version_reports(
     unsent: dict[tuple[str, str], str],
     request: ModelRsdArmOutcomesRequest,
     cfg: ModelRsdArmOutcomesConfig,
-) -> tuple[ModelRsdVersionReport, ...]:
+) -> tuple[tuple[ModelRsdVersionReport, ...], int | None]:
     """One report per RSD version. The standing and rollout tickets' jobs are in none, as in the arms."""
     excluded = {*cfg.standing_tickets, *cfg.rollout_tickets}
     mine = [j for j in jobs if j.version() in _VERSIONS and j.ticket not in excluded]
@@ -355,10 +362,39 @@ def _version_reports(
         for key, at in _ready(job).items():
             if key not in ready or at < ready[key][0]:
                 ready[key] = (at, job)
-    owner: dict[_PrKey, str] = {}
+    namings: dict[_PrKey, list[ModelNamingFacts]] = defaultdict(list)
     for job in mine:
+        claim_keys = _prs_named(job.claim.get("pr", ""))
+        end_keys = _prs_named(job.end.get("pr", ""))
         for key in job.named():
-            owner.setdefault(key, job.version())
+            namings[key].append(
+                ModelNamingFacts(
+                    version=job.version(),
+                    claim_names_it=key in claim_keys,
+                    claimed_at=job.claimed_at,
+                    handed_at=job.handoffs.get(key),
+                    end_names_it=key in end_keys,
+                    ended_at=job.ended_at,
+                )
+            )
+    first_naming = HandlerFirstNamingOwnerCompute()
+    owner = {
+        key: first_naming.handle(
+            ModelFirstNamingOwnerComputeRequest(facts=tuple(of_key))
+        ).first_owner
+        for key, of_key in namings.items()
+    }
+    # the pull requests the watcher shows as merged by now, and how many of them have no owner
+    merged_keys = {
+        key
+        for key, fact in facts.items()
+        if fact.merged_at and fact.merged_at <= request.now
+    }
+    without_owner = (
+        None
+        if source is None
+        else sum(key in merged_keys and holder is None for key, holder in owner.items())
+    )
     window = timedelta(hours=cfg.version_return_window_hours)
     # a later job on the same pull request is a fix, whatever its version; a review job is not
     later: dict[_PrKey, list[_Job]] = defaultdict(list)
@@ -413,9 +449,7 @@ def _version_reports(
         if source is not None:
             merged = 0
             for key, holder in owner.items():
-                fact = facts.get(key)
-                if holder == version and fact and fact.merged_at:
-                    merged += fact.merged_at <= request.now
+                merged += holder == version and key in merged_keys
         share = came_back / settled if settled else None
         per_merged = minutes / merged if merged else None
         report = ModelRsdVersionReport(
@@ -439,7 +473,7 @@ def _version_reports(
             line="",
         )
         reports.append(report.model_copy(update={"line": _version_line(report, cfg)}))
-    return tuple(reports)
+    return tuple(reports), without_owner
 
 
 def _version_line(r: ModelRsdVersionReport, cfg: ModelRsdArmOutcomesConfig) -> str:
@@ -514,8 +548,14 @@ class HandlerRsdArmOutcomes:
             cfg,
             request.rows.covers_from,
         )
-        versions = _version_reports(jobs, _ended_before_sending(rows), request, cfg)
+        versions, without_owner = _version_reports(
+            jobs, _ended_before_sending(rows), request, cfg
+        )
         verdict, verdict_line = _version_verdict(versions, cfg)
+        verdict_line = (
+            f"{verdict_line} | merged_without_owner="
+            f"{_UNREAD if without_owner is None else without_owner}"
+        )
         prs = self._pr_index(request)
         arm_of = {name: arm for arm, names in groups.items() for name in names}
         reports = tuple(
@@ -584,6 +624,7 @@ class HandlerRsdArmOutcomes:
             version2_excluded=len(version2),
             versions=versions,
             version_verdict=verdict,
+            merged_without_owner=without_owner,
             closed_by_name=binding.named,
             closed_unnamed=closed_unnamed,
             closing_refusals=refusals,

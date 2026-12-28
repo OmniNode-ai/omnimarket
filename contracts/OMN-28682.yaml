@@ -4,10 +4,10 @@ schema_version: "1.0.0"
 ticket_id: OMN-28682
 title: "The hourly version report credits a merged change to the job that named it first"
 summary: >-
-  The checks of the two decisions and of the report's printed counts are written and frozen. The node that decides
-  and the report's caller are not in this change, so the checks fail and no criterion is delivered yet. The bindings
-  below are proposed for the change that writes them. No second worker has checked a criterion.
-delivers: []
+  A compute node decides which version owns a merged change, the one whose job named it first, and the hourly version
+  report asks it. The report also prints how many merged changes have no owner. No second worker has checked a
+  criterion yet.
+delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,7 +22,7 @@ requirements:
 evidence_requirements:
   - kind: tests
     description: Run the checks of the first naming rule.
-    command: uv run --frozen pytest tests/nodes/node_first_naming_owner_compute/test_first_naming_owner.py tests/nodes/node_rsd_arm_outcomes_compute/test_first_naming_publication.py -q --no-cov -n 0
+    command: uv run --frozen pytest tests/nodes/node_first_naming_owner_compute tests/nodes/node_rsd_arm_outcomes_compute/test_first_naming_publication.py tests/nodes/node_rsd_arm_outcomes_compute/test_first_naming_caller.py -q --no-cov -n 0
 emergency_bypass:
   enabled: false
   justification: ""

@@ -843,6 +843,7 @@ node_federation_edge_decision_compute = "omnimarket.nodes.node_federation_edge_d
 node_federation_egress_gate_compute = "omnimarket.nodes.node_federation_egress_gate_compute"
 node_filesystem_crawler_effect = "omnimarket.nodes.node_filesystem_crawler_effect"
 node_finding_aggregator_compute = "omnimarket.nodes.node_finding_aggregator_compute"
+node_first_naming_owner_compute = "omnimarket.nodes.node_first_naming_owner_compute"
 node_fixer_dispatcher = "omnimarket.nodes.node_fixer_dispatcher"
 node_fleet_partition_key_compute = "omnimarket.nodes.node_fleet_partition_key_compute"
 node_floor_compare_effect = "omnimarket.nodes.node_floor_compare_effect"

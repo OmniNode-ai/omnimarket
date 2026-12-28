@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - First Naming Owner Compute (OMN-28682)
+# No event bus or terminal event: the RSD arm outcomes report calls it in its own process.
+name: "node_first_naming_owner_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "1.0.0"
+description: >-
+  Which version owns one merged change: the one whose job named it first. A job names a change on its claim row, in a
+  hand-off message or on its closing row, and each counts at the time of that row. Two versions at the very same
+  earliest instant give no owner. The order of the jobs never changes the answer.
+input_model:
+  name: "ModelFirstNamingOwnerComputeRequest"
+  module: "omnimarket.models.model_first_naming"
+  description: "The facts of the jobs that name one merged change."
+output_model:
+  name: "ModelFirstNamingOwnerComputeResult"
+  module: "omnimarket.nodes.node_first_naming_owner_compute.models.model_first_naming_owner_compute"
+  description: "The owning version, or none."
+handler:
+  module: "omnimarket.nodes.node_first_naming_owner_compute.handlers.handler_first_naming_owner_compute"
+  class: "HandlerFirstNamingOwnerCompute"
+  input_model: "omnimarket.models.model_first_naming.ModelFirstNamingOwnerComputeRequest"
+  output_model: "omnimarket.nodes.node_first_naming_owner_compute.models.model_first_naming_owner_compute.ModelFirstNamingOwnerComputeResult"
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  # Called as a function in the report's process.
+  callers:
+    - path: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/handlers/handler_rsd_arm_outcomes.py
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 500
