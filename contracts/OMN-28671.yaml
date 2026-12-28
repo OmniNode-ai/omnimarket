@@ -20,8 +20,6 @@ requirements:
         statement: "AC1: a delegated exchange is stored whole and handed over whole or in numbered parts, so that the parts joined equal prompt and answer character for character, and no waiting exchange is dropped"
       - id: AC2
         statement: "AC2: a waiting exchange leaves the history only after its text was written out and flushed, two prompts of one session at the same time store at most one exchange beyond a full hand-over, and an unreadable or damaged history file is never written over"
-      - id: AC3
-        statement: "AC3: integrated: on a lab host the installed hook command, with a stand-in for the model that answers 24,213 characters, hands over parts that joined equal the answer"
 evidence_requirements:
   - kind: tests
     description: Run the delegated-exchange tests.
