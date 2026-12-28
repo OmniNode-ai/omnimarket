@@ -30,6 +30,10 @@ from omnimarket.models.overlay_store.model_overlay_store import document_digest
 from omnimarket.nodes.node_lane_guard_unit_effect import (
     runtime_lane_guard_host as host,
 )
+from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
+    ModelOverlaySettingSetRequest,
+)
+from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
 LANE = "fence-lane"
 HOST = "fencehost"
@@ -202,6 +206,42 @@ def test_the_declared_paths_stay_writable_and_leave_no_record(lab: Lab) -> None:
     temp = Path((lab.run / "temp-name").read_text().strip())
     assert temp.parent == lab.root / "temp"
     assert not temp.exists(), "the lane's temp folder is removed with the lane"
+
+
+async def test_the_settings_command_stores_the_row_the_guard_fences_with(
+    lab: Lab,
+) -> None:
+    handler, bus, _ = build({})
+    await handler.handle(
+        ModelOverlaySettingSetRequest.model_validate(
+            {
+                "overlay_id": "lane_write_fence",
+                "key": "hosts",
+                "value": {},
+                "actor": ACTOR,
+            }
+        )
+    )
+    result = await handler.handle(
+        ModelOverlaySettingSetRequest.model_validate(
+            {
+                "overlay_id": "lane_write_fence",
+                "key": f"hosts.{HOST}",
+                "value": {
+                    "writable": [str(lab.shared)],
+                    "temp_root": str(lab.root / "temp"),
+                },
+                "actor": ACTOR,
+            }
+        )
+    )
+    document = json.loads(bus.on(result.loaded_topic)[-1][1])["document"]
+    lab.settings(document["hosts"])
+    _done, record = lab.guard('echo x > "$OUT/new"')
+
+    assert not (lab.outside / "new").exists()
+    assert record is not None
+    assert record.refused_writes == (str(lab.outside / "new"),)
 
 
 def test_a_host_with_no_row_runs_unfenced_and_says_so(lab: Lab) -> None:
