@@ -41,6 +41,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     encode_row,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
+    PendingAnswer,
+)
 
 from .test_pr_landing_window_road_omn_28609 import (
     ACTIVE,
@@ -66,6 +69,7 @@ def _ordinary_merge_lane() -> None:
 
 
 SHIPPED = handler_module._CONTRACT_PATH
+DENIED = "mutation_not_authorized"
 RECORD_KEY = f"landing_window|dispatch|{REPO}|1|d-1"
 GOVERNED = [("arm_auto_merge", {"pr_node_id": NODE}), ("enqueue", {"pr_node_id": NODE})]
 UNGOVERNED = [
@@ -477,10 +481,12 @@ async def test_grant_survives_race_crash_and_replay_second_row_read_asks_the_sto
         row_ = ModelPrLandingWorkflowRow.model_validate_json(payload)
         return encode_row(row_), reads[-1]
 
-    async def pending(_command: object, _state: object, *, load: Any) -> bool:
+    async def pending(command_: Any, _state: object, *, load: Any) -> PendingAnswer:
         await load(f"{REPO}#7")
         second = await load(f"{REPO}#7")
-        return second is not None and second[1] == 1
+        if second is None or second[1] != 1:
+            return PendingAnswer(command=command_, refusal=DENIED)
+        return await world.command_pending(command_)
 
     monkeypatch.setattr(handler_module, "is_command_pending", pending)
     handler = handler_module.HandlerPrLandingGithubEffect(
@@ -495,9 +501,9 @@ async def test_grant_survives_race_crash_and_replay_second_row_read_asks_the_sto
     assert world.merges == []
     reads.clear()
 
-    async def held_at_one(_command: object, _state: object, *, load: Any) -> bool:
-        first = await load(f"{REPO}#7")
-        return first is not None
+    async def held_at_one(command_: Any, _state: object, *, load: Any) -> PendingAnswer:
+        await load(f"{REPO}#7")
+        return await world.command_pending(command_)
 
     monkeypatch.setattr(handler_module, "is_command_pending", held_at_one)
     sent = await handler.handle(plain("arm_auto_merge", pr_node_id=NODE))
@@ -538,6 +544,7 @@ class Reread:
         self.marks = 0
         self.reads_back = 0
         world.store.workflow_version = 17
+        world.loader = self.load
         inner = world.store.compare_and_set_guarded
 
         def guarded(*args: Any, **kwargs: Any) -> bool:
@@ -572,20 +579,6 @@ class Reread:
         return self.marks, len(self.world.merges), len(reads)
 
 
-def at_arm_look(world: World, change: Any) -> None:
-    """Run ``change`` at the second facts read, the one of the arm's own look."""
-    inner = world.facts
-    calls = [0]
-
-    def facts(config: object) -> Any:
-        calls[0] += 1
-        if calls[0] == 2:
-            change()
-        return inner(config)
-
-    world.facts = facts
-
-
 async def test_target_or_admission_changes_before_send_case_nothing_changes() -> None:
     reread = Reread(opened())
     result = await reread.handler().handle(command())
@@ -604,9 +597,12 @@ async def test_target_or_admission_changes_before_send_case_row_moved(
             reread.world.goal = "held"
         reread.commit_18()
 
-    at_arm_look(reread.world, change)
+    reread.world.on_arm_look = change
     result = await reread.handler().handle(command())
-    assert refusal(result) == ("admission_changed" if held else "mark_lost")
+    assert isinstance(result, ModelPrLandingGithubFailed), result
+    assert result.detail == (
+        "goal_held" if held else "mutation_not_authorized: row_moved"
+    )
     assert reread.counts() == (0, 0, 0)
 
 
@@ -645,6 +641,8 @@ async def test_target_or_admission_changes_before_send_order_of_the_last_reads(
     async def load(key: str) -> tuple[str, int]:
         events.append("row")
         return await world.load_landing(key)
+
+    world.loader = load
 
     for module in (handler_module, mutation_gate):
         monkeypatch.setattr(
@@ -707,8 +705,10 @@ async def test_window_refuses_every_other_mutation_stripped_number_ordinary_lane
             stored = stored.model_copy(update={"window": noted})
         return encode_row(stored), version
 
-    async def pending(command_: object, _state: object, *, load: Any) -> bool:
-        return await load(f"{REPO}#7") is not None
+    async def pending(command_: Any, _state: object, *, load: Any) -> PendingAnswer:
+        if await load(f"{REPO}#7") is None:
+            return PendingAnswer(command=command_, refusal=DENIED)
+        return await world.command_pending(command_)
 
     monkeypatch.setattr(handler_module, "is_command_pending", pending)
     handler = handler_module.HandlerPrLandingGithubEffect(

@@ -68,6 +68,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workf
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
     load_contract_config,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+    HandlerPrLandingGoalBinding,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     decode_row,
 )
@@ -99,6 +102,13 @@ DISPATCH = window_dispatch_id(KEY, 1, HEAD)
 @pytest.fixture
 def _ordinary_merge_lane() -> None:
     """These run the contract as shipped, ``windowed``."""
+
+
+class _BindingOn:
+    """A settings store that turns the goal binding on."""
+
+    async def read_current(self, overlay_id: str) -> dict[str, object]:
+        return {"document": {"write_goal_binding": True}}
 
 
 class Crash(BaseException):
@@ -216,6 +226,10 @@ class World:
             gate_facts=passing_gate_facts(),
             window_setting=self.read_setting,
             window_store=lambda _setting: self.store,
+            # The command carries the judgment that authorised this dispatch.
+            goal_binding_switch=HandlerPrLandingGoalBinding(
+                store=_BindingOn(), environ={}
+            ),
         )
 
     async def deliver(self, message: Any) -> list[BaseModel]:

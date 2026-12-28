@@ -58,6 +58,7 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     load_scenario,
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    bound,
     passing_gate_facts,
     pending_command,
 )
@@ -147,6 +148,7 @@ async def test_landing_effect_on_a_queue_branch_enqueues_or_refuses(
             "mode": EnumPrLandingGithubMode.ENFORCE,
         }
     )
+    command = bound(command)
     transport = FakeGithubLandingTransport.for_scenario(scenario)
     facts = passing_gate_facts(command.required_head_sha())
     await HandlerPrLandingGithubEffect(

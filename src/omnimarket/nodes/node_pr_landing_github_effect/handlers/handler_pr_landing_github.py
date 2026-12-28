@@ -51,6 +51,10 @@ Rules this handler enforces (knowledge-base#94, revision 1 of the plan):
   shows one of those, with no arm in place, sends mergePullRequest with the
   expected head instead. That is the only merge call in this module; it
   passes every refusal an arm passes first.
+- **The goal is the last question (OMN-20866).** The row is read again after
+  the arm gate and judged once; the send follows with no await in between.
+  The transport then hands the call to a worker thread, and the write at the
+  code host is not one step with that last read.
 """
 
 from __future__ import annotations
@@ -190,6 +194,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.mutation_gate i
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     decode_row,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
+    PendingAnswer,
+)
 
 _log = logging.getLogger(__name__)
 _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
@@ -222,6 +229,8 @@ _READ_OPERATIONS = frozenset(
     }
 )
 _WINDOW_SETTING_ID = "landing_window"
+# The goal answers that admit; every other one, however equal, does not.
+_AFFIRMATIVE_GOAL = frozenset({"admitted", "not_required"})
 _TICKET = re.compile(r"\bOMN-\d+\b")
 _FULL_OID = re.compile(r"[0-9a-f]{40}")
 
@@ -366,6 +375,9 @@ def admission_holds(
     ):
         if getattr(now, name) != getattr(at_issue, name):
             return (EnumPrLandingWindowRefusal.ADMISSION_CHANGED, name)
+    # Two equal answers that do not admit are still no admission.
+    if now.goal_verdict not in _AFFIRMATIVE_GOAL:
+        return (EnumPrLandingWindowRefusal.GATE_REFUSED, "goal_verdict")
     return None
 
 
@@ -617,8 +629,8 @@ class _Exchange:
             )
         )
 
-    async def send(self, request: ModelGithubHttpRequest) -> ModelGithubHttpResponse:
-        """Send one request; raise :class:`_RefusedError` with the typed failure."""
+    def refuse_under_floor(self, request: ModelGithubHttpRequest) -> None:
+        """Refuse a request whose resource's last reading is under the floor."""
         resource = _resource_of(request)
         floor_reading = self._handler.floor_refusal(resource, self._identity)
         if floor_reading is not None:
@@ -630,6 +642,17 @@ class _Exchange:
                 ),
                 quota=floor_reading,
             )
+
+    async def send(
+        self, request: ModelGithubHttpRequest, *, floor_checked: bool = False
+    ) -> ModelGithubHttpResponse:
+        """Send one request; raise :class:`_RefusedError` with the typed failure.
+
+        ``floor_checked`` is set by the write that asked before its last
+        authorization, so nothing is read between that decision and the send.
+        """
+        if not floor_checked:
+            self.refuse_under_floor(request)
         try:
             response = await self._transport.send(request)
         except (GithubLandingTransportError, OSError) as exc:
@@ -712,7 +735,8 @@ class HandlerPrLandingGithubEffect:
         mutation_transport_source: ProtocolLandingMutationTransportSource | None = None,
         gate_facts_factory: GateFactsFactory = ProjectionGateFactsReader,
         command_pending: Callable[
-            [ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[bool]
+            [ModelPrLandingGithubRequest, ModelGithubPrStateFact],
+            Awaitable[PendingAnswer],
         ]
         | None = None,
         window_setting: WindowSettingReader = read_window_setting,
@@ -936,7 +960,7 @@ class HandlerPrLandingGithubEffect:
         self,
         command: ModelPrLandingGithubRequest,
         policy_read: ModelGithubPrStateFact,
-    ) -> bool:
+    ) -> PendingAnswer:
         """The pending check, plus membership: a window dispatch never goes ordinary."""
 
         async def loaded(key: str) -> tuple[str, int] | None:
@@ -1208,8 +1232,17 @@ class HandlerPrLandingGithubEffect:
         differs = admission_holds(grant.admission, admission)
         if differs is not None:
             raise stop(differs[0])
-        # Kill switch, mode, served base, wave cap, ledger freshness and the
-        # dispatch still pending: the refusals every merge already passes.
+        # Grant, setting and quota are read before the gate, whose last act is
+        # the second read of the workflow row: nothing follows it but the mark.
+        if one_grant() != grant:
+            raise stop(reasons.ADMISSION_CHANGED)
+        if not setting.active or self._setting_for_merge()() != setting:
+            raise stop(reasons.ADMISSION_CHANGED)
+        # A call the quota floor would refuse is known unsent, so ask before the mark.
+        if self.floor_refusal("graphql", exchange.identity) is not None:
+            raise stop(reasons.GATE_REFUSED)
+        # Kill switch, mode, served base, wave cap, ledger freshness, the
+        # dispatch still pending, the row and the goal judgment it was sent on.
         refusal_code, _holds = await mutation_refusal(
             command.repository,
             command.pr_number,
@@ -1223,26 +1256,14 @@ class HandlerPrLandingGithubEffect:
             labels=state.labels,
         )
         if refusal_code is not None:
+            # A goal or row refusal keeps its own name; a policy one is the gate's.
+            if refusal_code.startswith("goal_") or ": " in refusal_code:
+                raise exchange.failed(
+                    EnumPrLandingGithubFailureReason.GATE_WITHHELD,
+                    refusal_code,
+                    pr_state=state,
+                )
             raise stop(reasons.GATE_REFUSED)
-        if one_grant() != grant:
-            raise stop(reasons.ADMISSION_CHANGED)
-        if not setting.active or self._setting_for_merge()() != setting:
-            raise stop(reasons.ADMISSION_CHANGED)
-        # A call the quota floor would refuse is known unsent, so ask before the mark.
-        if self.floor_refusal("graphql", exchange.identity) is not None:
-            raise stop(reasons.GATE_REFUSED)
-        # Nothing is read after this but the conditional mark itself.
-        stored = await self._load_landing(
-            landing_key(command.repository, command.pr_number)
-        )
-        if stored is None or stored[1] != guard:
-            # A judgment that no longer admits outranks the plain moved row.
-            moved = (
-                stored is None
-                or self._goal_verdict(stored[0], command.required_head_sha())
-                != admission.goal_verdict
-            )
-            raise stop(reasons.ADMISSION_CHANGED if moved else reasons.MARK_LOST)
         return state, guard, target, grant
 
     def _last_look(
@@ -1291,14 +1312,16 @@ class HandlerPrLandingGithubEffect:
             return reasons.MARK_LOST
         return None
 
-    def _goal_verdict(self, payload: str, head: str) -> str:
+    def _goal_verdict(self, payload: str, command: ModelPrLandingGithubRequest) -> str:
         """The goal judgment on this workflow row for this head, judged now."""
         config = load_contract_config()
         if config.goal_fact_max_age is None:
             return "not_required"
         judged = decide_goal(
             decode_row(payload).goal,
-            head,
+            command.required_head_sha(),
+            repository=command.repository,
+            pr_number=command.pr_number,
             now=datetime.fromtimestamp(self._clock(), UTC),
             max_age=config.goal_fact_max_age,
         )
@@ -1342,13 +1365,13 @@ class HandlerPrLandingGithubEffect:
             (p.head_sha for p in facts.lab_passes if p.ref == decision.lab_pass_ref),
             "",
         )
-        goal = self._goal_verdict(stored[0], head)
+        goal = self._goal_verdict(stored[0], command)
         return (
             ModelPrLandingWindowAdmission(
                 head_sha=state.head_sha,
                 base_ref=state.base_ref,
                 base_sha=base_sha,
-                dispatch_pending=pending,
+                dispatch_pending=pending.refusal is None,
                 goal_verdict=goal,
                 holds=holds,
                 kill_switch=config.arm_policy.kill_switch,
@@ -1639,6 +1662,18 @@ class HandlerPrLandingGithubEffect:
             )
         # A recovered command can predate a HOLD. Reconcile already-applied
         # operations above, then authorize the exact head immediately before I/O.
+        exchange.refuse_under_floor(mutation)
+        window_closed: list[EnumPrLandingWindowRefusal] = []
+
+        async def pending_unless_window() -> PendingAnswer:
+            # Asked here so that nothing is read between the last goal read and
+            # the send; a window switched on during the reads still refuses.
+            closed = await self._window_closes()
+            if closed is not None:
+                window_closed.append(closed)
+                return PendingAnswer(command=command, refusal="window_closed")
+            return await self._command_pending(command, state)
+
         refusal_code, holds_read = await mutation_refusal(
             command.repository,
             command.pr_number,
@@ -1647,17 +1682,19 @@ class HandlerPrLandingGithubEffect:
             operation=command.operation,
             base_ref=state.base_ref,
             reader_factory=self._gate_facts_factory,
-            command_pending=lambda: self._command_pending(command, state),
+            command_pending=pending_unless_window,
             title=state.title,
             labels=state.labels,
         )
+        if window_closed:
+            raise _RefusedError(self._window_refused(command, window_closed[0]))
         if refusal_code is not None:
             raise exchange.failed(
                 EnumPrLandingGithubFailureReason.GATE_WITHHELD,
                 refusal_code,
                 pr_state=state,
             )
-        await self._send_write(exchange, mutation)
+        await exchange.send(mutation, floor_checked=True)
         return exchange.completed(pr_state=state, holds_without_force=holds_read)
 
 

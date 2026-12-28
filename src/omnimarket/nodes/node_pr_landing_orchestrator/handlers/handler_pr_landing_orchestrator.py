@@ -103,6 +103,7 @@ from omnimarket.nodes.node_pr_landing_github_effect.protocols import (
     ProtocolPrLandingWindowStore,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.container.container_inmemory import (
+    STORED_GOAL_BINDING,
     bind_reducer,
     bind_row_store,
     bind_window_store,
@@ -144,6 +145,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.outbox import (
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
     ProtocolPrLandingArmGate,
     ProtocolPrLandingGateFacts,
+    ProtocolPrLandingGoalBinding,
     ProtocolPrLandingHeadCheckClassifier,
     ProtocolPrLandingReducer,
 )
@@ -323,6 +325,7 @@ class HandlerPrLandingOrchestrator:
         gate_facts: ProtocolPrLandingGateFacts | None = None,
         window_setting: WindowSettingReader = read_window_setting,
         window_store: WindowStoreSource = bind_window_store,
+        goal_binding_switch: ProtocolPrLandingGoalBinding = (STORED_GOAL_BINDING),
     ) -> None:
         self._window_setting = window_setting
         self._window_store = window_store
@@ -339,6 +342,7 @@ class HandlerPrLandingOrchestrator:
             if classifier is not None
             else TriageHeadCheckClassifier(),
             gate_facts=gate_facts,
+            goal_binding=goal_binding_switch,
         )
         self._local_store: ProtocolPrLandingRowStore = (
             store if store is not None else bind_row_store()

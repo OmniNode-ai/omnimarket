@@ -69,6 +69,13 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workflow_row import (
     ModelPrLandingWorkflowRow,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+    judgment_identity,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
+    PendingAnswer,
+    PendingRead,
+)
 
 REPO = "OmniNode-ai/omnimarket"
 HEAD = "a" * 40
@@ -77,6 +84,25 @@ COMMIT = "c" * 40
 NODE = "PR_7"
 ROW_KEY = f"landing_window|row|{REPO}"
 ACTIVE = ModelPrLandingWindowSetting(active=True, store_connect_timeout_seconds=5)
+#: One judgment for the whole module: the command is bound to exactly it.
+JUDGED_AT = datetime.now(UTC)
+JUDGED_ID = uuid4()
+
+
+def judgment(verdict: str = "admitted") -> ModelPrLandingGoalJudged:
+    return ModelPrLandingGoalJudged.model_validate(
+        {
+            "correlation_id": JUDGED_ID,
+            "repository": REPO,
+            "pr_number": 7,
+            "head_sha": HEAD,
+            "verdict": verdict,
+            "reason": "scripted",
+            "observed_at": JUDGED_AT,
+        }
+    )
+
+
 PG_DSN = os.environ.get("WINDOW_SCRATCH_PG_DSN", "")
 KINDS = ["memory", "postgres"] if PG_DSN else ["memory"]
 
@@ -233,9 +259,12 @@ class World:
     held: bool = False
     setting: ModelPrLandingWindowSetting | None = ACTIVE
     on_facts: Callable[[], None] | None = None
+    on_arm_look: Callable[[], None] | None = None
 
     def __post_init__(self) -> None:
         self.sent: list[ModelGithubHttpRequest] = []
+        self.loader: Callable[[str], Any] | None = None
+        self.pending_asks = 0
 
     # --- the source host ---
 
@@ -368,22 +397,33 @@ class World:
             repository=REPO,
             pr_number=7,
             updated_at=datetime.now(UTC),
-            goal=ModelPrLandingGoalJudged.model_validate(
-                {
-                    "correlation_id": uuid4(),
-                    "repository": REPO,
-                    "pr_number": 7,
-                    "head_sha": HEAD,
-                    "verdict": self.goal,
-                    "reason": "scripted",
-                    "observed_at": datetime.now(UTC),
-                }
-            ),
+            goal=judgment(self.goal),
         )
         return row.model_dump_json(), 3
 
-    async def command_pending(self, *_: object) -> bool:
-        return self.pending
+    async def command_pending(
+        self, command_: ModelPrLandingGithubRequest, *_: object
+    ) -> PendingAnswer:
+        """The gate's two reads over ``loader``; ownership is scripted."""
+        if not self.pending:
+            return PendingAnswer(command=command_, refusal="mutation_not_authorized")
+        key = f"{REPO}#7"
+
+        async def read() -> PendingRead:
+            payload, version = await (self.loader or self.load_landing)(key)
+            row = ModelPrLandingWorkflowRow.model_validate_json(payload)
+            return PendingRead(key=key, version=version, row=row)
+
+        first = await read()
+        self.pending_asks += 1
+        if self.on_arm_look is not None and self.pending_asks == 2:
+            self.on_arm_look()
+        return PendingAnswer(
+            command=command_,
+            first=first,
+            read_again=read,
+            still_owns=lambda _row: True,
+        )
 
     def read_setting(self) -> ModelPrLandingWindowSetting | None:
         return self.setting
@@ -410,12 +450,21 @@ def command(**over: object) -> ModelPrLandingGithubRequest:
         "pr_node_id": NODE,
         "window_number": 1,
         "dispatch_id": "d-1",
+        "goal_binding": {
+            "generation": 1,
+            "judgment_id": judgment_identity(judgment()),
+            "repository": REPO,
+            "pr_number": over.get("pr_number", 7),
+            "head_sha": HEAD,
+        },
     }
     fields.update(over)
     return ModelPrLandingGithubRequest.model_validate(fields)
 
 
 def plain(operation: str, **extra: object) -> ModelPrLandingGithubRequest:
+    if operation not in ("arm_auto_merge", "enqueue"):
+        extra = {"goal_binding": None, **extra}
     return command(
         operation=operation,
         window_number=None,

@@ -8,6 +8,7 @@ real road is not shown until the stored grant exists.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config
 )
 
 from .test_pr_landing_window_dispatch_omn_28609 import (
+    KEY,
     ON,
     Crash,
     World,
@@ -160,3 +162,22 @@ async def test_dispatch_requires_one_exact_current_grant_unnumbered_merge_settle
     await world.deliver(reply)
     assert world.writes == []
     assert world.row().effect_in_flight is None
+
+
+async def test_dispatch_requires_one_exact_current_grant_row_judged_again() -> None:
+    """The real reader, the bound command, a row that changes: nothing is sent."""
+    world = World()
+    command = await granted_command(world)
+    assert command.goal_binding is not None
+
+    def hold() -> None:
+        payload, version = world.state[KEY]
+        stored = json.loads(payload)
+        stored["goal"]["verdict"] = "held"
+        world.state[KEY] = (json.dumps(stored), version + 1)
+
+    world.on_facts, world.on_facts_at = hold, 2
+    reply = await world.run_effect(command)
+    assert (reply.reason.value, reply.detail) == ("gate_withheld", "goal_held")
+    assert world.writes == []
+    assert world.window_row().state.value == "unsent"

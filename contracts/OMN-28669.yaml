@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28669
+title: "The code generator ends completed only when the files its own state describes were really written"
+summary: >-
+  The file writer reads every generated file back after its last write and reports one digest per file and the roots it
+  resolved. The codegen orchestrator ends completed only when those equal the files the answer's own state describes,
+  else with write_receipt_mismatch. An answer of another run is not told apart; AC1, AC2 and AC4 stay open.
+delivers: [AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28669-write-answer-matches-state:
+      - label: AC3
+        criterion_hash: "sha256:44d8d6b46d41f9f45f9cc63569b054528231ce4ca6fde8ae02a98bddc81dc057"
+        proposed_by: "lane=q-rsd-writereceipt-0210"
+        accepted_by: "lane=q-rsd-receiptreader-0345"
+        accepted_at: "2026-12-28T04:39:46Z"
+requirements:
+  - id: req-omn28669-write-answer
+    statement: The code generator ends completed only when the files its state describes were written.
+    acceptance:
+      - id: AC3
+        statement: "AC3: a write answer ends completed only when root, paths and the hash of the bytes read back equal the files that the answer's own state describes; an empty, partial, doubled or altered one ends as the named failure write_receipt_mismatch"
+evidence_requirements:
+  - kind: tests
+    description: Run the codegen orchestrator and file writer tests.
+    command: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator tests/nodes/node_codegen_file_writer_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28669-write-answer-matches-state
+    description: >-
+      A genuine write answer completes; an empty, partial, doubled or altered one, one in the old form and one without
+      a single run identity end as write_receipt_mismatch.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator/test_write_answer_matches_its_state.py -q --no-cov -n 0 -p no:randomly -k write_answer_matches_its_state
+        cwd: .
+  - id: dod-omn28669-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      comparison the orchestrator runs on a write answer.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_hybrid_codegen_orchestrator/handlers/handler_hybrid_codegen_orchestrator.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _write_receipt_difference(' > /dev/null"
+        cwd: .
+  - id: dod-omn28669-integration-proof
+    description: Run the codegen orchestrator and file writer tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28669 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_hybrid_codegen_orchestrator tests/nodes/node_codegen_file_writer_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .
