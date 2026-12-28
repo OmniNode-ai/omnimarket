@@ -10,8 +10,8 @@ from __future__ import annotations
 from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import (
     HandlerPrArmGate,
 )
-from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_binding_setting import (
-    StoredGoalBindingSwitch,
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+    HandlerPrLandingGoalBinding,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
     ProtocolPrLandingArmGate,
@@ -24,7 +24,7 @@ from omnimarket.nodes.node_pr_landing_reducer.handlers.handler_pr_landing_reduce
 )
 
 # Holds nothing between calls: it asks the settings store each time (OMN-28612).
-STORED_GOAL_BINDING_SWITCH = StoredGoalBindingSwitch()
+STORED_GOAL_BINDING = HandlerPrLandingGoalBinding(store=None)
 
 
 def bind_row_store() -> InMemoryPrLandingRowStore:

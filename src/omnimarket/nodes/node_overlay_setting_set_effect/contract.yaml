@@ -93,6 +93,13 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_concord_bridge_overlay:ModelConcordBridgeOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28665: the bound on a whole repair question of the delegated test loop; no file of record holds it.
+  - overlay_id: node_delegated_test_loop_orchestrator
+    loader_asserted: false
+    key: question_max_bytes
+    path: question_max_bytes
+    document_model: "omnimarket.nodes.node_delegated_test_loop_orchestrator.models.model_delegated_test_loop:ModelLoopSettings"
+    first_document: {}
   # OMN-28612: whether the lander writes the goal binding of a winning dispatch. Read by
   # node_pr_landing_orchestrator; unset reads as off.
   - overlay_id: node_pr_landing_orchestrator_goal_binding
@@ -100,13 +107,6 @@ settable_settings:
     key: write_goal_binding
     path: write_goal_binding
     document_model: "omnimarket.models.overlay_documents.model_pr_landing_goal_binding_overlay:ModelPrLandingGoalBindingOverlay"
-    first_document: {}
-  # OMN-28665: the bound on a whole repair question of the delegated test loop; no file of record holds it.
-  - overlay_id: node_delegated_test_loop_orchestrator
-    loader_asserted: false
-    key: question_max_bytes
-    path: question_max_bytes
-    document_model: "omnimarket.nodes.node_delegated_test_loop_orchestrator.models.model_delegated_test_loop:ModelLoopSettings"
     first_document: {}
   # OMN-28225: the shared lab admission limits. They live only in the store, so the first ``document`` set creates the
   # record with all of them; after that one limit is set on its own.

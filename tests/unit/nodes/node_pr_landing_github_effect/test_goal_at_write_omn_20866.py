@@ -28,9 +28,6 @@ from omnimarket.enums.enum_pr_landing_goal_verdict import EnumPrLandingGoalVerdi
 from omnimarket.github_landing.github_landing_transport import (
     UrllibGithubLandingTransport,
 )
-from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
-    judgment_identity,
-)
 from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import (
     HandlerPrArmGate,
 )
@@ -63,8 +60,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration import (
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
     load_contract_config,
 )
-from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_binding_setting import (
-    StoredGoalBindingSwitch,
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+    HandlerPrLandingGoalBinding,
+    judgment_identity,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     InMemoryPrLandingRowStore,
@@ -284,7 +282,7 @@ async def _queued(write: str, settings: _Settings | None = None) -> _Queued:
             load_contract_config(),
             queue_repos=frozenset({target.repository} if write == "enqueue" else ()),
         ),
-        goal_binding_switch=StoredGoalBindingSwitch(
+        goal_binding_switch=HandlerPrLandingGoalBinding(
             store=settings or _Settings(), environ={}
         ),
     )

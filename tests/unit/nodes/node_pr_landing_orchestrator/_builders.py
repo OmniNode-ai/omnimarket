@@ -19,7 +19,6 @@ from omnimarket.events.pr_arm_gate import (
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
 from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
     ModelPrLandingGoalBinding,
-    judgment_identity,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.pending_command import (
     LoadLanding,
@@ -59,6 +58,10 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_inten
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workflow_row import (
     ModelPrLandingInFlight,
     ModelPrLandingWorkflowRow,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+    HandlerPrLandingGoalBinding,
+    judgment_identity,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     InMemoryPrLandingRowStore,
@@ -420,12 +423,14 @@ def pending_command(
     return matches
 
 
-class _BindingOn:
+class _BindingOn(HandlerPrLandingGoalBinding):
+    """The shipped binding handler with its stored setting read as true."""
+
     def writes_goal_binding(self) -> bool:
         return True
 
 
-BINDING_ON = _BindingOn()
+BINDING_ON = _BindingOn(store=None)
 
 
 def passing_gate_facts(*heads: str) -> FixedGateFacts:

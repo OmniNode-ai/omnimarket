@@ -98,10 +98,6 @@ from omnimarket.models.pr_landing_github.model_landing_frozen_triple import (
 )
 from omnimarket.models.pr_landing_github_failure_reason_rules import NO_REQUEST_REASONS
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
-from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
-    ModelPrLandingGoalBinding,
-    judgment_identity,
-)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.enum_pr_landing_arm_method import (
     EnumPrLandingArmMethod,
 )
@@ -132,6 +128,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_confl
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
     EnumPrLandingWithheldReason,
     ModelPrLandingGateDecision,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_goal_binding_dispatch import (
+    ModelPrLandingGoalBindingRequest,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress import (
     ModelPrLandingAutobindPrompt,
@@ -174,6 +173,11 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts impo
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_admission import (
     decide_goal,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+    _LANDING_WRITE_KINDS,
+    _OPERATION_BY_KIND,
+    match_in_flight,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.outbox import (
     PR_LANDING_NAMESPACE,
     companion_command_id,
@@ -184,7 +188,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.outbox import (
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
     ProtocolPrLandingArmGate,
     ProtocolPrLandingGateFacts,
-    ProtocolPrLandingGoalBindingSwitch,
+    ProtocolPrLandingGoalBinding,
     ProtocolPrLandingHeadCheckClassifier,
     ProtocolPrLandingReducer,
     call_reducer,
@@ -218,15 +222,6 @@ _MAX_EVALUATIONS = 4
 GATE_RELATION_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
 GATE_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
-_OPERATION_BY_KIND: Mapping[EnumPrLandingIntentKind, EnumPrLandingGithubOperation] = {
-    EnumPrLandingIntentKind.GITHUB_ARM: EnumPrLandingGithubOperation.ARM_AUTO_MERGE,
-    EnumPrLandingIntentKind.GITHUB_ENQUEUE: EnumPrLandingGithubOperation.ENQUEUE,
-    EnumPrLandingIntentKind.GITHUB_DISARM: EnumPrLandingGithubOperation.DISARM,
-    EnumPrLandingIntentKind.GITHUB_RERUN: EnumPrLandingGithubOperation.RERUN_RUNS,
-    EnumPrLandingIntentKind.GITHUB_UPDATE_BRANCH: EnumPrLandingGithubOperation.UPDATE_BRANCH,
-    EnumPrLandingIntentKind.GITHUB_READ_HEAD_CHECKS: EnumPrLandingGithubOperation.READ_HEAD_CHECKS,
-    EnumPrLandingIntentKind.GITHUB_READ_PR_STATE: EnumPrLandingGithubOperation.READ_PR_STATE,
-}
 _READ_OPERATIONS = frozenset(
     {
         EnumPrLandingGithubOperation.READ_HEAD_CHECKS,
@@ -373,8 +368,8 @@ class PrLandingOrchestratorPorts:
     # The read of the ledger gate facts; None withholds every green head of a
     # config that declares the gate (fail closed).
     gate_facts: ProtocolPrLandingGateFacts | None = None
-    # The stored switch of the goal binding; None writes none (OMN-28612).
-    goal_binding: ProtocolPrLandingGoalBindingSwitch | None = None
+    # Makes a dispatch's goal binding; None writes none (OMN-28612).
+    goal_binding: ProtocolPrLandingGoalBinding | None = None
 
 
 @dataclass(frozen=True)
@@ -387,11 +382,6 @@ class PrLandingStepResult:
 
 
 _log = logging.getLogger(__name__)
-
-
-_LANDING_WRITE_KINDS = frozenset(
-    {EnumPrLandingIntentKind.GITHUB_ARM, EnumPrLandingIntentKind.GITHUB_ENQUEUE}
-)
 
 
 def _retire_work(
@@ -914,30 +904,6 @@ class _Leg:
         self.row = self.row.model_copy(update={"write_refusal": refusal})
         return True
 
-    def _goal_binding(
-        self, intent: ModelPrLandingIntent, generation: int
-    ) -> ModelPrLandingGoalBinding | None:
-        """The binding of this dispatch: only an arm or enqueue the goal admitted."""
-        judged = self.row.goal
-        switch = self.ports.goal_binding
-        if (
-            switch is None
-            or self.config.goal_fact_max_age is None
-            or intent.kind not in _LANDING_WRITE_KINDS
-            or intent.target_pr is not None
-            or judged is None
-            or judged.head_sha != intent.head_sha
-            or not switch.writes_goal_binding()
-        ):
-            return None
-        return ModelPrLandingGoalBinding(
-            generation=generation,
-            judgment_id=judgment_identity(judged),
-            repository=judged.repository,
-            pr_number=judged.pr_number,
-            head_sha=judged.head_sha,
-        )
-
     def _send(self, intent: ModelPrLandingIntent, *, read_id: int | None) -> None:
         if self.refuse_moved(intent):
             # Never sent; like a failed arm, the row is left to its bound.
@@ -1028,9 +994,18 @@ class _Leg:
             and operation is not EnumPrLandingGithubOperation.READ_PR_STATE
         ):
             return None
-        binding = self._goal_binding(intent, generation)
-        if binding is not None:
-            fields["goal_binding"] = binding
+        switch = self.ports.goal_binding
+        if switch is not None:
+            binding = switch.handle(
+                ModelPrLandingGoalBindingRequest(
+                    intent=intent,
+                    generation=generation,
+                    judged=row.goal,
+                    goal_fact_max_age=self.config.goal_fact_max_age,
+                )
+            ).binding
+            if binding is not None:
+                fields["goal_binding"] = binding
         return ModelPrLandingGithubRequest.model_validate(fields)
 
     # ------------------------------------------------------------------- bound
@@ -1344,41 +1319,6 @@ def _answered_command_id(row: ModelPrLandingWorkflowRow, correlation_id: UUID) -
     ):
         return in_flight
     return str(correlation_id)
-
-
-def match_in_flight(
-    row: ModelPrLandingWorkflowRow,
-    message: ModelPrLandingGithubRequest
-    | ModelPrLandingGithubCompletedIngress
-    | ModelPrLandingGithubFailedIngress,
-) -> ModelPrLandingInFlight | None:
-    """Match a command or its reply against the outstanding dispatch."""
-    in_flight = row.effect_in_flight
-    if in_flight is None or in_flight.correlation_id != message.correlation_id:
-        return None
-    intent = in_flight.intent
-    head = intent.head_sha or (row.landing.head_sha if row.landing else None)
-    if (
-        message.repository != row.repository
-        or message.pr_number != row.pr_number
-        or message.operation is not _OPERATION_BY_KIND.get(intent.kind)
-        or message.head_sha != head
-    ):
-        return None
-    # A command must be the one this dispatch bound, or unbound like it. A
-    # reply carries no binding and is never asked for one (OMN-28612).
-    if (
-        isinstance(message, ModelPrLandingGithubRequest)
-        and message.goal_binding != in_flight.goal_binding
-    ):
-        return None
-    if (
-        not isinstance(message, ModelPrLandingGithubRequest)
-        and message.pr_state is not None
-        and message.pr_state.pr_number != row.pr_number
-    ):
-        return None
-    return in_flight
 
 
 async def _arm_allowed(

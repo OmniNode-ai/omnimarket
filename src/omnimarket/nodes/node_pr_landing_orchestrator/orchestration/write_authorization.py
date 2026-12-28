@@ -35,14 +35,14 @@ from omnimarket.enums.enum_pr_landing_withheld_reason import (
 from omnimarket.models.pr_landing_github.model_pr_landing_github_request import (
     ModelPrLandingGithubRequest,
 )
-from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
-    judgment_identity,
-)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workflow_row import (
     ModelPrLandingWorkflowRow,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_admission import (
     decide_goal,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+    judgment_identity,
 )
 
 
