@@ -12,6 +12,10 @@ context:
   # are accepted below. AC4 is open. Follow-ups, not refusals: no loop test fails when the stored run query reads the
   # wrong field or loses its order, when a change to the list drops the search position, or when the reducer drops its
   # send receipt topic or the orchestrator its completed delegation topic.
+  # Read again at ed1ae68c838bc8a4e9a68da6d9dee32e66cb7aa6 (helpers moved into the handlers, five tests added) by a
+  # reader that wrote none of it: AC1, AC2 and AC3 are accepted. Follow-ups, not refusals: no loop test fails when the
+  # reducer contract misnames its codec module, when the stored settings of the run search or of the test effect are
+  # never read, or when a part with an unproven check counts as holding.
   ac_binding_provenance:
     dod-omn28637-lost-first-index-entry:
       - label: AC1
@@ -31,6 +35,12 @@ context:
         proposed_by: "lane=q-rsd-loopkeep-1800"
         accepted_by: "lane=q-rsd-loopkeepreader-2255"
         accepted_at: "2026-12-28T00:36:20Z"
+    dod-omn28637-level-check-orders-parts:
+      - label: AC2
+        criterion_hash: "8704515b9d0845c5a1eee798cbe388d29603cc9cb15471feae3bab6281dba5e6"
+        proposed_by: "lane=q-rsd-loopjoin-0130"
+        accepted_by: "lane=q-rsd-loopmovereader2-0415"
+        accepted_at: "2026-12-28T05:22:00Z"
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: true
