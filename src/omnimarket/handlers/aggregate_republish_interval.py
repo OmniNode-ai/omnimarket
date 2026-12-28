@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The delegation writer's aggregate republish interval, from the settings store (OMN-23369)."""
+"""The projection writers' aggregate republish interval, from the settings store (OMN-23369)."""
 
 from __future__ import annotations
 

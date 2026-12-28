@@ -24,8 +24,8 @@ from omnimarket.nodes.node_projection_live_events.handlers.handler_live_events i
 from omnimarket.nodes.node_projection_registration.handlers.handler_registration import (
     RegistrationProjectionRunner,
 )
-from omnimarket.nodes.node_projection_savings.handlers.handler_savings import (
-    SavingsProjectionRunner,
+from omnimarket.nodes.node_projection_savings.handlers.handler_runtime_writer import (
+    CoalescedSavingsProjectionRunner,
 )
 from omnimarket.projection.runner import MessageMeta
 
@@ -35,7 +35,7 @@ NODES = Path(__file__).parents[1] / "src/omnimarket/nodes"
 
 RUNNERS: dict[str, type[Any]] = {
     "node_projection_registration": RegistrationProjectionRunner,
-    "node_projection_savings": SavingsProjectionRunner,
+    "node_projection_savings": CoalescedSavingsProjectionRunner,
     "node_projection_live_events": HandlerLiveEventsProjectionRunner,
 }
 

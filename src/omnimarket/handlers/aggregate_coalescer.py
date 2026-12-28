@@ -16,11 +16,9 @@ import contextlib
 import logging
 from collections.abc import Awaitable, Callable
 
+from omnimarket.handlers.aggregate_republish_interval import load_republish_interval_s
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.model_message_meta import MessageMeta
-from omnimarket.nodes.node_projection_delegation.handlers.delegation_republish_interval import (
-    load_republish_interval_s,
-)
 
 logger = logging.getLogger(__name__)
 

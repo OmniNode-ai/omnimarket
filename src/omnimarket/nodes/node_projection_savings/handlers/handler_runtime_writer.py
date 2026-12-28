@@ -3,11 +3,15 @@
 """Runtime dispatch entrypoint for the savings projection."""
 
 import logging
+from pathlib import Path
 from typing import Any
 
+from omnimarket.handlers.aggregate_coalescer import AggregateCoalescer
+from omnimarket.handlers.coalescing_projection_base import CoalescingProjectionBase
 from omnimarket.handlers.handler_projection_runtime_writer import (
     RuntimeProjectionWriter,
 )
+from omnimarket.models.model_message_meta import MessageMeta
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.node_projection_savings.handlers.handler_compaction_savings import (
     POST_COMPACT_HOOK_EVENT,
@@ -15,15 +19,45 @@ from omnimarket.nodes.node_projection_savings.handlers.handler_compaction_saving
 from omnimarket.nodes.node_projection_savings.handlers.handler_savings import (
     SavingsProjectionRunner,
 )
+from omnimarket.projection.runner import PublishFn
 
 _HOOK_EVENT_TOPIC_SUFFIX = ".hook-event.v1"
 logger = logging.getLogger(__name__)
 
 
+class CoalescedSavingsProjectionRunner(
+    CoalescingProjectionBase, SavingsProjectionRunner
+):
+    """The savings runner, with its aggregate views read once per batch (OMN-27064).
+
+    A delivery the runtime hands this runner marks its tenant; the views are
+    read once for every marked tenant when the stored republish interval ends,
+    off the offset commit path. A direct ``project_event`` call still
+    republishes before it returns.
+    """
+
+    def __init__(
+        self,
+        contract_path: Path | None = None,
+        *,
+        publish_fn: PublishFn | None = None,
+    ) -> None:
+        super().__init__(contract_path, publish_fn=publish_fn)
+        self._coalescer = AggregateCoalescer(super()._publish_aggregate_snapshots)
+
+    async def _publish_aggregate_snapshots(
+        self, meta: MessageMeta, *, tenant: str
+    ) -> None:
+        if self._coalescer.enabled:
+            self._coalescer.mark_dirty(meta, tenant=tenant)
+        else:
+            await super()._publish_aggregate_snapshots(meta, tenant=tenant)
+
+
 class SavingsProjectionWriter(RuntimeProjectionWriter):
     """Apply the existing writer once for each runtime delivery."""
 
-    runner_type = SavingsProjectionRunner
+    runner_type = CoalescedSavingsProjectionRunner
 
     def handle(self, request: dict[str, Any]) -> dict[str, Any]:
         """Pass over a hook event the projection ignores before any database setup.

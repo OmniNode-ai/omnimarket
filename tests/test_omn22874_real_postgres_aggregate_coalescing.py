@@ -10,7 +10,7 @@ Postgres under ``FORCE ROW LEVEL SECURITY`` with the tenant in a GUC. This modul
 runs the deferred flush against the migrated schema, as the NOBYPASSRLS writer
 role the OMN-18139 fixture builds, and reads what the flush published. The
 coalescer under test lives in
-``omnimarket.nodes.node_projection_delegation.handlers.delegation_aggregate_coalescer``.
+``omnimarket.handlers.aggregate_coalescer``.
 """
 
 from __future__ import annotations
