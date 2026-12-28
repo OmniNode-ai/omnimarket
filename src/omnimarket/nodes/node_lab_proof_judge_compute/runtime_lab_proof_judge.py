@@ -47,9 +47,7 @@ from omnimarket.handlers.node_start_reading import (
     installer_units,
     read_node_start,
 )
-from omnimarket.nodes.node_dod_verify.services.occ_verdict_difference import (
-    is_test_side,
-)
+from omnimarket.models.test_side_paths import is_test_side_path
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_changed_path_live import (
     HandlerChangedPathLive,
 )
@@ -162,7 +160,7 @@ def _git(*args: str) -> str:
 def _touches_node(path: str) -> bool:
     """A test-side path does not touch a node. ``handler_*_test.py`` is production code."""
     name = path.rsplit("/", 1)[-1]
-    return name.startswith(("handler_", "model_")) or not is_test_side(path)
+    return name.startswith(("handler_", "model_")) or not is_test_side_path(path)
 
 
 def _nodes(paths: Sequence[str]) -> set[str]:
