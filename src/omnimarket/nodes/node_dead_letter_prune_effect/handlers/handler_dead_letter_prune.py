@@ -27,6 +27,7 @@ import datetime as dt
 import gzip
 import hashlib
 import json
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, overload
@@ -87,6 +88,16 @@ def row_line(row: ModelDeadLetterRow) -> bytes:
 
 class _WindowFailedError(Exception):
     pass
+
+
+_log = logging.getLogger(__name__)
+
+
+def _alarm_unbound(detail: str) -> str:
+    """Say on the log that the run did nothing, and return the alarm's name."""
+    name = "dead-letter-prune-binding-unbound"
+    _log.error("ALARM %s: %s; nothing was archived or pruned", name, detail)
+    return name
 
 
 class HandlerDeadLetterPrune:
@@ -205,6 +216,7 @@ class HandlerDeadLetterPrune:
                 cutoff_day=cutoff,
                 sink_location=None,
                 detail=str(exc),
+                alarm=_alarm_unbound(str(exc)),
             )
         base: dict[str, Any] = {
             "cutoff_day": cutoff,
