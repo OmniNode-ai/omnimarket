@@ -6,6 +6,14 @@ delivers: [AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27211-summary-of-an-older-run:
+    - label: AC6
+      criterion_hash: "sha256:41ab2d1526e2a3e27a4d5ed78c537d3a78850fa5268383dcf107ff3b70387a19"
+      proposed_by: lane=staleredfix3-0830
+      accepted_by: lane=rd9465d-1124
+      accepted_at: "2026-12-28T12:05:00Z"
 requirements:
   - id: req-omn27211-summary-of-an-older-run
     statement: A required summary check left red by an older run holds the head only while a check it waits for is running for a newer run, and no longer than the pending bound.
