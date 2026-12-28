@@ -94,20 +94,9 @@ dod_evidence:
   binds_ac:
   - AC5
   checks:
-  - check_type: command
-    check_value: |-
-      env PYTHONDONTWRITEBYTECODE=1 uv run --frozen python - <<'READBACK'
-      import json
-      from pathlib import Path
-
-      kept = json.loads(Path('contracts/evidence/OMN-28191/installed-hook-requests.json').read_text())
-      read = [one['content'] for one in kept['requests'][-1]['messages'] if one['role'] == 'tool']
-      assert any('welcome to heron-7741' in one for one in read), read
-      assert any('onex hid this line' in one and 'delta-north' in one for one in read), read
-      assert any('secret file or folder refused' in one for one in read), read
-      assert 'Tr0ub4dor-' not in json.dumps(kept)
-      READBACK
-    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/contracts/test_installed_hook_requests_omn28191.py -q
+    cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn28191-ac6
   description: Planted secrets, also spread over lines, are hidden, and the rest of the file stays readable.
   source: manual
