@@ -12,8 +12,11 @@ class EnumPrLandingWithheldReason(StrEnum):
 
     # The active lane no longer permits this mutation for the repository.
     MUTATION_NOT_AUTHORIZED = "mutation_not_authorized"
-    # A HOLD row in force names the PR or its repository.
+    # Retired (OMN-28628): no HOLD row withholds any more. Kept so a result
+    # published before the change still validates.
     LEDGER_HOLD_IN_FORCE = "ledger_hold_in_force"
+    # A grant: a PR into main of an operator-gated repository (OMN-28628).
+    GRANT_REQUIRED = "grant_required"
     # The ledger projection could not be read, or has not moved within its bound.
     LEDGER_HOLDS_UNKNOWN = "ledger_holds_unknown"
     # A lab-proof repository's head has no PASS lab proof.

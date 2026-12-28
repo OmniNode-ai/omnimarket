@@ -317,14 +317,16 @@ async def test_enforce_infra_dirty_head_is_not_enqueued() -> None:
     assert requests_in(emitted) == []
 
 
-async def test_enforce_infra_held_pr_is_not_enqueued() -> None:
+async def test_enforce_infra_marked_pr_is_read_on_and_not_parked() -> None:
+    """A hold word in a label stops nothing: the head checks are read (OMN-28628)."""
     handler = _handler(_flipped(INFRA))
     recorded = _recorded("omnibase_infra_4807")
     emitted = await _infra_to_head_check_read(
         handler, recorded, labels=("do-not-merge",)
     )
-    assert _states(emitted)[-1] is EnumPrLandingState.PARKED
-    assert requests_in(emitted) == []
+    assert EnumPrLandingState.PARKED not in _states(emitted)
+    head_read = only_request(emitted)
+    assert head_read.operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS
 
 
 @pytest.mark.parametrize(

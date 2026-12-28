@@ -49,9 +49,11 @@ from omnimarket.handlers.host_drain_mark import HostDrainMark
 from omnimarket.handlers.lab_bus_subscribe import subscribe_with_offset
 from omnimarket.models.model_lab_work_held_unit import ModelLabWorkHeldUnit
 from omnimarket.nodes.node_lab_placement_compute import handlers, models
-from omnimarket.nodes.node_lab_work_unit_effect.handlers import HostAdvertiser
+from omnimarket.nodes.node_lab_work_unit_effect.handlers import (
+    HandlerLabWorkUnitEffect,
+    HostAdvertiser,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.models import (
-    EnumLabWorkUnitStatus,
     ModelHostCapacityAdvertisement,
     ModelHostCapacityProbeRequest,
     ModelLabWorkUnitReceipt,
@@ -584,7 +586,7 @@ class LabWorkCaller:
             )
             topic, raw = await asyncio.wait_for(future, timeout=wait)
         except TimeoutError:
-            return _infra_error(
+            return unanswered_receipt(
                 request,
                 f"no terminal for unit {request.work_unit_id} within {wait}s; is "
                 f"{request.target_host} serving {self._topics.command}?",
@@ -598,27 +600,16 @@ class LabWorkCaller:
                 if isinstance(payload, dict)
                 else "no payload"
             )
-            return _infra_error(request, f"pool host failure terminal: {detail}")
+            return unanswered_receipt(request, f"pool host failure terminal: {detail}")
         try:
             return ModelLabWorkUnitReceipt.model_validate(payload)
         except ValidationError as exc:
-            return _infra_error(request, f"unreadable receipt: {exc}")
+            return unanswered_receipt(request, f"unreadable receipt: {exc}")
 
 
-def _infra_error(
-    request: ModelLabWorkUnitRequest, detail: str
-) -> ModelLabWorkUnitReceipt:
-    return ModelLabWorkUnitReceipt(
-        work_unit_id=request.work_unit_id,
-        target_host=request.target_host,
-        host="",
-        repo=request.repo,
-        commit_sha=request.commit_sha,
-        lane=request.lane,
-        kind=request.kind,
-        status=EnumLabWorkUnitStatus.INFRA_ERROR,
-        detail=detail[:2000],
-    )
+#: The receipt of a unit no receipt could be read for (OMN-28657): one
+#: constructor for every caller, kept by the node that owns the receipt.
+unanswered_receipt = HandlerLabWorkUnitEffect.unanswered
 
 
 __all__ = [
@@ -632,4 +623,5 @@ __all__ = [
     "ModelLabWorkTopics",
     "host_group_id",
     "load_lab_work_topics",
+    "unanswered_receipt",
 ]

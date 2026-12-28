@@ -74,6 +74,24 @@ def build_record_from_files(
     return build_record_request(prepared, sweep_file.read_text(), fire_id)
 
 
+def dry_run_contradiction(
+    flag: bool, raw: str | None, request: ModelHourlyTickRequest
+) -> str | None:
+    """Why the flag and the typed request disagree; the flag neither wins nor vanishes."""
+    if not flag or not raw or request.dry_run:
+        return None
+    written = json.loads(raw)
+    named = [
+        f'"{key}": {json.dumps(written[key])}'
+        for key in ("dry_run", "dryRun")
+        if key in written
+    ]
+    said = (
+        f"has {named[0]}" if named else "leaves out dry_run (dryRun), which means false"
+    )
+    return f"hourly-tick: --dry-run is true but the request {said}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -151,6 +169,9 @@ def main(argv: list[str] | None = None) -> int:
                 state_store=args.state_store,
             )
         )
+        contradiction = dry_run_contradiction(args.dry_run, raw, request)
+        if contradiction:
+            parser.error(contradiction)
     root = request.registry_root or (Path(root_value) if root_value else None)
     if root is None:
         raise ValueError("hourly-tick: set OMNI_HOME")
@@ -165,6 +186,9 @@ def main(argv: list[str] | None = None) -> int:
     if request.operation == "prepare" and request.fire_id and not request.dry_run:
         keep_prepared_result(root, request.fire_id, result)
     if args.then:
+        if request.dry_run:
+            sys.stdout.write("hourly-tick: dry run: no model started\n")
+            return 0
         return start_model(result, args.then)
     sys.stdout.write(
         json.dumps(result.model_dump(mode="json", by_alias=True), separators=(",", ":"))

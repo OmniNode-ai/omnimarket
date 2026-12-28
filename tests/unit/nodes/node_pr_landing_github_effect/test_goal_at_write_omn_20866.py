@@ -37,6 +37,9 @@ from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
     HandlerPrLandingGithubEffect,
     pending_command,
 )
+from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
+    handler_pr_landing_github as handler_module,
+)
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     ModelPrLandingGithubFailed,
     ModelPrLandingGithubRequest,
@@ -45,6 +48,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.handlers import (
     HandlerPrLandingOrchestrator,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models import EnumPrLandingState
+from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_facts import (
+    ModelPrLandingLedgerHold,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress import (
     ModelPrLandingGithubFailedIngress,
     ModelPrLandingGoalJudgedIngress,
@@ -813,3 +819,63 @@ async def test_goal_at_write_an_identical_replay_changes_nothing(write: str) -> 
     _, version = await queued.store.load(queued.key)
     await queued.judge(**_APPROVAL)
     assert (await queued.store.load(queued.key))[1] == version
+
+
+@pytest.mark.parametrize("write", WRITES)
+@pytest.mark.parametrize("fault", ["raises", "unset"])
+async def test_goal_at_write_an_unread_age_limit_sends_nothing(
+    write: str, fault: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The limit is read again after the last row read; no value, no write."""
+    queued = await _queued(write)
+    real = mutation_gate.load_contract_config
+    loads = 0
+
+    def load_config() -> Any:
+        nonlocal loads
+        loads += 1
+        if loads == 1:
+            return real()
+        if fault == "raises":
+            raise ValueError("unreadable contract")
+        return replace(real(), goal_fact_max_age=None)
+
+    monkeypatch.setattr(mutation_gate, "load_contract_config", load_config)
+    result, writes = await queued.send()
+    await _assert_refused_up_to_the_record(
+        queued, result, writes, "goal_unreadable: age_limit_unread"
+    )
+
+
+@pytest.mark.parametrize("write", WRITES)
+@pytest.mark.parametrize("withdrawn", [False, True], ids=["allowed", "refused"])
+async def test_goal_at_write_a_refusal_gives_no_hold_facts(
+    write: str, withdrawn: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hold row is recorded on a write and is left out of a refusal."""
+    queued = await _queued(write)
+    hold = ModelPrLandingLedgerHold(
+        hold_id="row-1",
+        pr=f"{queued.command.repository.split('/')[-1]}#{queued.command.pr_number}",
+    )
+    answers: list[tuple[str | None, tuple[str, ...]]] = []
+    real = handler_module.mutation_refusal
+
+    async def recorded(*args: Any, **kwargs: Any) -> Any:
+        answers.append(await real(*args, **kwargs))
+        return answers[-1]
+
+    monkeypatch.setattr(handler_module, "mutation_refusal", recorded)
+    during = partial(queued.judge, verdict="held") if withdrawn else None
+    _, writes = await queued.send(
+        during_gate=during,
+        gate_facts_factory=lambda _: FixedGateFacts(
+            holds=(hold,), pass_every_head=True
+        ),
+    )
+    if withdrawn:
+        assert writes == []
+        assert answers == [("goal_held", ())]
+    else:
+        assert len(writes) == 1
+        assert answers == [(None, ("hold_row:row-1",))]

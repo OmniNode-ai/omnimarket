@@ -59,11 +59,11 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store impor
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
     HandlerPrLandingWatcherFacts,
+    InMemoryLandingFactsSink,
     default_overlay,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
     GoalRuleOff,
-    InMemoryLandingFactsSink,
     InMemoryWatcherFactsPublisher,
     InMemoryWatcherStateSource,
 )

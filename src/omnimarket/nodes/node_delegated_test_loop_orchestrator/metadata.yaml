@@ -18,6 +18,7 @@ capabilities:
   side_effect_class: write
 dependencies:
   - "omnibase-core>=0.39.0,<1.0.0"
+  - "omnibase-spi>=0.20.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["orchestrator", "delegated-test-loop", "delegation"]

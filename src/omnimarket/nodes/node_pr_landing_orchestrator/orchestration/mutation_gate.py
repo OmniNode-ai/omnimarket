@@ -29,6 +29,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts import (
     decide_gate,
+    marker_holds,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
     ProtocolPrLandingGateFacts,
@@ -75,30 +76,39 @@ async def mutation_refusal(
     clock: Callable[[], float],
     reader_factory: GateFactsFactory,
     command_pending: Callable[[], Awaitable[PendingAnswer]],
-) -> str | None:
-    """Return only the reason code. Private projection details stay local."""
+    title: str = "",
+    labels: tuple[str, ...] = (),
+) -> tuple[str | None, tuple[str, ...]]:
+    """The refusal code (None allows the write) and the holds read.
+
+    Only the code leaves on a refusal, and no holds with it; private projection
+    details stay local. A HOLD row or a hold word is returned to be recorded
+    and never refuses (OMN-28628).
+    """
     unknown = EnumPrLandingWithheldReason.LEDGER_HOLDS_UNKNOWN.value
     try:
         config = load_contract_config()
+        if config.requires_grant(repository, base_ref):
+            return EnumPrLandingWithheldReason.GRANT_REQUIRED.value, ()
         if not _authorized(config, repository, operation, base_ref):
-            return EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED.value
+            return EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED.value, ()
         gate = config.gate_facts
         if gate is None:
-            return unknown
+            return unknown, ()
         reader = reader_factory(gate)
         started = datetime.fromtimestamp(clock(), UTC)
         read = (repository, pr_number, head_sha, started)
         facts = await reader.read(*read)
         now = datetime.fromtimestamp(clock(), UTC)
         if now < started or now - started > gate.ledger_freshness_bound:
-            return unknown
+            return unknown, ()
         if not facts.matches_read(*read):
-            return unknown
+            return unknown, ()
         # A projection can advance between queries. Only this post-read clock
         # bounds it from above, never the workflow event or the read start.
         newest = facts.ledger_newest_projected_at
         if newest is not None and newest > now:
-            return unknown
+            return unknown, ()
         decision = decide_gate(
             facts,
             now=now,
@@ -107,9 +117,9 @@ async def mutation_refusal(
         )
     except Exception:
         # A failed projection or invalid configuration cannot authorize a write.
-        return unknown
+        return unknown, ()
     if decision.withheld is not None:
-        return decision.withheld.value
+        return decision.withheld.value, ()
 
     # Every await comes first, the arm gate inside the first read last among
     # them; then one more read of the same row (OMN-20866). Nothing is awaited,
@@ -119,39 +129,39 @@ async def mutation_refusal(
         pending = await command_pending()
     except Exception:
         # Neither database diagnostics nor a failed gate authorize a write.
-        return denied
+        return denied, ()
     if pending.refusal is not None:
-        return pending.refusal
+        return pending.refusal, ()
     first, read_again, still_owns = (
         pending.first,
         pending.read_again,
         pending.still_owns,
     )
     if first is None or read_again is None or still_owns is None:
-        return denied
+        return denied, ()
     try:
         second = await read_again()
     except Exception:
-        return unreadable(EnumPrLandingRefusalDetail.READ_FAILED)
+        return unreadable(EnumPrLandingRefusalDetail.READ_FAILED), ()
     try:
         current = load_contract_config()
         max_age = current.goal_fact_max_age
     except Exception:
-        return unreadable(EnumPrLandingRefusalDetail.AGE_LIMIT_UNREAD)
+        return unreadable(EnumPrLandingRefusalDetail.AGE_LIMIT_UNREAD), ()
     if max_age is None:
-        return unreadable(EnumPrLandingRefusalDetail.AGE_LIMIT_UNREAD)
+        return unreadable(EnumPrLandingRefusalDetail.AGE_LIMIT_UNREAD), ()
     if not _authorized(current, repository, operation, base_ref):
-        return denied
+        return denied, ()
     finished = datetime.fromtimestamp(clock(), UTC)
     if (
         current.gate_facts != gate
         or finished < now
         or finished - started > gate.ledger_freshness_bound
     ):
-        return unknown
+        return unknown, ()
     if newest is None or finished - newest > gate.ledger_freshness_bound:
-        return unknown
-    return judge_write(
+        return unknown, ()
+    refusal = judge_write(
         pending.command,
         first,
         second,
@@ -159,3 +169,7 @@ async def mutation_refusal(
         now=finished,
         max_age=max_age,
     )
+    if refusal is not None:
+        return refusal, ()
+    rows = tuple(f"hold_row:{hold_id}" for hold_id in decision.hold_ids)
+    return None, (*rows, *marker_holds(title, labels))

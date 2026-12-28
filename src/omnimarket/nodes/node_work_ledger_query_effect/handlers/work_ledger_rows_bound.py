@@ -15,8 +15,6 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
-
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
@@ -25,27 +23,13 @@ from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerQueryKind,
     ModelWorkLedgerQueryRequest,
 )
+from omnimarket.models.work_ledger_rows_window_overlay import ModelRowsWindowOverlay
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_contract import (
     read_contract,
 )
 
 NODE_NAME = "node_work_ledger_query_effect"
 OVERLAY_FILE_ENV = "ONEX_LEDGER_QUERY_OVERLAY"
-
-
-class ModelRowsWindowOverlay(BaseModel):
-    """The deployment fact of the bounded rows window; no key has a default."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    default_rows_window_days: int = Field(ge=1)
-    # The default count cap of a rows read; absent means the contract's rows_default_limit.
-    default_rows_limit: int | None = Field(default=None, ge=1)
-    # The held rows window (OMN-24031): optional, read by work_ledger_rows_window_cache; absent
-    # means the contract's work_ledger_query.rows_window_cache values.
-    rows_window_cache_ttl_seconds: int | None = Field(default=None, ge=1)
-    rows_window_cache_max_windows: int | None = Field(default=None, ge=1)
-    rows_window_cache_max_read_windows: int | None = Field(default=None, ge=1)
 
 
 def _contract_window_days(contract_path: Path) -> int:
@@ -60,20 +44,34 @@ def _contract_window_days(contract_path: Path) -> int:
     return days
 
 
-def load_rows_window(
+def load_rows_windows(
     contract_path: Path, environ: Mapping[str, str] | None = None
-) -> timedelta:
-    """The bounded rows window: the overlay's days, else the contract's.
+) -> tuple[timedelta, timedelta]:
+    """The window a rows read with no since reads back, and the longest window any read may ask for.
 
-    An invalid overlay raises; it never silently falls back to the contract.
+    Each is the settings document's value when it gives one, else the contract's (OMN-23541,
+    OMN-26609). An invalid document raises; it never silently falls back to the contract.
     """
     try:
         overlay = load_structured_overlay(
             NODE_NAME, ModelRowsWindowOverlay, environ, file_env=OVERLAY_FILE_ENV
         )
     except NodeOverlayNotFoundError:
-        return timedelta(days=_contract_window_days(contract_path))
-    return timedelta(days=overlay.default_rows_window_days)
+        overlay = None
+    default_days = (
+        _contract_window_days(contract_path)
+        if overlay is None
+        else overlay.default_rows_window_days
+    )
+    max_days = None if overlay is None else overlay.max_rows_window_days
+    if max_days is None:
+        declared = _contract_setting(contract_path, "rows_max_window_days")
+        if not isinstance(declared, int) or isinstance(declared, bool) or declared < 1:
+            raise ValueError(
+                "work_ledger_query.rows_max_window_days must be a positive int"
+            )
+        max_days = declared
+    return timedelta(days=default_days), timedelta(days=max_days)
 
 
 def _contract_rows_limit(contract_path: Path) -> int:

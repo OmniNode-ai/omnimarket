@@ -52,7 +52,7 @@ def _decide(
             request=b.request(CID, **(request or {})),
             observation=obs,
             ledger_holds=holds,
-            landing_scope=(b.REPO,),
+            landing_scope=b.landing_scope(),
             now=b.at(now_offset),
         )
     )
@@ -242,7 +242,7 @@ def test_an_observation_of_another_pr_is_a_programming_error() -> None:
             ModelPrHandoffDecisionRequest(
                 request=b.request(CID),
                 observation=other,
-                landing_scope=(b.REPO,),
+                landing_scope=b.landing_scope(),
                 now=b.at(60),
             )
         )
