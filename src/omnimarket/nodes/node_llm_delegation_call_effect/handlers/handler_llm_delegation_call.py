@@ -907,12 +907,9 @@ class HandlerLlmDelegationCall:
             ordered = self._credit_guard.on_declared_accounts(request)
             if isinstance(ordered, ModelLlmDelegationCallResult):
                 return ordered
-            within = HandlerLlmDelegationCall(
-                credit_guard=self._credit_guard.for_declared_accounts()
-            )
             return run_across_credentials(
                 ordered,
-                lambda slot_request: within._execute_call_attempts(
+                lambda slot_request: self._execute_call_attempts(
                     slot_request, endpoint_url, event_publisher
                 ),
             )

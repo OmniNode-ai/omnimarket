@@ -130,6 +130,7 @@ class HandlerDelegationCompletionRateRun:
             unfinished_share=reading.unfinished_share,
             failures_without_reason=reading.failures_without_reason,
             failures_without_reason_ids=reading.failures_without_reason_ids,
+            synthetic_left_out=reading.synthetic_left_out,
         )
         return result
 

@@ -13,7 +13,7 @@ capabilities:
   full_runtime: false
   requires_network: true
   requires_repo: true
-  requires_secrets: false
+  requires_secrets: true
   requires_docker: false
   side_effect_class: write
 dependencies:
