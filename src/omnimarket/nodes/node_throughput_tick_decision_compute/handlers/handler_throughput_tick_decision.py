@@ -69,6 +69,7 @@ from typing import Any
 
 from omnibase_core.types import JsonType
 
+from omnimarket.handlers.declared_write_logins import login_key
 from omnimarket.handlers.handler_engine_ladder import load_engine_ladder
 from omnimarket.handlers.rules_lab_fill_pr_land import plan_pr_land_fallback
 from omnimarket.models.lab_fill import ModelLabFillPrLandFacts, ModelLabFillPrLandPlan
@@ -504,6 +505,7 @@ def check_floors(
         )
         return
     lands_like = {login.strip().lower() for login in request.land_like_operator}
+    ours = {login_key(login) for login in request.our_bot_logins}
     max_minutes = request.watcher_max_minutes
     try:
         if request.watcher_read_error is not None:
@@ -515,6 +517,7 @@ def check_floors(
         merged: dict[str, list[datetime]] = {}
         waiting: dict[str, int] = {}
         report_only: dict[str, int] = {}
+        outside_bots: dict[str, list[str]] = {}
         for pr in data["prs"].values():
             facts, repo = pr["facts"], pr["facts"].get("repo")
             if not repo:
@@ -528,7 +531,9 @@ def check_floors(
             ):
                 # The controller cannot land a report-only author's PR, so it is not waiting on it.
                 login = str(facts.get("author") or "")
-                if bool(
+                if facts.get("author_is_bot") and login_key(login) not in ours:
+                    outside_bots.setdefault(repo, []).append(login)
+                elif bool(
                     (operator and login == operator)
                     or bool(facts.get("author_is_bot"))
                     or (bool(login) and login.strip().lower() in lands_like)
@@ -578,6 +583,14 @@ def check_floors(
         rep.note(
             "floors do not count report-only authors' PRs (landing policy): "
             + ", ".join(f"{repo} {n}" for repo, n in sorted(report_only.items()))
+        )
+    if outside_bots:
+        rep.note(
+            "floors do not count bot PRs whose login the landing policy does not declare ours: "
+            + ", ".join(
+                f"{repo} {len(logins)} ({', '.join(sorted(set(logins)))})"
+                for repo, logins in sorted(outside_bots.items())
+            )
         )
 
 

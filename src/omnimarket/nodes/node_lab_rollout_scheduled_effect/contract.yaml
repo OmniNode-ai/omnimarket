@@ -53,6 +53,16 @@ in_process_handlers:
     input_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_build.ModelLabBuildRequest
     output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_build.ModelLabBuildReceipt
     description: Build and verify a pinned private artifact under the roll lock without applying it.
+  # Manual operation only (runtime_lab_rollout_tick --record-running TAG, OMN-28156): records a build applied outside the
+  # scheduled roll as proven once it is running and passes the roll's check. No tick, subscription or new writer.
+  record_proven_build:
+    operation: lab_rollout.record_proven_build
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_record_proven_build
+      class: HandlerRecordProvenBuild
+    input_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_record_proven_build.ModelRecordProvenBuildRequest
+    output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_record_proven_build.ModelRecordProvenBuildResult
+    description: Record the running build as proven under the roll lock without applying anything.
 
 input_model:
   name: ModelRuntimeTick
@@ -72,6 +82,7 @@ descriptor:
     - applies one roll to the lab namespace, rolls it back on a failed check, writes one STATUS row
     - "a failed or rolled-back roll posts one alarm per cause to the shared alert channel; the next rolled run writes one alarm_resolved STATUS row"
     - "kubectl set image on a runtime-image workload that the apply left behind and rollout-exceptions does not name"
+    - "runtime_lab_rollout_tick --record-running: runs the check and writes the proven-build record; applies nothing"
     - "runtime_lab_branch_deploy: builds and pushes one branch image, pins the namespace to it, applies, checks, rolls back on failure"
 
 input_subscriptions:

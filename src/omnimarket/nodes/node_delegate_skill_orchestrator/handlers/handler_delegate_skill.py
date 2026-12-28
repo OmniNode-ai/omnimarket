@@ -170,6 +170,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delega
     HarnessDelegationDispatch,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delegation_dispatch import (
+    DispatchOptionRefusedError,
     ProtocolDelegationEventBus,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.session_model import (
@@ -2130,6 +2131,24 @@ class HandlerDelegateSkill:
                 ),
                 attempts_count=0,
             )
+        impossible_bound = _output_bounds_no_answer_can_meet(request.response_contract)
+        if impossible_bound is not None:
+            return ModelDelegateSkillFailed(
+                status="failed",
+                prompt_text=request.prompt,
+                correlation_id=request.correlation_id,
+                task_type=request.task_type,
+                tenant_id=resolved_tenant_id,
+                provenance=request.provenance,
+                error_message=(
+                    f"output_bounds_no_answer_can_meet: {impossible_bound}; "
+                    f"task_type={request.task_type}; no rung was run"
+                ),
+                terminal_failure_cause=(
+                    EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+                ),
+                attempts_count=0,
+            )
         execution_timeout_seconds = (
             timeout_ceiling_seconds
             if requested_timeout_seconds is None
@@ -2408,6 +2427,14 @@ class HandlerDelegateSkill:
             # A cut connection raises a type with no words; the type is the reason.
             detail = str(exc).strip() or type(exc).__name__
             failure_cause = resolve_terminal_failure_cause((), error_message=detail)
+            # OMN-18925: a path that refuses an option has published nothing, so
+            # the run was refused: no attempt, and the refusal's own code.
+            option_refusal: str | None = None
+            if isinstance(exc, DispatchOptionRefusedError):
+                option_refusal = exc.refusal_code
+                failure_cause = (
+                    EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+                )
             progress.finalize_run_steps(
                 "unknown" if failure_cause is None else failure_cause.value, detail
             )
@@ -2433,6 +2460,8 @@ class HandlerDelegateSkill:
                 # response here routed hard dispatch failures onto the SUCCESS
                 # terminal by map-miss fallback.
                 terminal_failure_cause=failure_cause,
+                terminal_failure_reason=option_refusal,
+                attempts_count=1 if option_refusal is None else 0,
                 budget_evidence=budget_evidence,
                 budget_source=budget_source,
             )
@@ -2748,6 +2777,72 @@ def _hand_back_of(
         return True
 
     return _hand_back
+
+
+def _numeric_bound(schema: dict[str, object], key: str) -> int | float | None:
+    value = schema.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
+
+
+def _impossible_bound(schema: dict[str, object], path: str) -> str | None:
+    if not isinstance(schema, dict):
+        return None
+    type_value = schema.get("type")
+    if type_value in ("number", "integer"):
+        lower_key = "exclusiveMinimum" if "exclusiveMinimum" in schema else "minimum"
+        upper_key = "exclusiveMaximum" if "exclusiveMaximum" in schema else "maximum"
+        lower = _numeric_bound(schema, lower_key)
+        upper = _numeric_bound(schema, upper_key)
+        if lower is not None and upper is not None:
+            exclusive = lower_key.startswith("exclusive") or upper_key.startswith(
+                "exclusive"
+            )
+            if lower > upper or (lower == upper and exclusive):
+                return f"{path}: {lower_key}={lower} is above {upper_key}={upper}"
+    for lower_key, upper_key, expected_type in (
+        ("minLength", "maxLength", "string"),
+        ("minItems", "maxItems", "array"),
+        ("minProperties", "maxProperties", "object"),
+    ):
+        if type_value == expected_type:
+            lower = _numeric_bound(schema, lower_key)
+            upper = _numeric_bound(schema, upper_key)
+            if lower is not None and upper is not None and lower > upper:
+                return f"{path}: {lower_key}={lower} is above {upper_key}={upper}"
+    all_of = schema.get("allOf")
+    if isinstance(all_of, list):
+        for index, member in enumerate(all_of):
+            if isinstance(member, dict):
+                found = _impossible_bound(member, f"{path}.allOf[{index}]")
+                if found is not None:
+                    return found
+    if type_value == "object":
+        properties = schema.get("properties")
+        required = schema.get("required")
+        if isinstance(properties, dict) and isinstance(required, list):
+            for name in required:
+                if isinstance(name, str) and isinstance(properties.get(name), dict):
+                    found = _impossible_bound(
+                        properties[name], f"{path}.properties.{name}"
+                    )
+                    if found is not None:
+                        return found
+    if type_value == "array":
+        min_items = _numeric_bound(schema, "minItems")
+        items = schema.get("items")
+        if min_items is not None and min_items >= 1 and isinstance(items, dict):
+            return _impossible_bound(items, f"{path}.items")
+    return None
+
+
+def _output_bounds_no_answer_can_meet(
+    response_contract: dict[str, object] | None,
+) -> str | None:
+    if not isinstance(response_contract, dict):
+        return None
+    return _impossible_bound(response_contract, "$")
 
 
 def _request_tenant_id(request: ModelDelegateSkillRequest) -> str | None:

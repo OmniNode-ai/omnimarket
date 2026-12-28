@@ -32,6 +32,7 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerRowRecord,
     ModelWorkLedgerStateQuery,
     ModelWorkLedgerStateRefusal,
+    ModelWorkLedgerWindowBoundRefusal,
 )
 from omnimarket.nodes.contract_topics import contract_publish_topics
 from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
@@ -53,6 +54,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_r
     PostgresWorkLedgerQueryReader,
     ProtocolWorkLedgerAppendedRowReader,
     ProtocolWorkLedgerFilteredRowReader,
+    ProtocolWorkLedgerLateRowReader,
     ProtocolWorkLedgerLatestReader,
     ProtocolWorkLedgerNarrowedNewestRowReader,
     ProtocolWorkLedgerNewestRowReader,
@@ -75,7 +77,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_bo
     load_full_read_allowed,
     load_rows_limit,
     load_rows_read_bound,
-    load_rows_window,
+    load_rows_windows,
     load_shape_log_over_rows,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_page import (
@@ -157,7 +159,7 @@ class HandlerWorkLedgerQuery:
         self.terminal_event = contract_publish_topics(self._contract_path)[0]
         self._answer_bound = load_work_ledger_answer_bound(self._contract_path)
         self._hold_stale_after = load_hold_stale_after(self._contract_path)
-        self._rows_window = load_rows_window(self._contract_path)
+        self._rows_window, self._max_window = load_rows_windows(self._contract_path)
         self._rows_limit = load_rows_limit(self._contract_path)
         self._full_read_allowed = load_full_read_allowed(self._contract_path)
         self._shape_log_over_rows = load_shape_log_over_rows(self._contract_path)
@@ -317,6 +319,8 @@ class HandlerWorkLedgerQuery:
                 )
         if request.query is EnumWorkLedgerQueryKind.LATEST_STATE:
             return self._latest_query(request, base)
+        if request.query is EnumWorkLedgerQueryKind.LATE_ROWS:
+            return self._late_rows(request, base, until)
         if request.query in WINDOW_POINT_KINDS:
             if cursor_error is not None:
                 return self._fail(base, str(cursor_error), page_size=request.page_size)
@@ -334,6 +338,10 @@ class HandlerWorkLedgerQuery:
                 )
         if cursor_error is not None:
             return self._fail(base, str(cursor_error), page_size=request.page_size)
+        if request.query not in POINT_QUERY_KINDS and (
+            effective_since is None or until - effective_since > self._max_window
+        ):
+            return self._refuse_over_window(base, until, effective_since)
         key = self._held_key(request, until, effective_since) if page_request else None
         held = (
             self._held_windows.get(key)
@@ -442,6 +450,35 @@ class HandlerWorkLedgerQuery:
                         f"(work_ledger_query.rows_full_read_allowed); ask without full to read the last "
                         f"{days} days capped to the newest {self._rows_limit} rows, or name since and "
                         "page_size to read a range a page at a time"
+                    ),
+                ),
+            }
+        )
+
+    def _refuse_over_window(
+        self,
+        base: ModelWorkLedgerQueryResult,
+        until: datetime,
+        since: datetime | None,
+    ) -> ModelWorkLedgerQueryResult:
+        """The typed refusal of a window over the declared maximum: no row is read, none is cut (OMN-26609)."""
+        most = self._max_window.days
+        asked = None if since is None else -((since - until) // timedelta(days=1))
+        named = (
+            "a read with no since is a read of the whole record"
+            if asked is None
+            else f"the window asked is {asked} days"
+        )
+        return base.model_copy(
+            update={
+                "status": "refused",
+                "refusal": ModelWorkLedgerWindowBoundRefusal(
+                    max_window_days=most,
+                    asked_window_days=asked,
+                    suggestion=(
+                        f"{named}; one read covers at most {most} days, so it was not read; "
+                        "name a since and an until no further apart than that. "
+                        "Repeating this request refuses again."
                     ),
                 ),
             }
@@ -999,6 +1036,33 @@ class HandlerWorkLedgerQuery:
                 if page.has_more and page.entries
                 else None,
             }
+        )
+
+    def _late_rows(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        base: ModelWorkLedgerQueryResult,
+        until: datetime,
+    ) -> ModelWorkLedgerQueryResult:
+        """late-rows (OMN-24400): the store counts per writer the rows stored since ``since`` whose stored
+        time is over the named delay past their own stamp. A reader that cannot answers an error, never none."""
+        reader = self._reader
+        if not isinstance(reader, ProtocolWorkLedgerLateRowReader):
+            return self._fail(
+                base, "late-rows needs a reader that holds database ingest time"
+            )
+        assert request.since is not None
+        assert request.stored_delay_over_seconds is not None
+        try:
+            writers = reader.read_late_writers(
+                since=request.since,
+                until=until,
+                over_seconds=request.stored_delay_over_seconds,
+            )
+        except Exception as exc:  # the reader already redacts connection details
+            return self._fail(base, self._message(exc))
+        return base.model_copy(
+            update={"late_writers": writers, "matched": sum(w.rows for w in writers)}
         )
 
     def _ruling_lookup(
