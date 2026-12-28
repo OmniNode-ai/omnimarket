@@ -12,6 +12,20 @@ delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28672-conclusion-per-change:
+      - label: AC1
+        criterion_hash: "sha256:9c65094b12925c54795a028c9478c09c8a61e58586b6b317900339d316f5b3f4"
+        proposed_by: "lane=q-rsd-sweepgen2-1030"
+        accepted_by: "lane=q-rsd-sweepreader2-2025"
+        accepted_at: "2026-12-28T22:15:21Z"
+    dod-omn28672-conclusions-carried:
+      - label: AC1
+        criterion_hash: "sha256:9c65094b12925c54795a028c9478c09c8a61e58586b6b317900339d316f5b3f4"
+        proposed_by: "lane=q-rsd-sweepcarry-1740"
+        accepted_by: "lane=q-rsd-sweepreader2-2025"
+        accepted_at: "2026-12-28T22:15:21Z"
 requirements:
   - id: req-omn28672-conclusion-per-change
     statement: A merge round says merged only of a change that was merged.
