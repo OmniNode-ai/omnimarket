@@ -16,9 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from omnimarket.nodes.node_projection_delegation.handlers.delegation_aggregate_coalescer import (
-    AggregateCoalescer,
-)
+from omnimarket.handlers.aggregate_coalescer import AggregateCoalescer
 from omnimarket.projection.envelope import DATA_SOURCE_EXPERIMENT, DATA_SOURCE_REAL
 from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta
 

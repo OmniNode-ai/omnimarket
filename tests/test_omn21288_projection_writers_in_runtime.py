@@ -340,6 +340,12 @@ def test_real_runtime_dispatch_preserves_sql_and_snapshots(
                 ),
             )
         )
+        # OMN-27064: a writer that batches its aggregate reads makes them off the
+        # commit path, so let them finish before reading what the delivery ran.
+        host = writer._host
+        coalescer = getattr(host._runner, "_coalescer", None)
+        if coalescer is not None:
+            asyncio.run_coroutine_threadsafe(coalescer.drain(), host._loop).result(10)
         assert boundary["sql"] == expected_sql
         assert boundary["snapshots"] == expected_snapshots
 

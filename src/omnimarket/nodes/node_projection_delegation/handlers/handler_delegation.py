@@ -24,6 +24,8 @@ from omnimarket.events.delegation_judge_verdict import (
     ModelDelegationJudgeVerdictEvent,
 )
 from omnimarket.events.topics import TASK_DELEGATED_TOPIC_V1
+from omnimarket.handlers.aggregate_coalescer import AggregateCoalescer
+from omnimarket.handlers.coalescing_projection_base import CoalescingProjectionBase
 from omnimarket.handlers.delivery_cache import load_contract
 from omnimarket.handlers.handler_modelled_terminal_savings import (
     apply_modelled_terminal_savings,
@@ -46,9 +48,6 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
 from omnimarket.models.delegation.wire.model_quality_gate import ModelQualityGateResult
 from omnimarket.models.model_projection_derived_write import ModelProjectionDerivedWrite
 from omnimarket.models.model_projection_request import ModelProjectionRequest
-from omnimarket.nodes.node_projection_delegation.handlers.delegation_aggregate_coalescer import (
-    AggregateCoalescer,
-)
 from omnimarket.nodes.node_projection_delegation.handlers.delegation_coercion import (
     _as_decimal_local,
     _as_int_local,
@@ -56,9 +55,6 @@ from omnimarket.nodes.node_projection_delegation.handlers.delegation_coercion im
     _gate_count,
     _safe_int_or_none,
     _safe_numeric_str,
-)
-from omnimarket.nodes.node_projection_delegation.handlers.delegation_runtime_coalescing import (
-    CoalescingProjectionBase,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_budget_state import (
     ModelDelegationBudgetStateEvent,
