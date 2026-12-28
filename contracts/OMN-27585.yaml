@@ -11,6 +11,14 @@ delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27585-shipped-models-fold-with-spend:
+      - label: AC1
+        criterion_hash: "3f7b92471ae941681283ab321e712dc24276c57e8bdf05842b30232d2c8fbe57"
+        proposed_by: "lane=q-fw1127585-1608"
+        accepted_by: "lane=q-fwread9299-2354"
+        accepted_at: "2026-12-27T00:19:40Z"
 requirements:
   - id: "req-omn27585-priced-customer-key-run-folds-measured"
     statement: >-
@@ -33,6 +41,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27585.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27585-shipped-models-fold-with-spend"
+    description: >-
+      The falsifier AC1 names: each paid OpenRouter model on the shipped price list, the two AC1 names among them,
+      goes from a customer-key terminal through the cost step and the fold and reads one measured run with spend.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27553.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27585-unpriced-stays-unknown"
     description: >-

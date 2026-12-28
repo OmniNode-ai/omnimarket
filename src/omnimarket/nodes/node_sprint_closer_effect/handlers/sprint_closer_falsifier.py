@@ -9,7 +9,25 @@ undetermined falsifier leaves its criterion open.
 
 A check answers a test falsifier only when it passed, dod_verify classed it as behaviour-proving, and the commands it
 ran cover every target the falsifier names: the same path or a directory above it, with no narrower ``-k``, ``-m`` or
-node selection.
+node selection, and only when the settings in front of it are the settings the falsifier asked for.
+
+The rules for those settings, as frozen:
+
+1. Every `&&` segment is judged by itself. Its prefix is the raw text before the test command; `uv run` and `python -m pytest` belong to the test command.
+2. Legal forms: `env`, then any number of `-u NAME`, then any number of NAME=value; or, without env, any number of NAME=value. On the ran side only, `timeout N` may follow, N in ASCII decimal seconds and no other flag. An empty prefix is legal. NAME is [A-Z_][A-Z0-9_]*. A value is [A-Za-z0-9_./:,=@+-]*, also empty.
+3. Anything else (quotes, $, backslash, ~, *, a lower-case name, env -i, another option, cd, bash, export) is not understood: asked_not_understood, or ran_not_understood; the asked side is looked at first.
+4. A name twice in one prefix, set or unset, also an ignored one: not understood, as in 3.
+5. Ignored names are taken out on both sides. The list is an input; in the closer it holds exactly PYTHONDONTWRITEBYTECODE.
+6. Compare what is left. Asked and absent in the run: setting_missing. In the run and not asked: setting_extra. Same name with another value, or set against unset: setting_differs. NAME= is set, and differs from unset and from absent. If several apply: missing, then extra, then differs.
+7. Otherwise: same. The order of settings never matters.
+8. An asked test with a prefix that is not understood stays visible and holds its criterion. A segment that does not agree gives no targets; a harmless segment beside it lends it nothing.
+9. A command is read once, left to right, respecting single quotes, double quotes and backslash escapes; && separates only outside quotes and unescaped. The WHOLE command is not understood when it holds, outside quotes: ; | || & (single) a newline, a redirection, ( ) { }, a backquote, or a here-document; when it holds $( or a backquote inside double quotes; when a quote is not closed; or when it ends in a backslash. Outside
+   quotes the shell's blanks are space and tab: any other character Python takes for a blank (a no-break space, a
+   carriage return and the like) is part of a word to the shell, so the WHOLE command is not understood; an asked
+   command that holds one is not understood either. Every segment must be ONE simple external call. An earlier segment is TRUSTED in two cases only: (a) it is one test call whose prefix is understood by rules 2 to 4; (b) it is `cd` with one plain path and nothing else, treated as today, with no claim that two directories are the same. Every other earlier segment, known or unknown, makes all LATER test segments of that command not understood; earlier ones keep their own answer. Asked and ran side alike, asked looked at first.
+
+Beyond the rules a command is also not understood when it holds an unquoted ``#`` that begins a comment, a ``$``
+quote form or a backslash before a line end: what a shell runs then is not what is written.
 """
 
 from __future__ import annotations
@@ -17,7 +35,17 @@ from __future__ import annotations
 import re
 import shlex
 from collections.abc import Sequence
+from contextlib import suppress
+from typing import NamedTuple
 
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_prefix import (
+    compare,
+    read_prefix,
+)
+from omnimarket.nodes.node_sprint_closer_effect.models.model_prefix import (
+    EnumComparison,
+    ModelPrefix,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckStatus,
     EnumFalsifierKind,
@@ -60,10 +88,19 @@ _PLAIN_FLAGS = frozenset(
 )
 _PRINTING_FLAG = re.compile(r"^(?:--tb=\w+|--color=\w+|--durations=\d+|-r[a-zA-Z]+)$")
 _VALUE_FLAGS = frozenset({"-p", "-n"})
-# What may stand in front of the test command inside a check: environment assignments and a time limit.
-_PREFIX = re.compile(r"^(?:[A-Z_][A-Z0-9_]*=\S* +)*(?:timeout \d+ +)?")
-# Shell joins that can hide a failing exit status, so a pass of the command says nothing about the tests.
-_HIDES_A_FAILURE = re.compile(r"[;|\n]|(?<![&>])&(?![&\d])")
+# The settings the closer does not compare: they change nothing about which tests run or how they are judged.
+IGNORED_SETTINGS = frozenset({"PYTHONDONTWRITEBYTECODE"})
+NO_TEST_COMMAND = "no_test_command"
+# The one earlier step, beside an understood test call, after which a later test is still read.
+_PLAIN_CD = re.compile(r"\s*cd[ \t]+[A-Za-z0-9_./][A-Za-z0-9_./-]*[ \t]*")
+# A prefix that is written as settings, so a refusal can say that the settings are what was not read.
+_LOOKS_LIKE_SETTINGS = re.compile(r"(?:(?:env|timeout)(?: |$)|[A-Za-z_][A-Za-z0-9_]*=)")
+# Characters that, outside quotes, make one command more than one simple call.
+_NOT_SIMPLE = frozenset(";|<>(){}`\n")
+# What Python takes for a blank and a shell does not. A falsifier's joining keeps each as the one mark below, so that
+# a command which holds one is refused and a sentence around the command reads as it did.
+_NOT_A_SHELL_BLANK = re.compile(r"[^\S \t\n]")
+_KEPT_BLANK = "\xa0"
 _PATH = re.compile(r"^[A-Za-z0-9_./-]+(::[A-Za-z0-9_\[\]-]+)*$")
 _REPOSITORY = r"(?:omni[a-z_]+|onex_change_control)"
 # Statements about the named run itself. Each is matched at the start of what is left after the command.
@@ -258,17 +295,32 @@ def parse_falsifier(label: str, falsifier: str) -> ModelCriterionFalsifier:
         return ModelCriterionFalsifier(label=label, reason=reason)
 
     text = _ESCAPE.sub(r"\1", _LINK.sub(r"\1", falsifier))
-    text = " ".join(text.replace("`", " ").split())
-    head = _HEAD.match(text)
-    if head is None:
+    text = _NOT_A_SHELL_BLANK.sub(_KEPT_BLANK, text).replace("`", " ")
+    text = " ".join(re.split(r"[ \t\n]+", text)).strip()
+    start = _test_start(text, [0, *(i + 1 for i, c in enumerate(text) if c == " ")])
+    if start is None:
         return undetermined("it does not begin with a test command")
+    settings = text[:start]
+    if _KEPT_BLANK in settings or read_prefix(settings, ran=False) is None:
+        return undetermined(
+            "the settings in front of its test command are not understood"
+            if _LOOKS_LIKE_SETTINGS.match(settings)
+            else "it does not begin with a test command"
+        )
+    text = text[start:]
+    head = _HEAD.match(text)
+    assert head is not None
     words = _words(text[head.end() :])
     if words is None:
         return undetermined("its quoting cannot be read")
     targets, used = _selection(words)
     if not targets:
         return undetermined("its test command names no test file or directory")
-    rest = " ".join(words[used:])
+    if any(_KEPT_BLANK in word for word in words[:used]):
+        return undetermined(
+            "its test command holds a blank a shell does not read as one"
+        )
+    rest = " ".join(" ".join(words[used:]).split())
     admitted, repository = _rest_is_about_the_run(rest)
     if not admitted:
         admitted, repository = _rest_in_the_usual_sentences(rest)
@@ -279,6 +331,7 @@ def parse_falsifier(label: str, falsifier: str) -> ModelCriterionFalsifier:
         kind=EnumFalsifierKind.TEST_RUN,
         targets=targets,
         repository=repository,
+        settings=settings.strip(),
     )
 
 
@@ -307,26 +360,155 @@ def parse_falsifiers(description: str) -> tuple[ModelCriterionFalsifier, ...]:
     return tuple(found.values())
 
 
+def _segments(command: str) -> list[tuple[str, list[int]]] | None:
+    """The ``&&`` segments of a command, each with where its unquoted words begin, or None (rule 9)."""
+    command = command.strip(" \t\n")
+    found: list[tuple[str, list[int]]] = []
+    begin = index = 0
+    starts: list[int] = []
+    quote = ""
+    new_word = True
+    while index < len(command):
+        char = command[index]
+        pair = command[index : index + 2]
+        if pair == "\\\n":
+            return None
+        if quote:
+            if char == quote:
+                quote = ""
+            elif quote == '"':
+                if char == "`" or pair == "$(":
+                    return None
+                if char == "\\":
+                    index += 1
+            index += 1
+            continue
+        if pair == "&&":
+            found.append((command[begin:index], starts))
+            begin = index = index + 2
+            starts, new_word = [], True
+            continue
+        if char in " \t":
+            new_word = True
+            index += 1
+            continue
+        # The shell's blanks are taken above, so a blank left here is one only Python knows.
+        if char in _NOT_SIMPLE or char.isspace() or char == "&" or pair in ("$'", '$"'):
+            return None
+        if new_word:
+            if char == "#":
+                return None
+            starts.append(index - begin)
+            new_word = False
+        if char == "\\":
+            if index + 1 == len(command) or command[index + 1] == "\n":
+                return None
+            index += 1
+        elif char in "'\"":
+            quote = char
+        index += 1
+    if quote:
+        return None
+    found.append((command[begin:], starts))
+    if len(found) > 1 and any(not segment.strip() for segment, _ in found):
+        return None
+    return found
+
+
+def _test_start(segment: str, starts: Sequence[int]) -> int | None:
+    """Where the test command of a segment begins, or None when it holds none."""
+    if _PLAIN_CD.fullmatch(segment):
+        return None
+    return next((i for i in starts if _HEAD.match(segment[i:])), None)
+
+
+class _Segment(NamedTuple):
+    tests: bool
+    settings: ModelPrefix | None
+    targets: tuple[ModelTestTarget, ...]
+
+
+def _targets_of(test_command: str) -> tuple[ModelTestTarget, ...]:
+    head = _HEAD.match(test_command)
+    arguments = _words(test_command[head.end() :]) if head else None
+    if arguments is None:
+        return ()
+    targets, used = _selection(arguments)
+    return targets if used == len(arguments) else ()
+
+
+def _ran(command: str) -> list[_Segment] | None:
+    """What each segment of a command that ran is known to be, or None when the whole is not understood."""
+    segments = _segments(command)
+    if segments is None:
+        return None
+    found: list[_Segment] = []
+    held = False
+    for segment, starts in segments:
+        start = _test_start(segment, starts)
+        if start is None:
+            found.append(_Segment(False, None, ()))
+            held = held or not _PLAIN_CD.fullmatch(segment)
+            continue
+        settings = None
+        if not held:
+            with suppress(ValueError):  # a time limit too long to be read as a number
+                settings = read_prefix(segment[:start], ran=True)
+        found.append(_Segment(True, settings, _targets_of(segment[start:])))
+        held = settings is None
+    return found
+
+
+def _asked_settings(command: str) -> ModelPrefix | None:
+    """The settings an asked command puts in front of its test, or None when they are not understood."""
+    held = False
+    for segment, starts in _segments(command) or []:
+        start = _test_start(segment, starts)
+        if start is None:
+            held = held or not _PLAIN_CD.fullmatch(segment)
+            continue
+        return None if held else read_prefix(segment[:start], ran=False)
+    return None
+
+
+def judge_wrapping(asked: str, ran: str, ignored: frozenset[str]) -> tuple[str, ...]:
+    """One answer for each segment of the ran command, saying why it does or does not stand for the asked one."""
+    wanted = _asked_settings(asked)
+    segments = _ran(ran)
+    if segments is None:
+        return (compare(wanted, None, ignored).value,)
+    return tuple(
+        compare(wanted, segment.settings, ignored).value
+        if segment.tests
+        else NO_TEST_COMMAND
+        for segment in segments
+    )
+
+
 def command_targets(command: str) -> tuple[ModelTestTarget, ...]:
     """What a passing check's command is known to have run.
 
-    Only a test command that decides the exit status counts: alone, or joined to other commands by ``&&``. A segment
-    with an option that may narrow the run counts for nothing.
+    Only a test command that decides the exit status counts: alone, or joined to other commands by ``&&``, with
+    settings that are understood. A segment with an option that may narrow the run counts for nothing.
     """
-    command = command.replace("2>&1", " ").strip()
-    if _HIDES_A_FAILURE.search(command):
-        return ()
-    found: list[ModelTestTarget] = []
-    for segment in command.split("&&"):
-        segment = _PREFIX.sub("", segment.strip())
-        head = _HEAD.match(segment)
-        arguments = _words(segment[head.end() :]) if head else None
-        if arguments is None:
-            continue
-        targets, used = _selection(arguments)
-        if used == len(arguments):
-            found.extend(targets)
-    return tuple(found)
+    return tuple(
+        target
+        for segment in _ran(command) or []
+        if segment.settings is not None
+        for target in segment.targets
+    )
+
+
+def _targets_run_as_asked(
+    command: str, asked: ModelPrefix | None
+) -> tuple[ModelTestTarget, ...]:
+    return tuple(
+        target
+        for segment in _ran(command) or []
+        if segment.tests
+        and compare(asked, segment.settings, IGNORED_SETTINGS) is EnumComparison.SAME
+        for target in segment.targets
+    )
 
 
 def _covers(ran: ModelTestTarget, asked: ModelTestTarget) -> bool:
@@ -344,6 +526,7 @@ def answering_checks(
     """The ids of the passing bound checks that answer the falsifier, or None when the closer cannot tell."""
     if falsifier.kind is not EnumFalsifierKind.TEST_RUN or not falsifier.targets:
         return None
+    asked_settings = read_prefix(falsifier.settings, ran=False)
     ran = [
         (check.evidence_id, target)
         for check in checks
@@ -352,7 +535,7 @@ def answering_checks(
         and falsifier.label in check.binds
         and (not falsifier.repository or falsifier.repository in check.repositories)
         for command in check.test_commands
-        for target in command_targets(command)
+        for target in _targets_run_as_asked(command, asked_settings)
     ]
     ids: list[str] = []
     for asked in falsifier.targets:
@@ -377,7 +560,10 @@ def describe_targets(targets: Sequence[ModelTestTarget]) -> str:
 __all__ = [
     "answering_checks",
     "command_targets",
+    "compare",
     "describe_targets",
+    "judge_wrapping",
     "parse_falsifier",
     "parse_falsifiers",
+    "read_prefix",
 ]

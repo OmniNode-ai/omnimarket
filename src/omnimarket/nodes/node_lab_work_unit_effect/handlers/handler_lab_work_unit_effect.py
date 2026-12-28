@@ -37,13 +37,17 @@ import json
 import logging
 import socket
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.event_bus.models.config.model_kafka_event_bus_config import (
     ModelKafkaEventBusConfig,
 )
 
+from omnimarket.handlers.delegation_scenario_settings import (
+    ProtocolSettingStore,
+    SecretStoreSettingsReader,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output import (
     ModelLabWorkOutputCut,
     ModelLabWorkOutputCutRequest,
@@ -61,11 +65,11 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
     ModelLabWorkUnitRequest,
     split_env_prefix,
 )
-
-if TYPE_CHECKING:
-    from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
-        ProtocolLabWorkRunner,
-    )
+from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
+    LocalShellLabWorkExecutor,
+    ProtocolLabWorkRunner,
+    load_test_run_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +128,9 @@ DEFAULT_ALLOWED_EXECUTABLES: frozenset[str] = frozenset(
     }
 )
 
+#: Construction reads nothing; a read logs in through the host's own store identity.
+_STORE_READER = SecretStoreSettingsReader()
+
 
 class HandlerLabWorkUnitEffect:
     """EFFECT handler: run one lab work unit addressed to this host."""
@@ -136,12 +143,8 @@ class HandlerLabWorkUnitEffect:
         allowed_owners: frozenset[str] = DEFAULT_ALLOWED_OWNERS,
         allowed_executables: frozenset[str] = DEFAULT_ALLOWED_EXECUTABLES,
         ceiling: ModelProducerCeiling | None = None,
+        settings_store: ProtocolSettingStore = _STORE_READER,
     ) -> None:
-        # Imported here: the runner imports this module for the receipt's output.
-        from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
-            LocalShellLabWorkExecutor,
-        )
-
         self._ceiling = ceiling
         # The pool name comes from the serve command line (a deployment fact);
         # a bare construction falls back to this machine's short host name.
@@ -149,6 +152,7 @@ class HandlerLabWorkUnitEffect:
         self._runner = runner or LocalShellLabWorkExecutor()
         self._owners = allowed_owners
         self._executables = allowed_executables
+        self._settings_store = settings_store
 
     @classmethod
     def serving(
@@ -162,10 +166,6 @@ class HandlerLabWorkUnitEffect:
     ) -> HandlerLabWorkUnitEffect:
         """The handler of a serve process: its runner and its refusals share
         the ceiling of the producer that was really opened on ``bus``."""
-        from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
-            LocalShellLabWorkExecutor,
-        )
-
         ceiling = cls.producer_ceiling(bus)
         return cls(
             host_name,
@@ -201,7 +201,41 @@ class HandlerLabWorkUnitEffect:
         refusal = self.refusal(request)
         if refusal is not None:
             return refusal
-        return await asyncio.to_thread(self._runner.run, request, self._host)
+        if not self._is_test_run(request):
+            return await asyncio.to_thread(self._runner.run, request, self._host)
+        budget = await self._stored_budget()
+        if budget is None:
+            receipt = await asyncio.to_thread(self._runner.run, request, self._host)
+            detail = "; ".join(
+                part
+                for part in (receipt.detail, "file-entry budget not stored")
+                if part
+            )
+            return receipt.model_copy(update={"detail": detail})
+        return await asyncio.to_thread(
+            self._runner.run, request, self._host, file_entry_budget=budget
+        )
+
+    @staticmethod
+    def _is_test_run(request: ModelLabWorkUnitRequest) -> bool:
+        return request.kind == "test" or any(
+            PurePosixPath(word).name == "pytest" for word in request.argv
+        )
+
+    async def _stored_budget(self) -> int | None:
+        try:
+            setting = load_test_run_config().file_entry_budget_setting
+            secret = await self._settings_store.read(setting.folder, setting.key)
+        except Exception as exc:
+            logger.warning("file-entry budget not read: %s", type(exc).__name__)
+            return None
+        if secret is None:
+            return None
+        try:
+            value = int(secret.get_secret_value().strip())
+        except ValueError:
+            return None
+        return value if value > 0 else None
 
     def refusal(
         self, request: ModelLabWorkUnitRequest

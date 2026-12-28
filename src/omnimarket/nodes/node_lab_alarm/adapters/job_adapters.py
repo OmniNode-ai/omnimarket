@@ -21,7 +21,10 @@ class InMemoryJobReader:
         documents: Mapping[str, str] | None = None,
         unreadable: Mapping[str, str] | None = None,
         cronjobs: Mapping[str, str] | None = None,
+        deployments: Mapping[str, str] | None = None,
     ) -> None:
+        #: Namespace to its Deployment list document.
+        self.deployments = dict(deployments or {})
         self.documents = dict(documents or {})
         #: ``<namespace>/<name>`` to its document; a CronJob not named here does not exist.
         self.cronjobs = dict(cronjobs or {})
@@ -35,6 +38,13 @@ class InMemoryJobReader:
         if namespace not in self.documents:
             raise JobsUnreadableError(f"{namespace} is not a fixture namespace")
         return self.documents[namespace]
+
+    def read_deployments(self, namespace: str, timeout: float) -> str:
+        if namespace in self.unreadable:
+            raise JobsUnreadableError(self.unreadable[namespace])
+        if namespace not in self.deployments:
+            raise JobsUnreadableError(f"{namespace} is not a fixture namespace")
+        return self.deployments[namespace]
 
     def read_cronjob(self, namespace: str, cronjob: str, timeout: float) -> str:
         if namespace in self.unreadable:
@@ -67,6 +77,10 @@ class SshKubectlJobReader:
                 f"kubectl get jobs -n {namespace} printed nothing"
             )
         return document
+
+    def read_deployments(self, namespace: str, timeout: float) -> str:
+        args = ["get", "deployments", "-n", namespace, "-o", "json"]
+        return self._run(args, f"kubectl get deployments -n {namespace}", timeout)
 
     def read_cronjob(self, namespace: str, cronjob: str, timeout: float) -> str:
         args = ["get", "cronjob", cronjob, "-n", namespace, "-o", "json"]
