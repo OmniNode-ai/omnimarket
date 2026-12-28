@@ -13,6 +13,8 @@ queue-load      load queue lines from a file, or ``-`` for stdin, each brief car
                 stored, then exit 65. A brief with ``priority: P0`` on a line of its own goes before every line without it.
                 A line continuing a pull request takes its ``proves:`` labels from the ``delivers`` list of the contract
                 that request's head changes; the answer names each, and each head it could not read (OMN-26961).
+                A line stored under a new lane name retires each older waiting or held copy of its job (same ticket,
+                repository, pull request cell, delivers list and ``q-<job>`` before the time stamp); the answer names each.
                 Each line's ``proves:`` labels are stored as its job's delivers list; a changed list for a lane that claimed
                 is refused and ends the line as ``needs-split``. A code line with a declared site gains, in its brief,
                 the commit-stage ratchets of the target repository's base branch that cover the site
@@ -103,6 +105,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_alrea
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings import (
     HandlerQueueEmptyEndings,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_store_lines import (
+    HandlerQueueStoreLines,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
@@ -199,6 +204,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria i
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings import (
     ModelOwedReadingsRequest,
     ModelOwedReadingsSettings,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_store_lines import (
+    ModelQueueStoreLines,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderDraft,
@@ -1878,31 +1886,38 @@ def load_text(
     refused = (*refused, *doubled, *patched)
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
-    added = queue.enqueue_documents(
-        lines, held=held, hold_reason=hold_reason, held_until=held_until
+    store_step = HandlerQueueStoreLines(
+        queue=queue,
+        delivers_of=delivers_of,
+        loaded_at_prefix=LOADED_AT_PREFIX,
+        delivers_prefix=DELIVERS_PREFIX,
+        on_retired=refusal_appender(config, env, now),
     )
-    loaded = _stamp(now())
-    for lane in lines:
-        queue.put_document(LOADED_AT_PREFIX + lane, loaded)
-        queue.put_document(
-            DELIVERS_PREFIX + lane,
-            json.dumps(list(delivers_of(_brief_of(queue, lane)))),
+    kept = store_step.handle(
+        ModelQueueStoreLines(
+            lines=lines,
+            loaded_at=_stamp(now()),
+            held=held,
+            hold_reason=hold_reason,
+            held_until=held_until,
         )
-    stored = sum(queue.document(lane) is not None for lane in lines)
+    )
     append = refusal_appender(config, env, now)
     for each in refused:
         append(each.lane, each.ticket, each.reason)
     refused = (*refused, *changed)
     answer: dict[str, Any] = {
         "read": len(lines),
-        "added": added,
-        "stored": stored,
-        "stored_names": [lane for lane in lines if queue.document(lane) is not None],
+        "added": kept.added,
+        "stored": len(kept.stored_names),
+        "stored_names": kept.stored_names,
         "refused_names": [each.lane for each in refused],
         "refused": [each.model_dump() for each in refused],
     }
     if stored_from_head := {k: v for k, v in from_head.items() if k in lines}:
         answer["head_delivers"] = stored_from_head
+    if kept.retired:
+        answer["retired"] = {each.lane: each.newer for each in kept.retired}
     if head_unread:
         answer["head_delivers_unread"] = head_unread
     if labels_unread:

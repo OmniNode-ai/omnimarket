@@ -50,6 +50,10 @@ handler_routing:
       handler:
         name: HandlerQueueAlreadyMet
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met
+    - operation: queue_store_lines
+      handler:
+        name: HandlerQueueStoreLines
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_store_lines
     - operation: queue_empty_endings
       handler:
         name: HandlerQueueEmptyEndings

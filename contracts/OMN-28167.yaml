@@ -4,9 +4,8 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC63: a delegation that runs in its caller's own process reads the customer-slot reserve from the
-  lane's snapshot store and names a slot outside it.
-delivers: ["AC63"]
+  This change delivers AC123: loading a newer queue line for a job retires the older waiting copy of that job.
+delivers: ["AC123"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -33,6 +32,10 @@ context:
         criterion_hash: 'sha256:c2d26173196106bd175b4a79d51cb65c43cc0187d6e0c98a29541f32a48f48cd'
         accepted_by: 'lane=q-rd9254-1955'
         accepted_at: '2026-12-27T23:44:15Z'
+    dod-omn28167-newer-copy-retires-older:
+      - label: "AC123"
+        criterion_hash: "sha256:a72d6085220d6d92c9d0c361e2dff08edf79cad9b6ddbb273acba0a56c250315"
+        proposed_by: "lane=q-supersede24049-1112"
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
@@ -130,6 +133,11 @@ requirements:
     acceptance:
       - id: "AC62"
         statement: "AC62: isolated: node_gpu_power_caps_effect takes each card's limit from the settings record gpu_power_limits, over any number the units file carries, and refuses a card with no stored limit before any write -- falsifier: uv run pytest tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-newer-copy-retires-older"
+    statement: "A newer queue line for a job retires the older waiting copy of it."
+    acceptance:
+      - id: "AC123"
+        statement: "AC123: isolated: loading a queue line under a new lane name retires each older waiting line of the same job (same ticket, repository, pull request cell, delivers list and lane name before its time stamp) with a reason that names the newer line, and leaves a leased, finished or different-job line as it is -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_newer_copy_retires_older_omn28167.py -q --no-cov fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -368,4 +376,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-newer-copy-retires-older"
+    description: >-
+      The older copy of a job, released with no host, is refused when the newer copy is loaded and only the newer one
+      waits; a leased, a finished and three different-job lines are left. The two-copy test fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC123"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_newer_copy_retires_older_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
