@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import importlib.util
 import json
 import os
 import sys
@@ -67,6 +68,10 @@ _SELECT_ROW = (
     "in_flight, version FROM public.pr_landing_workflow_state"
 )
 _ARM_STEP = 3
+_BINDING_HANDLER = (
+    "omnimarket.nodes.node_pr_landing_orchestrator.orchestration."
+    "handler_pr_landing_goal_binding"
+)
 
 
 class _Bus(EventBusInmemory):
@@ -113,14 +118,12 @@ def _handler(setting: str) -> Any:
     )
 
     switches: dict[str, Any] = {}
-    if setting != "unset":
-        from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
-            HandlerPrLandingGoalBinding as StoredGoalBindingSwitch,
-        )
-
-        switches["goal_binding_switch"] = StoredGoalBindingSwitch(
-            store=_SettingStore(setting == "on"), environ={}
-        )
+    # A version from before the change has no such handler and takes no switch:
+    # it runs as it is, and the case then reads that the binding is missing.
+    if setting != "unset" and importlib.util.find_spec(_BINDING_HANDLER):
+        switches["goal_binding_switch"] = importlib.import_module(
+            _BINDING_HANDLER
+        ).HandlerPrLandingGoalBinding(store=_SettingStore(setting == "on"), environ={})
     return HandlerPrLandingOrchestrator(
         arm_gate=ArmingGate(),
         classifier=FixedClassifier(),

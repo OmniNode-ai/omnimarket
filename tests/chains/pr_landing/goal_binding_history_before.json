@@ -125,7 +125,7 @@
    }
   }
  ],
- "recorded_from": "99eb0c98be66afcbad0ef5e566caadf716336add",
+ "recorded_from": "2c80a93cdb19c4c2b1fd2ae01f575d40dd870b58",
  "restarted": [
   {
    "lost_clearing": false,
@@ -134,6 +134,7 @@
      "payload": {
       "from_state": "CHECKS_PENDING",
       "head_sha": "1111111111111111111111111111111111111111",
+      "holds_without_force": [],
       "intents": [
        {
         "agent_reason": null,
@@ -518,6 +519,7 @@
      "payload": {
       "from_state": null,
       "head_sha": "1111111111111111111111111111111111111111",
+      "holds_without_force": [],
       "intents": [],
       "pr_number": 4242,
       "repository": "OmniNode-ai/omnimarket",
@@ -533,6 +535,7 @@
      "payload": {
       "from_state": "OBSERVED",
       "head_sha": "1111111111111111111111111111111111111111",
+      "holds_without_force": [],
       "intents": [
        {
         "agent_reason": null,
@@ -886,6 +889,7 @@
       "payload": {
        "from_state": "CHECKS_PENDING",
        "head_sha": "1111111111111111111111111111111111111111",
+       "holds_without_force": [],
        "intents": [
         {
          "agent_reason": null,

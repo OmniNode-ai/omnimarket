@@ -93,7 +93,18 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/chains/pr_landing -q --no-cov -n 0 -p no:randomly -k goal_binding_replay
         cwd: .
       - check_type: command
-        check_value: uv run --frozen python -m tests.chains.pr_landing.goal_binding_proof --base 99eb0c98be66afcbad0ef5e566caadf716336add
+        check_value: uv run --frozen python -m tests.chains.pr_landing.goal_binding_proof --base 2c80a93cdb19c4c2b1fd2ae01f575d40dd870b58
+        cwd: .
+  - id: dod-omn28612-replay-planted-faults
+    description: >-
+      After two real dispatches of one pull request, a lost binding, a binding of another judgment, an unbound old row
+      and the other dispatch's command are each reported as different by their own reason.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator -q --no-cov -n 0 -p no:randomly -k goal_binding_planted_fault
         cwd: .
   - id: dod-omn28612-deploy-head-content
     description: >-

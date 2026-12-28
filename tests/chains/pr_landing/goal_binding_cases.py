@@ -368,7 +368,7 @@ def case_bound(head: Path, server: Cluster) -> list[str]:
         for key, value in wanted.items()
         if binding.get(key) != value
     ]
-    if published is not None and published.get("goal_binding") != binding:
+    if published is not None and (published.get("goal_binding") or {}) != binding:
         found.append("the binding changed across the restart")
     again = replay(head, server, history, "on")
     found += _refusals(
