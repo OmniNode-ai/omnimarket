@@ -17,6 +17,9 @@ A record that declares ``model_config = ConfigDict(strict=True)`` is written str
 decisions the program also writes the complete handler module, taking each import a body needs from the protocol
 source. A declared ``versioned_reducer`` writes the reducer over row, row version and event, whose ``handle`` only
 dispatches by event kind, calls the decisions and assembles the result.
+
+Every name a written file uses, quoted types at every depth included, is bound in that file, imported, or a builtin
+that the protocol does not declare; anything else is refused by name and nothing is written.
 """
 
 from __future__ import annotations
@@ -67,7 +70,10 @@ _RESERVED_NAMES = frozenset(
 )
 _FRAME_IMPORTS = ("__future__", "typing", "enum", "pydantic", "datetime")
 # Names the written modules bind themselves; a protocol may not declare them.
-_CARRIED_NAMES = ("BaseModel", "ConfigDict", "StrEnum", "Protocol", "datetime")
+_CARRIED_NAMES = (
+    *("BaseModel", "ConfigDict", "StrEnum", "Protocol", "datetime"),
+    "NotImplementedError",
+)
 # Where each name the frame reads by itself comes from; an import from elsewhere rebinds it.
 _ORIGINS = {
     "int": ("builtins", "int"),
@@ -101,6 +107,7 @@ _ONLY = "only imports, records, enums and one protocol"
 _NOT_AN_ENUM = "an enum is a StrEnum of text values"
 _BAD_DOC = "a docstring the frame cannot carry"
 _OTHER_SIGNATURE = "a decision with another signature"
+_UNPLACED = "a name the frame cannot place"
 _SPDX = (
     "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n"
 )
@@ -1465,7 +1472,7 @@ def name_source(
     if meanings > 1:
         return ("", "a name with two meanings")
     if meanings == 0:
-        return ("", "a name the frame cannot place")
+        return ("", _UNPLACED)
     if name in written:
         return ("models", None)
     if name in decisions:
@@ -1543,41 +1550,99 @@ def body_text(source: str) -> str:
     )
 
 
-def names_read(source: str) -> list[str] | None:
+def meant(node: ast.expr, forms: Mapping[str, str]) -> str:
+    """The dotted name an expression stands for, through the imports of the protocol; "" for any other expression."""
+    if isinstance(node, ast.Attribute):
+        return f"{meant(node.value, forms)}.{node.attr}"
+    return forms.get(node.id, node.id) if isinstance(node, ast.Name) else ""
+
+
+def quoted_names(
+    node: ast.AST, forms: Mapping[str, str], quoted: bool = False
+) -> set[str]:
     """
-    The names a body reads and does not bind itself, also those of a quoted annotation, ordered by the first place
-    they stand in the source. None when the compiler's symbol tables refuse the source.
+    The names written inside a text that stands where a type is written, at every depth, in the type expression
+    `node`. The values of a Literal and the notes of an Annotated are not types.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        try:
+            parsed = ast.parse(node.value, mode="eval")
+        except (SyntaxError, ValueError):
+            return set()
+        return quoted_names(parsed.body, forms, True)
+    if isinstance(node, ast.Name):
+        return {node.id} if quoted else set()
+    children = list(ast.iter_child_nodes(node))
+    if isinstance(node, ast.Subscript):
+        form = meant(node.value, forms).rpartition(".")[2]
+        if form == "Literal":
+            children = [node.value]
+        elif form == "Annotated" and isinstance(node.slice, ast.Tuple):
+            children = [node.value, *node.slice.elts[:1]]
+    return set().union(*(quoted_names(child, forms, quoted) for child in children))
+
+
+def names_read(
+    source: str, imports: Mapping[str, frozenset[tuple[int, str, str, str]]]
+) -> list[str] | None:
+    """
+    The names a piece of written Python reads and does not bind itself, also those quoted in an annotation or in the
+    type of a typing.cast, ordered by the first place they stand in the source. None when the compiler's symbol
+    tables refuse the source.
     """
     found = bound_and_read(source)
     if found is None:
         return None
+    forms = {
+        bound: ".".join(filter(None, (module, name)))
+        for bound, entries in imports.items()
+        for _, module, name, _ in entries
+    }
     places: dict[str, tuple[int, int]] = {}
     quoted: set[str] = set()
+    local: set[str] = set()
     for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ClassDef):
+            local.add(node.name)
         if isinstance(node, ast.Name):
             place = (node.lineno, node.col_offset)
             places[node.id] = min(place, places.get(node.id, place))
-        annotation = None
+        written: ast.expr | None = None
         if isinstance(node, ast.AnnAssign | ast.arg):
-            annotation = node.annotation
-        elif isinstance(node, ast.FunctionDef):
-            annotation = node.returns
-        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
-            try:
-                inner = ast.parse(annotation.value, mode="eval")
-            except (SyntaxError, ValueError):
-                continue
-            for child in ast.walk(inner):
-                if isinstance(child, ast.Name):
-                    quoted.add(child.id)
-                    place = (annotation.lineno, annotation.col_offset)
-                    places[child.id] = min(place, places.get(child.id, place))
+            written = node.annotation
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            written = node.returns
+        elif isinstance(node, ast.Call) and meant(node.func, forms) == "typing.cast":
+            written = next(iter(node.args), None)
+        if written is not None:
+            for name in quoted_names(written, forms):
+                quoted.add(name)
+                place = (written.lineno, written.col_offset)
+                places[name] = min(place, places.get(name, place))
     read = {
         name
-        for name in found[1] | quoted
+        for name in found[1] | (quoted - local)
         if not (name.startswith("__") and name.endswith("__"))
     }
     return sorted(read, key=lambda name: (places.get(name, (0, 0)), name))
+
+
+def unplaced_name(
+    files: Sequence[tuple[str, str]],
+    declared: frozenset[str],
+    imports: Mapping[str, frozenset[tuple[int, str, str, str]]],
+) -> str | None:
+    """
+    The first name a written file uses that it neither binds nor may take from the language, or None. A name the
+    protocol declares is never taken from the language. The files are read as written, their annotations included.
+    """
+    for _, content in files:
+        code = content.replace("from __future__ import annotations\n", "", 1)
+        bound = (bound_and_read(code) or (set(), set()))[0]
+        for name in names_read(code, imports) or []:
+            if name not in bound and (name in declared or not hasattr(builtins, name)):
+                return name
+    return None
 
 
 def import_key(name: str) -> tuple[int, list[tuple[int, str]], str]:
@@ -1715,13 +1780,13 @@ def complete_module(
         if isinstance(node, ast.Name) and node.id in written
     }
     for method in methods:
-        names = names_read(given[method.name])
+        names = names_read(given[method.name], table)
         if names is None:
             return refuse(method.name, "a body that does not parse")
         for name in names:
             found = table.get(name, frozenset())
             from_builtins = all(entry[1] == "builtins" for entry in found)
-            if hasattr(builtins, name) and from_builtins:
+            if hasattr(builtins, name) and from_builtins and name not in written:
                 continue
             source, reason = name_source(name, written, decisions, table)
             if reason is None and source == "import" and name == handler_name:
@@ -2021,6 +2086,13 @@ class HandlerNodeFrameCompute:
                 (path, module if path == handler_path else content)
                 for path, content in files
             )
+        missing = unplaced_name(
+            (*files, *complete),
+            frozenset({*known, request_model, result_model}),
+            imports,
+        )
+        if missing is not None:
+            return _refused(ModelFrameRefusal(parameter=missing, reason=_UNPLACED))
         return ModelNodeFrameComputeResult(
             complete_files=tuple(
                 ModelGeneratedFile(relative_path=path, content=content)

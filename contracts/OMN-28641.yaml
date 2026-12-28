@@ -77,6 +77,18 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute/test_whole_module_from_answers_rules.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn28641-names-of-every-file
+    description: >-
+      One case for each kind of name a body or a signature can use, a class named like a builtin and a quoted type at
+      any depth included: the written package is imported from an empty folder and strictly type checked, and a name
+      that nothing imports is refused by name.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute/test_whole_module_from_answers_names.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn28641-integration-proof
     description: Run the frame node tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual
