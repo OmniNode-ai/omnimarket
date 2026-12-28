@@ -1407,6 +1407,7 @@ node_pr_watcher_closure_reconcile_effect = "omnimarket.nodes.node_pr_watcher_clo
 node_prepush_preflight_effect = "omnimarket.nodes.node_prepush_preflight_effect"
 node_prepush_snapshot_prune_effect = "omnimarket.nodes.node_prepush_snapshot_prune_effect"
 node_principal_grant_audit_effect = "omnimarket.nodes.node_principal_grant_audit_effect"
+node_prior_delivery_comparison_compute = "omnimarket.nodes.node_prior_delivery_comparison_compute"
 node_private_hosted_minutes_watch_effect = "omnimarket.nodes.node_private_hosted_minutes_watch_effect"
 node_process_health_compute = "omnimarket.nodes.node_process_health_compute"
 node_process_health_effect = "omnimarket.nodes.node_process_health_effect"
