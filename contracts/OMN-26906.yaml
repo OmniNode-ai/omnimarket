@@ -240,6 +240,16 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k running_build_covers_every_workload
     cwd: .
+- id: dod-omn26906-running-build-unguarded-places
+  description: A merge into a repository the image is built on holds when one workload is behind, a change of generation or of image alone between the two reads holds, a workload marked for deletion is not there, the decision is the one asked of the container, and an unrecorded workload of the same repository is named without changing the verdict.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_running_build_covers_every_workload.py -q -k "built_on or asks_the_container or only_ or marked_for_deletion or names_"
+    cwd: .
 - id: dod-omn26906-running-build-integration-proof
   description: 'The pushed head ran the running-build tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.'
   source: manual

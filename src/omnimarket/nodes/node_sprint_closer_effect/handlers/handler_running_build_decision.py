@@ -14,26 +14,39 @@ as before, as are all of them when no workload was observed.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from functools import partial
+from pathlib import Path
+from typing import Any
+
+from omnibase_core.container import ModelONEXContainer
+from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 
 from omnimarket.handlers.runtime_proof_close_rules import GitRevisionContainment
 from omnimarket.models.closeout_scope_overlay import (
     EnumRunningReceiptSource,
+    ModelCloseoutScopeOverlay,
     ModelPrRepository,
 )
+from omnimarket.models.runtime_proof.model_runtime_proof_close import (
+    EnumRuntimeReceiptKind,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
+    ModelRunningReading,
     RunningBuildReader,
-    repository_holds,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
     ModelImageCommit,
     ModelImageRead,
     ModelRunningBuildDecisionRequest,
+    ModelRunningBuildReadRequest,
     ModelRunningBuildVerdict,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build_holds import (
     ModelRunningBuildHolds,
     ModelRunningBuildHoldsRequest,
+    ProtocolRunningBuildDecision,
+    ProtocolRunningBuildRead,
 )
 
 # The repository whose build the lab receipts are of: the one lab-pass entry the running images speak for.
@@ -123,6 +136,73 @@ class HandlerRunningBuildDecision:
         return decide_running_build(request)
 
 
+def repository_holds(
+    merges: Mapping[str, tuple[str, str]],
+    overlay: ModelCloseoutScopeOverlay,
+    reading: ModelRunningReading,
+) -> tuple[str, ...]:
+    """One hold line per repository whose merge the running build does not prove.
+
+    ``merges`` maps a repository's name to its clone and the ticket's newest merge
+    there; the lines come in that order. A repository is proven when a passing receipt
+    of its own (of the lab's unnamed one, for a lab-pass entry) is at a revision that
+    contains the merge; a verifier check is never proof of running.
+    """
+    entries = {entry.name: entry for entry in overlay.pr_repositories}
+    holds: list[str] = []
+    for name, (clone, sha) in merges.items():
+        entry = entries.get(name)
+        if entry is None or entry.running_receipt is None:
+            holds.append(f"{name}: no source of a running receipt is set on its entry")
+            continue
+        if entry.running_receipt is EnumRunningReceiptSource.EXCUSED:
+            continue
+        if name in reading.unread_settings:
+            holds.append(
+                f"{name}: the running build is not read for merge {sha[:12]} "
+                f"({reading.unread_settings[name]})"
+            )
+            continue
+        candidates = [
+            receipt
+            for receipt in reading.receipts
+            if receipt.passed
+            and receipt.kind is not EnumRuntimeReceiptKind.DOD_VERIFY_PASS
+            and (
+                receipt.repository == name
+                or (
+                    entry.running_receipt is EnumRunningReceiptSource.LAB_PASS
+                    and not receipt.repository
+                )
+            )
+        ]
+        if not candidates:
+            holds.append(
+                f"{name}: no receipt of the running build for merge {sha[:12]} "
+                f"({reading.reasons.get(name, 'none was read')})"
+            )
+            continue
+        answers = [
+            GitRevisionContainment(clone).contains(
+                change_sha=sha, revision=receipt.revision
+            )
+            for receipt in candidates
+        ]
+        if any(answer is True for answer in answers):
+            continue
+        if any(answer is None for answer in answers):
+            holds.append(
+                f"{name}: whether the running revision contains merge {sha[:12]} "
+                "could not be read"
+            )
+            continue
+        holds.append(
+            f"{name}: the running revision {candidates[0].revision[:12]} "
+            f"lacks merge {sha[:12]}"
+        )
+    return tuple(holds)
+
+
 def _runs_on_dev(entry: ModelPrRepository | None) -> bool:
     if entry is None:
         return False
@@ -158,7 +238,18 @@ def _commit_of(
 
 
 class HandlerRunningBuildHolds:
-    """The holds of a ticket: the running workloads' verdict, then the receipts for the rest."""
+    """The holds of a ticket: the running workloads' verdict, then the receipts for the rest.
+
+    The decision is the one its container holds under ``ProtocolRunningBuildDecision``.
+    """
+
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
+
+    def _decision(self) -> ProtocolRunningBuildDecision:
+        key: Any = ProtocolRunningBuildDecision
+        decision: ProtocolRunningBuildDecision = self._container.get_service(key)
+        return decision
 
     def handle(self, request: ModelRunningBuildHoldsRequest) -> ModelRunningBuildHolds:
         by_receipt = repository_holds(request.merges, request.overlay, request.reading)
@@ -177,7 +268,7 @@ class HandlerRunningBuildHolds:
                 for image in observed.images
             }
             git = GitRevisionContainment(clone)
-            verdict = decide_running_build(
+            verdict = self._decision().handle(
                 ModelRunningBuildDecisionRequest(
                     observation=observed,
                     commits=commits,
@@ -200,8 +291,52 @@ class HandlerRunningBuildHolds:
         return ModelRunningBuildHolds(holds=(*running, *rest))
 
 
+def _ticket_holds(
+    handler: HandlerRunningBuildHolds,
+    home: Path,
+    overlay: ModelCloseoutScopeOverlay,
+    merges: dict[str, tuple[str, str]],
+    reading: ModelRunningReading,
+) -> tuple[str, ...]:
+    request = ModelRunningBuildHoldsRequest(
+        home=home, merges=merges, overlay=overlay, reading=reading
+    )
+    return handler.handle(request).holds
+
+
+def running_workloads(
+    read: type[ProtocolRunningBuildRead],
+    decision: type[ProtocolRunningBuildDecision],
+    holds: type[HandlerRunningBuildHolds],
+    declared: Mapping[str, Any],
+    registry_setting_name: str,
+    home: Path,
+    overlay: ModelCloseoutScopeOverlay,
+) -> dict[str, Any]:
+    """What the closer's closeout decision is given to read the running workloads and to hold a ticket on them.
+
+    The composing program names the handler classes; no handler module is imported here.
+    """
+    container = ModelONEXContainer()
+    key: Any = ProtocolRunningBuildDecision
+    run_coro_sync(
+        container.service_registry.register_instance(interface=key, instance=decision())
+    )
+    reading = ModelRunningBuildReadRequest(
+        timeout_seconds=declared["timeout_seconds"],
+        registry_setting_name=registry_setting_name,
+        registry_setting_folder=declared["registry_setting_folder"],
+    )
+    return {
+        "image_labels": partial(read().handle, reading),
+        "running_holds": partial(_ticket_holds, holds(container), home, overlay),
+    }
+
+
 __all__ = [
     "HandlerRunningBuildDecision",
     "HandlerRunningBuildHolds",
     "decide_running_build",
+    "repository_holds",
+    "running_workloads",
 ]

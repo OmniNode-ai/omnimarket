@@ -6,7 +6,7 @@
 proves the build running now carries that repository's code: the lab-pass receipts, the
 commit the running image's labels record, the revisions the lock at that commit pins, or
 the revisions the plugin installation record holds. A source that cannot be read is a
-reason on the reading, never a guessed receipt; ``repository_holds`` then names every
+reason on the reading, never a guessed receipt; the decision handler's ``repository_holds`` then names every
 repository a ticket's merge is not yet proven running in.
 """
 
@@ -22,7 +22,6 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.handlers.runtime_proof_close_rules import GitRevisionContainment
 from omnimarket.models.closeout_scope_overlay import (
     EnumRunningReceiptSource,
     ModelCloseoutScopeOverlay,
@@ -182,7 +181,7 @@ class RunningBuildReader:
     receipt is read from; the reader reads each source at most once per call and
     answers with every receipt found and, per repository, why it was left with none.
     Every receipt is a passing one naming its repository, so ``repository_holds`` can
-    check a merge against the receipt of the repository it merged into.
+    check a merge against the receipt of the repository it merged into (``repository_holds``).
     """
 
     def __init__(
@@ -422,77 +421,9 @@ class RunningBuildReader:
         )
 
 
-def repository_holds(
-    merges: Mapping[str, tuple[str, str]],
-    overlay: ModelCloseoutScopeOverlay,
-    reading: ModelRunningReading,
-) -> tuple[str, ...]:
-    """One hold line per repository whose merge the running build does not prove.
-
-    ``merges`` maps a repository's name to its clone and the ticket's newest merge
-    there; the lines come in that order. A repository is proven when a passing receipt
-    of its own (of the lab's unnamed one, for a lab-pass entry) is at a revision that
-    contains the merge; a verifier check is never proof of running.
-    """
-    entries = {entry.name: entry for entry in overlay.pr_repositories}
-    holds: list[str] = []
-    for name, (clone, sha) in merges.items():
-        entry = entries.get(name)
-        if entry is None or entry.running_receipt is None:
-            holds.append(f"{name}: no source of a running receipt is set on its entry")
-            continue
-        if entry.running_receipt is EnumRunningReceiptSource.EXCUSED:
-            continue
-        if name in reading.unread_settings:
-            holds.append(
-                f"{name}: the running build is not read for merge {sha[:12]} "
-                f"({reading.unread_settings[name]})"
-            )
-            continue
-        candidates = [
-            receipt
-            for receipt in reading.receipts
-            if receipt.passed
-            and receipt.kind is not EnumRuntimeReceiptKind.DOD_VERIFY_PASS
-            and (
-                receipt.repository == name
-                or (
-                    entry.running_receipt is EnumRunningReceiptSource.LAB_PASS
-                    and not receipt.repository
-                )
-            )
-        ]
-        if not candidates:
-            holds.append(
-                f"{name}: no receipt of the running build for merge {sha[:12]} "
-                f"({reading.reasons.get(name, 'none was read')})"
-            )
-            continue
-        answers = [
-            GitRevisionContainment(clone).contains(
-                change_sha=sha, revision=receipt.revision
-            )
-            for receipt in candidates
-        ]
-        if any(answer is True for answer in answers):
-            continue
-        if any(answer is None for answer in answers):
-            holds.append(
-                f"{name}: whether the running revision contains merge {sha[:12]} "
-                "could not be read"
-            )
-            continue
-        holds.append(
-            f"{name}: the running revision {candidates[0].revision[:12]} "
-            f"lacks merge {sha[:12]}"
-        )
-    return tuple(holds)
-
-
 __all__ = [
     "ImageReader",
     "ModelRunningReading",
     "RunningBuildReader",
-    "repository_holds",
     "with_declared_sources",
 ]

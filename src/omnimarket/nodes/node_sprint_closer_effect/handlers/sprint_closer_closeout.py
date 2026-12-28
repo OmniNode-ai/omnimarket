@@ -77,10 +77,6 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_p
     ImageReader,
     RunningBuildReader,
 )
-from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build_holds import (
-    ModelRunningBuildHoldsRequest,
-    ProtocolRunningBuildHolds,
-)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelCloseoutRuling,
     ModelSprintCloserExclusions,
@@ -262,8 +258,8 @@ class CloseoutDecision:
         verdicts: DoneVerdictStore,
         receipts: ProtocolCloserRuntimeReceipts | None,
         settings_store: ProtocolOverlayStore | None = None,
-        running_holds: ProtocolRunningBuildHolds,
-        image_labels: ImageReader | None = None,
+        running_holds: Callable[..., tuple[str, ...]],
+        image_labels: ImageReader,
         plugin_record: Path | None = None,
     ) -> None:
         self._node = node
@@ -386,14 +382,7 @@ class CloseoutDecision:
             )
 
         running = self.running.read()
-        unproven = self._running_holds.handle(
-            ModelRunningBuildHoldsRequest(
-                home=self.home_root,
-                merges=merges,
-                overlay=self._overlay,
-                reading=running,
-            )
-        ).holds
+        unproven = self._running_holds(merges, running)
         proof: ModelProofCloseRequest | None = None
         if merge is not None and not unread_repositories:
             clone, sha = merge

@@ -221,8 +221,7 @@ class _Reader(_Seam):
             tmp_path,
             closeout_node=object(),
             verifier_receipt=object(),
-            running_read=HandlerRunningBuildRead(),
-            running_holds=object(),
+            running=runtime_sprint_closer.RUNNING_WORKLOADS,
         )
         assert live.closeout is not None
         self.running = live.closeout.running

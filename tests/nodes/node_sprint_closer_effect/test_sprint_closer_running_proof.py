@@ -19,10 +19,12 @@ from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     EnumRuntimeReceiptKind,
     ModelRuntimeReceipt,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_decision import (
+    repository_holds,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
     ModelRunningReading,
     RunningBuildReader,
-    repository_holds,
     with_declared_sources,
 )
 from tests.nodes.node_sprint_closer_effect.closeout_seam import (

@@ -22,7 +22,13 @@ from pydantic import SecretStr
 from omnimarket.handlers import delegation_scenario_settings
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.nodes.node_sprint_closer_effect.models import ModelSprintCloserPlan
-from tests.nodes.node_sprint_closer_effect import closeout_seam, closer_seam
+from tests.nodes.node_sprint_closer_effect import (
+    closeout_seam,
+    closer_seam,
+)
+from tests.nodes.node_sprint_closer_effect import (
+    test_sprint_closer_running_proof as proof_cases,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -99,6 +105,7 @@ class _Cluster:
         self.commands: list[list[str]] = []
         self.answers = True
         self.after_first: list[dict[str, Any]] | None = None
+        self.deployments_after_first: list[dict[str, Any]] | None = None
         for name, containers in WORKLOADS.items():
             self.deployments[name] = {
                 "metadata": {
@@ -180,6 +187,9 @@ class _Cluster:
 
     def listing(self, kind: str) -> list[dict[str, Any]]:
         if kind == "deployments":
+            seen = sum(1 for argv in self.commands if argv[2] == "deployments")
+            if seen > 1 and self.deployments_after_first is not None:
+                return self.deployments_after_first
             return list(self.deployments.values())
         if kind == "replicasets":
             return self.replicasets
@@ -367,6 +377,25 @@ def _changed_between_reads(world: _World) -> None:
     world.cluster.after_first = after
 
 
+def _only_generation_changed_between_reads(world: _World) -> None:
+    after = json.loads(json.dumps(list(world.cluster.deployments.values())))
+    after[-1]["metadata"]["generation"] = 4
+    world.cluster.deployments_after_first = after
+
+
+def _only_image_changed_between_reads(world: _World) -> None:
+    """The same pod under the same id serves another image on the second read."""
+    after = json.loads(json.dumps(world.cluster.pods))
+    after[-1]["status"]["containerStatuses"][0]["imageID"] = world.image(world.old)
+    world.cluster.after_first = after
+
+
+def _marked_for_deletion(world: _World) -> None:
+    """Its pod still serves the merged image and the status has not moved yet."""
+    metadata = world.cluster.deployments[EFFECTS]["metadata"]
+    metadata["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+
+
 def _cluster_unread(world: _World) -> None:
     world.cluster.answers = False
 
@@ -405,6 +434,15 @@ FAULTS: dict[str, tuple[Any, tuple[str, ...]]] = {
     "digest_not_its_bytes": (_digest_not_its_bytes, (f"{EFFECTS}: ", "mismatch")),
     "changed_between_reads": (_changed_between_reads, ("changed between two reads",)),
     "cluster_unread": (_cluster_unread, ("the cluster was not read",)),
+    "only_generation_changed": (
+        _only_generation_changed_between_reads,
+        ("changed between two reads",),
+    ),
+    "only_image_changed": (
+        _only_image_changed_between_reads,
+        ("changed between two reads",),
+    ),
+    "marked_for_deletion": (_marked_for_deletion, (f"{EFFECTS}: not found",)),
     "generation_unobserved": (
         _generation_unobserved,
         (f"{EFFECTS}: the observed generation",),
@@ -460,6 +498,50 @@ def test_running_build_covers_every_workload_cluster_answering_again_closes(
     _holds(world, "the cluster was not read")
     world.cluster.answers = True
     _closes(world)
+
+
+def _named_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if "not in the settings record" in r.getMessage()
+    ]
+
+
+def test_running_build_covers_every_workload_names_an_unrecorded_deployment(
+    world: _World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """It serves an older image of the same repository; it is named and the verdict stands."""
+    cluster = world.cluster
+    for name, image in (
+        ("invented-extra", world.image(world.old)),
+        ("invented-unrelated", f"registry.invented.test/invented/other@{_sha(b'o')}"),
+    ):
+        cluster.deployments[name] = {"metadata": {"name": name, "uid": f"d-{name}"}}
+        cluster.replicaset(name, "new", "1")
+        cluster.pod(name, "new", "a", {"server": image})
+    _closes(world)
+    assert _named_lines(caplog) == [
+        "deployment invented-extra serves an image of the runtime's repository "
+        "and is not in the settings record"
+    ]
+
+
+def test_running_build_covers_every_workload_names_a_pod_without_an_owner(
+    world: _World, caplog: pytest.LogCaptureFixture
+) -> None:
+    pod = world.cluster.pod(RUNTIME, "new", "bare", {RUNTIME: world.image(world.old)})
+    pod["metadata"].update(name="invented-bare", ownerReferences=[])
+    ended = world.cluster.pod(
+        RUNTIME, "new", "ended", {RUNTIME: world.image(world.old)}
+    )
+    ended["metadata"].update(name="invented-ended", ownerReferences=[])
+    ended["status"]["phase"] = "Succeeded"
+    _closes(world)
+    assert _named_lines(caplog) == [
+        "pod invented-bare serves an image of the runtime's repository "
+        "and is not in the settings record"
+    ]
 
 
 # The decision alone: typed observation and containment answers in, verdict out.
@@ -658,3 +740,120 @@ def test_running_build_covers_every_workload_decision(case: str) -> None:
     running, reasons = _decide(*rows, **json.loads(json.dumps(changed)))
     assert reasons == expected
     assert running is (not expected)
+
+
+# A merge into a repository the image is built on: the receipts come from one image and would pass, so only the
+# decision over every workload holds it.
+
+
+def _built_on_holds(
+    tmp_path: Path, repository: str, second_is_new: bool, decision: Any = None
+) -> list[str]:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
+        RunningBuildReader,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
+        ModelRunningBuildObservation,
+    )
+
+    core, spi = tmp_path / "omnibase_core", tmp_path / "omnibase_spi"
+    infra = tmp_path / "omnibase_infra"
+    core_old, core_new = proof_cases._commit(core, "a"), proof_cases._commit(core, "b")
+    proof_cases._commit(spi, "a")
+    proof_cases._git(spi, "tag", "v1.0.0")
+    spi_new = proof_cases._commit(spi, "b")
+    proof_cases._git(spi, "tag", "v1.0.1")
+    infra_old = proof_cases._commit(
+        infra, "a", {"uv.lock": proof_cases._lock(core_old, "1.0.0")}
+    )
+    infra_new = proof_cases._commit(
+        infra, "b", {"uv.lock": proof_cases._lock(core_new, "1.0.1")}
+    )
+    merges = {
+        "omnibase_infra": (infra, infra_new),
+        "omnibase_core": (core, core_new),
+        "omnibase_spi": (spi, spi_new),
+    }
+    new_labels = proof_cases._labels(infra_new)
+    second = new_labels if second_is_new else proof_cases._labels(infra_old)
+    images = {"new@sha256:1": new_labels, "second@sha256:2": second}
+    observation = ModelRunningBuildObservation.model_validate(
+        {
+            "workloads": [
+                _row("a", pods=[_pod(server="new@sha256:1")]),
+                _row("b", pods=[_pod(server="second@sha256:2")]),
+            ],
+            "images": [{"image": k, "labels": [v]} for k, v in images.items()],
+            "first_read": ["x"],
+            "second_read": ["x"],
+        }
+    )
+    overlay = proof_cases._overlay()
+    reading = RunningBuildReader(
+        tmp_path, overlay, lab_pass=None, image_labels=lambda: new_labels
+    ).read()
+    return list(
+        _ticket_holds(tmp_path, overlay, decision)(
+            {repository: (str(merges[repository][0]), merges[repository][1])},
+            reading.model_copy(update={"observation": observation}),
+        )
+    )
+
+
+def _ticket_holds(home: Path, overlay: Any, decision: Any = None) -> Any:
+    """The holds as the closer is given them: the decision is registered in a container and asked for there."""
+    from omnimarket.nodes.node_sprint_closer_effect.handlers import (
+        handler_running_build_decision as handlers,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read import (
+        HandlerRunningBuildRead,
+    )
+
+    declared = {"timeout_seconds": 1, "registry_setting_folder": "/invented"}
+    return handlers.running_workloads(
+        HandlerRunningBuildRead,
+        decision or handlers.HandlerRunningBuildDecision,
+        handlers.HandlerRunningBuildHolds,
+        declared,
+        "INVENTED_ADDRESS",
+        home,
+        overlay,
+    )["running_holds"]
+
+
+def test_running_build_covers_every_workload_asks_the_container_for_the_decision(
+    tmp_path: Path,
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
+        ModelRunningBuildVerdict,
+    )
+
+    class _Registered:
+        def handle(self, _request: Any) -> ModelRunningBuildVerdict:
+            return ModelRunningBuildVerdict(running=False, reasons=("invented",))
+
+    holds = _built_on_holds(
+        tmp_path, "omnibase_infra", second_is_new=True, decision=_Registered
+    )
+    assert [line.rsplit(": ", 1)[1] for line in holds] == ["invented"]
+
+
+@pytest.mark.parametrize(
+    "repository", ["omnibase_infra", "omnibase_core", "omnibase_spi"]
+)
+def test_running_build_covers_every_workload_built_on_merge_behind_in_one_workload_holds(
+    tmp_path: Path, repository: str
+) -> None:
+    holds = _built_on_holds(tmp_path, repository, second_is_new=False)
+    assert [line for line in holds if "b: " in line and "lacks the merge" in line], (
+        holds
+    )
+
+
+@pytest.mark.parametrize(
+    "repository", ["omnibase_infra", "omnibase_core", "omnibase_spi"]
+)
+def test_running_build_covers_every_workload_built_on_merge_in_every_workload_runs(
+    tmp_path: Path, repository: str
+) -> None:
+    assert _built_on_holds(tmp_path, repository, second_is_new=True) == []

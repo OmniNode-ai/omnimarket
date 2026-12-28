@@ -13,6 +13,7 @@ labels. A cluster that was not read is ``unread`` on the observation, never an e
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 from collections.abc import Mapping
 from typing import Any
@@ -35,6 +36,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer_runni
     ModelSprintCloserRunningImage,
 )
 
+_LOG = logging.getLogger(__name__)
 _KINDS = ("pods", "deployments", "replicasets")
 _REVISION = "deployment.kubernetes.io/revision"
 _ENDED = ("Succeeded", "Failed")
@@ -122,11 +124,15 @@ def _count(document: Mapping[str, Any], key: str) -> int | None:
 def _workload(
     expected: ModelExpectedWorkload, listed: Mapping[str, list[dict[str, Any]]]
 ) -> ModelWorkloadRead:
-    """The expected deployment as listed, with every pod of its replicasets that has not ended."""
+    """The expected deployment as listed, with every pod of its replicasets that has not ended.
+
+    A deployment marked for deletion is not there, whatever its status still says.
+    """
     named = [
         item
         for item in listed["deployments"]
         if item["metadata"]["name"] == expected.deployment
+        and not item["metadata"].get("deletionTimestamp")
     ]
     if len(named) != 1:
         return ModelWorkloadRead(
@@ -181,10 +187,49 @@ def _workload(
     )
 
 
+def _serves(pod: Mapping[str, Any], repositories: set[str]) -> bool:
+    """Whether a pod that has not ended runs an image of one of the repositories."""
+    held = pod.get("status") or {}
+    return held.get("phase") not in _ENDED and any(
+        _image_of(str(container.get("imageID", ""))).rpartition("@")[0] in repositories
+        for container in held.get("containerStatuses") or ()
+    )
+
+
+def _unrecorded(
+    listed: Mapping[str, list[dict[str, Any]]],
+    expected: tuple[ModelExpectedWorkload, ...],
+    repositories: set[str],
+) -> tuple[str, ...]:
+    """Deployments and pods without an owner that serve one of the repositories and are not in the record."""
+    recorded = {row.deployment for row in expected}
+    serving = [pod for pod in listed["pods"] if _serves(pod, repositories)]
+    found: list[str] = []
+    for deployment in listed["deployments"]:
+        meta = deployment["metadata"]
+        if meta["name"] in recorded:
+            continue
+        sets = [
+            item["metadata"]["uid"]
+            for item in listed["replicasets"]
+            if _owned_by(item, "Deployment", meta["uid"])
+        ]
+        if any(_owned_by(pod, "ReplicaSet", uid) for uid in sets for pod in serving):
+            found.append(f"deployment {meta['name']}")
+    found.extend(
+        f"pod {pod['metadata'].get('name', pod['metadata']['uid'])}"
+        for pod in serving
+        if not pod["metadata"].get("ownerReferences")
+    )
+    return tuple(sorted(found))
+
+
 def _serving(
     record: ModelSprintCloserRunningImage, timeout: int
-) -> tuple[tuple[ModelWorkloadRead, ...], tuple[str, ...]]:
-    """The expected workloads, and the set of their generations, pod ids and images."""
+) -> tuple[
+    tuple[ModelWorkloadRead, ...], tuple[str, ...], dict[str, list[dict[str, Any]]]
+]:
+    """The expected workloads, the set of their generations, pod ids and images, and the three lists."""
     listed = {kind: _listed(record, kind, timeout) for kind in _KINDS}
     workloads = tuple(
         _workload(expected, listed) for expected in record.expected_workloads
@@ -197,7 +242,7 @@ def _serving(
         for pod in row.pods
         for name, image in (pod.images or {"": ""}).items()
     }
-    return workloads, tuple(sorted(facts))
+    return workloads, tuple(sorted(facts)), listed
 
 
 def _read_image(registry: _ImageByDigest, image: str) -> ModelImageRead:
@@ -225,7 +270,7 @@ class HandlerRunningBuildRead:
         timeout = request.timeout_seconds
         registry = _ImageByDigest(address, make_fetch(timeout))
         try:
-            workloads, first = _serving(record, timeout)
+            workloads, first, listed = _serving(record, timeout)
             run = dict.fromkeys(
                 image
                 for row in workloads
@@ -233,12 +278,23 @@ class HandlerRunningBuildRead:
                 for image in pod.images.values()
             )
             images = tuple(_read_image(registry, image) for image in run)
-            _, second = _serving(record, timeout)
+            _, second, _ = _serving(record, timeout)
+            unrecorded = _unrecorded(
+                listed,
+                record.expected_workloads,
+                {image.rpartition("@")[0] for image in run if "@" in image},
+            )
         except _UNREADABLE as exc:
             return ModelRunningBuildObservation(
                 unread=f"the cluster was not read: {type(exc).__name__}: {exc}"[:300]
             )
+        for name in unrecorded:
+            _LOG.warning(
+                "%s serves an image of the runtime's repository and is not in the settings record",
+                name,
+            )
         return ModelRunningBuildObservation(
+            unrecorded=unrecorded,
             workloads=workloads,
             images=images,
             first_read=first,

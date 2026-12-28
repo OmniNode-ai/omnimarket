@@ -14,8 +14,10 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_p
     ModelRunningReading,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
+    ModelRunningBuildDecisionRequest,
     ModelRunningBuildObservation,
     ModelRunningBuildReadRequest,
+    ModelRunningBuildVerdict,
 )
 
 
@@ -46,17 +48,17 @@ class ProtocolRunningBuildRead(Protocol):
     ) -> ModelRunningBuildObservation: ...
 
 
-class ProtocolRunningBuildHolds(Protocol):
-    """Answers every hold of a ticket's merges."""
+class ProtocolRunningBuildDecision(Protocol):
+    """Answers whether a merge runs, from the observation and the containment answers."""
 
     def handle(
-        self, request: ModelRunningBuildHoldsRequest
-    ) -> ModelRunningBuildHolds: ...
+        self, request: ModelRunningBuildDecisionRequest
+    ) -> ModelRunningBuildVerdict: ...
 
 
 __all__ = [
     "ModelRunningBuildHolds",
     "ModelRunningBuildHoldsRequest",
-    "ProtocolRunningBuildHolds",
+    "ProtocolRunningBuildDecision",
     "ProtocolRunningBuildRead",
 ]

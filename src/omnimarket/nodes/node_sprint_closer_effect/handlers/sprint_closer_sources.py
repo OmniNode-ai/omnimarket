@@ -22,7 +22,6 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from functools import partial
 from importlib import resources
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -116,13 +115,6 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requireme
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
     with_declared_sources,
-)
-from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
-    ModelRunningBuildReadRequest,
-)
-from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build_holds import (
-    ProtocolRunningBuildHolds,
-    ProtocolRunningBuildRead,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
@@ -1328,8 +1320,7 @@ def live_sources_from_env(
     *,
     closeout_node: ProtocolCloseoutNode | None = None,
     verifier_receipt: VerifierReceipt | None = None,
-    running_read: ProtocolRunningBuildRead | None = None,
-    running_holds: ProtocolRunningBuildHolds | None = None,
+    running: tuple[Any, ...] | None = None,
 ) -> LiveSprintCloserSources:
     def setting(name: str) -> str:
         return os.environ.get(name, "").strip() or _contract_default(name)
@@ -1381,27 +1372,23 @@ def live_sources_from_env(
         return state
 
     closeout = None
-    if (
-        closeout_node is not None
-        and verifier_receipt is not None
-        and running_read is not None
-        and running_holds is not None
-    ):
-        declared = _running_image_declared()
-        reading = ModelRunningBuildReadRequest(
-            timeout_seconds=declared["timeout_seconds"],
-            registry_setting_name=_registry_address_name(),
-            registry_setting_folder=declared["registry_setting_folder"],
-        )
+    if closeout_node is not None and verifier_receipt is not None and running:
+        compose, *handlers = running
+        declared_overlay = with_declared_sources(overlay, _declared_running_receipts())
         closeout = CloseoutDecision(
             node=closeout_node,
             verifier_receipt=verifier_receipt,
             home_root=home_root,
-            overlay=with_declared_sources(overlay, _declared_running_receipts()),
+            overlay=declared_overlay,
             verdicts=DoneVerdictStore(state_dir),
             receipts=build_runtime_receipts(process_environment()),
-            running_holds=running_holds,
-            image_labels=partial(running_read.handle, reading),
+            **compose(
+                *handlers,
+                _running_image_declared(),
+                _registry_address_name(),
+                home_root,
+                declared_overlay,
+            ),
             plugin_record=Path(
                 setting("ONEX_SPRINT_CLOSER_PLUGIN_RECORD")
             ).expanduser(),

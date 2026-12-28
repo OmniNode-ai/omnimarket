@@ -66,6 +66,8 @@ class ModelRunningBuildObservation(BaseModel):
     images: tuple[ModelImageRead, ...] = ()
     first_read: tuple[str, ...] = ()
     second_read: tuple[str, ...] = ()
+    # Serving the same repository and not in the settings record; named for the reader, it changes no verdict.
+    unrecorded: tuple[str, ...] = ()
     # The labels the receipts of the running build are made from: those of one image the pods run.
     labels: dict[str, str] | None = None
 
