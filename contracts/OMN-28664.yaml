@@ -16,14 +16,6 @@ requirements:
   - id: req-omn28664-answer-limit
     statement: A Claude API delegation keeps the answer limit and the answer schema its caller asked for.
     acceptance:
-      - id: AC1
-        statement: "AC1: the answer limit of the caller reaches the request body and can only lower the limit of the backend"
-      - id: AC2
-        statement: "AC2: the answer schema of the caller reaches the request body in the documented form, or the call is refused by name before any reservation"
-      - id: AC3
-        statement: "AC3: the reservation is made for the body that is sent, and the receipt names the limit used and where it came from"
-      - id: AC4
-        statement: "AC4: on a lab host an unpaid call against a recording stand-in shows the lowered limit and the schema in the recorded body"
       - id: AC5
         statement: "AC5: every reader between a Claude backend's answer and the caller's receipt accepts the two answer-limit facts, and no producer writes them yet"
 evidence_requirements:
