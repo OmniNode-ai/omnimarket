@@ -1,0 +1,62 @@
+{
+  "accepted": {
+    "caller_terminal": "43a81459cbeff10f7d9c2aae44275ca5ed0644e13f447d77f1e966a804aff827",
+    "cost_records": "d4590b6e50f292f4cef6d7dfa4017825d73c3183b54862661d2d630de3604b60",
+    "port_terminal": "5c482c028181286a3ffdd4ef6122dbe0c8165e6e2b6305734e768cc7c357a873",
+    "result": "2d10dc8365414ba22f0eb36bfc59a281ba1afbad3b80aa2b3b434ba467794ef9"
+  },
+  "accepted_routed_class": {
+    "caller_terminal": "43a81459cbeff10f7d9c2aae44275ca5ed0644e13f447d77f1e966a804aff827",
+    "cost_records": "d4590b6e50f292f4cef6d7dfa4017825d73c3183b54862661d2d630de3604b60",
+    "port_terminal": "5c482c028181286a3ffdd4ef6122dbe0c8165e6e2b6305734e768cc7c357a873",
+    "result": "2d10dc8365414ba22f0eb36bfc59a281ba1afbad3b80aa2b3b434ba467794ef9"
+  },
+  "accepted_unpriced": {
+    "caller_terminal": "7f43af29c767a431c907491bb5fe03df3388bf05cec2c3d5232064d8338ba40a",
+    "cost_records": "bbab66b15f78a699ed45d5a42db773fa141deb57dfbfa4f0b3c484b48953fcdd",
+    "port_terminal": "07028458fae41bfec56ef08994327ef300b34be1003f142efbf00f8c9abf5a11",
+    "result": "e38974746cd887b5cfe87166daef559f906f1e4aa827b0ca816cd16b9ef6b046"
+  },
+  "credits_unreadable": {
+    "caller_terminal": "a890ffaf9c7bfcb6239132efa19a094bd40e68f54bc408e97eeff8f6e40797ee",
+    "cost_records": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "port_terminal": "a53ef515f7ea7f58cf7fb37c460ee4616661905c381a8af8f7bf4e1410dfbcd1",
+    "result": "57df41710981ea8a9eefd04036c2dd638c54a50cfaa278e4d0f999e449f423fd"
+  },
+  "every_account_full": {
+    "caller_terminal": "e58068451280a46eb54820b3ce51060b351df6cc208e8adbc477bb95c9df0d83",
+    "cost_records": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "port_terminal": "1488069cf6e71c3379064d4ba97c7dc91633886ffb3f39b37fcfcf5326efc6f3",
+    "result": "7bd1f05adda60bc54f8b67729deaa934839e399ac6954eece406a99103e76b6f"
+  },
+  "not_house_tenant": {
+    "caller_terminal": "b6b54112bd115e92c78bf119dbfc7f4bc362f9f776d252dcec38b6c82dbceff3",
+    "cost_records": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "port_terminal": "1b7696a5ed623f95f08206cbcbcae981522941768f564ca3e29694882582d40a",
+    "result": "ef5b7816791ae76f61696ebb8bedccd4be410d6229384fb4af04505449088419"
+  },
+  "provider_error": {
+    "caller_terminal": "a6da57f450f18abdf14be28f1cfde5aa3f5f4105c405e3578234b09e9efaadf9",
+    "cost_records": "cdbf6a697e5feb3b0daae2cfb9393fac2f64fce428a6ca5d9582c92a5adc0289",
+    "port_terminal": "92f4c9b44d5cd88218362e176e07ada7a786f4933622d279e64032e9da794b6f",
+    "result": "1901da9ec241d45559e14510a92b069a53481f58931c01ba402ab3404b083b97"
+  },
+  "rejected_and_charged": {
+    "caller_terminal": "392f8b4bb954c4bb76b7ff460c69b15d6c7a6cc6fa57f219034948e94278c5e1",
+    "cost_records": "0e10c5270f27a3a9c66e59ac34d779dfa0b49b4aad3f295a3ecd24ded6a3302a",
+    "port_terminal": "80fd2e0bdcfaa941bcfc8b5c5f86aa9d6cd5729a4a2b0171393b7d707b6633a2",
+    "result": "c15d065781084b6bf0709470f9872958bce55d73b1d363aa605bda65235cf4bf"
+  },
+  "undeclared_class": {
+    "caller_terminal": "35c85db626b4e75ae63d26e40697b72c634646797258a4de45eada201c9b1767",
+    "cost_records": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "port_terminal": "8c17c729a535f6acfc3ed3b882492f16ab261770a7a48b1b82e236215fe51f66",
+    "result": "b3c0c89ba3d9b99751daab2888502dd1c5fdb6991797aaff0f04b928f8f8dca2"
+  },
+  "withheld_word": {
+    "caller_terminal": "b6d4291c438e95a94d5e4642c9bebcdde5fe3255d6b8226fbfec0d3527b9e670",
+    "cost_records": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "port_terminal": "bff96d6166a0315656777c9ebee3cf1d7240b7eacfebcb920d2d2a6ab7977b39",
+    "result": "f350ab9fa52c3fd772c8c017a82eea14cbf5f41dca1d916ff39f2548521aecd7"
+  }
+}

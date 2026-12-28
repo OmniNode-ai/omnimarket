@@ -248,6 +248,62 @@ class ModelRsdVersionReport(BaseModel):
     line: str
 
 
+class EnumClosingRefusal(StrEnum):
+    """Why a closing row closed no start. A refused row gives no minutes, closure, pull request, check or block."""
+
+    BLANK_NAME = "blank-name"
+    TWO_NAMES = "two-names"
+    UNKNOWN_CLAIM = "unknown-claim"
+    NOT_OBSERVED = "not-observed"  # the named start is before the history read
+    FUTURE_CLAIM = "future-claim"
+    WRONG_TICKET = "wrong-ticket"
+    RUN_MISMATCH = "run-mismatch"
+    AMBIGUOUS_CLAIM = "ambiguous-claim"
+    ALREADY_CLOSED = "already-closed"
+    NO_TICKET = "no-ticket"
+    NO_OPEN_CLAIM = "no-open-claim"
+
+
+class ModelClaimStart(BaseModel):
+    """One CLAIM of a lane, as the binding of a closing row sees it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    row: int  # its place in the rows read; a later row of the same instant has the higher one
+    at: AwareDatetime
+    tickets: frozenset[str]
+    run: str = ""
+    closed: bool = False
+
+
+class ModelClosingFacts(BaseModel):
+    """One TERMINAL, as the binding sees it. ``names`` are its closes-CLAIM=, closes-claim= and closes= values in row order."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    at: AwareDatetime
+    lane: str
+    tickets: frozenset[str]
+    run: str = ""
+    names: tuple[str, ...] = ()
+
+
+class ModelClosingRefusalCount(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    reason: EnumClosingRefusal
+    count: int = Field(ge=1)
+
+
+class ModelUnmatchedClosingRow(BaseModel):
+    """A closing row that closed nothing, referred to by its instant and place in the rows read, with no text of it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    reason: EnumClosingRefusal
+    ref: str
+
+
 class ModelRsdArmOutcomesResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -267,4 +323,9 @@ class ModelRsdArmOutcomesResult(BaseModel):
     version2_excluded: int
     versions: tuple[ModelRsdVersionReport, ...]
     version_verdict: EnumRsdVersionVerdict
+    #: closing rows that closed the start they name, and that took the newest open start of their lane and ticket
+    closed_by_name: int
+    closed_unnamed: int
+    closing_refusals: tuple[ModelClosingRefusalCount, ...]
+    unmatched_closing_rows: tuple[ModelUnmatchedClosingRow, ...]
     lines: tuple[str, ...]

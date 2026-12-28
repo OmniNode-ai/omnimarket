@@ -24,6 +24,16 @@ class ModelFailureContext(BaseModel):
     message: str = Field(default="", max_length=500)
     frames: str = Field(default="", max_length=1500)
     failing_node_id: str = Field(default="", max_length=500)
+    # OMN-28665: the same failure uncut. None means there is no whole form.
+    whole_message: str | None = None
+    whole_message_length: int | None = None
+    whole_frames: str | None = None
+    whole_frames_length: int | None = None
+    problem_count: int | None = Field(default=None, ge=1)
+    input_cut: bool = Field(
+        default=False,
+        description="An input the failure was read from was cut or at its limit.",
+    )
 
 
 class ModelDelegatedTestPromptRequest(BaseModel):
@@ -42,6 +52,16 @@ class ModelDelegatedTestPromptRequest(BaseModel):
         description="OMN-19527: the code gate digest text, verbatim, when the "
         "previous test PASSED but the repository's lint and type gates refused "
         "it. A repair carries either this or a failure, never neither.",
+    )
+    whole_gate_findings: str | None = Field(
+        default=None,
+        description="OMN-28665: every gate finding uncut; None means no whole form.",
+    )
+    gate_input_cut: bool = False
+    question_max_bytes: int | None = Field(
+        default=None,
+        description="OMN-28665: the stored bound on a whole question; None keeps "
+        "the question as it was before the whole fields existed.",
     )
     forbidden_fragments: tuple[str, ...] = Field(
         default=(),
@@ -69,6 +89,10 @@ class ModelDelegatedTestPromptBundle(BaseModel):
     test_path: str
     response_contract: dict[str, object]
     excerpt_truncated: bool = False
+    # OMN-28665: the choice made, for the loop's record; excluded from dumps.
+    question_form: Literal["", "whole", "today"] = Field(default="", exclude=True)
+    question_form_reason: str = Field(default="", exclude=True)
+    today_prompt: str | None = Field(default=None, exclude=True)
 
 
 __all__ = [

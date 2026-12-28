@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, Lock
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -32,6 +33,8 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
 )
 from omnimarket.models.claude_review_budget.model_review_budget_admission import (
+    ModelReviewBudgetCommand,
+    ModelReviewBudgetDecision,
     ModelReviewBudgetReduction,
     ModelReviewBudgetState,
 )
@@ -64,6 +67,7 @@ URL = "https://api.anthropic.com/v1/messages"
 A1, A2, B1 = (f"llm.anthropic.api_key_{n}" for n in (1, 2, 3))
 CUSTOMER = "cred_11111111-1111-4111-8111-111111111111_anthropic_" + "a" * 32
 HOUSE_CATALOGUED = "cred_820272f9-4aaf-5add-a2df-0af942852ab2_anthropic_" + "b" * 32
+LOCAL_INSTALL = "cred_localinstall_anthropic_" + "c" * 32
 
 
 def document(daily: str = "1", **over: Any) -> dict[str, Any]:
@@ -396,13 +400,67 @@ def test_an_unreadable_or_unfinished_setting_refuses(bench: Bench) -> None:
     assert bench.sent == []
 
 
-def test_with_no_setting_only_the_ordered_claude_backends_are_refused(
-    bench: Bench,
+@pytest.mark.parametrize("refs", [(A1,), (HOUSE_CATALOGUED,), (A1, B1)])
+def test_with_no_setting_no_house_key_is_used(
+    bench: Bench, refs: tuple[str, ...]
+) -> None:
+    """A single key too: a process that cannot see the limit must not spend past it."""
+    bench.credits = NodeOverlayNotFoundError("none", overlay_id="claude_api_credits")
+    result = bench.call(*refs)
+    assert not result.success
+    assert "the claude_api_credits setting is not set" in result.error_message
+    assert bench.sent == []
+
+
+@pytest.mark.parametrize("ref", [CUSTOMER, LOCAL_INSTALL])
+def test_with_no_setting_a_customers_own_key_still_works(
+    bench: Bench, ref: str
 ) -> None:
     bench.credits = NodeOverlayNotFoundError("none", overlay_id="claude_api_credits")
-    assert not bench.call(A1, B1).success
-    assert bench.sent == []
-    assert bench.call(A1).success
+    assert bench.call(ref).success
+    assert bench.sent == [ref]
+
+
+@pytest.mark.parametrize("status", [404, 429])
+def test_a_call_sent_again_on_another_model_is_counted_too(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    """Every send of the handler is behind the guard, the re-aimed second one too.
+
+    No shipped provider row picks the model for its caller; this row is made to, so
+    that the handler's own second call on a house key is reached.
+    """
+    row = effect.resolve_byok_backend_by_endpoint(URL)
+    assert row is not None
+    picked = row.model_copy(update={"customer_chooses_model": False})
+    monkeypatch.setattr(effect, "resolve_byok_backend_by_endpoint", lambda _: picked)
+    monkeypatch.setattr(
+        effect,
+        "discover_byok_model_sync",
+        lambda *_, **__: SimpleNamespace(model="example-model-other"),
+    )
+    monkeypatch.setattr(effect, "record_local_byok_model", lambda *_: None)
+    account = document()["accounts"]["one"]
+    bench.credits = document(
+        accounts={"one": {**account, "keys": [{"key_ref": HOUSE_CATALOGUED}]}},
+        prices={MODEL: PRICE, "example-model-other": PRICE},
+    )
+    bench.status = status
+    started: list[str] = []
+
+    def recording(credits: ModelClaudeApiCreditsOverlay) -> Admission:
+        admit = bench.admission(credits)
+
+        def go(command: ModelReviewBudgetCommand) -> ModelReviewBudgetDecision:
+            if command.operation == "started":
+                started.append(command.model_id)
+            return admit(command)
+
+        return go
+
+    assert not bench.call(HOUSE_CATALOGUED, admission=recording).success
+    assert bench.sent == [HOUSE_CATALOGUED] * 2
+    assert started == [MODEL, "example-model-other"]
 
 
 def test_a_customers_own_key_is_never_counted(bench: Bench) -> None:
