@@ -12,7 +12,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Never
 
@@ -22,6 +22,10 @@ from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
 from omnimarket.models.model_host_reconcile_schedule import (
     ModelHostReconcileScheduleResult,
+)
+from omnimarket.models.model_host_units_sweep import (
+    ModelHostUnitsPolicy,
+    ModelHostUnitsTarget,
 )
 
 from .adapter_host_reconcile_schedule import (
@@ -104,3 +108,57 @@ def _dispatch(
     if args.verb == "run-now":
         return handler.run_now(args.host)
     return handler.uninstall(args.host)
+
+
+def host_unit_targets(
+    policy: ModelHostUnitsPolicy, environ: Mapping[str, str]
+) -> tuple[list[ModelHostUnitsTarget], str, tuple[str, ...]]:
+    """The unit sweep's hosts, the name of the one that sweeps, and the registry roots (OMN-28581).
+
+    A host takes units when it is available, is no Tart VM host and holds no excluded role. The sweeping
+    host is the holder of the policy's ``sweeping_role``, else the first such host in table order.
+    """
+    table = resolve_lab_hosts_table(environ)
+    rows = [
+        row
+        for row in table.hosts
+        if row.available
+        and not row.tart
+        and not set(row.roles or ()) & set(policy.excluded_roles)
+    ]
+    targets = []
+    for row in rows:
+        cells = [(row.target, row.ssh_user, row.proxy_jump, row.ssh_identity)] + [
+            (
+                name,
+                row.fallback_ssh_user or row.ssh_user,
+                row.fallback_proxy_jump or row.proxy_jump,
+                row.fallback_ssh_identity or row.ssh_identity,
+            )
+            for name in row.fallback_targets
+        ]
+        routes = []
+        for name, user, jump, identity in cells:
+            key = Path(identity).expanduser() if identity else None
+            routes.append(
+                (
+                    "ssh",
+                    "-o",
+                    "BatchMode=yes",
+                    "-o",
+                    f"ConnectTimeout={policy.ssh_connect_timeout_s}",
+                    *(("-J", jump) if jump else ()),
+                    *(("-i", str(key)) if key is not None and key.is_file() else ()),
+                    f"{user}@{name}" if user else name,
+                )
+            )
+        targets.append(
+            ModelHostUnitsTarget(
+                name=row.name,
+                names=(row.name, row.target, *row.hostnames),
+                routes=tuple(routes),
+            )
+        )
+    holders = [r.name for r in rows if policy.sweeping_role in (r.roles or ())]
+    sweeper = next(iter(holders or [r.name for r in rows]), "")
+    return targets, sweeper, tuple(table.registry_root_candidates or ())

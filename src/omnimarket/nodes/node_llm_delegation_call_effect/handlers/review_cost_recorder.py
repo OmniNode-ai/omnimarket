@@ -28,6 +28,9 @@ from typing import Any
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
 from omnimarket.models.review_cost import ModelReviewCallCostRecorded
 from omnimarket.nodes.contract_topics import contract_publish_topics
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.anthropic_messages import (
+    token_count,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_observation import (
     ModelLlmDelegationCallObservation,
 )
@@ -70,14 +73,8 @@ def next_attempt() -> int:
     return next(counter) if counter is not None else 1
 
 
-def _count(value: object) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value if value >= 0 else None
-
-
 def cache_usage_figures(
-    usage: Mapping[str, Any],
+    usage: object,
 ) -> tuple[int | None, int | None, int | None]:
     """(cache read, cache write 5 minute, cache write 1 hour) a provider reported.
 
@@ -89,15 +86,17 @@ def cache_usage_figures(
     read: its ``prompt_tokens`` includes the cached part, so it would not mean
     the same thing.
     """
-    read = _count(usage.get("cache_read_input_tokens"))
+    if not isinstance(usage, Mapping):
+        return None, None, None
+    read = token_count(usage.get("cache_read_input_tokens"))
     write_5m: int | None = None
     write_1h: int | None = None
     creation = usage.get("cache_creation")
     if isinstance(creation, Mapping):
-        write_5m = _count(creation.get("ephemeral_5m_input_tokens"))
-        write_1h = _count(creation.get("ephemeral_1h_input_tokens"))
+        write_5m = token_count(creation.get("ephemeral_5m_input_tokens"))
+        write_1h = token_count(creation.get("ephemeral_1h_input_tokens"))
     if write_5m is None and write_1h is None:
-        write_5m = _count(usage.get("cache_creation_input_tokens"))
+        write_5m = token_count(usage.get("cache_creation_input_tokens"))
     return read, write_5m, write_1h
 
 

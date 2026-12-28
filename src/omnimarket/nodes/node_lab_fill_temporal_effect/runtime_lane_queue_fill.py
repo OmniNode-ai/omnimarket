@@ -135,12 +135,17 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_reading_lines import (
     owed_reading_lines,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_second_reader_lines import (
+    head_accepted,
+    second_reader_lines,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     RESEND_REFUSED,
     ModelResendRuling,
     judge_resend,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    WATCHER_STATE_ENV,
     ConfigReader,
     HeadDeliversReader,
     appended_labels,
@@ -194,6 +199,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings i
     ModelOwedReadingsRequest,
     ModelOwedReadingsSettings,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
+    ModelSecondReaderDraft,
+    ModelSecondReaderLimits,
+    ModelSecondReaderRequest,
+    ModelSecondReaderRow,
+)
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     CommandLedgerAppender,
 )
@@ -227,6 +238,7 @@ NEEDS_SPLIT = "needs-split"
 #: Key prefix of a merged change the owed-criteria read has answered.
 OWED_PREFIX = "@owed/"
 OWED_READING_PREFIX = "@owed-reading/"
+SECOND_READER_PREFIX = "@second-reader/"
 #: The holder ``queue-scope`` names for a label no job holds.
 UNHELD = "NONE"
 
@@ -985,16 +997,21 @@ def _rows_between(
 
 
 def _status_rows(
-    config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime
+    config: Mapping[str, Any],
+    argv: Sequence[str],
+    since: datetime,
+    until: datetime,
+    kinds: Sequence[str] = ("STATUS",),
+    term: str = _STATUS_CELL,
 ) -> list[dict[str, Any]]:
-    """The STATUS rows of a window that carry a ``status=`` cell, read page by page.
+    """The rows of a window that carry ``term`` (by default the STATUS rows with a ``status=`` cell), read page by page.
 
     A page over the byte bound is asked again smaller. A range that no page size can read is read as two halves, down to
     one second; a second still too large is left out and named on stderr, so it never refuses the pass.
     """
     query = {
-        **_window_query(since, until, ("STATUS",)),
-        "term": _STATUS_CELL,
+        **_window_query(since, until, kinds),
+        "term": term,
     }
     page_size = int(config["row_limit"])
     rows: list[dict[str, Any]] = []
@@ -1007,7 +1024,7 @@ def _status_rows(
             answer = _ask(config, argv, paged)
         except _AnswerTooLargeError as exc:
             if exc.over_rows or page_size <= 1:
-                return _status_halves(config, argv, since, until, exc)
+                return _status_halves(config, argv, since, until, exc, kinds, term)
             page_size = max(1, min(exc.offered or page_size // 2, page_size - 1))
             continue
         rows.extend(answer["rows"])
@@ -1022,12 +1039,14 @@ def _status_halves(
     since: datetime,
     until: datetime,
     refused: LaneQueueInputError,
+    kinds: Sequence[str],
+    term: str,
 ) -> list[dict[str, Any]]:
     # Both bounds of a ledger read are inclusive and rows are stamped to the second, so the halves share no second.
     first, last = int(since.timestamp()), int(until.timestamp())
     if first >= last:
         sys.stderr.write(
-            f"lane-rows: STATUS rows of {_stamp(since)} not read: {refused}\n"
+            f"lane-rows: {','.join(kinds)} rows of {_stamp(since)} not read: {refused}\n"
         )
         return []
     middle = (first + last) // 2
@@ -1039,6 +1058,8 @@ def _status_halves(
             argv,
             datetime.fromtimestamp(low, UTC),
             datetime.fromtimestamp(high, UTC),
+            kinds,
+            term,
         )
     ]
 
@@ -2052,6 +2073,117 @@ def queue_owed_readings(
     return answer
 
 
+def read_second_reader_limits(
+    overlay_id: str,
+    environ: Mapping[str, str],
+    store: ProtocolOverlayStore | None = None,
+) -> ModelSecondReaderLimits:
+    """The settings store's limits of the second-reader read, with no default."""
+    return load_store_setting(overlay_id, ModelSecondReaderLimits, environ, store=store)
+
+
+def queue_second_reader_lines(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    lanes: ModelLaneRows,
+    lanes_window: tuple[datetime, datetime],
+    *,
+    limits_store: ProtocolOverlayStore | None = None,
+) -> tuple[str, ...]:
+    """Load one line for each draft whose lane asked for a second reader, once per head (OMN-27838).
+
+    Answers why a change that asked loaded no line, where its head could not be read.
+    """
+    declared = config["second_reader_lines"]
+    state = config["pr_state"]
+    clone_root = Path(str(state["clone_root"]))
+    timeout = int(state["git_timeout_seconds"])
+    rows_config = config["lane_rows"]
+    argv = [
+        *shlex.split(env.get(str(rows_config["command_env"]), "")),
+        *map(str, rows_config["command_args"]),
+    ]
+    lanes_since, until = lanes_window
+    phrase = str(declared["phrase"])
+    watcher = env.get(WATCHER_STATE_ENV, "").strip() or str(state["watcher_state"])
+    prs = json.loads(Path(watcher).read_text(encoding="utf-8"))["prs"]
+    drafts = {
+        pr: ModelSecondReaderDraft.model_validate(record.get("facts") or {})
+        for pr, record in prs.items()
+    }
+    # No open draft, no one can be waiting: the ledger is not read.
+    if not any(d.draft and d.state.upper() == "OPEN" for d in drafts.values()):
+        return ()
+    limits = read_second_reader_limits(
+        str(declared["limits_overlay"]), env, store=limits_store
+    )
+    since = until - timedelta(seconds=limits.lookback_seconds)
+    asking = _status_rows(
+        rows_config, argv, since, until, ("MSG", "TERMINAL"), str(declared["term"])
+    )
+
+    @functools.cache
+    def claims() -> tuple[tuple[str, str, datetime], ...]:
+        return tuple(
+            (str(row["row_lane"]), cells.get("pr", ""), _row_time(row))
+            for row in _status_rows(
+                rows_config, argv, lanes_since, until, ("CLAIM",), "pr="
+            )
+            for cells in [_cells(row)]
+        )
+
+    def queued(pr: str) -> str:
+        for lane, row in queue.rows().items():
+            if row.get("state") in (STATE_DONE, STATE_REFUSED):
+                continue
+            cells = (queue.document(lane) or "").split("\t")
+            if len(cells) > 4 and cells[4] == pr:
+                return lane
+        return ""
+
+    def held(pr: str, asker: str) -> str:
+        if any(claim.lane == asker for claim in lanes.open_claims):
+            return asker
+        for lane, named, at in claims():
+            ended = lanes.terminal_at.get(lane)
+            if named.rpartition("/")[2] == pr and (ended is None or ended < at):
+                return lane
+        return queued(pr)
+
+    result = second_reader_lines(
+        ModelSecondReaderRequest(
+            rows=tuple(ModelSecondReaderRow.model_validate(row) for row in asking),
+            drafts=drafts,
+            read_at=now(),
+            max_lines=limits.max_lines_per_pass,
+            phrase=phrase,
+            line_host=str(declared["line_host"]),
+        ),
+        head_delivers_reader(env, clone_root, timeout, watcher),
+        head_accepted(clone_root, timeout),
+        held=held,
+        settled=lambda key: queue.document(SECOND_READER_PREFIX + key) is not None,
+    )
+    if result.lines:
+        _, refused = load_text(
+            config,
+            queue,
+            env,
+            now,
+            "".join(f"{each.raw}\n" for each in result.lines),
+        )
+        for each_refused in refused:
+            sys.stderr.write(
+                f"lane-queue SECOND-READER-REFUSED {each_refused.reason}\n"
+            )
+    # A refused line has its own ledger row; it is settled too, so a head is answered once.
+    for line in result.lines:
+        queue.put_document(SECOND_READER_PREFIX + line.key, line.lane)
+    return result.unread
+
+
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
     parser.add_argument("--registry-root", required=True)
     if verb in ("queue-load", "queue-settings"):
@@ -2194,6 +2326,29 @@ def _answer(
         until = now() + timedelta(minutes=1)
         since = until - timedelta(seconds=bounds.claim_lookback_seconds)
         lanes = lane_rows(config["lane_rows"], since, until, env, cache=queue)
+        # Before the lease, so this pass can take the line. A read that fails never stops the plan.
+        try:
+            second_unread = queue_second_reader_lines(
+                config,
+                queue,
+                env,
+                now,
+                lanes,
+                (since, until),
+                limits_store=limits_store,
+            )
+        except (
+            LaneQueueError,
+            LaneQueueInputError,
+            NodeOverlayError,
+            OSError,
+            RuntimeError,
+            ValueError,
+            LookupError,
+        ) as exc:
+            second_unread = (f"pass failed: {type(exc).__name__}: {exc}",)
+        for why in second_unread:
+            sys.stderr.write(f"lane-queue SECOND-READER-UNREAD {why}\n")
         plan = plan_tick(
             queue,
             placer=placer,

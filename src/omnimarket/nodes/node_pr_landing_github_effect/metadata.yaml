@@ -1,6 +1,6 @@
 name: node_pr_landing_github_effect
 version: "1.6.0"
-description: "PR landing workflow GitHub effect: re-run, update-branch, arm and enqueue after checking the PR, ledger holds and proof for the head, disarm, and conditional check and PR-state reads, with header-read quota (OMN-19826, OMN-19831)"
+description: "PR landing workflow GitHub effect: re-run, update-branch, arm and enqueue after checking the PR, proof for the head (ledger HOLD rows are recorded only), disarm, and conditional check and PR-state reads, with header-read quota (OMN-19826, OMN-19831)"
 omnibase_core_compat: ">=0.39.0,<1.0.0"
 # OMN-19826 froze the seam; OMN-19831 added the handler (contract 1.1.0). The
 # wave-3 compose (OMN-19829, contract 1.2.0) registers the entry point beside
