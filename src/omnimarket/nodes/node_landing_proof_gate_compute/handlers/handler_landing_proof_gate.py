@@ -55,22 +55,35 @@ class _HeadLabLineRule(ModelLabLineRule):
     def passes(self, line: str) -> bool:
         if not super().passes(line):
             return False
-        said = re.sub(self.lab_command, "", line)
+        # The red of the base with the head's tests laid over it is the base's, although the words name the head.
+        said = re.sub(self.lab_overlaid_base, r"\1", re.sub(self.lab_command, "", line))
         given = re.findall(self.lab_given_name, said)
         names = (
             frozenset(name.lower() for side, name in given if side.lower() == "head"),
             frozenset(name.lower() for side, name in given if side.lower() == "base"),
         )
-        failed = re.compile(self.lab_failed)
-        good_ok = any(
-            re.search(self.lab_known_good, clause) and not failed.search(clause)
-            for clause in re.split(self.lab_clause_split, said)
-        )
         claim = re.sub(rf"{self.lab_start}\s*:?", "", said, count=1)
-        return not any(
-            unexcused_failure(clause, names, self, good_ok)
-            for clause in re.split(self.lab_clause_split, claim)
+        clauses = re.split(self.lab_clause_split, claim)
+        # A denied pass and a nonzero result code are read by the same clause rule, as a second reading that adds
+        # failures: one pattern with them could let a part inherit a base mark it did not have before.
+        denied = self.model_copy(
+            update={
+                "lab_head_failed": f"{self.lab_denied_pass}|{self.lab_head_code}",
+                "lab_result_words": f"{self.lab_result_words}|{self.lab_denied_pass}|{self.lab_head_code}",
+            }
         )
+        for rule, broken in (
+            (self, (self.lab_failed,)),
+            (denied, (self.lab_failed, denied.lab_head_failed)),
+        ):
+            good_ok = any(
+                re.search(self.lab_known_good, clause)
+                and not any(re.search(pattern, clause) for pattern in broken)
+                for clause in re.split(self.lab_clause_split, said)
+            )
+            if any(unexcused_failure(c, names, rule, good_ok) for c in clauses):
+                return False
+        return True
 
 
 def load_head_lab_line_rule() -> ModelLabLineRule:

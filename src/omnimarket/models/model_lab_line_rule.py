@@ -53,6 +53,14 @@ class ModelLabLineRule(BaseModel):
     lab_trailing_base: (
         str  # a regex for a base phrase that the parts before it may take over
     )
+    # OMN-28654: two failures the second check reads, clause by clause, like a failure said about the head.
+    lab_denied_pass: (
+        str  # a regex for a pass word that a denial in the same part governs
+    )
+    lab_head_code: (
+        str  # a regex for a result code other than zero, however it is spelled
+    )
+    lab_overlaid_base: str  # a regex for the base run with the head's files laid over it; group 1 names the base
 
     def records(self, lines: Sequence[str], at: int) -> str:
         """The Lab line at ``lines[at]`` with the lines that continue it."""
