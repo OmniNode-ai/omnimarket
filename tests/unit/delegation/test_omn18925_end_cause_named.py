@@ -365,3 +365,27 @@ async def test_a_handed_back_run_with_no_stated_stop_invents_none() -> None:
 
     assert "no further model asked" not in ending.error_message
     assert "rungs passed over" not in ending.error_message
+
+
+@pytest.mark.asyncio
+async def test_a_completed_run_with_rungs_passed_over_has_no_error_message() -> None:
+    ending = await _ended(
+        {
+            "status": "completed",
+            "content": "the facts, summarized",
+            "attempts_count": 1,
+            "attempts": [
+                {
+                    "tier": "cheap_cloud",
+                    "backend_id": "cloud-first",
+                    "model_id": "model-c",
+                    "quality_gate_passed": True,
+                    "acceptance_decision": "accept",
+                }
+            ],
+            "skipped_rungs": _PASSED_OVER,
+        }
+    )
+
+    assert ending.terminal_failure_cause is None
+    assert ending.error_message == ""
