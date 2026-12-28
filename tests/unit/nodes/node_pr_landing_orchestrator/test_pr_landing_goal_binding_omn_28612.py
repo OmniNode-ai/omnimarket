@@ -100,8 +100,8 @@ class _Store:
 def _switch(
     document: Mapping[str, object] | None = None, *, broken: bool = False
 ) -> Any:
-    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_binding_setting import (
-        StoredGoalBindingSwitch,
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+        HandlerPrLandingGoalBinding as StoredGoalBindingSwitch,
     )
 
     return StoredGoalBindingSwitch(store=_Store(document, broken=broken), environ={})
@@ -251,8 +251,8 @@ async def test_goal_binding_is_read_before_it_is_written_and_a_bad_one_is_refuse
 async def test_goal_binding_setting_not_on_leaves_the_field_out(
     state: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_binding_setting import (
-        StoredGoalBindingSwitch,
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+        HandlerPrLandingGoalBinding as StoredGoalBindingSwitch,
     )
 
     if state in ("no_store", "default_handler"):
@@ -317,7 +317,7 @@ async def test_goal_binding_setting_switched_off_keeps_bound_records_readable() 
 
 
 def test_goal_binding_setting_is_named_in_the_contract_and_holds_no_value() -> None:
-    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_binding_setting import (
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
         GOAL_BINDING_OVERLAY_ID,
     )
 
@@ -359,7 +359,7 @@ def _failed(command: ModelPrLandingGithubRequest) -> ModelPrLandingGithubFailedI
 async def test_goal_binding_of_the_winning_dispatch_is_one_in_command_and_flight() -> (
     None
 ):
-    from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
         judgment_identity,
     )
 
@@ -372,7 +372,11 @@ async def test_goal_binding_of_the_winning_dispatch_is_one_in_command_and_flight
     assert row.effect_in_flight.goal_binding == binding
     assert binding.generation == row.dispatches
     assert binding.judgment_id == judgment_identity(row.goal)
-    assert binding.names(REPO, PR, HEAD_1)
+    assert (binding.repository, binding.pr_number, binding.head_sha) == (
+        REPO,
+        PR,
+        HEAD_1,
+    )
 
 
 async def test_goal_binding_of_the_winning_dispatch_reads_and_companions_have_none() -> (
@@ -480,7 +484,7 @@ async def test_goal_binding_of_the_winning_dispatch_only_the_race_winner_stands(
     assert command.goal_binding is not None
     assert row.effect_in_flight.goal_binding == command.goal_binding
     assert command.goal_binding.generation == row.dispatches
-    from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
         judgment_identity,
     )
 
@@ -570,7 +574,7 @@ def test_goal_binding_setting_reaches_no_publisher_without_a_dispatch() -> None:
 
 def test_goal_binding_of_the_winning_dispatch_two_passes_of_one_id_differ() -> None:
     from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
-    from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
         judgment_identity,
     )
 
