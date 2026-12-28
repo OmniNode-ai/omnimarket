@@ -60,6 +60,11 @@ event_bus:
   publish_topics:
     - onex.evt.omnimarket.delegation-completion-rate-read.v1
 
+runtime_dispatch:
+  external_trigger: true
+  callers:
+    - path: src/omnimarket/nodes/node_delegation_completion_rate_effect/handlers/handler_delegation_completion_rate_run.py
+
 # OMN-23108 AC4: the node subscribes to no topic. node_delegation_completion_rate_effect reads the rows, builds the request
 # and calls the handler; the host installer's hourly unit starts that effect node.
 lab_proof_surface:
