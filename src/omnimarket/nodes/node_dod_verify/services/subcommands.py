@@ -20,4 +20,10 @@ def run_subcommand(argv: list[str]) -> int | None:
         )
 
         return rebind_criteria_main(argv[2:])
+    if argv[1] == "lab-item":
+        from omnimarket.nodes.node_dod_verify.services.lab_item_cli import (
+            lab_item_main,
+        )
+
+        return lab_item_main(argv[2:])
     return None

@@ -31,6 +31,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     judge,
     repaired,
@@ -103,6 +106,7 @@ class _Lab:
             claimed=self.claimed,
             now=self.now,
             bounds=BOUNDS,
+            places=HandlerQueuePlaces(),
         )
 
     def launch(
@@ -349,7 +353,8 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
     source = tmp_path / "queue.tsv"
     source.write_text(LOADABLE, encoding="utf-8")
     root = ["--registry-root", str(tmp_path)]
-    assert _run(["queue-load", "--file", str(source), "--held", *root], store, {}) == 0
+    hold = ["--held", "--reason", "not yet", "--until", "2099-01-01T00:00:00Z"]
+    assert _run(["queue-load", "--file", str(source), *hold, *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {
         "read": 4,
         "added": 4,
@@ -1378,7 +1383,13 @@ def test_the_plan_reads_each_queued_key_once_not_once_per_question() -> None:
     queue.enqueue_documents(lane_queue.read_lines(lines))
     store.loads.clear()
     plan = lane_queue.plan_tick(
-        queue, placer="run-1", room=5, claimed=set(), now=T0, bounds=BOUNDS
+        queue,
+        placer="run-1",
+        room=5,
+        claimed=set(),
+        now=T0,
+        bounds=BOUNDS,
+        places=HandlerQueuePlaces(),
     )
     assert plan.leased == 5
     assert plan.pending == 40
@@ -1447,6 +1458,7 @@ def test_a_reopened_line_that_no_longer_passes_intake_is_refused_and_does_not_st
         crashed={"q-old": T0 - timedelta(minutes=5)},
         why={"q-old": "ended-partial"},
         notes={"q-old": {"blocker": "red check"}},
+        places=HandlerQueuePlaces(),
     )
     assert plan.take == ("q-ok",)
     assert plan.malformed == ("q-old",)
@@ -1500,6 +1512,28 @@ def test_site_overlap_is_cited() -> None:
     assert verdict.action == "release"
     assert verdict.brief == "fix a\ncites-pr=omnibase_core#2587"
     again = judge(verdict.brief, verdict.pr, 3, output, attempts=1, max_attempts=3)
+    assert again.action == "refuse"
+
+
+def test_site_overlap_is_cited_on_the_last_attempt() -> None:
+    refusal = (
+        "REFUSED open pull request omnimarket#{n} (ci: (a (b))) already changes this "
+        "brief's declared site .github/workflows/ci.yml and the brief names it in no "
+        "cell: add continues-pr=... or cites-pr=..."
+    )
+    first = judge("fix a", "-", 3, refusal.format(n=1), attempts=2, max_attempts=3)
+    assert first.action == "release"
+    assert first.brief == "fix a\ncites-pr=omnimarket#1"
+    # The repair spends no attempt, so the next open pull request on the site is cited too.
+    assert first.counted is False
+    second = judge(
+        first.brief, first.pr, 3, refusal.format(n=2), attempts=2, max_attempts=3
+    )
+    assert second.action == "release"
+    assert second.brief == "fix a\ncites-pr=omnimarket#1\ncites-pr=omnimarket#2"
+    again = judge(
+        second.brief, second.pr, 3, refusal.format(n=2), attempts=2, max_attempts=3
+    )
     assert again.action == "refuse"
 
 

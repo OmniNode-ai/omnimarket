@@ -5,6 +5,10 @@
 Guards against regressions of OMN-9563: inline fragments on
 StatusCheckRollupContext must be spread INSIDE nodes{}, not directly
 into the StatusCheckRollupContextConnection.
+
+OMN-28405: the nightly suite runs this file with a token. It carries no
+integration marker, so no merge-blocking check picks it; the same rule is held
+on recorded answers in tests/unit/github_landing/test_open_pr_rollup_recorded.py.
 """
 
 from __future__ import annotations
@@ -17,6 +21,9 @@ from omnimarket.models.github_landing.model_transport_error import GitHubTranspo
 from omnimarket.nodes.node_merge_sweep_compute.adapter_github_http import (
     GitHubHttpClient,
 )
+
+#: Its open pull requests always have checks, so no result at all is a fault.
+_REPO = "OmniNode-ai/omnimarket"
 
 _SKIP_REASON = (
     "requires GITHUB_TOKEN env var "
@@ -33,25 +40,23 @@ def github_client() -> GitHubHttpClient:
     return GitHubHttpClient(token)
 
 
-@pytest.mark.integration
 def test_fetch_open_prs_does_not_raise_cannot_spread_fragment(
     github_client: GitHubHttpClient,
 ) -> None:
     """Regression: pre-fix this raised GitHubTransportError with cannotSpreadFragment."""
     try:
-        prs = github_client.fetch_open_prs("OmniNode-ai/omnibase_core")
+        prs = github_client.fetch_open_prs(_REPO)
     except GitHubTransportError as exc:  # pragma: no cover - regression guard
         pytest.fail(f"Live GraphQL call raised: {exc}")
     assert isinstance(prs, list)
 
 
-@pytest.mark.integration
 def test_status_check_rollup_is_normalized_list_of_dicts(
     github_client: GitHubHttpClient,
 ) -> None:
-    prs = github_client.fetch_open_prs("OmniNode-ai/omnibase_core")
+    prs = github_client.fetch_open_prs(_REPO)
     if not prs:
-        pytest.skip("no open PRs on omnibase_core; cannot assert rollup shape")
+        pytest.skip("no open PRs; cannot assert rollup shape")
 
     for pr in prs:
         rollup = pr.get("statusCheckRollup")
@@ -67,14 +72,13 @@ def test_status_check_rollup_is_normalized_list_of_dicts(
             assert ("name" in ctx) or ("context" in ctx)
 
 
-@pytest.mark.integration
 def test_at_least_one_pr_has_populated_rollup(
     github_client: GitHubHttpClient,
 ) -> None:
     """Sanity check that the query actually returns check data, not empty lists."""
-    prs = github_client.fetch_open_prs("OmniNode-ai/omnibase_core")
+    prs = github_client.fetch_open_prs(_REPO)
     if not prs:
-        pytest.skip("no open PRs on omnibase_core")
+        pytest.skip("no open PRs")
 
     total_contexts = sum(len(pr.get("statusCheckRollup", [])) for pr in prs)
     assert total_contexts > 0, (

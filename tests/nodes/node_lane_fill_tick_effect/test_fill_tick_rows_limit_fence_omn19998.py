@@ -238,4 +238,6 @@ def test_no_line_is_sent_beside_a_running_lane_of_its_ticket(tmp_path: Path) -> 
     )
     assert lab.run(_limits({"max_parallel": 4})) == 0
     assert lab.sent == ["q-other"]
-    assert (lab.queue.row("q-second") or {}).get("state") is None
+    held = lab.queue.row("q-second") or {}
+    assert (held["state"], held["attempts"]) == ("released", 0)
+    assert held["reason"] == "not taken: another lane or line holds its ticket"

@@ -46,6 +46,12 @@ def load_topics(path: Path = CONTRACT) -> dict[str, str]:
     return dict(contract["topics"])
 
 
+def load_decisions_exposure(path: Path = CONTRACT) -> str:
+    """The projection exposure the rows are read from, from the node's contract."""
+    contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return str(contract["rows_reading"]["exposure"])
+
+
 class HandlerDelegationCompletionRateRun:
     """EFFECT handler: reads through its source, appends through its appender, takes its clock as a parameter."""
 
@@ -124,6 +130,7 @@ class HandlerDelegationCompletionRateRun:
             unfinished_share=reading.unfinished_share,
             failures_without_reason=reading.failures_without_reason,
             failures_without_reason_ids=reading.failures_without_reason_ids,
+            synthetic_left_out=reading.synthetic_left_out,
         )
         return result
 

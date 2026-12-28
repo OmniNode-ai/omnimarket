@@ -38,6 +38,10 @@ def ticket_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(_ROOT / path, path)
+    # A declared start passes on its own (OMN-28363); these tests trace the sender alone.
+    skill = yaml.safe_load(Path(_SKILL).read_text())
+    del skill["runtime_dispatch"]["on_demand"]
+    Path(_SKILL).write_text(yaml.safe_dump(skill))
 
 
 @pytest.mark.parametrize("contract", [_SKILL, _CLI], ids=["skill", "ticket-cli"])

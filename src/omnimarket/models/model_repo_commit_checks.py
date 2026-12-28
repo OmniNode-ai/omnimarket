@@ -8,12 +8,13 @@ from pydantic import BaseModel, ConfigDict
 
 
 class ModelRepoCommitChecksRequest(BaseModel):
-    """The text of a repository's ``.pre-commit-config.yaml`` and the paths the work declares there."""
+    """The text of a repository's ``.pre-commit-config.yaml``, the paths the work declares there and its contract."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     config_text: str
     paths: tuple[str, ...]
+    contract_path: str = ""
 
 
 class ModelRepoCommitCheck(BaseModel):

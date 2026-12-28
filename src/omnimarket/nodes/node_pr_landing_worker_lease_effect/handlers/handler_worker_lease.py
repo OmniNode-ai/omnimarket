@@ -3,14 +3,16 @@
 """Handler of node_pr_landing_worker_lease_effect, spawn half (OMN-27680).
 
 Ported from the landing controller script's dispatch_worker and companion_rebuild branches, spawn_worker and
-preflight_resume. A start is refused in the controller's order: deferred, claim refused, head moved; only then are the
-brief written and the detached worker started. The row's kind and outcome are the controller's own.
+preflight_resume. A start is refused in the controller's order: deferred, claim refused, head moved. It is then
+refused as not_placed when the target holds no clone of the repository; only then are the brief written and the detached
+worker started. The row's kind is the controller's own, and so is every outcome except not_placed.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from omnimarket.enums.enum_worker_not_placed_cause import EnumWorkerNotPlacedCause
 from omnimarket.nodes.node_pr_landing_worker_lease_effect.models.model_worker_lease import (
     ModelWorkerLeaseRequest,
     ModelWorkerLeaseResult,
@@ -65,6 +67,13 @@ class HandlerWorkerLease:
                 "this tick decided on; no worker starts on a superseded head",
             )
         short = r.short or r.subject
+        # A cause brief names its source repository; a pull request's subject does.
+        repo = str(r.brief.get("repo") or short.partition("#")[0]).rpartition("/")[2]
+        if r.cloned_repos is not None and repo not in r.cloned_repos:
+            return (
+                "not_placed",
+                f"{EnumWorkerNotPlacedCause.NO_CLONE}: the target holds no clone of {repo}",
+            )
         store: ProtocolWorkerLeaseStore = self._container.get_service(STORE_PROTOCOL)
         starter: ProtocolDetachedStarter = self._container.get_service(STARTER_PROTOCOL)
         brief: dict[str, object] = {

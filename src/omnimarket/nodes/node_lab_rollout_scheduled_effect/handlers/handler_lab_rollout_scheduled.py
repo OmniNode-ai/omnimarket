@@ -28,6 +28,11 @@ After the roll, the run reads the commit the runtime Deployment's image holds an
 it lacks a runtime change merged more than runtime_merged_not_running_max_age_hours ago, naming the newest such change
 and the tag still running, or when that image cannot be read. While a branch deploy runs its pinned tag, only changes
 merged after the pin time count: the branch build carries the earlier ones (OMN-27589).
+
+A recorded roll hold names the commit the namespace waits for, its owner and its expiry. While it holds, the run applies
+nothing and the runtime row still counts every missing change and names the hold. The run removes the hold once the newest
+build holds the commit or the hold expires, and rolls as usual. A record that does not load applies nothing and is a
+failed run (OMN-27589).
 """
 
 from __future__ import annotations
@@ -103,6 +108,7 @@ class HandlerLabRolloutScheduled:
         self._lag_alarm: ModelPinAlarm | None = None
         self._runtime_lag_alarm: ModelPinAlarm | None = None
         self._run_row: ModelRolloutStatusRow | None = None
+        self._wait_note = ""
 
     def _unbound_note(self) -> None:
         """Log once that the settings are not bound: with no cadence the node cannot fire a run event."""
@@ -159,6 +165,7 @@ class HandlerLabRolloutScheduled:
             )
         watch_failure = self._watch_pins(ports, overlay, now)
         self._run_row = None
+        self._wait_note = ""
         event = self._rollout(request, ports, overlay, now)
         # After the roll, so the row names what still runs and not what this run is about to replace.
         runtime_failure = self._watch_runtime_lag(ports, overlay, now)
@@ -406,7 +413,7 @@ class HandlerLabRolloutScheduled:
             detail = (
                 f"Deployment {name} still runs {tag}; it lacks {len(missing)} merged runtime changes,"
                 f" the oldest older than {hours} h (merged {int((now - oldest.merged_at).total_seconds() // 3600)} h ago);"
-                f' newest {newest.sha[:10]} "{subject}"'
+                f' newest {newest.sha[:10]} "{subject}"{self._wait_note}'
             )
         last = self._last_runtime_lag_alarm(ports)
         repeat = timedelta(seconds=overlay.pin_alarm_repeat_seconds)
@@ -566,6 +573,22 @@ class HandlerLabRolloutScheduled:
                 max_age_hours=overlay.max_age_hours,
             )
         )
+        try:
+            waiting = self._roll_wait(ports, overlay, now, decision.newest_tag)
+        except (OSError, ValueError) as exc:
+            detail = f"the roll hold record could not be read: {type(exc).__name__}; nothing was changed"
+            if not self._write_unrolled(overlay, detail):
+                detail += "; no STATUS row written"
+            return self._event(request, "failed", detail)
+        if waiting is not None:
+            self._wait_note = f"; {waiting}"
+            if decision.alarms:
+                return self._event(
+                    request,
+                    "failed",
+                    f"no roll; {waiting}; alarms={len(decision.alarms)} newest={decision.newest_tag}",
+                )
+            return self._event(request, "completed", f"no roll; {waiting}")
         roll = decision.roll
         held = self._read_hold(ports)
         if held is not None and roll != held:
@@ -743,6 +766,68 @@ class HandlerLabRolloutScheduled:
                 "%s: the lapsed branch pin %s could not be removed", NODE_NAME, pin.tag
             )
         return None
+
+    def _roll_wait(
+        self,
+        ports: LabRolloutPorts,
+        overlay: ModelLabRolloutSettings,
+        now: datetime,
+        newest_tag: str | None,
+    ) -> str | None:
+        """The roll hold still in force, in words, or ``None``; a hold that has ended is removed.
+
+        A newest build that cannot be compared with the awaited commit keeps the hold, which its expiry ends.
+        """
+        if ports.wait is None:
+            return None
+        wait = ports.wait.read()
+        if wait is None:
+            return None
+        unread = ""
+        ended = wait.expires_at <= now
+        if not ended:
+            try:
+                ended = self._newest_holds(ports, overlay, newest_tag, wait.commit)
+            except Exception as exc:
+                unread = (
+                    f"; newest build unread: {type(exc).__name__}{self._named(exc)}"
+                )
+        if not ended:
+            until = wait.expires_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            return f"roll hold by {wait.owner} waits for {wait.commit[:10]} until {until}{unread}"
+        try:
+            ports.wait.clear()
+        except Exception:
+            logging.getLogger(__name__).error(
+                "%s: the ended roll hold of %s could not be removed",
+                NODE_NAME,
+                wait.owner,
+            )
+        return None
+
+    def _newest_holds(
+        self,
+        ports: LabRolloutPorts,
+        overlay: ModelLabRolloutSettings,
+        newest_tag: str | None,
+        commit: str,
+    ) -> bool:
+        """True when the newest build of the runtime image holds ``commit``; raises when that cannot be told."""
+        if newest_tag is None or ports.image_commits is None or ports.history is None:
+            raise LookupError("no newest build or no reader of its commit")
+        image = next(
+            (
+                held.image
+                for held in ports.workloads.read_runtime_containers(overlay.namespace)
+                if held.kind == "Deployment" and held.name == overlay.runtime_deployment
+            ),
+            None,
+        )
+        if image is None:
+            raise LookupError("no runtime Deployment names the image")
+        return ports.history.holds(
+            ports.image_commits.read_commit(image, newest_tag), commit
+        )
 
     def _read_hold(self, ports: LabRolloutPorts) -> ModelRoll | None:
         """The held roll: the port's when a run keeps one between processes, else this handler's own."""

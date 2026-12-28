@@ -15,6 +15,9 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     judge,
 )
@@ -113,7 +116,13 @@ def test_ack_loop_the_queue_remembers_the_stale_ack_between_ticks() -> None:
     outcomes = []
     for run in ("run-1", "run-2", "run-3"):
         plan = lane_queue.plan_tick(
-            queue, placer=run, room=6, claimed=set(), now=now, bounds=bounds
+            queue,
+            placer=run,
+            room=6,
+            claimed=set(),
+            now=now,
+            bounds=bounds,
+            places=HandlerQueuePlaces(),
         )
         result = lane_queue.launch_tick(
             plan,

@@ -307,6 +307,26 @@ async def test_ac219_code_stands_on_the_background_of_the_answer(
         assert not slabs, slabs
 
 
+async def test_ac219_code_in_a_sentence_stands_on_the_background_of_the_answer(
+    models: _Models,
+) -> None:
+    """C1."""
+    said = "Call add_two(1, 2) to add them."
+    models.answers["code"] = said.replace("add_two(1, 2)", "`add_two(1, 2)`")
+    app = _app(models)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot, 6)
+        await _shown(pilot, "code", said)
+        for theme in sorted(app.available_themes):
+            app.theme = theme
+            await settle(pilot, 4)
+            rows = screen_cells(app)
+            line = next(r for r in rows if said in "".join(cell.char for cell in r))
+            at = "".join(cell.char for cell in line).index(said)
+            grounds = {cell.bg for cell in line[at : at + len(said)]}
+            assert len(grounds) == 1, (theme, grounds)
+
+
 async def test_ac219_code_has_no_slab_on_a_chosen_answer(models: _Models) -> None:
     """C1: a chosen answer has a background of its own in some themes."""
     models.answers["code"] = ANSWER

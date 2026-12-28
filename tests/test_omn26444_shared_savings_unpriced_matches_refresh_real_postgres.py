@@ -218,6 +218,12 @@ class _Reads:
     def __init__(self, conn):
         self._conn = conn
 
+    async def execute_in_transaction(
+        self, queries: list[tuple[str, tuple[Any, ...]]], *, tenant: str | None = None
+    ) -> None:
+        for query, params in queries:
+            await self.execute(query, *params, tenant=tenant)
+
     async def execute(self, query, *params, tenant=None):
         # The refresh names public.<table>; this test builds them in its own schema.
         return [

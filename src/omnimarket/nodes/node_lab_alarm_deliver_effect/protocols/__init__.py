@@ -9,6 +9,10 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
+from omnimarket.models.lab_alarm_delivery import (
+    ModelLabAlarmDeliveryRequest,
+    ModelLabAlarmDeliveryResult,
+)
 
 
 class ProtocolAlarmChannel(Protocol):
@@ -60,6 +64,28 @@ class ProtocolDeliveryStateStore(Protocol):
     def save(self, state: Mapping[str, Any]) -> None: ...
 
 
+class ProtocolDeliveryProbeBus(Protocol):
+    """The delivery's command and completed topics, as a caller of the running member sees them."""
+
+    async def request(
+        self, request: ModelLabAlarmDeliveryRequest, *, timeout_s: float
+    ) -> ModelLabAlarmDeliveryResult | None:
+        """Publish the request and return its completed result, or None when none came in time."""
+        ...
+
+    async def publish(self, request: ModelLabAlarmDeliveryRequest) -> None:
+        """Publish a request without waiting for its result."""
+        ...
+
+
+class ProtocolProbePost(Protocol):
+    """The probe's own test post in the channel, addressed by the message reference."""
+
+    def exists(self, message_ts: str) -> bool | None:
+        """Whether the channel returns the message; None when it could not be read."""
+        ...
+
+
 __all__ = [
     "FiveWhysStartError",
     "LedgerAppendError",
@@ -67,6 +93,8 @@ __all__ = [
     "ProtocolAlarmChannel",
     "ProtocolAlarmLedger",
     "ProtocolAlarmLedgerReader",
+    "ProtocolDeliveryProbeBus",
     "ProtocolDeliveryStateStore",
     "ProtocolFiveWhysStarter",
+    "ProtocolProbePost",
 ]

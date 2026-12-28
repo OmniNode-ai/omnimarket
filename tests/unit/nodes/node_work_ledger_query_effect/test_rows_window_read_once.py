@@ -69,7 +69,7 @@ class CountingReader(InMemoryWorkLedgerQueryReader):
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         # the parent's narrowed read goes through read_rows, which counts it
@@ -99,7 +99,7 @@ class FailingReader(CountingReader):
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         if self.fail:

@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28356
+title: "The ticket closer leaves a ticket open when it holds a requirement the closer cannot read, or one number with two texts"
+summary: >-
+  The closer takes its requirement numbers from the reader the hand-off uses. A number whose words it cannot read, and a
+  number stated twice with different words, leaves the ticket open with that number named. AC3 stays open: it is a
+  reading on a lab host after the merge.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28356-every-number
+    statement: The closer judges every requirement number the hand-off sees.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the closer takes its requirement numbers from the one reader the hand-off uses, and a ticket holding a number whose words the closer cannot read is left with that number named"
+      - id: AC2
+        statement: "AC2: a ticket that states one number twice with different words is left with that reason, whatever checks passed"
+evidence_requirements:
+  - kind: tests
+    description: Run the unread-requirement tests of the closer.
+    command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_unread_requirement_holds.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28356-every-number
+    description: A number whose words the closer cannot read leaves the ticket open and is named.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_unread_requirement_holds.py -q -k every_number
+        cwd: .
+  - id: dod-omn28356-stated-twice
+    description: A number stated twice with different words leaves the ticket open with that reason.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_unread_requirement_holds.py -q -k stated_twice
+        cwd: .
+  - id: dod-omn28356-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      closer's requirement reader.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_requirements.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def read_requirements(' > /dev/null"
+        cwd: .
+  - id: dod-omn28356-integration-proof
+    description: Run the closer and dod_verify tests of the change at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28356 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

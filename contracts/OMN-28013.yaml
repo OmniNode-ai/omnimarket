@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: "OMN-28013"
-title: "The lab hook forwarder posts several batches at once, sends a large record alone and takes its limits from the settings store"
+title: "The batch ingest door's bounds are declared settings, set through the store's writer and taken by the running door"
 summary: >-
-  This change delivers AC3 in code: sender lanes posting side by side, a record larger than one batch posted alone and unchanged, records
-  parked as too large taken back once they can be sent, and no limit written in code. A record whose own door body is larger than the
-  door's byte limit is still parked; no client change can send it unchanged. AC1 and AC2 belong to the deployment repository and are not
-  delivered here.
-delivers: ["AC3"]
+  This change delivers AC4 and AC5 in code. The door's bounds become declared settings. The settings store's writer can run as a process
+  of its own beside a store its table never saw: it adopts the record that store holds, under that record's own revision, and a set
+  names the revision and the digest it was read from. The running door takes changed bounds from the store without a restart. AC3 was
+  delivered by the forwarder change before this one. AC1 and AC2 belong to the deployment repository, as does the writer's deployment.
+delivers: ["AC4", "AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -18,13 +18,34 @@ context:
       - label: AC3
         criterion_hash: "402ccaf863046b2a392ceacf8b5cd619f96fadc35afb6aafc89492799f6bbc1c"
         proposed_by: lane=q-hookrate28013-0135
+    dod-omn28013-ac4-writer-process:
+      - label: AC4
+        criterion_hash: "dda90750e3df66f9df86a05b743c43ae86da2c8b13fce305c4879e5f695d0c88"
+        proposed_by: lane=cloudsettings-1850
+    dod-omn28013-ac5-door-follows-store:
+      - label: AC5
+        criterion_hash: "6615c80ec7224d8dc7f97f58c88ff97a57770bda416901ef2b3c64632d879f3a"
+        proposed_by: lane=cloudsettings-1850
 requirements:
   - id: "req-omn28013-send-rate"
     statement: "the lab hook forwarder keeps up with a machine's events and a record larger than one batch arrives unchanged"
     acceptance:
       - id: "AC3"
         statement: "AC3: under the lab route the hook forwarder confirms at least 400 events a minute with its outbox at 0, and a record larger than one batch arrives unchanged -- falsifier: a measured run on the lab that confirms fewer than 400 a minute, ends with a record in the outbox, or parks a large record"
+  - id: "req-omn28013-declared-bounds"
+    statement: "a bound of the batch ingest door is set through the settings store's writer and taken by the running door"
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a bound of the batch ingest door (limits.max_body_bytes) is set through the settings store's writer in a store the writer's table never saw, on the revision and digest its caller names: a wrong revision, a wrong digest and an undeclared key each write nothing, the old value set back restores the document, and one audit row names the actor with the old and the new value -- falsifier: uv run pytest tests/unit/nodes/node_projection_overlay_store/test_writer_process_omn28013.py -q --no-cov"
+      - id: "AC5"
+        statement: "AC5: the running batch ingest door takes changed bounds from the settings store without a restart, a request keeps the bounds it began with, and a record that cannot be read or honoured leaves the bounds as they are -- falsifier: uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_bounds_follow_store_omn28013.py -q --no-cov"
 evidence_requirements:
+  - kind: "tests"
+    description: "A bound is set over a store the table never saw; a wrong revision, a wrong digest and an undeclared key write nothing."
+    command: "uv run pytest tests/unit/nodes/node_projection_overlay_store/test_writer_process_omn28013.py -q --no-cov"
+  - kind: "tests"
+    description: "The running door takes changed bounds, and keeps the ones it has when a record cannot be read or honoured."
+    command: "uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_bounds_follow_store_omn28013.py -q --no-cov"
   - kind: "tests"
     description: "The number of posts the settings name are in flight together, a large record arrives byte for byte, and a refused one is parked."
     command: "uv run pytest tests/unit/nodes/node_hook_cloud_forward_effect/test_forward_send_rate_omn28013.py -q --no-cov"
@@ -44,6 +65,29 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_hook_cloud_forward_effect/test_forward_send_rate_omn28013.py tests/unit/nodes/node_hook_cloud_forward_effect/test_handler_hook_cloud_forward.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28013-ac4-writer-process"
+    description: >-
+      The set command, the writer process and the Valkey store run over a settings store the writer's table never saw. The bound goes up
+      from revision 2 to 3, comes back to the first digest at revision 4, one audit row names the actor with both values, and a wrong
+      revision, a wrong digest and an undeclared key write nothing. Fails at the merge base, where the bounds are not declared.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_projection_overlay_store/test_writer_process_omn28013.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28013-ac5-door-follows-store"
+    description: >-
+      The door serves over a store whose record changes: a body the old bound refused is admitted without a restart, a request keeps the
+      bounds it began with, and an unreadable or unusable record leaves the bounds. Fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC5"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_gateway_batch_ingest_effect/test_bounds_follow_store_omn28013.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28013-integration-proof"
     description: >-

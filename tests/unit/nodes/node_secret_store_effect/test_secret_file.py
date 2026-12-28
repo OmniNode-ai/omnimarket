@@ -75,13 +75,16 @@ def test_fixture_is_a_multi_line_file(expected: bytes) -> None:
 
 def test_contract_declares_the_bindings() -> None:
     declared = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))["secret_files"]
-    assert set(declared) == {
-        "fill_tick_ssh_id_ed25519",
-        "fill_tick_ssh_known_hosts",
-        "fill_tick_ssh_config",
+    assert {name: binding["encoding"] for name, binding in declared.items()} == {
+        "fill_tick_ssh_id_ed25519": "base64",
+        "fill_tick_ssh_known_hosts": "base64",
+        "fill_tick_ssh_config": "base64",
+        "lab_dev_database_standby_password": "raw",
+        "lab_db_offsite_copy_key": "raw",
+        "lab_db_offsite_writer_access_key_id": "raw",
+        "lab_db_offsite_writer_secret_access_key": "raw",
     }
     for binding in declared.values():
-        assert binding["encoding"] == "base64"
         assert not binding["home_relative_path"].startswith("/")
 
 

@@ -5,7 +5,7 @@ schema_version: 1.0.0
 ticket_id: OMN-28244
 title: "A code job is sized before its first model call and split when over its stored limit"
 summary: "The delegated code edit loop sent a whole code job to one model call whatever its size. A job that declares its code interface is now sized, split by node kind and function when over the stored per-model limit, joined with name checks and tested as a whole."
-delivers: [AC1, AC2, AC3, AC4, AC5, AC6]
+delivers: [AC6, AC9]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
@@ -28,6 +28,15 @@ requirements:
         statement: "AC5: the code generation path measures and, when over the limit, splits before its first model call, and records the size, the limit used, the parts and the parent test result of each job -- falsifier: uv run pytest tests -k code_split_before_first_call -v"
       - id: AC6
         statement: "AC6: integrated: at the pushed revision a lab host runs one over-limit code job through the dev lab work runner, and its record shows the split made before the first model call and the parent tests run on the joined result -- falsifier: the lab run receipt for that revision, read back with its record; a record with no size or with a model call before the split fails it"
+      - id: AC7
+        statement: "AC7: a delegated code edit over the size limit is split because its caller sets code_interface -- falsifier: a unit test of the caller sends no code_interface at the merge base"
+      - id: AC8
+        statement: "AC8: a command-line run whose process declares no settings store reads the size limit from the lane's own store and splits a job over it, and a run that can reach no store says `store_not_declared`, never `no_record` -- falsifier: `uv run pytest tests/nodes/node_routing_complexity_compute -q -k limit_lane_store` fails at the merge base"
+  - id: req-code-part-context
+    statement: A part of a split job is shown what it needs to write its names.
+    acceptance:
+      - id: AC9
+        statement: "AC9: the prompt of a split part carries the requirement of each direct neighbour beside its signature, names every definition its answer must hold, and shows the module around the functions it changes when the module is longer than the declared part size -- falsifier: `uv run pytest tests/nodes/node_delegated_code_edit_orchestrator -q -k part_prompt_context` fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: The size, split, join and before-first-call cases pass at the pushed head.
@@ -69,6 +78,31 @@ dod_evidence:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_split_before_first_call.py -q --no-cov -p no:randomly --refuse-skips
         cwd: .
+  - id: dod-omn28244-caller-sets-interface
+    description: "AC7: the lab work executor writes the draft's code interface into the loop request. At the merge base the draft model refuses the field, so no unit could carry one."
+    source: manual
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_lab_work_unit_effect/test_code_draft_interface_omn28244.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28244-limit-lane-store
+    description: "AC8: a process that declares no settings store reads the code answer limit from the lane's store and splits a job over it; with no store to name it reads store_not_declared. No case opens a bus. The cases fail at the merge base."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC8]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_routing_complexity_compute/test_limit_lane_store.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28244-lab-unit-proof
+    description: "AC6 and AC7: on a lab host, at the pushed sha, one over-limit code_draft unit runs through the lab work executor against a real model, and the loop receipt shows the split before the first model call and the parent tests on the joined result. The limit is test data held in the child process."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28244 --kind test -- env PYTHONDONTWRITEBYTECODE=1 OMN_ALLOW_LIVE_LADDER=1 uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_split_lab_unit_live_job.py -q -s --no-cov --refuse-skips
+        cwd: .
   - id: dod-omn28244-integration-proof
     description: "AC6: on a lab host, at the pushed sha, one over-limit code job runs through onex code-edit against a real model, and its record shows the split made before the first model call and the parent tests run on the joined result. The limit is test data in a settings store that lives only in the test process."
     source: manual
@@ -77,3 +111,32 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28244 --kind test -- env PYTHONDONTWRITEBYTECODE=1 OMN_ALLOW_LIVE_LADDER=1 uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_split_live_job.py -q -s --no-cov --refuse-skips
         cwd: .
+  - id: dod-omn28244-part-prompt-context
+    description: "AC9: a part's task carries each neighbour's requirement, its prompt names every definition the answer must hold, a long module is shown around the changed functions with its imports and the names left out, and a part lacking a name is asked again with that name. The cases fail at the merge base."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_part_prompt_context.py -q --no-cov -p no:randomly --refuse-skips
+        cwd: .
+  - id: dod-omn28244-merged-change-integration-proof
+    description: "AC6: on a lab host, at the pushed sha, a merged change of this repository is made again by a split code job against the model the stored limit was measured for, with the limit read from the lane's store, and its record shows the split before the first model call and that change's own tests run on the joined result. The record is checked, not the tests' verdict."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28244 --kind test -- env PYTHONDONTWRITEBYTECODE=1 OMN_ALLOW_LIVE_LADDER=1 uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_split_live_merged_change.py -q -s --no-cov --refuse-skips
+        cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn28244-before-first-call:
+      - label: AC6
+        criterion_hash: "50af94153c5fff9aa91ca15d95f100243634947d65316c9e8f023546b6b35e6d"
+        proposed_by: "lane=q-rsd-splitworks-0125"
+        accepted_by: "lane=q-rsd-splitaccept-0410"
+    dod-omn28244-part-prompt-context:
+      - label: AC9
+        criterion_hash: "ec8c523f609662a6bb3e8256cdfacfc3ef1eaad0ba592b9990f97f72a5a7a912"
+        proposed_by: "lane=q-rsd-splitworks-0125"
+        accepted_by: "lane=q-rsd-splitaccept-0410"

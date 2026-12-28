@@ -5,12 +5,30 @@
 # adds each entry to the row of the same provider and plan in
 # src/omnimarket/configs/byok_provider_backends.v1.yaml; the wheel ships this file.
 #
-# Ids: platform.claude.com/docs/en/models/overview, read 2026-12-22.
+# Anthropic ids: platform.claude.com/docs/en/models/overview, read 2026-12-22.
 # default_models is what onboarding offers as the key's "Default", cheapest first.
 # Haiku 5.5 has no price row: its price depends on the prompt length and the
 # price field is flat.
 
 rows:
+  # OMN-20555: a chosen model is called once and never swapped, so a default that
+  # does not answer leaves the customer without an answer. A default is offered
+  # only when every recorded question to it was answered
+  # (tests/fixtures/receipts/offered_default_readings_*.json), and a model its
+  # provider lists with a negative status is neither first nor alone. Read
+  # 2026-12-24 12:14-12:19Z, three questions each: lightning 3 of 3 (status 0),
+  # super-vl 3 of 3 (status -2); the two offered before, gemma-4-31b 0 of 3
+  # (HTTP 429) and nemotron-ultra 0 of 3 (HTTP 404, status -5). Both offered
+  # models are served by Nvidia, and a short window promises no availability.
+  - provider: openrouter
+    plan: free_tier
+    model_preference:
+      # Appended after the row's own entries, so their order is unchanged.
+      - pattern: 'nvidia/nemotron-(?P<generation>[0-9]+(?:\.[0-9]+)?)-lightning:free'
+        tags: [free, general]
+    default_models:
+      - "nvidia/nemotron-3.5-lightning:free"
+      - "nvidia/nemotron-3.5-super-vl:free"
   - provider: anthropic
     plan: api
     model_preference:

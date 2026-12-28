@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28375
+title: "The plugin adoption warning is shown once for each set of overdue changes, and a new merge starts a new install"
+summary: >-
+  A pure compute node decides from the missing merged changes, the last install try and the last warning whether to warn
+  and whether to start an install. The session hook that calls it is left to another change.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28375-adoption-notice
+    statement: A session hears once about each set of overdue plugin changes, and a new merge starts a new install.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a compute node decides whether to warn and whether to start an install, and the 101 recorded warnings become one for each set"
+      - id: AC2
+        statement: "AC2: four planted wrong decisions are each refused by the same test"
+evidence_requirements:
+  - kind: tests
+    description: Run the adoption notice tests.
+    command: uv run --frozen pytest tests/nodes/node_adoption_notice_compute/test_adoption_notice.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28375-recorded-warnings
+    description: The recorded warnings played through the node give one warning for each group.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_adoption_notice_compute/test_adoption_notice.py -q -k recorded
+        cwd: .
+  - id: dod-omn28375-planted-decisions
+    description: Each of four planted wrong decisions is refused by the same judge that accepts the node.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_adoption_notice_compute/test_adoption_notice.py -q -k planted
+        cwd: .
+  - id: dod-omn28375-rule-cases
+    description: One case for each of the five parts of the rule, the expected answer taken from the rule.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_adoption_notice_compute/test_adoption_notice.py -q -k rule
+        cwd: .
+  - id: dod-omn28375-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_adoption_notice_compute/handlers/handler_adoption_notice.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerAdoptionNotice' > /dev/null"
+        cwd: .
+  - id: dod-omn28375-integration-proof
+    description: Run the adoption notice tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28375 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_adoption_notice_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .

@@ -636,12 +636,15 @@ async def test_latest_backfill_of_the_migration_equals_the_writers_state() -> No
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_the_serve_database_writer_sequences_rows_and_their_state() -> None:
+async def test_the_serve_database_writer_sequences_rows_and_their_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """OMN-19609: on the database the serve lands each request with the next ledger_seq and its state,
     through the projection's own persistence, and finds it again by its req= cell."""
     import asyncio
     from uuid import UUID
 
+    from omnimarket.nodes.node_work_ledger_append_effect.adapters import database_flip
     from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
         PostgresLedgerStore,
         file_row_ids,
@@ -678,6 +681,24 @@ async def test_the_serve_database_writer_sequences_rows_and_their_state() -> Non
         assert held is not None
         assert held.ledger_seqs == (42,)
         assert await asyncio.to_thread(store.lookup, UUID(int=7)) is None
+        # OMN-28167: a request that landed after the first read is found too, and one with two rows gives both,
+        # whatever the page the request ids are read in.
+        monkeypatch.setattr(database_flip, "REQUEST_PAGE_ROWS", 1)
+        paged = PostgresLedgerStore(
+            _dsn(),
+            latest_row_types=projection_latest_row_types(),
+            window_hours=24,
+            schema=schema,
+        )
+        both = await asyncio.to_thread(paged.lookup, second)
+        assert both is not None
+        assert both.ledger_seqs == (43, 44)
+        third = UUID("00000000-0000-4000-8000-0000000000a3")
+        assert await asyncio.to_thread(paged.lookup, third) is None
+        await asyncio.to_thread(store.append, third, 1, f"{HOLD} | req={third}\n")
+        late = await asyncio.to_thread(paged.lookup, third)
+        assert late is not None
+        assert late.ledger_seqs == (45,)
         assert await asyncio.to_thread(store.missing_row_ids, file_row_ids(claim)) == []
         source = await connection.fetchval(
             f"SELECT source FROM {schema}.work_ledger_rows WHERE ledger_seq = 42"

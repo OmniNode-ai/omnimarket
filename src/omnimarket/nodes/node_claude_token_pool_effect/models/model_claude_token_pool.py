@@ -129,7 +129,8 @@ class ModelClaudeTokenPoolRequest(BaseModel):
     revoke_commands: tuple[ModelRevokeRecheckCommand, ...] = ()
     labels: tuple[str, ...] = ()
     #: ``sync_marks``: when the source wrote ``marks``. A local limit or revocation observed after this
-    #: instant is newer than the snapshot and is kept; unset, the marks are authoritative.
+    #: instant is newer than the snapshot and is kept; a revocation this host saw itself is kept whatever the
+    #: snapshot's age, until the source holds evidence about that label.
     marks_at: datetime | None = None
     #: Decide on the pool as the operation would leave it, and write neither the pool nor the status mirror.
     dry_run: bool = False
@@ -164,6 +165,9 @@ class ModelClaudeTokenPoolEntry(BaseModel):
     last_used_at: str | None = None
     revoked_at: str | None = None
     limited_at: str | None = None
+    #: This host saw the refusal itself and the marks source does not hold it: the sync keeps the mark, and
+    #: this host's tick re-tests it.
+    revoked_here: bool = False
     #: When the limit recheck last got an answer from a probe of this label (an error answer records none).
     probed_at: str | None = None
     #: Why the login is out (``revoked_at`` set): ``revoked``, a real revoke, or ``challenged``, a 403

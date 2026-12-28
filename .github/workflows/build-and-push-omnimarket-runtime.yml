@@ -186,6 +186,7 @@ jobs:
             --file Dockerfile.runtime \
             --build-arg "INFRA_RUNTIME_IMAGE=${ECR_REGISTRY}/${ECR_REPOSITORY}@${INFRA_BASE_DIGEST}" \
             --build-arg "OMNIMARKET_VCS_REF=${OMNIMARKET_SHA}" \
+            --build-arg OMNIMARKET_SOURCE_DIRTY=false \
             --label com.omninode.promotion_class=${{ needs.lineage-guard.outputs.promotion_class }} \
             --label com.omninode.non_main_lineage=${{ needs.lineage-guard.outputs.non_main_lineage }} \
             --tag "${ECR_REPOSITORY}:${IMAGE_TAG}" .
@@ -203,6 +204,10 @@ jobs:
           [ "${PC}" = "clean-main" ] || { echo "::error::built image promotion_class is '${PC}'"; exit 1; }
           [ "${NL}" = "false" ] || { echo "::error::built image non_main_lineage is '${NL}'"; exit 1; }
           [ "${REF}" = "${OMNIMARKET_SHA}" ] || { echo "::error::omnimarket_vcs_ref label is '${REF}'"; exit 1; }
+          # OMN-28096: the manifest inside the image is what the runtime readers open.
+          docker run --rm --entrypoint /app/.venv/bin/python "${IMG}" \
+            -c "import json, sys; record = json.load(open('/app/build-provenance.json'))['per_repo_vcs_provenance']['siblings']['omnimarket']; print(record); sys.exit(record['vcs_ref'] != sys.argv[1] or record['vcs_dirty'] is not False)" \
+            "${OMNIMARKET_SHA}"
           docker run --rm --entrypoint /app/.venv/bin/python "${IMG}" \
             -c "import omnimarket, importlib.metadata as m; print('omnimarket', m.version('omnimarket'))"
 

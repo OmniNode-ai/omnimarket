@@ -14,6 +14,8 @@ import pytest
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from tests.ci.lint_jobs import check_job
+
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -38,8 +40,9 @@ def _hook() -> tuple[str, list[str]]:
 
 def _gate_step() -> dict[str, Any]:
     workflow = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
-    steps = workflow["jobs"]["release-identity-gate"]["steps"]
-    return next(step for step in steps if step.get("name") == STEP_NAME)
+    (step,) = check_job(workflow, "release-identity-gate")["steps"]
+    assert STEP_NAME in step["run"]
+    return dict(step)
 
 
 def _git(root: Path, *argv: str) -> None:

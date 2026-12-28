@@ -59,6 +59,7 @@ def run_scan(
             claims=ports.claims,
             seen=ports.seen,
             publisher=ports.publisher,
+            model_failures=ports.model_failures,
         )
         result = handler.handle(ModelRegressionScanRequest(now=now, write=write))
     out.write(result.model_dump_json(indent=1) + "\n")

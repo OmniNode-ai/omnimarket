@@ -232,6 +232,17 @@ class BusHarness:
             self.topics.request_topic, group_id="pack-fixture", on_message=answer
         )
 
+    def publish_and_await_reply(self, topic: str, payload: bytes) -> None:
+        """Publish, then return only once the terminal reply has been delivered.
+
+        The handler's reply wait is real time, sized by what a test's fake clock
+        leaves of the deadline. A loaded host can take longer than that to run
+        the in-memory round trip, so a test expecting a built package delivers
+        the reply before that wait starts.
+        """
+        self.publisher(topic, payload)
+        self.consumer.pending[json.loads(payload)["correlation_id"]].result(30)
+
     def handler(self, **kwargs: Any) -> HandlerContextCompactionOrchestrator:
         if "binding" not in kwargs:
             kwargs["binding"] = load_compaction_runtime_binding().model_copy(

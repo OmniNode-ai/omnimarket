@@ -4,8 +4,9 @@
 
 The scheduled readback reads each host's stalled-seconds counter from Prometheus and hands what it found to the lab
 alarm delivery (node_lab_alarm_deliver_effect), which posts once when an episode begins and once when it ends. The
-limit and the hold time are the settings store's. A setting that cannot be read is its own alarm, and a host that
-cannot be judged neither raises nor ends an episode, so it is never read as healthy.
+limit and the hold time are the settings store's. A setting that cannot be read is its own alarm, and so is a host
+with no sample for the hold time. A host that cannot be judged neither raises nor ends a stall episode, so it is never
+read as healthy.
 
 A host alarms when every scrape interval of the newest hold time was above the limit, and recovers when every one
 was at or below it. Each host is a delivery condition of its own, so one host's recovery ends only its episode.
@@ -24,6 +25,7 @@ from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
 from omnimarket.handlers.overlay_store.declared_source import (
     resolve_declared_overlay_store,
+    resolve_lane_overlay_store,
 )
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
@@ -39,6 +41,7 @@ from omnimarket.models.overlay_documents.model_host_io_stall_alarm_overlay impor
 OVERLAY_ID = "host_io_stall_alarm"
 STALL_CONDITION = "lab_host_io_stall"
 SETTING_CONDITION = "lab_host_io_stall_setting_missing"
+UNREAD_CONDITION = "lab_host_io_stall_unread"
 METRIC = "node_pressure_io_stalled_seconds_total"
 
 Deliver = Callable[[ModelLabAlarmDeliveryRequest], ModelLabAlarmDeliveryResult]
@@ -68,6 +71,10 @@ def load_stall_settings(
     """``((limit_percent, hold_seconds), "")``, else ``(None, why)``."""
     try:
         chosen = store if store is not None else resolve_declared_overlay_store(environ)
+        if chosen is None:
+            # A host with no store inputs reads the lane's settings snapshot, on the bus the process declares.
+            lane = resolve_lane_overlay_store(environ)
+            chosen = None if lane is None else lane.store
         document = load_store_setting(
             OVERLAY_ID,
             ModelHostIoStallAlarmOverlay,
@@ -137,6 +144,18 @@ def judge(
     else:
         verdict = EnumDeliveryCondition.INDETERMINATE
     return verdict, percents[0], min(percents)
+
+
+def unread(
+    samples: Samples, *, now: float, hold_seconds: int, max_age_seconds: int
+) -> EnumDeliveryCondition:
+    """ALARM after a whole hold time without a sample, OK on a fresh one, else INDETERMINATE."""
+    age = now - samples[-1][0] if samples else None
+    if age is None or age > hold_seconds:
+        return EnumDeliveryCondition.ALARM
+    if age <= max_age_seconds:
+        return EnumDeliveryCondition.OK
+    return EnumDeliveryCondition.INDETERMINATE
 
 
 def _send(
@@ -221,6 +240,24 @@ def run_io_stall(
         report.lines.append(f"IO STALL unread ({type(exc).__name__})")
         return report
     for host in hosts:
+        reading = unread(
+            series.get(host, []),
+            now=now,
+            hold_seconds=hold,
+            max_age_seconds=max_age_seconds,
+        )
+        if reading is not EnumDeliveryCondition.INDETERMINATE:
+            missing = reading is EnumDeliveryCondition.ALARM
+            _send(
+                deliver,
+                report,
+                f"{UNREAD_CONDITION}.{host}",
+                host,
+                reading,
+                f"{host}: no stall reading for {hold}s, so its disk stall is not watched"
+                if missing
+                else f"{host}: its stall reading is back",
+            )
         verdict, latest, lowest = judge(
             series.get(host, []),
             now=now,
@@ -255,4 +292,5 @@ __all__ = [
     "no_delivery",
     "parse_range_matrix",
     "run_io_stall",
+    "unread",
 ]

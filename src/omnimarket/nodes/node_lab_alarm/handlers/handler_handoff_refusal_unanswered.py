@@ -266,10 +266,9 @@ class HandlerHandoffRefusalUnanswered:
             return self._with_delivery_failure(
                 result, (), f"delivery-unavailable:{type(exc).__name__}"
             )
-        entries = tuple(
-            f"{d.key} channel={d.channel.value} ledger={d.ledger.value}"
-            for d in reply.deliveries
-        ) + tuple(f"cleared {key}" for key in reply.cleared)
+        entries = tuple(d.line() for d in reply.deliveries) + tuple(
+            f"cleared {key}" for key in reply.cleared
+        )
         if reply.outcome is EnumDeliveryOutcome.FAILED:
             return self._with_delivery_failure(
                 result, entries, f"delivery-failed:{reply.failure}"

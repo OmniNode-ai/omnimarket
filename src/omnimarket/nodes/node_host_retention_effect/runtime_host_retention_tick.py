@@ -197,6 +197,8 @@ def run_once(
         refusals.extend(r for r in result.refusals if r not in refusals)
         if result.status == "refused":
             status = "refused"
+        elif result.status == "failed" and class_errors and status == "ok":
+            status = "failed"
         per_class.append(
             {
                 "class": class_name,

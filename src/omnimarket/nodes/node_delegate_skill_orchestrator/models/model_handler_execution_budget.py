@@ -47,6 +47,7 @@ _BUDGET_KEY = "handler_execution_budget"
 _PORT_CONFIG_KEY = "delegation_runtime_dispatch"
 _PORT_WAIT_KEY = "wait_timeout_seconds"
 _REAPER_KEY = "delegation_reaper"
+_LOSING_CLAIM_KEY = "delegation_losing_claim"
 
 
 class ModelDelegateSkillHandlerBudget(BaseModel):
@@ -122,17 +123,24 @@ class ModelDelegationReaperConfig(BaseModel):
     scan_interval_seconds: int = Field(strict=True, ge=1)
 
 
+def _contract_block(contract_path: Path, key: str) -> dict[object, object]:
+    """One top-level mapping of the contract; refused when it is missing."""
+    raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"{contract_path} must contain a mapping")
+    declared = raw.get(key)
+    if not isinstance(declared, dict):
+        raise ValueError(f"{contract_path} missing {key} mapping")
+    return declared
+
+
 def load_delegation_reaper_config(
     contract_path: Path = _DEFAULT_CONTRACT_PATH,
 ) -> ModelDelegationReaperConfig:
     """Refuse missing or invalid reaper configuration rather than guess a deadline."""
-    raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ValueError(f"{contract_path} must contain a mapping")
-    declared = raw.get(_REAPER_KEY)
-    if not isinstance(declared, dict):
-        raise ValueError(f"{contract_path} missing {_REAPER_KEY} mapping")
-    return ModelDelegationReaperConfig.model_validate(declared)
+    return ModelDelegationReaperConfig.model_validate(
+        _contract_block(contract_path, _REAPER_KEY)
+    )
 
 
 def resolve_delegation_reaper_config(
@@ -165,12 +173,43 @@ def process_delegation_reaper_config() -> ModelDelegationReaperConfig:
     return resolve_delegation_reaper_config()
 
 
+class ModelDelegationLosingClaimConfig(BaseModel):
+    """Contract-owned read cadence of a delivery that lost its claim (OMN-27775)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    poll_milliseconds: int = Field(strict=True, ge=1)
+
+
+def load_delegation_losing_claim_config(
+    contract_path: Path = _DEFAULT_CONTRACT_PATH,
+) -> ModelDelegationLosingClaimConfig:
+    """Refuse a missing or invalid block rather than guess a cadence."""
+    return ModelDelegationLosingClaimConfig.model_validate(
+        _contract_block(contract_path, _LOSING_CLAIM_KEY)
+    )
+
+
+@cache
+def process_delegation_losing_claim_config() -> ModelDelegationLosingClaimConfig:
+    """The settings store's record, else the contract's block, read once."""
+    return load_store_setting(
+        _LOSING_CLAIM_KEY,
+        ModelDelegationLosingClaimConfig,
+        None,
+        default=load_delegation_losing_claim_config(),
+    )
+
+
 __all__ = [
     "ModelDelegateSkillHandlerBudget",
+    "ModelDelegationLosingClaimConfig",
     "ModelDelegationReaperConfig",
     "NodeOverlayError",
+    "load_delegation_losing_claim_config",
     "load_delegation_reaper_config",
     "load_handler_execution_budget",
+    "process_delegation_losing_claim_config",
     "process_delegation_reaper_config",
     "resolve_delegation_reaper_config",
 ]

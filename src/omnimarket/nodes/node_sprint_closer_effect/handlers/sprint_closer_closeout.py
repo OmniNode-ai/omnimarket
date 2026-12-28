@@ -30,12 +30,18 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
     declared_store_from_inputs,
     load_store_setting,
 )
-from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+)
 from omnimarket.handlers.overlay_store.snapshot_document import (
     StoreSnapshotUnusableError,
     read_fresh_snapshot_overlay,
 )
-from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
+from omnimarket.models.closeout_scope_overlay import (
+    EnumRunningReceiptSource,
+    ModelCloseoutScopeOverlay,
+)
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
 from omnimarket.models.dod_closeout_sweep import (
     EnumCloseoutAction,
@@ -63,14 +69,20 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_rules i
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
     GitCloneMergeSubjects,
-    clone_path,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_repository_merges import (
+    RepositoryMergeReader,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
+    RunningBuildReader,
+    repository_holds,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelCloseoutRuling,
     ModelSprintCloserExclusions,
+    ModelSprintCloserLimits,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.contract_candidate_source import (
-    GitCloneMergeReader,
     ProtocolCloserRuntimeReceipts,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.dod_verify_reading import (
@@ -81,6 +93,8 @@ if TYPE_CHECKING:
     from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 EXCLUSION_SETTING_ID = "sprint_closer_exclusions"
+LIMITS_SETTING_ID = "node_sprint_closer_effect"
+_LIMIT_KEYS = ", ".join(ModelSprintCloserLimits.model_fields)
 VERDICT_FILE = "closer-done-verdicts.json"
 _HELD = "closeout decision"
 
@@ -146,6 +160,43 @@ def read_exclusions(
     return None if held is None else held.excluded_ticket_ids
 
 
+def read_ticket_read_limits(
+    store: ProtocolOverlayStore | None = None,
+    *,
+    now: datetime | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> ModelSprintCloserLimits:
+    """The stored time limits of a ticket read; a value that cannot be read refuses and names the keys.
+
+    Read the way the exclusion list is read. No file and no code holds a value.
+    """
+    needs = f"the run needs {_LIMIT_KEYS} of the {LIMITS_SETTING_ID} record"
+    try:
+        chosen = store
+        if chosen is None:
+            chosen = declared_store_from_inputs(LIMITS_SETTING_ID, environ)
+        if chosen is not None:
+            return load_store_setting(
+                LIMITS_SETTING_ID, ModelSprintCloserLimits, store=chosen
+            )
+        held = read_fresh_snapshot_overlay(
+            LIMITS_SETTING_ID,
+            ModelSprintCloserLimits,
+            _store_snapshot_root(),
+            now=datetime.now(UTC) if now is None else now,
+        )
+    except (NodeOverlayError, StoreSnapshotUnusableError) as exc:
+        raise NodeOverlayError(
+            f"{needs}: {exc}", overlay_id=LIMITS_SETTING_ID
+        ) from None
+    if held is None:
+        raise NodeOverlayNotFoundError(
+            f"{needs}: no store is declared and the host holds no copy of it",
+            overlay_id=LIMITS_SETTING_ID,
+        )
+    return held
+
+
 class DoneVerdictStore:
     """The verifier counters each of the closer's Done writes rested on, by ticket."""
 
@@ -186,6 +237,7 @@ class ProtocolCloseoutDecision(Protocol):
         criteria: tuple[str, ...],
         watcher: Mapping[str, object] | None,
         dod_state: Mapping[str, object] | None,
+        answered: tuple[str, ...] = (),
     ) -> ModelCloseoutRuling: ...
 
     def record(
@@ -206,13 +258,22 @@ class CloseoutDecision:
         verdicts: DoneVerdictStore,
         receipts: ProtocolCloserRuntimeReceipts | None,
         settings_store: ProtocolOverlayStore | None = None,
+        image_labels: Callable[[], Mapping[str, str] | None] | None = None,
+        plugin_record: Path | None = None,
     ) -> None:
         self._node = node
         self._verifier_receipt = verifier_receipt
-        self._home_root = home_root
+        self.home_root = home_root
         self._overlay = overlay
         self.verdicts = verdicts
-        self._receipts = receipts
+        # What the build running now records, per repository (OMN-28339).
+        self.running = RunningBuildReader(
+            home_root,
+            overlay,
+            lab_pass=receipts,
+            image_labels=image_labels,
+            plugin_record=plugin_record,
+        )
         # None: the store the process's own inputs declare, built at each read, else the host's copy.
         self.settings_store = settings_store
 
@@ -232,26 +293,26 @@ class CloseoutDecision:
         criteria: tuple[str, ...],
         watcher: Mapping[str, object] | None,
         dod_state: Mapping[str, object] | None,
+        answered: tuple[str, ...] = (),
     ) -> ModelCloseoutRuling:
-        """May the ticket close? A failure to reach an answer is a hold that names itself."""
+        """May the ticket close? A failure to reach an answer is a hold that names itself.
+
+        ``answered`` names the requirements a lab reading answers; the node counts them beside those a check binds.
+        """
         try:
-            return self._ask(ticket_id, read, criteria, watcher, dod_state)
+            return self._ask(ticket_id, read, criteria, watcher, dod_state, answered)
         except Exception as exc:
             return ModelCloseoutRuling(
                 may_close=False,
                 missing=(f"{_HELD}: not reached: {type(exc).__name__}",),
             )
 
-    def _merge(self, ticket_id: str) -> tuple[tuple[str, str] | None, list[str]]:
-        """The newest (clone, sha) merge naming the ticket, and the repositories whose merges were not read."""
-        unread = [
-            r.name
-            for r in self._overlay.pr_repositories
-            if not clone_path(self._home_root, r).is_dir()
-        ]
-        reader = GitCloneMergeReader(self._home_root, self._overlay)
-        found = reader.merge(ticket_id)
-        return found, [*unread, *reader.unread_repositories]
+    def _merges(self, ticket_id: str) -> tuple[dict[str, tuple[str, str]], list[str]]:
+        """Each repository's newest (clone, sha) merge naming the ticket, newest first,
+        and the repositories whose merges were not read."""
+        reader = RepositoryMergeReader(self.home_root, self._overlay)
+        found = reader.merges_by_repository(ticket_id)
+        return found, list(reader.unread_repositories)
 
     def _ask(
         self,
@@ -260,6 +321,7 @@ class CloseoutDecision:
         criteria: tuple[str, ...],
         watcher: Mapping[str, object] | None,
         dod_state: Mapping[str, object] | None,
+        answered: tuple[str, ...],
     ) -> ModelCloseoutRuling:
         unread: list[str] = []
         stored_read = True
@@ -296,7 +358,17 @@ class CloseoutDecision:
             )
         )
 
-        merge, unread_repositories = self._merge(ticket_id)
+        merges, unread_repositories = self._merges(ticket_id)
+        # The decision node is asked about the newest merge of a repository that runs something.
+        excused = {
+            r.name
+            for r in self._overlay.pr_repositories
+            if r.running_receipt is EnumRunningReceiptSource.EXCUSED
+        }
+        merge = next(
+            (found for name, found in merges.items() if name not in excused),
+            next(iter(merges.values()), None),
+        )
         if unread_repositories:
             unread.append(
                 f"the merges of {', '.join(unread_repositories)} were not read"
@@ -306,7 +378,8 @@ class CloseoutDecision:
             pending = open_prs(watcher, self._overlay).get(ticket_id)
             all_merged = merge is not None and not pending
 
-        receipts = None if self._receipts is None else self._receipts.read()
+        running = self.running.read()
+        unproven = repository_holds(merges, self._overlay, running)
         proof: ModelProofCloseRequest | None = None
         if merge is not None and not unread_repositories:
             clone, sha = merge
@@ -315,7 +388,7 @@ class CloseoutDecision:
                 change_merged=True,
                 change_sha=sha,
                 repo_path=clone,
-                receipts=receipts or (),
+                receipts=running.receipts,
             )
             if reading is not None:
                 proof = self._verifier_receipt(
@@ -328,7 +401,7 @@ class CloseoutDecision:
                     reading,
                 )
 
-        subjects = GitCloneMergeSubjects(self._home_root, self._overlay).subjects()
+        subjects = GitCloneMergeSubjects(self.home_root, self._overlay).subjects()
         excluded = read_exclusions(self.settings_store)
         guard_facts = (
             None
@@ -352,7 +425,9 @@ class CloseoutDecision:
             if counts is None
             else counts.behavior_proving_count,
             criteria=list(criteria),
-            bound_criteria=[] if reading is None else list(reading.bound_criteria),
+            bound_criteria=[]
+            if reading is None
+            else sorted({*reading.bound_criteria, *answered}),
             # The node's request refuses None here: an unread merge state is sent as not merged, which holds, and
             # ``unread`` names it.
             all_prs_merged=bool(all_merged),
@@ -368,14 +443,18 @@ class CloseoutDecision:
                     *(f"not read: {u}" for u in unread),
                 ),
             )
-        if answer.action is EnumCloseoutAction.FLIPPED_DONE and stored_read:
+        if (
+            answer.action is EnumCloseoutAction.FLIPPED_DONE
+            and stored_read
+            and not unproven
+            and not unread_repositories
+        ):
             return ModelCloseoutRuling(may_close=True, verdict=counts)
         missing: list[str] = []
         if answer.unmet:
             why = f" ({answer.reason})" if answer.reason else ""
             missing.append(f"{_HELD} holds: {', '.join(answer.unmet)}{why}")
-        if receipts is None:
-            unread.append("the lab-pass receipts were not read")
+        missing.extend(f"{_HELD} holds: {line}" for line in unproven)
         missing.extend(f"not read: {u}" for u in unread)
         return ModelCloseoutRuling(
             may_close=False,

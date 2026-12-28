@@ -69,6 +69,8 @@ _GROUNDING_TOKEN_CHARS_PER_TOKEN: int = 4
 
 #: The node whose overlay carries the input ceilings (OMN-23631).
 CODE_BUDGET_OVERLAY_ID = "node_delegation_code_budget_compute"
+#: The key ``node_overlay_setting_set_effect`` declares for that overlay's whole document.
+_CODE_BUDGET_SETTING_KEY = "code_budget"
 
 
 class InputLimitNotDeclaredError(NodeOverlayError):
@@ -77,6 +79,15 @@ class InputLimitNotDeclaredError(NodeOverlayError):
 
 class CodeBudgetOverlayAbsentError(InputLimitNotDeclaredError):
     """Raised when no overlay root names the code budget overlay at all."""
+
+
+def _set_it_in_the_store(path: str) -> str:
+    """The way to set ``path`` of the code budget setting, for a refusal."""
+    return (
+        f"set {path} in the settings store with `onex settings set "
+        f"{CODE_BUDGET_OVERLAY_ID} {_CODE_BUDGET_SETTING_KEY} <whole document> "
+        "--actor <who>`"
+    )
 
 
 def _load_code_budget_overlay(
@@ -188,8 +199,8 @@ def local_input_window(
         ) from None
     if backend_id not in overlay.input_ceilings:
         raise InputLimitNotDeclaredError(
-            f"{INPUT_CEILING_OVERLAY_KEY}.{backend_id}: name it in the code "
-            "budget overlay"
+            f"{INPUT_CEILING_OVERLAY_KEY}.{backend_id}: no input limit is set; "
+            f"{_set_it_in_the_store(f'input_ceilings.{backend_id}')}"
         )
     return max(overlay.input_ceilings[backend_id].values())
 
@@ -208,8 +219,8 @@ def required_input_ceiling(
     names no ceiling for the backend at all: the backend's own declaration then
     stands (a local backend of a customer's own is not held to a house value).
     A backend the overlay names with the class missing raises
-    :class:`InputLimitNotDeclaredError` naming the key, because the local input
-    limit has no packaged value to fall back to.
+    :class:`InputLimitNotDeclaredError` naming the key and the command that sets
+    it, because the local input limit has no value in the software to fall back to.
     """
     try:
         overlay = _load_code_budget_overlay(environ, store=store, files=files)
@@ -222,8 +233,9 @@ def required_input_ceiling(
     )
     if ceiling is None:
         raise InputLimitNotDeclaredError(
-            f"{input_ceiling_overlay_key(backend_id, task_type)}: the local input "
-            "limit has no packaged value"
+            f"{input_ceiling_overlay_key(backend_id, task_type)}: no input limit "
+            "is set; "
+            f"{_set_it_in_the_store(f'input_ceilings.{backend_id}.{task_type}')}"
         )
     return ceiling
 

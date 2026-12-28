@@ -17,6 +17,7 @@ from omnimarket.models.model_internal_release_path_guard import (
 from omnimarket.nodes.node_internal_release_path_guard_compute import (
     NodeInternalReleasePathGuardCompute,
 )
+from tests.ci.lint_jobs import check_job
 
 pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[3]
@@ -291,7 +292,7 @@ def test_policy_is_required_in_ci_and_has_the_same_precommit_tests() -> None:
     from scripts.ci.ci_summary_gate import STRICT_GATE_JOBS
 
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-    job = workflow["jobs"]["internal-release-path-guard"]
+    job = check_job(workflow, "internal-release-path-guard")
     assert job["name"] in STRICT_GATE_JOBS
     # OMN-26815: a draft pull request is the one reason the job is skipped.
     assert job.get("if") == "${{ !github.event.pull_request.draft }}"

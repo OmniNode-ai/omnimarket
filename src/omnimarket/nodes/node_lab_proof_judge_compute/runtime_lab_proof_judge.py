@@ -16,7 +16,8 @@ overlay, and prints the result model as one JSON object on stdout:
 ``contract-surface``   read the contract of each node directory the given paths (or ``--changed-since REF``) touch and refuse a
                        node whose contract leaves open where the lab can see it run, or whose command topic has no publisher,
                        schedule, unit or workflow step naming it and no ``caller_owed`` block (OMN-28118). Needs no
-                       deployment overlay. The hook uses ``--staged`` to read only the index.
+                       deployment overlay. The hook uses ``--staged`` to read only the index. A test-side path alone
+                       does not touch its node.
 
 Exit codes: 0 answered; 1 contract-surface refused a node; 3 a deployment fact is missing (INDETERMINATE: ... on stderr).
 """
@@ -29,6 +30,7 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -40,6 +42,12 @@ from omnimarket.handlers.adapter_lab_proof_receipt_store import (
 )
 from omnimarket.handlers.adapter_local_session_files import LocalSessionFiles
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.node_start_reading import (
+    ReadRepoFile,
+    installer_units,
+    read_node_start,
+)
+from omnimarket.models.test_side_paths import is_test_side_path
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_changed_path_live import (
     HandlerChangedPathLive,
 )
@@ -149,8 +157,18 @@ def _git(*args: str) -> str:
         raise ValueError(f"cannot read contract surface from git {args[0]}") from exc
 
 
+def _touches_node(path: str) -> bool:
+    """A test-side path does not touch a node. ``handler_*_test.py`` is production code."""
+    name = path.rsplit("/", 1)[-1]
+    return name.startswith(("handler_", "model_")) or not is_test_side_path(path)
+
+
 def _nodes(paths: Sequence[str]) -> set[str]:
-    return {m.group("node") for p in paths if (m := _NODE_PATH.match(p))}
+    return {
+        m.group("node")
+        for p in paths
+        if (m := _NODE_PATH.match(p)) and _touches_node(p)
+    }
 
 
 def _merge_authored() -> set[str] | None:
@@ -218,10 +236,32 @@ def _contract_text(
     path = Path("src/omnimarket/nodes") / node / "contract.yaml"
     if args.staged or args.changed_since:
         return _tracked_contract(path, staged=args.staged)
+    return _working_tree_text(files, path)
+
+
+def _working_tree_text(files: ProtocolSessionFiles, path: Path) -> str | None:
     try:
         return files.read_text(path, encoding="utf-8")
     except FileNotFoundError:
         return None
+
+
+def _snapshot_reader(
+    files: ProtocolSessionFiles, args: argparse.Namespace
+) -> ReadRepoFile:
+    """Serve a path from the snapshot the contracts are read from; None when it holds no such file."""
+
+    def read(path: str) -> str | None:
+        try:
+            if args.staged or args.changed_since:
+                revision = "" if args.staged else "HEAD"
+                # cat-file blob refuses a directory, which ``git show`` would list.
+                return _git("cat-file", "blob", f"{revision}:{path}")
+            return _working_tree_text(files, Path(path))
+        except (OSError, ValueError):
+            return None
+
+    return read
 
 
 def _contract_surface(args: argparse.Namespace, files: ProtocolSessionFiles) -> int:
@@ -236,10 +276,16 @@ def _contract_surface(args: argparse.Namespace, files: ProtocolSessionFiles) -> 
         git=_git if args.staged or args.changed_since else None,
         staged=args.staged,
     )
-    contracts = [
-        ModelNodeContractDocument(node=n, document=d, named_topics=named[n])
-        for n, d in documents.items()
-    ]
+    read = _snapshot_reader(files, args)
+    units = lru_cache(maxsize=None)(lambda: installer_units(read))
+    contracts = []
+    for n, d in documents.items():
+        contract = ModelNodeContractDocument(node=n, document=d, named_topics=named[n])
+        # The declared start is read only where the answer matters: a command topic nothing names.
+        if set(command_topics(d)) - named[n]:
+            start = read_node_start(n, d, units(), read)
+            contract = contract.model_copy(update={"start": start})
+        contracts.append(contract)
     handler = HandlerContractSurface()
     result = handler.handle(ModelContractSurfaceRequest(contracts=tuple(contracts)))
     for v in result.verdicts:

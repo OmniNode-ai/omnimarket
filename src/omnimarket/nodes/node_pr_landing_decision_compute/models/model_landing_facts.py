@@ -27,6 +27,9 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.model_downstream_gate import ModelDownstreamGateFact
+from omnimarket.models.model_landing_binding_verdict import (
+    ModelLandingBindingVerdictRow,
+)
 from omnimarket.models.model_landing_review import (
     ModelLandingReviewFacts,
 )
@@ -78,6 +81,7 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_stat
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.overlay import (
     load_exhaustion_owner,
+    load_unworked_red_seconds,
 )
 
 FIXER_HOLD_ALL = "all"
@@ -232,12 +236,22 @@ class ModelLandingPrFacts(BaseModel):
             "unread: an unread head is never updated on this evidence."
         ),
     )
+    base_repaired: bool = Field(
+        default=False,
+        description=(
+            "A failed check of this head reads success at the base tip, completed after "
+            "this head's run of it failed (OMN-27903). Only then is a head its newest Lab "
+            "line names updated from an older base. False when unread."
+        ),
+    )
     merge_queue: bool = Field(
         default=False,
         description=(
-            "The PR's base lands through a GitHub merge queue, which builds each "
-            "entry on the latest base: a behind head is queued as it is, never "
-            "updated first unless it is red (OMN-19998)."
+            "The PR's base lands through a GitHub merge queue (a repository fact, "
+            "whether or not this PR is queued now), which builds each entry on the "
+            "latest base: a behind head is queued as it is and the branch is never "
+            "updated; only a conflict or the head's own red is worked (OMN-19998, "
+            "OMN-20497)."
         ),
     )
     suspensions: tuple[EnumLandingSuspension, ...] = ()
@@ -359,6 +373,13 @@ class ModelLandingPrFacts(BaseModel):
             "merges only on a CLEAN verdict for its exact head, and any other reading "
             "of a new-work PR holds it with its own reason. Absent: decided as before, "
             "unless policy.review_read_expected, which holds it as review_unread."
+        ),
+    )
+    binding_verdicts: tuple[ModelLandingBindingVerdictRow, ...] = Field(
+        default=(),
+        description=(
+            "The binding verdicts recorded for this PR (OMN-20497): a binding whose newest "
+            "verdict on the exact head refuses it holds the merge as binding_refused."
         ),
     )
     downstream: ModelDownstreamGateFact | None = Field(
@@ -645,6 +666,14 @@ class ModelLandingPolicy(BaseModel):
         description=(
             "A shared-red cause PR whose head reads DIRTY (CONFLICTING) for longer than "
             "this raises one operator MSG for that head."
+        ),
+    )
+    unworked_red_seconds: int = Field(
+        default_factory=load_unworked_red_seconds,
+        ge=1,
+        description=(
+            "OMN-28126: past this long red and unworked, a PR is given its worker ahead "
+            "of the base update; the default is the node contract's."
         ),
     )
     update_retry_seconds: int = Field(

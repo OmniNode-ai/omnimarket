@@ -33,16 +33,21 @@ from omnimarket.codegen.models import (
     ModelCodegenHandlerTestResult,
     ModelCodegenPipelineState,
     ModelCodegenSerializeOutcome,
-    ModelCodegenSpec,
     ModelCodegenTypecheckOutcome,
     ModelCodegenValidationOutcome,
     ModelContractAssemblyRequestSeam,
     ModelFileWriteCommand,
-    ModelFileWriteResult,
     ModelLlmGenerateCommand,
     ModelLlmGenerateResult,
     ModelMypyRequestSeam,
     ModelValidatorRequestSeam,
+)
+from omnimarket.models.codegen_file_write.model_file_write_result import (
+    ModelFileWriteResult,
+)
+from omnimarket.models.model_codegen_spec import ModelCodegenSpec
+from omnimarket.nodes.node_codegen_file_writer_effect.handlers.handler_codegen_file_writer import (
+    HandlerCodegenFileWriter,
 )
 from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.handler_hybrid_codegen_orchestrator import (
     HandlerHybridCodegenOrchestrator,
@@ -74,6 +79,9 @@ def _resolve_topic(model: BaseModel) -> str:
 
 def _spec() -> ModelCodegenSpec:
     return ModelCodegenSpec(
+        inputs={"name": {"type": "str"}},
+        outputs={"greeting": {"type": "str"}},
+        rule="Greet by name.",
         node_name="NodeGreeterCompute",
         namespace="omninode.services.greeter.compute",
         archetype="compute",
@@ -223,16 +231,40 @@ class TestPhaseRoutingEquivalence:
         assert payload.status is EnumCodegenStatus.REJECTED_CONTRACT_LINT
         assert payload.issues == ("missing required top-level key: metadata",)
 
-    def test_files_written_emits_completed_terminal(self) -> None:
-        topic, payload = _handle(
+    def test_files_written_emits_completed_terminal(self, tmp_path: Path) -> None:
+        spec = _spec().model_copy(
+            update={"target_root": str(tmp_path), "correlation_id": "run-one"}
+        )
+        state = ModelCodegenPipelineState(
+            spec=spec, correlation_id="run-one", contract_yaml="metadata: {}\n"
+        )
+        _, command = _handle(
+            ModelCodegenHandlerTestResult(
+                state=state,
+                real_outcome="passed",
+                mutant_outcome="failed",
+                grade_status="pass",
+                accepted=True,
+            )
+        )
+        assert isinstance(command, ModelFileWriteCommand)
+        answer = HandlerCodegenFileWriter().handle(command)
+        topic, payload = _handle(answer)
+        assert topic.endswith("hybrid-codegen-completed.v1")
+        assert isinstance(payload, ModelCodegenCompleted)
+        assert payload.status is EnumCodegenStatus.COMPLETED
+        assert payload.written_paths == answer.written_paths
+
+    def test_files_written_with_paths_only_is_refused(self) -> None:
+        _, payload = _handle(
             ModelFileWriteResult(
                 state=_state(), written_paths=("build/node/handler.py",)
             )
         )
-        assert topic.endswith("hybrid-codegen-completed.v1")
         assert isinstance(payload, ModelCodegenCompleted)
-        assert payload.status is EnumCodegenStatus.COMPLETED
-        assert payload.written_paths == ("build/node/handler.py",)
+        assert payload.status is EnumCodegenStatus.REJECTED_VALIDATION
+        assert payload.issues == ("write_receipt_mismatch",)
+        assert payload.written_paths == ()
 
 
 @pytest.mark.unit
@@ -373,6 +405,8 @@ class TestProvenanceStampSeam:
             "metadata.yaml",
             "handlers/__init__.py",
             "handlers/handler_greeter_compute.py",
+            "models/__init__.py",
+            "models/model_greeter_compute.py",
             "tests/__init__.py",
             "tests/test_handler_greeter_compute.py",
         }

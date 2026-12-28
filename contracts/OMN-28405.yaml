@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28405
+title: "A required check asks live GitHub and fails every omnimarket change when no other repository has checks to show"
+summary: >-
+  The rule of the open pull request reader is held on recorded answers in the unit tests. The live read leaves the
+  merge-blocking check and runs every night with a token.
+delivers: [AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28405-live-read
+    statement: What happens to be open on GitHub does not decide whether an unrelated change may merge.
+    acceptance:
+      - id: AC2
+        statement: "AC2: the live read of open pull requests is in no merge-blocking selection and runs every night with a token"
+evidence_requirements:
+  - kind: tests
+    description: Run the recorded and the selection tests.
+    command: uv run --frozen pytest tests/unit/github_landing -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28405-live-read
+    description: The live file carries no blocking marker and the nightly run executes it with a token.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/github_landing/test_live_read_blocks_no_merge.py -q -k live
+        cwd: .
+  - id: dod-omn28405-integration-proof
+    description: Run the landing transport tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28405 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/github_landing -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28405-live-page
+    description: >-
+      The nightly read of open pull requests asks GitHub for a page it can answer on a busy repository. A page of 100
+      ended in HTTP 504.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/github_landing/test_open_pr_rollup_recorded.py -q -k page
+        cwd: .

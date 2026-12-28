@@ -11,37 +11,24 @@ and a draft or a change the watcher reads as held waits on something a worker ca
 
 from __future__ import annotations
 
-import re
 from collections import Counter
-from collections.abc import Mapping
-from typing import Any
 
+from omnimarket.handlers.pr_repair_facts import (
+    CLOSED_TICKET_TYPES,
+    CRITERION_LINE,
+    HELD_CLASSES,
+    LANE_PREFIX,
+    TICKET_PATTERN,
+    failing_checks,
+    repair_lane_name,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_open_change_backfill import (
     ModelOpenChange,
     ModelOpenChangePlan,
     ModelOpenChangePlanRequest,
 )
 
-_TICKET = re.compile(r"(?<![\w-])OMN-\d+", re.IGNORECASE)
-_CRITERION_LINE = re.compile(
-    r"^[ \t]*[-*][ \t]*\[[ xX]\][ \t]*AC\d+[ \t]*:[ \t]*\S.*$", re.MULTILINE
-)
-_CLOSED_TYPES = frozenset({"completed", "canceled", "duplicate"})
 _PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
-_HELD_CLASSES = frozenset({"held-excluded"})
-#: The name every line of this source starts with.
-LANE_PREFIX = "q-pr-"
-
-
-def _failing(record: Mapping[str, Any]) -> tuple[str, ...]:
-    facts = (record.get("ci") or {}).get("red_facts") or ()
-    return tuple(
-        sorted({str(each[0]) for each in facts if str(each[1]).lower() != "cancelled"})
-    )
-
-
-def _lane(repo: str, number: str, head: str) -> str:
-    return f"{LANE_PREFIX}{repo.lower().replace('_', '-')}-{number}-{head[:8]}"
 
 
 class HandlerOpenChangeBackfill:
@@ -62,21 +49,21 @@ class HandlerOpenChangeBackfill:
             ):
                 continue
             conflicting = (record.get("review") or {}).get("merge_state") == "DIRTY"
-            failing = _failing(record) if record.get("cls") == "red" else ()
+            failing = failing_checks(record) if record.get("cls") == "red" else ()
             if not conflicting and not failing:
                 continue
-            if record.get("cls") in _HELD_CLASSES:
+            if record.get("cls") in HELD_CLASSES:
                 skipped["held"] += 1
                 continue
             title = str(facts.get("title") or "")
             head_ref = str(facts.get("head_ref") or "")
-            named = _TICKET.search(title) or _TICKET.search(head_ref)
+            named = TICKET_PATTERN.search(title) or TICKET_PATTERN.search(head_ref)
             if not named:
                 skipped["no-ticket"] += 1
                 continue
             ticket = named.group(0).upper()
             issue = issues.get(ticket)
-            if issue is None or str(issue.get("statusType", "")) in _CLOSED_TYPES:
+            if issue is None or str(issue.get("statusType", "")) in CLOSED_TICKET_TYPES:
                 skipped["ticket-closed-or-unread"] += 1
                 continue
             if str(issue.get("assignee") or "") not in ("", request.operator_assignee):
@@ -84,7 +71,7 @@ class HandlerOpenChangeBackfill:
                 continue
             repo, _, number = ref.partition("#")
             head = str(facts.get("head_sha") or "")
-            lane = _lane(repo, number, head)
+            lane = repair_lane_name(repo, number, head)
             if ticket in claimed:
                 skipped["claimed"] += 1
                 continue
@@ -114,7 +101,7 @@ class HandlerOpenChangeBackfill:
                 ticket_state=str(issue.get("status", "")),
                 criteria=tuple(
                     line.strip()
-                    for line in _CRITERION_LINE.findall(
+                    for line in CRITERION_LINE.findall(
                         str(issue.get("description") or "")
                     )
                 ),

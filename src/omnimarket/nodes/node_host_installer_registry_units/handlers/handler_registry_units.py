@@ -34,6 +34,10 @@ from xml.sax.saxutils import escape
 
 import yaml
 
+from omnimarket.handlers.lock_environment import (
+    ensure_environment,
+    environment_fingerprint,
+)
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
 from omnimarket.handlers.rules_overlay_root_declared import declared_overlay_root
@@ -52,10 +56,13 @@ from omnimarket.handlers.scm.scm_branch_checkout import (
     pushed_revision,
     require_entry_file,
 )
-from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_registry_units.handlers.agent_wake_unit import (
     run_agent_wake,
+)
+from omnimarket.nodes.node_host_installer_registry_units.handlers.branch_install_prune import (
+    process_texts,
+    prune_branch_installs,
 )
 from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
     Applier,
@@ -185,9 +192,28 @@ def restore_previous(kept: Path, manifest: dict[str, dict[str, object]]) -> list
     return done
 
 
+def retired_unit(record: Path) -> str:
+    """The unit the install recorded at ``record`` retired, empty when there is no record or it retired none."""
+    try:
+        recorded = json.loads(record.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ""
+    return str(recorded.get("retired_unit", ""))
+
+
 STALE_INTERVALS = 3
 # The service types a systemd registry unit may declare: a timer-fired tick (the default) or a long-running service.
 SERVICE_TYPES = ("oneshot", "simple")
+# The ExecCondition program of state_writer_condition: argv is the state JSON file and the freshness bar in seconds.
+# Exit 0 only where last_tick is younger than the bar; anything else, an error included, exits 1.
+# Standard library only, so it runs on the host interpreter before any project environment.
+STATE_WRITER_PROGRAM = (
+    "import datetime as d, json, sys; "
+    "data = json.load(open(sys.argv[1])); "
+    "stamp = d.datetime.fromisoformat(str(data['last_tick']).replace('Z', '+00:00')); "
+    "stamp.tzinfo is not None or sys.exit(1); "
+    "sys.exit(int((d.datetime.now(d.timezone.utc) - stamp).total_seconds() >= int(sys.argv[2])))"
+)
 PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
 NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 # The modes that change what the host runs. A dry-run, a status read and a kickstart change nothing, so they never take the lock.
@@ -294,6 +320,27 @@ def default_hosts() -> ModelLabHostsTable:
     return resolve_lab_hosts_table()
 
 
+def _carries(source: Path, module: str) -> bool:
+    path = source.joinpath(*module.split("."))
+    return path.is_dir() or path.with_suffix(".py").is_file()
+
+
+def load_environment_extras(contract_path: Path | None = None) -> list[str]:
+    """The optional dependency groups every built unit environment carries (contract ``environment.extras``)."""
+    document = yaml.safe_load(
+        (contract_path or NODE_DIR / "contract.yaml").read_text(encoding="utf-8")
+    )
+    return [str(name) for name in (document.get("environment") or {}).get("extras", [])]
+
+
+def load_extra_branch_revisions(contract_path: Path | None = None) -> int:
+    """The number of unnamed branch-install revisions this node's contract declares an install keeps."""
+    document = yaml.safe_load(
+        (contract_path or NODE_DIR / "contract.yaml").read_text(encoding="utf-8")
+    )
+    return int(document["branch_installs"]["extra_revisions_kept"])
+
+
 SECONDS_PER_DAY = 86400
 
 
@@ -385,7 +432,9 @@ class HandlerRegistryUnits:
                 "nothing was written, loaded, unloaded or run\n"
             )
             return self.result(request, 0, out=plan_text)
-        if request.mode in ("dry-run", "install"):
+        if request.mode in ("dry-run", "install") or (
+            request.mode == "status" and unit.get("exec_condition_state_writer")
+        ):
             request = with_installed_inputs(request, unit)
         try:
             with self.install_lock(request, unit):
@@ -423,19 +472,45 @@ class HandlerRegistryUnits:
                     request = planned
                 if unit.get("kind") == "agent_wake_units":
                     project, _ = self.project_for(request, unit)
-                    return run_agent_wake(
+                    done = run_agent_wake(
                         request,
                         unit,
                         run=lambda command: self.run(list(command)),
                         project=project,
                     )
-                if unit.get("platform") == "systemd":
-                    return self.dispatch_systemd(request, unit)
-                return self.dispatch(request, unit)
+                elif unit.get("platform") == "systemd":
+                    done = self.dispatch_systemd(request, unit)
+                else:
+                    done = self.dispatch(request, unit)
+                return self.after_install(request, done)
         except InstallInProgressError as exc:
             return self.result(request, EXIT_INSTALL_IN_PROGRESS, error=f"{exc}\n")
         except (OSError, ValueError) as exc:
             return self.result(request, 1, error=f"{exc}\n")
+
+    def after_install(
+        self, request: ModelRegistryUnitsRequest, result: ModelRegistryUnitsResult
+    ) -> ModelRegistryUnitsResult:
+        """After a successful install, remove the unit's superseded branch-install revision folders."""
+        if request.mode != "install" or result.status != "success":
+            return result
+        root = Path(request.registry_root)
+        states = {entry for entry in (root / ".onex_state").glob("*") if entry.is_dir()}
+        states |= {
+            root / str(declared["state_directory"])
+            for declared in self.units.values()
+            if declared.get("state_directory")
+        }
+        removed = prune_branch_installs(
+            registry_root=root,
+            home=Path(request.home),
+            unit=request.unit,
+            installed=Path(result.project),
+            state_directories=sorted(states),
+            extra_revisions=load_extra_branch_revisions(),
+            run=self.run,
+        )
+        return result.model_copy(update={"stdout": result.stdout + removed})
 
     @contextmanager
     def install_lock(
@@ -869,14 +944,22 @@ class HandlerRegistryUnits:
         rendered = [
             f"{name}={value}" for name, value in self.environment(request, unit).items()
         ]
-        # OMN-19998: ``uv run`` syncs <project>/.venv in place, and a process importing mid-sync fails with
-        # ModuleNotFoundError. A project with a lock gets its environment built beside the live one and swapped in; the
-        # probe then runs against it without syncing.
-        managed = fingerprint(project, python) is not None
+        # OMN-28506: ``uv run`` syncs <project>/.venv in place, and a process importing mid-sync fails with
+        # ModuleNotFoundError. A project with a lock runs from an environment built once for that lock, which ``.venv``
+        # links to; the probe then runs against it without syncing.
+        managed = environment_fingerprint(project, python) is not None
         if managed:
-            failed = refresh_aside(self.run, uv, python, project)
-            if failed is not None:
-                return failed
+            built = ensure_environment(
+                self.run,
+                uv,
+                python,
+                project,
+                programs=self.unit_programs(project),
+                processes=lambda: process_texts(self.run, Path("/proc")),
+                extras=load_environment_extras(),
+            )
+            if built.cause:
+                return subprocess.CompletedProcess([uv, "sync"], 1, "", built.cause)
         live = canonical and (project / ".venv" / "bin" / "python").exists()
 
         def check(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -906,6 +989,34 @@ class HandlerRegistryUnits:
             return probe
         # The unit's install proof is also one pass that must exit 0: a unit whose inputs do not exist on this host is not loaded.
         return check(list(pass_argv))
+
+    def unit_programs(self, project: Path) -> list[str]:
+        """The modules the units start that this project carries, with the workers a unit's own contract declares."""
+        source = project / "src"
+        found: set[str] = set()
+        for unit in self.units.values():
+            module = str(unit.get("module") or "")
+            parts = module.split(".")
+            if not module or not _carries(source, module):
+                continue
+            found.add(module)
+            for end in range(len(parts), 1, -1):
+                contract = source.joinpath(*parts[:end]) / "contract.yaml"
+                if not contract.is_file():
+                    continue
+                document = yaml.safe_load(contract.read_text(encoding="utf-8")) or {}
+                worker = document.get("worker") or {}
+                declared = [
+                    worker.get("module"),
+                    *(e.get("module") for e in worker.get("also_serves") or []),
+                ]
+                found.update(
+                    str(name)
+                    for name in declared
+                    if name and _carries(source, str(name))
+                )
+                break
+        return sorted(found)
 
     def config_target(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
@@ -1099,6 +1210,11 @@ class HandlerRegistryUnits:
         if unit.get("exec_condition_active_unit"):
             raise ValueError(
                 f"{unit['label']} declares exec_condition_active_unit {unit['exec_condition_active_unit']!r}; "
+                "launchd units do not support an exec condition, declare it on a systemd unit"
+            )
+        if unit.get("exec_condition_state_writer"):
+            raise ValueError(
+                f"{unit['label']} declares exec_condition_state_writer; "
                 "launchd units do not support an exec condition, declare it on a systemd unit"
             )
         if unit.get("service_type"):
@@ -1460,6 +1576,73 @@ class HandlerRegistryUnits:
             )
         return f"\nExecCondition=/usr/bin/systemctl --user -q is-active {declared}"
 
+    def state_writer_condition(
+        self,
+        request: ModelRegistryUnitsRequest,
+        unit: dict[str, Any],
+        root: Path,
+        python: str,
+    ) -> str:
+        """The ExecCondition line of a unit that declares ``exec_condition_state_writer``, else nothing.
+
+        The pass runs while the state file's ``last_tick`` is younger than ``max_age_s``; a missing,
+        unreadable or stale state file exits 1, which systemd treats as a skipped start. Several hosts
+        run the watcher serve unit and one of them writes the state, so only the host the request's
+        ``watcher_serve_host`` names renders the unit: the install is refused anywhere else.
+        """
+        declared = unit.get("exec_condition_state_writer")
+        if declared is None:
+            return ""
+        state_path = declared.get("state_path") if isinstance(declared, dict) else None
+        max_age = declared.get("max_age_s") if isinstance(declared, dict) else None
+        if (
+            not isinstance(state_path, str)
+            or not state_path
+            or type(max_age) is not int
+        ):
+            raise ValueError(
+                f"{unit['label']} declares exec_condition_state_writer {declared!r}; "
+                "it must name a state_path and a whole max_age_s"
+            )
+        serve = request.watcher_serve_host.strip()
+        host = (request.host_name or request.ledger_host_name).strip()
+        if not serve or not host:
+            raise ValueError(
+                f"{unit['label']} declares exec_condition_state_writer: the install needs "
+                "watcher_serve_host (--watcher-serve-host or ONEX_PR_WATCHER_SERVE_HOST) "
+                "and host_name (--host-name or ledger_host_name)"
+            )
+        destination = serve.rsplit("@", 1)[-1]
+        if destination != host:
+            # The table is read only when the serve host's plain destination does not already
+            # equal this install's host.
+            try:
+                table = self.hosts()
+            except NodeOverlayError as exc:
+                raise ValueError(f"the lab host table cannot be read: {exc}") from exc
+            row = next((row for row in table.hosts if row.name == host), None)
+            candidates = (
+                (row.target, *row.fallback_targets, *row.hostnames)
+                if row is not None
+                else ()
+            )
+            if destination not in tuple(
+                candidate.rsplit("@", 1)[-1] for candidate in candidates
+            ):
+                raise ValueError(
+                    f"{unit['label']} runs only on the declared watcher serve host {serve}; "
+                    f"this install is for {host}"
+                )
+        words = [
+            python,
+            "-c",
+            STATE_WRITER_PROGRAM,
+            str(root / state_path),
+            str(max_age),
+        ]
+        quoted = " ".join(f'"{self.systemd_value(word)}"' for word in words)
+        return f"\nExecCondition={quoted}"
+
     @staticmethod
     def cpu_quota(unit: dict[str, Any]) -> str:
         """The CPUQuota line of a systemd unit that declares ``cpu_quota_percent``, else nothing.
@@ -1584,7 +1767,10 @@ class HandlerRegistryUnits:
         service = service.replace("__STORE_READER__", self.store_reader(request, unit))
         service = service.replace(
             "__KILL_MODE__",
-            self.kill_mode(unit) + self.cpu_quota(unit) + self.exec_condition(unit),
+            self.kill_mode(unit)
+            + self.cpu_quota(unit)
+            + self.exec_condition(unit)
+            + self.state_writer_condition(request, unit, root, python),
         )
         service = service.replace("__SERVICE_TYPE__", self.service_type_lines(unit))
         service = service.replace(
@@ -1604,6 +1790,22 @@ class HandlerRegistryUnits:
                 f"{unit['label']} template leaves {left.group(0)} unfilled"
             )
         return service, timer
+
+    def restore_retired(
+        self, request: ModelRegistryUnitsRequest, retired: str
+    ) -> ModelRegistryUnitsResult:
+        """Enable and start the unit an install retired; nothing to do when it retired none."""
+        if not retired:
+            return self.result(request, 0)
+        done = self.run(["systemctl", "--user", "enable", "--now", f"{retired}.timer"])
+        if done.returncode:
+            return self.result(
+                request,
+                done.returncode,
+                out=done.stdout,
+                error=f"the retired {retired}.timer could not be enabled again:\n{done.stderr}",
+            )
+        return self.result(request, 0, out=f"enabled {retired}.timer again\n")
 
     def dispatch_systemd(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
@@ -1628,21 +1830,27 @@ class HandlerRegistryUnits:
             )
         if request.mode == "uninstall":
             stopped = self.run([*systemctl, "disable", "--now", f"{label}.timer"])
+            retired = retired_unit(record)
             service_path.unlink(missing_ok=True)
             timer_path.unlink(missing_ok=True)
             self.run([*systemctl, "daemon-reload"])
             # A unit that failed before its removal stays on `systemctl --user --failed` until its mark is reset;
             # a refusal is ignored, the removal has already happened (OMN-23961).
             self.run([*systemctl, "reset-failed", f"{label}.service", f"{label}.timer"])
+            back = self.restore_retired(request, retired)
+            if back.exit_code:
+                return back
             return self.result(
                 request,
                 0,
                 out=stopped.stdout
-                + f"removed {label} (state under {state} is left in place)\n",
+                + f"removed {label} (state under {state} is left in place)\n"
+                + back.stdout,
             )
         if request.mode == "rollback":
             kept, manifest = read_previous(state, request.unit)
             self.run([*systemctl, "disable", "--now", f"{label}.timer"])
+            retired = retired_unit(record)
             restored = restore_previous(kept, manifest)
             self.run([*systemctl, "daemon-reload"])
             if timer_path.exists():
@@ -1655,8 +1863,15 @@ class HandlerRegistryUnits:
                             out=started.stdout,
                             error=f"the previous {label} was put back and systemctl {verb} refused it:\n{started.stderr}",
                         )
+            back = self.restore_retired(
+                request, "" if retired_unit(record) == retired else retired
+            )
+            if back.exit_code:
+                return back
             return self.result(
-                request, 0, out=f"rolled back {label}: {'; '.join(restored)}\n"
+                request,
+                0,
+                out=f"rolled back {label}: {'; '.join(restored)}\n" + back.stdout,
             )
         if request.mode == "status":
             return self.status_systemd(request, unit, evidence, record)
@@ -1675,11 +1890,24 @@ class HandlerRegistryUnits:
         declared_files = self.declared_file_writes(request, unit)
         config_path = self.config_target(request, unit)
         config = self.config_text(request, unit)
+        retired = retired_unit(record)
+        if request.retire_unit:
+            if request.retire_unit == label:
+                raise ValueError(f"retire_unit names the unit being installed: {label}")
+            if not (unit_dir / f"{request.retire_unit}.timer").exists():
+                raise ValueError(
+                    f"retire_unit: no {request.retire_unit}.timer under {unit_dir}; nothing was installed"
+                )
         if request.mode == "dry-run":
             return self.result(
                 request,
                 0,
                 out=text
+                + (
+                    f"\nwould disable {request.retire_unit}.timer\n"
+                    if request.retire_unit
+                    else ""
+                )
                 + "".join(
                     f"\ndeclared file {path}:\n{body}"
                     for path, body, _mode in declared_files
@@ -1711,16 +1939,31 @@ class HandlerRegistryUnits:
             path: (path.read_bytes() if path.exists() else None)
             for path in (service_path, timer_path)
         }
+        drop_ins = {
+            f"drop_in_{name}": unit_dir / f"{label}.service.d" / name
+            for name in unit.get("retired_drop_ins") or []
+        }
+        for path in drop_ins.values():
+            if path.is_file():
+                previous[path] = path.read_bytes()
         changed = (
             previous[service_path] != service.encode()
             or previous[timer_path] != timer.encode()
+            or any(path.is_file() for path in drop_ins.values())
         )
         if changed:
             keep_previous(
                 state,
                 request.unit,
-                {"service": service_path, "timer": timer_path, "record": record},
+                {
+                    "service": service_path,
+                    "timer": timer_path,
+                    "record": record,
+                    **drop_ins,
+                },
             )
+        for path in drop_ins.values():
+            path.unlink(missing_ok=True)
         for path, body in ((service_path, service), (timer_path, timer)):
             staged = path.with_name(f".{path.name}.staged")
             staged.write_text(body, encoding="utf-8")
@@ -1773,10 +2016,27 @@ class HandlerRegistryUnits:
                     revision=revision,
                     canonical=canonical,
                 )
+        retired_line = ""
+        if request.retire_unit:
+            old_timer = f"{request.retire_unit}.timer"
+            done = self.run([*systemctl, "disable", "--now", old_timer])
+            if done.returncode:
+                return self.result(
+                    request,
+                    done.returncode,
+                    out=done.stdout,
+                    error=f"{label} is installed but {old_timer} could not be disabled:\n{done.stderr}",
+                    project=project,
+                    revision=revision,
+                    canonical=canonical,
+                )
+            retired = request.retire_unit
+            retired_line = f"disabled {old_timer} (its files are kept; --uninstall or --rollback enables it again)\n"
         record.write_text(
             json.dumps(
                 {
                     "unit": request.unit,
+                    "retired_unit": retired,
                     "label": label,
                     "platform": "systemd",
                     "project": str(project),
@@ -1799,7 +2059,8 @@ class HandlerRegistryUnits:
             0,
             out=f"installed {label}.timer: {unit['schedule']['description']}, runs {unit['module']} from {project} at "
             f"{revision}, heartbeat {evidence}, logs in {state}\n"
-            + (f"{label}.timer is held: left stopped\n" if held else ""),
+            + (f"{label}.timer is held: left stopped\n" if held else "")
+            + retired_line,
             rendered=text,
             project=project,
             revision=revision,

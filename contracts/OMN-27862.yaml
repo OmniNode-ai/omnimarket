@@ -25,6 +25,12 @@ context:
         proposed_by: "lane=q-tracker-omn-27862"
         accepted_by: "lane=q-tracker-omn-27862"
         accepted_at: "2026-12-24T01:59:33Z"
+    dod-omn27862-repair-on-last-attempt:
+      - label: "AC1"
+        criterion_hash: "c46a5890c459617e5c896e04fa8488e214c6baea1a327d09d4e3b693e85c8887"
+        proposed_by: "lane=q-tracker-omn-27862"
+        accepted_by: "lane=q-tracker-omn-27862"
+        accepted_at: "2026-12-25T15:15:06Z"
 requirements:
   - id: "req-omn27862-site-overlap-repair"
     statement: "A declared-site refusal of another ticket's open pull request is repaired in the brief and the line is sent again."
@@ -53,6 +59,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -k draft_site"
+        cwd: "."
+  - id: "dod-omn27862-repair-on-last-attempt"
+    description: "judge() over the declared-site refusal on a line's last allowed attempt returns an uncounted release with cites-pr added, and ends refuse once every named pull request is cited. At the merge base the line ends refused with the brief unchanged."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -k site_overlap_is_cited_on_the_last_attempt"
         cwd: "."
   - id: "dod-omn27862-integration-proof"
     description: "On a lab host, at the pushed sha, the two focused tests run through the lab work runner; hosted CI holds no lab bus, so only the local Done gate runs this unbound check. AC3, the reading of the running fill after install, is left to the lane's TERMINAL."

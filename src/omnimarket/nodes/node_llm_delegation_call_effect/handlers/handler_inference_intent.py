@@ -53,6 +53,10 @@ from omnimarket.handlers.delegation_call_budget_reader import (
 from omnimarket.handlers.delegation_thinking_control import (
     REASONING_ONLY_TRUNCATION_ERROR_MESSAGE,
 )
+from omnimarket.handlers.delegation_tool_format_control import (
+    is_unexpected_tool_format_answer,
+    with_no_tools_note,
+)
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -285,6 +289,14 @@ def _wire_failure_class(exc: Exception) -> CoreDelegationFailureClass | None:
 
 class ProviderThrottledError(RuntimeError):
     """The provider answered HTTP 429, keeping its existing error text (OMN-20555)."""
+
+
+class UnexpectedToolFormatError(RuntimeError):
+    """The server refused the model's output as an unexpected tool format (OMN-18925).
+
+    The message leads with the class value, which is how the orchestrator, that
+    receives only the text, gives it its own failure reason.
+    """
 
 
 class ModelListUnavailableError(RuntimeError):
@@ -1122,6 +1134,51 @@ class HandlerInferenceIntent:
         api_key: str | None,
         credential_source: EnumCredentialSource | None,
     ) -> ModelInferenceResponseData:
+        """Call the provider, asking the same model once more after a tool call.
+
+        OMN-18925. The second request says that no tools exist. It runs inside
+        what is left of the first call's time limit; with too little left to
+        hold a call, the first failure stands.
+        """
+        started = time.monotonic()
+        limit = _resolve_effective_timeout(intent)
+        try:
+            return self._post_llm(
+                intent, call_id, api_key=api_key, credential_source=credential_source
+            )
+        except UnexpectedToolFormatError:
+            remaining = limit - (time.monotonic() - started)
+            retry = intent.model_copy(
+                update={
+                    "system_prompt": with_no_tools_note(intent.system_prompt),
+                    "timeout_seconds": remaining,
+                }
+            )
+            if _resolve_effective_timeout(retry) > remaining:
+                raise
+            logger.warning(
+                "re-asking the same model without tools after %s: model=%s "
+                "remaining_seconds=%.3f correlation_id=%s",
+                EnumDelegationFailureClass.UNEXPECTED_TOOL_FORMAT.value,
+                intent.model,
+                remaining,
+                intent.correlation_id,
+            )
+            response = self._post_llm(
+                retry, call_id, api_key=api_key, credential_source=credential_source
+            )
+            return response.model_copy(
+                update={"latency_ms": int((time.monotonic() - started) * 1000)}
+            )
+
+    def _post_llm(
+        self,
+        intent: ModelInferenceIntent,
+        call_id: str,
+        *,
+        api_key: str | None,
+        credential_source: EnumCredentialSource | None,
+    ) -> ModelInferenceResponseData:
         # OMN-13215: every tier (including the ceiling) executes through this single
         # canonical HTTP inference path. The endpoint URL is the COMPLETE verbatim
         # URL resolved per-tier from the routing contract + overlay. A non-HTTP
@@ -1295,6 +1352,13 @@ class HandlerInferenceIntent:
                 if provider_said_do_not_retry(exc.response.headers)
                 else str
             )
+            if is_unexpected_tool_format_answer(
+                exc.response.status_code, exc.response.text
+            ):
+                raise UnexpectedToolFormatError(
+                    f"{EnumDelegationFailureClass.UNEXPECTED_TOOL_FORMAT.value}: "
+                    + keep(_provider_http_error_message(exc, sent_keys))
+                ) from exc
             if refusal is EnumDelegationFailureClass.RATE_LIMITED:
                 raise ProviderThrottledError(
                     keep(_provider_http_error_message(exc, sent_keys))

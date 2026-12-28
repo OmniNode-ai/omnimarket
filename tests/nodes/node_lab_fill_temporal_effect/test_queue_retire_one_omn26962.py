@@ -140,6 +140,8 @@ def test_a_held_line_is_retired_and_activate_all_does_not_bring_it_back(
     lab.queue.enqueue_documents(
         {"q-held": lab.queue.document(LANE) or ""},
         held=True,
+        hold_reason="not yet",
+        held_until=datetime.now(UTC) + timedelta(days=1),
     )
     code, out, _ = lab.retire(lane="q-held")
     assert (code, json.loads(out)["was"]) == (0, "held")
