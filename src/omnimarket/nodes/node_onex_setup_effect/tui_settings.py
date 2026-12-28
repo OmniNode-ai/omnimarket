@@ -50,6 +50,13 @@ from omnimarket.nodes.node_onex_setup_effect.cli_state_names import STATE_OFF, S
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import theme_label
 from omnimarket.nodes.node_onex_setup_effect.cli_welcome_motion import MotionSwitch
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page import (
+    followed,
+)
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_settings_page import (
+    ModelSetupSettingsRead,
+    ModelSetupSettingsSeen,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
 from omnimarket.nodes.node_onex_setup_effect.tui_base import (
@@ -69,8 +76,6 @@ from omnimarket.nodes.node_onex_setup_effect.tui_output import (
     _code_colours,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_tabs import (
-    _SIGNED_OUT_LINE,
-    _UNCONFIRMED_LINE,
     KeysScreen,
     SignInScreen,
     _TabbedScreen,
@@ -338,6 +343,20 @@ class SettingsScreen(ModalScreen[None]):
         self._show_notifications()
         self.run_worker(self._read(None), exclusive=True, group="settings")
 
+    _seen = ModelSetupSettingsSeen()
+
+    def follow(self, now: tuple[str, str | None]) -> None:
+        """Read the page again when another window changed the environment or account
+        it shows (OMN-27629 AC13); a read or switch under way ends first."""
+        if any(
+            w.group == "settings" and w.node is self and not w.is_finished
+            for w in self.workers
+        ):
+            return
+        self._seen, read_again = followed(self._seen, now)
+        if read_again:
+            self.run_worker(self._read(None), exclusive=True, group="settings")
+
     def on_resize(self) -> None:
         """Below 30 rows no blank row around the title (item 40), and the
         Local work line gives way to the Cloud work line (OMN-27629)."""
@@ -373,6 +392,8 @@ class SettingsScreen(ModalScreen[None]):
             words = "settings_switch_failed"
             if environment is None:
                 self.query_one("#saccount", Static).update("")
+                if self._seen.drawn:  # blank now: whatever comes next is read
+                    self._draws(("", None))
                 words = "settings_read_failed"
                 if cast("OnexApp", self.app).sign_command_failed("settings"):
                     words += "_again"
@@ -383,6 +404,10 @@ class SettingsScreen(ModalScreen[None]):
         if environment is not None:
             cast("OnexApp", self.app).refresh_status_soon()
 
+    def _draws(self, shown: tuple[str, str | None]) -> None:
+        """The page shows this environment and account now."""
+        self._seen = self._seen.model_copy(update={"drawn": shown})
+
     def _settings_note(self, text: Text) -> None:
         """A note above the panels, taking no row when there is none (item 38)."""
         note = self.query_one("#snote", Static)
@@ -390,17 +415,15 @@ class SettingsScreen(ModalScreen[None]):
         note.display = bool(text.plain.strip())
 
     async def _show(self, view: Mapping[str, object], said: list[str]) -> None:
-        account = view.get("account") or _say("header_signed_out")
-        current = str(view.get("environment") or "")
-        label = view.get("environment_label")
+        page = cast("OnexApp", self.app).settings_page.handle(
+            ModelSetupSettingsRead(view=view, said=tuple(said), team_run=team_run())
+        )
+        account = page.account or _say("header_signed_out")
         self.query_one("#saccount", Static).update(
             _say("settings_email", account=account)
         )
         self.query_one("#senvironment", SettingRow).update(
-            _say(
-                "settings_environment",
-                environment=f"{current} ({label})" if label else current,
-            )
+            _say("settings_environment", environment=page.environment_shown)
         )
         self.query_one("#sdashboard", SettingRow).update(
             _say("settings_dashboard", dashboard=view.get("dashboard") or "")
@@ -411,8 +434,9 @@ class SettingsScreen(ModalScreen[None]):
             _say("settings_cloud_ready" if ready else "settings_cloud_setup")
         )
         self.query_one("#settings-cloud", Button).display = not ready
+        self._draws((page.environment, page.account))
         # Signed out, the button signs in; signed in, it signs out.
-        self._signed_out = not view.get("account")
+        self._signed_out = not page.account
         set_button_words(
             self.query_one("#settings-signout", Button),
             _say("settings_sign_in" if self._signed_out else "settings_sign_out"),
@@ -420,34 +444,15 @@ class SettingsScreen(ModalScreen[None]):
         self.query_one("#stheme", SettingRow).update(
             _say("settings_theme", theme=theme_label(self.app.theme))
         )
-        notes = []
-        for line in said:
-            if line.isprintable() and _SIGNED_OUT_LINE.fullmatch(line):
-                notes.append(line)
-            elif line.startswith(_UNCONFIRMED_LINE):
-                _LOG.debug("settings: %s", line)
-                notes.append(_say("settings_sign_out_unconfirmed"))
-        self._settings_note(Text("\n".join(notes)))
+        self._settings_note(Text("\n".join(page.notes)))
         envs = self.query_one("#senvs", Horizontal)
         await envs.remove_children()
-        names = view.get("environments")
-        others = [
-            str(name)
-            for name in (names if isinstance(names, list) else [])
-            if name != current
-        ]
-        # OMN-27629: customers on prod see no switch; the team picks with
-        # onex --dev / --staging, which rules the whole run, so no switch then
-        # either. Someone left on another environment gets the way back.
-        if team_run() or current == "prod":
-            others = []
-        listed = names if isinstance(names, list) else []
-        self.query_one("#senvironment", SettingRow).display = len(listed) > 1
-        if others:
+        self.query_one("#senvironment", SettingRow).display = page.environment_listed
+        if page.others:
             switch = Static(_say("settings_switch"))
             switch.styles.width = setting_column()  # buttons in the values' column
             await envs.mount(switch)
-            await envs.mount_all(Button(name, id=f"env-{name}") for name in others)
+            await envs.mount_all(Button(name, id=f"env-{name}") for name in page.others)
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:
         button = event.button.id or ""

@@ -94,6 +94,12 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
     on_daemon_thread,
     stop_and_reap_running,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch import (
+    header_name,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page import (
+    HandlerSetupSettingsPage,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.project_files import (
     file_to_explain,
     files_of,
@@ -127,7 +133,6 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     TestedCatalog,
     ThemeStore,
     _find_attempts,
-    _header_account,
     _hosted,
     _last_json_object,
     _last_line,
@@ -196,6 +201,8 @@ class ProtocolSignIn(Protocol):
 class OnexApp(ToastApp):
     """What the onex TUI knows and does. Its pages know it by this class; ``OnexTui`` adds
     what opens them."""
+
+    settings_page: HandlerSetupSettingsPage
 
     def watch_theme(self, name: str) -> None:
         """A theme change brings that theme's own choice of background."""
@@ -707,8 +714,17 @@ class OnexApp(ToastApp):
         states["settings"] = SectionState(str(self.theme).removeprefix("onex-"))
         return states
 
+    #: The signed-in name read last.
+    _named: str = ""
+
     def person(self) -> str:
-        return signed_in_name() or ""
+        """The signed-in name, "" when it cannot be read.
+
+        The saved name is of the environment chosen now: after a switch in another
+        window, the name stays with the badge until both change (OMN-27629 AC13)."""
+        if run_environment()[0] == self._environment[0]:
+            self._named = signed_in_name() or ""
+        return self._named
 
     def account_words(self) -> tuple[str, str]:
         """Who is signed in, for the right of the tab row, and its colour;
@@ -1321,11 +1337,7 @@ class OnexApp(ToastApp):
         """The signed-in name at the top right, green; muted words when signed out.
         OMN-27629 C6: DEV or STAGING before it off prod, nothing on prod."""
         tone = "success" if self._status.signed_in else "muted"
-        shown = _header_account(self._status) or ""
-        if self._status.signed_in:
-            shown = signed_in_name() or shown
-        if len(shown) > _NAME_CELLS:
-            shown = _say("name_cut", shown=shown[: _NAME_CELLS - 1])
+        shown = header_name(self._status, self.person, _NAME_CELLS)
         who = Text(shown, style=_style(tone))
         badge = badge_for(self._environment[0])
         if not badge:
@@ -1345,6 +1357,13 @@ class OnexApp(ToastApp):
 
     def busy(self) -> bool:
         return self._active_task is not None
+
+    def _task_over(self) -> None:
+        """No task runs now: show at once what another window changed meanwhile, the
+        person together with the environment (OMN-27629 AC13)."""
+        self._active_task = None
+        if self.is_running:
+            self.sync_gate()
 
     def _esc_cancels(self) -> bool:
         """Whether Esc is for the task that runs, with no page or menu to close first."""
