@@ -194,7 +194,12 @@ def unexcused_failure(
                 continue
             if any(_stands_for(token, name) for name in head_names):
                 marks.add("HEAD")
-            if any(_stands_for(token, name) for name in base_names):
+            # A base name excuses a failure, so a word too long to name a commit stands only for itself.
+            if any(
+                token == name
+                or (max(len(token), len(name)) <= 40 and _stands_for(token, name))
+                for name in base_names
+            ):
                 marks.add("BASE")
         if re.search(rule.lab_known_bad, part):
             marks.add("KNOWN_BAD")

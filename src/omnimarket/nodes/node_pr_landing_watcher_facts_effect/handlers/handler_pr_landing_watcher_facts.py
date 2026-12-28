@@ -48,7 +48,6 @@ from omnimarket.models.landing_decision import (
 )
 from omnimarket.models.model_lab_line_rule import (
     ModelLabLineRule,
-    load_lab_line_rule,
 )
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_errors import (
@@ -142,7 +141,9 @@ def _newest_lab_head(
     texts: Sequence[str], lab_rule: ModelLabLineRule | None
 ) -> tuple[str | None, bool]:
     """(the head the newest Lab line names, whether it records a pass) over texts ordered oldest first."""
-    rule = lab_rule or load_lab_line_rule()
+    if lab_rule is None:
+        # The older rule lacks the check on the head's own words, so there is no fallback to it.
+        raise WatcherFactsSourceError("no lab_rule was handed to the mapping")
     named, passed = None, False
     for text in texts:
         lines = text.splitlines()
@@ -152,7 +153,7 @@ def _newest_lab_head(
                 continue
             m = _LAB_HEAD.search(lab.group("rest"))
             named = m.group("sha") if m else None
-            passed = rule.passes(rule.records(lines, at))
+            passed = lab_rule.passes(lab_rule.records(lines, at))
     return named, passed
 
 

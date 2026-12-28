@@ -32,6 +32,9 @@ from omnimarket.models.goal_scope_admission import (
 from omnimarket.nodes.node_goal_scope_admission_compute.handlers.handler_goal_scope_admission import (
     HandlerGoalScopeAdmission,
 )
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubOperation,
     ModelGithubCheckRunFact,
@@ -148,6 +151,7 @@ def _produce(
         publisher=publisher,
         now=lambda: tick + timedelta(seconds=1),
         goal_admission=_Goal() if goal is None else goal,
+        lab_rule=load_head_lab_line_rule(),
     ).handle(ModelWatcherFactsRequest(correlation_id=uuid4()))
     return [
         event.model_dump(mode="json")

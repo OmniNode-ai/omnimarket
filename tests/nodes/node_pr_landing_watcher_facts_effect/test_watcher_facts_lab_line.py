@@ -22,6 +22,9 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_l
     InMemoryLandingFactsSink,
     map_watcher_state,
 )
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_errors import (
+    WatcherFactsSourceError,
+)
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
     InMemoryWatcherStateSource,
 )
@@ -88,13 +91,17 @@ REQ = {"omnimarket:dev": ["lint"]}
 
 
 def _kinds(state: dict[str, object], lab: dict[str, list[str]] | None) -> list[str]:
-    facts = map_watcher_state(state, _overlay(), REQ, lab)
+    facts = map_watcher_state(
+        state, _overlay(), REQ, lab, lab_rule=load_head_lab_line_rule()
+    )
     return [a.kind.value for a in decide_landing(facts).actions]
 
 
 def test_body_lab_line_naming_an_older_head_with_comments_read_is_not_merged() -> None:
     state = _state(f"Lab: host h1, head={OLD}, ran tests, passed")
-    facts = map_watcher_state(state, _overlay(), REQ, {KEY: []})
+    facts = map_watcher_state(
+        state, _overlay(), REQ, {KEY: []}, lab_rule=load_head_lab_line_rule()
+    )
     assert facts.prs[0].lab_line is not None
     assert facts.prs[0].lab_line.named_head == OLD
     assert "merge" not in _kinds(state, {KEY: []})
@@ -103,7 +110,9 @@ def test_body_lab_line_naming_an_older_head_with_comments_read_is_not_merged() -
 def test_a_newer_comment_lab_line_naming_the_head_wins_over_the_body() -> None:
     state = _state(f"Lab: host h1, head={OLD}, passed")
     comments = {KEY: [f"Lab: head={HEAD} host h1 passed"]}
-    facts = map_watcher_state(state, _overlay(), REQ, comments)
+    facts = map_watcher_state(
+        state, _overlay(), REQ, comments, lab_rule=load_head_lab_line_rule()
+    )
     assert facts.prs[0].lab_line is not None
     assert facts.prs[0].lab_line.named_head == HEAD
     assert "merge" in _kinds(state, comments)
@@ -116,13 +125,17 @@ def test_body_lab_line_naming_the_head_merges_with_comments_unread() -> None:
 
 def test_older_head_with_comments_unread_leaves_the_fact_unread_not_asserted() -> None:
     state = _state(f"Lab: host h1, head={OLD}, passed")
-    facts = map_watcher_state(state, _overlay(), REQ)
+    facts = map_watcher_state(
+        state, _overlay(), REQ, lab_rule=load_head_lab_line_rule()
+    )
     assert facts.prs[0].lab_line is None
 
 
 def test_no_lab_line_anywhere_with_comments_read_is_needs_proof() -> None:
     state = _state("just a body")
-    facts = map_watcher_state(state, _overlay(), REQ, {KEY: ["unrelated"]})
+    facts = map_watcher_state(
+        state, _overlay(), REQ, {KEY: ["unrelated"]}, lab_rule=load_head_lab_line_rule()
+    )
     assert facts.prs[0].lab_line is not None
     assert facts.prs[0].lab_line.named_head is None
 
@@ -136,7 +149,9 @@ def test_ac7_a_lab_line_at_the_head_with_no_pass_is_not_counted(
 ) -> None:
     state = _state(f"Lab: host h1, head={HEAD}, exit 0, {observed}")
     lab: dict[str, list[str]] | None = {KEY: []} if comments_read else None
-    facts = map_watcher_state(state, _overlay(), REQ, lab)
+    facts = map_watcher_state(
+        state, _overlay(), REQ, lab, lab_rule=load_head_lab_line_rule()
+    )
     assert facts.prs[0].lab_line is not None
     assert facts.prs[0].lab_line.named_head is None
     assert "merge" not in _kinds(state, lab)
@@ -172,3 +187,13 @@ def test_lab_line_head_failure_is_read_by_the_rule_the_pass_is_handed(
     ).handle(ModelWatcherFactsRequest(correlation_id=UUID(int=1)))
     lab_line = sink.written[0].prs[0].lab_line
     assert (lab_line is not None and lab_line.named_head == HEAD) is counted
+
+
+@pytest.mark.parametrize("comments", [None, {KEY: []}], ids=["unread", "read"])
+def test_lab_line_head_failure_mapping_refuses_without_the_rule(
+    comments: dict[str, list[str]] | None,
+) -> None:
+    """Without the rule the mapping must not fall back to the one that lacks the head check."""
+    state = _state(f"Lab: host h1, head={HEAD}, exit 0; exit_code=1")
+    with pytest.raises(WatcherFactsSourceError, match="lab_rule"):
+        map_watcher_state(state, _overlay(), REQ, comments)

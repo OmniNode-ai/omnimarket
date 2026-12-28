@@ -56,6 +56,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/models/test_lab_line_head_clause.py -q --no-cov -n 0 -p no:randomly -k lab_line_control_red
         cwd: .
+  - id: dod-omn28654-name-length-and-handed-rule
+    description: >-
+      A name too short or too long to name a commit excuses no failure, and the watcher facts mapping refuses to read a
+      Lab line without the rule it is handed.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/models/test_lab_line_head_clause.py tests/nodes/node_pr_landing_watcher_facts_effect/test_watcher_facts_lab_line.py -q --no-cov -n 0 -p no:randomly -k 'commit_name_length or mapping_refuses_without_the_rule'
+        cwd: .
   - id: dod-omn28654-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the

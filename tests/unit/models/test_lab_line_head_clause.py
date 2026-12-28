@@ -210,3 +210,98 @@ def test_lab_line_head_failure_is_held_by_the_watcher_facts_composer(
     rule = handed["lab_rule"]
     assert not rule.passes(lab("exit 0; exit_code=1"))
     assert rule.passes(lab("exit 0; 3 failed at the merge base"))
+
+
+B = "1234567890abcdef1234567890abcdef12345678"
+# A second commit that shares its first seven characters with the head.
+TWIN = S7 + "0" * 33
+
+
+def about(base: str, token: str) -> str:
+    """A failed clause that today's rule excuses, so only the name in it says whose it is."""
+    return lab(f"exit 0; base={base} passed; {token} failed before publishing")
+
+
+@pytest.mark.parametrize(
+    ("base", "token"),
+    [
+        (B, B[:7]),
+        (B, B[:8]),
+        (B, B),
+        (B, B[:7].upper()),
+        (B.upper(), B[:7]),
+        (B[:7], B),
+        (B[:8], B),
+        (TWIN, TWIN[:8]),
+    ],
+    ids=[
+        "seven",
+        "eight",
+        "forty",
+        "capital_token",
+        "capital_given",
+        "given_seven",
+        "given_eight",
+        "apart_from_the_head_at_eight",
+    ],
+)
+def test_lab_line_control_red_commit_name_length_names_the_base(
+    base: str, token: str
+) -> None:
+    assert passed(about(base, token))
+
+
+@pytest.mark.parametrize(
+    ("base", "token"),
+    [
+        (B, B[:6]),
+        (B[:6], B),
+        (B, f"{B}f"),
+        (f"{B}f", B[:7]),
+        (TWIN, S7),
+    ],
+    ids=[
+        "six",
+        "given_six",
+        "forty_one",
+        "given_forty_one",
+        "prefix_of_two_heads",
+    ],
+)
+def test_lab_line_head_failure_commit_name_length_names_no_base(
+    base: str, token: str
+) -> None:
+    assert not passed(about(base, token))
+
+
+@pytest.mark.parametrize(
+    "token",
+    [H[:7], H[:8], H, H[:7].upper(), f"{H}f"],
+    ids=["seven", "eight", "forty", "capitals", "forty_one"],
+)
+def test_lab_line_head_failure_commit_name_length_names_the_head(token: str) -> None:
+    assert not passed(lab(f"exit 0; {token} failed at the merge base"))
+
+
+def test_lab_line_control_red_commit_name_length_six_is_not_the_head() -> None:
+    assert passed(lab(f"exit 0; {H[:6]} failed at the merge base"))
+
+
+@pytest.mark.parametrize(
+    ("name", "names_the_head"),
+    [
+        (H[:1], False),
+        (H[:6], False),
+        (H[:7], True),
+        (H[:8], True),
+        (H, True),
+        (H.upper(), True),
+        (f"{H}f", False),
+    ],
+    ids=["one", "six", "seven", "eight", "forty", "capitals", "forty_one"],
+)
+def test_lab_line_head_failure_commit_name_length_of_the_lab_line(
+    name: str, names_the_head: bool
+) -> None:
+    """A line proves the head only by a name of seven to forty characters."""
+    assert passed(f"Lab: head={name} exit 0") is names_the_head
