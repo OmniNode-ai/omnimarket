@@ -3,9 +3,11 @@
 
 """A landing replay cannot discharge the later dev observation."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from omnibase_core.models.ticket.model_contract_dod_item import BINDS_AC_LABEL_RE
 from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContract
 
 from omnimarket.models.dod_closeout_sweep import (
@@ -18,6 +20,39 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_ticket_rul
 )
 
 pytestmark = pytest.mark.unit
+
+
+def _label(raw: str) -> str:
+    match = BINDS_AC_LABEL_RE.match(raw.strip())
+    return f"{match[1]}{int(match[2])}".upper() if match else raw.strip().upper()
+
+
+def _assert_live_criterion_stays_open(contract: ModelTicketContract) -> None:
+    """AC3 is read on a live lane, so nothing in the contract may claim it."""
+    delivered = {_label(label) for label in contract.delivers}
+    assert "AC3" not in delivered, "AC3 is named in delivers"
+    binding = [
+        item.id
+        for item in contract.dod_evidence
+        if "AC3" in {_label(label) for label in item.binds_ac}
+    ]
+    assert not binding, f"AC3 is bound by evidence items: {binding}"
+    provenance = contract.context.get("ac_binding_provenance", {})
+    accepted = [
+        item_id
+        for item_id, records in provenance.items()
+        if "AC3" in {_label(record["label"]) for record in records}
+    ]
+    assert not accepted, f"AC3 has an acceptance record: {accepted}"
+    assert delivered, "delivers is empty"
+    checked = {
+        _label(label)
+        for item in contract.dod_evidence
+        if item.checks
+        for label in item.binds_ac
+    }
+    unproven = sorted(delivered - checked)
+    assert not unproven, f"delivered labels with no checked evidence: {unproven}"
 
 
 def test_canary_replay_leaves_the_live_acceptance_box_open() -> None:
@@ -55,7 +90,7 @@ def test_canary_replay_leaves_the_live_acceptance_box_open() -> None:
     )
     assert decision is EnumTicketDecision.OPEN
     assert [item.label for item in missing] == ["AC3"]
-    assert set(contract.delivers) == {"AC5"}
+    _assert_live_criterion_stays_open(contract)
 
 
 def test_the_recheck_criterion_is_bound_to_the_ticket_falsifier() -> None:
@@ -77,3 +112,75 @@ def test_the_recheck_criterion_is_bound_to_the_ticket_falsifier() -> None:
         if "AC5" in item.binds_ac
         for check in item.checks
     )
+
+
+def _committed() -> ModelTicketContract:
+    path = Path(__file__).resolve().parents[3] / "contracts" / "OMN-20866.yaml"
+    return ModelTicketContract.from_yaml(path.read_text(encoding="utf-8"))
+
+
+def _also_binding_ac3(item_id: str) -> ModelTicketContract:
+    contract = _committed()
+    assert item_id in {item.id for item in contract.dod_evidence}
+    items = [
+        item.model_copy(update={"binds_ac": [*item.binds_ac, "AC3"]})
+        if item.id == item_id
+        else item
+        for item in contract.dod_evidence
+    ]
+    return contract.model_copy(update={"dod_evidence": items})
+
+
+def _delivering(*labels: str) -> ModelTicketContract:
+    return _committed().model_copy(update={"delivers": labels})
+
+
+def _accepting_ac3() -> ModelTicketContract:
+    contract = _committed()
+    provenance = {
+        **contract.context.get("ac_binding_provenance", {}),
+        "dod-omn20866-ac2": [{"label": "AC3"}],
+    }
+    context = {**contract.context, "ac_binding_provenance": provenance}
+    return contract.model_copy(update={"context": context})
+
+
+@pytest.mark.parametrize("delivered", ["AC5", "AC6"])
+def test_the_live_criterion_guard_outlives_the_delivered_list(delivered: str) -> None:
+    _assert_live_criterion_stays_open(_delivering(delivered))
+
+
+@pytest.mark.parametrize(
+    ("wrong", "reason"),
+    [
+        pytest.param(
+            lambda: _delivering("AC6", "AC3"),
+            "AC3 is named in delivers",
+            id="delivers-ac3",
+        ),
+        pytest.param(
+            lambda: _also_binding_ac3("dod-omn20866-ac2"),
+            "AC3 is bound by evidence items",
+            id="replay-binds-ac3",
+        ),
+        pytest.param(
+            lambda: _also_binding_ac3(
+                "dod-omn20866-deploy-withheld-reason-on-transitions"
+            ),
+            "AC3 is bound by evidence items",
+            id="superseded-item-binds-ac3",
+        ),
+        pytest.param(_accepting_ac3, "AC3 has an acceptance record", id="ac3-accepted"),
+        pytest.param(_delivering, "delivers is empty", id="delivers-nothing"),
+        pytest.param(
+            lambda: _delivering("AC7"),
+            "delivered labels with no checked evidence",
+            id="delivers-unbound",
+        ),
+    ],
+)
+def test_the_live_criterion_guard_refuses_a_wrong_contract(
+    wrong: Callable[[], ModelTicketContract], reason: str
+) -> None:
+    with pytest.raises(AssertionError, match=reason):
+        _assert_live_criterion_stays_open(wrong())

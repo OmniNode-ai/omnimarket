@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_canonical_architecture_check_compute
+version: "1.0.0"
+pack: operator_tooling
+display_name: "Canonical Architecture Check Compute"
+description: "Pure check: new logic lives only in node handlers, declarations only in contracts"
+entry_points:
+  onex.nodes:
+    node_canonical_architecture_check_compute: "omnimarket.nodes.node_canonical_architecture_check_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+dependencies:
+  - "omnibase_core>=0.42.0,<0.43.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "architecture", "ratchet", "deterministic"]
+node_role: "compute"
+ticket: "OMN-28642"

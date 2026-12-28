@@ -3,7 +3,7 @@
 """Request, result and vocabulary of the GPU power caps effect (OMN-24042).
 
 A request names a lab host. The result carries one row per card: the wanted watts from the
-gpu_power_caps settings, the card's limit before and after, and the action taken on it, so a
+settings store's gpu_power_limits record, the card's limit before and after, and the action taken on it, so a
 window's power-cap step has a typed reading.
 """
 
@@ -41,6 +41,10 @@ class EnumGpuPowerCapsOutcome(StrEnum):
 class EnumGpuPowerCapsRefusal(StrEnum):
     HOST_UNKNOWN = "host_unknown"
     CAPS_UNREADABLE = "caps_unreadable"
+    # The settings store's record of the limits was not read; nothing was written.
+    LIMITS_UNREAD = "power_limits_unread"
+    # A capped card of the host has no stored limit; nothing was written.
+    LIMIT_UNSET = "power_limit_unset"
     GPUS_UNREADABLE = "gpus_unreadable"
     # The host has no card with the cap's name; nothing was written.
     CARD_NOT_FOUND = "card_not_found"
@@ -79,7 +83,7 @@ class ModelGpuCard(BaseModel):
 
 
 class ModelGpuCap(BaseModel):
-    """One cap from the gpu_power_caps settings: a card name and its target watts."""
+    """One cap: a card the gpu_power_caps settings name and the watts the settings store holds for it."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 

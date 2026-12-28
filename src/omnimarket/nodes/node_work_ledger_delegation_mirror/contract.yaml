@@ -22,6 +22,9 @@ description: >
   names and reason category codes only. A run that ended on a time limit names
   it: provider_time_limit_seconds when the last provider call reached its own
   limit, else time_limit_seconds from the budget evidence.
+  Every row names task_type. It names traffic_class when the terminal carries
+  provenance, and tenant_id when the terminal's tenant is a UUID; a tenant
+  slug or other text is never written, and a missing value is left out.
   Prompt, response and raw error text are never copied into ledger cells.
 input_model:
   name: ModelDelegateSkillTerminalProjection

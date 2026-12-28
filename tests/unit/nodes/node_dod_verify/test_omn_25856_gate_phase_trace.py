@@ -22,6 +22,7 @@ import yaml
 from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
 )
+from omnimarket.models.model_operating_limits import ModelDodVerifyGateLimits
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
     EnumEvidenceUnverifiableCause,
@@ -35,10 +36,14 @@ from omnimarket.nodes.node_dod_verify.services.gate_phase_trace import (
     GatePhaseBoundExceeded,
     GatePhaseTrace,
 )
+from tests.helpers.operating_limits import LimitsStore
 
 pytestmark = pytest.mark.unit
 
 _ITEM_BOUND_S = 0.5
+_LIMITS = ModelDodVerifyGateLimits(
+    ticket_read_bound_s=60, clone_freshness_bound_s=150, item_bound_s=_ITEM_BOUND_S
+)
 _HANG_S = 6.0
 
 
@@ -108,16 +113,20 @@ def _collect(
 
 
 @pytest.fixture(autouse=True)
-def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def _env(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    operating_limits_store: LimitsStore,
+) -> None:
     monkeypatch.setenv("OMNI_HOME", str(tmp_path))
     monkeypatch.setenv("DOD_VERIFY_LIVE_PR_CHECK", "0")
-    monkeypatch.setenv("DOD_VERIFY_GATE_ITEM_BOUND_S", str(_ITEM_BOUND_S))
+    operating_limits_store.records["dod_verify_gate_limits"] = _LIMITS.model_dump()
 
 
 def test_phase_writes_start_and_end_lines_with_elapsed(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    trace = GatePhaseTrace(enabled=True)
+    trace = GatePhaseTrace(_LIMITS)
     with trace.phase("item:a", "item"):
         pass
     err = capsys.readouterr().err
@@ -126,7 +135,7 @@ def test_phase_writes_start_and_end_lines_with_elapsed(
 
 
 def test_phase_past_its_bound_raises_typed_naming_phase_and_elapsed() -> None:
-    trace = GatePhaseTrace(enabled=True)
+    trace = GatePhaseTrace(_LIMITS)
     started = time.monotonic()
     with pytest.raises(GatePhaseBoundExceeded) as caught, trace.phase("item:a", "item"):
         time.sleep(_HANG_S)
