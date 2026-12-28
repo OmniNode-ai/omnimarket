@@ -81,7 +81,9 @@ def test_missing_claim_sends_nothing_twice_the_report_lists_a_closed_send(
         ),
         encoding="utf-8",
     )
+    # The reading of this pass reaches the refusal; the next pass acts on it.
     world.run(1200)
+    world.run(1800)
     assert (world.lab.queue.row("q-1") or {})["state"] == "refused"
     messages = "\n".join(world.ledger.messages())
     assert "q-1" in messages

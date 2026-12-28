@@ -42,6 +42,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
 INDEX_KEY = "workqueue:index"
 LEASE_PREFIX = "workqueue:lease:"
 DOCUMENT_PREFIX = "workqueue:document:"
+READING_PREFIX = "workqueue:reading:"
 STATE_QUEUED = "queued"
 STATE_LEASED = "leased"
 STATE_HELD = "held"
@@ -596,6 +597,48 @@ class HandlerFloorFillWorkQueue:
         if left:
             fresh["owed"] = left
         return self._write(item, version, fresh)
+
+    def readings(self, items: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """What the reading step stored of each line: the send it belongs to, the rows, the days read whole, the mark
+        the reading reached and the line's place in the turn. One read on a bulk store."""
+        found = self._payloads(READING_PREFIX, list(items))
+        return {item: json.loads(payload) for item, payload in found.items()}
+
+    def keep_reading(
+        self,
+        item: str,
+        sent: str,
+        *,
+        rows: Sequence[Mapping[str, Any]] = (),
+        day: str | None = None,
+        upto: str | None = None,
+        turn: str | None = None,
+    ) -> bool:
+        """Add to what is stored of the send made at ``sent``; a row, once kept, is never dropped.
+
+        A send newer than the stored one starts afresh and an older one changes nothing. Two passes that write at once
+        are joined: the losing write reads again and adds to what the other wrote. False when the store kept refusing."""
+        key = READING_PREFIX + item
+        for _ in range(_MAX_ATTEMPTS):
+            read = self._store.load(key)
+            held = json.loads(read.payload) if read.payload else {}
+            if held and held["sent"] != sent:
+                if datetime.fromisoformat(held["sent"]) > datetime.fromisoformat(sent):
+                    return True
+                held = {}
+            fresh: dict[str, Any] = {
+                "sent": sent,
+                "rows": held.get("rows", {})
+                | {str(row["raw_row"]): dict(row) for row in rows},
+                "days": sorted({*held.get("days", ()), *([day] if day else [])}),
+                "upto": max(held.get("upto", ""), upto or ""),
+                "turn": max(held.get("turn", ""), turn or ""),
+            }
+            if fresh == held or self._store.compare_and_set(
+                key, read.version, read.version + 1, json.dumps(fresh)
+            ):
+                return True
+        return False
 
     def renew(self, item: str, placer: str) -> bool:
         """Start the holder's lease again from now; False when another placer took it over or the line is closed."""

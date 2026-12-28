@@ -207,16 +207,32 @@ class WaitingLineReads:
     def send_hooks(self, batch: ProtocolRowBatch) -> dict[str, Any]:
         """How the pass's plan step reads each sent line, and where its status rows, closed sends and holds go."""
         from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
-            send_reader,
+            stored_reader,
         )
 
         return {
-            "send_reader": send_reader(self._config["lane_rows"], self._env, self._now),
+            "send_reader": stored_reader(self._queue),
             "on_transition": batch.extend_one,
             "on_send_closed": self.closed_send,
             "on_holding": self.holding,
             "on_queue_ended": self.closing(batch.ended(), "queue-ended: "),
         }
+
+    def read_sends(self, deadline: datetime, dry_run: bool) -> None:
+        """The reading step of this pass, run after its placements and ended by ``deadline``."""
+        from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+            read_step,
+        )
+
+        if dry_run:
+            return
+        read_step(
+            self._queue,
+            config=self._config["lane_rows"],
+            environ=self._env,
+            now=self._now,
+            deadline=deadline,
+        )
 
     def holding(self, lines: Sequence[ModelHolding]) -> None:
         """Every line the pass is about to hold, told before the first of them is written."""

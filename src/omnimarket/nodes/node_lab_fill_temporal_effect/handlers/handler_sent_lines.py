@@ -9,6 +9,8 @@ run leases. The queue is handed in; its states and its test for an unresolved li
 from __future__ import annotations
 
 import contextlib
+import json
+import sys
 from collections.abc import (
     Callable,
     Collection,
@@ -58,10 +60,14 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ended_status_row,
     refusal_status_row,
     retire_gone_pr,
+    start_until,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     EXIT_NO_HOST,
     judge,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
+    schedule_execution_timeout,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_send_reading import (
     ModelFailedProof,
@@ -87,6 +93,8 @@ if TYPE_CHECKING:
 HELD_REASON = "no claim, end or failed start read after the send"
 CUT_REASON = "the reading of the record was not complete"
 CONFLICT_REASON = "rows of one instant say different things about the send"
+#: The queue store's row of the lanes the last plan read as crashed; no lane name starts with ``@``.
+CRASHED_KEY = "@read-crashed"
 #: The kinds of owed notice that tell of a closed send; every other kind is a change of a hold.
 NOTICE_REFUSED = "refused"
 NOTICE_ENDED = "ended"
@@ -208,6 +216,86 @@ class HandlerSentLines:
         return f"{row} | transition={transition}"
 
     @staticmethod
+    def sends_to_read(
+        queue: FloorFillQueue,
+        rows: Mapping[str, Mapping[str, Any]],
+        crashed: Collection[str],
+    ) -> dict[str, datetime]:
+        """When each sent line was sent, for every line whose record says something the pass still needs: numbered, with
+        no recorded outcome or crashed after it was placed, and held by no live placer."""
+        return {
+            lane: datetime.fromisoformat(str(row["started_at"]))
+            for lane, row in rows.items()
+            if row.get("started_at")
+            and "send_no" in row
+            and (
+                queue.unresolved(row)
+                or (lane in crashed and row.get("state") == queue.state_done)
+            )
+            and queue.live_holder(row) is None
+            # A line closed without a placement was never sent by that closing.
+            and not str(row.get("reason", "")).startswith(
+                (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
+            )
+        }
+
+    @staticmethod
+    def read_step(
+        queue: FloorFillQueue,
+        *,
+        read_sends: Callable[..., None],
+        config: Mapping[str, Any],
+        environ: Mapping[str, str],
+        now: Callable[[], datetime],
+        deadline: datetime,
+    ) -> None:
+        """The reading step, run after the place step of a pass: what it reads counts from the next pass on.
+
+        It never fails the pass that runs it, whose lines are already placed; what it did not read is read later."""
+        try:
+            crashed = json.loads(queue.document(CRASHED_KEY) or "[]")
+            sent = _sends_to_read(queue, queue.rows(), crashed)
+            if sent:
+                read_sends(queue, sent, config, environ, now, deadline)
+        except Exception as exc:
+            sys.stderr.write(f"lane-rows: reading step failed: {type(exc).__name__}\n")
+
+    @staticmethod
+    def read_after_place(
+        queue: FloorFillQueue,
+        *,
+        read_sends: Callable[..., None],
+        config: Mapping[str, Any],
+        environ: Mapping[str, str],
+        now: Callable[[], datetime],
+        placer: str,
+        started: datetime,
+    ) -> None:
+        """The reading step of the queue's place verb, ended by the step's own limit.
+
+        ``started`` is when the step began. The time to store and return is the ledger append's limit, the last write the
+        step makes; no setting names a time for the reading step itself."""
+        deadline = start_until(
+            placer,
+            now=started,
+            execution_seconds=int(
+                schedule_execution_timeout(
+                    timedelta(seconds=int(config["interval_seconds"]))
+                ).total_seconds()
+            ),
+            activity_seconds=int(config["activity_timeout_seconds"]),
+            place_seconds=int(config["ledger_append"]["timeout_seconds"]),
+        )
+        _read_step(
+            queue,
+            read_sends=read_sends,
+            config=config["lane_rows"],
+            environ=environ,
+            now=now,
+            deadline=deadline,
+        )
+
+    @staticmethod
     def resolve_sends(
         queue: FloorFillQueue,
         rows: Mapping[str, Mapping[str, Any]],
@@ -225,21 +313,7 @@ class HandlerSentLines:
         newest event of their send. Every line is judged before the first hold is written, so ``on_holding`` is told of
         all of them. A verdict other than a failed start is stored here; one whose write failed is dropped, and a failed
         start is stored by the write that disposes of the line. A line sent before sends were numbered is not looked at."""
-        sent = {
-            lane: datetime.fromisoformat(str(row["started_at"]))
-            for lane, row in rows.items()
-            if row.get("started_at")
-            and "send_no" in row
-            and (
-                queue.unresolved(row)
-                or (lane in crashed and row.get("state") == queue.state_done)
-            )
-            and queue.live_holder(row) is None
-            # A line closed without a placement was never sent by that closing.
-            and not str(row.get("reason", "")).startswith(
-                (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
-            )
-        }
+        sent = _sends_to_read(queue, rows, crashed)
         found = send_reader(sent) if sent else {}
         verdicts: dict[str, _SentVerdict] = {}
         crashes: dict[str, _JudgedCrash] = {}
@@ -268,6 +342,11 @@ class HandlerSentLines:
                 proofs.append(ModelFailedProof(at=stamp, code=code, said=said))
             proofs = [each for each in proofs if each.at > at]
             newest_at = max((each.at for each in proofs), default=None)
+            # A stored reading that did not reach a proof cannot say what came after it: the next one can.
+            if reading.upto and newest_at and newest_at > reading.upto:
+                if unresolved and passed:
+                    holding.append(ModelHolding(lane, send_no, CUT_REASON, at))
+                continue
             # Every distinct proof of the newest instant: one told twice, or by two sources, is one.
             differing = sorted(
                 {(each.code, each.said) for each in proofs if each.at == newest_at}
@@ -617,6 +696,8 @@ class HandlerSentLines:
         gave_up: list[str] = []
         # One reading of the queue answers every question below: the live store answers a key at a time (722 keys took 24 s).
         rows = queue.rows()
+        # Kept for the reading step, which runs after the place step of this pass.
+        queue.put_document(CRASHED_KEY, json.dumps(sorted(crashed)))
         changed: list[str] = []
         _plan_old_sends(
             queue,
@@ -887,6 +968,10 @@ class HandlerSentLines:
 _utc_stamp = HandlerSentLines.utc_stamp
 owed_status_row = HandlerSentLines.owed_status_row
 _resolve_sends = HandlerSentLines.resolve_sends
+_sends_to_read = HandlerSentLines.sends_to_read
+_read_step = HandlerSentLines.read_step
+read_step = HandlerSentLines.read_step
+read_after_place = HandlerSentLines.read_after_place
 _plan_old_sends = HandlerSentLines.plan_old_sends
 _dispose_failed_start = HandlerSentLines.dispose_failed_start
 plan_tick = HandlerSentLines.plan_tick

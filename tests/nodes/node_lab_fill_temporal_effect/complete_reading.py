@@ -8,12 +8,19 @@ the test already names.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
-from datetime import datetime, timedelta
+from collections.abc import Callable, Collection, Mapping
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
+    InMemoryFloorStateStore,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_record_reading import (
+    read_sends,
+    stored_reader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_send_reading import (
     ModelSendReading,
@@ -40,6 +47,25 @@ def reading_of(
             )
             for lane, at in sent.items()
         }
+
+    return read
+
+
+def full_reader(
+    config: Mapping[str, Any],
+    environ: Mapping[str, str],
+    now: Callable[[], datetime] | None = None,
+) -> lane_queue.SendReader:
+    """The reading step over a queue that holds nothing yet, then what the plan step reads of it."""
+
+    def read(sent: Mapping[str, datetime]) -> dict[str, ModelSendReading]:
+        queue = HandlerFloorFillWorkQueue(
+            store=InMemoryFloorStateStore(),
+            now=lambda: datetime.now(UTC),
+            lease_ttl_seconds=600,
+        )
+        read_sends(queue, sent, {"seal_seconds": 900, **config}, environ, now)
+        return stored_reader(queue)(sent)
 
     return read
 

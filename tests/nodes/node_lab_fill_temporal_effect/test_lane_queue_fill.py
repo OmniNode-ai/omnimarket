@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -31,6 +32,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_sent_lines import (
+    CRASHED_KEY,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     judge,
     repaired,
@@ -894,6 +898,26 @@ def _ledger_row(
     }
 
 
+def _read_as_the_pass_before(
+    store: InMemoryFloorStateStore,
+    config: dict[str, Any],
+    environ: dict[str, str],
+    *,
+    crashed: tuple[str, ...],
+) -> None:
+    queue = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: datetime.now(UTC), lease_ttl_seconds=600
+    )
+    queue.put_document(CRASHED_KEY, json.dumps(list(crashed)))
+    fill.read_step(
+        queue,
+        config=config,
+        environ=environ,
+        now=lambda: datetime.now(UTC),
+        deadline=datetime.now(UTC) + timedelta(seconds=300),
+    )
+
+
 def _plan_after(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -939,6 +963,8 @@ def _plan_after(
         fill.ENV_STEP_KEY: "run-1/plan",
         **(extra_env or {}),
     }
+    # The pass before this one: its plan read q-a as crashed and its reading step kept the rows the plan judges.
+    _read_as_the_pass_before(store, cfg, environ, crashed=("q-a",))
     capsys.readouterr()
     assert _run(["queue-plan", *root], store, environ) == 0
     plan = lane_queue.ModelLaneQueuePlan.model_validate_json(capsys.readouterr().out)

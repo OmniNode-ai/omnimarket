@@ -8,7 +8,11 @@ summary: >-
   or a proven failed start later than the send is read; after its waiting time it is held, its ticket stays busy and
   it stands in the waiting report until a claim or an end is read. No receipt ends a hold. The rule counts for sends
   that carry a number, which every send made after the roll does; a line sent before keeps the earlier rule until it is
-  sent again, and may start twice or stay done without a claim. This change delivers AC1 only; AC2 and AC3 stay open.
+  sent again, and may start twice or stay done without a claim. The plan step reads nothing by lane name: a reading step
+  runs after the place step, keeps the rows it read with each send, and what it reads counts from the next pass on. Until the
+  last look before a second start is built, a claim that comes in between the reading and a second start is not seen, and
+  neither is a row that arrives behind a day already read whole, later than the sealing time. This change delivers AC1
+  only; AC2 and AC3 stay open.
 delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
@@ -70,6 +74,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_old_lines.py tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_hooks.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28592-reading-step
+    description: >-
+      The pass places before it reads by lane name, every read ends by one deadline, the stored rows read as the whole
+      record does, and the lanes are read in turn.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_reading_step.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn28592-deploy-head-content
     description: >-

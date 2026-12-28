@@ -13,9 +13,7 @@ from typing import Any
 import pytest
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
-from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
-    send_reader,
-)
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import full_reader
 from tests.nodes.node_lab_fill_temporal_effect.test_missing_claim_sends_nothing_twice import (
     PLACED,
     T0,
@@ -57,7 +55,7 @@ class _Record:
         self.state.write_text(
             json.dumps({"rows": self.lab.ledger, "cut": self.cut}), encoding="utf-8"
         )
-        reader = send_reader(
+        reader = full_reader(
             {
                 "command_env": "READ",
                 "command_args": [],

@@ -32,6 +32,7 @@ from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_history import (
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query import (
     HandlerWorkLedgerQuery,
 )
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import full_reader
 
 pytestmark = pytest.mark.unit
 
@@ -130,7 +131,7 @@ def _node(monkeypatch: pytest.MonkeyPatch, *records: ModelWorkLedgerRowRecord) -
 
 
 def _read(sent: dict[str, datetime], row_limit: int = 4000) -> dict[str, Any]:
-    reader = fill.send_reader(
+    reader = full_reader(
         {**_CONFIG, "row_limit": row_limit}, {"READ": "read"}, lambda: NOW
     )
     return dict(reader(sent))

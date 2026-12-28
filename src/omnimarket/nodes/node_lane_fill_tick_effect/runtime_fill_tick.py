@@ -763,6 +763,7 @@ def main(
         finally:
             # After the placements, so no row holds back a start; written also when the pass fails part way.
             batch.flush()
+        report.read_sends(floor_ends, args.dry_run)
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
         result = _refusal_result(
             args.min_lanes,

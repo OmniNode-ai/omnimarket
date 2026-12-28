@@ -124,7 +124,9 @@ def test_held_job_is_reported_until_settled(tmp_path: Path, answers: bool) -> No
         ),
         encoding="utf-8",
     )
+    # What the reading step of this pass finds counts from the next one.
     world.run(3600)
+    world.run(4200)
     assert len(world.status_rows("queue-held-ended")) == 1
     assert (world.lab.queue.row("q-1") or {})["start"] == "started"
     assert sorted(world.lab.sent) == ["q-1", "q-2", "q-3"]

@@ -341,13 +341,13 @@ def test_missing_claim_sends_nothing_twice_and_a_refused_placement_is_recorded()
 def test_missing_claim_sends_nothing_twice_when_the_reading_by_lane_is_too_large(
     tmp_path: Path,
 ) -> None:
-    from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
-        send_reader,
+    from tests.nodes.node_lab_fill_temporal_effect.complete_reading import (
+        full_reader,
     )
 
     script = tmp_path / "read.py"
     script.write_text(_TOO_LARGE_OVER_ONE, encoding="utf-8")
-    read = send_reader(
+    read = full_reader(
         {
             "command_env": "READ",
             "command_args": [],

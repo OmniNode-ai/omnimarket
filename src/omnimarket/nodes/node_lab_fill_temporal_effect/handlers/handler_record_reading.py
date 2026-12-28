@@ -16,7 +16,7 @@ import shlex
 import subprocess
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_send_reading import (
@@ -31,6 +31,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_sent_line impor
 
 if TYPE_CHECKING:
     from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+        FloorFillQueue,
         SendReader,
     )
 
@@ -85,15 +86,25 @@ class HandlerRecordReading:
         query: Mapping[str, Any],
         *,
         cut_ok: bool = False,
+        remaining: Callable[[], float] | None = None,
     ) -> dict[str, Any]:
-        """One query's answer; an answer that is not whole refuses, unless the caller takes one cut to its limit."""
+        """One query's answer; an answer that is not whole refuses, unless the caller takes one cut to its limit.
+
+        With ``remaining``, the seconds left to the caller's deadline, a request is not begun once none are left and one
+        under way is ended by it."""
+        limit: float = int(config["timeout_seconds"])
+        if remaining is not None:
+            left = remaining()
+            if left <= 0:
+                raise LaneQueueInputError("lane-rows: the deadline passed, not asked")
+            limit = min(limit, left)
         try:
             done = subprocess.run(
                 argv,
                 input=json.dumps(query),
                 capture_output=True,
                 text=True,
-                timeout=int(config["timeout_seconds"]),
+                timeout=limit,
                 check=False,
             )
             if done.returncode != 0:
@@ -235,6 +246,7 @@ class HandlerRecordReading:
         lanes: Sequence[str],
         since: datetime,
         until: datetime,
+        remaining: Callable[[], float] | None = None,
     ) -> list[dict[str, Any]]:
         """Every page of the lanes' CLAIM, TERMINAL and STATUS rows from ``since`` to ``until``, or a refusal.
 
@@ -262,7 +274,7 @@ class HandlerRecordReading:
             if cursor:
                 paged["cursor"] = cursor
             try:
-                answer = _ask(config, argv, paged)
+                answer = _ask(config, argv, paged, remaining=remaining)
             except _AnswerTooLargeError as exc:
                 if exc.over_rows:
                     first, last = int(since.timestamp()), int(until.timestamp())
@@ -278,6 +290,7 @@ class HandlerRecordReading:
                             lanes,
                             datetime.fromtimestamp(low, UTC),
                             datetime.fromtimestamp(high, UTC),
+                            remaining,
                         )
                     ]
                 if page_size <= 1:
@@ -309,66 +322,126 @@ class HandlerRecordReading:
             cursors.add(cursor)
 
     @staticmethod
-    def send_reader(
+    def read_sends(
+        queue: FloorFillQueue,
+        sent: Mapping[str, datetime],
         config: Mapping[str, Any],
         environ: Mapping[str, str],
         now: Callable[[], datetime] | None = None,
-    ) -> SendReader:
-        """Reads each sent lane's CLAIM, TERMINAL and STATUS rows by name, one query at a time.
+        deadline: datetime | None = None,
+    ) -> None:
+        """The reading step: each sent lane's CLAIM, TERMINAL and STATUS rows read by name and kept in the queue.
 
-        A part of the lanes is read from its earliest send, with no lookback, up to one upper mark taken when the reading
-        starts, a day at a time and every page of it. A part that cannot be read whole is left out of the answer, so its
-        lines are judged on no evidence.
+        Parts of the lanes are read in turn, the longest waiting first, and the turn is stored, so a stopped step
+        starves nobody. A part is read from its earliest send up to one upper mark taken when the step starts, a day at
+        a time and every page of it. A day that ended ``seal_seconds`` before that mark, the age at which the lane-rows
+        read takes a slot as final, is kept as read whole and not read again. A part whose every day was read is
+        marked as reaching the upper mark; one that could not be read whole keeps the days it did read. Every request is
+        bound by ``deadline``.
         """
+        command = shlex.split(environ.get(str(config["command_env"]), ""))
+        if not command:
+            sys.stderr.write(f"lane-rows: {config['command_env']} is not set\n")
+            return
+        argv = [*command, *map(str, config["command_args"])]
+
+        def clock() -> datetime:
+            return (now() if now else datetime.now(UTC)).astimezone(UTC)
+
+        def remaining() -> float:
+            return (deadline - clock()).total_seconds() if deadline else float("inf")
+
+        mark = clock().replace(microsecond=0)
+        seal = timedelta(seconds=int(config["seal_seconds"]))
+        stored = queue.readings(sent)
+        held = {
+            lane: each
+            for lane, at in sent.items()
+            if (each := stored.get(lane, {})).get("sent") == at.isoformat()
+        }
+        # Never read first, then the one read longest ago.
+        lanes = sorted(
+            sent,
+            key=lambda lane: (held.get(lane, {}).get("turn", ""), sent[lane], lane),
+        )
+        parts = [
+            lanes[at : at + _LANES_A_READ] for at in range(0, len(lanes), _LANES_A_READ)
+        ]
+
+        def took_turn(part: Sequence[str]) -> None:
+            for lane in part:
+                queue.keep_reading(lane, sent[lane].isoformat(), turn=_stamp(clock()))
+
+        first = True
+        while parts and remaining() > 0:
+            part = parts.pop(0)
+            # The part that has the whole step takes its turn as it begins, so a step that is stopped starves nobody.
+            # A later part takes it only once it was read or failed on its own: cut by the deadline, it keeps its place.
+            if first:
+                took_turn(part)
+            whole = False
+            since = min(sent[lane] for lane in part).astimezone(UTC)
+            try:
+                for low, high in _spans(min(since.replace(microsecond=0), mark), mark):
+                    day = low.date().isoformat()
+                    need = [
+                        lane
+                        for lane in part
+                        if sent[lane] <= high
+                        and day not in held.get(lane, {}).get("days", ())
+                    ]
+                    if not need:
+                        continue
+                    rows = _send_rows(config, argv, need, low, high, remaining)
+                    ended = high.replace(hour=23, minute=59, second=59) == high
+                    final = day if ended and mark - high >= seal else None
+                    for lane in need:
+                        queue.keep_reading(
+                            lane,
+                            sent[lane].isoformat(),
+                            rows=[r for r in rows if str(r.get("row_lane")) == lane],
+                            day=final,
+                        )
+            except _AnswerTooLargeError as exc:
+                if len(part) > 1 and not exc.over_rows:
+                    half = len(part) // 2
+                    parts[:0] = [part[:half], part[half:]]
+                    continue
+                sys.stderr.write(f"lane-rows: {part[0]} not read: {exc}\n")
+            except LaneQueueInputError as exc:
+                sys.stderr.write(f"lane-rows: {len(part)} sent lanes not read: {exc}\n")
+            else:
+                whole = True
+                for lane in part:
+                    queue.keep_reading(lane, sent[lane].isoformat(), upto=_stamp(mark))
+            if not first and (whole or remaining() > 0):
+                took_turn(part)
+            first = False
+
+    @staticmethod
+    def stored_reader(queue: FloorFillQueue) -> SendReader:
+        """Reads nothing by name: each sent line's reading is today's reader over every row the queue holds of it.
+
+        A line with no reading that reached an upper mark is left out, so it is judged on no evidence."""
         from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
             _end_identity,
         )
 
         def read(sent: Mapping[str, datetime]) -> dict[str, ModelSendReading]:
-            command = shlex.split(environ.get(str(config["command_env"]), ""))
             found: dict[str, ModelSendReading] = {}
-            if not command:
-                sys.stderr.write(f"lane-rows: {config['command_env']} is not set\n")
-                return found
-            argv = [*command, *map(str, config["command_args"])]
-            mark = (now() if now else datetime.now(UTC)).astimezone(UTC)
-            mark = mark.replace(microsecond=0)
-            # Lanes sent at about the same time share a part, so an old send does not widen the read of every new one.
-            lanes = sorted(sent, key=lambda lane: (sent[lane], lane))
-            parts = [
-                lanes[at : at + _LANES_A_READ]
-                for at in range(0, len(lanes), _LANES_A_READ)
-            ]
-            while parts:
-                part = parts.pop(0)
-                since = min(sent[lane] for lane in part).astimezone(UTC)
-                try:
-                    rows = [
-                        row
-                        for low, high in _spans(
-                            min(since.replace(microsecond=0), mark), mark
-                        )
-                        for row in _send_rows(config, argv, part, low, high)
-                    ]
-                except _AnswerTooLargeError as exc:
-                    if len(part) > 1 and not exc.over_rows:
-                        half = len(part) // 2
-                        parts[:0] = [part[:half], part[half:]]
-                    else:
-                        sys.stderr.write(f"lane-rows: {part[0]} not read: {exc}\n")
+            stored = queue.readings(sent)
+            for lane, at in sent.items():
+                kept = stored.get(lane, {})
+                if kept.get("sent") != at.isoformat() or not kept.get("upto"):
                     continue
-                except LaneQueueInputError as exc:
-                    sys.stderr.write(
-                        f"lane-rows: {len(part)} sent lanes not read: {exc}\n"
-                    )
+                reading = send_reading(
+                    at, list(kept["rows"].values()), end_kind=_end_identity
+                )
+                if reading is None:
+                    sys.stderr.write(f"lane-rows: {lane} has a row with no time\n")
                     continue
-                for lane in part:
-                    own = [row for row in rows if str(row.get("row_lane")) == lane]
-                    reading = send_reading(sent[lane], own, end_kind=_end_identity)
-                    if reading is None:
-                        sys.stderr.write(f"lane-rows: {lane} has a row with no time\n")
-                        continue
-                    found[lane] = reading
+                upto = datetime.fromisoformat(kept["upto"].replace("Z", "+00:00"))
+                found[lane] = reading.model_copy(update={"upto": upto})
             return found
 
         return read
@@ -385,4 +458,5 @@ send_reading = HandlerRecordReading.send_reading
 _spans = HandlerRecordReading.spans
 _ends_at = HandlerRecordReading.ends_at
 _send_rows = HandlerRecordReading.send_rows
-send_reader = HandlerRecordReading.send_reader
+read_sends = HandlerRecordReading.read_sends
+stored_reader = HandlerRecordReading.stored_reader

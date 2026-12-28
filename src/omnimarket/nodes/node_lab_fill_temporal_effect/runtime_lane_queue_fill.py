@@ -226,7 +226,10 @@ if TYPE_CHECKING:
 #: The reading of the work record, under the names the steps of this module and their callers use.
 _ask = HandlerRecordReading.ask
 _stamp = HandlerRecordReading.stamp
-send_reader = HandlerRecordReading.send_reader
+stored_reader = HandlerRecordReading.stored_reader
+read_step = functools.partial(
+    HandlerSentLines.read_step, read_sends=HandlerRecordReading.read_sends
+)
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
 VERBS = (
@@ -2354,7 +2357,7 @@ def _answer(
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
-            send_reader=send_reader(config["lane_rows"], env, now),
+            send_reader=stored_reader(queue),
             on_transition=batch.extend_one,
         )
         # The launch step appends the plan's rows after its placements, so none of them holds back a start.
@@ -2370,10 +2373,21 @@ def _answer(
         queue.umbrella_tickets = plan.umbrella_tickets
         batch = LedgerRowBatch(config, env, now, on_accepted=clear_told(queue))
         batch.extend(plan.status_rows)
+        started = now()
         try:
-            return _place(args, config, queue, env, now, plan, batch, limits_store)
+            placed = _place(args, config, queue, env, now, plan, batch, limits_store)
         finally:
             batch.flush()
+        HandlerSentLines.read_after_place(
+            queue,
+            read_sends=HandlerRecordReading.read_sends,
+            config=config,
+            environ=env,
+            now=now,
+            placer=plan.placer,
+            started=started,
+        )
+        return placed
     if args.verb == "queue-load":
         loaded_answer, refused = load_text(
             config,

@@ -42,6 +42,8 @@ class ModelSendReading(BaseModel):
     proofs: tuple[ModelFailedProof, ...] = ()
     #: The kinds of the ends at the newest instant of one: an empty string is an ordinary end.
     end_kinds: tuple[str, ...] = ()
+    #: The mark a stored reading reached; None where the reading was taken for this answer.
+    upto: AwareDatetime | None = None
 
 
 class ModelSentRows(BaseModel):
