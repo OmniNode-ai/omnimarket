@@ -42,3 +42,4 @@ class ModelDelegationRateRunResult(BaseModel):
     unfinished_share: float | None = None
     failures_without_reason: int | None = None
     failures_without_reason_ids: tuple[str, ...] = ()
+    synthetic_left_out: int | None = None

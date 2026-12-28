@@ -921,6 +921,12 @@ ESCALATION_CONFLICT = (
     "head you were dispatched on, then write fix_submitted. Never rebase and never force-push. When a conflict needs a "
     "choice only its author or the operator can make, write external_blocker naming that person and the choice."
 )
+ESCALATION_BASE_MERGE_RULE = (  # OMN-27903: a base merge makes a new head, which voids its Lab line
+    "Merge the base only for a real conflict or for a red the base has repaired. When a failed check of this head "
+    "reads success at the base tip and that success completed after this head's run of it failed, merge "
+    "origin/{base} into the branch and push (fix_submitted). Otherwise never merge the base: it makes a new head, "
+    "which voids the head's Lab line; rerun the failed jobs and keep the head.\n"
+)
 ESCALATION_TRIAGE = (
     "Escalation, triage (OMN-19998). The landing controller sent this head the workers its budget allows and none "
     "landed it; their results are below. Read them, the PR, its failing checks and its base, then end with exactly "
@@ -931,16 +937,15 @@ ESCALATION_TRIAGE = (
     "posts that person and reason on the PR once and sends no more workers to this head.\n"
     "A red check is base-inherited only when the same check name reads failure at the base tip now; a result that "
     "says another pull request fixes it is a claim to check against that pull request's state now, never a fact. "
-    "When the same check name reads success at the base tip and this head's run of it is older than that tip, merge "
-    "origin/{base} into the branch and push (fix_submitted).\n"
-    "Results at this head:\n{prior}"
+    + ESCALATION_BASE_MERGE_RULE
+    + "Results at this head:\n{prior}"
 )
 ESCALATION_DECIDE = (
     "Escalation, decide (OMN-19998; operator RULING 2026-10-16T03:24:42Z: no pull request waits on the operator or "
     "any person). The controller sent this head the workers its budget allows and a triage worker, and none landed "
     "it. The triage named what stops it: {blocker}\n"
     "Decide that yourself, within the standing rulings in the rolling work ledger, and act on it: fix the head and "
-    "push it (fix_submitted); merge origin/{base} into the branch and resolve it (fix_submitted); rebind the head's "
+    "push it (fix_submitted); resolve a real conflict by merging origin/{base} into the branch (fix_submitted); rebind the head's "
     "evidence (its contract, receipt or binding) and push (fix_submitted); or close it when its change is already on "
     "{base} or in a merged PR (close_superseded, naming that PR). An operator_decision, hold_row or upstream_open "
     "blocker is yours to decide: never hold the PR for a person and never ask the operator. {collaborator}"
@@ -949,9 +954,8 @@ ESCALATION_DECIDE = (
     "orchestrator and the PR stays eligible for workers.\n"
     "A red check is base-inherited only when the same check name reads failure at the base tip now; a result that "
     "says another pull request fixes it is a claim to check against that pull request's state now, never a fact. "
-    "When the same check name reads success at the base tip and this head's run of it is older than that tip, merge "
-    "origin/{base} into the branch and push (fix_submitted).\n"
-    "Results at this head:\n{prior}"
+    + ESCALATION_BASE_MERGE_RULE
+    + "Results at this head:\n{prior}"
 )
 ESCALATION_DECIDE_COLLABORATOR = (
     "This is a collaborator's pull request (author {author}): the controller has told its author once, and the PR "

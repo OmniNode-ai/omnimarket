@@ -107,6 +107,27 @@ async def test_maps_the_ci_checks_result_to_a_shared_pr_reading() -> None:
     )
 
 
+async def test_partial_rollup_unread_result_stays_unread_in_the_reading() -> None:
+    result = ModelCiChecksResult(
+        repo=REPO,
+        pr_number=42,
+        overall="unread",
+        total=2,
+        passed=1,
+        failed=0,
+        pending=1,
+    )
+    gateway = FakeGateway(
+        (ModelGithubGatewayResponse(correlation_id=CID, result=result),)
+    )
+
+    reading = await HandlerGatewayCiReader(gateway=gateway).read_ci(
+        pr_ref=PR, repo=REPO, pr_number=42, correlation_id=CID
+    )
+
+    assert reading.overall == "unread"
+
+
 @pytest.mark.parametrize(
     "events", [(), (object(), SimpleNamespace(result="unrelated result"))]
 )
