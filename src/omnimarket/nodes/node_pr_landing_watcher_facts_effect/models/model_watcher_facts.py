@@ -22,6 +22,16 @@ class EnumWatcherFactsFailureReason(StrEnum):
     STATE_STALE = "state_stale"
     FACTS_UNWRITABLE = "facts_unwritable"
     GOAL_UNREADABLE = "goal_unreadable"
+    GOAL_UNPUBLISHED = "goal_unpublished"
+
+
+class ModelGoalRuleNotLoaded(BaseModel):
+    """The goal source found neither the goal rule nor the ticket scope (OMN-28625).
+
+    Not the rule switched off: every judged pull request is held.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class ModelWatcherFactsRequest(BaseModel):
@@ -49,7 +59,10 @@ class ModelWatcherFactsWritten(BaseModel):
 
 
 class ModelWatcherFactsFailed(BaseModel):
-    """The failed event: nothing was written."""
+    """The failed event. Nothing was written, except by a pass that found no goal rule.
+
+    Such a pass may already have replaced the facts with ones that hold every pull request.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -74,6 +87,7 @@ class ModelWatcherFactsResult(BaseModel):
 __all__: list[str] = [
     "EnumWatcherFactsFailureReason",
     "EnumWatcherFactsStatus",
+    "ModelGoalRuleNotLoaded",
     "ModelWatcherFactsFailed",
     "ModelWatcherFactsRequest",
     "ModelWatcherFactsResult",

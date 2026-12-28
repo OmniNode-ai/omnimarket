@@ -92,6 +92,18 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lane_fill_tick_effect/test_floor_backfill_derives_site_omn28116.py -k fill_line_site -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27720-backfill-unsited-lines"
+    description: >-
+      The queue backfill compute writes a readiness, sprint or ruling line only with the ticket's fix site, its quoted
+      criteria and a proves line, and each such line passes row_verdict. A ticket with no site writes no line and is
+      named as a NEEDS-SITE skip. At the merge base those three sources write a line with no fix-site. The fill scripts
+      outside this repository are not exercised.
+    source: "manual"
+    binds_ac: ["AC1", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_queue_backfill_compute.py -k fill_line_site -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27720-dev-head-splits-tests"
     description: >-
       The code graph parses YAML with the shared libyaml loader, and the open-budget prove-running pass completes when

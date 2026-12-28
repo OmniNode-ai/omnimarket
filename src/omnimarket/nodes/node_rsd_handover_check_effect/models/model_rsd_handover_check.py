@@ -39,6 +39,24 @@ class ModelRsdRepositoryChecks(BaseModel):
     pytest_args: tuple[str, ...] = ()
 
 
+class ModelRsdJobRecord(BaseModel):
+    """What the launcher told the job about its own CLAIM: its lane, and the host it runs on."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane: str = ""
+    host: str = ""
+
+
+class ModelRsdJobRecordNames(BaseModel):
+    """The environment names under which a launcher tells a job who it is."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane_env: str = Field(min_length=1)
+    host_env: str = Field(min_length=1)
+
+
 class ModelRsdHandoverCheckRequest(BaseModel):
     """The ticket, the job's worktree, the base ref, and the settings the caller resolved."""
 
@@ -61,6 +79,15 @@ class ModelRsdHandoverCheckRequest(BaseModel):
     )
     clause_fault_time_limit_s: float | None = Field(default=None, gt=0)
     clause_faults_per_criterion_max: int | None = Field(default=None, gt=0)
+    job_record: ModelRsdJobRecord | None = None
+    origin_url: str = Field(
+        default="",
+        description="The worktree's origin URL, which names this repository.",
+    )
+    own_pull_request: str = Field(
+        default="",
+        description="This change's own pull request as [owner/]repo#n, when the caller names it.",
+    )
 
 
 class ModelRsdHandoverCheckResult(BaseModel):
@@ -79,14 +106,11 @@ class ModelRsdHandoverCheckResult(BaseModel):
         default=(), description="The clause-fault lines; they carry no verdict."
     )
 
-    @property
-    def line(self) -> str:
-        """The last line printed. A CANNOT-CHECK says nothing about the change."""
-        if self.verdict is EnumHandoverVerdict.NOT_READY:
-            return f"RSD-HANDOVER NOT-READY item={self.item}"
-        if self.verdict is EnumHandoverVerdict.CANNOT_CHECK:
-            return f"RSD-HANDOVER CANNOT-CHECK why={self.why}"
-        return "RSD-HANDOVER READY"
+    line: str = Field(
+        description="The last line printed: the verdict, the failing item or what refused. A READY "
+        "line also names each given label that delivers lacks and delivered_by names. A "
+        "CANNOT-CHECK says nothing about the change.",
+    )
 
 
 class ModelRsdHandoverCheckPolicy(BaseModel):
@@ -106,6 +130,7 @@ class ModelRsdHandoverCheckPolicy(BaseModel):
     # Held by the settings store only; the contract names them and gives no value.
     clause_fault_time_limit_s: float | None = Field(default=None, gt=0)
     clause_faults_per_criterion_max: int | None = Field(default=None, gt=0)
+    job_record: ModelRsdJobRecordNames
 
 
 class ModelRsdHandoverCheckOverlay(BaseModel):

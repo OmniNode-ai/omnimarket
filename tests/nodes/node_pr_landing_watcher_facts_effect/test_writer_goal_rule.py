@@ -30,9 +30,9 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admissi
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
     HandlerPrLandingWatcherFacts,
+    InMemoryLandingFactsSink,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
-    InMemoryLandingFactsSink,
     InMemoryWatcherStateSource,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
@@ -112,6 +112,7 @@ def _run(logins: frozenset[str]) -> tuple[ModelWatcherFactsResult, set[str]]:
             "omnimemory#3": _entry(3, writer_app, "OMN-2", bot=True),
             "omnimemory#4": _entry(4, writer_app, "OMN-3", bot=True),
             "omnimemory#5": _entry(5, "undeclared-bot[bot]", "OMN-2", bot=True),
+            "omnimemory#6": _entry(6, "", "OMN-2", bot=True),
         },
     }
     sink = InMemoryLandingFactsSink()
@@ -125,7 +126,8 @@ def _run(logins: frozenset[str]) -> tuple[ModelWatcherFactsResult, set[str]]:
 
 
 def test_writer_goal_rule_admits_and_keeps_out_like_a_person() -> None:
-    result, written = _run(frozenset({f"{WRITER}[bot]"}))
+    # A blank name in the declaration makes no writer of a bot that carries no login.
+    result, written = _run(frozenset({f"{WRITER}[bot]", " "}))
     assert written == {"1", "3"}
     assert result.written is not None
     held = result.written.goal_held
@@ -160,7 +162,7 @@ def _live(*, rule: ModelGoalTicketRule | None) -> LiveGoalAdmissionSource:
 
 def test_writer_goal_rule_an_unusable_scope_leaves_the_rule_deciding() -> None:
     request = _live(rule=RULE).admission_request({})
-    assert request is not None
+    assert isinstance(request, ModelGoalScopeAdmissionRequest)
     assert (request.rule, request.scope) == (RULE, None)
 
 
