@@ -71,9 +71,6 @@ from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     clamp_to_budget,
     dispatch_budget,
 )
-from omnimarket.nodes.node_rsd_early_check_compute.models.model_rsd_local_check import (
-    EnumLocalCode,
-)
 from omnimarket.nodes.node_rsd_early_check_compute.services.early_rules import (
     judge_sets,
 )
@@ -662,12 +659,10 @@ def _strict_delivers(document: dict[str, object]) -> tuple[str, ...]:
         raise _UnreadListError(f"delivers not judged: {exc}") from exc
     if not listed:
         return ()
-    codes = scope_codes(listed)
+    codes = {code.value for code in scope_codes(listed)}
     labels = tuple(_spell(value) for value in listed)
-    if EnumLocalCode.DISTINCT_SCOPE not in codes or len(set(labels)) != len(labels):
-        why = ", ".join(
-            sorted(code.value for code in codes - {EnumLocalCode.DISTINCT_SCOPE})
-        )
+    if "DISTINCT_SCOPE" not in codes or len(set(labels)) != len(labels):
+        why = ", ".join(sorted(codes - {"DISTINCT_SCOPE"}))
         raise _UnreadListError(f"delivers not judged: {why or 'a label named twice'}")
     return labels
 
