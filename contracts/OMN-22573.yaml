@@ -1,5 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-22573
+delivers:
+- AC3
 title: The quality-gate aggregate's failure_categories is bounded so the delegation projection writer's snapshot fits the bus limit
 summary: Migration 0045 groups failure_categories on the whole free-text detail; one dev tenant reached 1,166,913 bytes, the writer quarantines every event it reads, and the consumer group sits near 19,300 behind. Migration 0065 bounds the list to 51 entries.
 is_seam_ticket: false
@@ -13,6 +15,11 @@ requirements:
     statement: 'AC1: a real-Postgres test with 300 distinct failure details reads the view and gets at most 51 failure categories whose counts sum to the failed rows with a detail, and the same test fails on the view of migration 0045 -- falsifier: uv run --frozen pytest tests/test_omn22478_quality_gate_failure_categories_bounded_real_postgres.py -q --no-cov'
   - id: AC2
     statement: 'AC2: the failure_categories of the view is under 20000 bytes for 300 distinct failure details, and after the dev roll the largest dev tenant reads under 20000 bytes too -- falsifier: the same test asserts the size and fails on the view of migration 0045; the dev read is psql length(failure_categories::text) of projection_delegation_quality_gate for tenant 820272f9-4aaf-5add-a2df-0af942852ab2'
+- id: req-omn22573-quality-weekly-snapshot-bound
+  statement: The weekly delegation-quality snapshot stays within the message limit, and a refusal for size is final.
+  acceptance:
+  - id: AC3
+    statement: 'AC3: the weekly delegation-quality snapshot is published under the message limit the producer declares, by leaving out whole oldest weeks and keeping the newest, and a publish refused for size is recorded once as a typed failure on the node''s declared dead-letter topic and not attempted again for that write -- falsifier: uv run pytest -q tests/projection/test_omn26623_quality_weekly_snapshot_bound.py fails at the omnimarket merge base and passes with the change'
 evidence_requirements:
 - kind: tests
   description: The bounded failure list on a real Postgres
@@ -31,6 +38,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_omn22478_quality_gate_failure_categories_bounded_real_postgres.py -q --no-cov
+    cwd: .
+- id: dod-omn22573-ac3-weekly-snapshot-bound
+  description: 'AC3: on the runtime writer, a weekly row over the declared limit is published under it with whole newest weeks and unchanged figures; a row no smaller cut can fit, and a producer refusal for size, each leave one typed dead-letter record and one read; an unknown fault is still retried.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q --no-cov tests/projection/test_omn26623_quality_weekly_snapshot_bound.py
     cwd: .
 - id: dod-omn22573-dev-read-after-roll
   description: AC2 dev probe, unbound (AC2 binds dod-omn22573-bounded-list for the hosted check). After the dev roll, read the largest tenant's failure_categories length on the dev database. The check prints 1 when it is under 20000 bytes, errors with a non-zero exit when no row is, and runs only at the local Done gate, since hosted CI cannot reach the lab.
