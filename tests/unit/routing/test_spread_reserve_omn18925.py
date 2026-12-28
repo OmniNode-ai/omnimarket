@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.handlers.overlay_store import customer_path_settings, declared_source
 from omnimarket.handlers.routing import spread_load_snapshot
 from omnimarket.handlers.routing.endpoint_load_pick import pick_least_busy_index
 from omnimarket.models.delegation.model_endpoint_load_snapshot import (
@@ -65,7 +66,16 @@ def _read(
     monkeypatch.setattr(
         reserve,
         "load_own_machine_settings",
-        lambda _path: ModelOwnMachineSettings(customer_reserved_slots=reserved),
+        lambda _path, **_read: ModelOwnMachineSettings(
+            customer_reserved_slots=reserved
+        ),
+    )
+    # Neither a declared store nor a lane store: a host that has one must not be read.
+    monkeypatch.setattr(
+        customer_path_settings, "declared_store_from_inputs", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        declared_source, "resolve_lane_overlay_store", lambda *_a, **_k: None
     )
     monkeypatch.setattr(
         reserve,

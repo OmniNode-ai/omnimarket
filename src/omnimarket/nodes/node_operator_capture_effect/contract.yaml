@@ -57,6 +57,8 @@ descriptor:
   timeout_ms: 600000
 runtime_dispatch:
   subscribe_topic: "onex.cmd.omniintelligence.content-captured.v1"
+  # OMN-27481: what starts it. No job on the operator's computer does.
+  external_trigger: The work-ledger-serve-systemd unit of node_host_installer_registry_units runs the work-ledger serve on a lab host, with --operator-capture from the lab_serve block of node_work_ledger_append_effect.
   # The work-ledger serve command attaches this node to the content-captured topic; nothing else starts it.
   callers:
     - path: src/omnimarket/nodes/node_work_ledger_append_effect/serve_ledger.py

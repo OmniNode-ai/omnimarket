@@ -226,6 +226,17 @@ lane_queue:
     window_seconds: 30
     line_host: lab
     record_command: "onex ticket record-reading"
+  # A draft whose lane asked for a second reader becomes one line per head (OMN-27838): the plan step reads the MSG and
+  # TERMINAL rows of the lookback that carry the words, over the lane_rows command, and loads the line through the same load.
+  # How far back the read looks and how many lines a pass may load are operating limits, held only by the settings store's
+  # second_reader_limits record (lookback_seconds, max_lines_per_pass). With no record the pass loads no reading line and
+  # says so. Set both at once: onex settings set second_reader_limits document
+  # '{"lookback_seconds": <n>, "max_lines_per_pass": <n>}'.
+  second_reader_lines:
+    term: second reader
+    phrase: wants a second reader
+    limits_overlay: second_reader_limits
+    line_host: lab
   # The append command of a line that ends refused: the step environment's command_env, the host's name (the unit's own, else the
   # machine's), and the lane the append is made as. The STATUS row names the line, never this lane.
   ledger_append:
