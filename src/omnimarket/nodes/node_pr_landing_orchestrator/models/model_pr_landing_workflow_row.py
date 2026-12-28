@@ -85,9 +85,11 @@ class ModelPrLandingInFlight(BaseModel):
 
     @model_validator(mode="after")
     def _binding_names_the_intent(self) -> Self:
-        if self.goal_binding is not None and not self.goal_binding.names(
-            self.intent.repository, self.intent.pr_number, self.intent.head_sha
-        ):
+        if (binding := self.goal_binding) is not None and (
+            binding.repository,
+            binding.pr_number,
+            binding.head_sha,
+        ) != (self.intent.repository, self.intent.pr_number, self.intent.head_sha):
             msg = "goal_binding names another subject than the dispatched intent"
             raise ValueError(msg)
         return self

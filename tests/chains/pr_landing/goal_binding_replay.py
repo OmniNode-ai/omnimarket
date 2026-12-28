@@ -114,8 +114,8 @@ def _handler(setting: str) -> Any:
 
     switches: dict[str, Any] = {}
     if setting != "unset":
-        from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_binding_setting import (
-            StoredGoalBindingSwitch,
+        from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+            HandlerPrLandingGoalBinding as StoredGoalBindingSwitch,
         )
 
         switches["goal_binding_switch"] = StoredGoalBindingSwitch(

@@ -193,9 +193,11 @@ class ModelPrLandingGithubRequest(BaseModel):
         ):
             raise ValueError(f"{op.value} requires head_sha")
         self._ghops_fields_fit(op)
-        if self.goal_binding is not None and not self.goal_binding.names(
-            self.repository, self.pr_number, self.head_sha
-        ):
+        if (binding := self.goal_binding) is not None and (
+            binding.repository,
+            binding.pr_number,
+            binding.head_sha,
+        ) != (self.repository, self.pr_number, self.head_sha):
             raise ValueError("goal_binding names another subject than the command")
         if op is EnumPrLandingGithubOperation.RERUN_CHECK_COPY:
             if len(self.run_ids) != 1 or self.run_ids[0] <= 0:

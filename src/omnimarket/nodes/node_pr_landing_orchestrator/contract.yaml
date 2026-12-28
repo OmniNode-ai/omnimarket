@@ -796,6 +796,15 @@ published_events:
   - event_type: "PrLandingConflictCommand"
     topic: onex.cmd.omnimarket.pr-lifecycle-fix-start.v1
     description: "One conflict request per (PR, head, base head) for a PR GitHub reports armed and dirty; dry_run with update_branch (OMN-20750)."
+# OMN-28612: the node's second handler. It routes nothing: a dispatch of the
+# workflow handler asks it for its binding in process.
+secondary_handlers:
+  goal_binding:
+    handler:
+      name: HandlerPrLandingGoalBinding
+      module: omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding
+    input_model: omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_goal_binding_dispatch.ModelPrLandingGoalBindingRequest
+    output_model: omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_goal_binding_dispatch.ModelPrLandingGoalBindingResult
 handler_routing:
   routing_strategy: "payload_type_match"
   handlers:
