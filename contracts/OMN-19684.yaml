@@ -7,6 +7,14 @@ is_seam_ticket: false
 delivers: ["AC9"]
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-longest-file-starts-first-ac9:
+      - label: AC9
+        criterion_hash: "sha256:d958e86f0ef59af20402e528c1f5021fee65a4b4f6c5da461d33b3b40280c090"
+        proposed_by: lane=q-shardorder-0424
+        accepted_by: lane=q-rd9353-2200
+        accepted_at: '2026-12-28T02:42:54Z'
 requirements:
   - id: "req-shards-planned-from-committed-durations"
     statement: |-
