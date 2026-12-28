@@ -55,6 +55,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_ap
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumApprovalEntryState,
+    EnumClaimRequest,
     ModelCloseClaim,
     ModelCloseFrozen,
     ModelCloseReady,
@@ -298,7 +299,10 @@ async def mark_claim_used(
     write_id: str,
     now: datetime,
 ) -> bool:
-    """Mark the claim used, only while the held entry is still this claim and nothing was stored since it was read."""
+    """Mark a claim that sent nothing used, only while the held entry is still this claim.
+
+    False when the entry is not this claim's to end or the write was not committed; a store that does not answer raises.
+    """
     try:
         revision, held = await _read_grant(store)
         entry = held.entries.get(claim.ticket_id)
@@ -313,7 +317,12 @@ async def mark_claim_used(
             store,
             held=held,
             ticket_id=claim.ticket_id,
-            entry=entry.model_copy(update={"state": EnumApprovalEntryState.USED}),
+            entry=entry.model_copy(
+                update={
+                    "state": EnumApprovalEntryState.USED,
+                    "request": EnumClaimRequest.NOT_SENT,
+                }
+            ),
             based_on_revision=revision,
             write_id=write_id,
             now=now,
@@ -427,7 +436,11 @@ async def dispatch_claimed_close(
     async def not_sent(exc: BaseException) -> ModelCloseReport:
         released = await release_unsent_claim(store, claim, clock)
         kept = "the grant stands again" if released else "the claim stays spent"
-        return refused(f"nothing was sent, {kept}: {exc}"[:300])
+        unrecorded = ""
+        if not released:
+            why = await _end_sending(store, claim, clock, EnumClaimRequest.NOT_SENT)
+            unrecorded = f"; its end was not recorded: {why}" if why else ""
+        return refused(f"nothing was sent, {kept}: {exc}{unrecorded}"[:300])
 
     if ready.ticket_id != ticket_id:
         return refused("the ready answer names another ticket")
@@ -482,7 +495,11 @@ async def dispatch_claimed_close(
             held=held,
             ticket_id=ticket_id,
             entry=entry.model_copy(
-                update={"state": EnumApprovalEntryState.SENDING, "frozen": frozen}
+                update={
+                    "state": EnumApprovalEntryState.SENDING,
+                    "frozen": frozen,
+                    "request": EnumClaimRequest.MAYBE_SENT,
+                }
             ),
             based_on_revision=revision,
             write_id=str(uuid4()),
@@ -493,7 +510,12 @@ async def dispatch_claimed_close(
         return refused(str(exc))
     if clock() >= claim.valid_until:
         verdicts.put(ticket_id, previous)
-        return refused("the claim expired at its commit; nothing was sent")
+        # This call committed and has not sent, so it is certain that nothing was sent.
+        why = await _end_sending(store, claim, clock, EnumClaimRequest.NOT_SENT)
+        unrecorded = f"; its end was not recorded: {why}" if why else ""
+        return refused(
+            f"the claim expired at its commit; nothing was sent{unrecorded}"[:300]
+        )
     try:
         terminal = await asyncio.to_thread(port, request)
     except PROVED_UNSENT as exc:
@@ -520,22 +542,24 @@ async def dispatch_claimed_close(
             unknown_outcome=True,
             observed_done=None if after is None else after == "Done",
         )
-    detail = "" if await _mark_sent_used(store, claim, clock) else "not marked used"
+    why = await _end_sending(store, claim, clock, EnumClaimRequest.ANSWERED)
     return ModelCloseReport(
         requested=True,
         acknowledged=True,
         changed_by_run=after == "Done",
         observed_done=None if after is None else after == "Done",
-        detail=detail,
+        not_recorded=why is not None,
+        detail="" if why is None else f"sent, not recorded: {why}"[:300],
     )
 
 
-async def _mark_sent_used(
+async def _end_sending(
     store: ProtocolClaimStore,
     claim: ModelCloseClaim,
     clock: Callable[[], datetime],
-) -> bool:
-    """sending to used, only while the held entry is still this claim's."""
+    request: EnumClaimRequest,
+) -> str | None:
+    """sending to used, only while the held entry is still this claim's; why it was not stored, or None."""
     try:
         revision, held = await _read_grant(store)
         entry = held.entries.get(claim.ticket_id)
@@ -544,18 +568,19 @@ async def _mark_sent_used(
             or entry.state is not EnumApprovalEntryState.SENDING
             or entry.claim_write_id != claim.write_id
         ):
-            return False
+            return "the held entry is no longer this claim's"
         await _write_entry(
             store,
             held=held,
             ticket_id=claim.ticket_id,
-            entry=entry.model_copy(update={"state": EnumApprovalEntryState.USED}),
+            entry=entry.model_copy(
+                update={"state": EnumApprovalEntryState.USED, "request": request}
+            ),
             based_on_revision=revision,
             write_id=str(uuid4()),
             now=clock(),
         )
-    except (
-        Exception
-    ):  # the request is answered; the entry staying sending sends nothing
-        return False
-    return True
+    except Exception as exc:  # the entry staying sending sends nothing
+        cause = exc.__cause__ or exc
+        return f"{type(cause).__name__}: {cause}"
+    return None

@@ -219,7 +219,13 @@ env_dependencies:
       a fresh commit of its own, under a transition key that carries the claim. Only a terminal that says completed
       makes it used. A bus that did not open published nothing: the grant goes back to approved. Every other failure
       counts as sent: the entry stays sending, the outcome is unknown, and no program sends again or frees it (an
-      operator's new grant is a new claim). A withdrawal, in one sentence:
+      operator's new grant is a new claim). An entry's request field says how its claim ended: not_sent when it is
+      certain that nothing was sent (the run did not answer ready, the dispatch refused before its commit, or the claim
+      expired at its commit), maybe_sent from the send's commit until an answer is stored, answered once the completed
+      answer is stored. An entry with no field was stored before it existed. A send whose end could not be stored is
+      reported "sent, not recorded" with the failure, and close-once exits not zero. A claimed run that does not answer
+      ready names why. A withdrawn (cancelled or duplicate) ticket is judged by the claimed run, so its claim ends
+      not_sent. close-once takes one ticket and refuses more than one by name before any claim. A withdrawal, in one sentence:
       before the claim a withdrawal always wins, after it only as best effort.
   ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC:
     required: false

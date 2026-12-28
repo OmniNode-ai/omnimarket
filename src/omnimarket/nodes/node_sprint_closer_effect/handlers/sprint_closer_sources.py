@@ -140,6 +140,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelSprintCloserLimits,
     ModelSprintCloserPlan,
     ModelStrictApprovalReadRequest,
+    ModelTicketDecision,
     ModelTicketEvidence,
     ModelTicketOutcome,
 )
@@ -1242,7 +1243,10 @@ class LiveSprintCloserSources:
             # A claimed run writes nothing: it says whether the ticket may close, and the starter's dispatch sends.
             now_read = self.linear.read_issue(ticket_id)
             current = now_read.state
-            report = ModelCloseReport(observed_done=current == "Done")
+            held_back = _not_ready_reason(decision, ruling, current, name, now_read)
+            report = ModelCloseReport(
+                observed_done=current == "Done", detail=held_back or ""
+            )
             if (
                 decision.action is EnumCloserAction.SET_DONE
                 and ruling is not None
@@ -1293,6 +1297,29 @@ class LiveSprintCloserSources:
             write_refusal=None if refused is None else refused.refusal,
             write_refusal_detail=None if refused is None else refused.detail,
         )
+
+
+def _not_ready_reason(
+    decision: ModelTicketDecision,
+    ruling: ModelCloseoutRuling | None,
+    state: str,
+    judged_assignee: str | None,
+    now_read: LinearIssue,
+) -> str | None:
+    """What holds a claimed run back from "ready", for its report; None when nothing does. It permits nothing."""
+    if state == "Done":
+        return "not ready: the ticket reads Done already"
+    if decision.action is EnumCloserAction.COMMENT_EVIDENCE:
+        who = f"assigned to {judged_assignee}" if judged_assignee else "not assigned"
+        return f"not ready: the ticket is {who}, so its state is not the closer's"
+    if decision.action is not EnumCloserAction.SET_DONE or not (
+        ruling is not None and ruling.may_close
+    ):
+        missing = "; ".join(decision.eligibility.missing)
+        return f"not ready: the ticket is held: {missing}"[:300]
+    if now_read.assignee != judged_assignee:
+        return "not ready: the ticket was reassigned after it was judged"
+    return None
 
 
 def readings_owed_held_reason(dry_run: bool) -> str | None:

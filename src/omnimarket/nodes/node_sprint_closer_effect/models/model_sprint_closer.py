@@ -360,6 +360,16 @@ class EnumApprovalEntryState(StrEnum):
     USED = "used"
 
 
+class EnumClaimRequest(StrEnum):
+    """What became of a claim's one request (OMN-28562)."""
+
+    # The claim ended and it is certain that nothing was sent.
+    NOT_SENT = "not_sent"
+    # Committed to send: the request went out or may have, and no answer is stored.
+    MAYBE_SENT = "maybe_sent"
+    ANSWERED = "answered"
+
+
 class ModelCloseFrozen(BaseModel):
     """What a claim's one request was decided on, stored with the entry at the send's commit (OMN-28562)."""
 
@@ -391,6 +401,8 @@ class ModelSprintCloserApprovalEntry(BaseModel):
     # The revision of the stored limits the claim was taken under, and what its request was decided on.
     limits_revision: int | None = Field(default=None, ge=1)
     frozen: ModelCloseFrozen | None = None
+    # None on a claim that has not ended or sent, and on an entry stored before the field existed.
+    request: EnumClaimRequest | None = None
 
     @model_validator(mode="after")
     def _a_claim_is_whole(self) -> ModelSprintCloserApprovalEntry:
@@ -401,7 +413,7 @@ class ModelSprintCloserApprovalEntry(BaseModel):
             self.claimed_at,
         )
         if self.state is EnumApprovalEntryState.APPROVED:
-            facts = (*claim, self.limits_revision, self.frozen)
+            facts = (*claim, self.limits_revision, self.frozen, self.request)
             if any(part is not None for part in facts):
                 raise ValueError("an approved entry holds no claim")
         elif not all(claim):
@@ -433,6 +445,8 @@ class ModelCloseReport(BaseModel):
     changed_by_run: bool = False
     observed_done: bool | None = None
     unknown_outcome: bool = False
+    # A request went out and its end is not in the store.
+    not_recorded: bool = False
     detail: str = ""
 
 

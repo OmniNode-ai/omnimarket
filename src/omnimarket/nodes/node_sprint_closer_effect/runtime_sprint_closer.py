@@ -357,9 +357,16 @@ async def close_once(
         report["dispatch"] = sent.model_dump(mode="json")
         if sent.unknown_outcome:
             report["unknown_outcome"] = sent.detail
-    report["marked_used"] = await mark_claim_used(
-        store, claim, write_id=str(uuid4()), now=datetime.now(UTC)
-    )
+    report["marked_used"] = False
+    # A claim that sent has its end stored by the dispatch, or says there that it has none.
+    if ready is None or not sent.requested:
+        try:
+            report["marked_used"] = await mark_claim_used(
+                store, claim, write_id=str(uuid4()), now=datetime.now(UTC)
+            )
+        except Exception as exc:  # the report is still printed, with the failure
+            cause = exc.__cause__ or exc
+            report["record_error"] = f"{type(cause).__name__}: {cause}"[:300]
     return report
 
 
@@ -446,7 +453,12 @@ def main(argv: list[str] | None = None) -> int:
             f"{args.verb} takes no --live: a live close is close-once, one ticket under one claim"
         )
     if args.verb == "close-once":
-        if not args.live or len(args.ticket or ()) != 1:
+        named = args.ticket or []
+        if len(named) > 1:
+            ap.error(
+                f"close-once closes one ticket; {len(named)} were named: {', '.join(named)}"
+            )
+        if not args.live or not named:
             ap.error("close-once needs --live and exactly one --ticket")
         # The worker's own sources, built by the function that builds the worker's: the one read of the lane,
         # and the state directory the run records its verdicts in.
@@ -492,7 +504,9 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write(f"no claim, no run: {exc}\n")
             return 1
         sys.stdout.write(json.dumps(report) + "\n")
-        return 1 if "unknown_outcome" in report else 0
+        broken = "unknown_outcome" in report or "record_error" in report
+        dispatched = cast("dict[str, object]", report.get("dispatch", {}))
+        return 1 if broken or dispatched.get("not_recorded") else 0
     if args.verb == "worker":
         asyncio.run(
             run_worker(target, args.namespace, queue, _home_root(ap, args.home_root))
