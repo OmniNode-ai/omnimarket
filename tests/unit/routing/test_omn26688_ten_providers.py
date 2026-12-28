@@ -367,6 +367,8 @@ def test_ac1_all_ten_keep_their_own_key_and_address(
     registered = set(registered_local_byok_providers())
     assert {one.stored for one in KEYED} <= registered
     assert LOCAL[0] not in registered, "Local Provider has a stored key"
+    assert "zai" not in registered, "Z.AI is a second provider beside glm"
+    assert _stored("llm.zai.api_key") is None
 
 
 def test_ac1_each_model_list_is_read_with_only_its_own_key(
@@ -403,11 +405,16 @@ _ANSWER = (
 )
 
 
-def _delegate(backend_id: str, state: Path, monkeypatch: pytest.MonkeyPatch) -> _Sent:
+def _delegate(
+    backend_id: str,
+    state: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sent: list[tuple[str, dict[str, str], dict[str, Any]]] | None = None,
+) -> _Sent:
     """One delegation pinned to ``backend_id`` through the real local dispatch: it
     finds the route and the key itself, and stores the run. Only the outbound call is
-    answered here."""
-    sent: list[tuple[str, dict[str, str], dict[str, Any]]] = []
+    answered here. ``sent`` collects those calls for a run that raises."""
+    sent = [] if sent is None else sent
 
     def post(
         *,
@@ -524,15 +531,24 @@ def test_ac2_a_local_provider_is_called_at_its_address_with_no_key(
 
 @pytest.mark.parametrize("name", ["not-a-provider", "opencode-pro", "openai-2", ""])
 def test_ac2_a_name_onex_does_not_know_has_no_route(
-    name: str, lists: _Lists, local_server: str
+    name: str,
+    lists: _Lists,
+    local_server: str,
+    state: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """T7: the ten resolve in the same store, so a None is not a broken lookup."""
+    """T7: the ten resolve in the same store, so a None is not a broken lookup, and
+    a run pinned to the name stops before any call."""
     _add_all_ten(local_server)
     for one in KEYED:
         assert _route(one.stored).endpoint_ref == one.chat
 
     assert resolve_byok_provider_backend(name) is None
     assert resolve_pinned_byok_route(f"byok-{name}") is None
+    sent: list[tuple[str, dict[str, str], dict[str, Any]]] = []
+    with pytest.raises(RuntimeError, match="No delegation backend"):
+        _delegate(f"byok-{name}", state, monkeypatch, sent)
+    assert sent == []
 
 
 # ------------------------------------------------------------------------- AC3
