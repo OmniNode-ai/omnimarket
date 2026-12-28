@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 13 and seed 8905486801915535074 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
+Running breadth-first search Model-Checking with fp 86 and seed 2843557710489112849 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
 Parsing file <work>/PlacerQueueGrant.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/FiniteSets.tla
@@ -12,9 +12,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module PlacerGrant
 Semantic processing of module PlacerQueueGrant
-Starting... (2026-12-28 00:28:50)
+Starting... (2026-12-28 12:55:15)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 00:28:50.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 12:55:16.
 Error: Invariant TextMatchesRow is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -32,7 +32,7 @@ State 1: <Initial predicate>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -56,7 +56,8 @@ State 1: <Initial predicate>
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -112,7 +113,7 @@ State 1: <Initial predicate>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 2: <RowlessEdit line 261, col 3 to line 263, col 92 of module PlacerQueueGrant>
+State 2: <RowlessEdit line 269, col 3 to line 271, col 92 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -127,7 +128,7 @@ State 2: <RowlessEdit line 261, col 3 to line 263, col 92 of module PlacerQueueG
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -151,7 +152,8 @@ State 2: <RowlessEdit line 261, col 3 to line 263, col 92 of module PlacerQueueG
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -207,7 +209,7 @@ State 2: <RowlessEdit line 261, col 3 to line 263, col 92 of module PlacerQueueG
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-50 states generated, 28 distinct states found, 16 states left on queue.
-The depth of the complete state graph search is 5.
+40 states generated, 22 distinct states found, 12 states left on queue.
+The depth of the complete state graph search is 4.
 The average outdegree of the complete state graph is 3 (minimum is 2, the maximum 3 and the 95th percentile is 3).
-Finished in 00s at (2026-12-28 00:28:50)
+Finished in 01s at (2026-12-28 12:55:16)

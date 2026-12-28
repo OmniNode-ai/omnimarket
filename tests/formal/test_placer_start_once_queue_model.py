@@ -50,6 +50,10 @@ def test_placer_start_once_queue_model_results_bind_to_the_files() -> None:
         assert _cell(row, "cfg_sha256") == tlc.sha(cfg), name
         assert _cell(row, "out_sha256") == tlc.sha(tlc.RESULTS / f"{name}.out"), name
         assert _cell(row, "ok") == "yes", row
+        expected = tlc.cases()[name][3]
+        want = "PASS" if expected == "PASS" else f"VIOLATED {expected}"
+        # the result is compared with the expected word, not only with "ok"
+        assert f" result={want} expected={want.replace(' ', ':')} " in row, row
 
 
 def test_placer_start_once_queue_model_design_holds_every_sentence() -> None:
@@ -88,3 +92,28 @@ def test_placer_start_once_queue_model_retry_and_lease_end_are_explored() -> Non
     assert cases["r4_retry_leaves_text_waiting"][0]["MaxAtt"] == 2
     assert cases["r5_consume_after_lease_end"][0]["ConsumeNeedsLease"] is False
     assert cases["Model"][0]["ConsumeNeedsLease"] is True
+
+
+AFTER_EXIT = {
+    "p13_exit_leaves_no_record": "AtMostOneStart",
+    "p13_reopen_keeps_number": "AtMostOneStart",
+    "p13_withdrawn_reopen_keeps_number": "AtMostOneStart",
+    "p13_number_while_run_lives": "NewAttemptOnlyAfterTheRun",
+}
+
+
+def test_placer_start_once_queue_model_exit_and_reopen_together() -> None:
+    rows = _rows()
+    constants, inv, _, expected = tlc.cases()["Model_exit_reopen"]
+    assert (constants["Audit"], constants["Deaths"], constants["Verdicts"]) == (
+        True,
+        True,
+        True,
+    )
+    assert expected == "PASS"
+    assert "AtMostOneStart" in inv
+    assert _cell(rows["Model_exit_reopen"], "result") == "PASS"
+    # the reopened work really starts, so the case does not pass by refusing it
+    assert "result=VIOLATED NeverReopenedStarts " in rows["wit_reopened_starts"]
+    for name, rule in AFTER_EXIT.items():
+        assert f"result=VIOLATED {rule} " in rows[name], name

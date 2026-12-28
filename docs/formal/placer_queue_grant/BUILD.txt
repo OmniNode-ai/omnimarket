@@ -73,6 +73,13 @@ Point 5. Audited exit for a run that died with its slot taken
   answers, that no process of that run lives there; it writes who, when and the
   reading as the run's closing record, drops mark and grant and leaves review.
   No age does this. Nothing in the queue or SSH reads processes today.
+  The record stays on the row. A reopen of that line is a NEW attempt: the write
+  that reopens takes the next number and drops the record, on every road to the
+  reopen (from review, and from a line withdrawn after its exit). The exit has
+  proven the earlier start over, so the work may be asked again; it is never
+  asked again under the same assignment and attempt (model: AtMostOneStart,
+  NewAttemptOnlyAfterTheRun). The number can pass the attempts a line is given.
+  reopen (Q 442) keeps the attempts count today and adds to restarts.
 Point 6. Revoke and lapse
   (a) Every completed pass over an authority older than the stored longest age,
   with a free slot and a reachable target, leaves the slot revoked. (b) The slot

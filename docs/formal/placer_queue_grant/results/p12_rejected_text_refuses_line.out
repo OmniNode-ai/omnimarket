@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 4 and seed 2304615914879365745 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
+Running breadth-first search Model-Checking with fp 115 and seed 1152983989554424376 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
 Parsing file <work>/PlacerQueueGrant.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/FiniteSets.tla
@@ -12,9 +12,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module PlacerGrant
 Semantic processing of module PlacerQueueGrant
-Starting... (2026-12-28 00:29:07)
+Starting... (2026-12-28 12:56:09)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 00:29:07.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 12:56:09.
 Error: Action property RejectedTextTouchesNothing is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -32,7 +32,7 @@ State 1: <Initial predicate>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -56,7 +56,8 @@ State 1: <Initial predicate>
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -112,7 +113,7 @@ State 1: <Initial predicate>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 2: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGrant>
+State 2: <Reassign line 253, col 3 to line 266, col 62 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -127,7 +128,7 @@ State 2: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGran
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -151,7 +152,8 @@ State 2: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGran
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -207,7 +209,7 @@ State 2: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGran
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 3: <RejectIncoming line 642, col 3 to line 649, col 87 of module PlacerQueueGrant>
+State 3: <RejectIncoming line 661, col 3 to line 668, col 87 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -222,7 +224,7 @@ State 3: <RejectIncoming line 642, col 3 to line 649, col 87 of module PlacerQue
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> TRUE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -246,7 +248,8 @@ State 3: <RejectIncoming line 642, col 3 to line 649, col 87 of module PlacerQue
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -304,4 +307,4 @@ State 3: <RejectIncoming line 642, col 3 to line 649, col 87 of module PlacerQue
 
 11 states generated, 6 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 3.
-Finished in 00s at (2026-12-28 00:29:07)
+Finished in 01s at (2026-12-28 12:56:09)

@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 91 and seed 2798957734892210150 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
+Running breadth-first search Model-Checking with fp 66 and seed -8099318827433173751 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
 Parsing file <work>/PlacerQueueGrant.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/FiniteSets.tla
@@ -12,9 +12,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module PlacerGrant
 Semantic processing of module PlacerQueueGrant
-Starting... (2026-12-28 00:30:56)
+Starting... (2026-12-28 13:05:55)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 00:30:56.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 13:05:56.
 Error: Invariant NeverRace is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -32,7 +32,7 @@ State 1: <Initial predicate>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -56,7 +56,8 @@ State 1: <Initial predicate>
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -112,12 +113,12 @@ State 1: <Initial predicate>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 2: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGrant>
+State 2: <Lease line 190, col 3 to line 209, col 80 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
 /\ w = {}
-/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+/\ x = [ txt |-> [text |-> "a", rev |-> 1],
   drv |-> 0,
   vr |-> [rev |-> 0, sno |-> 0],
   pv |->
@@ -127,102 +128,7 @@ State 2: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGran
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
-  rd |-> 0 ]
-/\ sat = 0
-/\ mom = 0
-/\ fl = 0
-/\ dups = 0
-/\ row = [ att |-> 1,
-  gen |-> 0,
-  ep |-> 1,
-  st |-> "released",
-  sno |-> 0,
-  holder |-> "none",
-  grant |-> 0,
-  lapsedAt |-> 0,
-  asg |-> [text |-> "b", rev |-> 2],
-  mark |->
-      [ att |-> 0,
-        gen |-> 0,
-        dig |-> [text |-> "a", rev |-> 1],
-        num |-> 0,
-        on |-> FALSE ],
-  reported |-> FALSE,
-  since |-> 0,
-  why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
-/\ crashes = 0
-/\ slot = <<"free", "free">>
-/\ pl = [ p1 |->
-      [ gen |-> 0,
-        asg |-> [text |-> "a", rev |-> 1],
-        pc |-> "idle",
-        own |->
-            [ att |-> 0,
-              gen |-> 0,
-              dig |-> [text |-> "a", rev |-> 1],
-              num |-> 0 ] ],
-  p2 |->
-      [ gen |-> 0,
-        asg |-> [text |-> "a", rev |-> 1],
-        pc |-> "idle",
-        own |->
-            [ att |-> 0,
-              gen |-> 0,
-              dig |-> [text |-> "a", rev |-> 1],
-              num |-> 0 ] ] ]
-/\ losts = 0
-/\ aged = FALSE
-/\ sends = << [ att |-> 0,
-     gen |-> 0,
-     dig |-> [text |-> "a", rev |-> 1],
-     num |-> 0,
-     by |-> "none",
-     road |-> "none",
-     ep |-> 0,
-     gid |-> 0,
-     st |-> "none",
-     yes |-> FALSE,
-     claim |-> "no",
-     ran |-> FALSE,
-     evid |-> FALSE,
-     rcpt |-> "none",
-     lost |-> FALSE,
-     old |-> FALSE ],
-   [ att |-> 0,
-     gen |-> 0,
-     dig |-> [text |-> "a", rev |-> 1],
-     num |-> 0,
-     by |-> "none",
-     road |-> "none",
-     ep |-> 0,
-     gid |-> 0,
-     st |-> "none",
-     yes |-> FALSE,
-     claim |-> "no",
-     ran |-> FALSE,
-     evid |-> FALSE,
-     rcpt |-> "none",
-     lost |-> FALSE,
-     old |-> FALSE ] >>
-
-State 3: <Lease line 182, col 3 to line 201, col 80 of module PlacerQueueGrant>
-/\ down = FALSE
-/\ g = {}
-/\ h = {}
-/\ w = {}
-/\ x = [ txt |-> [text |-> "b", rev |-> 2],
-  drv |-> 0,
-  vr |-> [rev |-> 0, sno |-> 0],
-  pv |->
-      [ on |-> FALSE,
-        st |-> "none",
-        holder |-> "none",
-        grant |-> 0,
-        lapsed |-> FALSE ],
-  rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -230,13 +136,13 @@ State 3: <Lease line 182, col 3 to line 201, col 80 of module PlacerQueueGrant>
 /\ dups = 0
 /\ row = [ att |-> 1,
   gen |-> 1,
-  ep |-> 1,
+  ep |-> 0,
   st |-> "leased",
   sno |-> 0,
   holder |-> "p1",
   grant |-> 0,
   lapsedAt |-> 0,
-  asg |-> [text |-> "b", rev |-> 2],
+  asg |-> [text |-> "a", rev |-> 1],
   mark |->
       [ att |-> 0,
         gen |-> 0,
@@ -246,7 +152,8 @@ State 3: <Lease line 182, col 3 to line 201, col 80 of module PlacerQueueGrant>
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -302,12 +209,12 @@ State 3: <Lease line 182, col 3 to line 201, col 80 of module PlacerQueueGrant>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 4: <Lapse line 214, col 3 to line 216, col 81 of module PlacerQueueGrant>
+State 3: <Lapse line 222, col 3 to line 224, col 81 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
 /\ w = {}
-/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+/\ x = [ txt |-> [text |-> "a", rev |-> 1],
   drv |-> 0,
   vr |-> [rev |-> 0, sno |-> 0],
   pv |->
@@ -317,7 +224,7 @@ State 4: <Lapse line 214, col 3 to line 216, col 81 of module PlacerQueueGrant>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 1
@@ -325,13 +232,13 @@ State 4: <Lapse line 214, col 3 to line 216, col 81 of module PlacerQueueGrant>
 /\ dups = 0
 /\ row = [ att |-> 1,
   gen |-> 1,
-  ep |-> 1,
+  ep |-> 0,
   st |-> "leased",
   sno |-> 0,
   holder |-> "p1",
   grant |-> 0,
   lapsedAt |-> 1,
-  asg |-> [text |-> "b", rev |-> 2],
+  asg |-> [text |-> "a", rev |-> 1],
   mark |->
       [ att |-> 0,
         gen |-> 0,
@@ -341,7 +248,8 @@ State 4: <Lapse line 214, col 3 to line 216, col 81 of module PlacerQueueGrant>
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -397,12 +305,12 @@ State 4: <Lapse line 214, col 3 to line 216, col 81 of module PlacerQueueGrant>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 5: <Mark line 279, col 3 to line 286, col 71 of module PlacerQueueGrant>
+State 4: <Mark line 287, col 3 to line 294, col 71 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
 /\ w = {}
-/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+/\ x = [ txt |-> [text |-> "a", rev |-> 1],
   drv |-> 0,
   vr |-> [rev |-> 0, sno |-> 0],
   pv |->
@@ -412,7 +320,7 @@ State 5: <Mark line 279, col 3 to line 286, col 71 of module PlacerQueueGrant>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 1
@@ -420,23 +328,24 @@ State 5: <Mark line 279, col 3 to line 286, col 71 of module PlacerQueueGrant>
 /\ dups = 0
 /\ row = [ att |-> 1,
   gen |-> 1,
-  ep |-> 1,
+  ep |-> 0,
   st |-> "leased",
   sno |-> 1,
   holder |-> "p1",
   grant |-> 0,
   lapsedAt |-> 1,
-  asg |-> [text |-> "b", rev |-> 2],
+  asg |-> [text |-> "a", rev |-> 1],
   mark |->
       [ att |-> 1,
         gen |-> 1,
-        dig |-> [text |-> "b", rev |-> 2],
+        dig |-> [text |-> "a", rev |-> 1],
         num |-> 1,
         on |-> TRUE ],
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -446,7 +355,7 @@ State 5: <Mark line 279, col 3 to line 286, col 71 of module PlacerQueueGrant>
         own |->
             [ att |-> 1,
               gen |-> 1,
-              dig |-> [text |-> "b", rev |-> 2],
+              dig |-> [text |-> "a", rev |-> 1],
               num |-> 1 ] ],
   p2 |->
       [ gen |-> 0,
@@ -492,12 +401,12 @@ State 5: <Mark line 279, col 3 to line 286, col 71 of module PlacerQueueGrant>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 6: <Lease line 182, col 3 to line 201, col 80 of module PlacerQueueGrant>
+State 5: <Lease line 190, col 3 to line 209, col 80 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
 /\ w = {"race"}
-/\ x = [ txt |-> [text |-> "b", rev |-> 2],
+/\ x = [ txt |-> [text |-> "a", rev |-> 1],
   drv |-> 0,
   vr |-> [rev |-> 0, sno |-> 0],
   pv |->
@@ -507,7 +416,7 @@ State 6: <Lease line 182, col 3 to line 201, col 80 of module PlacerQueueGrant>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 1
@@ -515,23 +424,24 @@ State 6: <Lease line 182, col 3 to line 201, col 80 of module PlacerQueueGrant>
 /\ dups = 0
 /\ row = [ att |-> 1,
   gen |-> 2,
-  ep |-> 1,
+  ep |-> 0,
   st |-> "leased",
   sno |-> 1,
   holder |-> "p2",
   grant |-> 0,
   lapsedAt |-> 0,
-  asg |-> [text |-> "b", rev |-> 2],
+  asg |-> [text |-> "a", rev |-> 1],
   mark |->
       [ att |-> 1,
         gen |-> 1,
-        dig |-> [text |-> "b", rev |-> 2],
+        dig |-> [text |-> "a", rev |-> 1],
         num |-> 1,
         on |-> TRUE ],
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -541,7 +451,7 @@ State 6: <Lease line 182, col 3 to line 201, col 80 of module PlacerQueueGrant>
         own |->
             [ att |-> 1,
               gen |-> 1,
-              dig |-> [text |-> "b", rev |-> 2],
+              dig |-> [text |-> "a", rev |-> 1],
               num |-> 1 ] ],
   p2 |->
       [ gen |-> 2,
@@ -587,7 +497,7 @@ State 6: <Lease line 182, col 3 to line 201, col 80 of module PlacerQueueGrant>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-427 states generated, 155 distinct states found, 83 states left on queue.
-The depth of the complete state graph search is 7.
+435 states generated, 157 distinct states found, 86 states left on queue.
+The depth of the complete state graph search is 6.
 The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 5 and the 95th percentile is 4).
-Finished in 00s at (2026-12-28 00:30:56)
+Finished in 01s at (2026-12-28 13:05:56)

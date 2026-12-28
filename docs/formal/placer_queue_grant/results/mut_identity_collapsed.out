@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 44 and seed 1120220981169917398 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
+Running breadth-first search Model-Checking with fp 113 and seed -1157490063744933741 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
 Parsing file <work>/PlacerQueueGrant.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/FiniteSets.tla
@@ -12,10 +12,10 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module PlacerGrant
 Semantic processing of module PlacerQueueGrant
-Starting... (2026-12-28 00:30:18)
+Starting... (2026-12-28 13:04:29)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 00:30:18.
-Progress(17) at 2026-12-28 00:30:21: 684,556 states generated (684,556 s/min), 188,847 distinct states found (188,847 ds/min), 71,699 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 13:04:30.
+Progress(14) at 2026-12-28 13:04:33: 82,843 states generated (82,843 s/min), 27,521 distinct states found (27,521 ds/min), 13,659 states left on queue.
 Error: Invariant AtMostOneStart is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -33,7 +33,7 @@ State 1: <Initial predicate>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -57,7 +57,8 @@ State 1: <Initial predicate>
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -113,7 +114,7 @@ State 1: <Initial predicate>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 2: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGrant>
+State 2: <Reassign line 253, col 3 to line 266, col 62 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -128,7 +129,7 @@ State 2: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGran
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -152,7 +153,8 @@ State 2: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGran
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -208,7 +210,7 @@ State 2: <Reassign line 245, col 3 to line 258, col 62 of module PlacerQueueGran
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 3: <Lease line 182, col 3 to line 201, col 80 of module PlacerQueueGrant>
+State 3: <Lease line 190, col 3 to line 209, col 80 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -223,7 +225,7 @@ State 3: <Lease line 182, col 3 to line 201, col 80 of module PlacerQueueGrant>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -247,7 +249,8 @@ State 3: <Lease line 182, col 3 to line 201, col 80 of module PlacerQueueGrant>
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -303,7 +306,7 @@ State 3: <Lease line 182, col 3 to line 201, col 80 of module PlacerQueueGrant>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 4: <Mark line 279, col 3 to line 286, col 71 of module PlacerQueueGrant>
+State 4: <Mark line 287, col 3 to line 294, col 71 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -318,7 +321,7 @@ State 4: <Mark line 279, col 3 to line 286, col 71 of module PlacerQueueGrant>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -342,7 +345,8 @@ State 4: <Mark line 279, col 3 to line 286, col 71 of module PlacerQueueGrant>
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -398,7 +402,7 @@ State 4: <Mark line 279, col 3 to line 286, col 71 of module PlacerQueueGrant>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 5: <Send line 290, col 3 to line 300, col 84 of module PlacerQueueGrant>
+State 5: <Send line 298, col 3 to line 308, col 84 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -413,7 +417,7 @@ State 5: <Send line 290, col 3 to line 300, col 84 of module PlacerQueueGrant>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -437,7 +441,8 @@ State 5: <Send line 290, col 3 to line 300, col 84 of module PlacerQueueGrant>
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -493,7 +498,7 @@ State 5: <Send line 290, col 3 to line 300, col 84 of module PlacerQueueGrant>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 6: <Duplicate line 303, col 3 to line 313, col 86 of module PlacerQueueGrant>
+State 6: <Duplicate line 311, col 3 to line 321, col 86 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -508,7 +513,7 @@ State 6: <Duplicate line 303, col 3 to line 313, col 86 of module PlacerQueueGra
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -532,7 +537,8 @@ State 6: <Duplicate line 303, col 3 to line 313, col 86 of module PlacerQueueGra
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -588,7 +594,7 @@ State 6: <Duplicate line 303, col 3 to line 313, col 86 of module PlacerQueueGra
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 7: <Consume line 328, col 3 to line 335, col 65 of module PlacerQueueGrant>
+State 7: <Consume line 336, col 3 to line 343, col 65 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -603,7 +609,7 @@ State 7: <Consume line 328, col 3 to line 335, col 65 of module PlacerQueueGrant
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -627,7 +633,8 @@ State 7: <Consume line 328, col 3 to line 335, col 65 of module PlacerQueueGrant
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -683,7 +690,7 @@ State 7: <Consume line 328, col 3 to line 335, col 65 of module PlacerQueueGrant
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 8: <Step line 346, col 3 to line 348, col 88 of module PlacerQueueGrant>
+State 8: <Step line 354, col 3 to line 356, col 88 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -698,7 +705,7 @@ State 8: <Step line 346, col 3 to line 348, col 88 of module PlacerQueueGrant>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -722,7 +729,8 @@ State 8: <Step line 346, col 3 to line 348, col 88 of module PlacerQueueGrant>
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -778,7 +786,7 @@ State 8: <Step line 346, col 3 to line 348, col 88 of module PlacerQueueGrant>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 9: <ClaimRow line 353, col 3 to line 355, col 88 of module PlacerQueueGrant>
+State 9: <ClaimRow line 361, col 3 to line 363, col 88 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -793,7 +801,7 @@ State 9: <ClaimRow line 353, col 3 to line 355, col 88 of module PlacerQueueGran
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -817,7 +825,8 @@ State 9: <ClaimRow line 353, col 3 to line 355, col 88 of module PlacerQueueGran
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"free", "free">>
 /\ pl = [ p1 |->
@@ -873,7 +882,7 @@ State 9: <ClaimRow line 353, col 3 to line 355, col 88 of module PlacerQueueGran
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 10: <TakeSlot line 358, col 3 to line 364, col 82 of module PlacerQueueGrant>
+State 10: <TakeSlot line 366, col 3 to line 372, col 82 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -888,7 +897,7 @@ State 10: <TakeSlot line 358, col 3 to line 364, col 82 of module PlacerQueueGra
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -912,7 +921,8 @@ State 10: <TakeSlot line 358, col 3 to line 364, col 82 of module PlacerQueueGra
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"exec", "free">>
 /\ pl = [ p1 |->
@@ -968,7 +978,7 @@ State 10: <TakeSlot line 358, col 3 to line 364, col 82 of module PlacerQueueGra
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 11: <Consume line 328, col 3 to line 335, col 65 of module PlacerQueueGrant>
+State 11: <Exec line 383, col 3 to line 391, col 82 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -983,7 +993,7 @@ State 11: <Consume line 328, col 3 to line 335, col 65 of module PlacerQueueGran
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -995,7 +1005,7 @@ State 11: <Consume line 328, col 3 to line 335, col 65 of module PlacerQueueGran
   st |-> "leased",
   sno |-> 1,
   holder |-> "p1",
-  grant |-> 2,
+  grant |-> 1,
   lapsedAt |-> 0,
   asg |-> [text |-> "a", rev |-> 2],
   mark |->
@@ -1007,7 +1017,8 @@ State 11: <Consume line 328, col 3 to line 335, col 65 of module PlacerQueueGran
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"exec", "free">>
 /\ pl = [ p1 |->
@@ -1038,10 +1049,106 @@ State 11: <Consume line 328, col 3 to line 335, col 65 of module PlacerQueueGran
      road |-> "main",
      ep |-> 1,
      gid |-> 1,
-     st |-> "slotted",
+     st |-> "running",
      yes |-> TRUE,
      claim |-> "written",
+     ran |-> TRUE,
+     evid |-> FALSE,
+     rcpt |-> "none",
+     lost |-> FALSE,
+     old |-> FALSE ],
+   [ att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "a", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     gid |-> 2,
+     st |-> "sent",
+     yes |-> FALSE,
+     claim |-> "no",
      ran |-> FALSE,
+     evid |-> FALSE,
+     rcpt |-> "none",
+     lost |-> FALSE,
+     old |-> FALSE ] >>
+
+State 12: <Consume line 336, col 3 to line 343, col 65 of module PlacerQueueGrant>
+/\ down = FALSE
+/\ g = {}
+/\ h = {}
+/\ w = {}
+/\ x = [ txt |-> [text |-> "a", rev |-> 2],
+  drv |-> 0,
+  vr |-> [rev |-> 0, sno |-> 0],
+  pv |->
+      [ on |-> FALSE,
+        st |-> "none",
+        holder |-> "none",
+        grant |-> 0,
+        lapsed |-> FALSE ],
+  rej |-> FALSE,
+  audited |-> 0,
+  rd |-> 0 ]
+/\ sat = 0
+/\ mom = 0
+/\ fl = 0
+/\ dups = 1
+/\ row = [ att |-> 1,
+  gen |-> 1,
+  ep |-> 1,
+  st |-> "leased",
+  sno |-> 1,
+  holder |-> "p1",
+  grant |-> 2,
+  lapsedAt |-> 0,
+  asg |-> [text |-> "a", rev |-> 2],
+  mark |->
+      [ att |-> 1,
+        gen |-> 1,
+        dig |-> [text |-> "a", rev |-> 2],
+        num |-> 1,
+        on |-> TRUE ],
+  reported |-> FALSE,
+  since |-> 0,
+  why |-> "none",
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
+/\ crashes = 0
+/\ slot = <<"exec", "free">>
+/\ pl = [ p1 |->
+      [ gen |-> 1,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "sent",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ],
+  p2 |->
+      [ gen |-> 0,
+        asg |-> [text |-> "a", rev |-> 1],
+        pc |-> "idle",
+        own |->
+            [ att |-> 0,
+              gen |-> 0,
+              dig |-> [text |-> "a", rev |-> 1],
+              num |-> 0 ] ] ]
+/\ losts = 0
+/\ aged = FALSE
+/\ sends = << [ att |-> 1,
+     gen |-> 1,
+     dig |-> [text |-> "a", rev |-> 2],
+     num |-> 1,
+     by |-> "p1",
+     road |-> "main",
+     ep |-> 1,
+     gid |-> 1,
+     st |-> "running",
+     yes |-> TRUE,
+     claim |-> "written",
+     ran |-> TRUE,
      evid |-> FALSE,
      rcpt |-> "none",
      lost |-> FALSE,
@@ -1063,7 +1170,7 @@ State 11: <Consume line 328, col 3 to line 335, col 65 of module PlacerQueueGran
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 12: <Step line 346, col 3 to line 348, col 88 of module PlacerQueueGrant>
+State 13: <Step line 354, col 3 to line 356, col 88 of module PlacerQueueGrant>
 /\ down = FALSE
 /\ g = {}
 /\ h = {}
@@ -1078,7 +1185,7 @@ State 12: <Step line 346, col 3 to line 348, col 88 of module PlacerQueueGrant>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -1102,102 +1209,8 @@ State 12: <Step line 346, col 3 to line 348, col 88 of module PlacerQueueGrant>
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
-/\ crashes = 0
-/\ slot = <<"exec", "free">>
-/\ pl = [ p1 |->
-      [ gen |-> 1,
-        asg |-> [text |-> "a", rev |-> 1],
-        pc |-> "sent",
-        own |->
-            [ att |-> 0,
-              gen |-> 0,
-              dig |-> [text |-> "a", rev |-> 1],
-              num |-> 0 ] ],
-  p2 |->
-      [ gen |-> 0,
-        asg |-> [text |-> "a", rev |-> 1],
-        pc |-> "idle",
-        own |->
-            [ att |-> 0,
-              gen |-> 0,
-              dig |-> [text |-> "a", rev |-> 1],
-              num |-> 0 ] ] ]
-/\ losts = 0
-/\ aged = FALSE
-/\ sends = << [ att |-> 1,
-     gen |-> 1,
-     dig |-> [text |-> "a", rev |-> 2],
-     num |-> 1,
-     by |-> "p1",
-     road |-> "main",
-     ep |-> 1,
-     gid |-> 1,
-     st |-> "slotted",
-     yes |-> TRUE,
-     claim |-> "written",
-     ran |-> FALSE,
-     evid |-> FALSE,
-     rcpt |-> "none",
-     lost |-> FALSE,
-     old |-> FALSE ],
-   [ att |-> 1,
-     gen |-> 1,
-     dig |-> [text |-> "a", rev |-> 2],
-     num |-> 1,
-     by |-> "p1",
-     road |-> "main",
-     ep |-> 1,
-     gid |-> 2,
-     st |-> "replied",
-     yes |-> TRUE,
-     claim |-> "no",
-     ran |-> FALSE,
-     evid |-> FALSE,
-     rcpt |-> "none",
-     lost |-> FALSE,
-     old |-> FALSE ] >>
-
-State 13: <Exec line 375, col 3 to line 383, col 82 of module PlacerQueueGrant>
-/\ down = FALSE
-/\ g = {"noGrant"}
-/\ h = {}
-/\ w = {}
-/\ x = [ txt |-> [text |-> "a", rev |-> 2],
-  drv |-> 0,
-  vr |-> [rev |-> 0, sno |-> 0],
-  pv |->
-      [ on |-> FALSE,
-        st |-> "none",
-        holder |-> "none",
-        grant |-> 0,
-        lapsed |-> FALSE ],
-  rej |-> FALSE,
-  audited |-> FALSE,
-  rd |-> 0 ]
-/\ sat = 0
-/\ mom = 0
-/\ fl = 0
-/\ dups = 1
-/\ row = [ att |-> 1,
-  gen |-> 1,
-  ep |-> 1,
-  st |-> "leased",
-  sno |-> 1,
-  holder |-> "p1",
-  grant |-> 2,
-  lapsedAt |-> 0,
-  asg |-> [text |-> "a", rev |-> 2],
-  mark |->
-      [ att |-> 1,
-        gen |-> 1,
-        dig |-> [text |-> "a", rev |-> 2],
-        num |-> 1,
-        on |-> TRUE ],
-  reported |-> FALSE,
-  since |-> 0,
-  why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"exec", "free">>
 /\ pl = [ p1 |->
@@ -1253,9 +1266,9 @@ State 13: <Exec line 375, col 3 to line 383, col 82 of module PlacerQueueGrant>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 14: <ClaimRow line 353, col 3 to line 355, col 88 of module PlacerQueueGrant>
+State 14: <ClaimRow line 361, col 3 to line 363, col 88 of module PlacerQueueGrant>
 /\ down = FALSE
-/\ g = {"noGrant"}
+/\ g = {}
 /\ h = {}
 /\ w = {}
 /\ x = [ txt |-> [text |-> "a", rev |-> 2],
@@ -1268,7 +1281,7 @@ State 14: <ClaimRow line 353, col 3 to line 355, col 88 of module PlacerQueueGra
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -1292,7 +1305,8 @@ State 14: <ClaimRow line 353, col 3 to line 355, col 88 of module PlacerQueueGra
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"exec", "free">>
 /\ pl = [ p1 |->
@@ -1348,9 +1362,9 @@ State 14: <ClaimRow line 353, col 3 to line 355, col 88 of module PlacerQueueGra
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 15: <TakeSlot line 358, col 3 to line 364, col 82 of module PlacerQueueGrant>
+State 15: <TakeSlot line 366, col 3 to line 372, col 82 of module PlacerQueueGrant>
 /\ down = FALSE
-/\ g = {"noGrant"}
+/\ g = {}
 /\ h = {}
 /\ w = {}
 /\ x = [ txt |-> [text |-> "a", rev |-> 2],
@@ -1363,7 +1377,7 @@ State 15: <TakeSlot line 358, col 3 to line 364, col 82 of module PlacerQueueGra
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -1387,7 +1401,8 @@ State 15: <TakeSlot line 358, col 3 to line 364, col 82 of module PlacerQueueGra
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"exec", "exec">>
 /\ pl = [ p1 |->
@@ -1443,9 +1458,9 @@ State 15: <TakeSlot line 358, col 3 to line 364, col 82 of module PlacerQueueGra
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-State 16: <Exec line 375, col 3 to line 383, col 82 of module PlacerQueueGrant>
+State 16: <Exec line 383, col 3 to line 391, col 82 of module PlacerQueueGrant>
 /\ down = FALSE
-/\ g = {"noGrant"}
+/\ g = {}
 /\ h = {}
 /\ w = {}
 /\ x = [ txt |-> [text |-> "a", rev |-> 2],
@@ -1458,7 +1473,7 @@ State 16: <Exec line 375, col 3 to line 383, col 82 of module PlacerQueueGrant>
         grant |-> 0,
         lapsed |-> FALSE ],
   rej |-> FALSE,
-  audited |-> FALSE,
+  audited |-> 0,
   rd |-> 0 ]
 /\ sat = 0
 /\ mom = 0
@@ -1482,7 +1497,8 @@ State 16: <Exec line 375, col 3 to line 383, col 82 of module PlacerQueueGrant>
   reported |-> FALSE,
   since |-> 0,
   why |-> "none",
-  pend |-> [text |-> "a", rev |-> 0] ]
+  pend |-> [text |-> "a", rev |-> 0],
+  over |-> FALSE ]
 /\ crashes = 0
 /\ slot = <<"exec", "exec">>
 /\ pl = [ p1 |->
@@ -1538,7 +1554,7 @@ State 16: <Exec line 375, col 3 to line 383, col 82 of module PlacerQueueGrant>
      lost |-> FALSE,
      old |-> FALSE ] >>
 
-696991 states generated, 192068 distinct states found, 72675 states left on queue.
+441344 states generated, 126573 distinct states found, 51665 states left on queue.
 The depth of the complete state graph search is 17.
 The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 9 and the 95th percentile is 4).
-Finished in 03s at (2026-12-28 00:30:21)
+Finished in 07s at (2026-12-28 13:04:36)

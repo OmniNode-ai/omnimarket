@@ -43,6 +43,15 @@ Cases:
   old_statement_by_generation are recorded as violated: they show where
   the design differs from a stricter or an older statement.
 
+Model_exit_reopen has the audited exit, deaths and verdicts together: each
+alone passed while the three together gave a second start, until a reopen took
+a new attempt number.
+It leaves out duplicate delivery, new texts and an unreadable target, has one
+lapse and two sends, so at most two attempts of one text are explored.
+wit_reopened_starts shows that the reopened work starts, and the p13_* cases
+are refused: the exit keeps no record, the reopen keeps the number, the reopen
+of a withdrawn line keeps it, the number is given while the earlier run lives.
+
 Model has one attempt per line. Model_retry has two attempts
 per line, so a failed run with an attempt left is explored;
 r4_retry_leaves_text_waiting is its planted version.
