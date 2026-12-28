@@ -10,6 +10,7 @@ takes every request, so it holds that reading.
 from __future__ import annotations
 
 import contextlib
+import logging
 import threading
 from collections.abc import Iterator
 from datetime import datetime, timedelta
@@ -120,6 +121,17 @@ def _take_late_request(handler: HandlerWorkLedgerQueryExpiry, **fields: object) 
 EXPIRED_BY_AGE = {"requested_at": NOW - timedelta(seconds=700), "max_age_seconds": 600}
 EXPIRED_BY_DEADLINE = {"deadline": NOW - timedelta(seconds=1)}
 
+_HEALTH_PREFIX = "ledger-query health status="
+
+
+def _health_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.WARNING
+        and record.getMessage().startswith(_HEALTH_PREFIX)
+    ]
+
 
 def test_an_idle_service_reads_healthy() -> None:
     handler, _, _ = _service()
@@ -168,6 +180,54 @@ def test_a_late_request_on_an_idle_service_reads_healthy() -> None:
     handler, _, _ = _service()
     _take_late_request(handler, **EXPIRED_BY_AGE)
     assert handler.health().status is EnumQueryHealthStatus.HEALTHY
+
+
+@pytest.mark.parametrize("late", [EXPIRED_BY_AGE, EXPIRED_BY_DEADLINE])
+def test_a_late_request_on_a_full_service_logs_a_health_warning(
+    late: dict[str, object], caplog: pytest.LogCaptureFixture
+) -> None:
+    handler, reader, _ = _service()
+    with (
+        caplog.at_level(
+            logging.WARNING, logger="omnimarket.nodes.node_work_ledger_query_effect"
+        ),
+        _busy(handler, reader, WORKERS - 1),
+    ):
+        reader.hold = False
+        try:
+            _take_late_request(handler, **late)
+        finally:
+            reader.hold = True
+    warnings = _health_warnings(caplog)
+    assert warnings
+    assert any("past its time limit" in message for message in warnings)
+
+
+def test_a_full_service_past_the_bound_logs_a_health_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    handler, reader, clock = _service()
+    with (
+        caplog.at_level(
+            logging.WARNING, logger="omnimarket.nodes.node_work_ledger_query_effect"
+        ),
+        _busy(handler, reader, WORKERS),
+    ):
+        clock.at = NOW + PAST_BOUND
+    warnings = _health_warnings(caplog)
+    assert warnings
+    assert any(f"all {WORKERS} workers busy" in message for message in warnings)
+
+
+def test_a_late_request_on_an_idle_service_logs_no_health_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    handler, _, _ = _service()
+    with caplog.at_level(
+        logging.WARNING, logger="omnimarket.nodes.node_work_ledger_query_effect"
+    ):
+        _take_late_request(handler, **EXPIRED_BY_AGE)
+    assert _health_warnings(caplog) == []
 
 
 def test_health_recovers_once_the_workers_free_up() -> None:
