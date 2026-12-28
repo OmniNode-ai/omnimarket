@@ -45,13 +45,17 @@ def _dsn() -> str:
     return f"host={host} port={port} user={user} password={password} dbname={db}"
 
 
+def _connect_or_skip(dsn: str) -> psycopg2.extensions.connection:
+    try:
+        return psycopg2.connect(dsn)
+    except psycopg2.OperationalError as exc:
+        pytest.skip(f"no reachable Postgres for the table silence proof: {exc}")
+
+
 @pytest.fixture
 def reader() -> Iterator[PostgresFreshnessReader]:
     dsn = _dsn()
-    try:
-        conn = psycopg2.connect(dsn)
-    except psycopg2.OperationalError as exc:
-        pytest.skip(f"no reachable Postgres for the table silence proof: {exc}")
+    conn = _connect_or_skip(dsn)
     conn.autocommit = True
     with conn.cursor() as cursor:
         cursor.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")

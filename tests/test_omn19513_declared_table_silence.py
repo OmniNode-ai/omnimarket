@@ -345,7 +345,8 @@ def test_every_deployed_standalone_writer_group_matches_its_table() -> None:
             if has_consumer(w.consumer_names, (group,))
         }
         assert len(matched) == 1, (writer, matched)
-        assert matched.pop().endswith(writer.replace("-", "_"))
+        node = matched.pop()
+        assert node.endswith(writer.replace("-", "_"))
 
 
 def test_unreadable_catalogue_is_unknown_and_keeps_the_other_checks(
