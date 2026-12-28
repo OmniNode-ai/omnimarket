@@ -101,6 +101,25 @@ def test_expected_list_must_be_read_or_the_run_exits_three(
     assert not [v for v in evaluation_of(run).verdicts if str(v.state) == "NO_EVENT"]
 
 
+@pytest.mark.parametrize("store_mode", ["unset", "raise", "doc"])
+def test_expected_list_must_be_read_or_a_stale_source_run_exits_three(
+    tmp_path: Path, store_mode: str
+) -> None:
+    """A stale source stays STALE and alarms; only the unread list makes the run end failed."""
+    database = Database().hook(("tally-wren", 5000)).ledger(("ledger-writer", 5))
+    # "doc" with no hosts is the empty list
+    run = drive(tmp_path, "dry", database.dsn, [], store_mode=store_mode)
+    source = next(
+        v
+        for v in evaluation_of(run).verdicts
+        if v.source_id == "hook_events" and v.scope == "source"
+    )
+    assert str(source.state) == "STALE"
+    assert "capture_expected_hosts" in (source.error or "")
+    assert [d.published for d in evaluation_of(run).deliveries] == [True]
+    assert run["code"] == 3, "a run with an unread list did not end failed"
+
+
 def test_expected_host_is_never_forgotten_spellings_and_window_through_the_cli(
     tmp_path: Path,
 ) -> None:

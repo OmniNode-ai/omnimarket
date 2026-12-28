@@ -19,11 +19,21 @@ from omnibase_core.protocols.runtime.protocol_local_runtime_bus import (
     ProtocolLocalRuntimeBus,
 )
 
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    declared_store_from_inputs,
+    load_store_setting,
+)
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
+from omnimarket.models.overlay_documents.model_capture_expected_hosts_overlay import (
+    ModelCaptureExpectedHostsOverlay,
+)
 from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_secret_ref,
     contract_section,
+)
+from omnimarket.nodes.node_capture_silence_watch_effect.handlers import (
+    capture_watch_reader,
 )
 from omnimarket.nodes.node_capture_silence_watch_effect.handlers.build_heartbeat import (
     build_heartbeat,
@@ -32,18 +42,14 @@ from omnimarket.nodes.node_capture_silence_watch_effect.handlers.build_slack_com
     build_slack_command,
 )
 from omnimarket.nodes.node_capture_silence_watch_effect.handlers.capture_watch_reader import (
-    PostgresCaptureWatchReader,
     resolve_reads_source_dsn,
+    validate_identifier,
 )
 from omnimarket.nodes.node_capture_silence_watch_effect.handlers.classify_capture_silence import (
     classify_capture_silence,
 )
-from omnimarket.nodes.node_capture_silence_watch_effect.handlers.judge_expected_hosts import (
-    judge_expected_hosts,
-)
 from omnimarket.nodes.node_capture_silence_watch_effect.handlers.load_capture_watch_config import (
     load_capture_watch_config,
-    load_expected_hosts,
 )
 from omnimarket.nodes.node_capture_silence_watch_effect.handlers.protocol_capture_watch_reader import (
     ProtocolCaptureWatchReader,
@@ -57,15 +63,171 @@ from omnimarket.nodes.node_capture_silence_watch_effect.models import (
     ModelCaptureSource,
     ModelCaptureWatchDelivery,
     ModelCaptureWatchEvaluation,
+    ModelCaptureWatchPolicy,
+    ModelCaptureWatchSlackCommand,
     ModelCaptureWatchTrigger,
     ModelCaptureWatchVerdict,
     ModelExpectedHost,
+    ModelHostFinding,
 )
 
 logger = logging.getLogger(__name__)
 _CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
 _CHANNEL_SECRET = "SLACK_CHANNEL_ID"
 _SECONDS_PER_MINUTE = 60
+
+
+def load_expected_hosts(source: ModelCaptureSource) -> ModelCaptureExpectedHostsOverlay:
+    """Raise when the store is absent, does not answer, holds no record or holds a refused one.
+
+    The contract names the record; the list itself lives only in the store (OMN-28247).
+    """
+    store = declared_store_from_inputs(
+        source.expected_hosts_record, bootstrap_overlay=True
+    )
+    return load_store_setting(
+        source.expected_hosts_record, ModelCaptureExpectedHostsOverlay, store=store
+    )
+
+
+def judge_expected_hosts(
+    expected: tuple[ModelExpectedHost, ...],
+    observed: tuple[ModelActorNewest, ...],
+    active_since: datetime,
+    now: datetime,
+    silence_seconds: int,
+) -> tuple[ModelHostFinding, ...]:
+    latest: dict[str, datetime] = {}
+    for row in observed:
+        current = latest.get(row.actor)
+        if current is None or row.newest_at > current:
+            latest[row.actor] = row.newest_at
+
+    def make_finding(
+        host: str, newest_at: datetime | None, expected_flag: bool
+    ) -> ModelHostFinding:
+        if newest_at is None:
+            return ModelHostFinding(
+                host=host,
+                state=EnumCaptureWatchState.NO_EVENT,
+                newest_at=None,
+                age_seconds=None,
+                expected=expected_flag,
+            )
+        age = (now - newest_at).total_seconds()
+        if age < 0.0:
+            age = 0.0
+        age = float(age)
+        state = (
+            EnumCaptureWatchState.FRESH
+            if age <= silence_seconds
+            else EnumCaptureWatchState.SILENT
+        )
+        return ModelHostFinding(
+            host=host,
+            state=state,
+            newest_at=newest_at,
+            age_seconds=age,
+            expected=expected_flag,
+        )
+
+    findings: list[ModelHostFinding] = []
+    known: set[str] = set()
+    for host in expected:
+        names = (host.name, *host.aliases)
+        known.update(names)
+        newest_at: datetime | None = None
+        for name in names:
+            candidate = latest.get(name)
+            if candidate is not None and (newest_at is None or candidate > newest_at):
+                newest_at = candidate
+        findings.append(make_finding(host.name, newest_at, True))
+    for name, newest_at in latest.items():
+        if name in known:
+            continue
+        if newest_at <= active_since:
+            continue
+        findings.append(make_finding(name, newest_at, False))
+    findings.sort(key=lambda finding: finding.host)
+    return tuple(findings)
+
+
+class PostgresCaptureWatchReader(capture_watch_reader.PostgresCaptureWatchReader):
+    """The reader of the two aggregates, plus the read of the listed names at any age."""
+
+    def read_named(
+        self, source: ModelCaptureSource, *, names: tuple[str, ...]
+    ) -> ModelCaptureNamedObservation:
+        """One row per asked name, taken from the name list, so a name without an event still answers."""
+        relation = validate_identifier(source.relation)
+        timestamp = validate_identifier(source.timestamp_column)
+        actor = validate_identifier(source.actor_column)
+        try:
+            connection = self._connect()
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT asked.name, max(seen.{timestamp}) "
+                    "FROM unnest(%s::text[]) AS asked(name) "
+                    f"LEFT JOIN {relation} AS seen ON seen.{actor} = asked.name "
+                    "GROUP BY asked.name",
+                    (list(names),),
+                )
+                rows = cursor.fetchall()
+            return ModelCaptureNamedObservation(
+                answered=tuple(row[0] for row in rows),
+                rows=tuple(
+                    ModelActorNewest(actor=row[0], newest_at=row[1])
+                    for row in rows
+                    if row[1] is not None
+                ),
+            )
+        except Exception:
+            self.close()
+            raise
+
+
+def capture_exit_code(evaluation: ModelCaptureWatchEvaluation) -> int:
+    """3 when something could not be judged or sent, 2 when alarms went out, else 0."""
+    if (
+        any(
+            verdict.state is EnumCaptureWatchState.UNKNOWN or verdict.error
+            for verdict in evaluation.verdicts
+        )
+        or any(not delivery.published for delivery in evaluation.deliveries)
+        or not evaluation.heartbeat_published
+    ):
+        return 3
+    if evaluation.deliveries:
+        return 2
+    return 0
+
+
+def name_expected_host(
+    command: ModelCaptureWatchSlackCommand,
+    source: ModelCaptureSource,
+    policy: ModelCaptureWatchPolicy,
+    verdict: ModelCaptureWatchVerdict,
+) -> ModelCaptureWatchSlackCommand:
+    """A listed host without any event, or silent beyond the window, is said in its own words."""
+    if verdict.scope == "source":
+        return command
+    if verdict.newest_at is None:
+        text = (
+            f":warning: *CAPTURE SILENT* — expected host `{verdict.actor}` has no event "
+            f"in `{source.source_id}`"
+        )
+    elif (verdict.age_seconds or 0.0) > policy.active_window_seconds:
+        text = (
+            f":warning: *CAPTURE SILENT* — expected host `{verdict.actor}` last wrote "
+            f"`{source.source_id}` at {verdict.newest_at.isoformat()} "
+            f"({(verdict.age_seconds or 0.0) / _SECONDS_PER_MINUTE:.1f} min old, "
+            f"limit {verdict.bound_seconds / _SECONDS_PER_MINUTE:g} min)"
+        )
+    else:
+        return command
+    return command.model_copy(
+        update={"text": f"{text}\ncorrelation_id={command.correlation_id}"}
+    )
 
 
 class HandlerCaptureSilenceWatch:
@@ -161,7 +323,7 @@ class HandlerCaptureSilenceWatch:
             if lists_hosts:
                 findings = self._listed_findings(
                     source,
-                    findings[0],
+                    findings,
                     list_error,
                     expected,
                     observation.actors + named_rows if observation else (),
@@ -176,7 +338,7 @@ class HandlerCaptureSilenceWatch:
                     source.source_id,
                     source_verdict.error,
                 )
-            elif source_verdict.state is EnumCaptureWatchState.STALE:
+            if source_verdict.state is EnumCaptureWatchState.STALE:
                 deliveries.append(
                     await self._publish_alarm(
                         source, source_verdict, epoch, correlation_id
@@ -237,7 +399,7 @@ class HandlerCaptureSilenceWatch:
     def _listed_findings(
         self,
         source: ModelCaptureSource,
-        source_verdict: ModelCaptureWatchVerdict,
+        today: tuple[ModelCaptureWatchVerdict, ...],
         list_error: str | None,
         expected: tuple[ModelExpectedHost, ...],
         observed: tuple[ModelActorNewest, ...],
@@ -246,8 +408,9 @@ class HandlerCaptureSilenceWatch:
     ) -> tuple[ModelCaptureWatchVerdict, ...]:
         """The source verdict, then the decision's findings in its order.
 
-        Without the list nobody is judged and the run ends failed; a stale source still alarms.
+        Without the list every host is judged by today's rule, as ``today`` holds it, and the run ends failed.
         """
+        source_verdict = today[0]
         if source_verdict.state is EnumCaptureWatchState.UNKNOWN:
             return (source_verdict,)
         if list_error is not None:
@@ -255,7 +418,7 @@ class HandlerCaptureSilenceWatch:
             if source_verdict.state is not EnumCaptureWatchState.STALE:
                 update["state"] = EnumCaptureWatchState.UNKNOWN
             logger.error("Capture list: source_id=%s %s", source.source_id, list_error)
-            return (source_verdict.model_copy(update=update),)
+            return (source_verdict.model_copy(update=update), *today[1:])
         return (
             source_verdict,
             *(
@@ -321,13 +484,18 @@ class HandlerCaptureSilenceWatch:
             secret = resolve_api_key_loop_safe(ref, env_var_fallback=ref)
             if secret is None:
                 raise RuntimeError(f"secret ref {ref!r} resolved to None")
-            command = build_slack_command(
-                source=source,
-                policy=self._policy,
-                verdict=verdict,
-                channel=secret.get_secret_value(),
-                idempotency_key=key,
-                correlation_id=correlation_id,
+            command = name_expected_host(
+                build_slack_command(
+                    source=source,
+                    policy=self._policy,
+                    verdict=verdict,
+                    channel=secret.get_secret_value(),
+                    idempotency_key=key,
+                    correlation_id=correlation_id,
+                ),
+                source,
+                self._policy,
+                verdict,
             )
             error = await self._publish_json(
                 self._slack_topic, command.model_dump_json().encode("utf-8")

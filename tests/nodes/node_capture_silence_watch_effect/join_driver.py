@@ -95,7 +95,7 @@ def main() -> int:
         )
 
     patch.setattr(cli, "build_handler", build_handler)
-    use_store(patch, Store(request["listed"]))
+    use_store(patch, Store(request["listed"], mode=request["store_mode"]))
     use_channel(patch)
     patch.setenv("OMNINODE_INTERNAL_DB_URL", request["dsn"])
     out, err = io.StringIO(), io.StringIO()

@@ -27,9 +27,6 @@ from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.nodes.node_capture_silence_watch_effect.handlers import (
     handler_capture_silence_watch as handler_module,
 )
-from omnimarket.nodes.node_capture_silence_watch_effect.handlers.capture_watch_reader import (
-    PostgresCaptureWatchReader,
-)
 from omnimarket.nodes.node_capture_silence_watch_effect.models import (
     ModelCaptureWatchEvaluation,
     ModelCaptureWatchTrigger,
@@ -211,7 +208,7 @@ class Database:
         return self
 
 
-class NamedFaultReader(PostgresCaptureWatchReader):
+class NamedFaultReader(handler_module.PostgresCaptureWatchReader):
     """The real reader whose second read alone fails, or leaves one asked name out."""
 
     def __init__(self, *, dsn: str, fault: str) -> None:
@@ -277,7 +274,7 @@ def tick(
     """One run of the real handler over the real reader of ``database``."""
     sends: list[tuple[str, dict[str, Any]]] = []
     handler = handler_module.HandlerCaptureSilenceWatch(
-        reader=reader or PostgresCaptureWatchReader(dsn=database.dsn),
+        reader=reader or handler_module.PostgresCaptureWatchReader(dsn=database.dsn),
         event_publisher=lambda topic, payload: sends.append(
             (topic, json.loads(payload))
         ),

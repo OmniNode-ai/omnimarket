@@ -21,7 +21,7 @@ pytestmark = pytest.mark.unit
 @pytest.mark.parametrize("check", CHECKS, ids=lambda check: check.cid)
 def test_judge_expected_hosts(check: Any) -> None:
     function_module = importlib.import_module(
-        "omnimarket.nodes.node_capture_silence_watch_effect.handlers.judge_expected_hosts"
+        "omnimarket.nodes.node_capture_silence_watch_effect.handlers.handler_capture_silence_watch"
     )
     run_check(check, function_module.judge_expected_hosts)
 

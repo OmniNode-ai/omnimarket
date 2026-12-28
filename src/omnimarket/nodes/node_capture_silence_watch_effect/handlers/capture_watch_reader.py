@@ -18,7 +18,6 @@ from omnimarket.models.secret_store.model_secret_store_overlay import (
 from omnimarket.nodes.node_capture_silence_watch_effect.models import (
     CaptureWatchPolicyError,
     ModelActorNewest,
-    ModelCaptureNamedObservation,
     ModelCaptureObservation,
     ModelCaptureSource,
     ModelReadsSource,
@@ -144,36 +143,6 @@ class PostgresCaptureWatchReader:
                 actors=tuple(
                     ModelActorNewest(actor=row[0], newest_at=row[1])
                     for row in actor_rows
-                ),
-            )
-        except Exception:
-            self.close()
-            raise
-
-    def read_named(
-        self, source: ModelCaptureSource, *, names: tuple[str, ...]
-    ) -> ModelCaptureNamedObservation:
-        """One row per asked name, taken from the name list, so a name without an event still answers."""
-        relation = validate_identifier(source.relation)
-        timestamp = validate_identifier(source.timestamp_column)
-        actor = validate_identifier(source.actor_column)
-        try:
-            connection = self._connect()
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    f"SELECT asked.name, max(seen.{timestamp}) "
-                    "FROM unnest(%s::text[]) AS asked(name) "
-                    f"LEFT JOIN {relation} AS seen ON seen.{actor} = asked.name "
-                    "GROUP BY asked.name",
-                    (list(names),),
-                )
-                rows = cursor.fetchall()
-            return ModelCaptureNamedObservation(
-                answered=tuple(row[0] for row in rows),
-                rows=tuple(
-                    ModelActorNewest(actor=row[0], newest_at=row[1])
-                    for row in rows
-                    if row[1] is not None
                 ),
             )
         except Exception:

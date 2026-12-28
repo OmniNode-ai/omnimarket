@@ -6,10 +6,13 @@ from __future__ import annotations
 
 from datetime import timedelta
 from itertools import product
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from omnimarket.handlers.overlay_store import declared_source
+from omnimarket.handlers.overlay_store.store_wiring import KIND_INPUT
 from tests.nodes.node_capture_silence_watch_effect.support import (
     NOW,
     Database,
@@ -67,6 +70,7 @@ def test_expected_host_is_never_forgotten_without_any_event(listed: Any) -> None
     run = tick(_base())
     assert run.states()[0] == ("harbor-finch", "NO_EVENT", None, True)
     assert run.hook[0].newest_at is None
+    assert len(run.alarms) == 1, "the never seen listed host raised no alarm"
     (alarm,) = run.alarms
     text = run.text(alarm.idempotency_key)
     assert "no event" in text.lower(), "the no-event alarm lacks the words"
@@ -189,11 +193,38 @@ def test_expected_list_must_be_read(monkeypatch: pytest.MonkeyPatch, case: str) 
         "expected host list not read: NodeOverlay"
     ), "the setting failure is not named"
     assert "capture_expected_hosts" in (run.source.error or "")
-    assert run.hook == []
+    # no list, so nobody is judged by name: today's rule still sees the host inside the window
+    assert run.states() == [("tally-wren", "FRESH", 10.0, False)]
     assert run.alarms == []
     # the other source is judged as before
     assert [d.actor for d in run.evaluation.deliveries] == ["ledger-writer"]
     assert not any("no event" in str(payload).lower() for _, payload in run.sends)
+
+
+@pytest.mark.parametrize("case", BAD_LISTS)
+def test_expected_list_must_be_read_and_todays_rule_still_alarms(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    case: str,
+) -> None:
+    use_store(monkeypatch, BAD_LISTS[case])
+    database = Database().hook(
+        ("tally-wren", 10), ("quartz-heron", 6 * 3600), ("a", 259200)
+    )
+    run = tick(database.ledger(("ledger-writer", 5)))
+    assert run.states() == [
+        ("quartz-heron", "SILENT", 21600.0, False),
+        ("tally-wren", "FRESH", 10.0, False),
+    ], "today's rule no longer judges the hosts inside the window"
+    assert [d.actor for d in run.alarms] == ["quartz-heron"], "today's alarm is lost"
+    assert str(run.source.state) == "UNKNOWN", "the unread list is not UNKNOWN"
+    assert "capture_expected_hosts" in (run.source.error or "")
+    assert any(
+        record.levelname == "ERROR" and "Capture list" in record.getMessage()
+        for record in caplog.records
+    ), "the unread list is not logged as an error"
+    assert not any("no event" in str(payload).lower() for _, payload in run.sends)
+    check_sends(run.evaluation, run.sends)
 
 
 def test_expected_list_must_be_read_and_a_stale_source_still_alarms(
@@ -204,7 +235,7 @@ def test_expected_list_must_be_read_and_a_stale_source_still_alarms(
     assert str(run.source.state) == "STALE"
     assert "capture_expected_hosts" in (run.source.error or "")
     assert [d.actor for d in run.alarms] == [None]
-    assert run.hook == []
+    assert run.states() == [("tally-wren", "FRESH", 5000.0, False)]
 
 
 @pytest.mark.parametrize(
@@ -238,6 +269,41 @@ def test_expected_list_must_be_read_from_its_own_record(
     use_store(monkeypatch, store)
     tick(_base())
     assert store.asked == ["capture_expected_hosts"]
+
+
+def test_expected_list_must_be_read_from_a_store_only_the_bootstrap_file_names(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The lab node's case: no store input in the process, the provision overlay names a bootstrap file."""
+    bootstrap = tmp_path / "store.bootstrap"
+    bootstrap.write_text(f"{KIND_INPUT}=fixture-kind\n", encoding="utf-8")
+    provision = tmp_path / "roots" / declared_source.PROVISION_NODE
+    provision.mkdir(parents=True)
+    (provision / "overlay.yaml").write_text(
+        f"{declared_source.PROVISION_BOOTSTRAP_KEY}: {bootstrap}\n", encoding="utf-8"
+    )
+    monkeypatch.delenv(KIND_INPUT, raising=False)
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "roots"))
+    # the suite replaces the resolver; this test needs the real one
+    real = declared_source.resolve_declared_overlay_store
+    monkeypatch.setattr(
+        declared_source,
+        "resolve_declared_overlay_store",
+        getattr(real, "__wrapped__", real),
+    )
+    store = Store(hosts(("harbor-finch",)))
+    built: list[str] = []
+
+    def build(inputs: Any, **_kwargs: Any) -> Store:
+        built.append(inputs[KIND_INPUT])
+        return store
+
+    monkeypatch.setattr(declared_source, "build_overlay_store", build)
+    run = tick(_base())
+    assert run.source.error is None, "the bootstrap file's store was not used"
+    assert set(built) == {"fixture-kind"}
+    assert store.asked == ["capture_expected_hosts"]
+    assert run.states()[0] == ("harbor-finch", "NO_EVENT", None, True)
 
 
 _FIVE = (

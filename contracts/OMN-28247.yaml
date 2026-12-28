@@ -5,7 +5,8 @@ ticket_id: OMN-28247
 title: "The capture silence check expects hosts from a setting and no longer forgets one after 24 hours"
 summary: >-
   The capture silence watch reads the list of expected hosts from the settings store, reads those names at any age and
-  judges each by name, alarms a listed host without any event, and ends a run failed when the list cannot be used. The
+  judges each by name, alarms a listed host without any event, and ends a run failed when the list cannot be used, while
+  every host is then still judged by the 24 hour rule. The
   node's contract names the host timer that starts it. AC3 stays open.
 delivers: [AC1, AC2, AC4, AC5]
 is_seam_ticket: false
@@ -42,13 +43,22 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k expected_host_is_never_forgotten
         cwd: .
   - id: dod-omn28247-list-must-be-read
-    description: An unusable list or a failed read ends the run failed and judges no host.
+    description: An unusable list or a failed read ends the run failed.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k expected_list_must_be_read
+        cwd: .
+  - id: dod-omn28247-unread-list-keeps-todays-alarms
+    description: An unset, unreadable or empty list ends the run failed and loses no alarm of the 24 hour rule.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k todays_rule_still_alarms
         cwd: .
   - id: dod-omn28247-72-hours
     description: A listed host last seen 72 hours ago is silent and alarmed.
@@ -75,7 +85,7 @@ dod_evidence:
     source: manual
     checks:
       - check_type: command
-        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_capture_silence_watch_effect/handlers/judge_expected_hosts.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def judge_expected_hosts(' > /dev/null"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_capture_silence_watch_effect/handlers/handler_capture_silence_watch.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def judge_expected_hosts(' > /dev/null"
         cwd: .
   - id: dod-omn28247-integration-proof
     description: Run the capture silence watch tests at the pushed revision on a lab worker. It binds no criterion.

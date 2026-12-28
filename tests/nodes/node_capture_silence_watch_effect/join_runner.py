@@ -20,12 +20,21 @@ REPO = Path(__file__).resolve().parents[3]
 
 
 def drive(
-    tmp_path: Path, mode: str, dsn: str, listed: list[dict[str, Any]] | None
+    tmp_path: Path,
+    mode: str,
+    dsn: str,
+    listed: list[dict[str, Any]] | None,
+    *,
+    store_mode: str = "doc",
 ) -> dict[str, Any]:
     folder = tmp_path / uuid4().hex
     folder.mkdir()
     request, result = folder / "request.json", folder / "result.json"
-    request.write_text(json.dumps({"mode": mode, "dsn": dsn, "listed": listed}))
+    request.write_text(
+        json.dumps(
+            {"mode": mode, "dsn": dsn, "listed": listed, "store_mode": store_mode}
+        )
+    )
     module = "tests.nodes.node_capture_silence_watch_effect.join_driver"
     done = subprocess.run(
         [sys.executable, "-m", module, str(request), str(result)],
