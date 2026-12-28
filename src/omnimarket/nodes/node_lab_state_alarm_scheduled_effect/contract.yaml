@@ -87,4 +87,5 @@ broker_acl_grants:
 
 metadata:
   ticket: OMN-19998
-  transport_type: kafka
+  # The model server health checks are HTTP (OMN-28118); the topics above are the Kafka side.
+  transport_type: http
