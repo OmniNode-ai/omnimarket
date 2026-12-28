@@ -1345,7 +1345,9 @@ async def test_dispatch_requires_one_exact_current_grant_noted_reply_takes_nothi
     world.setting = None
     await world.deliver(reply)
     world.setting = ON
-    held = world.window_row().model_copy(update={"state": "consumed"})
+    held = ModelPrLandingWindowRow.model_validate(
+        {**world.window_row().model_dump(), "state": "consumed"}
+    )
     world.store.put(ROW_KEY, held.model_dump_json())
     await next_pass(world, minutes=10)
     assert world.window_row().state.value == "consumed"
