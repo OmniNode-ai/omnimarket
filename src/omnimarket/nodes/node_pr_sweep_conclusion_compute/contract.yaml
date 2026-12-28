@@ -15,11 +15,11 @@ lifecycle: experimental
 input_model:
   name: "ModelPrSweepConclusionRequest"
   module: "omnimarket.nodes.node_pr_sweep_conclusion_compute.models.model_pr_sweep_conclusion"
-  description: "The candidates of one round, the merge step's outcomes, the reads and whether it is a preview."
+  description: "The candidates of one round, the merge step's outcomes, the reads, whether it is a preview and the lines of the earlier rounds."
 output_model:
   name: "ModelPrSweepConclusionResult"
   module: "omnimarket.nodes.node_pr_sweep_conclusion_compute.models.model_pr_sweep_conclusion"
-  description: "One conclusion per candidate, in candidate order."
+  description: "One conclusion per candidate, in candidate order, and the totals over all rounds so far."
 handler_routing:
   routing_strategy: "operation_match"
   handlers:

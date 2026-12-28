@@ -15,6 +15,7 @@ from omnimarket.models.model_pr_sweep_conclusion import (
     ModelPrMergeOutcome,
     ModelPrSweepConclusionRequest,
     ModelPrSweepConclusionResult,
+    ModelPrSweepTotals,
 )
 
 
@@ -25,123 +26,111 @@ def conclude(
     is_preview: bool,
 ) -> ModelPrChangeConclusion:
     """Return the conclusion for one change."""
-    if is_preview:
-        return ModelPrChangeConclusion(
-            repo=candidate.repo,
-            pr_number=candidate.pr_number,
-            confirmed=False,
-            reason=EnumPrNotConfirmedReason.PREVIEW,
-        )
-    matching_outcomes = tuple(
-        outcome
-        for outcome in outcomes
-        if outcome.repo == candidate.repo and outcome.pr_number == candidate.pr_number
-    )
-    if len(matching_outcomes) != 1:
-        return ModelPrChangeConclusion(
-            repo=candidate.repo,
-            pr_number=candidate.pr_number,
-            confirmed=False,
-            reason=EnumPrNotConfirmedReason.UNREAD,
-        )
-    outcome = matching_outcomes[0]
-    if outcome.action not in (
-        EnumPrMergeAction.MERGED_NOW,
-        EnumPrMergeAction.ENQUEUED,
-        EnumPrMergeAction.ALREADY_QUEUED,
-        EnumPrMergeAction.AUTO_MERGE_ARMED,
-    ):
-        if outcome.action == EnumPrMergeAction.PREVIEW:
-            reason = EnumPrNotConfirmedReason.PREVIEW
-        elif outcome.action == EnumPrMergeAction.HELD:
-            reason = EnumPrNotConfirmedReason.HELD
-        elif outcome.action == EnumPrMergeAction.CAPPED:
-            reason = EnumPrNotConfirmedReason.CAPPED
-        elif outcome.action == EnumPrMergeAction.DISARMED:
-            reason = EnumPrNotConfirmedReason.DISARMED
-        else:
-            reason = EnumPrNotConfirmedReason.FAILED
+
+    def _unconfirmed(reason: EnumPrNotConfirmedReason) -> ModelPrChangeConclusion:
         return ModelPrChangeConclusion(
             repo=candidate.repo,
             pr_number=candidate.pr_number,
             confirmed=False,
             reason=reason,
         )
-    if not outcome.target_branch:
-        return ModelPrChangeConclusion(
-            repo=candidate.repo,
-            pr_number=candidate.pr_number,
-            confirmed=False,
-            reason=EnumPrNotConfirmedReason.TARGET_MISSING,
-        )
-    if not outcome.node_id:
-        return ModelPrChangeConclusion(
-            repo=candidate.repo,
-            pr_number=candidate.pr_number,
-            confirmed=False,
-            reason=EnumPrNotConfirmedReason.UNREAD,
-        )
-    matching_reads = tuple(read for read in reads if read.node_id == outcome.node_id)
-    if len(matching_reads) != 1:
-        return ModelPrChangeConclusion(
-            repo=candidate.repo,
-            pr_number=candidate.pr_number,
-            confirmed=False,
-            reason=EnumPrNotConfirmedReason.UNREAD,
-        )
-    read = matching_reads[0]
-    if (
-        read.repo != candidate.repo
-        or read.pr_number != candidate.pr_number
-        or not read.target_branch
+
+    if is_preview:
+        return _unconfirmed(EnumPrNotConfirmedReason.PREVIEW)
+
+    own = [
+        o
+        for o in outcomes
+        if o.repo == candidate.repo and o.pr_number == candidate.pr_number
+    ]
+    if len(own) != 1:
+        return _unconfirmed(EnumPrNotConfirmedReason.UNREAD)
+
+    outcome = own[0]
+    action = outcome.action
+
+    if action not in (
+        EnumPrMergeAction.MERGED_NOW,
+        EnumPrMergeAction.ENQUEUED,
+        EnumPrMergeAction.ALREADY_QUEUED,
+        EnumPrMergeAction.AUTO_MERGE_ARMED,
     ):
-        return ModelPrChangeConclusion(
-            repo=candidate.repo,
-            pr_number=candidate.pr_number,
-            confirmed=False,
-            reason=EnumPrNotConfirmedReason.UNREAD,
-        )
-    valid_merged_time = False
-    if read.merged_at:
-        try:
-            valid_merged_time = (
-                datetime.fromisoformat(read.merged_at).utcoffset() is not None
-            )
-        except ValueError:
-            valid_merged_time = False
-    if read.state == "MERGED" and valid_merged_time:
-        if read.target_branch != outcome.target_branch:
-            return ModelPrChangeConclusion(
-                repo=candidate.repo,
-                pr_number=candidate.pr_number,
-                confirmed=False,
-                reason=EnumPrNotConfirmedReason.OTHER_TARGET,
-            )
-        return ModelPrChangeConclusion(
-            repo=candidate.repo,
-            pr_number=candidate.pr_number,
-            confirmed=True,
-            reason=None,
-        )
-    if read.state == "OPEN" and read.merged_at is None:
-        return ModelPrChangeConclusion(
-            repo=candidate.repo,
-            pr_number=candidate.pr_number,
-            confirmed=False,
-            reason=EnumPrNotConfirmedReason.QUEUED,
-        )
-    if read.state == "CLOSED" and read.merged_at is None:
-        return ModelPrChangeConclusion(
-            repo=candidate.repo,
-            pr_number=candidate.pr_number,
-            confirmed=False,
-            reason=EnumPrNotConfirmedReason.CLOSED_UNMERGED,
-        )
+        if action == EnumPrMergeAction.PREVIEW:
+            return _unconfirmed(EnumPrNotConfirmedReason.PREVIEW)
+        if action == EnumPrMergeAction.HELD:
+            return _unconfirmed(EnumPrNotConfirmedReason.HELD)
+        if action == EnumPrMergeAction.CAPPED:
+            return _unconfirmed(EnumPrNotConfirmedReason.CAPPED)
+        if action == EnumPrMergeAction.DISARMED:
+            return _unconfirmed(EnumPrNotConfirmedReason.DISARMED)
+        return _unconfirmed(EnumPrNotConfirmedReason.FAILED)
+
+    usable_read: ModelPrMergedRead | None = None
+    if outcome.node_id:
+        matching = [r for r in reads if r.node_id == outcome.node_id]
+        if len(matching) == 1:
+            read = matching[0]
+            if (
+                read.repo == candidate.repo
+                and read.pr_number == candidate.pr_number
+                and read.target_branch
+            ):
+                consistent = False
+                if read.state == "MERGED":
+                    if read.merged_at:
+                        try:
+                            parsed = datetime.fromisoformat(read.merged_at)
+                        except ValueError:
+                            parsed = None
+                        if (
+                            parsed is not None
+                            and parsed.tzinfo is not None
+                            and parsed.utcoffset() is not None
+                        ):
+                            consistent = True
+                elif read.state in ("OPEN", "CLOSED"):
+                    consistent = read.merged_at is None
+                if consistent:
+                    usable_read = read
+
+    if usable_read is not None and usable_read.state == "OPEN":
+        return _unconfirmed(EnumPrNotConfirmedReason.QUEUED)
+    if usable_read is None:
+        return _unconfirmed(EnumPrNotConfirmedReason.UNREAD)
+    if not outcome.target_branch:
+        return _unconfirmed(EnumPrNotConfirmedReason.TARGET_MISSING)
+    if usable_read.target_branch != outcome.target_branch:
+        return _unconfirmed(EnumPrNotConfirmedReason.OTHER_TARGET)
+    if usable_read.state == "CLOSED":
+        return _unconfirmed(EnumPrNotConfirmedReason.CLOSED_UNMERGED)
+
     return ModelPrChangeConclusion(
         repo=candidate.repo,
         pr_number=candidate.pr_number,
-        confirmed=False,
-        reason=EnumPrNotConfirmedReason.UNREAD,
+        confirmed=True,
+        reason=None,
+    )
+
+
+def total(
+    earlier: tuple[ModelPrChangeConclusion, ...],
+    now: tuple[ModelPrChangeConclusion, ...],
+) -> ModelPrSweepTotals:
+    """One line per change over all rounds; a confirmation is never taken back."""
+    lines = {(c.repo, c.pr_number): c for c in earlier}
+    for line in now:
+        key = (line.repo, line.pr_number)
+        if key not in lines or not lines[key].confirmed:
+            lines[key] = line
+    ordered = tuple(lines[key] for key in sorted(lines))
+    return ModelPrSweepTotals(
+        prs_merged=sum(c.confirmed for c in ordered),
+        prs_not_confirmed=tuple(
+            ModelPrChangeRef(repo=c.repo, pr_number=c.pr_number)
+            for c in ordered
+            if not c.confirmed
+        ),
+        conclusions=ordered,
     )
 
 
@@ -151,11 +140,12 @@ class HandlerPrSweepConclusion:
     def handle(
         self, request: ModelPrSweepConclusionRequest
     ) -> ModelPrSweepConclusionResult:
+        now = tuple(
+            conclude(candidate, request.outcomes, request.reads, request.is_preview)
+            for candidate in request.candidates
+        )
         return ModelPrSweepConclusionResult(
-            conclusions=tuple(
-                conclude(candidate, request.outcomes, request.reads, request.is_preview)
-                for candidate in request.candidates
-            )
+            conclusions=now, totals=total(request.earlier, now)
         )
 
 

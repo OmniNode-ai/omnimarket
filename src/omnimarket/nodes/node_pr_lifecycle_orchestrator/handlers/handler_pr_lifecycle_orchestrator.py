@@ -75,10 +75,12 @@ from omnimarket.merge_control.reason_code_classifier import (
 from omnimarket.models.ci_red_triage import DEFAULT_GITHUB_OWNER
 from omnimarket.models.model_pr_sweep_conclusion import (
     EnumPrMergeAction,
+    ModelPrChangeConclusion,
     ModelPrChangeRef,
     ModelPrMergeOutcome,
     ModelPrNodeStatesBatchedRequest,
     ModelPrSweepConclusionRequest,
+    ModelPrSweepTotals,
 )
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.pr_evidence_readback import (
     ProtocolPrEvidenceReadback,
@@ -415,6 +417,7 @@ class ModelPrLifecycleResult(BaseModel):
     # all passes of the invocation; the others of a merge round are named below.
     prs_merged: int = Field(default=0, ge=0)
     prs_not_confirmed: tuple[ModelPrChangeRef, ...] = ()
+    conclusions: tuple[ModelPrChangeConclusion, ...] = ()
     prs_fixed: int = Field(default=0, ge=0)
     prs_skipped: int = Field(default=0, ge=0)
     prs_verified: int = Field(default=0, ge=0)
@@ -601,20 +604,10 @@ class _SweepState:
 class _SweepTally:
     """What all passes of one invocation confirmed, and whether this pass moved."""
 
-    confirmed: set[tuple[str, int]] = field(default_factory=set)
-    candidates: set[tuple[str, int]] = field(default_factory=set)
+    totals: ModelPrSweepTotals = field(default_factory=ModelPrSweepTotals)
     moved: bool = False
     batched: ProtocolPrSweepBatchedRead | None = None
     rule: ProtocolPrSweepConclusion | None = None
-
-    def as_result_fields(self) -> dict[str, Any]:
-        return {
-            "prs_merged": len(self.confirmed),
-            "prs_not_confirmed": tuple(
-                ModelPrChangeRef(repo=repo, pr_number=number)
-                for repo, number in sorted(self.candidates - self.confirmed)
-            ),
-        }
 
 
 # One per invocation: the handler instance may serve two commands at once.
@@ -1639,7 +1632,7 @@ class HandlerPrLifecycleOrchestrator:
                     correlation_id=command.correlation_id,
                     final_state=EnumOrchestratorState.FAILED.value,
                     error_message=str(exc),
-                    **tally.as_result_fields(),
+                    **dict(tally.totals),
                 )
                 self._write_result_file(command.run_id, result)
                 raise
@@ -2154,12 +2147,16 @@ class HandlerPrLifecycleOrchestrator:
 
         logger.info(
             "[PR-LIFECYCLE-ORCH] === EXIT === state=%s prs_inventoried=%d "
-            "prs_merged=%d prs_fixed=%d prs_skipped=%d",
+            "prs_merged=%d prs_fixed=%d prs_skipped=%d changes=%s",
             state.fsm.value,
             state.prs_inventoried,
-            len(_TALLY.get(_SweepTally()).confirmed),
+            _TALLY.get(_SweepTally()).totals.prs_merged,
             state.prs_fixed,
             state.prs_skipped,
+            " ".join(
+                f"{c.repo}#{c.pr_number}={c.reason or 'merged'}"
+                for c in _TALLY.get(_SweepTally()).totals.conclusions
+            ),
         )
         return self._build_result(state, command.correlation_id)
 
@@ -2877,7 +2874,6 @@ class HandlerPrLifecycleOrchestrator:
         """Read once after the round and keep only the confirmed changes."""
         tally = _TALLY.get()
         tally.moved = any(o.action in _MOVED for o in outcomes)
-        tally.candidates.update((o.repo, o.pr_number) for o in outcomes)
         assert tally.batched is not None
         assert tally.rule is not None
         read = await asyncio.to_thread(
@@ -2899,11 +2895,11 @@ class HandlerPrLifecycleOrchestrator:
                 outcomes=outcomes,
                 reads=read.reads,
                 is_preview=is_preview,
+                earlier=tally.totals.conclusions,
             )
         )
-        confirmed = {(c.repo, c.pr_number) for c in answer.conclusions if c.confirmed}
-        tally.confirmed |= confirmed
-        return confirmed
+        tally.totals = answer.totals
+        return {(c.repo, c.pr_number) for c in answer.conclusions if c.confirmed}
 
     async def _prune_merged_worktrees(
         self,
@@ -3509,7 +3505,7 @@ class HandlerPrLifecycleOrchestrator:
         return ModelPrLifecycleResult(
             correlation_id=correlation_id,
             prs_inventoried=state.prs_inventoried,
-            **_TALLY.get(_SweepTally()).as_result_fields(),
+            **dict(_TALLY.get(_SweepTally()).totals),
             prs_fixed=state.prs_fixed,
             prs_skipped=state.prs_skipped,
             prs_verified=state.prs_verified,

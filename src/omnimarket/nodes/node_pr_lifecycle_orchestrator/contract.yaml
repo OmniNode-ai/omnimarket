@@ -320,6 +320,11 @@ outputs:
     type: list
     description: >
       Changes of a merge round that were not confirmed, each by repo and pr_number.
+  conclusions:
+    type: list
+    description: >
+      One entry per change of the merge rounds of the invocation, confirmed ones included: repo, pr_number,
+      confirmed and, when not confirmed, the reason.
   prs_fixed:
     type: int
     description: "PRs where fix was dispatched"

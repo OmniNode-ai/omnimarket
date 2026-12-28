@@ -49,6 +49,7 @@ _COMPLETED_RESULT_FIELDS = {
     "prs_inventoried",
     "prs_merged",
     "prs_not_confirmed",
+    "conclusions",
     "prs_fixed",
     "prs_skipped",
     "final_state",

@@ -38,6 +38,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_orchestrator tests/unit/nodes/node_pr_sweep_conclusion_compute -q --no-cov -n 0 -p no:randomly -k conclusion_per_change
         cwd: .
+  - id: dod-omn28672-conclusions-carried
+    description: >-
+      The returned result, the result file, the completed event and the closing log line name every change of a round
+      with its conclusion and reason, over all passes; an older stored result without the lines still reads.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_orchestrator/test_conclusion_per_change_carried.py tests/unit/nodes/node_pr_sweep_conclusion_compute/test_conclusion_per_change_reason_order.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn28672-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the

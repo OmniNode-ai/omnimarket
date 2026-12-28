@@ -88,6 +88,16 @@ class ModelPrChangeConclusion(BaseModel):
     reason: EnumPrNotConfirmedReason | None
 
 
+class ModelPrSweepTotals(BaseModel):
+    """What all rounds of one invocation say about their changes, one line each."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    prs_merged: int = 0
+    prs_not_confirmed: tuple[ModelPrChangeRef, ...] = ()
+    conclusions: tuple[ModelPrChangeConclusion, ...] = ()
+
+
 class ModelPrSweepConclusionRequest(BaseModel):
     """The candidates of one round with its outcomes and reads."""
 
@@ -97,14 +107,17 @@ class ModelPrSweepConclusionRequest(BaseModel):
     outcomes: tuple[ModelPrMergeOutcome, ...]
     reads: tuple[ModelPrMergedRead, ...]
     is_preview: bool
+    # The totals of the earlier rounds of the same invocation.
+    earlier: tuple[ModelPrChangeConclusion, ...] = ()
 
 
 class ModelPrSweepConclusionResult(BaseModel):
-    """One conclusion per candidate, in candidate order."""
+    """One conclusion per candidate, in candidate order, and the totals with them."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     conclusions: tuple[ModelPrChangeConclusion, ...]
+    totals: ModelPrSweepTotals
 
 
 class ModelPrNodeStatesBatchedRequest(BaseModel):
@@ -134,4 +147,5 @@ __all__ = [
     "ModelPrNodeStatesBatchedResult",
     "ModelPrSweepConclusionRequest",
     "ModelPrSweepConclusionResult",
+    "ModelPrSweepTotals",
 ]
