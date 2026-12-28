@@ -405,9 +405,14 @@ class HandlerPrLandingOrchestrator:
                 return await self._settle_window(
                     row, member, "not_mine" if not_mine else "answered"
                 )
-            if row.effect_in_flight is None:
-                # A stale recovery cleared the flight: ask the window row.
-                settled = await self._settle_window(row, member, "recovery")
+            if member.answered or row.effect_in_flight is None:
+                # An answer came that could not be settled, or a stale recovery
+                # cleared the flight: ask the window row.
+                settled = await self._settle_window(
+                    row,
+                    member,
+                    "recovery" if row.effect_in_flight is None else "answered",
+                )
                 if settled.row is not None:
                     after = await self._leg(settled.row, request)
                     return PrLandingStepResult(
@@ -623,16 +628,22 @@ class HandlerPrLandingOrchestrator:
         waiting = PrLandingStepResult(
             row=None, dropped_reason="window: not this dispatch's end"
         )
+        # An answer consumed unread is remembered: no later message repeats it,
+        # and a row that keeps being written is never released as stale.
+        unread = waiting
+        if event == "answered" and not member.answered:
+            noted = member.model_copy(update={"answered": True})
+            unread = PrLandingStepResult(row=row.model_copy(update={"window": noted}))
         try:
             setting = await asyncio.to_thread(self._window_setting)
             if setting is None:
-                return waiting
+                return unread
             action, reason, commit = self._window_action(
                 self._window_store(setting), row.repository, member, event
             )
         except Exception:
             logger.exception("the window store cannot be read or written")
-            return waiting
+            return unread
         if action == "wait":
             return waiting
 

@@ -22,3 +22,5 @@ class ModelPrLandingWindowMembership(BaseModel):
     # None until the window row says how it ended. "uncertain" stays unsettled.
     outcome: Literal["merged", "unsent", "refused", "uncertain"] | None = None
     merge_commit_sha: str | None = None
+    # The effect's answer was consumed while the window could not be read.
+    answered: bool = False

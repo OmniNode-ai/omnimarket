@@ -1143,3 +1143,210 @@ async def test_dispatch_requires_one_exact_current_grant_uncertain_blocks_new_he
     assert landing is not None
     assert landing.head_sha == head
     assert [r for r in writes_of(emitted) if r.mode.value == "enforce"] == []
+
+
+# --- the grant rules of the two halves ----------------------------------------
+
+_GRANT_KEY = f"landing_window|grant|{REPO}|1|g-0"
+
+
+def _change_grant(world: World, changes: dict[str, object] | str | None) -> None:
+    """Rewrite the stored grant; None removes it, a string replaces it whole."""
+    stored, _ = world.store.rows[_GRANT_KEY]
+    if changes is None:
+        del world.store.rows[_GRANT_KEY]
+    elif isinstance(changes, str):
+        world.store.put(_GRANT_KEY, changes)
+    else:
+        world.store.put(_GRANT_KEY, json.dumps({**json.loads(stored), **changes}))
+
+
+def _twin_grant(world: World) -> None:
+    stored, _ = world.store.rows[_GRANT_KEY]
+    twin = {**json.loads(stored), "grant_id": "g-1"}
+    world.store.put(f"landing_window|grant|{REPO}|1|g-1", json.dumps(twin))
+
+
+async def _answer_of_the_orchestrator(change: Callable[[World], None]) -> str | None:
+    """None when the merge command is issued, else the refusal it names."""
+    world = World()
+    world.open_window()
+    change(world)
+    emitted = await to_the_arm(world)
+    if writes_of(emitted):
+        return None
+    (reason,) = reasons(emitted)
+    assert reason.startswith("window_not_granted: ")
+    return reason.removeprefix("window_not_granted: ")
+
+
+async def _answer_of_the_writing_part(change: Callable[[World], None]) -> str | None:
+    """None when the merge is sent, else the refusal it names."""
+    world = World()
+    command = await granted_command(world)
+    change(world)
+    reply = await world.run_effect(command)
+    if isinstance(reply, ModelPrLandingGithubCompletedIngress):
+        assert len(world.merges) == 1
+        return None
+    assert world.writes == []
+    return reply.detail
+
+
+def _leave_as_is(world: World) -> None:
+    del world  # the exact grant, unchanged
+
+
+def _remove_grant(world: World) -> None:
+    _change_grant(world, None)
+
+
+def _break_grant(world: World) -> None:
+    _change_grant(world, "{")
+
+
+def _hours(offset: int) -> str:
+    return (now() + timedelta(hours=offset)).isoformat()
+
+
+def _grant(**changes: object) -> Callable[[World], None]:
+    return lambda world: _change_grant(world, changes)
+
+
+# Each row is one stored grant and the one answer both halves must give to it.
+_SAME_ANSWER: dict[str, tuple[Callable[[World], None], str | None]] = {
+    "exact": (_leave_as_is, None),
+    "missing": (_remove_grant, "no_grant"),
+    "second": (_twin_grant, "second_grant"),
+    "malformed": (_break_grant, "malformed_grant"),
+    "other_method": (_grant(method="MERGE"), "malformed_grant"),
+    "future": (_grant(issued_at=_hours(1), expires_at=_hours(2)), "future_grant"),
+    "expired": (_grant(issued_at=_hours(-2), expires_at=_hours(-1)), "expired_grant"),
+    "other_window": (_grant(window_number=2), "no_grant"),
+    "repository": (_grant(repository="OmniNode-ai/other"), "mismatch_repository"),
+    "number": (_grant(pr_number=PR + 1), "mismatch_pr_number"),
+    "node_id": (_grant(pr_node_id="PR_8"), "mismatch_pr_node_id"),
+    "head": (_grant(head_sha="d" * 40), "mismatch_head_sha"),
+    "base_branch": (_grant(base_ref="main"), "mismatch_base_ref"),
+    "ticket": (_grant(ticket="OMN-1"), "mismatch_ticket"),
+    "dispatch": (_grant(dispatch_id="other"), "mismatch_dispatch_id"),
+}
+
+# Two things only the writing part reads: the actual base tip and the digest.
+# The orchestrator issues the command and the writing part refuses it.
+_ONLY_THE_WRITING_PART: dict[str, tuple[Callable[[World], None], str]] = {
+    "base_tip": (_grant(base_sha="d" * 40), "mismatch_base_sha"),
+    "digest": (_grant(admission_digest="0" * 64), "admission_digest_wrong"),
+}
+
+
+@pytest.mark.parametrize("name", _SAME_ANSWER)
+async def test_dispatch_requires_one_exact_current_grant_same_answer_in_both_halves(
+    name: str,
+) -> None:
+    change, expected = _SAME_ANSWER[name]
+    assert await _answer_of_the_orchestrator(change) == expected
+    assert await _answer_of_the_writing_part(change) == expected
+
+
+@pytest.mark.parametrize("name", _ONLY_THE_WRITING_PART)
+async def test_dispatch_requires_one_exact_current_grant_read_only_at_the_send(
+    name: str,
+) -> None:
+    change, expected = _ONLY_THE_WRITING_PART[name]
+    assert await _answer_of_the_orchestrator(change) is None
+    assert await _answer_of_the_writing_part(change) == expected
+
+
+# --- the setting record is deleted while one window is open -------------------
+
+
+@pytest.mark.parametrize("back", [ON, OFF], ids=["back_on", "back_off"])
+@pytest.mark.parametrize("sent", [False, True], ids=["before_send", "after_send"])
+async def test_dispatch_requires_one_exact_current_grant_setting_deleted(
+    sent: bool, back: ModelPrLandingWindowSetting
+) -> None:
+    """Deleted, not switched off: nothing is sent; the next readable pass settles.
+
+    The reply is consumed while the record is absent, and every later message
+    rewrites the row, so the runtime's stale sweep need never release the
+    flight. The row therefore remembers that its answer came.
+    """
+    world = World()
+    command = await granted_command(world)
+    if sent:
+        reply = await world.run_effect(command)
+        world.setting = None
+    else:
+        world.setting = None
+        reply = await world.run_effect(command)
+    writes = len(world.writes)
+    assert writes == (1 if sent else 0)
+
+    assert writes_of(await world.deliver(reply)) == []
+    emitted = [e for i in range(1, 4) for e in await next_pass(world, minutes=10 * i)]
+    assert writes_of(emitted) == []
+    assert (outcome(world), len(world.writes)) == (None, writes)
+
+    world.setting = back
+    emitted = await next_pass(world, minutes=100)
+    assert outcome(world) == ("merged" if sent else "refused")
+    assert len(world.writes) == writes
+    assert world.merges == world.writes
+    if sent:
+        member = world.row().window
+        assert member is not None
+        assert member.merge_commit_sha == COMMIT
+
+
+async def test_dispatch_requires_one_exact_current_grant_unread_not_mine_waits() -> (
+    None
+):
+    """Another command's refusal is no answer of ours, even while unreadable."""
+    world = World()
+    command = await granted_command(world)
+    await world.run_effect(command)
+    duplicate = await world.run_effect(command)
+    world.setting = None
+    assert writes_of(await world.deliver(duplicate)) == []
+    member = world.row().window
+    assert member is not None
+    assert member.answered is False
+
+
+async def test_dispatch_requires_one_exact_current_grant_unreadable_store_reply() -> (
+    None
+):
+    """A store that does not answer loses no reply either."""
+    world = World()
+    command = await granted_command(world)
+    reply = await world.run_effect(command)
+    real = world.store.load
+
+    def down(key: str) -> Stored:
+        raise OSError("the store does not answer")
+
+    world.store.load = down
+    assert writes_of(await world.deliver(reply)) == []
+    assert outcome(world) is None
+    world.store.load = real
+    await next_pass(world, minutes=10)
+    assert outcome(world) == "merged"
+    assert len(world.merges) == 1
+
+
+async def test_dispatch_requires_one_exact_current_grant_noted_reply_takes_nothing() -> (
+    None
+):
+    """A noted reply settles as a read one would: a held dispatch is not taken over."""
+    world = World()
+    command = await granted_command(world)
+    reply = await world.run_effect(command)
+    world.setting = None
+    await world.deliver(reply)
+    world.setting = ON
+    held = world.window_row().model_copy(update={"state": "consumed"})
+    world.store.put(ROW_KEY, held.model_dump_json())
+    await next_pass(world, minutes=10)
+    assert world.window_row().state.value == "consumed"
+    assert outcome(world) is None

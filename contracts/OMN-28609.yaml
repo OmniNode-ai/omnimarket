@@ -9,7 +9,7 @@ summary: >-
   reason, sends no other enforced write, remembers the dispatch in a field no stale recovery clears and settles it from
   the window row and the dispatch record. The writing part takes the window row and the dispatch record in one
   transaction, reads the admission facts and the actual base tip again and sends one squash at most once. The integrated
-  run on a lab host is a later criterion of the ticket and is not part of this change.
+  run on a lab host (AC5) stays open and is not part of this change.
 delivers: [AC1, AC2, AC3, AC4]
 is_seam_ticket: false
 interface_change: true
@@ -19,13 +19,17 @@ requirements:
     statement: The lander can be limited to one granted change at one head.
     acceptance:
       - id: AC1
-        statement: "AC1: in the limited mode a merge is sent out only while exactly one current grant matches the change"
+        statement: >-
+          AC1: in the limited mode a merge is sent out only while exactly one current grant matches repository, number, node id, full head, base branch, actual tip of the base, ticket, dispatch and method; a missing, second, malformed, future or expired grant and another pull request with the same head send nothing, and the kill switch, policy and quota can still refuse -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_orchestrator -q -k dispatch_requires_one_exact_current_grant` fails at the merge base
       - id: AC2
-        statement: "AC2: in the limited mode the writing part allows one immediate squash of a clean, unarmed and unqueued change and refuses every other write"
+        statement: >-
+          AC2: in the limited mode the writing part allows one immediate squash of a clean, unarmed and unqueued pull request at the expected head and refuses every other write, also for a direct or repeated command: arming, queueing, reruns, branch updates and companion work -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_github_effect -q -k window_refuses_every_other_mutation` fails at the merge base
       - id: AC3
-        statement: "AC3: at the moment of sending the admission facts are read again, and a change or an unreadable value sends nothing and names its reason"
+        statement: >-
+          AC3: at the moment of sending the base tip, the grant, the dispatch, the stored row, the goal, the holds and the passing receipt for the full head are read again, and a change, an unreadable value, a withdrawal or an expiry sends nothing and names its reason -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_github_effect -q -k target_or_admission_changes_before_send` fails at the merge base
       - id: AC4
-        statement: "AC4: a grant is used up in one step before the last reads, so that races, lost answers, restarts and repeats give at most one request"
+        statement: >-
+          AC4: a grant is used up in one step before the last reads, so that two workers, a lost answer, a restart and a repeat give at most one request, no grant that opens again and no confirmation that is not true -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_github_effect -q -k grant_survives_race_crash_and_replay` fails at the merge base
 evidence_requirements:
   - kind: tests
     description: Run the writing part's tests.
