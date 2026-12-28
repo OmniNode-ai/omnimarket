@@ -687,14 +687,13 @@ async def test_command_accepts_pr_numbers_and_inventories_only_selection(
     assert inventory.last_input.repo == "OmniNode-ai/omniclaude"
 
 
-@pytest.mark.asyncio
-async def test_selection_requires_one_repo() -> None:
-    from tests.test_golden_chain_pr_lifecycle_orchestrator import _make_orchestrator
-
-    orchestrator = await _make_orchestrator()
+def test_selection_requires_one_repo() -> None:
     with pytest.raises(ValueError, match="exactly one repo"):
-        await orchestrator._call_inventory(
-            repos=("a", "b"), dry_run=True, selected_pr_numbers=(1,)
+        ModelPrLifecycleStartCommand(
+            correlation_id=uuid5(NAMESPACE_URL, "selection-test"),
+            run_id="ci-red-test",
+            repos="a,b",
+            pr_numbers=(1,),
         )
 
 

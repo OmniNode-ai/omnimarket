@@ -150,14 +150,16 @@ inputs:
     default: false
   repos:
     type: str
-    description: "Comma-separated repo slugs to filter (empty = all)"
+    description: >
+      Comma-separated repo slugs to filter (absent = all). An empty or
+      unreadable value is refused.
     required: false
-    default: ""
   pr_numbers:
     type: tuple[int, ...]
-    description: "Explicit PR numbers for the single repo filter (empty = enumerate)."
+    description: >
+      Explicit PR numbers for the single repo filter (absent = all open ones).
+      An empty or unreadable value is refused.
     required: false
-    default: []
   max_parallel_polish:
     type: int
     description: "Maximum concurrent pr-polish agents dispatched during FIXING"

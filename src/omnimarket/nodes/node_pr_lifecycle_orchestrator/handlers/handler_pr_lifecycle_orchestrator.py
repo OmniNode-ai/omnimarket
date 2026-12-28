@@ -32,6 +32,7 @@ import hashlib
 import inspect
 import json
 import logging
+import operator
 import os
 import re
 from collections.abc import Callable
@@ -40,14 +41,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 from uuid import UUID, uuid4
 
 from omnibase_core.errors.error_service_resolution import ServiceResolutionError
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from omnimarket.events.pr_arm_gate import (
     EnumArmActionMode,
@@ -224,11 +225,14 @@ class ModelPrLifecycleStartCommand(BaseModel):
     inventory_only: bool = Field(default=False)
     fix_only: bool = Field(default=False)
     merge_only: bool = Field(default=False)
+    # An absent selection means all. A written one must name something, so the
+    # unset value is never serialized: a reader would refuse it.
     repos: str = Field(
-        default="",
-        description="Comma-separated repo slugs to filter (empty = all).",
+        default="", min_length=1, exclude_if=operator.not_, description="Absent = all."
     )
-    pr_numbers: tuple[int, ...] = ()
+    pr_numbers: tuple[Annotated[int, Field(strict=True, gt=0)], ...] = Field(
+        default=(), min_length=1, exclude_if=operator.not_
+    )
 
     max_parallel_polish: int = Field(
         default=20,
@@ -369,30 +373,30 @@ class ModelPrLifecycleStartCommand(BaseModel):
 
     @field_validator("pr_numbers", mode="before")
     @classmethod
-    def _coerce_pr_numbers(cls, value: object) -> object:
-        if isinstance(value, str):
-            return tuple(int(item.strip()) for item in value.split(",") if item.strip())
-        return value
+    def _split_pr_numbers(cls, value: object) -> object:
+        text = value.split(",") if isinstance(value, str) else None
+        return value if text is None else tuple(int(i) for i in text if i.strip())
 
     @field_validator("pr_numbers")
     @classmethod
-    def _positive_pr_numbers(cls, value: tuple[int, ...]) -> tuple[int, ...]:
-        if any(number <= 0 for number in value):
-            raise ValueError("pr_numbers must be positive")
-        return value
+    def _each_number_once(cls, value: tuple[int, ...]) -> tuple[int, ...]:
+        return tuple(dict.fromkeys(value))
 
     @field_validator("repos", mode="before")
     @classmethod
     def _coerce_repos(cls, value: object) -> str:
-        if isinstance(value, list | tuple):
-            return ",".join(
-                repo for item in value if (repo := _normalize_repo_slug(str(item)))
-            )
-        return ",".join(
-            repo
-            for item in str(value or "").split(",")
-            if (repo := _normalize_repo_slug(item))
-        )
+        items = value.split(",") if isinstance(value, str) else value
+        if not isinstance(items, list | tuple) or not all(
+            isinstance(item, str) and "," not in item for item in items
+        ):
+            raise ValueError("repos must be repo names, one per item")
+        return ",".join(slug for i in items if (slug := _normalize_repo_slug(i)))
+
+    @model_validator(mode="after")
+    def _numbers_name_one_repo(self) -> ModelPrLifecycleStartCommand:
+        if self.pr_numbers and (not self.repos or "," in self.repos):
+            raise ValueError("pr_numbers requires exactly one repo")
+        return self
 
 
 class OrgWideOpenPrRemainderRef(BaseModel):
@@ -2303,8 +2307,6 @@ class HandlerPrLifecycleOrchestrator:
             ModelPrInventoryInput,
         )
 
-        if selected_pr_numbers and len(repos) != 1:
-            raise ValueError("pr_numbers requires exactly one repo")
         if not repos:
             repos = self._enumerate_repos()
 

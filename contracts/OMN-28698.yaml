@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28698
+title: "A start command of the pull request sweep is refused, never widened, when its selection cannot be read"
+summary: >-
+  The start command refuses a selection that is empty, unreadable or unknown, the standalone reader validates the
+  message instead of copying fields, the module entry refuses unequal tracing ids, and an unset selection is never
+  serialized. AC3 stays open. The runtime's own unwrapping of messages is not covered.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28698-never-widened
+    statement: What was named is what is looked at, or nothing is.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the command model, the standalone reader and the module entry refuse an empty, unreadable or unknown selection before a sweep starts, and an absent selection means what it means today"
+      - id: AC2
+        statement: "AC2: every producer of the command in the repositories is listed with file and line, and none sends an empty selection; each one sent through the real entry reaches the sweep with exactly the named changes, the one-pass choice and the preview choice"
+evidence_requirements:
+  - kind: tests
+    description: Run the start command tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_orchestrator -q --no-cov -n 0 -p no:randomly -k "start_command_never_widened or start_command_producers"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28698-never-widened
+    description: >-
+      Each unreadable or empty selection is refused by the command model, the standalone reader, the module entry and
+      before the orchestrator is asked; a named selection reaches every arm with the named changes only.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_orchestrator -q --no-cov -n 0 -p no:randomly -k start_command_never_widened
+        cwd: .
+  - id: dod-omn28698-producers
+    description: >-
+      Each producer of the start command, sent through the standalone reader and the module entry, reaches the sweep
+      with exactly the named changes, the one-pass choice and the preview choice.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_orchestrator -q --no-cov -n 0 -p no:randomly -k start_command_producers
+        cwd: .
+  - id: dod-omn28698-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      rule that change numbers need one repository.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_lifecycle_orchestrator/handlers/handler_pr_lifecycle_orchestrator.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _numbers_name_one_repo' > /dev/null"
+        cwd: .
+  - id: dod-omn28698-integration-proof
+    description: Run the start command tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28698 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_orchestrator -q --no-cov -n 0 -p no:randomly -k start_command'
+        cwd: .

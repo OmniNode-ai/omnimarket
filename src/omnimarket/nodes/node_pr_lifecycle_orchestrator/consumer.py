@@ -27,22 +27,22 @@ import signal
 import sys
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
+from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.event_bus.kafka_auth import build_aiokafka_auth_kwargs_from_env
 
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecycle_orchestrator import (
     TOPIC_PR_LIFECYCLE_COMPLETED,
     TOPIC_PR_LIFECYCLE_FAILED,
     TOPIC_PR_LIFECYCLE_START,
+    ModelPrLifecycleStartCommand,
 )
 from omnimarket.topic_namespace import apply_topic_namespace
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_GROUP = "local.omnimarket.pr-lifecycle-orchestrator.consume.v1"
-_RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-
 
 # The fields of the orchestrator's result that the completed event carries.
 _COMPLETED_RESULT_FIELDS = {
@@ -57,41 +57,45 @@ _COMPLETED_RESULT_FIELDS = {
 }
 
 
-def _parse_command(raw: dict[str, Any]) -> dict[str, Any]:
-    envelope_payload = raw.get("payload")
-    if isinstance(envelope_payload, dict):
-        raw = envelope_payload
+def _trace_id(raw: Any) -> str:
+    """The id a refusal carries, read before anything is validated."""
+    outer = raw if isinstance(raw, dict) else {}
+    inner = outer.get("payload")
+    found = inner.get("correlation_id") if isinstance(inner, dict) else None
+    return str(found or outer.get("correlation_id") or uuid4())
 
-    correlation_id = raw.get("correlation_id") or str(uuid4())
-    run_id_raw = (
-        raw.get("run_id")
-        or datetime.now(tz=UTC).strftime("%Y%m%d-%H%M%S") + f"-{correlation_id[:6]}"
+
+def _parse_command(
+    raw: Any, trace_id: str | None = None
+) -> ModelPrLifecycleStartCommand:
+    body, outer_id = raw, None
+    if isinstance(raw, dict) and "payload" in raw:
+        # The envelope forbids unknown keys: no choice may stand beside the payload.
+        envelope = ModelEventEnvelope[object].model_validate(raw)
+        body, outer_id = envelope.payload, envelope.correlation_id
+    # A body that is not an object has no keys to read and is refused here.
+    command = ModelPrLifecycleStartCommand.model_validate(
+        {
+            **body,
+            "correlation_id": (
+                trace := body.get("correlation_id") or trace_id or _trace_id(raw)
+            ),
+            "run_id": re.sub(
+                r"[^A-Za-z0-9._-]",
+                "-",
+                str(
+                    body.get("run_id")
+                    or f"{datetime.now(tz=UTC):%Y%m%d-%H%M%S}-{str(trace)[:6]}"
+                ),
+            )[:128],
+        }
     )
-    # Sanitize run_id to match the pattern required by ModelPrLifecycleStartCommand
-    run_id = re.sub(r"[^A-Za-z0-9._-]", "-", str(run_id_raw))[:128]
-    if not _RUN_ID_RE.match(run_id):
-        run_id = f"run-{correlation_id[:8]}"
-    return {
-        "correlation_id": correlation_id,
-        "run_id": run_id,
-        "dry_run": bool(raw.get("dry_run", False)),
-        "inventory_only": bool(raw.get("inventory_only", False)),
-        "fix_only": bool(raw.get("fix_only", False)),
-        "merge_only": bool(raw.get("merge_only", False)),
-        "repos": _parse_repos(raw.get("repos", "")),
-        "max_parallel_polish": int(raw.get("max_parallel_polish", 20)),
-        "enable_auto_rebase": bool(raw.get("enable_auto_rebase", True)),
-        "use_dag_ordering": bool(raw.get("use_dag_ordering", True)),
-    }
+    if outer_id not in (None, command.correlation_id):
+        raise ValueError("the envelope's tracing id differs from the command's")
+    return command
 
 
-def _parse_repos(value: Any) -> str:
-    if isinstance(value, list | tuple):
-        return ",".join(str(item).strip() for item in value if str(item).strip())
-    return str(value or "")
-
-
-async def _invoke_pr_lifecycle(cmd: dict[str, Any]) -> dict[str, Any]:
+async def _invoke_pr_lifecycle(command: ModelPrLifecycleStartCommand) -> dict[str, Any]:
     """Wire and run the PR lifecycle orchestrator. Returns a completion payload."""
     from typing import cast
 
@@ -101,23 +105,9 @@ async def _invoke_pr_lifecycle(cmd: dict[str, Any]) -> dict[str, Any]:
 
     from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers.handler_pr_lifecycle_orchestrator import (
         HandlerPrLifecycleOrchestrator,
-        ModelPrLifecycleStartCommand,
     )
     from omnimarket.nodes.node_pr_lifecycle_orchestrator.plugin import (
         bind_run_ports,
-    )
-
-    command = ModelPrLifecycleStartCommand(
-        correlation_id=UUID(str(cmd["correlation_id"])),
-        run_id=cmd["run_id"],
-        dry_run=cmd["dry_run"],
-        inventory_only=cmd["inventory_only"],
-        fix_only=cmd["fix_only"],
-        merge_only=cmd["merge_only"],
-        repos=cmd["repos"],
-        max_parallel_polish=cmd["max_parallel_polish"],
-        enable_auto_rebase=cmd["enable_auto_rebase"],
-        use_dag_ordering=cmd["use_dag_ordering"],
     )
 
     bus, container = await bind_run_ports()
@@ -127,8 +117,8 @@ async def _invoke_pr_lifecycle(cmd: dict[str, Any]) -> dict[str, Any]:
 
     return {
         **result.model_dump(mode="json", include=_COMPLETED_RESULT_FIELDS),
-        "correlation_id": str(cmd["correlation_id"]),
-        "run_id": cmd["run_id"],
+        "correlation_id": str(command.correlation_id),
+        "run_id": command.run_id,
         "completed_at": datetime.now(tz=UTC).isoformat(),
     }
 
@@ -154,7 +144,6 @@ async def _run_consumer(broker: str, group_id: str) -> None:
         apply_topic_namespace(TOPIC_PR_LIFECYCLE_START),
         bootstrap_servers=broker,
         group_id=group_id,
-        value_deserializer=lambda b: json.loads(b.decode("utf-8")),
         auto_offset_reset="latest",
         enable_auto_commit=False,
         **build_aiokafka_auth_kwargs_from_env(),
@@ -187,20 +176,19 @@ async def _run_consumer(broker: str, group_id: str) -> None:
         async for msg in consumer:
             if stop_event.is_set():
                 break
-
-            raw: dict[str, Any] = msg.value if isinstance(msg.value, dict) else {}
-            cmd = _parse_command(raw)
-            correlation_id = cmd["correlation_id"]
-            logger.info(
-                "received pr-lifecycle-start command correlation_id=%s "
-                "run_id=%s dry_run=%s",
-                correlation_id,
-                cmd["run_id"],
-                cmd["dry_run"],
-            )
-
+            trace, command = str(uuid4()), None
             try:
-                payload = await _invoke_pr_lifecycle(cmd)
+                raw = json.loads(msg.value.decode("utf-8"))
+                trace = _trace_id(raw)
+                command = _parse_command(raw, trace)
+                logger.info(
+                    "received pr-lifecycle-start command correlation_id=%s "
+                    "run_id=%s dry_run=%s",
+                    command.correlation_id,
+                    command.run_id,
+                    command.dry_run,
+                )
+                payload = await _invoke_pr_lifecycle(command)
                 await producer.send_and_wait(
                     apply_topic_namespace(TOPIC_PR_LIFECYCLE_COMPLETED), payload
                 )
@@ -208,20 +196,26 @@ async def _run_consumer(broker: str, group_id: str) -> None:
                 logger.info(
                     "pr-lifecycle-completed emitted correlation_id=%s "
                     "prs_merged=%d prs_fixed=%d final_state=%s",
-                    correlation_id,
+                    command.correlation_id,
                     payload["prs_merged"],
                     payload["prs_fixed"],
                     payload["final_state"],
                 )
             except Exception as exc:
-                failure = _build_failure_payload(cmd, exc)
+                failure = _build_failure_payload(
+                    {
+                        "correlation_id": trace,
+                        "run_id": command.run_id if command else "",
+                    },
+                    exc,
+                )
                 await producer.send_and_wait(
                     apply_topic_namespace(TOPIC_PR_LIFECYCLE_FAILED), failure
                 )
                 await consumer.commit()
                 logger.error(
                     "pr-lifecycle failed correlation_id=%s: %s",
-                    correlation_id,
+                    trace,
                     exc,
                     exc_info=True,
                 )
