@@ -22,6 +22,30 @@ context:
         proposed_by: lane=q-rsd-windowfinish-0745
         accepted_by: lane=q-rsd-windowreader-1030
         accepted_at: "2026-12-28T12:45:20Z"
+    dod-omn28609-one-current-grant:
+      - label: AC1
+        criterion_hash: "sha256:1dd71bcbf50deb66f3d04cec74b3f897ba93a8528cf312b341ce1bd2a4809ed5"
+        proposed_by: lane=q-rsd-windowbuild3-0505
+        accepted_by: lane=q-rsd-windowreader2-1840
+        accepted_at: "2026-12-28T19:48:00Z"
+    dod-omn28609-last-look-joined:
+      - label: AC1
+        criterion_hash: "sha256:1dd71bcbf50deb66f3d04cec74b3f897ba93a8528cf312b341ce1bd2a4809ed5"
+        proposed_by: lane=q-rsd-windowmerge-1325
+        accepted_by: lane=q-rsd-windowreader2-1840
+        accepted_at: "2026-12-28T19:48:00Z"
+    dod-omn28609-other-writes-refused:
+      - label: AC2
+        criterion_hash: "sha256:7735c467fa793e388c02fefc85de18575f1b2c81790c533a42e091902b4f7b08"
+        proposed_by: lane=q-rsd-windowbuild2-0145
+        accepted_by: lane=q-rsd-windowreader2-1840
+        accepted_at: "2026-12-28T19:48:00Z"
+    dod-omn28609-merge-lane:
+      - label: AC2
+        criterion_hash: "sha256:7735c467fa793e388c02fefc85de18575f1b2c81790c533a42e091902b4f7b08"
+        proposed_by: lane=q-rsd-windowmerge-1325
+        accepted_by: lane=q-rsd-windowreader2-1840
+        accepted_at: "2026-12-28T19:48:00Z"
 requirements:
   - id: req-omn28609-limited-writes
     statement: The lander can be limited to one granted change at one head.
