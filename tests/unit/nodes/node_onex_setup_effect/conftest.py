@@ -147,7 +147,7 @@ def shipped_stack_guard(
     (``cli_stack.run_compose``). Another PATH does not take the guard away."""
     guard = ShippedStackGuard(tmp_path_factory.mktemp("stack-guard"))
     guard.write()
-    monkeypatch.setenv("PATH", f"{guard.folder}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("PATH", guard.before(os.environ["PATH"]))
     monkeypatch.setattr(
         subprocess.Popen,
         "__init__",

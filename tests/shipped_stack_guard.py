@@ -7,11 +7,12 @@ nothing reaches ``docker compose`` on the machine that runs it. A program named 
 put first on PATH for those tests: it hands a command that only reads to the docker that PATH
 held before, refuses every other one, and records the refusal. ``open`` and ``osascript``,
 which start and quit Docker Desktop on a Mac, are judged the same way. A program that a test
-starts gets the guard before the real docker, whatever PATH the test gave it. The fixture that
-installs all this fails the test that asked.
+starts gets the guard before the real docker, whatever PATH the test gave it; a program of the
+test's own that PATH finds first stays the one that runs. The fixture that installs all this
+fails the test that asked.
 
 Not seen: a shell line or a child that itself sets another PATH or names the real docker by its
-whole path, and a program that talks to Docker's socket.
+whole path, ``os.system`` and ``executable=``, and a program that talks to Docker's socket.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -90,8 +91,8 @@ exec {real} "$@"
 
 # How `open` and `osascript` name Docker Desktop. A link to a page about Docker is not one.
 _ASKS = {
-    "open": '*"-a Docker"*|*Docker.app*|*com.docker*',
-    "osascript": "*Docker*|*com.docker*",
+    "open": '*"-a "[Dd]ocker*|*/[Dd]ocker.app|*/[Dd]ocker.app/*|*com.docker*',
+    "osascript": """*app*'"'[Dd]ocker*|*com.docker*""",
 }
 
 
@@ -109,11 +110,20 @@ class ShippedStackGuard:
 
     @property
     def program(self) -> Path:
-        return self.folder / "docker"
+        return self.stand_in("docker")
 
     @property
     def record(self) -> Path:
         return self.folder / "refused.log"
+
+    def stand_in(self, name: str) -> Path:
+        """Each has a folder of its own, so PATH can get one without the others."""
+        return self.folder / name / name
+
+    def before(self, path: str, names: Iterable[str] | None = None) -> str:
+        """``path`` with the stand-ins of these programs first; by default all."""
+        folders = [str(self.stand_in(name).parent) for name in names or self.real]
+        return os.pathsep.join([*folders, path])
 
     def write(self, real: Mapping[str, Path | None] | None = None) -> None:
         """Stand before these programs; by default before the ones PATH holds now."""
@@ -123,7 +133,6 @@ class ShippedStackGuard:
                 for name in ("docker", *_ASKS)
             }
         self.real = dict(real)
-        self.folder.mkdir(parents=True, exist_ok=True)
         for name, program in self.real.items():
             if name != "docker" and program is None:
                 continue
@@ -134,8 +143,10 @@ class ShippedStackGuard:
                 .replace("{asks}", _ASKS.get(name, ""))
                 .replace("{real}", shlex.quote(str(program or "")))
             )
-            (self.folder / name).write_text(text, encoding="utf-8")
-            (self.folder / name).chmod(0o755)
+            stand_in = self.stand_in(name)
+            stand_in.parent.mkdir(parents=True, exist_ok=True)
+            stand_in.write_text(text, encoding="utf-8")
+            stand_in.chmod(0o755)
 
     def before_the_real_ones(self, start: Callable[..., None]) -> Callable[..., None]:
         """``subprocess.Popen.__init__`` with the guard before the real programs."""
@@ -145,11 +156,13 @@ class ShippedStackGuard:
             given = os.environ if env is None else env
             assert isinstance(given, Mapping)
             path = str(given.get("PATH", os.defpath))
-            if any(
-                _is(shutil.which(name, path=path), real)
+            found = [
+                name
                 for name, real in self.real.items()
-            ):
-                more["env"] = {**given, "PATH": f"{self.folder}{os.pathsep}{path}"}
+                if _is(shutil.which(name, path=path), real)
+            ]
+            if found:
+                more["env"] = {**given, "PATH": self.before(path, found)}
             if (
                 isinstance(args, Sequence)
                 and not isinstance(args, str | bytes)
@@ -162,7 +175,7 @@ class ShippedStackGuard:
                         and Path(str(first)).exists()
                         and _is(str(first), real)
                     ):
-                        args = [str(self.folder / name), *args[1:]]
+                        args = [str(self.stand_in(name)), *args[1:]]
             start(popen, args, *rest, **more)
 
         return started

@@ -238,13 +238,42 @@ def test_a_docker_that_a_test_made_itself_is_left_alone(
     assert shipped_stack_guard.take_refusals() == []
 
 
+@pytest.mark.parametrize("name", ["docker", "open"])
+def test_a_test_s_own_program_on_its_own_path_is_the_one_that_runs(
+    name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shipped_stack_guard: ShippedStackGuard,
+) -> None:
+    """The real programs stand behind it on the same PATH, as /usr/bin does."""
+    machine, record = _machine(tmp_path, "docker", shipped_stack_guard)
+    shutil.copy(machine / "docker", machine / "open")
+    shipped_stack_guard.write(
+        {"docker": machine / "docker", "open": machine / "open", "osascript": None}
+    )
+    own = tmp_path / "own"
+    own.mkdir()
+    (own / name).write_text("#!/bin/sh\nexit 7\n", encoding="utf-8")
+    (own / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{own}{os.pathsep}{machine}{os.pathsep}/bin")
+
+    done = subprocess.run([name, "stop", "x"], capture_output=True, check=False)
+
+    assert done.returncode == 7
+    assert not record.exists()
+    assert shipped_stack_guard.take_refusals() == []
+
+
 @pytest.mark.parametrize(
     ("name", "arguments", "refused"),
     [
         ("open", ["-a", "Docker"], True),
+        ("open", ["-a", "docker"], True),
+        ("open", ["/Applications/Docker.app"], True),
         ("osascript", ["-e", 'quit app "Docker"'], True),
+        ("osascript", ["-e", 'tell application "docker" to quit'], True),
         ("open", ["https://example.test"], False),
-        ("osascript", ["-e", 'display notification "done"'], False),
+        ("osascript", ["-e", 'display notification "Docker stack started"'], False),
     ],
 )
 def test_docker_desktop_is_not_started_or_quit_by_another_program(
