@@ -7070,6 +7070,7 @@
       "partitioning": [],
       "producer": null,
       "readers": [
+        "node_function_generation_open_run_read_effect",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "public",
