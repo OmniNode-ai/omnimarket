@@ -27,10 +27,6 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC6]
-    ac_bindings:
-      - label: AC6
-        criterion_hash: "a40152fdcfdf29d365a979aa7772fed66e7d09b7e1fe4c4ff729088a35a76831"
-        proposed_by: "lane=q-bind9130-0820"
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/test_must_fail_control_duration_records_omn25969.py -q
