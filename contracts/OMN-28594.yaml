@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28594
+title: "A dry run of the overnight session publishes, dispatches and writes nothing"
+summary: >-
+  The overnight handler chooses once, at the start of a run, whether the run acts. A dry command publishes nothing,
+  dispatches no phase, sends no next start and neither writes nor removes the overseer flag or tick log. The command
+  line and the consumer build no publisher for a dry command, and the consumer sends no end or failure event for one. AC4 of the ticket stays open.
+  Not covered: where the shared runtime hosts the node, a dry command still yields one session-completed event,
+  as before this change; a follow-up.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28594-dry-run-acts-on-nothing:
+    - label: AC1
+      criterion_hash: sha256:0e3f7580f79140275ca6c11062943965f01f9280c7cfabdd2d2231947d6c3024
+      proposed_by: lane=q-rsd-overnightdry-0650
+      accepted_by: lane=q-rsd-overnightreader2-1215
+      accepted_at: '2026-12-27T12:40:05Z'
+    dod-omn28594-no-publisher:
+    - label: AC2
+      criterion_hash: sha256:cec42f1a649d7b582eacaed5fea2260bd63adb47c4145f772a89f642d28f52f1
+      proposed_by: lane=q-rsd-overnightdry-0650
+      accepted_by: lane=q-rsd-overnightreader-0915
+      accepted_at: '2026-12-27T10:02:34Z'
+    dod-omn28594-live-run:
+    - label: AC3
+      criterion_hash: sha256:a5de642a20729a090251f38cb345360fdcd2190f799897db9bf66f14cc0c94a3
+      proposed_by: lane=q-rsd-overnightdry-0650
+      accepted_by: lane=q-rd9362-0605
+      accepted_at: '2026-12-28T10:58:00Z'
+requirements:
+  - id: req-omn28594-dry-run
+    statement: A dry overnight command acts on nothing, and a command that is not dry acts as before.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a dry overnight command publishes nothing, dispatches no phase, sends no next start and leaves an existing active flag and tick log byte for byte as they were, with and without a contract and also after a failed or interrupted run"
+      - id: AC2
+        statement: "AC2: the command line and the consumer build no publisher for a dry command, and both dry flags given together stay dry"
+      - id: AC3
+        statement: "AC3: a command that is not dry still publishes the twelve messages in their order against a recorder, writes and clears its own flag and sends its next start"
+evidence_requirements:
+  - kind: tests
+    description: Run the overnight event-bus tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_overnight/test_handler_overnight_event_bus.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28594-dry-run-acts-on-nothing
+    description: A dry command leaves every recorder empty and the scratch home unchanged.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_overnight/test_handler_overnight_event_bus.py -q --no-cov -n 0 -p no:randomly -k dry_run_acts_on_nothing
+        cwd: .
+  - id: dod-omn28594-no-publisher
+    description: The command line and the consumer call no publisher factory for a dry command.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_overnight/test_handler_overnight_event_bus.py -q --no-cov -n 0 -p no:randomly -k dry_command_builds_no_publisher
+        cwd: .
+  - id: dod-omn28594-live-run
+    description: >-
+      A command that is not dry keeps its messages, flag, log and calls, and one handler sends nothing for a dry
+      command and then all twelve for a live one. The paired test fails at the merge base; the live tests fail when
+      publishing is removed for every run.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_overnight/test_handler_overnight_event_bus.py -q --no-cov -n 0 -p no:randomly -k live_run_keeps_its_messages
+        cwd: .
+  - id: dod-omn28594-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      one choice of effects a run makes.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_overnight/handlers/handler_overnight.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _effects_for(' > /dev/null"
+        cwd: .
+  - id: dod-omn28594-integration-proof
+    description: Run the overnight node tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28594 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overnight -q --no-cov -n 0 -p no:randomly'
+        cwd: .

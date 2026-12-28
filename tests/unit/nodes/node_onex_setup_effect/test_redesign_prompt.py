@@ -22,6 +22,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     OutputPane,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import until
 
 pytestmark = pytest.mark.unit
 
@@ -60,8 +61,16 @@ async def test_the_prompt_is_a_marker_and_a_borderless_input(
         assert prompt.region.height == 1
         assert prompt.styles.border.top[0] == ""  # no box
         # Amended 2026-12-24 (OMN-26620 AC217): with a model the empty prompt offers a
-        # first task; without one it says what onex does.
-        assert prompt.placeholder.endswith(" or type / for commands, @ for files")
+        # first task; without one it says what onex does. Amended 2026-12-27 (AC2): the
+        # words after a long file name are the shorter ones, so nothing is cut.
+        ends = tuple(
+            words.partition("{example}")[2] for words in design.prompt_examples
+        )
+        assert all(ends)
+        assert await until(pilot, lambda: prompt.placeholder.endswith(ends)), (
+            prompt.placeholder
+        )
+        assert len(prompt.placeholder) <= prompt.content_region.width
         assert "onex" in design.prompt_placeholder
         assert "ONEX" not in design.prompt_placeholder
         assert prompt.region.bottom <= height

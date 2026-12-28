@@ -8,14 +8,22 @@ from typing import Any
 
 from omnimarket.nodes.node_reading_writer_effect.protocols import ModelAppendOutcome
 
-from ..models import ModelHoldRecord, ModelThermalReading
+from ..models import ModelCardProcess, ModelHoldRecord, ModelThermalReading
 
 
 class InMemorySensors:
     """Returns the readings in order, the last one for every further read."""
 
-    def __init__(self, *readings: ModelThermalReading) -> None:
+    def __init__(
+        self,
+        *readings: ModelThermalReading,
+        on_card: tuple[ModelCardProcess, ...] | None = (),
+    ) -> None:
         self.readings = list(readings)
+        self.on_card = on_card
+
+    def card_processes(self, above_c: float) -> tuple[ModelCardProcess, ...] | None:
+        return self.on_card
 
     def read(self) -> ModelThermalReading:
         return self.readings.pop(0) if len(self.readings) > 1 else self.readings[0]
@@ -62,9 +70,11 @@ class InMemoryEpisodeStore:
 class InMemoryLaneCutter:
     def __init__(self) -> None:
         self.cuts = 0
+        self.only: list[frozenset[int] | None] = []
 
-    def cut(self) -> tuple[str, ...]:
+    def cut(self, only_pids: frozenset[int] | None) -> tuple[str, ...]:
         self.cuts += 1
+        self.only.append(only_pids)
         return ("onexlane-test.scope",)
 
 
@@ -83,3 +93,20 @@ class InMemoryLedgerAppender:
             status=status,
             message="" if status in ("accepted", "duplicate") else f"injected {status}",
         )
+
+
+class InMemoryThermalAlarm:
+    """Records what was raised and cleared; ``failure`` is returned by every call."""
+
+    def __init__(self) -> None:
+        self.raises: list[tuple[str, str]] = []
+        self.clears: list[tuple[str, str]] = []
+        self.failure = ""
+
+    def raised(self, host: str, detail: str) -> str:
+        self.raises.append((host, detail))
+        return self.failure
+
+    def cleared(self, host: str, detail: str) -> str:
+        self.clears.append((host, detail))
+        return self.failure

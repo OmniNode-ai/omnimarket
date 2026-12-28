@@ -9,8 +9,9 @@ durable, scored capsule row keyed by the deterministic ``capsule_hash``:
   * effectiveness is ALWAYS populated from the ROI score event (never empty);
   * a changed exemplar (different content / commit / artifact / schema_version)
     is a NEW row, never an in-place mutation;
-  * replay is idempotent -- the same scored event folds into one row with
-    ``hit_count`` incremented deterministically;
+  * replay is idempotent -- a score no later than the row's ``last_scored``
+    writes nothing, so a repeat (also after a later score) leaves the row as one
+    delivery does, and only a later score raises ``hit_count``;
   * staleness decay parameters are CONTRACT-declared and resolved here at the
     handler boundary -- no hardcoded constants and no env vars. Raw scored
     values stay immutable in the base table; ``effective_score`` is computed at
@@ -147,6 +148,14 @@ class ModelProjectionResult(BaseModel):
     applied_topic: str = Field(default=CAPSULE_STORE_APPLIED_TOPIC_V1)
 
 
+def _as_datetime(value: object) -> datetime:
+    """The stored ``last_scored``: a datetime from Postgres, ISO text elsewhere."""
+    parsed = (
+        value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    )
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
 class HandlerCapsuleStoreProjection:
     """Fold ROI score events into the durable capsule_store projection."""
 
@@ -235,6 +244,11 @@ class HandlerCapsuleStoreProjection:
         identity = event.identity()
         existing = db.query(TABLE, {"capsule_hash": identity.capsule_hash})
         prior_row: dict[str, object] | None = existing[0] if existing else None
+        # OMN-28338: last_scored is the row's high-water mark of scores folded.
+        if prior_row is not None and event.event_timestamp <= _as_datetime(
+            prior_row["last_scored"]
+        ):
+            return ModelProjectionResult(rows_upserted=0)
 
         now = datetime.now(tz=UTC).isoformat()
         if prior_row is None:

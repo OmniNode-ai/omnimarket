@@ -25,12 +25,14 @@ field is drawn from the hook input by its path.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
+import yaml
 from pydantic import ValidationError
 
 from omnimarket.handlers.session_opt_in import session_opted_in
@@ -81,6 +83,8 @@ from omnimarket.nodes.node_claude_code_hook_adapter_effect.protocols import (
     ProtocolReceiptModeClient,
     ProtocolSessionBarrierJournal,
 )
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
@@ -379,11 +383,28 @@ class HandlerClaudeCodeHookAdapter:
             verdict = ModelClientVerdict(action=EnumClientVerdictAction.NONE)
         else:
             verdict = self._recover(binding, request.hook_input, invocation_id)
+            self._request_restore_measure(request.hook_input, invocation_id, verdict)
         return ModelHookAdapterResult(
             invocation_id=invocation_id,
             client_verdict=verdict,
             hook_output=hook_output_for(binding, verdict),
         )
+
+    def _request_restore_measure(
+        self,
+        hook_input: dict[str, JsonValue],
+        invocation_id: UUID,
+        verdict: ModelClientVerdict,
+    ) -> None:
+        """Queue the measure command; a journal that cannot be written costs no restore."""
+        try:
+            self._miss_journal.journal_restore(
+                str(hook_input["session_id"]),
+                str(invocation_id),
+                verdict.text if verdict.package_sha256 else None,
+            )
+        except (OSError, yaml.YAMLError, KeyError) as exc:
+            logger.warning("restore measure command not journalled: %s", exc)
 
     def _recover(
         self,

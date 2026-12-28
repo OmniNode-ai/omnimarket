@@ -45,6 +45,14 @@ handler_routing:
       input_model: omnimarket.models.floor_17a.ModelCanaryInput
       output_model: omnimarket.models.floor_17a.ModelCanaryVerdict
 
+# The lab-surface check (OMN-28118): no topic feeds this node; another node calls its handler in its own process.
+lab_proof_surface:
+  runs_by: schedule
+  reason: "node_lab_state_alarm_scheduled_effect calls HandlerLabStateAlarm on the runtime tick; this node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: effect
   purity: effectful

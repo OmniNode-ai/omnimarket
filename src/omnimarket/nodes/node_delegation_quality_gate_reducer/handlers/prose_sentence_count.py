@@ -43,13 +43,39 @@ _SENTENCE_COUNT_RE = re.compile(
 )
 _PER_ITEM_RE = re.compile(r"\b(?:each|every)\b", re.IGNORECASE)
 _SENTENCE_END_RE = re.compile(r"[.!?]\s|\n")
+# A limit on a line that opens a numbered part ("Part 2: one paragraph of at most
+# 90 words") holds that part. Run e8069e0e lost four whole answers to it.
+_PART_LABEL_RE = re.compile(
+    r"\b(?:part|section)\s+(?:\d+|[a-z]|"
+    + "|".join(SENTENCE_LIMIT_WORDS)
+    + r")\s*[:.)]",
+    re.IGNORECASE,
+)
+
+
+def _holds_one_part(prompt: str, position: int) -> bool:
+    """Whether the text before ``position`` on its line labels a numbered part."""
+    line = prompt[prompt.rfind("\n", 0, position) + 1 : position]
+    return _PART_LABEL_RE.search(line) is not None
+
+
+def first_whole_answer_match(
+    pattern: re.Pattern[str], prompt: str
+) -> re.Match[str] | None:
+    """The first stated limit that holds the whole answer, not one part of it."""
+    for match in pattern.finditer(prompt):
+        if not _holds_one_part(prompt, match.start()):
+            return match
+    return None
 
 
 def _total_sentence_count(prompt: str) -> re.Match[str] | None:
     """The first "in N" / "exactly N sentences" that counts the whole answer."""
     for match in _SENTENCE_COUNT_RE.finditer(prompt):
         lead = _SENTENCE_END_RE.split(prompt[: match.start()])[-1]
-        if _PER_ITEM_RE.search(lead) is None:
+        if _PER_ITEM_RE.search(lead) is None and not _holds_one_part(
+            prompt, match.start()
+        ):
             return match
     return None
 
@@ -62,7 +88,9 @@ def sentence_limit(prompt: str | None) -> int | None:
     """
     if prompt is None:
         return None
-    match = _SENTENCE_LIMIT_RE.search(prompt) or _total_sentence_count(prompt)
+    match = first_whole_answer_match(
+        _SENTENCE_LIMIT_RE, prompt
+    ) or _total_sentence_count(prompt)
     if match is None:
         return None
     raw = match.group(1).lower()

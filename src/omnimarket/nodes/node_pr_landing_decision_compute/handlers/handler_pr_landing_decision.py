@@ -79,6 +79,7 @@ from datetime import datetime, timedelta
 from functools import cache
 from typing import Final
 
+from omnimarket.handlers.binding_verdict_reading import refused_bindings
 from omnimarket.handlers.cause_signature import (
     CAUSE_PREFIX,
     UNREAD,
@@ -1816,12 +1817,18 @@ def _dispatch_merged_tree(t: _Tick, p: ModelLandingPrFacts, base_head: str) -> N
 def _merge(t: _Tick, p: ModelLandingPrFacts) -> None:
     """Merge pinned to the head; a runtime PR lands only holding the token (R6).
 
+    A head on which a recorded verdict refuses a binding is not merged until a newer verdict accepts that
+    binding or the head changes (OMN-20497).
+
     A PR that carries a lab-bound check lands only on a pass of the current attempt on this exact head (J8): any
     other reading holds the head with its own named reason. A new-work PR lands only on a CLEAN review verdict for
     its exact head: any other review reading holds the head with its own named reason. A new-work PR also lands
     only with a success ``fable-review-gate`` commit status on its exact head: a missing, failing, unread or
     older-head status holds it with its own named reason.
     """
+    if refused_bindings(p.binding_verdicts, p.head_sha):
+        t.skips[p.pr] = EnumLandingLandSkipReason.BINDING_REFUSED
+        return
     reading = read_lab_check(p, t.now, t.facts.policy)
     if reading is not None and reading.verdict is not EnumLabCheckVerdict.PASS:
         t.skips[p.pr] = SKIP_FOR_VERDICT[reading.verdict]
@@ -1936,13 +1943,26 @@ def _stale_cancelled(p: ModelLandingPrFacts) -> bool:
     )
 
 
+def _carries_lab_line(p: ModelLandingPrFacts) -> bool:
+    """The PR's newest Lab line names this exact head."""
+    return p.lab_line is not None and p.lab_line.named_head == p.head_sha
+
+
 def _refresh_stale_cancelled(
     t: _Tick, p: ModelLandingPrFacts, rec: ModelLandingPrRecord
 ) -> None:
-    """One update-branch per head, at most ``max_stale_refreshes`` per PR; never a worker."""
+    """One update-branch per head, at most ``max_stale_refreshes`` per PR; never a worker.
+
+    A merge-queue base takes none (OMN-20497): the PR is named degraded at once. Nor does a head its newest Lab line
+    names (OMN-27903): no check of it failed, so no base repair allows a new head, which would void the Lab line.
+    """
     if p.head_sha in rec.update_heads:  # refreshed already: wait for the new head
         return
-    if rec.stale_refreshes >= t.facts.policy.max_stale_refreshes:
+    if (
+        p.merge_queue
+        or _carries_lab_line(p)
+        or rec.stale_refreshes >= t.facts.policy.max_stale_refreshes
+    ):
         t.degraded.append(
             ModelLandingDegraded(
                 reason=EnumLandingDegradedReason.STALE_REFRESH_EXHAUSTED,
@@ -2029,12 +2049,16 @@ def _red_from_older_base(t: _Tick, p: ModelLandingPrFacts) -> bool:
     red that is neither green nor red on the base is unread, the PR's own. A repo
     whose base head or green checks are unread, a conflicting head and a head
     with a red of its own keep the worker path.
+
+    A head its newest Lab line names is red from its base only with ``base_repaired``
+    (OMN-27903): the update makes a new head, which voids the Lab line.
     """
     if (
         p.ci is not EnumLandingCi.RED
         or not p.lacks_base_head
         or p.merge_state is EnumLandingMergeState.CONFLICTING
         or p.red_class is not EnumLandingRedClass.PRODUCT
+        or (_carries_lab_line(p) and not p.base_repaired)
     ):
         return False
     repo = repo_of(p.pr)
@@ -2133,7 +2157,15 @@ def _update_behind(t: _Tick, p: ModelLandingPrFacts, rec: ModelLandingPrRecord) 
     spend a worker. Unknown refusals retain the existing behind-worker path. A
     red head that lacks a base which already passes its reds is updated the
     same way (see ``_red_from_older_base``), before any worker or rerun.
+
+    A merge-queue base takes no update at all, red or green, queued or not
+    (OMN-19998, OMN-20497): the queue tests each entry on the current base, so an
+    update buys a push and a full CI run for nothing. A conflict is worked by a
+    fix worker, and so is a head red only for want of a base fix, which the queue
+    cannot take.
     """
+    if p.merge_queue:
+        return False
     behind = p.merge_state is EnumLandingMergeState.BEHIND
     from_older_base = not behind and _red_from_older_base(t, p)
     if not behind and not from_older_base:
@@ -2146,11 +2178,6 @@ def _update_behind(t: _Tick, p: ModelLandingPrFacts, rec: ModelLandingPrRecord) 
         and p.head_sha not in rec.update_heads
         and base_head in rec.update_base_heads
     ):
-        return False
-    # OMN-19998: the merge queue rebuilds every entry on the latest base, so an
-    # update there buys a push and a fresh CI run for nothing; only a red head,
-    # which may be red for its base, is still updated.
-    if p.merge_queue and p.ci is not EnumLandingCi.RED:
         return False
     retry_at = None
     if p.head_sha in rec.update_heads:
@@ -2319,10 +2346,58 @@ def _cause_pr_dirty_watch(t: _Tick, p: ModelLandingPrFacts) -> None:
     )
 
 
+# A person's pause or a live lane: the PR is not unworked while one of these stands.
+_UNWORKED_CLOCK_STOPS = frozenset(
+    {
+        EnumLandingSuspension.HOLD,
+        EnumLandingSuspension.DO_NOT_LAND,
+        EnumLandingSuspension.DRAFT,
+        EnumLandingSuspension.OWNED,
+    }
+)
+
+
+def _date_unworked_red(
+    t: _Tick, p: ModelLandingPrFacts, suspensions: tuple[EnumLandingSuspension, ...]
+) -> None:
+    """Start or clear the clock of a red head that is updated instead of worked (OMN-28126).
+
+    It starts at a red head a base update is owed to (behind, or red from an older
+    base) and runs across the heads an update makes, pending ones included.
+    """
+    rec = t.record_of(p.pr)
+    if (
+        p.ci is EnumLandingCi.GREEN
+        or p.collaborator
+        or p.pr in t.leases
+        or _UNWORKED_CLOCK_STOPS.intersection(suspensions)
+    ):
+        if rec.unworked_red_since is not None:
+            t.put_record(p.pr, unworked_red_since=None)
+    elif (
+        rec.unworked_red_since is None
+        and p.ci is EnumLandingCi.RED
+        and (
+            p.merge_state is EnumLandingMergeState.BEHIND or _red_from_older_base(t, p)
+        )
+    ):
+        t.put_record(p.pr, unworked_red_since=t.now)
+
+
+def _unworked_past_bound(t: _Tick, p: ModelLandingPrFacts) -> bool:
+    since = t.record_of(p.pr).unworked_red_since
+    return (
+        p.ci is EnumLandingCi.RED
+        and since is not None
+        and t.now - since > timedelta(seconds=t.facts.policy.unworked_red_seconds)
+    )
+
+
 def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
     if p.state is not EnumLandingPrState.OPEN:
         return
     suspensions = t.suspensions.get(p.pr, p.suspensions)
+    _date_unworked_red(t, p, suspensions)
     # An already armed green head owned by the controller still needs its
     # strict-base refresh. Every other suspension, collaborator, parent or
     # live lease retains its ordinary exclusion; ownership still gates merge.
@@ -2382,8 +2457,30 @@ def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
         ):
             _record(t, pr, None, EnumLandingOutcome.BLOCKED_ON)
         return
+    if _unworked_past_bound(t, p):
+        # OMN-28126: the worker goes first; the update stays when nothing else can.
+        sent = len(t.actions) + len(t.observed)
+        _land_or_work(t, p, rec, fp, parked)
+        if len(t.actions) + len(t.observed) == sent:
+            _update_behind(t, p, t.record_of(pr))
+        return
     if _update_behind(t, p, rec):
         return
+    _land_or_work(t, p, rec, fp, parked)
+
+
+def _land_or_work(
+    t: _Tick,
+    p: ModelLandingPrFacts,
+    rec: ModelLandingPrRecord,
+    fp: str,
+    parked: bool,
+) -> None:
+    """Everything a free chain root may get after its base update."""
+    pr = p.pr
+    needs_worker = (
+        p.ci is EnumLandingCi.RED or p.merge_state is EnumLandingMergeState.CONFLICTING
+    )
     if _mergeable(p):
         _merge(t, p)
         return

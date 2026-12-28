@@ -408,7 +408,13 @@ def _budgeted(lab: _Lab, started_ago_s: int, tmp_path: Path) -> int:
 def test_the_contract_declares_the_pass_budget() -> None:
     budget = load_packaged_contract_section("node_lane_fill_tick_effect", "pass_budget")
     assert isinstance(budget, dict)
-    assert set(budget) == {"deadline_s", "placement_s", "margin_s", "lease_factor"}
+    assert set(budget) == {
+        "deadline_s",
+        "placement_s",
+        "margin_s",
+        "closing_s",
+        "lease_factor",
+    }
     assert budget["placement_s"] + budget["margin_s"] < budget["deadline_s"]
 
 

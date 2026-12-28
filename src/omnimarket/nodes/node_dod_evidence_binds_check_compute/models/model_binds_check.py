@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
+from omnimarket.models.model_binds_entry_answer import ModelBindsEntryAnswer
+
 __all__ = ["ModelBindsCheckRequest", "ModelBindsCheckResult"]
 
 
@@ -22,6 +24,7 @@ class ModelBindsCheckResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     violations: tuple[str, ...] = ()
+    judged: tuple[ModelBindsEntryAnswer, ...] = ()
 
     @property
     def clean(self) -> bool:

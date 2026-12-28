@@ -19,6 +19,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from contextlib import suppress
 from functools import partial
 from pathlib import Path
@@ -136,7 +137,35 @@ def _run_test(sandbox: Path, test_id: str, timeout_seconds: int) -> tuple[int, s
 
 
 class HandlerNamedTestRun:
-    """Prepare an isolated workspace and collect ordered named-test evidence."""
+    """Collect named-test evidence and count it only for the tests asked for."""
+
+    def counted(
+        self,
+        runner: Callable[[ModelNamedTestRunRequest], ModelNamedTestRunResult]
+        | None = None,
+    ) -> Callable[[ModelNamedTestRunRequest], ModelNamedTestRunResult]:
+        """The runner both roads call: it counts only for the tests asked for.
+
+        OMN-28662: order and repeats included. A result for any other list of
+        tests is refused, so the gate gets no run and the answer is not judged:
+        never a pass, never a failed test. ``None`` runs this handler's sandbox.
+        """
+        run = runner or self.handle
+
+        def _answering(request: ModelNamedTestRunRequest) -> ModelNamedTestRunResult:
+            result = run(request)
+            if result.run is None or result.run.test_ids == request.spec.test_ids:
+                return result
+            return ModelNamedTestRunResult(
+                status=EnumNamedTestRunStatus.REFUSED,
+                detail=(
+                    "named test ids differ from the request (order and repeats "
+                    f"count): asked for {len(request.spec.test_ids)}, "
+                    f"got {len(result.run.test_ids)}"
+                ),
+            )
+
+        return _answering
 
     def handle(self, request: ModelNamedTestRunRequest) -> ModelNamedTestRunResult:
         spec = request.spec

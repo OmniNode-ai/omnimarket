@@ -109,11 +109,15 @@ def _rights(path: Path) -> int:
 
 
 def _files(folder: Path) -> list[Path]:
-    return sorted(path for path in folder.rglob("*") if path.is_file())
+    """Every file but the count of the events, which holds nothing of a task."""
+    files = sorted(path for path in folder.rglob("*") if path.is_file())
+    return [path for path in files if path.name != _COUNT]
 
 
 #: Beside older files onex keeps one of its own: the tier of each (OMN-26620 AC215).
 _NOTE = 1
+#: And how many events there are.
+_COUNT = "counted"
 
 
 def _older(folder: Path, name: str, text: str = "{}") -> Path:
@@ -137,6 +141,8 @@ def test_rights_are_the_owners_only(folder: Path, mask: int) -> None:
     files = _files(folder)
     assert len(files) == 2
     assert {_rights(path) for path in files} == {0o600}
+    assert _rights(folder / _COUNT) == 0o600
+    assert _ANSWER not in (folder / _COUNT).read_text(encoding="utf-8")
     assert [
         json.loads(path.read_text(encoding="utf-8"))["event_type"] for path in files
     ] == ["session.started", "session.started"]
@@ -171,7 +177,8 @@ def test_rights_hold_from_a_files_first_moment(
     monkeypatch.setattr(os, "open", opened)
     _store()
     (event,) = _files(folder)
-    assert made.get(event.stat().st_ino) == 0o600
+    for path in (event, folder / _COUNT):
+        assert made.get(path.stat().st_ino) == 0o600
 
 
 def test_rights_of_a_record_that_is_set_aside(folder: Path) -> None:
@@ -355,6 +362,7 @@ def test_by_hand_a_folder_stays_as_it_is(
     assert _rights(chosen) == 0o777
     assert _rights(older) == 0o644
     assert [_rights(path) for path in _files(chosen)] == [0o644] * (2 + _NOTE)
+    assert _rights(chosen / _COUNT) == 0o600
 
 
 __all__: list[str] = ["pytestmark"]

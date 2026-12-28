@@ -212,7 +212,10 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
     resolve_delegation_backend as _resolve_delegation_backend_uncustomized,
 )
 from omnimarket.handlers.routing.hand_written_models import local_models_in_order
-from omnimarket.handlers.routing.input_token_bound import clamp_max_tokens
+from omnimarket.handlers.routing.input_token_bound import (
+    NoOutputRoomError,
+    clamp_max_tokens,
+)
 from omnimarket.handlers.routing.local_byok_route import (
     LocalModelRecheck,
     has_no_chosen_model,
@@ -234,6 +237,10 @@ from omnimarket.handlers.routing.local_byok_route import (
 )
 from omnimarket.handlers.routing.measured_correct_ceiling import (
     refuse_above_measured_correct_ceiling,
+)
+from omnimarket.handlers.routing.repeated_floor import (
+    backend_refs_serving_model,
+    second_model_confirms_floor,
 )
 from omnimarket.handlers.routing.spread_load_snapshot import (
     read_spread_load_snapshot,
@@ -1217,6 +1224,21 @@ def _record_transition(
     attempt["acceptance_detail"] = f"{detail} {stamp}".strip()
 
 
+def _record_endpoint_source(
+    attempt: dict[str, object], backend: ModelResolvedDelegationBackend
+) -> None:
+    """Name on ``attempt`` which declaration supplied the endpoint it called.
+
+    Stamped into ``acceptance_detail`` as ``endpoint_source=<name>``, as
+    :func:`_record_transition` does: the released consumer refuses a key it
+    does not know, and accepts ``endpoint_source`` only once its pin moves.
+    """
+    if backend.endpoint_source:
+        detail = str(attempt.get("acceptance_detail") or "")
+        stamp = f"endpoint_source={backend.endpoint_source}"
+        attempt["acceptance_detail"] = f"{detail} {stamp}".strip()
+
+
 def _local_rung_attempt(
     backend: ModelResolvedDelegationBackend,
     result: ModelLlmDelegationCallResult,
@@ -1227,7 +1249,7 @@ def _local_rung_attempt(
     size_band: object,
 ) -> dict[str, object]:
     """The attempt record of a local model whose call failed (OMN-21211)."""
-    return {
+    record: dict[str, object] = {
         "tier": _routing_tier_name(backend),
         "backend_id": backend.backend_id,
         "model_id": backend.model_id,
@@ -1252,6 +1274,8 @@ def _local_rung_attempt(
         # OMN-27099: the key slots tried, by name (never a value).
         **slot_receipt_fields(backend.credential_refs, result),
     }
+    _record_endpoint_source(record, backend)
+    return record
 
 
 def _is_retryable_transport_failure(
@@ -1747,6 +1771,7 @@ def _start_in_flight_attempt(
         "provider_id": _attempt_provider_id(backend.endpoint_ref),
         "host": endpoint_host(backend.endpoint_ref),
     }
+    _record_endpoint_source(progress.in_flight_attempt, backend)
     progress.in_flight_endpoint_ref = backend.endpoint_ref
     progress.in_flight_secret_ref = backend.secret_ref
     progress.in_flight_calls = []
@@ -2102,10 +2127,8 @@ class LocalDelegationDispatchPort:
         # runner, so a request that names tests has them run wherever this port
         # is built. Before, nothing passed a runner anywhere, and every code
         # answer was refused as INSUFFICIENT whatever its tests said.
-        self._named_test_runner: _NamedTestRunner = (
+        self._named_test_runner: _NamedTestRunner = HandlerNamedTestRun().counted(
             named_test_runner
-            if named_test_runner is not None
-            else HandlerNamedTestRun().handle
         )
         # OMN-19987: where each numbered step of a run is published. By default
         # the same emit effect the terminal uses (spool, then the bus).
@@ -3005,7 +3028,11 @@ class LocalDelegationDispatchPort:
                 )
             except Exception:
                 ladder_length = 1
-            reachable_rungs = max(1, min(max_escalations + 1, ladder_length))
+            # Moving on to the next selected model is not an escalation.
+            reachable_rungs = max(
+                1,
+                ladder_length if selection else min(max_escalations + 1, ladder_length),
+            )
         if rung_floor_seconds is not None:
             short_floor = (
                 _short_run_rung_floor_seconds(
@@ -3105,6 +3132,16 @@ class LocalDelegationDispatchPort:
             skipped_rungs = []
 
         route_skips: list[dict[str, object]] = []
+
+        def end_of_turn(floor: float) -> float | None:
+            """When a selected model has to be done; ``None`` when all that is left is its own.
+
+            Each one that waits has a floor of its own, but together they get no more than
+            half of the time that is left, and less than half a floor is no turn.
+            """
+            left = chain_deadline - self._clock()
+            kept = min(floor * len(may_answer - reached), left / 2)
+            return chain_deadline - kept if kept > floor / 2 else None
 
         def kept_for_the_next() -> float:
             if selection and may_answer <= reached:
@@ -3677,11 +3714,11 @@ class LocalDelegationDispatchPort:
                 progress.cost_usd = float(cumulative_cost_usd)
             rung_deadline_at: float | None = None
             rungs_after = max(0, reachable_rungs - 1 - escalation_count)
-            if selection:
-                # Moving on to the next selected model is not an escalation.
-                rungs = min(reachable_rungs, len(may_answer))
-                rungs_after = max(0, rungs - len(may_answer & reached))
-            if rung_floor_seconds is not None and rungs_after > 0:
+            least_turn: float | None = rung_floor_seconds
+            if selection and rung_floor_seconds is not None:
+                least_turn = rung_floor_seconds / 2
+                rung_deadline_at = end_of_turn(rung_floor_seconds)
+            elif rung_floor_seconds is not None and rungs_after > 0:
                 rung_deadline_at = chain_deadline - rung_floor_seconds * rungs_after
             # OMN-21310: a rung reached with less than its floor left, or an
             # attempt with less usable time than one needs, is not sent and is
@@ -3691,21 +3728,24 @@ class LocalDelegationDispatchPort:
             # is never skipped for the floor: it is what the budget is for.
             skip_now = self._clock()
             skip_reason: str | None = None
-            if rung_floor_seconds is not None:
+            if least_turn is not None:
                 rung_left = (
                     rung_deadline_at if rung_deadline_at is not None else chain_deadline
                 ) - skip_now
                 if (
                     attempted_escalation is not None
                     and attempted_escalation != escalation_count
-                    and rung_left < rung_floor_seconds
+                    and rung_left < least_turn
                 ):
                     skip_reason = (
                         f"rung skipped before dispatch: {rung_left:.1f}s left "
                         f"for {backend.backend_id}, under the "
-                        f"{rung_floor_seconds}s rung floor"
+                        f"{least_turn:g}s rung floor"
                     )
-                elif rung_deadline_at is not None and (
+                elif (
+                    rung_deadline_at is not None
+                    or (selection and attempted_escalation is not None)
+                ) and (
                     rung_left
                     - _DISPATCH_TIMEOUT_BUFFER_SECONDS
                     - _EFFECT_PROCESS_TERMINATE_GRACE_SECONDS
@@ -3799,7 +3839,9 @@ class LocalDelegationDispatchPort:
                 with_reserve = attempt_budget - kept_for_the_next()
                 # A rung left less than the reserve is the last one the run
                 # can afford, so it gets what is left rather than nothing.
-                if with_reserve >= _MIN_RUNG_SECONDS:
+                # A selected model gives up nothing of its own floor for the reserve.
+                floor = rung_floor_seconds if selection else None
+                if with_reserve >= (floor or _MIN_RUNG_SECONDS):
                     attempt_budget = with_reserve
             attempt_outcome = await self._run_single_attempt(
                 attempt_budget_seconds=attempt_budget,
@@ -4125,6 +4167,7 @@ class LocalDelegationDispatchPort:
                         ),
                     }
                 )
+                _record_endpoint_source(attempts[-1], backend)
 
                 _record_transition(
                     attempts[-1],
@@ -4506,7 +4549,7 @@ class LocalDelegationDispatchPort:
             )
             # An empty answer never reaches the bus gate (its effect refuses an
             # empty body first), so only an answer with content can repeat a floor.
-            repeated_deterministic_floor = (
+            floor_repeated = (
                 bool(floor_rules)
                 and bool((result.content or "").strip())
                 and not is_truncated_by_output_budget(result.finish_reason)
@@ -4520,6 +4563,19 @@ class LocalDelegationDispatchPort:
                 )
             )
             floor_rules_seen.add(floor_rules)
+            # OMN-18831: only a second model failing the same rules ends the
+            # run. One model failing them twice is excluded and the run moves on.
+            failed_model = result.served_model_id or backend.model_id
+            repeated_deterministic_floor = (
+                floor_repeated
+                and second_model_confirms_floor(
+                    failed_model,
+                    (str(earlier.get("model_id")) for earlier in attempts),
+                )
+            )
+            same_model_floor_repeat = (
+                floor_repeated and not repeated_deterministic_floor
+            )
             # OMN-19205: a customer call that was throttled (or whose upstream
             # was down) on its first model and answered on a second one, both
             # on this one backend. The first call is a rejected routing attempt
@@ -4558,6 +4614,7 @@ class LocalDelegationDispatchPort:
                         ),
                     }
                 )
+                _record_endpoint_source(attempts[-1], backend)
             gate_record = build_quality_gate_record(
                 gate_result=gate_result,
                 task_type=task_type,
@@ -4621,6 +4678,7 @@ class LocalDelegationDispatchPort:
                     "reasoning_preamble": gate_result.reasoning_preamble,
                 }
             )
+            _record_endpoint_source(attempts[-1], backend)
             # OMN-19987: the gate's verdict on that call, timed from the answer.
             run_steps.quality_gate(
                 backend_id=backend.backend_id,
@@ -4808,6 +4866,7 @@ class LocalDelegationDispatchPort:
                     attempt_usage=attempt_usage,
                     actual_score=gate_result.quality_score,
                     required_bar=_declared_required_bar(task_type),
+                    rule_evaluations=gate_result.rule_evaluations,
                 )
                 run_steps.terminal(
                     succeeded=True,
@@ -4852,6 +4911,9 @@ class LocalDelegationDispatchPort:
                     "model_name": attributed_model_id,
                     "quality_gate_passed": True,
                     "quality_score": gate_result.quality_score,
+                    "rule_evaluations": [
+                        e.model_dump(mode="json") for e in gate_result.rule_evaluations
+                    ],
                     "quality_gates_failed": list(gate_result.failure_reasons),
                     "delegation_latency_ms": result.latency_ms,
                     "input_tokens": result.tokens_in,
@@ -4933,6 +4995,7 @@ class LocalDelegationDispatchPort:
             redraft_budget = (
                 tier_max_retries(current_tier)
                 if not ladder_stopped_by_veto
+                and not same_model_floor_repeat
                 and is_free_tier(current_tier)
                 and redrafts < tier_max_retries(current_tier)
                 and redraft_leaves_reserve()
@@ -4965,6 +5028,9 @@ class LocalDelegationDispatchPort:
 
             excluded_backend_refs.add(backend.backend_id)
             quality_rejected_model_ids.add(backend.model_id)
+            if same_model_floor_repeat:
+                quality_rejected_model_ids.add(failed_model)
+                excluded_backend_refs.update(backend_refs_serving_model(failed_model))
 
             # OMN-13640: same posture as the transport branch above — the tier
             # is only abandoned once the routing authority reports no untried
@@ -5161,7 +5227,10 @@ class LocalDelegationDispatchPort:
 
             if next_backend is None:
                 ladder_stop_reason = (
-                    ladder_stop_reasons[-1]
+                    # OMN-18831: no other model is left to try.
+                    "repeated_deterministic_floor"
+                    if same_model_floor_repeat
+                    else ladder_stop_reasons[-1]
                     if ladder_stop_reasons
                     else f"{NO_HIGHER_TIER_REASON_TOKEN}: task_class='{task_type}' "
                     f"current_tier='{current_tier}'"
@@ -5905,6 +5974,41 @@ class LocalDelegationDispatchPort:
             return None
         return escalated
 
+    @staticmethod
+    def _not_sent_for_its_length(
+        backend: ModelResolvedDelegationBackend,
+        why: str,
+        run_steps: RunStepRecorder | None,
+        correlation_id: UUID,
+    ) -> _AttemptOutcome:
+        """The outcome of a text that does not fit ``backend``: no call, no cost."""
+        logger.info(
+            "LocalDelegationDispatch: not sent: %s correlation=%s", why, correlation_id
+        )
+        if run_steps is not None:
+            run_steps.provider_call(
+                started_at=datetime.now(UTC),
+                duration_ms=None,
+                backend_id=backend.backend_id,
+                model_id=backend.model_id,
+                failure_cause=EnumDelegationFailureClass.CONTEXT_TOO_LARGE.value,
+                reason=f"not sent: {why}",
+            )
+        return _AttemptOutcome(
+            result=ModelLlmDelegationCallResult(
+                request_id=str(correlation_id),
+                success=False,
+                failure_class=EnumDelegationFailureClass.CONTEXT_TOO_LARGE,
+                error_message=why,
+                endpoint_healthy=True,
+            ),
+            gate_result=None,
+            failure_message=None,
+            timeout_result=None,
+            preamble_chars=0,
+            output_refusal=None,
+        )
+
     async def _run_single_attempt(
         self,
         *,
@@ -5952,7 +6056,8 @@ class LocalDelegationDispatchPort:
         # 2. RESOLVE the effective output-token budget from the routing contract.
         #    Unset request -> backend ceiling; explicit request -> capped at it.
         #    The local tier's output is then cut to what the resolved backend's
-        #    window leaves after the prompt's token upper bound (the clamp).
+        #    window leaves after the token upper bound of all that is sent (the clamp,
+        #    below, once the earlier answers, files and fed-in text have joined).
         #    OMN-26640: a backend the code budget overlay names in ``output_budgets`` is sent the
         #    window less the request's measured input less the declared margin instead (resolved
         #    below, once the outbound messages exist); the fixed local-member tables do not apply.
@@ -5962,15 +6067,8 @@ class LocalDelegationDispatchPort:
         effective_max_tokens = (
             backend.max_tokens
             if output_budget_named
-            else clamp_max_tokens(
-                prompt,
-                backend.tier,
-                backend.backend_id,
-                resolve_effective_max_tokens(
-                    requested=max_tokens, backend_max_tokens=backend.max_tokens
-                ),
-                endpoint_url=backend.endpoint_ref,
-                model_name=backend.model_id,
+            else resolve_effective_max_tokens(
+                requested=max_tokens, backend_max_tokens=backend.max_tokens
             )
         )
 
@@ -6196,19 +6294,33 @@ class LocalDelegationDispatchPort:
             provider_request_options, outbound_prompt = apply_class_sampling(
                 provider_request_options, outbound_prompt, class_sampling
             )
-        output_budget = (
-            resolve_output_budget(
-                backend_id=backend.backend_id,
-                endpoint_ref=backend.endpoint_ref,
-                model_id=backend.model_id,
-                messages=_chat_messages(outbound_system_prompt, outbound_prompt),
-                requested=max_tokens,
-                meter=self._input_token_meter,
-                files=False,
+        output_budget = None
+        try:
+            if output_budget_named:
+                output_budget = resolve_output_budget(
+                    backend_id=backend.backend_id,
+                    endpoint_ref=backend.endpoint_ref,
+                    model_id=backend.model_id,
+                    messages=_chat_messages(outbound_system_prompt, outbound_prompt),
+                    requested=max_tokens,
+                    meter=self._input_token_meter,
+                    files=False,
+                )
+            else:
+                effective_max_tokens = clamp_max_tokens(
+                    stated_prompt,
+                    backend.tier,
+                    backend.backend_id,
+                    effective_max_tokens,
+                    endpoint_url=backend.endpoint_ref,
+                    model_name=backend.model_id,
+                )
+        except NoOutputRoomError as error:
+            # OMN-26620 AC208: the same fact as a server that refuses the text for
+            # its length, so the next model gets the task.
+            return self._not_sent_for_its_length(
+                backend, str(error), run_steps, correlation_id
             )
-            if output_budget_named
-            else None
-        )
         if output_budget is not None:
             effective_max_tokens = output_budget.tokens
             logger.info(
@@ -6987,6 +7099,7 @@ class LocalDelegationDispatchPort:
         queue_wait_ms: int | None = None,
         started_monotonic: float | None = None,
         provenance: ModelDelegationProvenance | None = None,
+        rule_evaluations: tuple[ModelQualityRuleEvaluation, ...] = (),
     ) -> None:
         """Materialize a delegation_events row via the canonical projection.
 
@@ -7124,6 +7237,11 @@ class LocalDelegationDispatchPort:
             payload["provenance"] = provenance.model_dump(mode="json")
         # OMN-19448: accepted runs mirror the runtime's completed/usable pair.
         # OMN-19448: failed runs need gate-branch evidence this payload lacks.
+        # OMN-28293: the row reads whether a code answer's tests ran.
+        if rule_evaluations:
+            payload["rule_evaluations"] = [
+                e.model_dump(mode="json") for e in rule_evaluations
+            ]
         if quality_passed:
             payload["operational_outcome"] = (
                 EnumDelegationOperationalOutcome.COMPLETED.value
@@ -7830,6 +7948,7 @@ class _LocalShrinkPorts:
         result, gate = outcome.result, outcome.gate_result
         if result is None or gate is None:
             attempt["error_message"] = outcome.failure_message or "no answer"
+            _record_endpoint_source(attempt, backend)
             return ModelShrinkUnitOutcome(answer="", passed=False, attempt=attempt)
         verdict = record_attempt_rubric_verdict(
             task_class=self._task_type,
@@ -7855,6 +7974,7 @@ class _LocalShrinkPorts:
                 "rubric_verdict": verdict.model_dump(mode="json"),
             }
         )
+        _record_endpoint_source(attempt, backend)
         return ModelShrinkUnitOutcome(
             answer=result.content or "", passed=passed, attempt=attempt
         )

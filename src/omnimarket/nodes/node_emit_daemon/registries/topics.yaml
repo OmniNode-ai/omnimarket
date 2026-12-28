@@ -927,10 +927,10 @@ events:
 
   # The delegate-skill port sends the typed decision, keyed by run. Keep the
   # original record key in the payload. No additional fan-out or hook producer.
-  omnibase-infra.quality-gate-result:
+  omnimarket.quality-gate-record:
     node_owned: true
     fan_out:
-      - topic: "onex.evt.omnibase-infra.quality-gate-result.v1"
+      - topic: "onex.evt.omnimarket.quality-gate-record.v1"
         tier: telemetry
         description: "The checks and decision for one in-process delegation attempt"
     partition_key_field: correlation_id
@@ -1053,6 +1053,19 @@ events:
         description: "Additive call injected nothing: profile, reason and elapsed time only"
     partition_key_field: profile
     required_fields: [profile, reason, elapsed_ms]
+
+  # =========================================================================
+  # Compaction restore measurement (OMN-27492): the command the hook adapter
+  # queues after a compaction restore. node_owned: never a hook script.
+  # =========================================================================
+  compaction.restore.requested:
+    node_owned: true
+    fan_out:
+      - topic: "onex.cmd.omnimarket.compaction-restore-requested.v1"
+        tier: telemetry
+        description: "Restore measure command of one compaction restore"
+    partition_key_field: session_id
+    required_fields: [session_id, compaction_id, compacted_at, overlay]
 
   # =========================================================================
   # Context compaction (OMN-21112): two restricted commands, six receipts.

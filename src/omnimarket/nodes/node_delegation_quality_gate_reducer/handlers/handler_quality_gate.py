@@ -144,6 +144,7 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifac
     _PYTHON_FENCE_LANG_TAGS,
     _YAML_FENCE_LANG_TAGS,
     _block_is_code_artifact,
+    _class_methods_body,
     _compiles_without_errors_is_evaluable,
     _declared_artifact_blocks,
     _extract_fenced_code_blocks,
@@ -172,6 +173,9 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_ch
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
     check_claims_grounded as _check_claims_grounded,
 )
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
+    refuse_unanswered_cause as _refuse_unanswered_cause,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.operator_voice_check import (
     check_operator_voice,
     operator_voice_check_name,
@@ -182,6 +186,7 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prompt_artif
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
     SENTENCE_LIMIT_WORDS,
+    first_whole_answer_match,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
     count_prose_sentences as _count_prose_sentences,
@@ -759,7 +764,7 @@ def _check_code_artifact_present(
         return "TASK_MISMATCH: code_generation response contains no code artifact"
 
     try:
-        tree = ast.parse(_strip_markdown_code_fence(stripped))
+        tree = ast.parse(_strip_markdown_code_fence(content))
     except SyntaxError:
         return "TASK_MISMATCH: code_generation response contains no code artifact"
     if _python_tree_is_code_artifact(tree, task_prompt=task_prompt):
@@ -794,8 +799,6 @@ def _is_declared_literal_answer(content: str) -> bool:
     quotes, and a quoted filler word is still filler.
     """
     candidate = _strip_markdown_code_fence(content.strip()).strip()
-    if not candidate:
-        return False
     try:
         value = ast.literal_eval(candidate)
     except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
@@ -1535,10 +1538,8 @@ _WORD_LIMIT_RE = re.compile(
 
 
 def _word_limit(prompt: str | None) -> int | None:
-    """The first "at most N words" limit the prompt states, if any."""
-    if prompt is None:
-        return None
-    match = _WORD_LIMIT_RE.search(prompt)
+    """The first "at most N words" limit the prompt sets on the whole answer."""
+    match = first_whole_answer_match(_WORD_LIMIT_RE, prompt or "")
     if match is None:
         return None
     raw = match.group(1).lower()
@@ -2017,7 +2018,7 @@ def _evaluate_deterministic_checks(
             # grounding source it is SKIPPED -- recorded, excluded from the
             # fraction, never a pass.
             names_verdict = evaluate_name_resolution(
-                content=content,
+                content=_class_methods_body("", content),
                 grounding_source=grounding_source,
                 policy=resolve_name_resolution_policy(),
             )
@@ -2375,9 +2376,11 @@ def _evaluate_heuristic_checks(
 
     known_checks = set(_HEURISTIC_SIMPLE_CHECKS) | set(_HEURISTIC_CONTAINS_ANY_CHECKS)
     grounding_check = _identifier_grounding_check_name()
-    numbers_check = _numeric_grounding_check_name()
-    claims_check = _claim_grounding_check_name()
-    causes_check = _cause_grounding_check_name()
+    row_checks = {
+        _claim_grounding_check_name(): _check_claims_grounded,
+        _cause_grounding_check_name(): _check_causes_grounded,
+        _numeric_grounding_check_name(): _check_numbers_grounded,
+    }
     operator_voice_check = operator_voice_check_name()
     evidence_policy = resolve_evidence_comment_policy()
     evidence_checks = {
@@ -2425,36 +2428,12 @@ def _evaluate_heuristic_checks(
             _record_failure(check, reason)
             evaluations.append(_rule_evaluation(check, reason))
             continue
-        if check == claims_check:
-            reason, evaluated, claim_rows = _check_claims_grounded(
-                content, grounding_source
-            )
+        if check in row_checks:
+            reason, evaluated, rows = row_checks[check](content, grounding_source)
             if not evaluated:
                 skipped_heuristic.append(check)
                 continue
-            ungrounded = ungrounded + claim_rows
-            _record_failure(check, reason)
-            evaluations.append(_rule_evaluation(check, reason))
-            continue
-        if check == causes_check:
-            reason, evaluated, cause_rows = _check_causes_grounded(
-                content, grounding_source
-            )
-            if not evaluated:
-                skipped_heuristic.append(check)
-                continue
-            ungrounded = ungrounded + cause_rows
-            _record_failure(check, reason)
-            evaluations.append(_rule_evaluation(check, reason))
-            continue
-        if check == numbers_check:
-            reason, evaluated, number_rows = _check_numbers_grounded(
-                content, grounding_source
-            )
-            if not evaluated:
-                skipped_heuristic.append(check)
-                continue
-            ungrounded = ungrounded + number_rows
+            ungrounded = ungrounded + rows
             _record_failure(check, reason)
             evaluations.append(_rule_evaluation(check, reason))
             continue
@@ -3521,6 +3500,9 @@ def delta(
             grounding_source=grounding_source,
             named_test_run=named_test_run,
             named_tests_requested=named_tests_requested,
+        )
+        result = _refuse_unanswered_cause(
+            result, segmented_input.llm_response_content, grounding_source
         )
     return result.model_copy(
         update={

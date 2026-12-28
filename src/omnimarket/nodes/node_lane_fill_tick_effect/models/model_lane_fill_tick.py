@@ -22,6 +22,7 @@ __all__ = [
     "ModelLaneFillTickResult",
     "ModelPassBudget",
     "ModelPreviousPass",
+    "ModelQueueLow",
 ]
 
 
@@ -60,6 +61,8 @@ class ModelPassBudget(BaseModel):
     #: The longest one placement was measured to take with a full wave of them running.
     placement_s: int = Field(ge=1)
     margin_s: int = Field(ge=0)
+    #: Kept back from the floor step for the FILL line, the alarms and the waiting report that follow it.
+    closing_s: int = Field(ge=0)
     #: Lines leased for each lane of room, since a refused line places nothing.
     lease_factor: int = Field(ge=1)
 
@@ -84,6 +87,19 @@ class ModelPreviousPass(BaseModel):
     read_at: datetime
     #: The lanes whose missing TERMINAL that pass wrote: it counted them, so their rows do not count again.
     settled: tuple[str, ...] = ()
+
+
+class ModelQueueLow(BaseModel):
+    """The stored lines cover less than the warning time of placements (OMN-28003 AC15)."""
+
+    model_config = _FROZEN
+
+    #: The lines still waiting in the queue's store when the pass ended.
+    stored: int = Field(ge=0)
+    #: The lanes placed in the last ``seconds``, this pass's own included.
+    placements: int = Field(ge=1)
+    #: The stored warning time, cut to the span of lane rows the pass reads.
+    seconds: int = Field(ge=1)
 
 
 class EnumLaneBoundSource(StrEnum):
@@ -125,8 +141,10 @@ class ModelLaneFillTickResult(BaseModel):
     #: The ceiling in force: the smaller of the store's (else the request's) and the settings' ``max_running_lanes``.
     ceiling: int = Field(ge=0)
     running: int = Field(ge=0)
+    #: The running lanes the floor does not count (the contract's ``floor_count``); the ceiling counts them too.
+    not_workers: int = Field(default=0, ge=0)
     room: int = Field(ge=0)
-    #: The lanes that ended since the previous pass; under the floor the room holds them beside the shortfall.
+    #: The lanes that ended since the previous pass; the room is the floor less the running count, plus these.
     ended: int = Field(default=0, ge=0)
     leased: int = Field(ge=0)
     placed: int = Field(ge=0)
@@ -134,6 +152,8 @@ class ModelLaneFillTickResult(BaseModel):
     placed_lanes: tuple[str, ...] = ()
     #: Under the floor with nothing pending: the session must add work.
     queue_empty: bool = False
+    #: Set while the stored lines cover less than the warning time of placements.
+    queue_low: ModelQueueLow | None = None
     shortfall: str = ""
     #: The live lane processes the lab hosts reported; ``running`` adds the lanes still starting and those of an unread host.
     live: int = Field(default=0, ge=0)
@@ -172,6 +192,8 @@ class ModelLaneFillTickResult(BaseModel):
             f"room={self.room} leased={self.leased} placed={self.placed} pending={self.pending}"
         )
         line += f" live={self.live}"
+        if self.not_workers:
+            line += f" not-workers={self.not_workers}"
         if self.ended:
             line += f" ended={self.ended}"
         if self.placed_lanes:
@@ -183,6 +205,11 @@ class ModelLaneFillTickResult(BaseModel):
             line += "\nSETTLED " + ",".join(self.settled_lanes)
         if self.queue_empty:
             line += "\nQUEUE-EMPTY under the floor with nothing queued to send"
+        if self.queue_low is not None:
+            line += (
+                f"\nQUEUE-LOW stored={self.queue_low.stored} "
+                f"placements={self.queue_low.placements} seconds={self.queue_low.seconds}"
+            )
         if self.shortfall:
             line += f"\nSHORTFALL {self.shortfall}"
         return line + floor + left + report

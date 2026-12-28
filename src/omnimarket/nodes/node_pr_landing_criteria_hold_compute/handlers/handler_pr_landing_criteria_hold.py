@@ -37,7 +37,7 @@ _TICKET_ID_RE = re.compile(r"[A-Z][A-Z0-9]*-\d+")
 _AC_LABEL = re.compile(
     r"^[\s>*_+-]*(?:\*\*)?\s*(AC|DOD)[-_ .]?(\d+)([a-zA-Z]?)\b", re.IGNORECASE
 )
-_OWN_DRIFT_KINDS = frozenset({"edited", "retired_live"})
+_OWN_DRIFT_KINDS = frozenset({"edited", "retired_live", "restated"})
 _NOT_DRIFT_PREFIXES = ("CRITERIA_UNREADABLE", "criteria check not run")
 # A check body of a dod_evidence entry is never read by the drift rule, so it is compared as absent.
 _INERT_KEYS: dict[str, frozenset[str]] = {"dod_evidence": frozenset({"checks"})}

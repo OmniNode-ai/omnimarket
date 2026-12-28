@@ -171,8 +171,22 @@ tui_bounds:
   gate_seconds: 3.0
   update_poll_seconds: 0.4
   tests_poll_seconds: 2.0
+  # The window /update: how often it looks for running tasks, how long a question must have been
+  # read before enter answers it, how long a task of another window is waited for at the switch,
+  # and the bytes a second below which a long load is called slow (OMN-26620 AC231 to AC233).
+  update_look_seconds: 0.5
+  update_answer_seconds: 0.4
+  update_waits_for_a_task_seconds: 5.0
+  update_slow_bytes_a_second: 500000
   # Characters of a command's short help.
   command_help_chars: 72
+  # What a restart after an update carries over (OMN-26620 AC233): the newest output,
+  # up to so many characters and blocks; how old the file may be when it is read; and
+  # how long one of a process that is gone stays.
+  restart_keep_characters: 25000
+  restart_keep_blocks: 60
+  restart_fresh_seconds: 600
+  restart_leftover_seconds: 86400
 
 descriptor:
   node_archetype: effect

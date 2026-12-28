@@ -334,6 +334,17 @@ def test_ac194_help_shows_the_everyday_commands_and_names_the_rest(
     assert len(page.splitlines()) <= 40
 
 
+def test_ac194_the_everyday_commands_stand_before_the_others(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """D11, D12."""
+    for typed in (["--help"], ["--help", "--all"]):
+        listed = _sections(_run(typed, capsys)[1])
+        titles = [title for title in listed if "ommands" in title]
+        assert titles[0] == "Everyday commands", titles
+    assert "More commands" in titles
+
+
 def test_ac194_all_lists_every_command_of_todays_page(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

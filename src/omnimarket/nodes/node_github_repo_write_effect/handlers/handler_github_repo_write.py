@@ -169,7 +169,7 @@ from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     M4_REPOSITORIES,
     cited_tickets,
     contract_prerequisite,
-    has_unbound_evidence,
+    needs_base_contract,
 )
 from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
     load_parent_tickets,
@@ -195,6 +195,7 @@ from omnimarket.nodes.node_github_repo_write_effect.models import (
 )
 from omnimarket.nodes.node_github_repo_write_effect.overlay import (
     NODE_NAME,
+    ModelRepoSecretSetEntry,
     ModelRepoWriteOverlay,
     load_overlay,
 )
@@ -222,7 +223,9 @@ from omnimarket.nodes.node_github_repo_write_effect.services.org_secret import (
     org_secret_plan,
     org_secret_value_digest,
     planned_org_secret_requests,
+    planned_repo_secret_requests,
     read_org_secret_value,
+    repo_secret_plan,
 )
 from omnimarket.nodes.node_github_repo_write_effect.services.pr_label import (
     add_labels_request,
@@ -432,6 +435,7 @@ class _Run:
         runner_removed: bool | None = None,
         secret_name: str | None = None,
         secret_key_id: str | None = None,
+        secret_updated_at: str | None = None,
         notes: tuple[str, ...] = (),
     ) -> ModelRepoWriteCompleted:
         c = self.command
@@ -466,6 +470,7 @@ class _Run:
             runner_removed=runner_removed,
             secret_name=secret_name,
             secret_key_id=secret_key_id,
+            secret_updated_at=secret_updated_at,
             notes=notes,
         )
 
@@ -685,6 +690,7 @@ class HandlerGithubRepoWriteEffect:
                     name=entry.name,
                     repository=entry.repository,
                     max_chars=MAX_VARIABLE_CHARS,
+                    allow_empty_list=entry.allow_empty_list,
                 )
         except ValueError:
             # The declared source cannot be read: a set refuses before any
@@ -741,8 +747,14 @@ class HandlerGithubRepoWriteEffect:
         the write path refuses with its own fixed text. Only the digest is compared;
         the value is dropped here and nothing is logged.
         """
-        if request.operation is not EnumRepoWriteOperation.ORG_SECRET_SET:
+        if request.operation not in (
+            EnumRepoWriteOperation.ORG_SECRET_SET,
+            EnumRepoWriteOperation.REPO_SECRET_SET,
+        ):
             return False
+        if request.dry_run:
+            # A dry run is answered with its plan: comparing digests reads the store.
+            return True
         recorded = self._org_secret_digests.get(key)
         plan = self._org_secret_plan(request)
         if recorded is None or not isinstance(plan, ModelOrgSecretPlan):
@@ -762,8 +774,11 @@ class HandlerGithubRepoWriteEffect:
     def _org_secret_plan(
         self, request: ModelRepoWriteRequest
     ) -> ModelRepoWriteFailed | ModelOrgSecretPlan | None:
-        """Refuse an org_secret_set the overlay does not list, before any store read or call."""
-        if request.operation is not EnumRepoWriteOperation.ORG_SECRET_SET:
+        """Refuse a secret set the overlay does not list, before any store read or call."""
+        if request.operation not in (
+            EnumRepoWriteOperation.ORG_SECRET_SET,
+            EnumRepoWriteOperation.REPO_SECRET_SET,
+        ):
             return None
         name = request.secret_name or ""
         try:
@@ -771,9 +786,20 @@ class HandlerGithubRepoWriteEffect:
                 self._write_overlay = load_overlay()
         except NodeOverlayError:
             self._write_overlay = None
-        plan = org_secret_plan(self._write_overlay, request.repo, name)
+        plan = (
+            repo_secret_plan(self._write_overlay, request.repo, name)
+            if request.operation is EnumRepoWriteOperation.REPO_SECRET_SET
+            else org_secret_plan(self._write_overlay, request.repo, name)
+        )
         if plan is not None:
             return plan
+        if request.operation is EnumRepoWriteOperation.REPO_SECRET_SET:
+            return self._preflight_refusal(
+                request,
+                EnumRepoWriteRefusal.REPO_SECRET_NOT_ALLOWED,
+                f"secret {name} of repository {request.repo} is not in the node's "
+                "repo_secret_sets overlay; no store read and no call made",
+            )
         return self._preflight_refusal(
             request,
             EnumRepoWriteRefusal.ORG_SECRET_NOT_ALLOWED,
@@ -1040,6 +1066,13 @@ class HandlerGithubRepoWriteEffect:
                 requested_by_lane=request.requested_by_lane,
                 pr_number=request.pr_number,
                 requests=planned_requests(request, secret_plan),
+                secret_name=request.secret_name
+                if request.operation is EnumRepoWriteOperation.REPO_SECRET_SET
+                else None,
+                secret_store_entry=secret_plan.entry.secret_ref
+                if request.operation is EnumRepoWriteOperation.REPO_SECRET_SET
+                and secret_plan is not None
+                else None,
             )
         identity: str | None = None
         if self._transport is not None:
@@ -1266,7 +1299,10 @@ class HandlerGithubRepoWriteEffect:
             return await _runner_group_member_add(run)
         if op is EnumRepoWriteOperation.RUNNER_GROUP_MEMBER_LIST:
             return await _runner_group_member_list(run)
-        if op is EnumRepoWriteOperation.ORG_SECRET_SET:
+        if op in (
+            EnumRepoWriteOperation.ORG_SECRET_SET,
+            EnumRepoWriteOperation.REPO_SECRET_SET,
+        ):
             return await _org_secret_set(run, self._org_secret_reader)
         if op is EnumRepoWriteOperation.PR_REVIEW_POST:
             return await _pr_review_post(run)
@@ -1379,10 +1415,11 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
             notes = (note,)
     for ticket in tickets:
         text = await _read_contract(run, ticket, sha)
-        # A known gated repository costs the base read only for an unbound item.
+        # A known gated repository costs the base read only when the refusal
+        # depends on which items are this change's own.
         base_text = (
             await _read_contract(run, ticket, base)
-            if text is not None and (gated or has_unbound_evidence(text))
+            if text is not None and (gated or needs_base_contract(text))
             else None
         )
         failure = contract_prerequisite(
@@ -1781,8 +1818,8 @@ async def _org_secret_set(
     run: _Run, read_value: OrgSecretReader
 ) -> ModelRepoWriteCompleted:
     plan = run.org_secret_plan
-    if plan is None:  # defensive; handle() plans every org_secret_set
-        raise ValueError("org_secret_set was run without a plan")
+    if plan is None:  # defensive; handle() plans every secret set
+        raise ValueError("secret set was run without a plan")
 
     async def read_and_digest(ref: str) -> SecretStr | None:
         stored = await read_value(ref)
@@ -1792,10 +1829,17 @@ async def _org_secret_set(
             )
         return stored
 
-    key_id = await apply_org_secret(
-        plan, send=run.send, refuse=run.refused, read_value=read_and_digest
+    key_id, updated_at = await apply_org_secret(
+        plan,
+        send=run.send,
+        refuse=run.refused,
+        read_value=read_and_digest,
     )
-    return run.completed(secret_name=plan.entry.name, secret_key_id=key_id)
+    return run.completed(
+        secret_name=plan.entry.name,
+        secret_key_id=key_id,
+        secret_updated_at=updated_at,
+    )
 
 
 async def _repo_variable_get(run: _Run) -> ModelRepoWriteCompleted:
@@ -2204,8 +2248,12 @@ def planned_requests(
             list_runners_request(organization, 1),
             list_runner_group_runners_request(organization, c.runner_group_id or 0, 1),
         )
-    if op is EnumRepoWriteOperation.ORG_SECRET_SET and secret_plan is not None:
-        return planned_org_secret_requests(secret_plan.entry)
+    if secret_plan is not None:
+        return (
+            planned_repo_secret_requests(secret_plan.entry)
+            if isinstance(secret_plan.entry, ModelRepoSecretSetEntry)
+            else planned_org_secret_requests(secret_plan.entry)
+        )
     if op is EnumRepoWriteOperation.RUNNER_GROUP_GET:
         # The repositories read follows the group read; its first page is only
         # known to be needed once the group answers, so a plan shows the group read.

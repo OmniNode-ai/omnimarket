@@ -99,7 +99,9 @@ class _Source:
     def handle(self, request: ModelContextSourceRequest) -> ModelContextSourceResult:
         self.requests.append(request)
         if self.status is not EnumContextSourceStatus.RESOLVED:
-            return ModelContextSourceResult(status=self.status)
+            return ModelContextSourceResult(
+                status=self.status, has_more=False, entry_counts={}, leg_timings_ms={}
+            )
         text = TEXTS[self.factor]
         return ModelContextSourceResult(
             status=self.status,
@@ -113,6 +115,9 @@ class _Source:
                     as_of=AS_OF,
                 ),
             ),
+            has_more=False,
+            entry_counts={},
+            leg_timings_ms={},
         )
 
 

@@ -140,3 +140,9 @@ metadata:
   transport_type:
   - kafka
 lifecycle: experimental
+
+# OMN-19260: a failed record is dead-lettered at once, never delivered again. Drop this when
+# a second run is safe. It does not cover a process that dies.
+failed_delivery:
+  redeliver: false
+  reason: "A second run adds another comment to every open ticket that carries the signature: the comment has no key."

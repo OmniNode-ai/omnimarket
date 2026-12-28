@@ -45,6 +45,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -87,6 +88,7 @@ from omnimarket.handlers.ticket_guard_locator import (
     locate_ticket_guard,
 )
 from omnimarket.handlers.ticket_read_batch_bound import (
+    comment_page_limit,
     read_batch_concurrency,
     read_copy_max_age_ceiling,
 )
@@ -96,12 +98,17 @@ from omnimarket.handlers.ticket_read_copies import (
 )
 from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
+from omnimarket.models.model_requirement_report import (
+    EnumRequirementReportStatus,
+    ModelRequirementReport,
+)
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketRequest,
     ModelCreateTicketResult,
     ModelTicketBatchEntry,
     ModelTicketChild,
+    ModelTicketCommentEntry,
     ModelTicketSearchEntry,
     ModelTicketStateTransition,
 )
@@ -168,6 +175,7 @@ def _contract_linear_graphql_url(contract_path: Path) -> str:
 
 _LINEAR_GRAPHQL_URL = _contract_linear_graphql_url(_CONTRACT_PATH)
 
+
 _TEAM_QUERY = """
 query GetTeamByName($name: String!) {
   teams(filter: { name: { eq: $name } }) {
@@ -206,6 +214,15 @@ query SearchIssues($term: String!, $first: Int!, $filter: IssueFilter) {
       assignee { name }
       parent { identifier }
     }
+  }
+}
+"""
+
+_COMMENTS_SINCE_QUERY = """
+query CommentsSince($since: DateTimeOrDuration!, $after: String) {
+  comments(first: 100, after: $after, filter: { createdAt: { gt: $since } }) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id body createdAt issue { identifier } }
   }
 }
 """
@@ -547,6 +564,13 @@ def search_filter(
     return out
 
 
+class TicketCommentListerProtocol(Protocol):
+    """Lists the comments created after an instant."""
+
+    def comments_since(self, since: str) -> tuple[list[ModelTicketCommentEntry], bool]:
+        """Return the comments and whether every page was read."""
+
+
 class TicketHistoryReaderProtocol(Protocol):
     """Reads one ticket's state transitions, oldest first."""
 
@@ -728,6 +752,10 @@ class LinearTicketHttpGateway:
         if data.get("errors"):
             raise _LinearGraphQLError(f"Linear GraphQL error: {data['errors']}")
         return data
+
+    def read_document(self, query: str, variables: dict[str, object]) -> Any:
+        """One query answered whole; an error list beside data raises (OMN-28668)."""
+        return self._post(query, variables)
 
     def viewer_id(self) -> str:
         """The Linear user id this credential writes as (OMN-20355)."""
@@ -916,6 +944,28 @@ class LinearTicketHttpGateway:
             for node in nodes[:limit]
         ]
 
+    def comments_since(self, since: str) -> tuple[list[ModelTicketCommentEntry], bool]:
+        """``(comments created after since, False when pages were left unread)``."""
+        found: list[ModelTicketCommentEntry] = []
+        after: str | None = None
+        for _ in range(comment_page_limit(_CONTRACT_PATH)):
+            data = self._post(_COMMENTS_SINCE_QUERY, {"since": since, "after": after})
+            # A missing connection is an unread window, never an empty one.
+            page = data["data"]["comments"]
+            found.extend(
+                ModelTicketCommentEntry(
+                    comment_id=str(node["id"]),
+                    ticket_id=str((node.get("issue") or {}).get("identifier") or ""),
+                    first_line=str(node.get("body") or "").split("\n", 1)[0][:300],
+                    created_at=str(node["createdAt"]),
+                )
+                for node in page["nodes"]
+            )
+            if not page["pageInfo"]["hasNextPage"]:
+                return found, True
+            after = str(page["pageInfo"]["endCursor"])
+        return found, False
+
     def read_chain(self, ticket_id: str) -> tuple[str, str, str]:
         """``(parent identifier, project id, project name)`` of ``ticket_id``, each empty when none.
 
@@ -1049,7 +1099,9 @@ class HandlerCreateTicket:
         lane_id: str | None = None,
         require_description_stamp: bool = False,
         read_copies: TicketReadCopies | None = None,
+        requirement_reporter: Callable[[str], ModelRequirementReport] | None = None,
     ) -> None:
+        self._injectable_requirement_reporter = requirement_reporter
         self._copies = read_copies or SHARED_TICKET_READ_COPIES
         self._lane_id = lane_id
         self._require_description_stamp = require_description_stamp
@@ -1087,6 +1139,13 @@ class HandlerCreateTicket:
             self._injectable_client, "search_issues"
         ):
             return cast(TicketSearcherProtocol, self._injectable_client)
+        return LinearTicketHttpGateway(self._linear_api_key())
+
+    def _get_comment_lister(self) -> TicketCommentListerProtocol:
+        if self._injectable_client is not None and hasattr(
+            self._injectable_client, "comments_since"
+        ):
+            return cast(TicketCommentListerProtocol, self._injectable_client)
         return LinearTicketHttpGateway(self._linear_api_key())
 
     def _get_chain_reader(self) -> TicketChainReaderProtocol:
@@ -1163,6 +1222,23 @@ class HandlerCreateTicket:
 
         return CoreTicketGuard(lane)
 
+    def _requirement_report(self, description: str) -> ModelRequirementReport:
+        """The closer's reading of *description*; a report that cannot be made never stops a create."""
+        try:
+            read = self._injectable_requirement_reporter
+            if read is None:
+                from omnimarket.nodes.node_sprint_closer_effect import (
+                    report_requirements,
+                )
+
+                read = report_requirements
+            return read(description)
+        except Exception as exc:
+            return ModelRequirementReport(
+                status=EnumRequirementReportStatus.READER_UNAVAILABLE,
+                unavailable_reason=type(exc).__name__,
+            )
+
     def _get_lane_intake_policy(self) -> ModelLaneIntakePolicy:
         if self._injectable_lane_intake_policy is not None:
             return self._injectable_lane_intake_policy
@@ -1224,6 +1300,8 @@ class HandlerCreateTicket:
             return self._list_open(request)
         if request.operation is EnumTicketOperation.SEARCH:
             return self._search(request)
+        if request.operation is EnumTicketOperation.LIST_COMMENTS:
+            return self._list_comments(request)
         if request.operation is EnumTicketOperation.TRANSITION:
             return self._transition(request)
         if request.operation is EnumTicketOperation.APPEND_CRITERIA:
@@ -1238,7 +1316,28 @@ class HandlerCreateTicket:
             EnumTicketOperation.REPAIR_PROJECT,
         ):
             return self._project_operation(request)
-        return self._create(request)
+        if request.operation is EnumTicketOperation.CREATE:
+            return self._create(request)
+        # Named, never filed: an operation served elsewhere must not create a ticket.
+        return ModelCreateTicketResult(
+            status="refused",
+            ok=False,
+            refusal=f"operation_not_served: {request.operation}",
+        )
+
+    def document_query(self, query: str, variables: dict[str, object]) -> Any:
+        """One read-only tracker query under this node's rate-limit marks (OMN-28668)."""
+        blocked = self._copies.blocked_until()
+        if blocked is not None:
+            raise TicketRateLimitedError(blocked)
+        gateway = LinearTicketHttpGateway(self._linear_api_key())
+        try:
+            return gateway.read_document(query, variables)
+        except urllib.error.HTTPError as exc:
+            # Linear also names a rate limit in the body of a 400.
+            if is_rate_limit(exc) or (exc.code == 400 and b"RATELIMITED" in exc.read()):
+                raise self._note_rate_limit(exc) from exc
+            raise
 
     def _drop_copies(self, request: ModelCreateTicketRequest) -> None:
         """A write through the node drops the copy; one naming no ticket drops them all."""
@@ -1640,6 +1739,7 @@ class HandlerCreateTicket:
             team=request.team,
             ticket_status=snapshot.ticket_status,
             assignee=snapshot.assignee,
+            assignee_id=snapshot.assignee_id,
             chain_read=snapshot.chain_read,
             parent_id=snapshot.parent_id,
             project_id=snapshot.project_id,
@@ -1941,6 +2041,7 @@ class HandlerCreateTicket:
                 read=True,
                 ticket_status=snapshot.ticket_status,
                 assignee=snapshot.assignee,
+                assignee_id=snapshot.assignee_id,
                 title=snapshot.title,
                 ticket_url=snapshot.ticket_url,
                 chain_read=snapshot.chain_read,
@@ -1997,6 +2098,22 @@ class HandlerCreateTicket:
             operation=EnumTicketOperation.SEARCH,
             team=request.team,
             matches=matches,
+        )
+
+    def _list_comments(
+        self, request: ModelCreateTicketRequest
+    ) -> ModelCreateTicketResult:
+        """Every comment created after the request's since (OMN-28386)."""
+        assert request.since is not None  # the request model requires it
+        comments, complete = self._get_comment_lister().comments_since(
+            request.since.isoformat()
+        )
+        return ModelCreateTicketResult(
+            status="listed",
+            operation=EnumTicketOperation.LIST_COMMENTS,
+            team=request.team,
+            comments=comments,
+            comments_complete=complete,
         )
 
     def _post_comment(self, ticket_id: str, body: str) -> Any:
@@ -2135,7 +2252,14 @@ class HandlerCreateTicket:
 
         if request.dry_run:
             if preview is not None:
-                return preview.model_copy(update={"guard_path": guard_path})
+                return preview.model_copy(
+                    update={
+                        "guard_path": guard_path,
+                        "requirement_report": self._requirement_report(
+                            preview.description_body
+                        ),
+                    }
+                )
             return ModelCreateTicketResult(
                 status="dry_run",
                 route="free_text",
@@ -2143,6 +2267,7 @@ class HandlerCreateTicket:
                 team=request.team,
                 guard_path=guard_path,
                 description_body=description,
+                requirement_report=self._requirement_report(description),
                 dry_run=True,
             )
 
@@ -2160,11 +2285,18 @@ class HandlerCreateTicket:
                 raise RuntimeError(
                     "the Linear gateway does not support typed draft creation"
                 )
-            return draft_create.create(
+            created = draft_create.create(
                 client,
                 assignee_id=assignee_id,
                 label_names=[intake.label],
                 guard_final=guard_description,
+            )
+            return created.model_copy(
+                update={
+                    "requirement_report": self._requirement_report(
+                        created.description_body
+                    )
+                }
             )
 
         is_seam, interfaces = _detect_seam(request.title, request.description)
@@ -2202,6 +2334,7 @@ class HandlerCreateTicket:
             description_sha256_before=_sha256(""),
             description_sha256_after=_sha256(description),
             lines_added=description.split("\n") if description else [],
+            requirement_report=self._requirement_report(description),
             dry_run=False,
         )
 

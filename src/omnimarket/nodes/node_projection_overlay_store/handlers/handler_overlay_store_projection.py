@@ -260,19 +260,23 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
                 )
                 await store.mark_audit_published(write.write_id)
         if current is not None:
-            await publish(
-                self._snapshot_topic,
-                write.overlay_id.encode("utf-8"),
-                ModelOverlayStoreRecord.model_validate(current)
-                .model_dump_json(exclude_defaults=True)
-                .encode("utf-8"),
-            )
+            await self._publish_snapshot(publish, current)
         if write.write_id is not None:
             await publish(
                 self._reply_topic,
                 write.write_id.encode("utf-8"),
                 reply.model_dump_json().encode("utf-8"),
             )
+
+    async def _publish_snapshot(
+        self, publish: PublishKeyedFn, current: Mapping[str, Any]
+    ) -> None:
+        record = ModelOverlayStoreRecord.model_validate(current)
+        await publish(
+            self._snapshot_topic,
+            record.overlay_id.encode("utf-8"),
+            record.model_dump_json(exclude_defaults=True).encode("utf-8"),
+        )
 
 
 class OverlayStoreProjectionWriter(RuntimeProjectionWriter):

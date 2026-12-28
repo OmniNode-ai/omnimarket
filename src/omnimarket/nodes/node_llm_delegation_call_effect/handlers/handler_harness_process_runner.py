@@ -25,10 +25,15 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from omnimarket.enums.enum_harness_login_reason import EnumHarnessLoginReason
+from omnimarket.handlers.routing.harness_sign_in import this_host_short_name
 from omnimarket.inference.secret_store_resolver import resolve_api_key_async
+from omnimarket.models.delegation.delegation_attempt_lineage import endpoint_host
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationHarness,
     ModelDelegationBackendConfig,
+)
+from omnimarket.models.overlay_documents.model_claude_api_credits_overlay import (
+    is_house_claude_ref,
 )
 from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretStoreRefusedError,
@@ -161,6 +166,11 @@ def _claude_receipt(
         exit_code=code,
         model=_answering_model(record),
     )
+
+
+def _ran_on_this_machine() -> str:
+    """The host of a harness route that declares no endpoint (OMN-23381)."""
+    return f"harness on {this_host_short_name()}"
 
 
 class HandlerHarnessProcessRunner:
@@ -298,6 +308,7 @@ class HandlerHarnessProcessRunner:
             wall_seconds=attempt.wall_seconds or (time.monotonic() - started),
             exit_cause=attempt.exit_cause,
             exit_code=attempt.exit_code,
+            host=_ran_on_this_machine(),
         )
 
     def _tier_setting(self, backend_id: str) -> tuple[dict[str, Any] | None, str]:
@@ -353,6 +364,14 @@ class HandlerHarnessProcessRunner:
                 "ref_undeclared",
             )
         for key, ref in secrets.items():
+            if is_house_claude_ref(ref):
+                # OMN-27099: a harness process makes calls whose cost nothing can state before
+                # they are made, so it never holds a key whose credit has a daily limit.
+                return (
+                    None,
+                    f"{key} names a Claude API key whose spend is limited per day",
+                    "ref_undeclared",
+                )
             secret = await resolve_api_key_async(ref, required=True)
             if secret is None:
                 return (
@@ -490,6 +509,9 @@ class HandlerHarnessProcessRunner:
         timeout_seconds: float,
     ) -> ModelHarnessRunReceipt:
         started = time.monotonic()
+        host = (
+            endpoint_host(env.get("ANTHROPIC_BASE_URL", "")) or _ran_on_this_machine()
+        )
         with tempfile.TemporaryDirectory(prefix="harness-call-") as cwd:
             try:
                 process = await asyncio.create_subprocess_exec(
@@ -517,11 +539,14 @@ class HandlerHarnessProcessRunner:
                 if current is not None and current.cancelling():
                     raise
                 return ModelHarnessRunReceipt(
-                    wall_seconds=time.monotonic() - started, exit_cause="timeout"
+                    wall_seconds=time.monotonic() - started,
+                    exit_cause="timeout",
+                    host=host,
                 )
-        return _claude_receipt(
+        receipt = _claude_receipt(
             stdout.decode(errors="replace"), code=process.returncode, started=started
         )
+        return receipt.model_copy(update={"host": host})
 
 
 __all__ = ["HandlerHarnessProcessRunner"]

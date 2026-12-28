@@ -75,8 +75,18 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
+      # OMN-26620 AC238: the list of the parts goes into the package, so it is written
+      # after the clean-tree check and before the build. A wrong list ends the release.
+      - name: Write the list of the parts
+        run: |
+          uv run --frozen python -m omnimarket.nodes.node_onex_release_parts_effect.runtime_onex_release_parts write --folder "$RUNNER_TEMP/onex-parts"
+
       - name: Build wheel + sdist
         run: uv build --out-dir dist packages/omninode-onex
+
+      - name: Check that the built wheel holds the written list
+        run: |
+          uv run --frozen python -m omnimarket.nodes.node_onex_release_parts_effect.runtime_onex_release_parts check-wheel dist
 
       # The installer is rendered by node_onex_installer_render_compute from the
       # pinned values in installer.json (the repository holds no shell script),
@@ -149,13 +159,55 @@ jobs:
             ubuntu:24.04 bash /zero-provider.sh
           uv run --frozen python -m omnimarket.nodes.node_delegation_check_probe_effect.runtime_release_zero_provider --evidence-dir "$EVIDENCE"
 
-      # --check-url skips files already on PyPI, so a rerun is idempotent.
-      - name: Publish to PyPI
+      # OMN-26620 AC238: install the new onex and update the release before to it, in
+      # empty homes on this runner. A failure here means nothing is published.
+      - name: Try the release
         run: |
+          uv run --frozen python -m omnimarket.nodes.node_onex_release_parts_effect.runtime_onex_release_parts try dist --parts-folder "$RUNNER_TEMP/onex-parts"
+
+      # The install check runs the workflow's own revision, not the released
+      # tag's: it is checked out after the build, into its own directory.
+      - name: Check out the release tools
+        id: tools_checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: .release-tools
+
+      # Unpinned pip and pipx must select exactly the candidate wheel (OMN-27909).
+      - name: Check that unpinned installs select the new wheel
+        id: install_check
+        if: steps.tools_checkout.outcome == 'success'
+        working-directory: .release-tools
+        run: uv run python -m omnimarket.nodes.node_client_install_resolve_effect.runtime_client_install_resolve --mode release --tag "${{ steps.tag.outputs.tag }}" --pyproject "${{ github.workspace }}/packages/omninode-onex/pyproject.toml" --dist "${{ github.workspace }}/dist/" --receipts "${{ runner.temp }}/install-receipts/"
+
+      # --check-url skips files already on PyPI, so a rerun is idempotent.
+      # No `if` here (OMN-28288): the step keeps the default success() gate, and
+      # only decision=pass reaches the upload. A rerun whose files are already
+      # published answers resume and skips it; anything else fails the job.
+      - name: Publish to PyPI
+        env:
+          DECISION: ${{ steps.install_check.outputs.decision }}
+        run: |
+          if [ "$DECISION" != pass ]; then
+            test "$DECISION" = resume
+            exit 0
+          fi
           uv publish \
             --trusted-publishing always \
             --check-url https://pypi.org/simple/ \
             dist/*.whl dist/*.tar.gz
+
+      - name: Keep the install check receipts
+        id: install_receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: client-install-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/install-receipts/
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Generate checksums
         run: sha256sum dist/*.whl dist/*.tar.gz dist/install.sh > dist/SHA256SUMS.txt

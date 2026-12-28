@@ -31,7 +31,8 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import UTC, datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from omnimarket.enums.enum_board_reconcile_action import EnumBoardReconcileAction
@@ -40,6 +41,9 @@ from omnimarket.events.board_truth import (
     ModelBoardTruthInput,
     ModelBoardTruthOutput,
     ModelLedgerClaimFact,
+)
+from omnimarket.handlers.ledger_rows_via_node import (
+    read_ledger_rows_range_via_node,
 )
 from omnimarket.nodes.node_board_truth_reconcile_effect.container.container_board_truth_reconcile_effect import (
     build_handler_board_truth,
@@ -186,6 +190,11 @@ class HandlerBoardTruthReconcile:
 
     node_type: Literal["effect"] = "effect"
 
+    #: The work-ledger reader this handler asks; a test replaces it on the instance.
+    rows_reader: Callable[..., tuple[str, ...]] = staticmethod(
+        read_ledger_rows_range_via_node
+    )
+
     def handle(self, request: ModelBoardReconcileInput) -> ModelBoardReconcileOutput:
         """Produce the projection and its rendered diff table.
 
@@ -241,11 +250,17 @@ class HandlerBoardTruthReconcile:
     def _read_ledger(
         self, request: ModelBoardReconcileInput
     ) -> dict[str, tuple[ModelLedgerClaimFact, ...]]:
-        """The only I/O in this node: one file read."""
-        if request.ledger_path is None:
+        """The only I/O in this node: one work-ledger reader call (OMN-28261).
+
+        A reader that does not answer raises ``LedgerRowsUnreadableError``.
+        """
+        if request.ledger_window_hours is None:
             return {}
-        text = request.ledger_path.read_text(encoding="utf-8")
-        claims = parse_ledger_claims(text)
+        since = request.evaluated_at - timedelta(hours=request.ledger_window_hours)
+        rows = self.rows_reader(
+            "board-truth-reconcile", since, kinds=("CLAIM", "TERMINAL")
+        )
+        claims = parse_ledger_claims("\n".join(rows))
         logger.debug("parsed ledger claims for %d tickets", len(claims))
         return claims
 

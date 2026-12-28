@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from omnimarket.models.model_code_job_event import ModelCodeJobPlanned
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegated_code_edit import (
     ModelCheckResult,
     ModelDeclaredCheck,
@@ -39,6 +40,14 @@ class ResumeRefusedError(RuntimeError):
 
 class WorkspacePathError(ValueError):
     """A path resolves outside the worktree, or names nothing readable."""
+
+
+class ProtocolCodeJobEventPublisher(Protocol):
+    """Publishes one code job event on the topic the contract names (OMN-28279)."""
+
+    def publish(self, topic: str, event: ModelCodeJobPlanned) -> None:
+        """RAISE when the event was not accepted."""
+        ...
 
 
 @runtime_checkable
@@ -116,6 +125,7 @@ class ProtocolDelegatedCodeEditPorts(Protocol):
 __all__ = [
     "DelegatePinViolationError",
     "LoopReceiptExistsError",
+    "ProtocolCodeJobEventPublisher",
     "ProtocolDelegatedCodeEditPorts",
     "ResumeRefusedError",
     "WorkspacePathError",
