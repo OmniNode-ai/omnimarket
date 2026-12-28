@@ -4,14 +4,19 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC63: a delegation that runs in its caller's own process reads the customer-slot reserve from the
-  lane's snapshot store and names a slot outside it.
-delivers: ["AC63"]
+  This change delivers AC113: the temp-directory retention pass ages a non-directory with more than one link by its
+  modification time only, so a link made in another tree no longer keeps an ended lane's copy.
+delivers: ["AC113"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn28167-hard-linked-age:
+      - label: AC113
+        criterion_hash: 'sha256:0972e27568d09e4f84c84091f4f28573dc0ebc55cf7f994d8e354e0ff1de3ba5'
+        accepted_by: 'lane=q-hardlinkage-0525'
+        accepted_at: '2026-12-28T06:20:00Z'
     dod-omn28167-stall-alert-logs-once:
       - label: AC42
         criterion_hash: 'sha256:889b23ac797a1c49842c138052fd94b4cd4d26b98f30e117ef5c3a9f61226fdb'
@@ -130,12 +135,39 @@ requirements:
     acceptance:
       - id: "AC62"
         statement: "AC62: isolated: node_gpu_power_caps_effect takes each card's limit from the settings record gpu_power_limits, over any number the units file carries, and refuses a card with no stored limit before any write -- falsifier: uv run pytest tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-hard-linked-age"
+    statement: "A link made in another tree does not keep an old temp entry."
+    acceptance:
+      - id: "AC113"
+        statement: "AC113: isolated: the temp-directory retention pass ages a non-directory with more than one link by its modification time only, directories and single-link files as before, and a folder that got a fresh link inside the window stays -- falsifier: `uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention.py -q -k hard_linked` fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn28167-hard-linked-age"
+    description: >-
+      Old multi-link files with a fresh change time are removed; a single-link file with one, a rewritten multi-link
+      file and a folder given a fresh link are kept. The removal test fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC113"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention.py -q --no-cov -p no:randomly -k hard_linked"
+        cwd: "."
+  - id: "dod-omn28167-hard-linked-integration-proof"
+    description: >-
+      Hosted CI is not the lab, so only the local Done gate runs this unbound check: the node's tests run on a lab host
+      at the pushed sha. The dry-run list read on lab hosts is in the pull request.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane omn-28167-proof -- uv run --frozen pytest tests/nodes/node_temp_retention_effect -q --no-cov
+        cwd: "."
   - id: "dod-omn28167-cap-node-stored-limit"
     description: >-
       A units file that carries 500 and a store that holds 300 sets 300; a unit with no number takes the store's; a card

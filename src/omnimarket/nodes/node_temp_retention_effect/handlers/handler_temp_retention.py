@@ -8,7 +8,9 @@ skip: an entry that sits directly under a declared temp directory is removed whe
 * its owner is the user running the pass,
 * a fresh process read before removal finds no working directory, command, environment or open file
   that holds it,
-* nothing under it has a modification or change time inside the retention window,
+* nothing under it has a modification or change time inside the retention window; a non-directory with more
+  than one link is aged by its modification time only, because a link or unlink in another tree refreshes its
+  change time,
 * its own name is no declared lock name and it contains no kernel-locked inode (a lock name inside it is not a
   lock, OMN-26097), and
 * it holds no socket, pipe or other filesystem, because a live daemon may be listening there.
@@ -309,6 +311,17 @@ class _Scan:
     locked: bool = False
 
 
+def _touched_at(info: os.stat_result) -> float:
+    """The time an inode was last touched: the newer of modification and change time.
+
+    A non-directory with more than one link counts its modification time only. Its change time is shared by every
+    link, so a link or unlink made in another tree would refresh an entry nobody here touched.
+    """
+    if info.st_nlink > 1 and not stat.S_ISDIR(info.st_mode):
+        return info.st_mtime
+    return max(info.st_mtime, info.st_ctime)
+
+
 def _scan(
     path: Path,
     root_device: int,
@@ -328,7 +341,7 @@ def _scan(
         info = path.lstat()
     except OSError:
         return _Scan(newest=float("inf"), special=False)
-    newest = max(info.st_mtime, info.st_ctime)
+    newest = _touched_at(info)
     special = info.st_dev != root_device or _is_special(info.st_mode)
     locked = (info.st_dev, info.st_ino) in locks or any(
         p.fullmatch(path.name) for p in lock_patterns
@@ -347,7 +360,7 @@ def _scan(
                             "inf"
                         )  # an unreadable child counts as just touched
                         continue
-                    newest = max(newest, child.st_mtime, child.st_ctime)
+                    newest = max(newest, _touched_at(child))
                     if child.st_dev != root_device or _is_special(child.st_mode):
                         special = True
                     if (child.st_dev, child.st_ino) in locks:
