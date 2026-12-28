@@ -11,6 +11,13 @@ delivers: ["AC76"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28167-trim-consent:
+      - label: AC76
+        criterion_hash: 'sha256:120dc458213f86053f2bfd56790f9fa316e1b9f7d571e400d4a63d182756d692'
+        accepted_by: 'lane=q-fwreada9306-0741'
+        accepted_at: '2026-12-28T03:08:28Z'
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
