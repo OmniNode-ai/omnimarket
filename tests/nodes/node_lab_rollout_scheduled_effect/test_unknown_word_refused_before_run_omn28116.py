@@ -226,3 +226,55 @@ def test_unknown_word_refused_before_run_declared_applier_runs_good_command() ->
     _applier(runner, command).apply_tags(_TAGS)
     assert len(runner.calls) == 1
     assert runner.calls[0][2] == MODULE
+
+
+@pytest.mark.parametrize(
+    "tail",
+    ["--dry-run", "--namespaced-only --dry-run", "--dry-run --namespaced-only"],
+)
+def test_unknown_word_refused_before_run_declared_applier_refuses_dry_run(
+    tail: str,
+) -> None:
+    runner = _FakeRunner()
+    command = f"python -m {MODULE} --overlay-clone /clone --ref abc123 --script apply.sh --namespace lab-dev {tail}"
+    with pytest.raises(ValueError, match="is a dry run; nothing was run"):
+        _applier(runner, command).apply_tags(_TAGS)
+    assert runner.calls == []
+
+
+@pytest.mark.parametrize(
+    ("flag", "tail"),
+    [
+        ("--scratch-root", ["--scratch-root", "--namespaced-only"]),
+        ("--tier", ["--tier", "--namespaced-only"]),
+        ("--tier", ["--tier"]),
+        ("--holder", ["--holder", "--namespaced-only"]),
+        ("--holder", ["--holder"]),
+    ],
+)
+def test_unknown_word_refused_before_run_flag_without_value(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+    tail: list[str],
+) -> None:
+    fake = _FakeRun()
+    words = _words(tmp_path)[:8]
+    assert main([*words, *_image_words(), *tail], run=fake) == 2
+    assert fake.calls == []
+    assert f"word(s): {flag};" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "flag", ["--overlay-clone", "--ref", "--script", "--namespace"]
+)
+def test_unknown_word_refused_before_run_required_flag_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str
+) -> None:
+    fake = _FakeRun()
+    words = _words(tmp_path)
+    at = words.index(flag)
+    del words[at : at + 2]
+    assert main([*words, *_image_words()], run=fake) == 2
+    assert fake.calls == []
+    assert f"word(s): {flag};" in capsys.readouterr().err
