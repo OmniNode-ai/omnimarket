@@ -5,8 +5,9 @@ ticket_id: OMN-28678
 title: "Waiting work that the main line already proves is noticed before a worker starts on it"
 summary: >-
   The comparison of quoted criteria with a ticket contract moves out of the read-first handler into one shared compute
-  handler that the read-first check asks through its protocol, with the same answers. The step beside the queue is
-  not part of this change. AC2, AC3 and AC4 stay open.
+  handler that the read-first check asks through its protocol, with the same answers. The change also carries the
+  frame of the step beside the queue and its two decisions; nothing schedules the step and it has no real port.
+  AC2, AC3 and AC4 stay open.
 delivers: [AC1]
 is_seam_ticket: false
 interface_change: false

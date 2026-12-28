@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - node_prior_delivery_look_effect (OMN-28678). Frame only: nothing schedules it and it subscribes to no topic.
+name: node_prior_delivery_look_effect
+lifecycle: experimental
+node_type: EFFECT_GENERIC
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: >-
+  One pass beside the work queue: reads the waiting lines in bulk, looks at one after another and stores what it found. Writes no queue and no ledger, refuses nothing and starts nothing. No schedule, queue adapter or store exists yet.
+
+input_model:
+  name: ModelPriorDeliveryLookRequest
+  module: omnimarket.models.model_prior_delivery_look_step
+  description: The declared input of the node.
+output_model:
+  name: ModelPriorDeliveryLookResult
+  module: omnimarket.models.model_prior_delivery_look_step
+  description: The declared output of the node.
+handler:
+  module: omnimarket.nodes.node_prior_delivery_look_effect.handlers.handler_prior_delivery_look
+  class: HandlerPriorDeliveryLook
+  input_model: omnimarket.models.model_prior_delivery_look_step.ModelPriorDeliveryLookRequest
+  output_model: omnimarket.models.model_prior_delivery_look_step.ModelPriorDeliveryLookResult
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: Nothing starts it yet; its schedule entry and adapters are a later change of OMN-28678.
+  on_demand:
+    command: uv run python -c "from omnimarket.nodes.node_prior_delivery_look_effect.handlers.handler_prior_delivery_look import HandlerPriorDeliveryLook"
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 600000
+metadata:
+  ticket: OMN-28678
+  transport_type: local
+  # The declared settings of the step. No value is here: unset means the step does not run and says so.
+  settings:
+    - key: prior_delivery_look_time_bound_seconds
+      type: int
+      unit: seconds
+      meaning: The most time one pass may take; a pass that reaches it ends and the next goes on.
