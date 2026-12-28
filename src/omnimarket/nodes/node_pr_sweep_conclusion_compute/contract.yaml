@@ -31,6 +31,8 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_pr_lifecycle_orchestrator/plugin.py
   external_trigger: called in process by the PR lifecycle orchestrator once per merge round.
 descriptor:
   node_archetype: compute

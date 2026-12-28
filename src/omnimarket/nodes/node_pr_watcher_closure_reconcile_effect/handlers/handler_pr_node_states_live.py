@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 """The live merged-state reader of the pull request sweep (OMN-28672).
 
-The contract's token is resolved at the first read, not before.
+The contract's identity is resolved at each read, not before: the reader App,
+or the declared personal token when the App's refs are absent.
 """
 
 from __future__ import annotations
@@ -11,8 +12,8 @@ from collections.abc import Mapping, Sequence
 from importlib.resources import files
 from pathlib import Path
 
-from omnimarket.inference.secret_store_resolver import resolve_api_key
-from omnimarket.nodes.contract_topics import contract_secret_ref
+from omnimarket.handlers.github_app_installation_token import github_credential
+from omnimarket.nodes.contract_topics import contract_section
 from omnimarket.nodes.node_pr_watcher_closure_reconcile_effect.models.model_pr_watcher_closure_reconcile import (
     ModelPrNodeState,
     ModelPrNodeStatesAnswered,
@@ -23,6 +24,7 @@ from omnimarket.nodes.node_pr_watcher_closure_reconcile_effect.protocols.github_
 )
 
 _PACKAGE = "omnimarket.nodes.node_pr_watcher_closure_reconcile_effect"
+_OPERATION = "read_node_states"
 
 
 class HandlerPrNodeStatesLive:
@@ -30,14 +32,9 @@ class HandlerPrNodeStatesLive:
 
     def handle(self, request: ModelPrNodeStatesAsk) -> ModelPrNodeStatesAnswered:
         contract = Path(str(files(_PACKAGE).joinpath("contract.yaml")))
-        ref = contract_secret_ref(contract, "GITHUB_TOKEN")
-        resolved = resolve_api_key(
-            ref,
-            env_var_fallback=ref,
-        )
-        if resolved is None:
-            raise RuntimeError(f"secret reference {ref!r} resolved to nothing")
-        reader = GithubGraphqlNodeStatesReader(resolved.get_secret_value())
+        owner = contract_section(contract, "policy", "app_owner")
+        credential = github_credential(contract, _OPERATION, repo=f"{owner}/*")
+        reader = GithubGraphqlNodeStatesReader(credential.token.get_secret_value())
         return ModelPrNodeStatesAnswered(
             states=dict(reader.read_states(request.node_ids))
         )

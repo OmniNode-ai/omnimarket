@@ -22,10 +22,14 @@ from omnibase_core.models.resolver.model_handler_resolver_context import (
 )
 from omnibase_core.services.service_handler_resolver import ServiceHandlerResolver
 from omnibase_infra.runtime.auto_wiring import handler_wiring
+from pydantic import SecretStr
 
 from omnimarket.nodes.node_pr_lifecycle_orchestrator import plugin
 from omnimarket.nodes.node_pr_lifecycle_orchestrator.handlers import (
     handler_pr_lifecycle_orchestrator as orchestrator_module,
+)
+from omnimarket.nodes.node_pr_watcher_closure_reconcile_effect.handlers import (
+    handler_pr_node_states_live as live_reader_module,
 )
 from omnimarket.nodes.node_pr_watcher_closure_reconcile_effect.handlers.handler_pr_node_states_live import (
     HandlerPrNodeStatesLive,
@@ -244,3 +248,32 @@ def test_a_planning_run_orders_and_asks_the_reader_nothing(
     )
     assert [c.pr.number for c in answer.classified] == [1, 2, 3]
     assert asked == []
+
+
+def test_the_live_reader_asks_for_the_reader_identity_of_the_declared_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[tuple[str, str | None]] = []
+    tokens: list[str] = []
+
+    class _Credential:
+        token = SecretStr("example-value")
+
+    class _Reader:
+        def __init__(self, token: str) -> None:
+            tokens.append(token)
+
+        def read_states(self, node_ids: object) -> dict[str, object]:
+            return {}
+
+    def _credential(path: object, operation: str, *, repo: str | None) -> _Credential:
+        asked.append((operation, repo))
+        return _Credential()
+
+    monkeypatch.setattr(live_reader_module, "github_credential", _credential)
+    monkeypatch.setattr(live_reader_module, "GithubGraphqlNodeStatesReader", _Reader)
+
+    live_reader_module.HandlerPrNodeStatesLive().read_states(["N1"])
+
+    assert asked == [("read_node_states", "OmniNode-ai/*")]
+    assert tokens == ["example-value"]

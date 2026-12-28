@@ -35,6 +35,7 @@ dependencies:
 # records (100 here). A full pass over N candidates takes at most ceil(N / 100) ticks: 5 ticks for 471 OPEN
 # records. batch_size is capped at 100, the nodes(ids:) limit.
 policy:
+  app_owner: OmniNode-ai
   batch_size: 50
   max_batches_per_tick: 2
   lock_name: state.lock
@@ -63,11 +64,39 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_pr_lifecycle_orchestrator/plugin.py
   external_trigger: called once per tick by the PR watcher after its REST open-pulls reads (the watcher hook named in the pull request).
+# The live merged-state reader reads as the reader App (OMN-28211, OMN-28672).
+github_identity:
+  personal_secret: GITHUB_TOKEN
+  refresh_margin_seconds: 600
+  app:
+    name: onexbot-pr-reader
+    app_id_secret: ONEX_PR_READER_APP_ID
+    private_key_secret: ONEX_PR_READER_APP_PRIVATE_KEY
+    installation_id_secret: ONEX_PR_READER_INSTALLATION_ID
+    narrow_to_repository: false
+    permissions:
+      metadata: read
+      contents: read
+      pull_requests: read
+      checks: read
+      statuses: read
+      actions: read
 secrets:
   GITHUB_TOKEN:
-    description: "GitHub token of the live merged-state reader of the pull request sweep (OMN-28672)."
+    description: "A person's GitHub token: every read when the reader App's refs are absent."
     required: true
+  ONEX_PR_READER_APP_ID:
+    description: "Reader GitHub App (onexbot-pr-reader) id."
+    required: false
+  ONEX_PR_READER_APP_PRIVATE_KEY:
+    description: "Reader App signing key; never logged."
+    required: false
+  ONEX_PR_READER_INSTALLATION_ID:
+    description: "Reader App installation id; absent means discover the installation on the repository's owner."
+    required: false
 descriptor:
   node_archetype: effect
   purity: effectful
