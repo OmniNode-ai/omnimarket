@@ -7,6 +7,14 @@ delivers:
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23108-hourly-start-and-both-shares:
+    - label: AC4
+      criterion_hash: 3ad62e06cd4fb9710967e70d140087e8e36011b07bd3988865bb50221fcb40cd
+      proposed_by: lane=q-rate23108-0440
+      accepted_by: lane=q-rd9471c-1420
+      accepted_at: '2026-12-28T16:36:00Z'
 requirements:
 - id: req-omn23108-delegation-rate-reading
   statement: The delegation completion rate reads NOT WORKING when R_all or R_dep is under its overlay bound or failed_rate is over its overlay bound for the window, reads WORKING inside all three, and the served floor shows the reading as a row with its read time.
