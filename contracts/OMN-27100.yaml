@@ -6,6 +6,14 @@ delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27100-state-writer-condition:
+      - label: "AC5"
+        criterion_hash: "d4138e2fb4df93459e722f5206b4689770357b592bfc8ba1448c82dc4abbdd40"
+        proposed_by: "lane=q-readywriter27100-1630"
+        accepted_by: "lane=q-rd9436b-0440"
+        accepted_at: "2026-12-28T10:05:52Z"
 requirements:
   - id: "req-omn27100-ready-limit"
     statement: "The landing workflow keeps the declared number of our own changes ready, highest class first."
