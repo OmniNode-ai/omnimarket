@@ -8,19 +8,29 @@ claim stands only when the store answers committed, not replayed, under that wri
 other answer, a lost one included, is no claim: no run starts and the write is not tried again. So a withdrawal stored
 before the claim always wins. The closer itself has no write on the approval, and its claimed run sends nothing.
 
-The one request leaves through ``dispatch_claimed_close``, in the starter: it writes the entry to sending by its own
-compare-and-write and sends in the same call. Only that call's fresh commit lets it send, once. With no terminal that
-says completed the entry stays sending, the outcome is unknown, and nothing sends again or frees it.
+The one request leaves through ``dispatch_claimed_close``, in the starter: it reads the ticket and the grant again,
+writes the entry to sending with everything the request was decided on, by its own compare-and-write, and sends in the
+same call. Only that call's fresh commit lets it send, once. With no terminal that says completed the entry stays
+sending, the outcome is unknown, and nothing sends again or frees it. One failure frees it: ``TicketNotSentError``,
+raised only when the bus did not open before the request was handed to the transport. Every other failure counts as sent.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import hashlib
+import inspect
 from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Protocol, runtime_checkable
+from typing import Protocol, cast, runtime_checkable
 from uuid import uuid4
 
+from pydantic import ValidationError
+
+from omnimarket.handlers.overlay_store.bus_opener import workspace_root
+from omnimarket.handlers.process_environment import process_environment
+from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.overlay_store import (
     EnumOverlayWriteOutcome,
     ModelOverlaySettingAudit,
@@ -37,6 +47,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_live_appr
     claim_hold_refusal,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    LIMITS_RECORD,
     ticket_payload,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
@@ -45,11 +56,16 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_ap
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumApprovalEntryState,
     ModelCloseClaim,
+    ModelCloseFrozen,
     ModelCloseReady,
     ModelCloseReport,
     ModelLiveApprovalReading,
     ModelSprintCloserApprovalEntry,
     ModelSprintCloserLiveApproval,
+)
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
+    TicketBusCallError,
+    bus_ticket_call,
 )
 
 # Who the store's audit row names for the starter's two writes.
@@ -69,6 +85,82 @@ class ProtocolClaimStore(Protocol):
     async def apply_write(
         self, write: ModelOverlayStoreWrite
     ) -> ModelOverlayWriteReply: ...
+
+
+class TicketNotSentError(TicketBusCallError):
+    """The request never left this process: the bus did not open before it was handed to the transport."""
+
+
+# The closed list of failures proved to be before the send. Everything else counts as sent.
+PROVED_UNSENT = (TicketNotSentError,)
+
+
+def claim_ticket_call(
+    *, bus_lane: str, timeout_s: float
+) -> Callable[[ModelTicketWriteRequest], ModelScmTerminal]:
+    """The claimed close's call: ``bus_ticket_call``, with the bus opened once before each request is handed to it.
+
+    ``bus_ticket_call`` raises one error type while it opens, calls and closes, so a failure from it says nothing
+    about whether the request was published, and it counts as sent. A bus that does not open beforehand raises
+    ``TicketNotSentError``: at that point nothing has been handed over.
+    """
+    # Imported here: a test with a fake opener must not need a bus client.
+    from omnimarket.delegated_test_loop import lane_bus
+
+    send = bus_ticket_call(bus_lane=bus_lane, timeout_s=timeout_s)
+    # The opener's parameters are bound from its signature, as ``bus_ticket_call`` binds them.
+    names = tuple(inspect.signature(lane_bus.open_lab_run_bus).parameters)
+    values = ("kafka", bus_lane, None, workspace_root(process_environment()))
+
+    async def open_and_close() -> None:
+        opener = cast(
+            "Callable[..., contextlib.AbstractAsyncContextManager[object]]",
+            lane_bus.open_lab_run_bus,
+        )
+        async with opener(**dict(zip(names, values, strict=True))):
+            pass
+
+    def call(request: ModelTicketWriteRequest) -> ModelScmTerminal:
+        # The dispatch calls its port on a thread of its own, where no loop runs.
+        try:
+            asyncio.run(open_and_close())
+        except Exception as exc:
+            raise TicketNotSentError(
+                f"ticket bus lane {bus_lane!r} did not open: {type(exc).__name__}"
+            ) from exc
+        return send(request)
+
+    return call
+
+
+async def read_claim_limits(
+    store: ProtocolClaimStore,
+) -> tuple[ModelSprintCloserRunLimits, int]:
+    """The stored limits and the revision of the record they are, from one read; unread raises before a claim."""
+    unread = f"LIMITS_UNREAD: record={LIMITS_RECORD}"
+    try:
+        record = await store.read_current(LIMITS_RECORD)
+        if record is None:
+            raise CloseClaimRefusedError(f"{unread}: the store holds no record of it")
+        revision = record.get("revision")
+        if type(revision) is not int or revision < 1:
+            raise CloseClaimRefusedError(f"{unread}: its revision is no whole number")
+        return ModelSprintCloserRunLimits.model_validate(
+            record.get("document")
+        ), revision
+    except CloseClaimRefusedError:
+        raise
+    except ValidationError as exc:
+        keys = sorted(
+            {str(e["loc"][0]) if e["loc"] else "<document>" for e in exc.errors()}
+        )
+        raise CloseClaimRefusedError(
+            f"{unread}: missing or invalid: {','.join(keys)}"
+        ) from None
+    except Exception as exc:
+        raise CloseClaimRefusedError(
+            f"{unread}: the settings store did not answer ({type(exc).__name__})"
+        ) from None
 
 
 def claim_workflow_id(claim: ModelCloseClaim) -> str:
@@ -159,6 +251,7 @@ async def claim_close(
     run_id: str,
     write_id: str,
     now: datetime,
+    limits_revision: int,
 ) -> ModelCloseClaim:
     """Claim ``ticket_id``'s grant for one run, or raise ``CloseClaimRefusedError``."""
     revision, held = await _read_grant(store)
@@ -176,6 +269,7 @@ async def claim_close(
         grant_revision=revision,
         claimed_at=now,
         valid_until=entry.valid_until,
+        limits_revision=limits_revision,
     )
     await _write_entry(
         store,
@@ -188,6 +282,7 @@ async def claim_close(
             run_id=run_id,
             claim_write_id=write_id,
             claimed_at=now,
+            limits_revision=limits_revision,
         ),
         based_on_revision=revision,
         write_id=write_id,
@@ -228,12 +323,15 @@ async def mark_claim_used(
     return True
 
 
-async def _ticket_state(
+async def _read_ticket(
     port: Callable[[ModelTicketWriteRequest], ModelScmTerminal],
     ticket_id: str,
     lane: str,
-) -> str | None:
-    """The ticket's state read through the port now; None when it was not read."""
+) -> tuple[str | None, str | None]:
+    """The ticket's state and assignee read through the port now; None for each one not read.
+
+    An unassigned ticket reads an empty assignee. ``TicketNotSentError`` is raised to the caller: nothing was sent.
+    """
     request = ModelTicketWriteRequest.model_validate(
         {
             **ticket_payload("read", ticket_id),
@@ -244,12 +342,69 @@ async def _ticket_state(
     try:
         terminal = await asyncio.to_thread(port, request)
         if terminal.failed or terminal.payload.get("outcome") != "completed":
-            return None
+            return None, None
         result = terminal.payload.get("result")
-        state = result.get("ticket_status") if isinstance(result, Mapping) else None
+        if not isinstance(result, Mapping):
+            return None, None
+        state, assignee = result.get("ticket_status"), result.get("assignee")
+    except PROVED_UNSENT:
+        raise
     except Exception:  # a read that fails is unread
-        return None
-    return state if isinstance(state, str) and state else None
+        return None, None
+    return (
+        state if isinstance(state, str) and state else None,
+        assignee if isinstance(assignee, str) else None,
+    )
+
+
+async def release_unsent_claim(
+    store: ProtocolClaimStore,
+    claim: ModelCloseClaim,
+    clock: Callable[[], datetime],
+) -> bool:
+    """Back to approved after a failure proved before the send, only while the entry is this claim's and stands."""
+    try:
+        revision, held = await _read_grant(store)
+        entry = held.entries.get(claim.ticket_id)
+        if (
+            entry is None
+            or entry.state
+            not in (EnumApprovalEntryState.CLAIMED, EnumApprovalEntryState.SENDING)
+            or entry.claim_write_id != claim.write_id
+            or claim.ticket_id not in held.approved_ticket_ids
+        ):
+            return False
+        await _write_entry(
+            store,
+            held=held,
+            ticket_id=claim.ticket_id,
+            entry=ModelSprintCloserApprovalEntry(
+                state=EnumApprovalEntryState.APPROVED, valid_until=entry.valid_until
+            ),
+            based_on_revision=revision,
+            write_id=str(uuid4()),
+            now=clock(),
+        )
+    except Exception:  # not released: the claim stays spent and nothing is sent
+        return False
+    return True
+
+
+def _difference(
+    ready: ModelCloseReady, state: str | None, assignee: str | None
+) -> str | None:
+    """How the ticket as read now differs from what the request was decided on; None when it does not."""
+    if state is None:
+        return "the ticket was not read"
+    if state == "Done":
+        return "the ticket reads Done already"
+    if state != ready.ticket_state:
+        return f"the ticket moved to {state} after it was judged"
+    if assignee is None:
+        return "the ticket's assignee was not read"
+    if assignee != ready.assignee:
+        return "the ticket was reassigned after it was judged"
+    return None
 
 
 async def dispatch_claimed_close(
@@ -269,17 +424,22 @@ async def dispatch_claimed_close(
     def refused(why: str, **facts: object) -> ModelCloseReport:
         return ModelCloseReport.model_validate({"detail": why, **facts})
 
+    async def not_sent(exc: BaseException) -> ModelCloseReport:
+        released = await release_unsent_claim(store, claim, clock)
+        kept = "the grant stands again" if released else "the claim stays spent"
+        return refused(f"nothing was sent, {kept}: {exc}"[:300])
+
     if ready.ticket_id != ticket_id:
         return refused("the ready answer names another ticket")
     if ready.verdict_home != verdict_home:
         return refused("the run recorded its verdicts in another state directory")
-    before = await _ticket_state(port, ticket_id, lane)
-    if before is None:
-        return refused("the ticket was not read")
-    if before == "Done":
-        return refused("the ticket reads Done already", observed_done=True)
-    if before != ready.ticket_state:
-        return refused(f"the ticket moved to {before} after it was judged")
+    try:
+        before, assignee = await _read_ticket(port, ticket_id, lane)
+    except PROVED_UNSENT as exc:
+        return await not_sent(exc)
+    difference = _difference(ready, before, assignee)
+    if difference is not None:
+        return refused(difference, observed_done=True if before == "Done" else None)
     try:
         revision, held = await _read_grant(store)
         reading = ModelLiveApprovalReading(
@@ -291,6 +451,29 @@ async def dispatch_claimed_close(
     if hold is not None:
         return refused(hold[1])
     entry = held.entries[ticket_id]
+    # Built before the commit, so a request that cannot be built spends nothing on a send. Its key carries the claim:
+    # a new grant of a reopened ticket is never answered with an earlier grant's success.
+    request = ModelTicketWriteRequest.model_validate(
+        {
+            **ticket_payload("transition", ticket_id, state="Done"),
+            "idempotency_key": f"{ticket_id}:transition:{claim.write_id}",
+            "correlation_id": uuid4(),
+            "requested_by_lane": lane,
+        }
+    )
+    frozen = ModelCloseFrozen(
+        ticket_id=ticket_id,
+        ticket_state=ready.ticket_state,
+        assignee=ready.assignee,
+        verdict_digest=""
+        if ready.verdict is None
+        else hashlib.sha256(ready.verdict.model_dump_json().encode()).hexdigest(),
+        verdict_home=ready.verdict_home,
+        evidence_head=ready.evidence_head,
+        limits_revision=claim.limits_revision,
+        grant_revision=claim.grant_revision,
+        claim_write_id=claim.write_id,
+    )
     previous = verdicts.read(ticket_id)
     verdicts.put(ticket_id, ready.verdict)
     try:
@@ -298,7 +481,9 @@ async def dispatch_claimed_close(
             store,
             held=held,
             ticket_id=ticket_id,
-            entry=entry.model_copy(update={"state": EnumApprovalEntryState.SENDING}),
+            entry=entry.model_copy(
+                update={"state": EnumApprovalEntryState.SENDING, "frozen": frozen}
+            ),
             based_on_revision=revision,
             write_id=str(uuid4()),
             now=clock(),
@@ -309,15 +494,11 @@ async def dispatch_claimed_close(
     if clock() >= claim.valid_until:
         verdicts.put(ticket_id, previous)
         return refused("the claim expired at its commit; nothing was sent")
-    request = ModelTicketWriteRequest.model_validate(
-        {
-            **ticket_payload("transition", ticket_id, state="Done"),
-            "correlation_id": uuid4(),
-            "requested_by_lane": lane,
-        }
-    )
     try:
         terminal = await asyncio.to_thread(port, request)
+    except PROVED_UNSENT as exc:
+        verdicts.put(ticket_id, previous)
+        return await not_sent(exc)
     except Exception as exc:  # no terminal: the write may still happen
         return refused(
             f"no answer ({type(exc).__name__}); the claim stays sending",
@@ -325,7 +506,10 @@ async def dispatch_claimed_close(
             unknown_outcome=True,
         )
     completed = not terminal.failed and terminal.payload.get("outcome") == "completed"
-    after = await _ticket_state(port, ticket_id, lane)
+    try:
+        after, _ = await _read_ticket(port, ticket_id, lane)
+    except PROVED_UNSENT:
+        after = None
     # A completed answer keeps the new record even where the ticket does not read Done yet.
     if not completed and after is not None and after != "Done":
         verdicts.put(ticket_id, previous)

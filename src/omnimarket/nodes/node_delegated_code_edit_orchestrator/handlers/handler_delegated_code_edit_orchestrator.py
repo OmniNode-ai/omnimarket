@@ -926,6 +926,7 @@ class HandlerDelegatedCodeEditOrchestrator:
                 backend_id=reply.backend_id,
                 cut_off=reply.cut_off,
                 earlier_cut_off=reply.earlier_cut_off,
+                refused_by=reply.refused_by,
             )
         state.replies.append(reply)
         record: dict[str, object] = {
@@ -935,6 +936,7 @@ class HandlerDelegatedCodeEditOrchestrator:
             "model": reply.model,
             "model_revision": reply.model_revision,
             "cut_off": reply.cut_off,
+            "refused_by": list(reply.refused_by),
             "tokens_in": reply.tokens_in,
             "tokens_out": reply.tokens_out,
             "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),

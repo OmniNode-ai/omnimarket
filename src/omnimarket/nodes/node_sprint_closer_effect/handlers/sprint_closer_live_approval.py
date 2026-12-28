@@ -65,6 +65,12 @@ def claim_hold_refusal(
 def decide_live_write(request: ModelLiveWriteRequest) -> ModelLiveWriteDecision:
     if request.dry_run:
         return ModelLiveWriteDecision(write=False, refusal=None, detail="")
+    if request.claim_required:
+        return ModelLiveWriteDecision(
+            write=False,
+            refusal=EnumLiveWriteRefusal.NO_CLAIM,
+            detail=f"{request.ticket_id}: a live close sends only through the claim's dispatch",
+        )
     if request.approval is None or request.approval.unread_reason is not None:
         reason = (
             request.approval.unread_reason if request.approval is not None else None
@@ -92,12 +98,6 @@ def decide_live_write(request: ModelLiveWriteRequest) -> ModelLiveWriteDecision:
             detail=f"{request.ticket_id}: approval {SETTING_ID} names no tickets",
         )
     if request.ticket_id in approval.approved_ticket_ids:
-        if request.claim_required:
-            return ModelLiveWriteDecision(
-                write=False,
-                refusal=EnumLiveWriteRefusal.CLAIM_REQUIRED,
-                detail=f"{request.ticket_id}: a live close sends only through the claim's dispatch",
-            )
         return ModelLiveWriteDecision(write=True, refusal=None, detail="")
     number = request.ticket_id.rsplit("-", 1)[-1]
     if number and any(number in entry for entry in approval.approved_ticket_ids):

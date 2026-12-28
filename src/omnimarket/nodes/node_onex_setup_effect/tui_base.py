@@ -47,7 +47,6 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_table import entry_key
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import prefix
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import say as shell_say
 from omnimarket.nodes.node_onex_setup_effect.cli_state_names import (
-    DASH,
     DOCKER_STARTING,
     PROGRAM,
     STATE_OFF,
@@ -1954,26 +1953,9 @@ def _braille_supported() -> bool:
 
 
 def _spinner_frames() -> tuple[str, ...]:
-    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-        tui_design,
-    )
-
-    design = tui_design()
-    spinner = getattr(design, "spinner", None)
-    if spinner is None:
-        spinner = design.activity
-    if _braille_supported():
-        frames = getattr(spinner, "frames", None)
-        if frames:
-            return tuple(frames)
-    for attr in ("fallback_frames", "ascii_frames", "fallback", "ascii"):
-        frames = getattr(spinner, attr, None)
-        if frames:
-            return tuple(frames)
-    activity = design.activity
-    if _braille_supported():
-        return tuple(activity.frames)
-    return ("|", "/", DASH, "\\")
+    """The signs of the running line, both kinds from the design (AC11)."""
+    spinner = tui_design().spinner
+    return spinner.frames if _braille_supported() else spinner.fallback_frames
 
 
 def _environment_badge() -> str:

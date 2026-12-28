@@ -3,8 +3,8 @@
 """Piece 11's deploy source against a real clone and the dev namespace's own answer (OMN-27834).
 
 Exemplar for shape: test_dev_deploy_lineage_facts.py (a real git fixture, injected ``fetch`` and ``run``). The running dev
-build is the image tag of the dev ``omninode-runtime`` deployment, read as ``readonly-kubectl -n dev get deploy
-omninode-runtime -o jsonpath``; its 8-hex suffix is the omnibase_infra commit. The recorded Docker deploy agent answers of
+build is the image of the dev ``omninode-runtime`` deployment and its pods, read with ``readonly-kubectl ... -o json``;
+the omnibase_infra commit is the one the image's runtime base label records (OMN-28342). The recorded Docker deploy agent answers of
 2026-12-18 (the idle restore job onto the pinned 2026-12-14 image) are in the fixtures to show they are never read. A namespace
 that cannot be read reads UNKNOWN with its cause, never a pass and never a fail.
 """
@@ -34,6 +34,7 @@ from omnimarket.nodes.node_dev_deploy_reading_effect.adapters import (
     OnexDevDeploySource,
 )
 from omnimarket.nodes.node_dev_deploy_reading_effect.adapters.adapter_lab_facts import (
+    LABEL_RUNTIME_BASE,
     run_process,
 )
 from omnimarket.nodes.node_dev_deploy_reading_effect.handlers.handler_dev_deploy_merge_probe import (
@@ -133,14 +134,65 @@ DOCKER_PROVENANCE = json.dumps(
 )
 
 
+def base_label(sha: str) -> str:
+    """The runtime base label of an image laid on the infra base built from ``sha``."""
+    return f"team/infra-runtime-base:20261108T080000Z-{sha}"
+
+
+def deploy_json(image: str) -> str:
+    return json.dumps(
+        {
+            "spec": {
+                "selector": {"matchLabels": {"app": "omninode-runtime"}},
+                "template": {"spec": {"containers": [{"image": image}]}},
+            }
+        }
+    )
+
+
+def pod_json(image: str, *, ready: bool = True, digest: str = "") -> dict[str, Any]:
+    return {
+        "metadata": {"name": "omninode-runtime-0"},
+        "spec": {"containers": [{"name": "runtime", "image": image}]},
+        "status": {
+            "conditions": [{"type": "Ready", "status": "True" if ready else "False"}],
+            "containerStatuses": [{"name": "runtime", "imageID": digest}],
+        },
+    }
+
+
+class FakeRegistry:
+    """The labels of any image asked for; records what was asked."""
+
+    def __init__(self, base: object, asked: list[tuple[str, str]]) -> None:
+        self._base = base
+        self._asked = asked
+
+    def image_labels(self, repository: str, tag: str) -> dict[str, str]:
+        self._asked.append((repository, tag))
+        if isinstance(self._base, Exception):
+            raise self._base
+        return {} if self._base is None else {LABEL_RUNTIME_BASE: str(self._base)}
+
+
 def canned(tag: str, sha: str) -> Callable[..., Any]:
     """A runner whose kubectl answers an image with ``tag`` and whose git answers ``sha``."""
+    image = f"registry.test/img:{tag}"
 
     def run(argv: Sequence[str], _stdin: bytes | None, _timeout: int) -> Any:
-        out = sha if argv[0] == "git" else f"img:{tag}"
+        if argv[0] == "git":
+            out = sha
+        elif "pods" in argv:
+            out = json.dumps({"items": [pod_json(image)]})
+        else:
+            out = deploy_json(image)
         return subprocess.CompletedProcess(list(argv), 0, out.encode(), b"")
 
     return run
+
+
+def canned_registry(sha: str) -> Callable[[str, int], FakeRegistry]:
+    return lambda _url, _timeout: FakeRegistry(base_label(sha), [])
 
 
 def tag_for(sha: str, stamp: str = "20261108T090017Z") -> str:
@@ -153,13 +205,16 @@ def namespace_answers(
     tag: str | None = None,
     kubectl: str | Exception | tuple[int, str] | None = None,
 ) -> dict[str, Any]:
-    """The namespace's answer (an image whose tag names ``sha``) beside the Docker agent's, which must go unread."""
+    """The namespace's answer (an image laid on the base of ``sha``) beside the Docker agent's, which must go unread."""
     if kubectl is None:
         kubectl = "registry.example.invalid/omninode/omninode-runtime:" + (
             tag or tag_for(sha)
         )
     return {
         "kubectl": kubectl,
+        "base": base_label(sha),
+        "ready": True,
+        "labels_asked": [],
         HEALTH: DOCKER_HEALTH,
         QUEUE: json.dumps({"commands_ahead": 3, "control_topic_lag_reason": ""}),
         RUNTIME: json.dumps({"details": {"healthy": True}}),
@@ -182,14 +237,7 @@ def fakes(
     def run(argv: Sequence[str], stdin: bytes | None, timeout: int) -> Any:
         answers["ran"].append(argv[0])
         if argv[0] == "readonly-kubectl":
-            assert list(argv[1:7]) == [
-                "-n",
-                "test-ns",
-                "get",
-                "deploy",
-                "omninode-runtime",
-                "-o",
-            ]
+            assert list(argv[1:4]) == ["-n", "test-ns", "get"]
             got = answers["kubectl"]
             if isinstance(got, Exception):
                 raise got
@@ -197,11 +245,22 @@ def fakes(
                 return subprocess.CompletedProcess(
                     list(argv), got[0], got[1].encode(), b"forbidden"
                 )
-            return subprocess.CompletedProcess(list(argv), 0, got.encode(), b"")
+            if argv[4] == "pods":
+                assert list(argv[5:7]) == ["-l", "app=omninode-runtime"]
+                pods = [pod_json(got, ready=answers["ready"])]
+                out = json.dumps({"items": answers.get("pods", pods)})
+            else:
+                assert argv[4:6] == ["deploy", "omninode-runtime"]
+                out = deploy_json(got)
+            return subprocess.CompletedProcess(list(argv), 0, out.encode(), b"")
         assert argv[0] != "ssh", "the Docker compose build record is never read"
         return run_process(argv, stdin, timeout)
 
     return fetch, run
+
+
+def registry_of(answers: dict[str, Any]) -> Callable[[str, int], FakeRegistry]:
+    return lambda _url, _timeout: FakeRegistry(answers["base"], answers["labels_asked"])
 
 
 def probe_merge(
@@ -214,7 +273,12 @@ def probe_merge(
     fetch, run = fakes(answers)
     environ = {**ENVIRON, "TEST_CLONE": clone["repo"]}
     return HandlerDevDeployMergeProbe(
-        overlay(), environ, lambda: now, run=run, fetch=fetch
+        overlay(),
+        environ,
+        lambda: now,
+        run=run,
+        fetch=fetch,
+        registry=registry_of(answers),
     ).handle(ModelDevDeployMergeProbeCommand(source_repo=repo, commit=commit))
 
 
@@ -227,19 +291,26 @@ def docker_unread(answers: dict[str, Any]) -> None:
 # --- AC1 and AC4: the running tag ------------------------------------------------------------------------------
 
 
-def test_onex_dev_running_tag_names_the_running_omnibase_infra_commit() -> None:
-    """The recorded answer's tag 20261218T010017Z-7b28780a: 7b28780a is the running commit."""
-    full = "7b28780a" + "c" * 32
+def test_onex_dev_running_tag_dates_the_build_and_the_label_names_the_commit() -> None:
+    full = "4086189d" + "c" * 32
 
     def run(argv: Sequence[str], stdin: bytes | None, timeout: int) -> Any:
-        if argv[0] == "readonly-kubectl":
-            return subprocess.CompletedProcess(list(argv), 0, LIVE_IMAGE.encode(), b"")
-        assert argv[-3:-1] == ["--verify", "--quiet"]
-        assert argv[-1] == "7b28780a^{commit}"
-        return subprocess.CompletedProcess(list(argv), 0, full.encode(), b"")
+        if argv[0] == "git":
+            assert argv[-1] == f"{full}^{{commit}}"
+            return subprocess.CompletedProcess(list(argv), 0, full.encode(), b"")
+        out = (
+            json.dumps({"items": [pod_json(LIVE_IMAGE)]})
+            if "pods" in argv
+            else deploy_json(LIVE_IMAGE)
+        )
+        return subprocess.CompletedProcess(list(argv), 0, out.encode(), b"")
 
     source = OnexDevDeploySource(
-        overlay().deploy_agent, overlay().merges, {"TEST_CLONE": "/x"}, run
+        overlay().deploy_agent,
+        overlay().merges,
+        {"TEST_CLONE": "/x"},
+        run,
+        canned_registry(full),
     )
     facts, reason = source.read_facts("build_context", "repo-a", "TEST_CLONE")
     assert reason is None
@@ -277,6 +348,7 @@ def test_tag_stamp_seconds_and_minutes_both_parse_as_the_roll_decision_reads_the
         overlay().merges,
         {"TEST_CLONE": "/x"},
         canned(tag, "a" * 40),
+        canned_registry("a" * 40),
     )
     facts, reason = source.read_facts("build_context", "repo-a", "TEST_CLONE")
     assert reason is None
@@ -385,13 +457,14 @@ def test_onex_dev_unreadable_unknown_with_the_cause_never_a_pass_or_a_fail(
     assert result.verdict not in (V.WORKING, V.NOT_WORKING)
 
 
-def test_onex_dev_unreadable_unknown_a_tag_whose_commit_the_clone_lacks_reads_unknown(
+def test_onex_dev_unreadable_unknown_a_base_commit_the_clone_lacks_reads_unknown(
     clone: dict[str, str],
 ) -> None:
-    answers = namespace_answers(clone["new"], tag="20261108T090017Z-deadbeef")
+    answers = namespace_answers(clone["new"])
+    answers["base"] = base_label("deadbeef" * 5)
     got = probe_merge(clone, answers, clone["old"][:12])
     assert got.verdict is V.UNKNOWN
-    assert "commit deadbeef is not in the clone" in got.reasons[0]
+    assert f"commit {'deadbeef' * 5} is not in the clone" in got.reasons[0]
 
 
 def test_onex_dev_unreadable_unknown_a_repo_the_tag_does_not_name_reads_unknown(
@@ -424,7 +497,9 @@ def hourly(clone: dict[str, str], answers: dict[str, Any], ledger: InMemoryLedge
     test_overlay = overlay(source_rule="deploy_agent")
     return HandlerDevDeployReadingRun(
         overlay=test_overlay,
-        source=LabDevDeployFacts(test_overlay, environ, run=run, fetch=fetch),
+        source=LabDevDeployFacts(
+            test_overlay, environ, run=run, fetch=fetch, registry=registry_of(answers)
+        ),
         appender=ledger,
         clock=lambda: NOW,
         host="test-host",
@@ -557,12 +632,17 @@ def _run_probe_merge_verb(
     fetch, run = fakes(answers)
     monkeypatch.setenv("TEST_CLONE", clone["repo"])
     monkeypatch.setenv("TEST_SSH_HOST", "lab@host.test")
-    monkeypatch.setattr(cli, "load_overlay", overlay)
+    monkeypatch.setattr(cli, "load_reading_overlay", overlay)
     monkeypatch.setattr(
         cli,
         "HandlerDevDeployMergeProbe",
         lambda ov, environ, _clock: HandlerDevDeployMergeProbe(
-            ov, environ, lambda: NOW, run=run, fetch=fetch
+            ov,
+            environ,
+            lambda: NOW,
+            run=run,
+            fetch=fetch,
+            registry=registry_of(answers),
         ),
     )
     args = ["probe-merge", "--repo", "repo-a"]

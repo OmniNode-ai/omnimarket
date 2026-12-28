@@ -192,7 +192,9 @@ def _run[ResultT](work: Callable[[], ResultT]) -> ResultT:
         return pool.submit(work).result()
 
 
-def strict_read(floor_revision: int | None) -> ModelLiveApprovalReading:
+def strict_read(
+    floor_revision: int | None, bus_lane: str | None = None
+) -> ModelLiveApprovalReading:
     """One read made anew; the answer may not go below ``floor_revision``."""
     source = "the declared settings store"
     try:
@@ -207,6 +209,9 @@ def strict_read(floor_revision: int | None) -> ModelLiveApprovalReading:
         else:
             source = "the lane's store"
             overlay = lane_bus_overlay()
+            if overlay is not None and bus_lane is not None:
+                # The command's one lane, not the loader's (OMN-28562).
+                overlay = overlay.model_copy(update={"bus_lane": bus_lane})
             if overlay is None:
                 raise StrictReadUnreadError(
                     "no settings store is declared and no declared root names the lane's store"
@@ -241,16 +246,21 @@ class StrictApprovalReader:
         self,
         read: Callable[[ModelStrictApprovalReadRequest], ModelLiveApprovalReading]
         | None = None,
+        *,
+        bus_lane: str | None = None,
     ) -> None:
         self._read = read
+        self._bus_lane = bus_lane
         self._floor: int | None = None
         # A batch's tickets write at once and share the floor.
         self._lock = threading.Lock()
 
     def __call__(self) -> ModelLiveApprovalReading:
-        request = ModelStrictApprovalReadRequest(floor_revision=self._floor)
+        request = ModelStrictApprovalReadRequest(
+            floor_revision=self._floor, bus_lane=self._bus_lane
+        )
         reading = (
-            strict_read(request.floor_revision)
+            strict_read(request.floor_revision, request.bus_lane)
             if self._read is None
             else self._read(request)
         )

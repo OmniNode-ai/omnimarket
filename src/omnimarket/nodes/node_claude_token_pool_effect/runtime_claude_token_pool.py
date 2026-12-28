@@ -541,7 +541,9 @@ def run_tick(
                     else ()
                 ),
             )
-            if recheck is not None and source.host == host
+            # Another host probes only for the revoke recheck of a refusal it saw itself.
+            if recheck is not None
+            and (source.host == host or declared.revoke_recheck is not None)
             else None
         ),
         token_file=FileTokenFile(user_home / row.token_file),

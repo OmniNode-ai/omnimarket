@@ -20,6 +20,8 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
     UNBOUND_LABEL,
     ModelRecordedRunAnswer,
 )
+from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
+from omnimarket.models.readings_owed import ModelReadingOwed
 
 
 class EnumCheckStatus(StrEnum):
@@ -120,17 +122,6 @@ class ModelMergedState(BaseModel):
     commit: str | None = None
 
 
-class ModelReadingOwed(BaseModel):
-    """One requirement that only a lab reading stands between and its ticket."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    ticket_id: str
-    label: str
-    criterion_hash: str
-    repositories: tuple[str, ...]
-
-
 def _owed_order(owed: ModelReadingOwed) -> tuple[int, str, int, str]:
     number = owed.ticket_id.rpartition("-")[2]
     label = owed.label.removeprefix("AC")
@@ -166,6 +157,10 @@ class ModelCriterionFalsifier(BaseModel):
     )
     reason: str = Field(
         default="", description="Why the kind is undetermined; empty for a test run."
+    )
+    settings: str = Field(
+        default="",
+        description="The raw text in front of the test command: the settings it asks for.",
     )
 
 
@@ -225,6 +220,9 @@ class ModelTicketEvidence(BaseModel):
     )
     criteria_ticked: tuple[str, ...] = Field(
         default=(), description="AC labels whose checkbox is ticked."
+    )
+    criterion_texts: dict[str, str] = Field(
+        default_factory=dict, description="Each labelled criterion's own words."
     )
     falsifiers: tuple[ModelCriterionFalsifier, ...] = Field(
         default=(), description="The typed falsifier of each labelled criterion."
@@ -312,6 +310,34 @@ class ModelSprintCloserExclusions(BaseModel):
     excluded_ticket_ids: tuple[str, ...]
 
 
+class ModelSprintCloserLimits(BaseModel):
+    """The ``node_sprint_closer_effect`` record of the settings store: the closer's time limits of a ticket read.
+
+    Every key is required and none has a default: a value that is not stored refuses the run.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    activity_heartbeat_timeout_seconds: int = Field(
+        ge=1,
+        description="Silence after which a ticket read is taken as cut by an ended worker.",
+    )
+    activity_heartbeat_interval_seconds: float = Field(
+        gt=0, description="How often a running ticket read says it is alive."
+    )
+
+    @model_validator(mode="after")
+    def _beats_before_the_timeout(self) -> ModelSprintCloserLimits:
+        if (
+            self.activity_heartbeat_interval_seconds
+            >= self.activity_heartbeat_timeout_seconds
+        ):
+            raise ValueError(
+                "activity_heartbeat_interval_seconds must be under activity_heartbeat_timeout_seconds"
+            )
+        return self
+
+
 class EnumLiveWriteRefusal(StrEnum):
     """Why a live run may not write for a ticket."""
 
@@ -320,7 +346,7 @@ class EnumLiveWriteRefusal(StrEnum):
     ANOTHER_TICKET = "approval_names_another_ticket"
     NUMBER_ONLY_IN_TEXT = "approval_only_contains_the_number"
     APPROVAL_UNREAD = "approval_unread"
-    CLAIM_REQUIRED = "claim_required"
+    NO_CLAIM = "no_claim"
     CLAIM_NOT_HELD = "claim_not_held"
     CLAIM_EXPIRED = "claim_expired"
     REQUEST_ALREADY_SENT = "request_already_sent"
@@ -334,6 +360,23 @@ class EnumApprovalEntryState(StrEnum):
     USED = "used"
 
 
+class ModelCloseFrozen(BaseModel):
+    """What a claim's one request was decided on, stored with the entry at the send's commit (OMN-28562)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str = Field(min_length=1)
+    ticket_state: str
+    assignee: str
+    verdict_digest: str
+    verdict_home: str
+    evidence_head: str
+    limits_revision: int = Field(ge=1)
+    # The grant is named by the record revision it was claimed on and the claim's write id; it has no id of its own.
+    grant_revision: int = Field(ge=1)
+    claim_write_id: str = Field(min_length=1)
+
+
 class ModelSprintCloserApprovalEntry(BaseModel):
     """One ticket's grant: until when it holds and, once claimed, the one run that may send its one request."""
 
@@ -345,6 +388,9 @@ class ModelSprintCloserApprovalEntry(BaseModel):
     run_id: str | None = None
     claim_write_id: str | None = None
     claimed_at: AwareDatetime | None = None
+    # The revision of the stored limits the claim was taken under, and what its request was decided on.
+    limits_revision: int | None = Field(default=None, ge=1)
+    frozen: ModelCloseFrozen | None = None
 
     @model_validator(mode="after")
     def _a_claim_is_whole(self) -> ModelSprintCloserApprovalEntry:
@@ -355,7 +401,8 @@ class ModelSprintCloserApprovalEntry(BaseModel):
             self.claimed_at,
         )
         if self.state is EnumApprovalEntryState.APPROVED:
-            if any(part is not None for part in claim):
+            facts = (*claim, self.limits_revision, self.frozen)
+            if any(part is not None for part in facts):
                 raise ValueError("an approved entry holds no claim")
         elif not all(claim):
             raise ValueError("a claimed, sending or used entry names its whole claim")
@@ -373,6 +420,7 @@ class ModelCloseClaim(BaseModel):
     grant_revision: int = Field(ge=1)
     claimed_at: AwareDatetime
     valid_until: AwareDatetime
+    limits_revision: int = Field(ge=1)
 
 
 class ModelCloseReport(BaseModel):
@@ -395,8 +443,11 @@ class ModelCloseReady(BaseModel):
 
     ticket_id: str = Field(min_length=1)
     ticket_state: str
+    # Empty when the ticket is unassigned.
+    assignee: str
     verdict: ModelCloserVerdictCounts | None = None
     verdict_home: str = Field(min_length=1)
+    evidence_head: str = ""
 
 
 class ModelSprintCloserLiveApproval(BaseModel):
@@ -427,6 +478,8 @@ class ModelStrictApprovalReadRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     floor_revision: int | None = Field(default=None, ge=1)
+    # The lane the command read; None leaves the lane to the loader's overlay, an empty one is unread.
+    bus_lane: str | None = None
 
 
 class ModelLiveWriteRequest(BaseModel):
@@ -532,6 +585,10 @@ class ModelSprintCloserPlan(BaseModel):
         default=None,
         description="The one claim a live run sends its one request under.",
     )
+    limits: ModelSprintCloserRunLimits | None = Field(
+        default=None,
+        description="The stored limits this run read; None before the list activity has read them.",
+    )
 
 
 class ModelSprintCloserTicketList(BaseModel):
@@ -541,8 +598,26 @@ class ModelSprintCloserTicketList(BaseModel):
 
     ticket_ids: tuple[str, ...]
     batch_width: int = Field(ge=1, description="Tickets read at once.")
+    publish_max_attempts: int | None = Field(
+        default=None,
+        ge=1,
+        description="Attempts of the owed readings publication; None in a list recorded before the run published.",
+    )
     run_budget_seconds: int = Field(
-        ge=1, description="No batch starts after this long."
+        ge=1, description="No ticket starts after this long."
+    )
+    heartbeat_timeout_seconds: int | None = Field(
+        default=None,
+        ge=1,
+        description="Silence after which a ticket read counts as cut; None in a list recorded before heartbeats.",
+    )
+    heartbeat_interval_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description="How often each ticket read of this run beats; read together with the silence above.",
+    )
+    limits: ModelSprintCloserRunLimits | None = Field(
+        default=None, description="The stored limits the run's tickets are read under."
     )
 
 
@@ -555,7 +630,7 @@ class ModelSprintCloserRunResult(BaseModel):
     outcomes: tuple[ModelTicketOutcome, ...] = ()
     not_reached: tuple[str, ...] = Field(
         default=(),
-        description="Tickets no batch started before the run budget ran out; the next run reads them after the unread ones.",
+        description="Tickets not started before the run budget ran out; the next run reads them after the unread ones.",
     )
     readings_owed: tuple[ModelReadingOwed, ...] = Field(
         default=(),
@@ -564,6 +639,15 @@ class ModelSprintCloserRunResult(BaseModel):
     run_verdict: ModelCloserRunVerdictResult | None = Field(
         default=None,
         description="node_closer_run_verdict_compute's answer on the run; None when the run did not ask.",
+    )
+    readings_owed_publish_error: str | None = Field(
+        default=None,
+        description="Why the run's list of owed readings could not be put on the bus; None when it was, "
+        "when it was not sent at all, or when the run was recorded before it was published.",
+    )
+    readings_owed_not_sent_reason: str | None = Field(
+        default=None,
+        description="Why the run sent no list of owed readings on purpose: its plan was dry. Not a failure.",
     )
 
 

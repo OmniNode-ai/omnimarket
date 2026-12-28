@@ -29,7 +29,10 @@ from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
 if TYPE_CHECKING:
     from temporalio.client import Client
 
+from omnimarket.handlers.operating_limits import LimitsUnreadError
 from omnimarket.handlers.overlay_store import customer_path_settings
+from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
+from omnimarket.models.readings_owed import ModelReadingsOwedList
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     ModelProofCloseRequest,
 )
@@ -56,24 +59,27 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim imp
     CloseClaimRefusedError,
     ProtocolClaimStore,
     claim_close,
+    claim_ticket_call,
     claim_workflow_id,
     dispatch_claimed_close,
     mark_claim_used,
+    read_claim_limits,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
     DoneVerdictStore,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
-    BusTicketCall,
+    BUS_LANE_ENV,
     LiveSprintCloserSources,
     live_sources_from_env,
+    readings_owed_held_reason,
+    readings_owed_publication_error,
     verdict_home_id,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
     CLAIM_POINT,
     DECISION_POINT,
     SETTING_ID,
-    StrictApprovalReader,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelCloseReady,
@@ -86,6 +92,8 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticke
 )
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
+# The workflow task slots of the worker, the SDK's own default.
+WORKFLOW_SLOTS = 100
 
 
 class _ScheduledCloserProof(HandlerTicketCloserScheduled):
@@ -104,7 +112,7 @@ def live_sources(home_root: Path) -> LiveSprintCloserSources:
         home_root,
         closeout_node=decision_node,
         verifier_receipt=_ScheduledCloserProof().verifier_receipt,
-        approval=StrictApprovalReader(HandlerStrictApprovalRead().handle),
+        approval_read=HandlerStrictApprovalRead().handle,
     )
 
 
@@ -144,8 +152,11 @@ async def _client(target: str, namespace: str) -> Client:
 
 
 async def run_worker(target: str, namespace: str, queue: str, home_root: Path) -> None:
-    from temporalio.worker import Worker
+    from temporalio.worker import FixedSizeSlotSupplier, Worker, WorkerTuner
 
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_slots import (
+        BatchWidthSlots,
+    )
     from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
         SprintCloserActivities,
         SprintCloserWorkflow,
@@ -154,16 +165,39 @@ async def run_worker(target: str, namespace: str, queue: str, home_root: Path) -
     sources = live_sources(home_root)
     acts = SprintCloserActivities(sources, CloserRunVerdict())
     client = await _client(target, namespace)
+    try:
+        sources.start_run()
+    except LimitsUnreadError as exc:
+        # The worker still serves: each run reads the record itself and ends naming the unread keys.
+        sys.stderr.write(f"{exc}\n")
+
+    def width() -> int:
+        # One slot until a run has read the record: the list activity needs one to read it.
+        return 1 if sources.limits is None else sources.limits.batch_width
+
     # One slot per ticket of a batch: a ticket waiting for a slot spends its schedule-to-start limit.
-    width = sources.batch_width
-    with ThreadPoolExecutor(max_workers=width) as pool:
+    tuner = WorkerTuner.create_composite(
+        workflow_supplier=FixedSizeSlotSupplier(WORKFLOW_SLOTS),
+        activity_supplier=BatchWidthSlots(
+            width, recheck_s=float(cast(float, load_config()["slot_recheck_seconds"]))
+        ),
+        local_activity_supplier=FixedSizeSlotSupplier(WORKFLOW_SLOTS),
+        nexus_supplier=FixedSizeSlotSupplier(WORKFLOW_SLOTS),
+    )
+    # Threads are started as they are needed; the slot supplier bounds how many run.
+    with ThreadPoolExecutor(max_workers=sys.maxsize) as pool:
         await Worker(
             client,
             task_queue=queue,
             workflows=[SprintCloserWorkflow],
-            activities=[acts.list_tickets, acts.run_ticket, acts.run_verdict],
+            activities=[
+                acts.list_tickets,
+                acts.run_ticket,
+                acts.run_verdict,
+                acts.publish_readings_owed,
+            ],
             activity_executor=pool,
-            max_concurrent_activities=width,
+            tuner=tuner,
         ).run()
 
 
@@ -260,6 +294,8 @@ async def close_once(
     *,
     port: Callable[[ModelTicketWriteRequest], ModelScmTerminal],
     state_dir: Path,
+    limits: ModelSprintCloserRunLimits,
+    limits_revision: int,
 ) -> dict[str, object]:
     """The one live entry point: claim the stored grant, start the claim's one run, and send what it allows.
 
@@ -278,9 +314,15 @@ async def close_once(
         run_id=uuid4().hex,
         write_id=str(uuid4()),
         now=datetime.now(UTC),
+        limits_revision=limits_revision,
     )
     claimed = plan.model_copy(
-        update={"dry_run": False, "ticket_ids": (ticket_id,), "claim": claim}
+        update={
+            "dry_run": False,
+            "ticket_ids": (ticket_id,),
+            "claim": claim,
+            "limits": limits,
+        }
     )
     workflow_id = claim_workflow_id(claim)
     report: dict[str, object] = {"workflow_id": workflow_id}
@@ -377,8 +419,8 @@ def main(argv: list[str] | None = None) -> int:
             "--live",
             action="store_true",
             help=(
-                "close-once only: send one state change for one ticket the stored approval grants "
-                f"(default: dry run); {CLAIM_POINT}; {DECISION_POINT}"
+                "close-once: send one state change for one ticket the stored approval grants; run-once: every "
+                f"write is refused with no claim (default: dry run); {CLAIM_POINT}; {DECISION_POINT}"
             ),
         )
         p.add_argument("--actor", default=None)
@@ -398,13 +440,20 @@ def main(argv: list[str] | None = None) -> int:
         )
     args = ap.parse_args(argv)
     queue, target = args.task_queue, args.target_host
-    if args.live and args.verb != "close-once":
+    # run-once keeps the word: each of its writes is refused no_claim by the ticket call, and nothing is sent.
+    if args.live and args.verb not in ("close-once", "run-once"):
         ap.error(
             f"{args.verb} takes no --live: a live close is close-once, one ticket under one claim"
         )
     if args.verb == "close-once":
         if not args.live or len(args.ticket or ()) != 1:
             ap.error("close-once needs --live and exactly one --ticket")
+        # The worker's own sources, built by the function that builds the worker's: the one read of the lane,
+        # and the state directory the run records its verdicts in.
+        sources = live_sources_from_env(_home_root(ap, args.home_root))
+        lane = sources.bus_lane
+        if not lane:
+            ap.error(f"close-once needs the bus lane: {BUS_LANE_ENV} is unset or empty")
         store = _claim_store()
         if store is None:
             ap.error("close-once needs a declared settings store that holds the claim")
@@ -413,14 +462,17 @@ def main(argv: list[str] | None = None) -> int:
                 "close-once needs publish resends off (KAFKA_MAX_RETRY_ATTEMPTS): "
                 "a resent publish is a second request"
             )
-        # The worker's own state directory, resolved by the function that builds the worker's sources.
-        linear = live_sources_from_env(_home_root(ap, args.home_root)).linear
-        state_dir = linear.state_dir
+        state_dir = sources.linear.state_dir
         plan = build_plan(
             cfg, dry_run=True, trigger="manual", actor=args.actor, tickets=None
         )
 
         async def _close() -> dict[str, object]:
+            # Read once, before the claim: the run and the one send use the times of this record.
+            limits, limits_revision = await read_claim_limits(store)
+            port = claim_ticket_call(
+                bus_lane=lane, timeout_s=limits.ticket_call_timeout_s
+            )
             client = await _client(target, args.namespace)
             return await close_once(
                 client,
@@ -428,8 +480,10 @@ def main(argv: list[str] | None = None) -> int:
                 queue,
                 plan,
                 args.ticket[0],
-                port=BusTicketCall().publisher(),
+                port=port,
                 state_dir=state_dir,
+                limits=limits,
+                limits_revision=limits_revision,
             )
 
         try:
@@ -489,6 +543,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     sources = live_sources(_home_root(ap, args.home_root))
+    try:
+        plan = plan.model_copy(update={"limits": sources.start_run()})
+    except LimitsUnreadError as exc:
+        # No ticket has been read, commented on or changed.
+        sys.stderr.write(f"{exc}\n")
+        return 1
     outcomes = []
     failed: list[str] = []
     for tid in sources.list_ticket_ids(plan):
@@ -509,12 +569,24 @@ def main(argv: list[str] | None = None) -> int:
         if args.journal:
             with open(args.journal, "a") as fh:
                 fh.write(line + "\n")
+    listing = ModelReadingsOwedList(
+        run_id="run-once",
+        finished_at=datetime.now(UTC),
+        trigger="manual",
+        readings_owed=readings_owed_of(outcomes),
+    )
+    not_sent = readings_owed_held_reason(plan.dry_run)
+    publish_error = (
+        None if not_sent else readings_owed_publication_error(sources, listing)
+    )
     sys.stderr.write(
         ModelSprintCloserRunResult(
             workflow_id="run-once",
             trigger="manual",
             outcomes=tuple(outcomes),
-            readings_owed=readings_owed_of(outcomes),
+            readings_owed=listing.readings_owed,
+            readings_owed_publish_error=publish_error,
+            readings_owed_not_sent_reason=not_sent,
         ).model_dump_json()
         + "\n"
     )

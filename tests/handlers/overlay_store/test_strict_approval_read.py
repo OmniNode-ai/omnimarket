@@ -11,8 +11,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import hashlib
 import json
 import os
+import threading
 from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -859,6 +861,7 @@ def claim(store: Any, **more: Any) -> Any:
         "run_id": "run-a",
         "write_id": str(uuid4()),
         "now": datetime.now(UTC),
+        "limits_revision": 1,
         **more,
     }
     return asyncio.run(claim_close(store, **values))
@@ -977,6 +980,7 @@ def test_one_claim_one_request_goes_to_one_of_two_starters(store: Any) -> None:
                 run_id="run-b",
                 write_id=str(uuid4()),
                 now=datetime.now(UTC),
+                limits_revision=1,
             )
         )
 
@@ -1030,7 +1034,7 @@ class Recording:
                 failed=False,
                 payload={
                     "outcome": "completed",
-                    "result": {"ticket_status": self.state},
+                    "result": {"ticket_status": self.state, "assignee": ""},
                 },
             )
         self.sent.append(request.operation.value)
@@ -1077,6 +1081,7 @@ def ready_for(taken: Any, state_dir: Path, **more: Any) -> Any:
     values: dict[str, Any] = {
         "ticket_id": taken.ticket_id,
         "ticket_state": "In Review",
+        "assignee": "",
         "verdict": verdict_counts(),
         "verdict_home": sources_module.verdict_home_id(state_dir),
         **more,
@@ -1362,7 +1367,7 @@ def test_one_claim_one_request_has_no_port_without_the_dispatch(
     claim(store)
     recording = Recording()
     call = BusTicketCall(call=recording, claim_required=True)
-    assert transition(call) == "claim_required"
+    assert transition(call) == "no_claim"
     with pytest.raises(LiveWriteRefusedError):
         write(call)
     assert recording.sent == []
@@ -1378,6 +1383,7 @@ def test_one_claim_one_request_refuses_a_bus_that_resends(
 
     monkeypatch.setattr(runtime_sprint_closer, "_claim_store", InMemoryOverlayStore)
     monkeypatch.setenv("KAFKA_MAX_RETRY_ATTEMPTS", "1")
+    monkeypatch.setenv("ONEX_SPRINT_CLOSER_BUS_LANE", "lane-under-test")
     with pytest.raises(SystemExit):
         runtime_sprint_closer.main(["close-once", "--live", "--ticket", TICKET])
     assert "publish resends off" in capsys.readouterr().err
@@ -1422,6 +1428,8 @@ def test_one_claim_one_request_close_once_dispatches_a_ready_run(
             TICKET,
             port=port,
             state_dir=tmp_path,
+            limits=run_limits(),
+            limits_revision=1,
         )
     )
     assert port.sent == (["transition"] if answers else [])
@@ -1429,7 +1437,7 @@ def test_one_claim_one_request_close_once_dispatches_a_ready_run(
     assert ("unknown_outcome" in report) is not answers
 
 
-@pytest.mark.parametrize("verb", ["worker", "schedule", "seen-running", "run-once"])
+@pytest.mark.parametrize("verb", ["worker", "schedule", "seen-running"])
 def test_one_claim_one_request_has_one_live_entry_point(
     verb: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1461,9 +1469,20 @@ class Ran:
     batch_width = 1
     run_budget_seconds = 60
 
+    publish_max_attempts = 1
+
     def __init__(self, fails: bool = False) -> None:
         self.ran: list[str] = []
         self.fails = fails
+
+    def start_run(self) -> Any:
+        return run_limits()
+
+    def ticket_read_limits(self) -> Any:
+        return sources_module.ModelSprintCloserLimits(
+            activity_heartbeat_timeout_seconds=30,
+            activity_heartbeat_interval_seconds=10.0,
+        )
 
     def list_ticket_ids(self, plan: Any) -> list[str]:
         return list(plan.ticket_ids)
@@ -1568,6 +1587,8 @@ async def _run_twice(taken: Any) -> tuple[int, list[int], bool, bool]:
                     TICKET,
                     port=Recording(),
                     state_dir=Path("unused"),
+                    limits=run_limits(),
+                    limits_revision=1,
                 )
                 plan, workflow_id = started[0]
                 history = await client.get_workflow_handle(workflow_id).fetch_history()
@@ -1671,3 +1692,556 @@ def test_one_claim_one_request_limit_of_the_ticket_node_replay(tmp_path: Path) -
     restarted = closer_seam.linear_client(tracker, tmp_path, approved=("OMN-1",)).run
     restarted(dict(request))
     assert tracker.writes == ["comment", "comment"]
+
+
+# --- AC7 through the real starter --------------------------------------------
+# close-once is run as an operator runs it. The stand-ins are the transport below the ticket call, which keeps the time
+# check of the caller above it, and the Temporal client. A run is not made: the client answers what a run would.
+
+LANE = "lane-under-test"
+CALL_SECONDS = 7.5
+LIMITS = "sprint_closer_limits"
+LIMIT_VALUES: dict[str, Any] = {
+    "check_timeout_s": 60,
+    "verify_timeout_s": 120,
+    "ticket_call_timeout_s": CALL_SECONDS,
+    "projection_read_timeout_s": 5.0,
+    "batch_width": 1,
+    "run_budget_s": 600,
+    "unrun_retry_wait_s": 0,
+    "unrun_max_tries": 1,
+    "unrun_write_reserve_s": 0,
+}
+
+
+def run_limits() -> Any:
+    from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
+
+    return ModelSprintCloserRunLimits.model_validate(LIMIT_VALUES)
+
+
+class Died(BaseException):
+    """The process ends: nothing after it runs, so no ``except Exception`` may see it."""
+
+
+class StandInBus:
+    """A bus the real caller accepts; its terminals are answered at ``call_topics``."""
+
+    async def publish(self, *_args: object, **_more: object) -> None:
+        raise AssertionError("the stand-in answers before any publication")
+
+    async def subscribe(self, *_args: object, **_more: object) -> None:
+        raise AssertionError("the stand-in answers before any subscription")
+
+    async def subscribe_ungrouped(self, *_args: object, **_more: object) -> None:
+        raise AssertionError("the stand-in answers before any subscription")
+
+    async def publish_envelope(self, *_args: object, **_more: object) -> None:
+        raise AssertionError("the stand-in answers before any publication")
+
+    async def start(self) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+class TicketSystem:
+    """The ticket system behind the bus: it answers a repeated idempotency key with the first answer."""
+
+    def __init__(self) -> None:
+        self.state = "In Review"
+        self.assignee: str | None = ""
+        self.sent: list[str] = []
+        self.keys: list[str] = []
+        self.lanes: list[str] = []
+        self.waits: list[float] = []
+        self.answered: dict[str, Any] = {}
+        self.open_raises: list[BaseException] = []
+        self.close_raises: BaseException | None = None
+        self.send_raises: BaseException | None = None
+        self.terminal_codes: list[str] | None = None
+        self.on_read: Any = None
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from omnimarket.delegated_test_loop import lane_bus
+        from omnimarket.handlers.scm import handler_scm_dispatch
+
+        system = self
+
+        @contextlib.asynccontextmanager
+        async def opener(
+            *, bus: str, lane: str | None, kafka_bootstrap: str | None, root: Any
+        ) -> AsyncIterator[object]:
+            system.lanes.append(str(lane))
+            if system.open_raises:
+                raise system.open_raises.pop(0)
+            yield StandInBus()
+            if system.close_raises is not None and system.sent:
+                raise system.close_raises
+
+        async def call_topics(
+            _caller: object, *, request: Any, timeout_s: float, **_more: Any
+        ) -> Any:
+            return system.answer(request, timeout_s)
+
+        monkeypatch.setattr(lane_bus, "open_lab_run_bus", opener)
+        monkeypatch.setattr(
+            handler_scm_dispatch.ScmBusCaller, "call_topics", call_topics
+        )
+
+    def answer(self, request: Any, timeout_s: float) -> Any:
+        from omnimarket.models.scm import ModelScmTerminal
+
+        self.waits.append(timeout_s)
+        if request.operation.value == "read":
+            if self.on_read is not None:
+                then, self.on_read = self.on_read, None
+                then()
+            result: dict[str, Any] = {"ticket_status": self.state}
+            if self.assignee is not None:
+                result["assignee"] = self.assignee
+            return ModelScmTerminal.model_construct(
+                failed=False, payload={"outcome": "completed", "result": result}
+            )
+        key = str(request.idempotency_key)
+        self.keys.append(key)
+        if key in self.answered:
+            return self.answered[key]
+        self.sent.append(request.operation.value)
+        if self.send_raises is not None:
+            raise self.send_raises
+        if self.terminal_codes is not None:
+            return ModelScmTerminal.model_construct(
+                failed=True,
+                payload={"outcome": "failed", "finding_codes": self.terminal_codes},
+            )
+        self.state = "Done"
+        self.answered[key] = ModelScmTerminal.model_construct(
+            failed=False, payload={"outcome": "completed", "result": {}}
+        )
+        return self.answered[key]
+
+
+async def put_limits(store: Any, **more: Any) -> int:
+    held = await store.read_current(LIMITS)
+    based_on = 0 if held is None else int(held["revision"])
+    document = {**LIMIT_VALUES, **more}
+    now = datetime.now(UTC)
+    await store.apply_write(
+        ModelOverlayStoreWrite(
+            overlay_id=LIMITS,
+            digest=document_digest(document),
+            document=document,
+            source_ref="operator-set",
+            loaded_by="test",
+            loaded_at=now,
+            operator_paths=("ticket_call_timeout_s",),
+            write_id=str(uuid4()),
+            based_on_revision=based_on,
+            audit=ModelOverlaySettingAudit(
+                overlay_id=LIMITS,
+                key="ticket_call_timeout_s",
+                setting_path="ticket_call_timeout_s",
+                actor="test",
+                previous_present=False,
+                previous_value=None,
+                new_value=document["ticket_call_timeout_s"],
+                document_digest=document_digest(document),
+                set_at=now,
+            ),
+        )
+    )
+    return based_on + 1
+
+
+class Starter:
+    """``close-once --live`` for TICKET, with the client that stands for the Temporal server."""
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        store: Any,
+        capsys: pytest.CaptureFixture[str],
+        *,
+        lane: str | None = LANE,
+        limits: bool = True,
+    ) -> None:
+        from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
+
+        self.runtime = runtime_sprint_closer
+        self.store = store
+        self.capsys = capsys
+        self.home = tmp_path
+        self.state_dir = tmp_path / "state"
+        self.system = TicketSystem()
+        self.system.install(monkeypatch)
+        self.plans: list[Any] = []
+        self.before_answer: Any = None
+        self.ready: dict[str, Any] = {}
+        grant_at_seven(store)
+        if limits:
+            asyncio.run(put_limits(store))
+        declare(monkeypatch, store)
+        monkeypatch.setenv("KAFKA_MAX_RETRY_ATTEMPTS", "0")
+        monkeypatch.setenv("ONEX_SPRINT_CLOSER_STATE_DIR", str(self.state_dir))
+        if lane is None:
+            monkeypatch.delenv("ONEX_SPRINT_CLOSER_BUS_LANE", raising=False)
+        else:
+            monkeypatch.setenv("ONEX_SPRINT_CLOSER_BUS_LANE", lane)
+        starter = self
+
+        class Client:
+            async def execute_workflow(
+                self, name: str, plan: str, **options: Any
+            ) -> str:
+                return await starter.run(plan, options["id"])
+
+        async def client(_target: str, _namespace: str) -> Any:
+            return Client()
+
+        monkeypatch.setattr(runtime_sprint_closer, "_client", client)
+
+    async def run(self, plan_json: str, workflow_id: str) -> str:
+        from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+            ModelSprintCloserPlan,
+            ModelSprintCloserRunResult,
+            ModelTicketOutcome,
+        )
+
+        plan = ModelSprintCloserPlan.model_validate_json(plan_json)
+        self.plans.append(plan)
+        ready = {"assignee": "", "evidence_head": "repo@abc:path", **self.ready}
+        if self.before_answer is not None:
+            await self.before_answer()
+        outcome = ModelTicketOutcome(
+            ticket_id=TICKET,
+            verdict="close",
+            action="set_done",
+            dry_run=False,
+            close_ready=ready_for(plan.claim, self.state_dir, **ready),
+        )
+        return ModelSprintCloserRunResult(
+            workflow_id=workflow_id, trigger="manual", outcomes=(outcome,)
+        ).model_dump_json()
+
+    def __call__(self) -> tuple[int, dict[str, Any], str]:
+        argv = ["close-once", "--live", "--ticket", TICKET]
+        try:
+            code = self.runtime.main([*argv, "--omni-home", str(self.home)])
+        except SystemExit as exc:
+            code = int(str(exc.code))
+        out, err = self.capsys.readouterr()
+        lines = [line for line in out.splitlines() if line.startswith("{")]
+        return code, json.loads(lines[-1]) if lines else {}, err
+
+    def entry(self) -> dict[str, Any]:
+        held = asyncio.run(self.store.read_current(RECORD))
+        return cast("dict[str, Any]", held["document"]["entries"][TICKET])
+
+
+def test_one_claim_one_request_at_the_starter_sends_exactly_one(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+    code, report, _ = start()
+    assert (code, report["dispatch"]["requested"]) == (0, True)
+    assert start.system.sent == ["transition"]
+    assert set(start.system.lanes) == {LANE}
+    assert set(start.system.waits) == {CALL_SECONDS}
+    entry = start.entry()
+    assert (entry["state"], entry["limits_revision"]) == ("used", 1)
+    claim = start.plans[0].claim
+    assert claim.limits_revision == 1
+    assert start.plans[0].limits.ticket_call_timeout_s == CALL_SECONDS
+    assert start.system.keys == [f"{TICKET}:transition:{claim.write_id}"]
+    frozen = entry["frozen"]
+    assert (frozen["ticket_state"], frozen["assignee"]) == ("In Review", "")
+    assert frozen["evidence_head"] == "repo@abc:path"
+    assert (frozen["grant_revision"], frozen["claim_write_id"]) == (7, claim.write_id)
+    assert frozen["limits_revision"] == 1
+    assert frozen["verdict_home"] == sources_module.verdict_home_id(start.state_dir)
+    assert len(frozen["verdict_digest"]) == 64
+    # A second start, and a restart, find the grant used.
+    again = start()
+    assert again[0] == 1
+    assert "used" in again[2]
+    assert start.system.sent == ["transition"]
+
+
+@pytest.mark.parametrize("lane", [None, "", "   "], ids=["absent", "empty", "blank"])
+def test_one_claim_one_request_at_the_starter_refuses_a_missing_lane_before_the_claim(
+    lane: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Starter(monkeypatch, tmp_path, store, capsys, lane=lane)
+    code, _, err = start()
+    assert code == 2
+    assert "ONEX_SPRINT_CLOSER_BUS_LANE" in err
+    assert start.entry()["state"] == "approved"
+    assert (start.system.lanes, start.system.sent, start.plans) == ([], [], [])
+
+
+def test_one_claim_one_request_at_the_starter_has_no_lane_default_in_the_contract() -> (
+    None
+):
+    contract = yaml.safe_load(
+        (NODES / "node_sprint_closer_effect" / "contract.yaml").read_text("utf-8")
+    )
+    assert contract["env_dependencies"]["ONEX_SPRINT_CLOSER_BUS_LANE"]["default"] == ""
+    with pytest.raises(RuntimeError, match="ONEX_SPRINT_CLOSER_BUS_LANE"):
+        sources_module.closer_ticket_call("").publisher()
+
+
+@pytest.mark.parametrize("fault", ["absent", "missing-a-value"])
+def test_one_claim_one_request_at_the_starter_refuses_unread_limits_before_the_claim(
+    fault: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Starter(monkeypatch, tmp_path, store, capsys, limits=False)
+    if fault == "missing-a-value":
+        asyncio.run(put_limits(store, ticket_call_timeout_s=None))
+    code, _, err = start()
+    assert code == 1
+    assert LIMITS in err
+    assert start.entry()["state"] == "approved"
+    assert (start.system.lanes, start.system.sent, start.plans) == ([], [], [])
+
+
+def test_one_claim_one_request_at_the_starter_keeps_the_limits_it_read(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+    read = store.read_current
+    changed: list[int] = []
+
+    async def read_then_change(overlay_id: str) -> Any:
+        held = await read(overlay_id)
+        if overlay_id == LIMITS and not changed:
+            changed.append(0)
+            changed[0] = await put_limits(store, ticket_call_timeout_s=99.0)
+        return held
+
+    monkeypatch.setattr(store, "read_current", read_then_change)
+    code, _, _ = start()
+    assert (code, changed) == (0, [2])
+    assert set(start.system.waits) == {CALL_SECONDS}
+    assert start.entry()["limits_revision"] == 1
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["no-answer", "bus-error", "unknown-error", "done-unconfirmed", "teardown"],
+)
+def test_one_claim_one_request_at_the_starter_counts_an_unproven_failure_as_sent(
+    fault: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
+
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+    if fault == "no-answer":
+        start.system.send_raises = TimeoutError()
+    elif fault == "bus-error":
+        start.system.send_raises = LabRunBusError("the bus failed")
+    elif fault == "unknown-error":
+        start.system.send_raises = ValueError("something else")
+    elif fault == "done-unconfirmed":
+        start.system.terminal_codes = ["done_unconfirmed:read_back"]
+    else:
+        # The error an opening raises, raised while closing after the publication.
+        start.system.close_raises = LabRunBusError("the bus failed")
+    code, report, _ = start()
+    assert code == 1
+    assert report["unknown_outcome"]
+    assert report["dispatch"]["requested"] is True
+    assert start.entry()["state"] == "sending"
+    assert start.system.sent == ["transition"]
+    start.system.send_raises = start.system.close_raises = None
+    start.system.terminal_codes = None
+    start.system.state = "In Review"
+    again = start()
+    assert again[0] == 1
+    assert "sending" in again[2]
+    assert start.system.sent == ["transition"]
+
+
+@pytest.mark.parametrize("opening", [1, 2], ids=["at-the-read", "at-the-send"])
+def test_one_claim_one_request_at_the_starter_releases_a_claim_proved_unsent(
+    opening: int,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
+
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+    if opening == 2:
+
+        def then() -> None:
+            start.system.open_raises = [LabRunBusError("no broker")]
+
+        start.system.on_read = then
+    else:
+        start.system.open_raises = [LabRunBusError("no broker")]
+    code, report, _ = start()
+    assert code == 0
+    assert report["dispatch"]["requested"] is False
+    assert "unknown_outcome" not in report
+    assert start.system.sent == []
+    assert start.entry()["state"] == "approved"
+    assert recorded_verdict(start.state_dir) is None
+    code, _, _ = start()
+    assert code == 0
+    assert start.system.sent == ["transition"]
+    assert start.entry()["state"] == "used"
+
+
+def test_one_claim_one_request_at_the_starter_sends_nothing_after_the_process_ended(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+    start.system.send_raises = Died()
+    with pytest.raises(Died):
+        start()
+    assert start.entry()["state"] == "sending"
+    start.system.send_raises = None
+    code, _, err = start()
+    assert code == 1
+    assert "sending" in err
+    assert start.system.sent == ["transition"]
+
+
+def test_one_claim_one_request_at_the_starter_gives_a_new_grant_a_new_key(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+    assert start()[0] == 0
+    start.system.state = "In Review"
+    asyncio.run(put(store, [TICKET], approved()))
+    code, _, _ = start()
+    assert code == 0
+    assert start.system.sent == ["transition", "transition"]
+    assert len(set(start.system.keys)) == 2
+    assert start.system.state == "Done"
+
+
+@pytest.mark.parametrize(
+    "change", ["withdrawn", "moved", "reassigned", "assignee-unread"]
+)
+def test_one_claim_one_request_at_the_starter_reads_again_before_the_send(
+    change: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+
+    async def meanwhile() -> None:
+        if change == "withdrawn":
+            await put(store, [], {})
+        elif change == "moved":
+            start.system.state = "Backlog"
+        elif change == "reassigned":
+            start.system.assignee = "Someone Else"
+        else:
+            start.system.assignee = None
+
+    start.before_answer = meanwhile
+    code, report, _ = start()
+    assert code == 0
+    assert report["dispatch"]["requested"] is False
+    assert report["dispatch"]["detail"]
+    assert start.system.sent == []
+
+
+def test_one_claim_one_request_at_the_starter_replays_no_newer_verdict(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
+        DoneVerdictStore,
+    )
+
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+
+    async def newer() -> None:
+        DoneVerdictStore(start.state_dir).put(TICKET, verdict_counts(failed=1))
+
+    start.before_answer = newer
+    assert start()[0] == 0
+    assert recorded_verdict(start.state_dir) == verdict_counts()
+    digest = hashlib.sha256(verdict_counts().model_dump_json().encode()).hexdigest()
+    assert start.entry()["frozen"]["verdict_digest"] == digest
+
+
+def test_one_claim_one_request_at_the_starter_from_two_starts_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+    read = store.read_current
+    both = threading.Barrier(2, timeout=20)
+    held_back: list[int] = []
+
+    async def read_together(overlay_id: str) -> Any:
+        held = await read(overlay_id)
+        if overlay_id == RECORD and len(held_back) < 2:
+            held_back.append(1)
+            await asyncio.to_thread(both.wait)
+        return held
+
+    monkeypatch.setattr(store, "read_current", read_together)
+    argv = ["close-once", "--live", "--ticket", TICKET, "--omni-home", str(tmp_path)]
+    with ThreadPoolExecutor(2) as pool:
+        codes = sorted(pool.map(start.runtime.main, [list(argv), list(argv)]))
+    assert codes == [0, 1]
+    assert start.system.sent == ["transition"]
+
+
+def test_one_claim_one_request_at_the_starter_refuses_every_write_of_run_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: Any
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
+
+    grant_at_seven(store)
+    declare(monkeypatch, store)
+    monkeypatch.setenv("ONEX_SPRINT_CLOSER_BUS_LANE", LANE)
+    system = TicketSystem()
+    system.install(monkeypatch)
+    built = runtime_sprint_closer.live_sources(tmp_path).linear.run
+    assert isinstance(built, BusTicketCall)
+    built.timeout_seconds = CALL_SECONDS
+    assert transition(built) == "no_claim"
+    with pytest.raises(LiveWriteRefusedError) as refused:
+        write(built)
+    assert refused.value.decision.refusal == "no_claim"
+    assert (system.sent, system.lanes) == ([], [])

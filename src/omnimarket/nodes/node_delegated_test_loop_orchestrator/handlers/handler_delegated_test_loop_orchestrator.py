@@ -56,8 +56,11 @@ from omnimarket.nodes.node_delegated_test_loop_orchestrator.models.model_delegat
     ModelRunDigest,
 )
 from omnimarket.nodes.node_delegated_test_loop_orchestrator.protocols.protocol_delegated_test_loop_ports import (
+    ModelPrompt,
+    ModelQuestionBound,
     ModelRunReceipt,
     ProtocolDelegatedTestLoopPorts,
+    ProtocolQuestionBoundSource,
 )
 
 #: How many times a busy host is retried before the loop ends ``host_busy``.
@@ -150,6 +153,13 @@ class HandlerDelegatedTestLoopOrchestrator:
         started = time.monotonic()
         loop_run_id = request.correlation_id
         self._ports.claim_loop_receipt(loop_run_id)
+        ports = self._ports
+        bound = (
+            ports.question_bound()
+            if isinstance(ports, ProtocolQuestionBoundSource)
+            else ModelQuestionBound()
+        )
+        request = request.model_copy(update={"question_max_bytes": bound.max_bytes})
 
         steps: list[dict[str, object]] = []
         replies: list[ModelDelegateReply] = []
@@ -170,7 +180,7 @@ class HandlerDelegatedTestLoopOrchestrator:
                 request.target_path,
             )
             test_source, last = self._write_until_pass(
-                request, target, steps, replies, receipts, gates
+                request, target, steps, replies, receipts, gates, bound
             )
             control, status = self._control(request, test_source, steps, receipts)
         except _TerminalError as terminal:
@@ -233,6 +243,7 @@ class HandlerDelegatedTestLoopOrchestrator:
         replies: list[ModelDelegateReply],
         receipts: list[str],
         gates: _GateTally,
+        bound: ModelQuestionBound,
     ) -> tuple[str, ModelRunDigest | None]:
         previous_test = ""
         last: ModelRunDigest | None = None
@@ -244,7 +255,7 @@ class HandlerDelegatedTestLoopOrchestrator:
                 raise _TerminalError(
                     EnumLoopStatus.INFRA_ERROR, f"prompt refused: {exc}"
                 ) from exc
-            reply = self._ports.delegate(prompt, attempt)
+            reply = self._delegate(prompt, attempt, bound, steps)
             replies.append(reply)
             steps.append(
                 {
@@ -284,6 +295,7 @@ class HandlerDelegatedTestLoopOrchestrator:
                             replies,
                             receipts,
                             gates,
+                            bound,
                         )
                     return source, digest
             else:
@@ -326,6 +338,38 @@ class HandlerDelegatedTestLoopOrchestrator:
         raise _TerminalError(
             EnumLoopStatus.FAILED, "the attempt bound was reached without a pass", last
         )
+
+    def _delegate(
+        self,
+        prompt: ModelPrompt,
+        attempt: int,
+        bound: ModelQuestionBound,
+        steps: list[dict[str, object]],
+    ) -> ModelDelegateReply:
+        """Delegate one question, recording which form it took and why."""
+        if prompt.question_form:
+            reason = prompt.question_form_reason
+            if reason == "no_bound" and bound.reason:
+                reason = bound.reason
+            steps.append(
+                {
+                    "kind": "prompt_form",
+                    "attempt": attempt,
+                    "form": prompt.question_form,
+                    "reason": reason,
+                }
+            )
+        reply = self._ports.delegate(prompt, attempt)
+        if reply.question_fallback:
+            steps.append(
+                {
+                    "kind": "prompt_form",
+                    "attempt": attempt,
+                    "form": "today",
+                    "reason": reply.question_fallback,
+                }
+            )
+        return reply
 
     def _control(
         self,
@@ -405,6 +449,7 @@ class HandlerDelegatedTestLoopOrchestrator:
         replies: list[ModelDelegateReply],
         receipts: list[str],
         gates: _GateTally,
+        bound: ModelQuestionBound,
     ) -> str:
         """The one repair call a gate refusal buys; returns the test to keep."""
         gates.repairs = 1
@@ -418,7 +463,7 @@ class HandlerDelegatedTestLoopOrchestrator:
                 {"kind": "gate_repair_kept", "attempt": attempt, "reason": str(exc)}
             )
             return passing_source
-        reply = self._ports.delegate(prompt, attempt)
+        reply = self._delegate(prompt, attempt, bound, steps)
         replies.append(reply)
         steps.append(
             {"kind": "delegate", "attempt": attempt, **reply.model_dump(mode="json")}

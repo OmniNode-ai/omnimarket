@@ -18,6 +18,9 @@ from omnimarket.nodes.node_projection_agent_message.ports.protocol_agent_message
 from omnimarket.nodes.node_projection_agent_message.projector_agent_message import (
     AgentMessageProjector,
 )
+from omnimarket.protocols.protocol_agent_sender_registry import (
+    ProtocolAgentSenderRegistry,
+)
 
 
 class HandlerAgentMessageIngest:
@@ -29,10 +32,12 @@ class HandlerAgentMessageIngest:
         reader: ProtocolAgentMessageReader,
         store: ProtocolAgentMessageStore,
         projection: AgentMessageProjector,
+        registry: ProtocolAgentSenderRegistry,
     ) -> None:
         self._reader = reader
         self._store = store
         self._projection = projection
+        self._registry = registry
 
     async def handle(
         self, request: ModelAgentMessageIngestRequest
@@ -40,7 +45,7 @@ class HandlerAgentMessageIngest:
         deliveries = await self._reader.read_batch(request.max_count)
         projected = refused = duplicates = 0
         for delivery in deliveries:
-            row = self._projection.handle(delivery)
+            row = await self._projection.read(delivery, self._registry)
             if not await self._store.put(row):
                 duplicates += 1
             elif row.status is EnumAgentMessageRowStatus.OK:

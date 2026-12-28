@@ -4,7 +4,7 @@ name: node_sprint_closer_effect
 lifecycle: experimental
 node_type: EFFECT_GENERIC
 runtime_profiles: []
-contract_version: {major: 1, minor: 0, patch: 0}
+contract_version: {major: 1, minor: 1, patch: 0}
 node_version: "1.0.0"
 description: >-
   The sprint closer. Reads each open ticket of the current sprint once against its checks and sets it Done only when
@@ -22,7 +22,7 @@ description: >-
   one workflow, which writes nothing and answers whether the ticket may close. close-once then, in one call, commits the
   claim to sending and sends one state change and no comment; before the claim a withdrawal always wins, after it only
   as best effort. Every other run that asks to write is refused. On Temporal the run is one workflow: one activity
-  lists the tickets, then one activity per ticket, read in batches within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
+  lists the tickets, then one activity per ticket, read in places that each take the next ticket when free, within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
   one run per change. At its end the run asks node_closer_run_verdict_compute whether it is completed, degraded or
   failed, carries the answer in its result, and ends the workflow as failed when the answer is failed.
 input_model:
@@ -71,12 +71,22 @@ handler_routing:
       handler:
         name: HandlerStrictApprovalRead
         module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_strict_approval_read
+    # OMN-28564: what the closer reads in a ticket text, report only. Ticket creation calls it.
+    - operation: requirement_report
+      handler:
+        name: HandlerRequirementReport
+        module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_requirement_report
 event_bus:
   subscribe_topics: []
   publish_topics: []
+# The list of owed readings is put on the bus by the run itself (topic in sprint_closer.readings_owed_topic). This is a
+# local invocation, so the event_bus lists stay empty and the publication is declared here. A dry run publishes none.
+published_events:
+  - topic: onex.evt.omnimarket.sprint-closer-readings-owed.v1
+    event_type: ModelReadingsOwedList
 lab_proof_surface:
   runs_by: command
-  reason: "The Temporal worker, the schedule or a lab host runs this node's verbs; the node subscribes to no topic."
+  reason: "The Temporal worker, the schedule or a lab host runs this node's verbs; the node subscribes to no topic and publishes one list per run."
   substitute_proof:
     how: "The node's own tests at the change's exact head on a lab host, and one closer run in a lab namespace pod"
     host_classes: [lab]
@@ -85,7 +95,8 @@ runtime_dispatch:
     python -m omnimarket.nodes.node_sprint_closer_effect worker runs the worker on the task queue below against the
     shared Temporal server; schedule creates the every-2-hours schedule; seen-running --change <repo>#<n> starts one
     run for a change the integration reader marked SEEN RUNNING; run-once runs the same activities in process. All of
-    these are dry runs. close-once --live --ticket <id> is the one live start.
+    these are dry runs; run-once --live runs with every write refused no_claim. close-once --live --ticket <id> is
+    the one start that can write.
   on_demand:
     command: uv run python -m omnimarket.nodes.node_sprint_closer_effect schedule
     owner: OmniNode Platform Team
@@ -114,6 +125,21 @@ sprint_closer:
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
   activity_max_attempts: 3
+  # How often a worker's waiting activity slot reservation looks again.
+  slot_recheck_seconds: 0.2
+  # Time limits of a ticket read, held only in the settings store: this names the record, the keys, their types and
+  # units. A value that is not stored refuses the run and names the key.
+  stored_limits:
+    overlay_id: node_sprint_closer_effect
+    keys:
+      activity_heartbeat_timeout_seconds:
+        type: integer
+        unit: seconds
+        meaning: A ticket read silent this long is taken as cut by an ended worker and is started again.
+      activity_heartbeat_interval_seconds:
+        type: number
+        unit: seconds
+        meaning: How often a running ticket read sends its heartbeat; under the timeout.
   # Where the host keeps its copies of the settings store's records; the exclusion list is read from its copy there when
   # the process declares no store. How old a copy may be is its stale_after_s in the host's keep list record.
   store_snapshot_root: ~/.local/state/onex/overlay-store
@@ -121,6 +147,30 @@ sprint_closer:
   # closer answers a lab check from the newest run whose repository and command words are the check's own.
   recorded_runs_topic: onex.evt.omnimarket.lab-work-unit-completed.v1
   recorded_run_requests_topic: onex.cmd.omnimarket.lab-work-unit-requested.v1
+  # Each finished run that is not dry puts its list of owed lab readings here once, keyed by one constant, with the run's finish time; the
+  # lane queue fill reads the newest (OMN-28330). The bus call is given this long.
+  readings_owed_topic: onex.evt.omnimarket.sprint-closer-readings-owed.v1
+  readings_owed_publish_timeout_seconds: 60
+  # Attempts of the publication activity: one, so a run's list is put on the bus once.
+  readings_owed_publish_max_attempts: 1
+  # Where the proof that a repository's merge runs is read, for an entry of the closeout scope overlay that sets no
+  # running_receipt of its own. A repository named neither here nor on its entry holds its ticket; only the entry's
+  # stored running_receipt "excused" asks for no receipt (OMN-28339).
+  running_receipts:
+    omnimarket: {running_receipt: lab_pass}
+    omnibase_infra: {running_receipt: runtime_base_label}
+    omnibase_core: {running_receipt: lock_pin}
+    omnibase_spi: {running_receipt: lock_pin}
+    omniclaude: {running_receipt: installed_plugin, plugin_id: onex@omninode-tools}
+  # The runtime whose ready pods name the running image; its labels record what runs (OMN-28339).
+  running_image:
+    deployment: omninode-runtime
+    timeout_seconds: 30
+    # Where the running image is read (OMN-26906): the namespace, the cluster command and the expected workloads are the
+    # store's sprint_closer_running_image record; the registry address is the store value named by
+    # node_lab_rollout_scheduled_effect settings_store.registry_url, held in the folder below. The record's values must
+    # not be stored before the change that uses the expected workloads is merged.
+    registry_setting_folder: /shared/env
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:
   ONEX_PR_WATCHER_STATE:
@@ -144,11 +194,13 @@ env_dependencies:
       and no record or no answer is unread. The greatest age of a recorded run of a lab check (recorded_run_max_age_s,
       whole seconds) is the store's sprint_closer_recorded_run record; unread, every lab check is held. With none declared, the host's copy of the record under
       sprint_closer.store_snapshot_root is read; no copy, a damaged copy, a copy the host's keep list gives no bound, or
-      one last refreshed longer ago than that bound is unread. An unread list holds every Done.
+      one last refreshed longer ago than that bound is unread. An unread list holds every Done. The stored_limits
+      record is read the same way, and unread it refuses the run.
       The live write approval is the store's sprint_closer_live_approval record (approved_ticket_ids, a list of whole
       ticket ids, no unit). It is read anew before every write of a live run, strictly and never from a host's copy or a
       clone. A declared store is asked alone, and its failure never falls through. Only with none declared is the lane's
-      settings topic read, under the lane the loader's overlay names on a declared root: every partition from its
+      settings topic read, on a declared root's lane store and under the command's one lane
+      (ONEX_SPRINT_CLOSER_BUS_LANE): every partition from its
       earliest kept record to the end offsets taken at the start, the highest revision deciding whatever the load time
       says. No record of the key after that full read, an empty list or a list that does not name the ticket writes
       nothing. A topic not listed, no partition data, an end not reached, records that move during the read, a record
@@ -160,64 +212,47 @@ env_dependencies:
       before a write starts, and a withdrawal after that point may still allow that one write.
       A live write also needs the claim: the record's entries hold each ticket's grant (state approved, claimed, sending
       or used, valid_until, and for a claim the grant revision, run, write id and time). The program that starts the run
-      claims it; the closer has no write on it and its claimed run sends nothing. That program writes the entry to
-      sending on the held revision, under a write id of this call, checks the time again and sends once, only on a fresh
-      commit of its own. Only a terminal that says completed makes it used; otherwise it stays sending, the outcome is
-      unknown, and no program sends again or frees it (an operator's new grant is a new claim). A withdrawal, in one
-      sentence:
+      claims it; the closer has no write on it and its claimed run sends nothing. Before the claim it reads the stored
+      limits once: unread, there is no claim, and their revision stands in the claim. Before the send it reads the
+      ticket (state and assignee) and the grant again; any difference sends nothing. It writes the entry to sending,
+      with everything the request was decided on, on the held revision, checks the time again and sends once, only on
+      a fresh commit of its own, under a transition key that carries the claim. Only a terminal that says completed
+      makes it used. A bus that did not open published nothing: the grant goes back to approved. Every other failure
+      counts as sent: the entry stays sending, the outcome is unknown, and no program sends again or frees it (an
+      operator's new grant is a new claim). A withdrawal, in one sentence:
       before the claim a withdrawal always wins, after it only as best effort.
-  DOD_VERIFY_CHECK_TIMEOUT_S:
-    required: false
-    default: "240"
-    description: "Seconds each dod_verify check may run before it is killed; the closer hands it to dod_verify."
   ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC:
     required: false
     default: onex.snapshot.projection.floor-integration-rows.v1  # onex-topic-allow: the projection's snapshot topic
     description: "Snapshot topic of the floor_integration_rows projection the eligibility step reads."
+  ONEX_SPRINT_CLOSER_CRITERION_READINGS_TOPIC:
+    required: false
+    default: onex.snapshot.projection.criterion-readings.v1  # onex-topic-allow: the projection's snapshot topic
+    description: "Snapshot topic of the stored lab readings the eligibility step reads."
+  ONEX_SPRINT_CLOSER_PLUGIN_RECORD:
+    required: false
+    default: "~/.claude/plugins/installed_plugins.json"
+    description: "The plugin installation record of the lab host the closer runs on."
   ONEX_SPRINT_CLOSER_BUS_LANE:
     required: false
-    default: dev
-    description: "Bus lane the projection topic is read from."
+    default: ""
+    description: >-
+      The one bus lane a command reads: projection topics, the lane's settings topic and every ticket call. No
+      default stands: unset or blank, close-once refuses before a claim and a ticket call is refused by name.
   ONEX_SPRINT_CLOSER_KAFKA_BOOTSTRAP:
     required: false
     default: ""
     description: "Explicit broker bootstrap; empty means the lane's broker."
-  ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_WINDOW_S:
-    required: false
-    default: "5"
-    description: "Seconds one read of the projection topic to its end may take."
-  ONEX_SPRINT_CLOSER_BATCH_WIDTH:
-    required: false
-    default: "4"
-    description: >-
-      Tickets one run reads at once, and the worker's activity slots; read by the worker. Measured on the Temporal worker host 2026-12-23: one ticket takes 40 s to 210 s, the unit has a
-      CPUQuota of 800%.
-  ONEX_SPRINT_CLOSER_UNRUN_RETRY_WAIT_S:
-    required: false
-    default: "200"
-    description: >-
-      Read by the worker. Seconds before a ticket is read again when every unrun check of its verdict is unrun because
-      a product clone was behind its remote or the ticket read passed its bound, and no check failed. Measured on the
-      Temporal worker host 2026-12-23 over 183 omnimarket merges in 24 h: the clone held the merge after a median 67 s,
-      p95 171 s, longest 185 s.
-  ONEX_SPRINT_CLOSER_UNRUN_MAX_TRIES:
-    required: false
-    default: "3"
-    description: >-
-      Read by the worker. Reads of one ticket's checks in all, the first included. A further read starts only when the
-      wait and a read as long as the longest so far end inside the activity limit.
-  ONEX_SPRINT_CLOSER_UNRUN_WRITE_RESERVE_S:
-    required: false
-    default: "150"
-    description: "Read by the worker. Seconds of the activity limit no further read may use, kept for the ticket's writes."
-  ONEX_SPRINT_CLOSER_RUN_BUDGET_S:
-    required: false
-    default: "4320"
-    description: >-
-      Read by the worker. Seconds after which a run starts no new batch: two thirds of the 6480 s execution timeout of the 2-hour
-      schedule. The tickets not reached are named in the result and read in the next run, after any unread ticket.
 
-# The closer reads the requests and the receipts of the lab runs.
+# The limits of a run (check time, verification time, ticket call time, projection read time, tickets at once, run
+# budget, retry wait, reads per ticket, write reserve) are the settings store's sprint_closer_limits record, read at
+# the start of each run (OMN-28340). No value is declared here; unread, the run ends before any ticket is read.
+
+externally_consumed_topics:
+  # The lane queue fill's plan step reads it by position, with no subscription (node_lab_fill_temporal_effect).
+  - onex.evt.omnimarket.sprint-closer-readings-owed.v1
+
+# The closer reads the requests and the receipts of the lab runs and writes its list of owed readings.
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
@@ -225,3 +260,5 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-work-unit-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-work-unit-requested.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-work-unit-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.sprint-closer-readings-owed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.sprint-closer-readings-owed.v1, operation: DESCRIBE}

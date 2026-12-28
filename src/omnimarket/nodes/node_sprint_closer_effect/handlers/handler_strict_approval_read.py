@@ -19,7 +19,7 @@ class HandlerStrictApprovalRead:
     def handle(
         self, request: ModelStrictApprovalReadRequest
     ) -> ModelLiveApprovalReading:
-        return strict_read(request.floor_revision)
+        return strict_read(request.floor_revision, request.bus_lane)
 
 
 __all__ = ["HandlerStrictApprovalRead"]

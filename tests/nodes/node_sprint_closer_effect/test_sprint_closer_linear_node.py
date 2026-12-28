@@ -5,6 +5,7 @@ the runtime that hosts the node: no GraphQL, no Linear client, no key read and n
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 from typing import cast
 from uuid import uuid4
@@ -13,6 +14,7 @@ import pytest
 from pydantic import JsonValue
 
 from omnimarket.handlers.ticket.ticket_cli import load_ticket_topics
+from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.scm import ModelScmBusReceipt, ModelScmTerminal
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
@@ -31,6 +33,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
     TicketBusCallError,
 )
+from tests.helpers.operating_limits import limits
 from tests.nodes.node_sprint_closer_effect.closer_seam import approval_of
 
 pytestmark = pytest.mark.unit
@@ -189,7 +192,9 @@ def test_the_default_call_binds_the_dev_lane_and_the_timeout(
         )
 
     monkeypatch.setattr(sources, "bus_ticket_call", fake_bus_ticket_call)
-    BusTicketCall()({"operation": "read", "ticket_id": "OMN-7", "idempotency_key": "k"})
+    BusTicketCall(timeout_seconds=90.0)(
+        {"operation": "read", "ticket_id": "OMN-7", "idempotency_key": "k"}
+    )
     assert seen == {"bus_lane": "dev", "timeout_s": 90.0}
 
 
@@ -210,6 +215,9 @@ def test_the_closer_carries_no_direct_linear_access() -> None:
 
 class FailingFirstTicketSources:
     """The first ticket's close attempt raises (a refused Done write, a failed terminal); the second closes."""
+
+    def start_run(self) -> ModelSprintCloserRunLimits:
+        return limits()
 
     def list_ticket_ids(self, plan: object) -> list[str]:
         return ["OMN-1", "OMN-2"]
@@ -239,3 +247,181 @@ def test_run_once_exits_nonzero_when_a_ticket_left_open_by_a_failed_close(
     assert "OMN-2" in captured.out  # the other ticket still ran
     assert "done_write_refused" in captured.err  # the failure is named
     assert rc != 0, "a run that left a ticket open must not report success"
+
+
+NODE = "LinearTicketNode"
+BUS_CALL = "BusTicketCall"
+# The one function that builds the bus call for the closer (OMN-28562): it takes the lane and the approval reader.
+COMPOSITION = "closer_ticket_call"
+
+
+def _last_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    return node.attr if isinstance(node, ast.Attribute) else ""
+
+
+def _over_the_bus_call(call: ast.Call) -> bool:
+    """The first argument is built on the spot by the composition function, with no stand-in passed to it."""
+    runner = call.args[0] if call.args else None
+    return (
+        isinstance(runner, ast.Call)
+        and _last_name(runner.func) == COMPOSITION
+        and all(isinstance(arg, ast.Name) for arg in runner.args)
+        and not runner.keywords
+    )
+
+
+def _is_the_composed_call(call: ast.Call) -> bool:
+    """Exactly the lane it was given, the given reader or the strict one, and no write without a claim."""
+    given = {k.arg: k.value for k in call.keywords}
+    if call.args or set(given) != {"bus_lane", "approval", "claim_required"}:
+        return False
+    approval, claim = given["approval"], given["claim_required"]
+    return (
+        ast.unparse(given["bus_lane"]) == "bus_lane"
+        and isinstance(approval, ast.BoolOp)
+        and isinstance(approval.op, ast.Or)
+        and ast.unparse(approval)
+        == "approval or StrictApprovalReader(bus_lane=bus_lane)"
+        and isinstance(claim, ast.Constant)
+        and claim.value is True
+    )
+
+
+def _constructions(source: str) -> list[int]:
+    """Lines that build the bus call anywhere but in the composition function, or build it there another way."""
+    tree = ast.parse(source)
+    allowed = {
+        id(call)
+        for function in ast.walk(tree)
+        if isinstance(function, ast.FunctionDef) and function.name == COMPOSITION
+        for statement in function.body
+        if isinstance(statement, ast.Return)
+        and isinstance(call := statement.value, ast.Call)
+        and _is_the_composed_call(call)
+    }
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and _last_name(node.func) == BUS_CALL
+        and id(node) not in allowed
+    ]
+
+
+def _uses_past_the_bus_call(source: str) -> list[int]:
+    """Lines that build the ticket node over anything but the bus call, or hand its class on under another name."""
+    tree = ast.parse(source)
+    allowed: set[int] = set()
+    found: list[int] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign | ast.arg) and node.annotation:
+            allowed.update(id(part) for part in ast.walk(node.annotation))
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.returns:
+            allowed.update(id(part) for part in ast.walk(node.returns))
+        elif isinstance(node, ast.Call) and _last_name(node.func) == NODE:
+            if _over_the_bus_call(node):
+                allowed.add(id(node.func))
+        elif isinstance(node, ast.ImportFrom | ast.Import):
+            found += [
+                node.lineno
+                for name in node.names
+                if name.name in (NODE, BUS_CALL) and name.asname
+            ]
+    for node in ast.walk(tree):
+        named = _last_name(node) == NODE or (
+            isinstance(node, ast.Constant) and node.value == NODE
+        )
+        if named and id(node) not in allowed:
+            found.append(cast("ast.expr", node).lineno)
+    return found
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "LinearTicketNode(runner, d)",
+        "LinearTicketNode(run=runner, state_dir=d)",
+        "LinearTicketNode(run=BusTicketCall(), state_dir=d)",
+        "LinearTicketNode(BusTicketCall(call=fake), d)",
+        "LinearTicketNode(BusTicketCall(lane, 1.0, fake), d)",
+        "LinearTicketNode(BusTicketCall(**given), d)",
+        "LinearTicketNode(lambda p: BusTicketCall()(p), d)",
+        "sources.LinearTicketNode(runner, d)",
+        "build = LinearTicketNode",
+        "class Quiet(LinearTicketNode): pass",
+        "from m import LinearTicketNode as Tickets",
+        "from m import BusTicketCall as B",
+        "getattr(sources, 'LinearTicketNode')(runner, d)",
+    ],
+)
+def test_a_ticket_node_past_the_bus_call_is_found(source: str) -> None:
+    assert _uses_past_the_bus_call(source)
+
+
+def test_production_builds_the_ticket_node_over_the_bus_call_only() -> None:
+    """The stored approval of a live Done is asked in BusTicketCall: a node over another runner would write unasked."""
+    root = CLOSER_ROOT.parents[1]
+    texts = {p: p.read_text(encoding="utf-8") for p in root.rglob("*.py")}
+    naming = {p: t for p, t in texts.items() if NODE in t}
+    built = [
+        call
+        for text in naming.values()
+        for call in ast.walk(ast.parse(text))
+        if isinstance(call, ast.Call) and _last_name(call.func) == NODE
+    ]
+    assert built, "no production constructor was read, so nothing was judged"
+    found = {
+        str(p.relative_to(root)): lines
+        for p, t in naming.items()
+        if (lines := _uses_past_the_bus_call(t))
+    }
+    assert not found
+    composed = {p: t for p, t in texts.items() if f"def {COMPOSITION}" in t}
+    assert len(composed) == 1, "one composition function, in one file"
+    others = {
+        str(p.relative_to(root)): lines
+        for p, t in texts.items()
+        if BUS_CALL in t and (lines := _constructions(t))
+    }
+    assert not others
+
+
+GOOD_COMPOSITION = (
+    "def closer_ticket_call(bus_lane, approval=None):\n"
+    "    return BusTicketCall(bus_lane=bus_lane, "
+    "approval=approval or StrictApprovalReader(bus_lane=bus_lane), claim_required=True)\n"
+)
+
+
+def test_the_composed_bus_call_is_the_one_construction() -> None:
+    assert _constructions(GOOD_COMPOSITION) == []
+
+
+@pytest.mark.parametrize(
+    ("written", "planted"),
+    [
+        ("claim_required=True", "claim_required=False"),
+        (", claim_required=True", ""),
+        ("approval or StrictApprovalReader(bus_lane=bus_lane)", "always_approved"),
+        ("approval or StrictApprovalReader(bus_lane=bus_lane)", "lambda: approve()"),
+        ("bus_lane=bus_lane, approval", "bus_lane='dev', approval"),
+        ("claim_required=True", "claim_required=True, call=fake"),
+        ("def closer_ticket_call", "def another_call"),
+    ],
+    ids=[
+        "claim-off",
+        "claim-default",
+        "approves-always",
+        "approves-by-lambda",
+        "lane-default",
+        "own-transport",
+        "another-function",
+    ],
+)
+def test_a_composition_that_disables_the_rule_is_found(
+    written: str, planted: str
+) -> None:
+    assert written in GOOD_COMPOSITION
+    assert _constructions(GOOD_COMPOSITION.replace(written, planted, 1))

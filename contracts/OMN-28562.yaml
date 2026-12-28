@@ -6,10 +6,10 @@ title: "The ticket closer reads its stored approval strictly, and one claim allo
 summary: >-
   The closer reads the approval from a declared store, else from the lane's settings topic, complete or not at all. The highest
   revision decides and anything unproven is unread, which writes nothing. A live close takes one claim of one ticket's grant
-  by one compare-and-write. The claimed run writes nothing; the starter commits the claim to sending and sends once in the
-  same call, and a claim with no completed answer stays sending. Only the projection's exact keyless notice is passed over.
-  AC6 stays open for a second reader.
-delivers: [AC1, AC2, AC3, AC4, AC5, AC7, AC8]
+  by one compare-and-write, under one bus lane and the stored limits read before it. The claimed run writes nothing; the
+  starter reads the ticket and grant again, commits the claim to sending and sends once, and only a bus that did not open
+  gives the grant back. Only the projection's exact keyless notice is passed over. AC6 stays open for a second reader.
+delivers: [AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -130,6 +130,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k one_claim_one_request
+        cwd: .
+  - id: dod-omn28562-one-request-at-the-starter
+    description: >-
+      close-once run as an operator runs it, against stand-ins below the ticket call and for the Temporal client: one
+      request, none for a missing lane or unread limits, none again after any failure not proved to be before the send.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k one_claim_one_request_at_the_starter
         cwd: .
   - id: dod-omn28562-genuine-notice
     description: The exact projection notice cases of the strict approval read.

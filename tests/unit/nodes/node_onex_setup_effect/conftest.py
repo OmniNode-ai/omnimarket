@@ -8,11 +8,15 @@ other ``onex setup`` test modules in this folder request them by name.
 
 from __future__ import annotations
 
+import os
+import shutil
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from omnibase_core.models.event_bus.model_run_node_hosted import ModelRunNodeHosted
 
+from tests.shipped_stack_guard import ShippedStackGuard
 from tests.unit.nodes.node_onex_setup_effect.test_onex_setup_model_step import (
     home,
     recorder,
@@ -132,6 +136,25 @@ def _a_person_is_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli_tui, "signed_in_account", lambda: "person@example.test")
     # Tests run as the beta install, the one that asks for a sign-in.
     monkeypatch.setattr(cli_tui, "sign_in_required", lambda: True, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def shipped_stack_guard(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[ShippedStackGuard]:
+    """No test here starts or changes the shipped stack on the machine that runs it
+    (OMN-26620). A test that asks is refused and fails: it must fake compose
+    (``cli_stack.run_compose``)."""
+    guard = ShippedStackGuard(tmp_path_factory.mktemp("stack-guard"))
+    guard.write()
+    monkeypatch.setenv(guard.real_docker_env, shutil.which("docker") or "")
+    monkeypatch.setenv("PATH", f"{guard.folder}{os.pathsep}{os.environ['PATH']}")
+    yield guard
+    refused = guard.take_refusals()
+    assert not refused, (
+        "this test asked docker to start or change the shipped onex-self-hosted stack; "
+        f"fake cli_stack.run_compose in it: {refused}"
+    )
 
 
 def pytest_collection_modifyitems(

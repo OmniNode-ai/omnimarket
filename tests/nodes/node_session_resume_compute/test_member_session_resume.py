@@ -29,7 +29,7 @@ pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[3]
 IDENTITY = REPO / "tests" / "fixtures" / "team_identity" / "valid.yaml"
-LEDGER = REPO / "tests" / "fixtures" / "session_recovery" / "ROLLING_WORK_LEDGER.md"
+LEDGER = REPO / "tests" / "fixtures" / "session_recovery" / "work_ledger_rows.md"
 T0 = "2026-10-29T09:00:00Z"
 SINCE = "2026-10-29T00:00:00Z"
 NOW = "2026-10-29T10:00:00Z"
@@ -50,14 +50,14 @@ def env(tmp_path: Path) -> dict[str, Any]:
     roots = tmp_path / "roots"
     (roots / "team_identity").mkdir(parents=True)
     shutil.copyfile(IDENTITY, roots / "team_identity" / "overlay.yaml")
-    ledger = tmp_path / "ledger" / "ROLLING_WORK_LEDGER.md"
-    ledger.parent.mkdir()
-    shutil.copyfile(LEDGER, ledger)
-    return {"overlay_roots": [str(roots)], "ledger_path": str(ledger)}
+    return {"overlay_roots": [str(roots)]}
 
 
 def run(
-    env: dict[str, Any], claims: list[dict[str, str]], **fields: Any
+    env: dict[str, Any],
+    claims: list[dict[str, str]],
+    appended: tuple[str, ...] = (),
+    **fields: Any,
 ) -> ModelSessionResumeResult:
     request = ModelSessionResumeRequest.model_validate(
         {
@@ -69,7 +69,7 @@ def run(
             **fields,
         }
     )
-    rows = Path(env["ledger_path"]).read_text(encoding="utf-8").splitlines()
+    rows = [*LEDGER.read_text(encoding="utf-8").splitlines(), *appended]
     return HandlerSessionResume(rows_reader=lambda _since: rows).handle(request)
 
 
@@ -271,17 +271,16 @@ def test_operator_session_behaves_as_before(env: dict[str, Any]) -> None:
 
 
 def test_close_and_supersede_rows_close_claims(env: dict[str, Any]) -> None:
-    ledger = Path(env["ledger_path"])
-    with ledger.open("a", encoding="utf-8") as handle:
-        handle.write(
-            "2026-10-29T09:10:00Z | CLAIM | lane=lane-a-r | principal=fixture-member-a-dev | "
-            "ticket=OMN-9000003 | parent=sess-a | supersedes-claim=2026-10-29T08:05:00Z-lane-a | "
-            "worktree=none | relaunch\n"
-            "2026-10-29T09:11:00Z | TERMINAL | lane=child-a | closed-by=sess-a | "
-            "closes-CLAIM=2026-10-29T08:06:00Z-child-a | ticket=OMN-9000005 | outcome=released | "
-            "delegation=na:fixture | released\n"
-        )
-    lanes = {item.lane for item in run(env, MEMBER_A, operation="dangling").dangling}
+    appended = (
+        "2026-10-29T09:10:00Z | CLAIM | lane=lane-a-r | principal=fixture-member-a-dev | "
+        "ticket=OMN-9000003 | parent=sess-a | supersedes-claim=2026-10-29T08:05:00Z-lane-a | "
+        "worktree=none | relaunch",
+        "2026-10-29T09:11:00Z | TERMINAL | lane=child-a | closed-by=sess-a | "
+        "closes-CLAIM=2026-10-29T08:06:00Z-child-a | ticket=OMN-9000005 | outcome=released | "
+        "delegation=na:fixture | released",
+    )
+    result = run(env, MEMBER_A, appended, operation="dangling")
+    lanes = {item.lane for item in result.dangling}
     assert "lane-a" not in lanes
     assert "child-a" not in lanes
     assert "lane-a-r" in lanes

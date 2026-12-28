@@ -45,6 +45,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -97,6 +98,10 @@ from omnimarket.handlers.ticket_read_copies import (
 )
 from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
+from omnimarket.models.model_requirement_report import (
+    EnumRequirementReportStatus,
+    ModelRequirementReport,
+)
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketRequest,
@@ -748,6 +753,10 @@ class LinearTicketHttpGateway:
             raise _LinearGraphQLError(f"Linear GraphQL error: {data['errors']}")
         return data
 
+    def read_document(self, query: str, variables: dict[str, object]) -> Any:
+        """One query answered whole; an error list beside data raises (OMN-28668)."""
+        return self._post(query, variables)
+
     def viewer_id(self) -> str:
         """The Linear user id this credential writes as (OMN-20355)."""
         viewer = self._post(_VIEWER_QUERY, {}).get("data", {}).get("viewer", {})
@@ -1090,7 +1099,9 @@ class HandlerCreateTicket:
         lane_id: str | None = None,
         require_description_stamp: bool = False,
         read_copies: TicketReadCopies | None = None,
+        requirement_reporter: Callable[[str], ModelRequirementReport] | None = None,
     ) -> None:
+        self._injectable_requirement_reporter = requirement_reporter
         self._copies = read_copies or SHARED_TICKET_READ_COPIES
         self._lane_id = lane_id
         self._require_description_stamp = require_description_stamp
@@ -1211,6 +1222,23 @@ class HandlerCreateTicket:
 
         return CoreTicketGuard(lane)
 
+    def _requirement_report(self, description: str) -> ModelRequirementReport:
+        """The closer's reading of *description*; a report that cannot be made never stops a create."""
+        try:
+            read = self._injectable_requirement_reporter
+            if read is None:
+                from omnimarket.nodes.node_sprint_closer_effect import (
+                    report_requirements,
+                )
+
+                read = report_requirements
+            return read(description)
+        except Exception as exc:
+            return ModelRequirementReport(
+                status=EnumRequirementReportStatus.READER_UNAVAILABLE,
+                unavailable_reason=type(exc).__name__,
+            )
+
     def _get_lane_intake_policy(self) -> ModelLaneIntakePolicy:
         if self._injectable_lane_intake_policy is not None:
             return self._injectable_lane_intake_policy
@@ -1288,7 +1316,28 @@ class HandlerCreateTicket:
             EnumTicketOperation.REPAIR_PROJECT,
         ):
             return self._project_operation(request)
-        return self._create(request)
+        if request.operation is EnumTicketOperation.CREATE:
+            return self._create(request)
+        # Named, never filed: an operation served elsewhere must not create a ticket.
+        return ModelCreateTicketResult(
+            status="refused",
+            ok=False,
+            refusal=f"operation_not_served: {request.operation}",
+        )
+
+    def document_query(self, query: str, variables: dict[str, object]) -> Any:
+        """One read-only tracker query under this node's rate-limit marks (OMN-28668)."""
+        blocked = self._copies.blocked_until()
+        if blocked is not None:
+            raise TicketRateLimitedError(blocked)
+        gateway = LinearTicketHttpGateway(self._linear_api_key())
+        try:
+            return gateway.read_document(query, variables)
+        except urllib.error.HTTPError as exc:
+            # Linear also names a rate limit in the body of a 400.
+            if is_rate_limit(exc) or (exc.code == 400 and b"RATELIMITED" in exc.read()):
+                raise self._note_rate_limit(exc) from exc
+            raise
 
     def _drop_copies(self, request: ModelCreateTicketRequest) -> None:
         """A write through the node drops the copy; one naming no ticket drops them all."""
@@ -1690,6 +1739,7 @@ class HandlerCreateTicket:
             team=request.team,
             ticket_status=snapshot.ticket_status,
             assignee=snapshot.assignee,
+            assignee_id=snapshot.assignee_id,
             chain_read=snapshot.chain_read,
             parent_id=snapshot.parent_id,
             project_id=snapshot.project_id,
@@ -1991,6 +2041,7 @@ class HandlerCreateTicket:
                 read=True,
                 ticket_status=snapshot.ticket_status,
                 assignee=snapshot.assignee,
+                assignee_id=snapshot.assignee_id,
                 title=snapshot.title,
                 ticket_url=snapshot.ticket_url,
                 chain_read=snapshot.chain_read,
@@ -2201,7 +2252,14 @@ class HandlerCreateTicket:
 
         if request.dry_run:
             if preview is not None:
-                return preview.model_copy(update={"guard_path": guard_path})
+                return preview.model_copy(
+                    update={
+                        "guard_path": guard_path,
+                        "requirement_report": self._requirement_report(
+                            preview.description_body
+                        ),
+                    }
+                )
             return ModelCreateTicketResult(
                 status="dry_run",
                 route="free_text",
@@ -2209,6 +2267,7 @@ class HandlerCreateTicket:
                 team=request.team,
                 guard_path=guard_path,
                 description_body=description,
+                requirement_report=self._requirement_report(description),
                 dry_run=True,
             )
 
@@ -2226,11 +2285,18 @@ class HandlerCreateTicket:
                 raise RuntimeError(
                     "the Linear gateway does not support typed draft creation"
                 )
-            return draft_create.create(
+            created = draft_create.create(
                 client,
                 assignee_id=assignee_id,
                 label_names=[intake.label],
                 guard_final=guard_description,
+            )
+            return created.model_copy(
+                update={
+                    "requirement_report": self._requirement_report(
+                        created.description_body
+                    )
+                }
             )
 
         is_seam, interfaces = _detect_seam(request.title, request.description)
@@ -2268,6 +2334,7 @@ class HandlerCreateTicket:
             description_sha256_before=_sha256(""),
             description_sha256_after=_sha256(description),
             lines_added=description.split("\n") if description else [],
+            requirement_report=self._requirement_report(description),
             dry_run=False,
         )
 

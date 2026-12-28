@@ -223,6 +223,37 @@ def test_golden_a_scripted_host_gives_the_loaded_controller_facts() -> None:
     }
 
 
+def test_golden_only_declared_bot_authors_are_named_as_ours() -> None:
+    prs = {
+        "r#1": {"facts": {"author": "our-bot[bot]", "author_is_bot": True}},
+        "r#2": {"facts": {"author": "vendor-bot[bot]", "author_is_bot": True}},
+        "r#3": {"facts": {"author": "alice", "author_is_bot": False}},
+    }
+    source = ScriptedTickFactsSource(
+        files={
+            "/w/state.json": json.dumps({"prs": prs}),
+            "/f.json": '{"default_per_hour": 1, "per_repo": {"r": 3}}',
+        },
+        programs={"launchctl": "unused"},
+    )
+    request = ModelThroughputTickFactsRequest(
+        now="2026-11-14T05:00:00Z",
+        landing_state_dir="/l",
+        watcher_state_path="/w/state.json",
+        floors_path="/f.json",
+        state_dir="/s",
+        open_basis="b",
+    )
+    facts = (
+        HandlerThroughputTickFacts(
+            source, write_logins=lambda: frozenset({"Our-Bot", "alice"})
+        )
+        .handle(request)
+        .facts.model_dump(exclude_unset=True)
+    )
+    assert facts["our_bot_logins"] == ["our-bot[bot]"]
+
+
 def test_error_chain_every_unreadable_source_is_its_error_text_not_a_raise() -> None:
     source = ScriptedTickFactsSource(
         files={
