@@ -4,8 +4,8 @@
 
 The cluster is read with list calls only: the pods, deployments and replicasets of the one namespace the settings
 store names. A workload's serving pods are reached by id through Deployment, ReplicaSet and pod, so a pod of an
-earlier ReplicaSet that still runs is among them. Each image is read by the digest the pod reports, and every manifest
-and config is checked against its own digest. The set of generations, pod ids and images is read again after the
+earlier ReplicaSet that still runs is among them. Each image is read by the digest the pod reports, through
+``ProtocolImageLabels``. The set of generations, pod ids and images is read again after the
 labels. A cluster that was not read is ``unread`` on the observation, never an empty set; an unread setting raises
 ``RunningImageSettingUnreadError``.
 """
@@ -18,13 +18,16 @@ import subprocess
 from collections.abc import Mapping
 from typing import Any
 
+from omnibase_core.container import ModelONEXContainer
+from omnibase_core.errors.error_service_resolution import ServiceResolutionError
+
 from omnimarket.handlers.lab_dev_build_decision import LabDevBuildError
-from omnimarket.handlers.lab_dev_build_reads import HttpImageTagSource, make_fetch
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
     read_registry_address,
     read_running_image_settings,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
+    ModelImageLabelsReadRequest,
     ModelImageRead,
     ModelPodRead,
     ModelRunningBuildObservation,
@@ -34,6 +37,9 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build impor
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer_running_image import (
     ModelExpectedWorkload,
     ModelSprintCloserRunningImage,
+)
+from omnimarket.nodes.node_sprint_closer_effect.protocols.protocol_image_labels import (
+    ProtocolImageLabels,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -49,32 +55,6 @@ _UNREADABLE = (
     TypeError,
     LabDevBuildError,
 )
-
-
-class _ImageByDigest(HttpImageTagSource):
-    """The labels behind one digest; the digest of every manifest and config is the one of its bytes."""
-
-    def labels_behind(self, repository: str, digest: str) -> tuple[dict[str, str], ...]:
-        """The labels of each runnable manifest: the image itself, or every platform of an index."""
-        top = self._pinned_document(repository, "manifests", digest)
-        images = [top]
-        children = top.get("manifests")
-        if isinstance(children, list):
-            images = [
-                self._pinned_document(repository, "manifests", child["digest"])
-                for child in children
-                if (child.get("annotations") or {}).get("vnd.docker.reference.type")
-                != "attestation-manifest"
-            ]
-        if not images:
-            raise LabDevBuildError("no runnable manifest")
-        found: list[dict[str, str]] = []
-        for image in images:
-            config: Any = image["config"]
-            blob: Any = self._pinned_document(repository, "blobs", config["digest"])
-            labels = blob["config"].get("Labels") or {}
-            found.append({str(key): str(value) for key, value in labels.items()})
-        return tuple(found)
 
 
 def _listed(
@@ -245,20 +225,43 @@ def _serving(
     return workloads, tuple(sorted(facts)), listed
 
 
-def _read_image(registry: _ImageByDigest, image: str) -> ModelImageRead:
-    repository, at, digest = image.rpartition("@")
+def _read_image(
+    labels: ProtocolImageLabels, address: str, timeout: int, image: str
+) -> ModelImageRead:
+    _, at, digest = image.rpartition("@")
     if not at or not digest.startswith("sha256:"):
         return ModelImageRead(image=image, reason="the pod names no image digest")
-    try:
-        return ModelImageRead(
-            image=image, labels=registry.labels_behind(repository, digest)
+    read = labels.handle(
+        ModelImageLabelsReadRequest(
+            registry_address=address, timeout_seconds=timeout, image=image
         )
-    except _UNREADABLE as exc:
-        return ModelImageRead(image=image, reason=str(exc)[:200])
+    )
+    if read.image != image:
+        return ModelImageRead(
+            image=image, reason=f"the labels answer names another image: {read.image}"
+        )
+    return read
 
 
 class HandlerRunningBuildRead:
-    """Reads the settings, then the expected workloads and the labels of their images, each time it is called."""
+    """Reads the settings, then the expected workloads and the labels of their images, each time it is called.
+
+    The labels are read by the ``ProtocolImageLabels`` its container holds. With no container, or none registered,
+    the reading is ``unread``.
+    """
+
+    def __init__(self, container: ModelONEXContainer | None) -> None:
+        self._container = container
+
+    def _labels(self) -> ProtocolImageLabels | None:
+        if self._container is None:
+            return None
+        key: Any = ProtocolImageLabels
+        try:
+            found: ProtocolImageLabels = self._container.get_service(key)
+        except ServiceResolutionError:
+            return None
+        return found
 
     def handle(
         self, request: ModelRunningBuildReadRequest
@@ -268,7 +271,11 @@ class HandlerRunningBuildRead:
             request.registry_setting_name, request.registry_setting_folder
         )
         timeout = request.timeout_seconds
-        registry = _ImageByDigest(address, make_fetch(timeout))
+        labels = self._labels()
+        if labels is None:
+            return ModelRunningBuildObservation(
+                unread="the image labels were not read: no container gave a ProtocolImageLabels"
+            )
         try:
             workloads, first, listed = _serving(record, timeout)
             run = dict.fromkeys(
@@ -277,7 +284,9 @@ class HandlerRunningBuildRead:
                 for pod in row.pods
                 for image in pod.images.values()
             )
-            images = tuple(_read_image(registry, image) for image in run)
+            images = tuple(
+                _read_image(labels, address, timeout, image) for image in run
+            )
             _, second, _ = _serving(record, timeout)
             unrecorded = _unrecorded(
                 listed,

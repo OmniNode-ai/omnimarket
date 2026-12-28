@@ -9,13 +9,12 @@ cases give the typed observation to the decision handler; their expected lines w
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import subprocess
-import urllib.request
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from pydantic import SecretStr
 
@@ -73,9 +72,13 @@ class _Registry:
             },
         )
 
-    def urlopen(self, request: urllib.request.Request, **_options: Any) -> Any:
-        kind, ref = request.full_url.split("/")[-2:]
-        return io.BytesIO(self.answers[f"{kind}/{ref}"])
+    def get(self, url: str, **_options: Any) -> httpx.Response:
+        kind, ref = url.split("/")[-2:]
+        return httpx.Response(
+            200,
+            content=self.answers[f"{kind}/{ref}"],
+            request=httpx.Request("GET", url),
+        )
 
 
 def _labels(commit: str | None) -> dict[str, str]:
@@ -247,7 +250,7 @@ class _World:
             delegation_scenario_settings.SecretStoreSettingsReader, "read", secret
         )
         monkeypatch.setattr(subprocess, "run", run)
-        monkeypatch.setattr(urllib.request, "urlopen", self.registry.urlopen)
+        monkeypatch.setattr(httpx, "get", self.registry.get)
 
     def image(self, commit: str | None) -> str:
         return _reference(self.registry.image(_labels(commit)))
@@ -805,6 +808,9 @@ def _ticket_holds(home: Path, overlay: Any, decision: Any = None) -> Any:
     from omnimarket.nodes.node_sprint_closer_effect.handlers import (
         handler_running_build_decision as handlers,
     )
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_image_labels_read import (
+        HandlerImageLabelsRead,
+    )
     from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read import (
         HandlerRunningBuildRead,
     )
@@ -812,6 +818,7 @@ def _ticket_holds(home: Path, overlay: Any, decision: Any = None) -> Any:
     declared = {"timeout_seconds": 1, "registry_setting_folder": "/invented"}
     return handlers.running_workloads(
         HandlerRunningBuildRead,
+        HandlerImageLabelsRead,
         decision or handlers.HandlerRunningBuildDecision,
         handlers.HandlerRunningBuildHolds,
         declared,
@@ -857,3 +864,139 @@ def test_running_build_covers_every_workload_built_on_merge_in_every_workload_ru
     tmp_path: Path, repository: str
 ) -> None:
     assert _built_on_holds(tmp_path, repository, second_is_new=True) == []
+
+
+def _labels_answering(monkeypatch: pytest.MonkeyPatch, change: dict[str, Any]) -> None:
+    """The labels effect answers as it did, with ``change`` applied to what it passes on."""
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_image_labels_read import (
+        HandlerImageLabelsRead,
+    )
+
+    real = HandlerImageLabelsRead.handle
+
+    def answer(handler: Any, request: Any) -> Any:
+        return real(handler, request).model_copy(update=change)
+
+    monkeypatch.setattr(HandlerImageLabelsRead, "handle", answer)
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        f"{REPOSITORY}@{_sha(b'another digest')}",
+        f"invented/other@{_sha(b'another repository')}",
+    ],
+    ids=["wrong_digest", "another_repository"],
+)
+def test_running_build_covers_every_workload_holds_on_labels_of_another_image(
+    world: _World, monkeypatch: pytest.MonkeyPatch, image: str
+) -> None:
+    _labels_answering(monkeypatch, {"image": image})
+    _holds(world, "names another image")
+
+
+@pytest.mark.parametrize(
+    ("answer", "named"),
+    [
+        (httpx.RemoteProtocolError("peer closed connection"), "cannot read"),
+        (503, "cannot read"),
+        (b'{"schemaVersion": 2', "mismatch"),
+    ],
+    ids=["cut", "refused", "short_body"],
+)
+def test_running_build_covers_every_workload_holds_on_an_unreadable_registry_answer(
+    world: _World, monkeypatch: pytest.MonkeyPatch, answer: Any, named: str
+) -> None:
+    def get(url: str, **_options: Any) -> httpx.Response:
+        if isinstance(answer, Exception):
+            raise answer
+        status, body = (answer, b"") if isinstance(answer, int) else (200, answer)
+        return httpx.Response(status, content=body, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", get)
+    _holds(world, named)
+
+
+@pytest.mark.parametrize("container", ["none", "empty"])
+def test_running_build_covers_every_workload_is_unread_without_the_labels_effect(
+    world: _World, container: str
+) -> None:
+    from omnibase_core.container import ModelONEXContainer
+
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read import (
+        HandlerRunningBuildRead,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
+        ModelRunningBuildReadRequest,
+    )
+
+    handler = HandlerRunningBuildRead(
+        None if container == "none" else ModelONEXContainer()
+    )
+    observed = handler.handle(
+        ModelRunningBuildReadRequest(
+            timeout_seconds=1,
+            registry_setting_name="INVENTED_ADDRESS",
+            registry_setting_folder="/invented",
+        )
+    )
+    assert "ProtocolImageLabels" in (observed.unread or "")
+    assert (observed.labels, observed.workloads, observed.images) == (None, (), ())
+    assert world.cluster.commands == []
+
+
+def test_running_build_covers_every_workload_reads_with_the_handed_in_labels_effect(
+    world: _World,
+) -> None:
+    from omnibase_core.container import ModelONEXContainer
+    from omnibase_core.utils.util_run_coro_sync import run_coro_sync
+
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_image_labels_read import (
+        HandlerImageLabelsRead,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read import (
+        HandlerRunningBuildRead,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
+        ModelRunningBuildReadRequest,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.protocols.protocol_image_labels import (
+        ProtocolImageLabels,
+    )
+
+    container = ModelONEXContainer()
+    key: Any = ProtocolImageLabels
+    run_coro_sync(
+        container.service_registry.register_instance(
+            interface=key, instance=HandlerImageLabelsRead()
+        )
+    )
+    observed = HandlerRunningBuildRead(container).handle(
+        ModelRunningBuildReadRequest(
+            timeout_seconds=1,
+            registry_setting_name="INVENTED_ADDRESS",
+            registry_setting_folder="/invented",
+        )
+    )
+    assert not observed.unread
+    assert observed.labels == _labels(world.merge)
+
+
+def test_running_build_covers_every_workload_index_attestation_entry_is_left_out(
+    world: _World,
+) -> None:
+    attestation = {
+        "digest": _sha(b"never stored"),
+        "annotations": {"vnd.docker.reference.type": "attestation-manifest"},
+    }
+    index = world.registry._put(
+        "manifests",
+        {
+            "schemaVersion": 2,
+            "mediaType": INDEX,
+            "manifests": [{"digest": world.good}, attestation],
+        },
+    )
+    for container in ("server", "proxy"):
+        world.cluster.set_image(EFFECTS, container, _reference(index))
+    _closes(world)

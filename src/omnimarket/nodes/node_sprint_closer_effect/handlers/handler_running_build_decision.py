@@ -14,7 +14,7 @@ as before, as are all of them when no workload was observed.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -47,6 +47,9 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build_holds
     ModelRunningBuildHoldsRequest,
     ProtocolRunningBuildDecision,
     ProtocolRunningBuildRead,
+)
+from omnimarket.nodes.node_sprint_closer_effect.protocols.protocol_image_labels import (
+    ProtocolImageLabels,
 )
 
 # The repository whose build the lab receipts are of: the one lab-pass entry the running images speak for.
@@ -305,7 +308,8 @@ def _ticket_holds(
 
 
 def running_workloads(
-    read: type[ProtocolRunningBuildRead],
+    read: Callable[[ModelONEXContainer], ProtocolRunningBuildRead],
+    labels: type[ProtocolImageLabels],
     decision: type[ProtocolRunningBuildDecision],
     holds: type[HandlerRunningBuildHolds],
     declared: Mapping[str, Any],
@@ -322,13 +326,19 @@ def running_workloads(
     run_coro_sync(
         container.service_registry.register_instance(interface=key, instance=decision())
     )
+    labels_key: Any = ProtocolImageLabels
+    run_coro_sync(
+        container.service_registry.register_instance(
+            interface=labels_key, instance=labels()
+        )
+    )
     reading = ModelRunningBuildReadRequest(
         timeout_seconds=declared["timeout_seconds"],
         registry_setting_name=registry_setting_name,
         registry_setting_folder=declared["registry_setting_folder"],
     )
     return {
-        "image_labels": partial(read().handle, reading),
+        "image_labels": partial(read(container).handle, reading),
         "running_holds": partial(_ticket_holds, holds(container), home, overlay),
     }
 

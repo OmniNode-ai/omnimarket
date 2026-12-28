@@ -75,6 +75,14 @@ handler_routing:
         module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read
       input_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build.ModelRunningBuildReadRequest
       output_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build.ModelRunningBuildObservation
+    # The labels behind one image digest: the one registry read, asked through ProtocolImageLabels.
+    - operation: image_labels_read
+      handler:
+        name: HandlerImageLabelsRead
+        module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_image_labels_read
+        handler_type: HTTP
+      input_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build.ModelImageLabelsReadRequest
+      output_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build.ModelImageRead
     - operation: running_build_decision
       handler:
         name: HandlerRunningBuildDecision

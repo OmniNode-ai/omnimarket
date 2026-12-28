@@ -20,6 +20,16 @@ class ModelImageRead(BaseModel):
     reason: str = ""
 
 
+class ModelImageLabelsReadRequest(BaseModel):
+    """One ``repository@digest`` to read, where the registry is and how long one answer is waited for."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    registry_address: str
+    timeout_seconds: int
+    image: str
+
+
 class ModelPodRead(BaseModel):
     """One serving pod of a workload: whether it is of the current ReplicaSet, and its image per container."""
 

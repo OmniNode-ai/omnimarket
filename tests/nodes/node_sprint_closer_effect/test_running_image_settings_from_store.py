@@ -7,14 +7,13 @@ settings store, the cluster command and the registry replaced at their seams.
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import subprocess
-import urllib.request
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import yaml
 from pydantic import SecretStr
@@ -174,13 +173,17 @@ class _Seam:
             manifest = put("manifests", {"config": {"digest": blob}})
             return f"invented.test/invented-image@{manifest}"
 
-        def urlopen(request: urllib.request.Request, **_options: Any) -> Any:
-            base, _, path = request.full_url.partition("/v2/")
+        def get(url: str, **_options: Any) -> httpx.Response:
+            base, _, path = url.partition("/v2/")
             seam.registries.append(base)
             if not seam.registry_answers:
-                raise OSError("no answer")
+                raise httpx.ConnectError("no answer")
             kind, ref = path.split("/")[-2:]
-            return io.BytesIO(seam.blobs[f"{kind}/{ref}"])
+            return httpx.Response(
+                200,
+                content=seam.blobs[f"{kind}/{ref}"],
+                request=httpx.Request("GET", url),
+            )
 
         def run(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
             if argv[1:2] != ["get"]:  # the closer's git reads are real
@@ -199,7 +202,7 @@ class _Seam:
         monkeypatch.setattr(
             delegation_scenario_settings.SecretStoreSettingsReader, "read", read
         )
-        monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+        monkeypatch.setattr(httpx, "get", get)
         monkeypatch.setattr(subprocess, "run", run)
         for name in RETIRED_NAMES:
             monkeypatch.delenv(name, raising=False)
