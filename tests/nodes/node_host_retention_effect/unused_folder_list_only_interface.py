@@ -82,7 +82,7 @@ Every constructor argument has a default, so the class is constructible with no 
 
 1. The handler, module and model names above; the operation entry carries no new topic requirement.
 2. `ReadRequest` is `ModelHostFolderReadRequest`; `host_name` and `overlay_file` are the retention request's own words.
-3. "Every path the row declares" is what the node's existing `_declared_paths(row)` returns (a cold store source glob is not one).
+3. "Every path the row declares" is what the node's settings reading returns for `declared_paths_of=row` (a cold store source glob is not one).
 4. "The host's declared package store" is every `uv_caches[].path` of the row.
 5. Result field names `parents`, `folders`, `reading_scope`, `folder_class`, `reason`, `device`, `inode`, `owner_uid`, `signature`.
 6. Process facts beyond the existing `ProcessReferences` are tested through `proc_root`, the name the node already uses for its

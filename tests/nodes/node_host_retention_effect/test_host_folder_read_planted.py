@@ -23,8 +23,14 @@ from omnimarket.nodes.node_host_retention_effect.handlers import (
 from omnimarket.nodes.node_host_retention_effect.handlers import (
     host_retention_ports as archive_port,
 )
+from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention_settings import (
+    HandlerHostRetentionSettings,
+)
 from omnimarket.nodes.node_host_retention_effect.models.model_host_folder_read import (
     ModelHostFolderReadRequest,
+)
+from omnimarket.nodes.node_host_retention_effect.models.model_host_retention_settings import (
+    ModelHostRetentionSettingsRequest,
 )
 from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention import (
     ProcessReferences,
@@ -437,6 +443,11 @@ def test_a_home_specifier_is_not_complete(tmp_path: Path) -> None:
 # --- lanes and runners --------------------------------------------------------------------------------------------
 
 
+def _row_of(path: str) -> Any:
+    request = ModelHostRetentionSettingsRequest(overlay_file=path)
+    return HandlerHostRetentionSettings().handle(request).overlay.hosts[0]
+
+
 def _lane_row(tmp_path: Path, *, runs: Path, receipts: Path) -> Any:
     path = overlay_file(
         tmp_path,
@@ -444,7 +455,7 @@ def _lane_row(tmp_path: Path, *, runs: Path, receipts: Path) -> Any:
         receipt_roots=[str(receipts)],
         **_no_path(tmp_path),
     )
-    return reading._rows(path)[0]
+    return _row_of(path)
 
 
 def _run_folder(runs: Path, lane: str, pid: str) -> Path:
@@ -480,7 +491,7 @@ def test_whole_lane_and_receipt_roots_are_complete(tmp_path: Path) -> None:
 
 def test_no_declared_lane_root_is_not_complete(tmp_path: Path) -> None:
     path = overlay_file(tmp_path, **_no_path(tmp_path))
-    row = reading._rows(path)[0]
+    row = _row_of(path)
 
     assert reading._read_lanes(row, _no_end()).not_read == [
         "no lane or receipt root is declared"

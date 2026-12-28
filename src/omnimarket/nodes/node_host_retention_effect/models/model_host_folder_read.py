@@ -18,7 +18,7 @@ class _Frozen(BaseModel):
 
 
 class ModelHostFolderReadRequest(_Frozen):
-    """What to read. ``parents`` empty means the parents of the paths the host's row declares."""
+    """What to read. ``overlay_file`` empty is the node's own road to its settings. ``parents`` empty means the parents of the paths the host's row declares."""
 
     host_name: str = Field(min_length=1)
     overlay_file: str = ""

@@ -33,21 +33,21 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol, cast
 
-import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.overlay_store.snapshot_document import (
     StoreSnapshotUnusableError,
+)
+from omnimarket.nodes.node_host_retention_effect.container.container_host_retention import (
+    HOST_RETENTION_SERVICES,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
     FilesystemUnitFiles,
     HostRetentionPorts,
     RetentionCleanupArchive,
-)
-from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_superseded import (
-    superseded_folders,
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_folder_read import (
     FolderResult,
@@ -66,6 +66,14 @@ from omnimarket.nodes.node_host_retention_effect.models.model_host_retention imp
     ModelHostRetentionOverlay,
     ModelRetentionBounds,
 )
+from omnimarket.nodes.node_host_retention_effect.models.model_host_retention_settings import (
+    ModelHostRetentionSettingsRequest,
+    RefusalError,
+)
+from omnimarket.nodes.node_host_retention_effect.protocols.protocol_host_retention_settings import (
+    SETTINGS_PROTOCOL,
+    ProtocolHostRetentionSettings,
+)
 from omnimarket.work_ledger_bus.bus import node_contract
 
 _DELIMITERS = "\\x00\\s\"'=:;,()<>|&\\[\\]"
@@ -76,6 +84,11 @@ _UNKNOWN_CLASS = "unknown"
 _NODE = "node_host_retention_effect"
 
 _Id = tuple[int, int]
+
+if TYPE_CHECKING:
+    from types import SimpleNamespace
+
+    from omnibase_core.container import ModelONEXContainer
 
 
 # --- the four decisions -------------------------------------------------------------------------------------------
@@ -1033,55 +1046,38 @@ def _expanded(path: str) -> str:
     return os.path.normpath(text)
 
 
-def _declared(row: ModelHostRetention) -> tuple[str, ...]:
-    """Every path the row declares, each as a whole absolute path; a cold store source glob is not one."""
-    paths = [age.root for age in row.age_classes]
-    for group in row.runner_groups:
-        for mount in group.mounts:
-            try:
-                paths.extend(mount.host_root_template.format(id=i) for i in group.ids)
-            except (KeyError, IndexError, ValueError, AttributeError):
-                raise _RefusedError(
-                    f"runner path {mount.host_root_template!r} is not a path template"
-                ) from None
-    paths.extend(cache.path for cache in row.uv_caches)
-    if row.cold_store is not None and row.cold_store.archive_target is not None:
-        paths.append(row.cold_store.archive_target)
-    for old in row.superseded_caches:
-        paths.extend(superseded_folders(old))
-    return tuple(_expanded(path) for path in paths)
-
-
-def _rows(overlay_file: str) -> tuple[ModelHostRetention, ...]:
-    """The host rows of the pinned overlay file; this read opens no other overlay source."""
-    if not overlay_file:
-        raise _RefusedError(
-            "this read takes a pinned overlay file: name it in overlay_file"
-        )
-    try:
-        document = yaml.safe_load(Path(overlay_file).read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
-        raise _RefusedError(
-            f"overlay {overlay_file} is unreadable ({type(exc).__name__})"
-        ) from None
-    return ModelHostRetentionOverlay.model_validate(document).hosts
-
-
 class HandlerHostFolderRead:
     """``handle(request) -> result``: list, size and judge the folders under the parents; write nothing."""
 
     def __init__(
         self,
+        container: ModelONEXContainer | SimpleNamespace = HOST_RETENTION_SERVICES,
         *,
         references: Callable[[], _ProcessReading | None] | None = None,
         ports: HostRetentionPorts | None = None,
         clock: Callable[[], float] = time.monotonic,
         proc_root: str = "/proc",
     ) -> None:
+        self._container = container
         self.references = references
         self.ports = ports
         self.clock = clock
         self.proc_root = proc_root
+
+    @property
+    def _settings(self) -> ProtocolHostRetentionSettings:
+        settings: ProtocolHostRetentionSettings = self._container.get_service(
+            SETTINGS_PROTOCOL
+        )
+        return settings
+
+    def _declared(self, row: ModelHostRetention) -> tuple[str, ...]:
+        """Every declared path as a whole absolute path; a use root that is not one is refused too."""
+        for root in (*row.lane_run_roots, *row.receipt_roots, *row.unit_roots):
+            _expanded(root)
+        request = ModelHostRetentionSettingsRequest(declared_paths_of=row)
+        paths = self._settings.handle(request).declared_paths
+        return tuple(_expanded(path) for path in paths)
 
     def handle(self, request: ModelHostFolderReadRequest) -> ModelHostFolderReadResult:
         budget = request.class_budget_seconds
@@ -1090,13 +1086,24 @@ class HandlerHostFolderRead:
             bounds = ModelRetentionBounds.model_validate(
                 node_contract(_NODE)["retention_bounds"]
             )
-            hosts = _rows(request.overlay_file)
+            row_read = self._settings.handle(
+                ModelHostRetentionSettingsRequest(
+                    overlay_file=request.overlay_file, written_host=request.host_name
+                )
+            )
+            hosts = cast(ModelHostRetentionOverlay, row_read.overlay).hosts
+            if row_read.home_written:
+                named = ", ".join(repr(path) for path in row_read.home_written)
+                raise _RefusedError(
+                    f"declared path {named} is written with '~', which names the home of whoever runs "
+                    "the read; declare the whole path"
+                )
             if len({one.name for one in hosts}) != len(hosts):
                 raise _RefusedError("a host is declared more than once in the overlay")
             row = next((one for one in hosts if one.name == request.host_name), None)
-            declared = () if row is None else _declared(row)
+            declared = () if row is None else self._declared(row)
             given = tuple(_expanded(path) for path in request.parents)
-        except (_RefusedError, ValidationError) as exc:
+        except (_RefusedError, RefusalError, ValidationError, NodeOverlayError) as exc:
             return ModelHostFolderReadResult(
                 host=request.host_name, status="refused", refusals=(str(exc),)
             )

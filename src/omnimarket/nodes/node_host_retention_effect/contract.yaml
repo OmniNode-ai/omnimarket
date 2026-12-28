@@ -62,6 +62,13 @@ handler_routing:
         module: omnimarket.nodes.node_host_retention_effect.handlers.handler_host_folder_read
       input_model: omnimarket.nodes.node_host_retention_effect.models.model_host_folder_read.ModelHostFolderReadRequest
       output_model: omnimarket.nodes.node_host_retention_effect.models.model_host_folder_read.ModelHostFolderReadResult
+    # The one reading of the node's settings, asked for by both operations above through their container.
+    - operation: read_settings
+      handler:
+        name: HandlerHostRetentionSettings
+        module: omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention_settings
+      input_model: omnimarket.nodes.node_host_retention_effect.models.model_host_retention_settings.ModelHostRetentionSettingsRequest
+      output_model: omnimarket.nodes.node_host_retention_effect.models.model_host_retention_settings.ModelHostRetentionSettings
 terminal_event: onex.evt.omnimarket.host-retention-completed.v1
 lab_proof_surface:
   runs_by: schedule
