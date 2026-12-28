@@ -465,6 +465,8 @@ class ModelHostRetention(_Frozen):
     ] = ()  # systemd unit directories: an entry a unit file names is never removed
     age_classes: tuple[ModelAgeClass, ...] = ()
     runner_groups: tuple[ModelRunnerGroup, ...] = ()
+    # Each direct child folder of a root is one runner folder; report only.
+    runner_roots: tuple[HostPath, ...] = ()
     uv_caches: tuple[ModelUvCache, ...] = ()
     docker_mount_guard: bool = (
         True  # keep any entry a running container bind-mounts (or holds a mount inside)
@@ -506,12 +508,13 @@ class ModelHostRetention(_Frozen):
         if (
             not self.age_classes
             and not self.runner_groups
+            and not self.runner_roots
             and not self.uv_caches
             and self.cold_store is None
             and not self.superseded_caches
         ):
             raise ValueError(
-                "at least one of age_classes, runner_groups, uv_caches, cold_store, superseded_caches must be non-empty"
+                "at least one of age_classes, runner_groups, runner_roots, uv_caches, cold_store, superseded_caches must be non-empty"
             )
         return self
 
@@ -603,6 +606,8 @@ class ModelRetentionBounds(_Frozen):
     runner_aside_remove_seconds: float | None = Field(
         default=None, gt=0, allow_inf_nan=False
     )
+    # The most the report of unmounted runner folders may spend of the runner_work budget.
+    runner_report_seconds: float = Field(gt=0, allow_inf_nan=False)
     cold_store: ModelColdStoreBound | None = None
     uv_evictable_buckets: dict[NonEmptyStr, ModelUvBucketBound] = Field(
         default_factory=dict
@@ -655,6 +660,14 @@ class ModelRetentionItem(_Frozen):
     reason: str = ""
     finished_by: Literal["", "ledger", "receipt_final", "receipt_dead", "marker"] = ""
     archived_to: str = ""
+
+
+class ModelUnmountedRunnerFolder(_Frozen):
+    """One folder under a declared runner root that no container mounts. A report only."""
+
+    path: NonEmptyStr
+    bytes: int | None = Field(default=None, ge=0)  # None: not sized
+    last_write: str = ""  # UTC; empty: not read
 
 
 class ModelRetentionKept(_Frozen):
@@ -764,6 +777,7 @@ class ModelHostRetentionResult(_Frozen):
     absent: tuple[str, ...] = ()
     error_details: tuple[ModelRetentionError, ...] = ()
     unreadable_process_count: int = 0
+    unmounted_runner_folders: tuple[ModelUnmountedRunnerFolder, ...] = ()
 
     @model_validator(mode="after")
     def status_consistency(self) -> Self:

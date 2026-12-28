@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC63: a delegation that runs in its caller's own process reads the customer-slot reserve from the
-  lane's snapshot store and names a slot outside it.
-delivers: ["AC63"]
+  This change delivers AC100: the host retention report names each folder under a declared runner root that no container
+  mounts, with its size and last write, and removes nothing.
+delivers: ["AC100"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -130,6 +130,11 @@ requirements:
     acceptance:
       - id: "AC62"
         statement: "AC62: isolated: node_gpu_power_caps_effect takes each card's limit from the settings record gpu_power_limits, over any number the units file carries, and refuses a card with no stored limit before any write -- falsifier: uv run pytest tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-unmounted-runner-folders"
+    statement: "A host names the runner folders no container mounts."
+    acceptance:
+      - id: "AC100"
+        statement: "AC100: isolated: node_host_retention_effect reports per host each runner folder under the declared runner roots that no container mounts, with size and last write, and removes nothing -- falsifier: uv run pytest tests/nodes/node_host_retention_effect -q -k unmounted_runner_folder names a planted unmounted folder and not a mounted one"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -368,4 +373,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-unmounted-runner-folders"
+    description: >-
+      Of two planted folders under a declared root, the unmounted one is named with size and last write and the mounted one
+      is not; nothing is removed; unreadable mounts name nothing; each is logged with its host. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC100"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_retention_effect -q --no-cov -p no:randomly -k unmounted_runner_folder"
         cwd: "."

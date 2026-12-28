@@ -7,7 +7,7 @@ name: node_host_retention_effect
 node_type: EFFECT_GENERIC
 version: 1.0.0
 lifecycle: experimental
-contract_version: {major: 1, minor: 7, patch: 0}
+contract_version: {major: 1, minor: 8, patch: 0}
 node_version: "1.0.0"
 runtime_profiles: []
 description: >-
@@ -28,7 +28,7 @@ description: >-
   PRE-COMMIT STORE: a hook repository folder of the pre-commit cache is removed when nothing under it changed inside
   keep_days and no live process names it, together with its row in the store's index under the store's lock. A dry run reads everything and removes
   nothing: it lists each entry it would remove with its bytes and the totals per class. SUPERSEDED CACHE: a row of `superseded_caches` names a folder (or one per id) of a cache layout no longer used; its name must be one the contract allows and it may not overlap a path the row still uses. It is listed, and removed only when the row says `remove: true`, no container (running or stopped) mounts it or a folder above or inside it, and no live process or unit file names it. A folder another user owns is emptied only by a container of the row's `remover_image` running as that owner, never as root. Never a docker volume, never a secret path,
-  never a symlink target. Every host, path, window and size is a row of the node overlay, never of this node.
+  never a symlink target. The runner_work class also names, report only, each folder under the host row's runner_roots that no container (running or stopped) mounts, with size and last write. Every host, path, window and size is a row of the node overlay, never of this node.
 input_model:
   name: ModelHostRetentionRequest
   module: omnimarket.nodes.node_host_retention_effect.models.model_host_retention
@@ -175,6 +175,8 @@ retention_bounds:
   runner_entry_measure_seconds: 60
   # Removing a 25 GiB uv cache on a busy disk took over six minutes, past the docker timeout of the row; what is left is removed by the next pass.
   runner_aside_remove_seconds: 900
+  # The most the report of unmounted runner folders spends; a folder not measured by then is named without a size.
+  runner_report_seconds: 120
   # The one sanctioned reader of the rolling work ledger (the bus-fed rows loader; it counts any file fallback itself). A terminal guard
   # runs this module and no other, and opens no ledger file: 720 hours is the loader's own window cap.
   terminal_loader: {module: omnimarket.nodes.node_ledger_rows_loader_effect, max_window_hours: 720}

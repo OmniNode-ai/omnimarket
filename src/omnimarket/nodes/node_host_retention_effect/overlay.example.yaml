@@ -87,6 +87,8 @@ hosts:
         root: ~/.local/state/omni/remote-lanes
         keep_days: 7
         archive: true
+    # runner_roots: report only; each direct child folder no container mounts is named with size and last write.
+    runner_roots: [/data/scratch/runners]
     runner_groups:
       - ids: ["1", "2", "3", "4", "5"]
         container_template: hp053-ci-runner-{id}
