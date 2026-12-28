@@ -13,11 +13,12 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import fnmatch
+import logging
 import os
 import re
 import stat
 import time
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -79,6 +80,7 @@ from omnimarket.nodes.node_host_retention_effect.models.model_host_retention imp
     ModelRunnerMount,
     ModelTerminalGuard,
     ModelTrimRule,
+    ModelUnmountedRunnerFolder,
     ModelUvBucketBound,
     ModelUvCache,
     ModelUvFreeDiskRule,
@@ -96,6 +98,7 @@ from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention
 )
 
 NODE_NAME = "node_host_retention_effect"
+_logger = logging.getLogger(__name__)
 OVERLAY_ENV = "ONEX_HOST_RETENTION_OVERLAY"
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 
@@ -1257,6 +1260,83 @@ def _declared_paths(row: ModelHostRetention) -> list[str]:
     return paths
 
 
+def _unmounted_runner_folders(
+    host: str,
+    roots: Sequence[str],
+    seconds: float,
+    mounts: set[str] | None,
+    out: _Pass,
+    clock: Callable[[], float],
+) -> tuple[ModelUnmountedRunnerFolder, ...]:
+    """Name each folder directly under a declared runner root that no container mounts. It removes nothing.
+
+    The report has its own time bound, so the eviction after it keeps the class budget. A folder not measured inside the
+    bound is still named, with no size and no time of last write.
+    """
+    if mounts is None:
+        out.errors.append("runner roots: container mounts unreadable")
+        return ()
+    real_mounts = {os.path.realpath(source) for source in mounts}
+    class_deadline = out.deadline
+    out.deadline = clock() + seconds
+    if class_deadline is not None:
+        out.deadline = min(out.deadline, class_deadline)
+    found: list[ModelUnmountedRunnerFolder] = []
+    try:
+        for root in roots:
+            if not os.path.lexists(root):
+                out.absent.append(root)
+                continue
+            try:
+                children = sorted(
+                    child
+                    for child in Path(root).iterdir()
+                    if not child.is_symlink() and child.is_dir()
+                )
+            except OSError as exc:
+                out.errors.append(f"{root}: cannot list runner root: {exc.strerror}")
+                continue
+            for child in children:
+                if _held_by_mount(child, mounts) or _held_by_mount(
+                    Path(os.path.realpath(child)), real_mounts
+                ):
+                    continue
+                size: int | None = None
+                last_write = ""
+                if not out.spent():
+                    try:
+                        newest = _scan(
+                            child,
+                            child.lstat().st_dev,
+                            float("inf"),
+                            spent=out.entry_spent(_ENTRY_SCAN_SECONDS),
+                        ).newest
+                    except (OSError, ScanBudgetSpentError):
+                        newest = float("inf")
+                    # Infinity: something under the folder was not read.
+                    if newest != float("inf"):
+                        last_write = datetime.fromtimestamp(newest, UTC).strftime(
+                            "%Y-%m-%dT%H:%M:%SZ"
+                        )
+                        size = _size_within_budget(child, out=out)
+                found.append(
+                    ModelUnmountedRunnerFolder(
+                        path=str(child), bytes=size, last_write=last_write
+                    )
+                )
+                # A warning, so the scheduled unit's journal names it with no logging set up.
+                _logger.warning(
+                    "unmounted runner folder host=%s path=%s bytes=%s last_write=%s",
+                    host,
+                    child,
+                    "unread" if size is None else size,
+                    last_write or "unread",
+                )
+    finally:
+        out.deadline = class_deadline
+    return tuple(found)
+
+
 class HandlerHostRetention:
     """``handle(request) -> result``: read the overlay row of the host and run one pass."""
 
@@ -1433,6 +1513,18 @@ class HandlerHostRetention:
                             out=out,
                         )
         out.deadline = total_deadline
+        unmounted_runner_folders = (
+            _unmounted_runner_folders(
+                request.host_name,
+                row.runner_roots,
+                bounds.runner_report_seconds,
+                ports.superseded.mount_sources(),
+                out,
+                self.clock,
+            )
+            if runs("runner_work") and row.runner_roots
+            else ()
+        )
         if runs("runner_work"):
             for group in row.runner_groups:
                 _runner_group(
@@ -1532,6 +1624,7 @@ class HandlerHostRetention:
                 absent=tuple(dict.fromkeys(out.absent)),
                 error_details=tuple(out.error_details),
                 unreadable_process_count=unreadable,
+                unmounted_runner_folders=unmounted_runner_folders,
             )
         return ModelHostRetentionResult(
             host=request.host_name,
@@ -1549,4 +1642,5 @@ class HandlerHostRetention:
             absent=tuple(dict.fromkeys(out.absent)),
             error_details=tuple(out.error_details),
             unreadable_process_count=unreadable,
+            unmounted_runner_folders=unmounted_runner_folders,
         )
