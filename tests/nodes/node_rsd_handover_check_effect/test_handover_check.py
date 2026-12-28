@@ -517,6 +517,30 @@ def test_bounded_minutes_a_red_is_named_although_another_part_ran_out_of_time(
     assert any(note.startswith("slow: did not finish") for note in result.notes)
 
 
+def test_bounded_minutes_repository_wide_checks_ci_returns_changes_on() -> None:
+    """The repository-wide tests and validators that turned handed-over changes red on CI run here."""
+    repositories = load_policy().repositories
+
+    listed = repositories["omnimarket"].tests
+    for path in (
+        "tests/ci/test_code_written_limit_list.py",
+        "tests/ci/test_repo_evidence_caller_workflow.py",
+        "tests/nodes/node_overlay_setting_set_effect/test_unsettable_record_omn28283.py",
+        "tests/test_omn24939_state_path_helper_ratchet.py",
+        "tests/test_omn21288_projection_writers_in_runtime.py",
+        "tests/test_metadata_schema.py",
+        "tests/contracts/test_omn24239_deleted_criteria_retired.py",
+        "tests/unit/nodes/node_onex_setup_effect/test_a23_lane4_one_name_omn26620.py",
+    ):
+        assert path in listed
+        assert (REPO_ROOT / path).is_file(), path
+    assert repositories["omnibase_infra"].commands["onex-validators"] == (
+        "{python}",
+        "scripts/validate.py",
+        "all",
+    )
+
+
 def test_bounded_minutes_the_version_2_steps_hand_off_on_cannot_check() -> None:
     steps = contract_default_settings().v2_steps
 
