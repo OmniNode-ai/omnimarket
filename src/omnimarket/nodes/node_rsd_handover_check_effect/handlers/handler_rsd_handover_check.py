@@ -123,12 +123,18 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.repository_tests i
     _names_of,
     is_test_file,
 )
+from omnimarket.nodes.node_rsd_handover_check_effect.services.run_facts_plugin import (
+    COUNT_FILE,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.services.run_facts_plugin import (
+    PROPERTY as _RAISED_PROPERTY,
+)
 from omnimarket.occ_contract_pin import canonical_ac_label
 
 # A part's name, its run and what it selects: a pass is remembered for exactly these.
 Part = tuple[str, Callable[[], list[Red]], Sequence[str]]
 # What the selection and the judging of a part mean; another one takes no earlier pass over.
-_SELECTION_VERSION = "selection-2"
+_SELECTION_VERSION = "selection-3"
 _NODES = "omnimarket.nodes."
 _RECORDED_READ_MODULE = (
     f"{_NODES}node_rsd_handover_check_effect.runtime_rsd_recorded_contract_read"
@@ -335,6 +341,9 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _NUMBER = re.compile(r"(?<![A-Za-z0-9_])\d+")
 # What differs between two runs of one failing assertion without being another assertion.
 _RUN_NOISE = re.compile(r"0x[0-9a-f]+|/[^\s'\"]*pytest-of-[^\s'\"]*")
+# The parts of a failure's text: a value that changes by the run stands between these.
+_TOKENS = re.compile(r"""([\s()\[\]{}<>'",=]+)""")
+_RUN_PLUGIN = "rsd_run_facts"
 # A process that ended this way never read the tree through.
 _CRASHED = ("Traceback (most recent call last)", "No module named")
 # pytest's exit codes of a run that finished: all passed, some failed, none collected.
@@ -400,6 +409,22 @@ def _cases(junit_xml: str, entry: str) -> list[ET.Element]:
 def _ran(case: ET.Element) -> bool:
     skipped = case.find("skipped")
     return skipped is None or skipped.get("type") == "pytest.xfail"
+
+
+def _only_the_run(here: str, there: str, here_again: str, there_again: str) -> bool:
+    """Whether every part in which two failure texts differ changes from run to run."""
+    head, base, head_2, base_2 = map(
+        _TOKENS.split, (here, there, here_again, there_again)
+    )
+    if len(head) != len(head_2) or len(base) != len(base_2):
+        # The shape of the text changes by the run, so the text decides nothing.
+        return True
+    if len(head) != len(base):
+        return False
+    return all(
+        h == b or h != h2 or b != b2
+        for h, b, h2, b2 in zip(head, base, head_2, base_2, strict=True)
+    )
 
 
 def new_findings(head: str, base: str, folders: Sequence[str]) -> tuple[str, ...]:
@@ -547,7 +572,9 @@ class ChangeRuns:
         required: Sequence[str] = (),
     ) -> list[Red]:
         """The given selectors in one process. Each ``required`` one must have run a test."""
-        code, output, xml = self._pytest(parts, files, parts.runner.root, parts.env)
+        code, output, xml, short = self._pytest(
+            parts, files, parts.runner.root, parts.env
+        )
         failed = list(dict.fromkeys(_FAILED_TEST.findall(output)))
         silent = [
             entry
@@ -556,8 +583,10 @@ class ChangeRuns:
         ]
         if not failed:
             ran = any(map(_ran, ET.fromstring(xml).iter("testcase"))) if xml else False
-            if code == 0 and ran and not silent:
+            if code == 0 and ran and not silent and not short:
                 return []
+            if short and code in _COMPARABLE:
+                raise CannotCheckError(f"pytest exited {code}: {short}")
             raise CannotCheckError(
                 f"pytest exited {code} and ran no test of {', '.join(silent or files)}"
                 if code in (0, 5)
@@ -565,6 +594,8 @@ class ChangeRuns:
                 f"{parts.runner.tail(output)}"
             )
         reds, open_ = self._against_base(parts, files, failed, xml)
+        if short or code not in _COMPARABLE:
+            open_.append(f"pytest exited {code}: {short or 'the run did not finish'}")
         if silent:
             open_.append(f"ran no test of {', '.join(silent)}")
         if open_:
@@ -594,6 +625,7 @@ class ChangeRuns:
         base_failed = set(_FAILED_TEST.findall(on_base))
         reds: list[Red] = []
         unconfirmed: list[str] = []
+        unlike: dict[str, tuple[str, str]] = {}
         for test in failed:
             file = test.split("::")[0]
             if file not in known:
@@ -613,25 +645,92 @@ class ChangeRuns:
                 if here is None or there_ is None:
                     unconfirmed.append(f"{test}: its failure text was not read")
                 elif here != there_:
-                    reds.append(
-                        Red(
-                            test,
-                            "fails here on another assertion than on the merge base\n"
-                            + self._own_text(parts, xml, test),
-                        )
-                    )
+                    unlike[test] = (here, there_)
                 else:
                     parts.notes.append(
                         f"{test}: red on the base too, not this change's"
                     )
+        by_run, not_read = self._by_the_run(parts, files, there, unlike, xml, base_xml)
+        unconfirmed += not_read
+        for test in unlike:
+            if test in by_run:
+                parts.notes.append(f"{test}: red on the base too, not this change's")
+            elif not any(entry.startswith(f"{test}: ") for entry in not_read):
+                reds.append(
+                    Red(
+                        test,
+                        "fails here on another assertion than on the merge base\n"
+                        + self._own_text(parts, xml, test),
+                    )
+                )
         return reds, unconfirmed
+
+    def _by_the_run(
+        self,
+        parts: ChangeParts,
+        files: Sequence[str],
+        there: Sequence[str],
+        unlike: Mapping[str, tuple[str, str]],
+        xml: str,
+        base_xml: str,
+    ) -> tuple[set[str], list[str]]:
+        """Of the reds whose two texts differ, those that differ only by the run.
+
+        Such a red raised the same class on the same line of the test file, and a second run of
+        each tree shows that the parts that differ are parts that change from run to run.
+        """
+        asked = {
+            test
+            for test in unlike
+            if self._raised(xml, test) == self._raised(base_xml, test)
+        }
+        if not asked:
+            return set(), []
+        asked_files = {test.split("::")[0] for test in asked}
+        head_again = self._pytest(
+            parts,
+            [s for s in files if s.split("::")[0] in asked_files],
+            parts.runner.root,
+            parts.env,
+        )[2]
+        with parts.lock:
+            why, _, base_again = self._base_tests(
+                parts, [s for s in there if s.split("::")[0] in asked_files]
+            )
+        same: set[str] = set()
+        not_read: list[str] = []
+        for test in unlike:
+            if test not in asked:
+                continue
+            here, there_ = unlike[test]
+            here_again, there_again = (
+                self._assertion(parts, report, test)
+                for report in (head_again, base_again)
+            )
+            if here_again is None or there_again is None:
+                not_read.append(
+                    f"{test}: {why or 'its failure text was not read a second time'}"
+                )
+            elif _only_the_run(here, there_, here_again, there_again):
+                same.add(test)
+        return same, not_read
+
+    @staticmethod
+    def _raised(junit_xml: str, test_id: str) -> list[str]:
+        """The class and the test file's line of each thing this test raised."""
+        return [
+            prop.get("value") or ""
+            for case in (junit_cases(junit_xml, test_id) if junit_xml else ())
+            for prop in case.iter("property")
+            if prop.get("name") == _RAISED_PROPERTY
+        ]
 
     def _base_tests(
         self, parts: ChangeParts, selectors: list[str]
     ) -> tuple[str, str, str]:
         """Why the base run did not complete ("" when it did), its output and its report."""
         env = self._base_env(parts, "tests")
-        code, output, xml = self._pytest(parts, selectors, parts.base_tree, env)
+        code, output, xml, short = self._pytest(parts, selectors, parts.base_tree, env)
         missing = _NOT_FOUND.findall(output)
         if missing:
             # A test the base does not have is "not there": ask again for the others.
@@ -640,9 +739,12 @@ class ChangeRuns:
             ]
             if not selectors:
                 return "", "", ""
-            code, output, xml = self._pytest(parts, selectors, parts.base_tree, env)
-        if code not in _COMPARABLE:
-            return f"the tests of the merge base did not complete (exit {code})", "", ""
+            code, output, xml, short = self._pytest(
+                parts, selectors, parts.base_tree, env
+            )
+        if code not in _COMPARABLE or short:
+            why = f"the tests of the merge base did not complete (exit {code})"
+            return f"{why}: {short}" if short else why, "", ""
         return "", output, xml
 
     @staticmethod
@@ -677,8 +779,15 @@ class ChangeRuns:
     @staticmethod
     def _pytest(
         parts: ChangeParts, tests: Sequence[str], tree: Path, env: Mapping[str, str]
-    ) -> tuple[int, str, str]:
+    ) -> tuple[int, str, str, str]:
+        """One run's exit code, output and report, and how it fell short of its tests."""
         report = parts.scratch / f"tests-{uuid4().hex}.xml"
+        plugins = parts.scratch / f"run-{uuid4().hex}"
+        plugins.mkdir()
+        plugin = Path(__file__).parents[1] / "services" / "run_facts_plugin.py"
+        (plugins / f"{_RUN_PLUGIN}.py").write_bytes(plugin.read_bytes())
+        record = plugins / COUNT_FILE
+        path = os.pathsep.join(filter(None, (str(plugins), env.get("PYTHONPATH"))))
         code, output = parts.runner.run(
             [
                 parts.python,
@@ -688,6 +797,8 @@ class ChangeRuns:
                 "-q",
                 "-p",
                 "no:cacheprovider",
+                "-p",
+                _RUN_PLUGIN,
                 *parts.checks.pytest_args,
                 # One file that cannot be imported must not keep every other test from running.
                 "--continue-on-collection-errors",
@@ -695,14 +806,27 @@ class ChangeRuns:
             ],
             "tests",
             cwd=tree,
-            env=env,
+            env={**env, "PYTHONPATH": path},
         )
         xml = report.read_text(encoding="utf-8") if report.is_file() else ""
-        return code, output, xml
+        if not record.is_file():
+            return code, output, xml, "the run recorded no count of its tests"
+        count = json.loads(record.read_text(encoding="utf-8"))
+        short = ""
+        if count["finished"] < count["collected"]:
+            short = (
+                f"{count['finished']} of {count['collected']} collected tests "
+                "have a result"
+            )
+        return code, output, xml, short
 
 
 class _UnreadListError(Exception):
     """The list the job was given could not be read, so nothing is judged."""
+
+
+class _ReadNotDoneError(_UnreadListError):
+    """A read the list needs did not complete: CANNOT-CHECK, not only a note."""
 
 
 class HandlerRsdHandoverCheck:
@@ -770,7 +894,10 @@ class HandlerRsdHandoverCheck:
         # The static checks run first and alone: they take seconds and name a contract fault
         # whatever the time limit leaves for the rest. The delivers comparison is the first of
         # them, so a contract the change left alone is compared too.
-        self._delivers_as_given(request, root / contract, contract, notes, unlisted)
+        uncompleted: list[str] = []
+        self._delivers_as_given(
+            request, root / contract, contract, notes, unlisted, uncompleted
+        )
         self._static_contract_checks(request.ticket, runner, contract, before)
         # An unread ticket is answered last: it hides no red of the other parts. The ticket
         # text is live, so this is read on every run and never taken over from an earlier one.
@@ -780,7 +907,6 @@ class HandlerRsdHandoverCheck:
         except CannotCheckError as exc:
             unread = exc
             notes.append(f"criteria drift: did not finish: {exc}")
-        uncompleted: list[str] = []
         if request.checks is None:
             name = repository_of(root) or "unresolved (no origin URL)"
             uncompleted.append(
@@ -976,13 +1102,14 @@ class HandlerRsdHandoverCheck:
         rel: str,
         notes: list[str],
         unlisted: list[str],
+        uncompleted: list[str],
     ) -> None:
         """NOT-READY when a given label is neither delivered nor named in ``delivered_by``.
 
         A ``delivered_by`` entry is the contract's claim and nothing here reads the change it
         names: the closing gate holds the Done write on it. A label delivered beyond the given
-        list is named in a note and never stops. Whatever cannot be read is a note and no
-        judgment.
+        list is named in a note and never stops. Whatever cannot be judged is a note; a read
+        that did not complete is also named in ``uncompleted``.
         """
         try:
             given, rows, claim_pr = _given_list(request, notes)
@@ -1028,11 +1155,15 @@ class HandlerRsdHandoverCheck:
                     ]
         except _UnreadListError as exc:
             notes.append(str(exc))
+            if isinstance(exc, _ReadNotDoneError):
+                uncompleted.append(str(exc))
             return
         except Exception as exc:  # a reader that raised read nothing
-            notes.append(
+            why = (
                 f"authorised list not read: the comparison raised {type(exc).__name__}"
             )
+            notes.append(why)
+            uncompleted.append(why)
             return
         # The delivered side is cut to the given labels, so no extra one reaches the rule; and
         # no appended label or stated reason excuses a missing one.
@@ -1337,12 +1468,15 @@ def _given_list(
         if result.error or result.status != "ok":
             raise ValueError("the answer was refused")
     except Exception as exc:
-        raise _UnreadListError(
+        raise _ReadNotDoneError(
             f"authorised list not read: approvals not read ({type(exc).__name__})"
         ) from exc
-    claim = _own_claim(
-        [row for row in result.rows if _is_claim_of(row.raw_row, lane, ticket)]
-    )
+    claims = [row for row in result.rows if _is_claim_of(row.raw_row, lane, ticket)]
+    if not claims and result.truncated:
+        raise _ReadNotDoneError(
+            "authorised list not read: the answer was cut off before this job's CLAIM"
+        )
+    claim = _own_claim(claims)
     cell = _cell(claim.raw_row, "delivers")
     if cell is None or not _labels_of(cell):
         raise _UnreadListError(
@@ -1353,6 +1487,11 @@ def _given_list(
         return _labels_of(cell), result.rows, _cell(claim.raw_row, "pr") or ""
     writer = _cell(approval.raw_row, "principal")
     on_claim_host = not record.host or record.host == _cell(claim.raw_row, "host")
+    if writer and on_claim_host and not login:
+        raise _ReadNotDoneError(
+            "authorised list not read: approval not verifiable, this host's broker "
+            "login was not read"
+        )
     if not writer or not login or writer == login or not on_claim_host:
         raise _UnreadListError(
             "authorised list not read: approval not verifiable, its writer cannot be "

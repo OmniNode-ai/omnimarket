@@ -16,6 +16,9 @@ from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_rsd_handover_check_effect.handlers import (
+    handler_rsd_handover_check as handler_module,
+)
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
     ModelRsdHandoverCheckResult,
@@ -38,6 +41,14 @@ from tests.nodes.node_rsd_handover_check_effect.test_handover_check import (
     _repo,
     _Ticket,
     _write,
+)
+from tests.nodes.node_rsd_handover_check_effect.test_handover_delivers_differs import (
+    JOB_LOGIN,
+    PARENT_LOGIN,
+    _approval,
+    _claim,
+    _run,
+    _Stored,
 )
 
 pytestmark = pytest.mark.unit
@@ -723,3 +734,237 @@ def test_handover_declared_folder_entry_of_the_contract() -> None:
     assert all((REPO_ROOT / test.split("::")[0]).is_file() for test in entry.tests)
     assert len(entry.tests) > 1, "the timed tests of the folder run for every change"
     assert entry.not_run, "what is left of the folder is said as not run"
+
+
+# --- the same red on both trees --------------------------------------------------------------
+
+
+GATE = "tests/gates/test_gate.py"
+RED_BY_RUN = {
+    "a uuid": "import uuid\n\n\ndef test_it():\n    assert False, f'run {uuid.uuid4()}'\n",
+    "a mock id": "from unittest.mock import MagicMock\n\n\ndef test_it():\n"
+    "    assert MagicMock() == 1\n",
+    "a clock": "import time\n\n\ndef test_it():\n    assert time.monotonic() < 0\n",
+    "a temporary path": "import tempfile\n\n\ndef test_it():\n"
+    "    assert False, tempfile.mkdtemp()\n",
+    "a length": "import uuid\n\n\ndef test_it():\n"
+    "    assert False, 'x ' * (uuid.uuid4().int % 5000)\n",
+}
+
+
+def _both_red(tmp_path: Path, base: str, head: str) -> ModelRsdHandoverCheckResult:
+    """A test that is red on the merge base and on the head."""
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={GATE: base},
+        change_files={GATE: head},
+    )
+    return _check(root)
+
+
+@pytest.mark.parametrize("body", list(RED_BY_RUN.values()), ids=list(RED_BY_RUN))
+def test_handover_uncompleted_read_a_red_that_differs_by_run_is_the_same_red(
+    tmp_path: Path, body: str
+) -> None:
+    result = _both_red(tmp_path, body, body + "\n# touched\n")
+
+    assert result.verdict is READY, result
+    assert f"{GATE}::test_it: red on the base too" in _said(result), result
+
+
+RUN_ID = "import uuid\n\n\ndef test_it():\n"
+
+
+@pytest.mark.parametrize(
+    ("base", "head"),
+    [
+        (
+            RUN_ID + "    raise ValueError(uuid.uuid4())\n",
+            RUN_ID + "    raise KeyError(uuid.uuid4())\n",
+        ),
+        (
+            RUN_ID + "    assert False, f'{uuid.uuid4()}'\n",
+            RUN_ID + "    assert 0 > 1, f'{uuid.uuid4()}'\n",
+        ),
+        (
+            RUN_ID + "    got = 1\n    assert got == 0, f'{uuid.uuid4()}'\n",
+            RUN_ID + "    got = 2\n    assert got == 0, f'{uuid.uuid4()}'\n",
+        ),
+        (
+            RUN_ID + "    raise ValueError('x ' * (uuid.uuid4().int % 5000))\n",
+            RUN_ID + "    raise TypeError('x ' * (uuid.uuid4().int % 5000))\n",
+        ),
+    ],
+    ids=[
+        "another type on one line",
+        "another assertion",
+        "another value",
+        "another type of a text whose length changes",
+    ],
+)
+def test_handover_uncompleted_read_another_red_of_a_test_that_differs_by_run(
+    tmp_path: Path, base: str, head: str
+) -> None:
+    result = _both_red(tmp_path, base, head)
+
+    assert result.verdict is NOT_READY, result
+    assert result.item == f"{GATE}::test_it", result
+
+
+# --- an interrupted run ------------------------------------------------------------------------
+
+
+def _exits(code: str, before: str = "") -> str:
+    return (
+        f"import pytest\n\n\n{before}def test_stops():\n"
+        f"    pytest.exit('stop here'{code})\n\n\n"
+        "def test_never_runs():\n    assert False\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["", ", returncode=0", ", returncode=1"],
+    ids=["interrupted", "a clean exit", "a failing exit"],
+)
+def test_handover_uncompleted_read_of_a_run_that_stopped_early(
+    tmp_path: Path, code: str
+) -> None:
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        change_files={GATE: "def test_it():\n    assert True\n\n\n" + _exits(code)},
+    )
+
+    result = _check(root)
+
+    assert result.verdict is CANNOT, result
+    assert "tests of every change" in result.why, result
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["", ", returncode=1"],
+    ids=["interrupted", "a failing exit"],
+)
+def test_handover_uncompleted_read_a_red_of_the_base_hides_no_unrun_test(
+    tmp_path: Path, code: str
+) -> None:
+    old = "def test_old():\n    assert False\n\n\n"
+    broken = "def test_broken():\n    assert open('value.txt').read() == '1\\n'\n"
+    stops = f"def test_stops():\n    pytest.exit('stop here'{code})\n\n\n"
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={GATE: old + "def test_stops():\n    pass\n\n\n" + broken},
+        change_files={GATE: "import pytest\n\n\n" + old + stops + broken},
+    )
+
+    result = _check(root)
+
+    assert result.verdict is CANNOT, result
+    assert "tests of every change" in result.why, result
+
+
+@pytest.mark.parametrize(
+    "code", ["", ", returncode=1"], ids=["interrupted", "a failing exit"]
+)
+def test_handover_uncompleted_read_a_red_beside_a_run_that_stopped_early(
+    tmp_path: Path, code: str
+) -> None:
+    red = "def test_red():\n    assert False\n\n\n"
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={GATE: PASSES},
+        change_files={GATE: _exits(code, red)},
+    )
+
+    result = _check(root)
+
+    assert result.verdict is NOT_READY, result
+    assert result.item == f"{GATE}::test_red", result
+    assert "not completed: tests of every change" in _said(result), result
+
+
+def test_handover_uncompleted_read_a_base_run_that_stopped_early_excuses_nothing(
+    tmp_path: Path,
+) -> None:
+    red = "def test_red():\n    assert False\n"
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={GATE: _exits(", returncode=1") + "\n\n" + red},
+        change_files={GATE: red},
+    )
+
+    result = _check(root)
+
+    assert result.verdict is CANNOT, result
+    assert "test_red" in result.why, result
+
+
+# --- a declared file that ran nothing beside one that did ------------------------------------
+
+
+def test_handover_declared_folder_a_skipped_file_beside_a_passing_one_is_named(
+    tmp_path: Path,
+) -> None:
+    result = _declared(
+        tmp_path,
+        {"tests/deep/test_a.py": PASSES, "tests/deep/test_b.py": SKIPS},
+        "tests/deep/test_a.py",
+        "tests/deep/test_b.py",
+    )
+
+    assert result.verdict is CANNOT, result
+    assert "ran no test of tests/deep/test_b.py" in result.why, result
+
+
+# --- the list the job was given -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("stored", "name"),
+    [
+        (_Stored([], fail="no answer"), "approvals not read (TimeoutError)"),
+        (
+            _Stored([_claim("AC2", stored=True, lane="job-beta")], truncated=True),
+            "cut off",
+        ),
+        (
+            _Stored(
+                [_claim("AC1", stored=True), _approval("AC2", login=PARENT_LOGIN)],
+                login="",
+            ),
+            "broker login",
+        ),
+    ],
+    ids=["timed out", "cut off before the claim", "no login"],
+)
+def test_handover_uncompleted_read_of_the_given_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stored: _Stored, name: str
+) -> None:
+    result = _run(tmp_path, monkeypatch, stored)
+
+    assert result.verdict is CANNOT, result
+    assert "authorised list not read" in result.why, result
+    assert name in result.why, result
+    assert stored.login in ("", JOB_LOGIN)
+
+
+def test_handover_uncompleted_read_of_the_given_list_keeps_a_red(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repo(tmp_path, contract=_contract(), selected_test=FAILS)
+    monkeypatch.setenv("ONEX_LANE", "job-alpha")
+    monkeypatch.setattr(
+        handler_module, "read_job_rows", _Stored([], fail="no answer"), raising=False
+    )
+
+    result = _check(root)
+
+    assert result.verdict is NOT_READY, result
+    assert result.item == "tests/test_selected.py::test_it", result
+    assert "not completed: authorised list not read" in _said(result), result

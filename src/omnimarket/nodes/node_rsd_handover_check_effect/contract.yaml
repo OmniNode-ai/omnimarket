@@ -21,7 +21,10 @@ description: >
   same answer shows one, and never stops. The job's lane name, set by its launcher, picks its newest
   CLAIM on the ticket among the rows read once from the work ledger query node; the list and the
   parent lane come from that stored row, and the parent's later approval replaces the list whole.
-  No file is read. An unread list is noted and changes no verdict.
+  No file is read. A list whose read did not complete (the read failed, its answer was cut off
+  before the CLAIM, or the login that verifies an approval was not read) is CANNOT-CHECK with its
+  name, and a confirmed red beside it stays NOT-READY. A list the read rows cannot give is noted
+  and changes no verdict.
   A given label that delivers lacks does not stop when this contract names it in a well-formed
   delivered_by entry for another change; the READY line then names that change and nothing about
   its state, which the closing gate reads. An entry naming this change's own pull request (the --pr

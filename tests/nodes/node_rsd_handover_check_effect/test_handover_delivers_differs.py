@@ -27,6 +27,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handov
     HandlerRsdHandoverCheck,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
+    EnumHandoverVerdict,
     ModelRsdHandoverCheckResult,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check import (
@@ -216,6 +217,11 @@ def _ready(result: ModelRsdHandoverCheckResult, note: str = "") -> None:
         assert any(note in n for n in said), result.notes
     else:
         assert said == [], result.notes
+
+
+def _unread(result: ModelRsdHandoverCheckResult, what: str) -> None:
+    assert result.verdict is EnumHandoverVerdict.CANNOT_CHECK, result.line
+    assert what in result.why, result.why
 
 
 def test_delivers_differs_names_a_missing_label(
@@ -512,15 +518,18 @@ def test_delivers_differs_does_not_judge_an_approval_it_cannot_tell_from_the_job
     )
     result = _run(tmp_path, monkeypatch, stored)
 
-    _ready(result, "not verifiable")
+    if login:
+        _ready(result, "not verifiable")
+    else:
+        _unread(result, "broker login")
 
 
-def test_delivers_differs_unread_rows_give_a_note_and_no_stop(
+def test_delivers_differs_unread_rows_cannot_be_checked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result = _run(tmp_path, monkeypatch, _Stored([], fail="no answer"))
 
-    _ready(result, "approvals not read")
+    _unread(result, "approvals not read")
 
 
 def test_delivers_differs_a_cut_off_answer_that_holds_the_claim_still_stops(
@@ -532,13 +541,13 @@ def test_delivers_differs_a_cut_off_answer_that_holds_the_claim_still_stops(
     _stops(result, "AC2")
 
 
-def test_delivers_differs_a_cut_off_answer_without_the_claim_is_not_judged(
+def test_delivers_differs_a_cut_off_answer_without_the_claim_cannot_be_checked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stored = _Stored([_claim("AC2", stored=True, lane="job-beta")], truncated=True)
     result = _run(tmp_path, monkeypatch, stored)
 
-    _ready(result, "no stored CLAIM")
+    _unread(result, "cut off before this job's CLAIM")
 
 
 @pytest.mark.parametrize(

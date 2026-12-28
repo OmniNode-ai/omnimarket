@@ -174,3 +174,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_uncompleted_reads.py -q --no-cov -n 0 -p no:randomly -k handover_uncompleted_read
         cwd: .
+  - id: dod-omn28559-uncompleted-read-grounds
+    description: >-
+      A red that differs only by the run is the same red on both trees; another assertion, class or value stays
+      NOT-READY; a run that stopped before every collected test had a result and a list whose read did not complete
+      are CANNOT-CHECK; a skipped declared file beside a passing one is named. No second worker has checked this binding
+      yet.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_uncompleted_reads.py -q --no-cov -n 0 -p no:randomly -k "differs_by_run or another_red or stopped_early or hides_no_unrun or skipped_file or given_list"
+        cwd: .
