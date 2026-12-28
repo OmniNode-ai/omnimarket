@@ -28,6 +28,9 @@ from omnimarket.nodes.node_host_drain_effect.adapters.bus_drain import (
     BusAdvertisementSource,
     SyncBus,
 )
+from omnimarket.nodes.node_host_drain_effect.handlers.handler_drain_lane_stores import (
+    HandlerDrainLaneStores,
+)
 from omnimarket.nodes.node_host_drain_effect.overlay import (
     EXAMPLE_OVERLAY,
     ModelHostDrainOverlay,
@@ -143,7 +146,13 @@ def _run(
     overlay: ModelHostDrainOverlay,
 ) -> tuple[int, str]:
     environ = {overlay.emission.home_env: str(tmp_path)}
-    code = cli.run(argv, overlay=overlay, environ=environ, sync_bus=sync)
+    code = cli.run(
+        lane_stores=HandlerDrainLaneStores(),
+        argv=argv,
+        overlay=overlay,
+        environ=environ,
+        sync_bus=sync,
+    )
     return code, capsys.readouterr().out.strip()
 
 

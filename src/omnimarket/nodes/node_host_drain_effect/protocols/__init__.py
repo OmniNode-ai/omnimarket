@@ -18,6 +18,7 @@ from omnimarket.nodes.node_host_drain_effect.models.model_host_drain import (
 )
 
 
+@runtime_checkable
 class ProtocolDrainStore(Protocol):
     """Which hosts are draining, and until when.
 

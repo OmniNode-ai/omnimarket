@@ -40,7 +40,6 @@ from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspac
 from omnimarket.nodes.node_host_drain_effect.adapters.bus_drain import (
     AdvertisedLaneSource,
     BusAdvertisementSource,
-    BusDrainCommandPublisher,
     SyncBus,
 )
 from omnimarket.nodes.node_host_drain_effect.adapters.host_reads import (
@@ -52,14 +51,19 @@ from omnimarket.nodes.node_host_drain_effect.adapters.runner_ports import (
     ProcWorkerProbe,
 )
 from omnimarket.nodes.node_host_drain_effect.adapters.stores import (
-    BusDrainStore,
     InMemoryDrainStore,
+)
+from omnimarket.nodes.node_host_drain_effect.handlers.handler_drain_lane_stores import (
+    HandlerDrainLaneStores,
 )
 from omnimarket.nodes.node_host_drain_effect.handlers.handler_host_drain import (
     HandlerHostDrain,
 )
 from omnimarket.nodes.node_host_drain_effect.handlers.handler_idle_runner_stop import (
     HandlerIdleRunnerStop,
+)
+from omnimarket.nodes.node_host_drain_effect.models.model_drain_lane_stores import (
+    ModelDrainLaneStoresRequest,
 )
 from omnimarket.nodes.node_host_drain_effect.models.model_host_drain import (
     EnumDrainOp,
@@ -115,6 +119,7 @@ def build_store_and_sink(
     overlay: ModelHostDrainOverlay,
     environ: Mapping[str, str],
     *,
+    lane_stores: HandlerDrainLaneStores,
     clock: Callable[[], datetime] | None = None,
     sync_bus: SyncBus | None = None,
 ) -> tuple[
@@ -132,19 +137,19 @@ def build_store_and_sink(
     now = clock or (lambda: datetime.now(UTC))
     if overlay.profile == "in_memory":
         return InMemoryDrainStore(clock=now), InMemoryEmissionSink(), "in_memory", None
-    settings = overlay.bus
-    if settings is None:
-        raise _MissingFactError("the bus profile declares no bus block")
     home = Path(_require_env(environ, overlay.emission.home_env))
     sink = JsonlEmissionSink(home / overlay.emission.journal_relpath)
     bus = sync_bus if sync_bus is not None else open_sync_bus(overlay, environ)
-    source = BusAdvertisementSource(
-        bus,
-        window_seconds=settings.window_seconds,
-        cache_seconds=settings.cache_seconds,
+    made = lane_stores.handle(
+        ModelDrainLaneStoresRequest(
+            overlay=overlay,
+            environ=environ,
+            bus=bus,
+            open_bus=open_sync_bus,
+            clock=now,
+        )
     )
-    store = BusDrainStore(BusDrainCommandPublisher(bus, source), source, clock=now)
-    return store, sink, "real", source
+    return made.store, sink, "real", made.source
 
 
 class _NoLanes:
@@ -163,6 +168,7 @@ def run(
     *,
     overlay: ModelHostDrainOverlay,
     environ: Mapping[str, str],
+    lane_stores: HandlerDrainLaneStores,
     sync_bus: SyncBus | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(prog="node_host_drain_effect")
@@ -188,7 +194,11 @@ def run(
 
     try:
         store, sink, backend, source = build_store_and_sink(
-            overlay, environ, clock=clock, sync_bus=sync_bus
+            overlay,
+            environ,
+            lane_stores=lane_stores,
+            clock=clock,
+            sync_bus=sync_bus,
         )
     except _MissingFactError as exc:
         print(f"INDETERMINATE: {exc}", file=sys.stderr)
@@ -256,11 +266,18 @@ def run(
     return 1 if result.outcome in _REFUSED else 0
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None, *, lane_stores: HandlerDrainLaneStores
+) -> int:
     environ = os.environ
     try:
         overlay = load_overlay(environ)
     except (NodeOverlayError, ValidationError) as exc:
         print(f"INDETERMINATE: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 3
-    return run(sys.argv[1:] if argv is None else argv, overlay=overlay, environ=environ)
+    return run(
+        sys.argv[1:] if argv is None else argv,
+        overlay=overlay,
+        environ=environ,
+        lane_stores=lane_stores,
+    )
