@@ -21,12 +21,16 @@ Failure modes, listed before the tests:
 
 ``onex setup`` with no ``--provider`` (it asks for one), and with ``--plan FILE``:
   T19 the question offers, or takes, a provider outside the ten
-  T20 a refused name is asked again, so a piped key is read as the next name and printed
+  T20 a refused name is asked again, so a piped key is read as the next name and printed;
+      or a blank name passes, and the key is read as the name of a model
   T21 a plan names a provider outside the ten, alone or after one of the ten, and a key is
       read, from a pipe or at a terminal, for it or for the one before it
-  T22 the setup saved by an older build holds one, and running it again reads its key
-  T23 the refusal goes too far: one of the ten is refused, by either of Z.AI's names, or
-      a saved provider whose key is kept stops a person who adds one of the ten
+  T22 the setup saved by an older build holds one, and running it again reads its key, from
+      a pipe or at a terminal; or it is refused with no way out, or only after the key of
+      the provider being added was read
+  T23 the refusal goes too far: one of the ten is refused, by either of Z.AI's names;
+      verify, which reads no key, is refused; or a saved provider whose key is kept keeps
+      setup from going on with one of the ten
 
 A request for JSON (``response_format``) on an Anthropic key:
   T12 the run stops before anything is sent
@@ -944,15 +948,16 @@ def setup_run(
 
 
 _ASKING = ("--interactive", "--component", "delegation", "--workspace")
-_OUTSIDE = pytest.mark.parametrize(
-    "name", ["deepseek", "hopscotch"], ids=["catalog", "retired"]
-)
 _REFUSED = "is not a provider onex can set up. Nothing was saved."
 
 
-@_OUTSIDE
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [("deepseek", "deepseek"), ("hopscotch", "hopscotch"), (" ", "a blank name")],
+    ids=["catalog", "retired", "blank"],
+)
 def test_ac7_setup_that_asks_for_the_provider_refuses_one_outside_the_ten(
-    name: str, setup_run: Callable[..., _SetupRun], tmp_path: Path
+    name: str, shown: str, setup_run: Callable[..., _SetupRun], tmp_path: Path
 ) -> None:
     """T19 and T20."""
     secret = _key("", "outside")
@@ -960,7 +965,7 @@ def test_ac7_setup_that_asks_for_the_provider_refuses_one_outside_the_ten(
     run = setup_run(stdin, *_ASKING, str(tmp_path / "ws"))
 
     assert run.done.exit_code != 0, run.said
-    assert f"{name} {_REFUSED}" in run.said
+    assert f"{shown} {_REFUSED}" in run.said
     assert stdin.left() == f"{secret}\n", "the key was read"
     assert secret not in run.said
     assert (run.catalog, run.applied) == ([], [])
@@ -1009,17 +1014,10 @@ def test_ac7_a_setup_plan_with_a_provider_outside_the_ten_is_refused(
     names: tuple[str, ...],
     terminal: bool,
     setup_run: Callable[..., _SetupRun],
-    monkeypatch: pytest.MonkeyPatch,
+    prompts: list[str],
     tmp_path: Path,
 ) -> None:
     """T21."""
-    prompts: list[str] = []
-
-    def getpass(prompt: str = "") -> str:
-        prompts.append(prompt)
-        return KEYED[1].key
-
-    monkeypatch.setattr("omnimarket.nodes.node_onex_setup_effect.cli.getpass", getpass)
     stdin = _KeyInput(f"{_key('', 'outside')}\n", terminal=terminal)
     how = "--interactive" if terminal else "--no-interactive"
     run = setup_run(stdin, *_plan(tmp_path, *names), "--yes", how)
@@ -1061,37 +1059,98 @@ def saved_deepseek(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return workspace
 
 
+_SAVED = "The setup saved on this computer uses deepseek, which onex no longer sets up."
+
+
+@pytest.fixture
+def prompts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The hidden prompts that opened at a terminal; each is given a key."""
+    opened: list[str] = []
+
+    def getpass(prompt: str = "") -> str:
+        opened.append(prompt)
+        return KEYED[1].key
+
+    monkeypatch.setattr("omnimarket.nodes.node_onex_setup_effect.cli.getpass", getpass)
+    return opened
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["pipe", "terminal"])
 def test_ac7_a_saved_setup_does_not_read_a_key_for_a_provider_outside_the_ten(
-    saved_deepseek: Path, setup_run: Callable[..., _SetupRun]
+    terminal: bool,
+    saved_deepseek: Path,
+    prompts: list[str],
+    setup_run: Callable[..., _SetupRun],
 ) -> None:
     """T22."""
-    stdin = _KeyInput(f"{_key('', 'outside')}\n")
-    run = setup_run(
-        stdin,
-        *("--action", "repair", "--yes", "--no-interactive"),
-        *("--workspace", str(saved_deepseek)),
-    )
+    stdin = _KeyInput(f"{_key('', 'outside')}\n", terminal=terminal)
+    how = "--interactive" if terminal else "--no-interactive"
+    again = ("--component", "delegation", "--workspace", str(saved_deepseek), "--yes")
+    run = setup_run(stdin, "--action", "repair", how, *again)
     assert run.done.exit_code != 0, run.said
-    assert f"deepseek {_REFUSED}" in run.said
-    assert stdin.asked == 0, "the key was read before the refusal"
+    assert _SAVED in run.said
+    assert (stdin.asked, prompts) == (0, []), "a key was read before the refusal"
     assert run.applied == []
 
 
-def test_ac7_a_saved_provider_with_its_key_does_not_stop_one_of_the_ten(
+def test_ac7_the_way_out_of_a_saved_setup_works(
+    saved_deepseek: Path, setup_run: Callable[..., _SetupRun]
+) -> None:
+    """T22: the command that the refusal names, with NAME and MODEL filled in."""
+    again = ("--workspace", str(saved_deepseek), "--yes", "--no-interactive")
+    refused = setup_run(_KeyInput(""), "--action", "repair", *again)
+    named = re.search(r"Run onex setup (.*? MODEL)", refused.said)
+    assert named is not None, refused.said
+    way = named[1].replace("NAME", "openai").replace("MODEL", _MODEL).split()
+    run = setup_run(_KeyInput(f"{KEYED[1].key}\n"), *way, *again)
+    assert run.applied == [("openai",)], run.said
+
+
+def test_ac7_adding_a_provider_names_the_saved_one_before_any_key_is_read(
+    saved_deepseek: Path, setup_run: Callable[..., _SetupRun]
+) -> None:
+    """T22: the saved deepseek has no stored key, and openai is about to be added."""
+    stdin = _LineInput(f"openai\n{KEYED[1].key}\n")
+    run = setup_run(stdin, "--action", "configure", *_ASKING, str(saved_deepseek))
+    assert _SAVED in run.said
+    assert stdin.tell() == 0, "something was asked before the refusal"
+    assert (run.catalog, run.applied) == ([], [])
+
+
+def test_ac7_verify_is_not_refused(
+    saved_deepseek: Path, setup_run: Callable[..., _SetupRun], tmp_path: Path
+) -> None:
+    """T23: it reads no key, so a person can still check what an older build set up."""
+    path = tmp_path / "verify.json"
+    rows = [{"provider": "deepseek", "models": [_MODEL]}]
+    path.write_text(
+        json.dumps(
+            {"workspace": str(saved_deepseek), "providers": rows, "action": "verify"}
+        )
+    )
+    stdin = _KeyInput(f"{_key('', 'outside')}\n")
+    setup_run(stdin, "--plan", str(path), "--no-interactive")
+    where = ("--workspace", str(saved_deepseek), "--no-interactive")
+    run = setup_run(stdin, "--action", "verify", *where)
+    assert run.applied == [("deepseek",), ("deepseek",)], run.said
+    assert stdin.asked == 0
+
+
+def test_ac7_a_saved_provider_with_its_key_lets_setup_go_on_with_one_of_the_ten(
     saved_deepseek: Path,
     setup_run: Callable[..., _SetupRun],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """T23: a key saved earlier keeps working while openai is added next to it."""
+    """T23, up to the workflow: it is given both. The key saved earlier is read from
+    onex's own store, and nobody is asked for it."""
     from omnimarket.nodes.node_onex_setup_effect import cli as setup_cli
     from omnimarket.nodes.node_onex_setup_effect import cli_workflow
 
-    kept = {"deepseek": SecretStr("synthetic-kept")}
-    monkeypatch.setattr(
-        cli_workflow,
-        "stored_key_for_unchanged_provider",
-        lambda _saved, provider, _url: kept.get(provider),
-    )
+    def kept(_saved: Any, provider: str, _url: str | None) -> SecretStr | None:
+        return SecretStr("synthetic-kept") if provider == "deepseek" else None
+
+    for module in (setup_cli, cli_workflow):
+        monkeypatch.setattr(module, "stored_key_for_unchanged_provider", kept)
     monkeypatch.setattr(
         setup_cli, "_ask_choices", lambda *_, **__: ("openai", _MODEL, None)
     )

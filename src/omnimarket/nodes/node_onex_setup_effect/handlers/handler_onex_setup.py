@@ -236,9 +236,12 @@ def _refuse(
     )
 
 
-def of_the_ten(names: Iterable[str]) -> tuple[str, ...]:
+def of_the_ten(
+    names: Iterable[str], refusal: str = "setup_provider_outside"
+) -> tuple[str, ...]:
     """``names`` as onex stores them. The first one setup does not offer ends the
-    command (OMN-27629, OMN-26688 AC7): call it before a key is read."""
+    command (OMN-27629, OMN-26688 AC7) with the sentence called ``refusal``: call it
+    before a key is read."""
     from omnimarket.handlers.model_provider_labels import _ALIASES, SHOWN_ADDABLE
 
     typed = [name.strip().lower() for name in names]
@@ -248,7 +251,7 @@ def of_the_ten(names: Iterable[str]) -> tuple[str, ...]:
         from omnimarket.handlers import cli_failure
 
         cli_failure.fail(
-            "setup_provider_outside",
+            refusal,
             command="setup",
             provider=outside,
             providers=", ".join(SHOWN_ADDABLE),

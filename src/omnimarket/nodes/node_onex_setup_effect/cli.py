@@ -193,9 +193,9 @@ def _read_key(provider: str | None, interactive: bool) -> SecretStr | None:
     """
     if provider is None or provider.lower() in KEYLESS_PROVIDERS:
         return None
-    # Every path of setup reads its key here (OMN-26688 AC7), also for a setup that an
-    # older build saved with a provider no longer offered.
-    of_the_ten([provider])
+    # Every path of setup reads its key here (OMN-26688 AC7). A name a person gave was
+    # checked before, so one refused here is from a setup that an older build saved.
+    of_the_ten([provider], "setup_saved_outside")
     if sys.stdin.isatty():
         if not interactive:
             return None
@@ -592,6 +592,18 @@ def setup_command(
                     # Only the added provider changes: every saved choice stays,
                     # the workspace too unless --workspace names another.
                     added_to = saved
+                    # Before anything is asked: a saved provider that would need its key.
+                    of_the_ten(
+                        (
+                            one.provider
+                            for one in (saved.providers if saved else ())
+                            if not one.connection_id
+                            and not stored_key_for_unchanged_provider(
+                                saved, one.provider, one.url
+                            )
+                        ),
+                        "setup_saved_outside",
+                    )
                     if (
                         saved is not None
                         and ctx.get_parameter_source("workspace")

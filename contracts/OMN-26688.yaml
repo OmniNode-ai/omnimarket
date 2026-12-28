@@ -4,7 +4,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26688
 title: A user can add a key for each of onex's ten providers, each under its own name, and delegation routes to it
-summary: 'onex offers ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible. Each is set up, routed, named and priced under its own id, and any other provider is refused before a key is read. This change delivers AC2, AC4 and AC7. AC1, AC3, AC5 and the listing half of AC6 were already on dev before it. AC6 stays open and is not listed here: one of the ten providers still needs a live run with a key the operator supplies, and its receipt.'
+summary: 'onex offers ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible. Each is set up, routed, named and priced under its own id. No other provider can be added: it is refused before anyone is asked for its key. A provider that an older build set up keeps working with the key it stored then. This change delivers AC2, AC4 and AC7. AC1, AC3, AC5 and the listing half of AC6 were already on dev before it. AC6 stays open and is not listed here: one of the ten providers still needs a live run with a key the operator supplies, and its receipt.'
 delivers:
 - AC2
 - AC4
@@ -14,7 +14,7 @@ interface_change: false
 interfaces_touched: []
 requirements:
 - id: req-omn26688-ten-providers
-  statement: Each of the ten providers is added, routed, metered and listed under its own id and key; a plan is offered only with a ruling row; any other provider is refused before a key is read.
+  statement: Each of the ten providers is added, routed, metered and listed under its own id and key; a plan is offered only with a ruling row; any other provider that a person tries to add is refused before anyone is asked for its key.
   acceptance:
   - id: AC1
     statement: 'AC1: onex models add takes a key for each of the ten providers under its own name, and a second provider''s key does not replace the first. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac1_all_ten_keep_their_own_key_and_address'

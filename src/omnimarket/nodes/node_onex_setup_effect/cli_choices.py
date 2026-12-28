@@ -9,6 +9,7 @@ from collections.abc import Callable
 import click
 from pydantic import SecretStr
 
+from omnimarket.handlers.model_provider_labels import SHOWN_ADDABLE
 from omnimarket.handlers.routing import byok_provider_backends
 from omnimarket.inference import local_byok_credential_adapter as credential_store
 from omnimarket.models.model_endpoint_models import (
@@ -124,8 +125,6 @@ def ask_choices(
     """Prompt for the provider, model and URL a terminal run was not given."""
     providers = byok_provider_backends.load_byok_provider_catalog()
     if provider is None:
-        from omnimarket.handlers.model_provider_labels import SHOWN_ADDABLE
-
         default = (
             default_provider
             if default_provider in SETUP_PROVIDERS
@@ -133,12 +132,11 @@ def ask_choices(
         )
         # Not a click.Choice: it would ask again, and a key piped after a refused
         # name would be read as the next name and printed.
-        typed = click.prompt(
+        answer: str = click.prompt(
             f"Provider ({', '.join(SHOWN_ADDABLE)})",
-            type=str,
             default=default if default in SETUP_PROVIDERS else None,
         )
-        (provider,) = of_the_ten([typed])
+        (provider,) = of_the_ten([answer.strip() or "a blank name"])
     if provider in URL_PROVIDERS and url is None:
         url = str(click.prompt("Server base URL (http://<host>:<port>)", type=str))
     backend = providers.get(provider) if provider not in URL_PROVIDERS else None
