@@ -6,17 +6,23 @@ An answer longer than the prompt or the task class allows is refused, and the
 same request went out again without saying why. These tests drive a first answer
 through the real quality gate and read the second inference intent. The number
 stated is the one the gate applied: the prompt's own count, or the contract's
-conciseness threshold.
+conciseness threshold. A refusal for any other cause states no limit, though the
+answer was long.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 import pytest
 
 from omnimarket.inference.task_class_authority import resolve_quality_rule
+from omnimarket.nodes.node_delegation_orchestrator.handlers import (
+    handler_delegation_workflow,
+)
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     HandlerDelegationWorkflow,
 )
@@ -34,6 +40,9 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_quality_gate_int
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate_intent import (
     HandlerQualityGateIntent,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_result import (
+    ModelQualityGateResult,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
@@ -84,10 +93,17 @@ def _routing_decision(
     )
 
 
-async def _added_by_reask(
-    prompt: str, refused_answer: str, heuristic: tuple[str, ...] = _HEURISTIC
-) -> str:
-    """The text the second ask carries beyond the first one."""
+def _marked(answer: str) -> str:
+    return f"### ANSWER\n{answer}"
+
+
+async def _added_by_each_reask(
+    prompt: str,
+    refused_contents: Sequence[str],
+    heuristic: tuple[str, ...] = _HEURISTIC,
+    restate: Callable[[ModelQualityGateResult], ModelQualityGateResult] = lambda v: v,
+) -> list[str]:
+    """The text each later ask carries beyond the first one."""
     cid = uuid4()
     handler = HandlerDelegationWorkflow()
     await handler.handle(
@@ -98,34 +114,44 @@ async def _added_by_reask(
             emitted_at=datetime.now(UTC),
         )
     )
-    (first,) = [
-        e
-        for e in await handler.handle(_routing_decision(cid, "first", heuristic))
-        if isinstance(e, ModelInferenceIntent)
-    ]
-    gate_intent = next(
-        e
-        for e in await handler.handle(
-            ModelInferenceResponseData(
-                correlation_id=cid,
-                content=f"### ANSWER\n{refused_answer}",
-                model_used="test-model",
-                latency_ms=50,
+    asks: list[ModelInferenceIntent] = []
+    for attempt, content in enumerate((*refused_contents, None)):
+        (ask,) = [
+            e
+            for e in await handler.handle(
+                _routing_decision(cid, f"backend-{attempt}", heuristic)
             )
+            if isinstance(e, ModelInferenceIntent)
+        ]
+        asks.append(ask)
+        if content is None:
+            break
+        gate_intent = next(
+            e
+            for e in await handler.handle(
+                ModelInferenceResponseData(
+                    correlation_id=cid,
+                    content=content,
+                    model_used="test-model",
+                    latency_ms=50,
+                )
+            )
+            if isinstance(e, ModelQualityGateIntent)
         )
-        if isinstance(e, ModelQualityGateIntent)
-    )
-    verdict = HandlerQualityGateIntent().handle(gate_intent)
-    assert not verdict.passed
-    await handler.handle(verdict)
-    (second,) = [
-        e
-        for e in await handler.handle(_routing_decision(cid, "second", heuristic))
-        if isinstance(e, ModelInferenceIntent)
-    ]
-    assert second.prompt.startswith(first.prompt)
-    assert second.system_prompt == first.system_prompt
-    return second.prompt.removeprefix(first.prompt)
+        await handler.handle(restate(HandlerQualityGateIntent().handle(gate_intent)))
+    first = asks[0]
+    for later in asks[1:]:
+        assert later.prompt.startswith(first.prompt)
+        assert later.system_prompt == first.system_prompt
+    return [later.prompt.removeprefix(first.prompt) for later in asks[1:]]
+
+
+async def _added_by_reask(
+    prompt: str, refused_answer: str, heuristic: tuple[str, ...] = _HEURISTIC
+) -> str:
+    """The text the second ask carries, after a refused marked answer."""
+    (added,) = await _added_by_each_reask(prompt, [_marked(refused_answer)], heuristic)
+    return added
 
 
 @pytest.mark.asyncio
@@ -150,14 +176,24 @@ async def test_reask_states_the_prompts_sentence_limit() -> None:
 
 
 @pytest.mark.asyncio
-async def test_reask_states_the_contract_threshold_that_refused_the_answer() -> None:
+async def test_reask_states_the_contract_threshold_that_refused_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     rule = resolve_quality_rule("concise")
     assert rule is not None
     assert rule.threshold is not None
-    # The scored rule decides only when it weighs enough to miss the bar, so it
-    # stands here beside one other rule.
+    resolve_bar = handler_delegation_workflow.resolve_required_bar_authority
+    # The scored rule refuses only through the score bar. Beside one other rule
+    # its miss leaves 0.8, so the bar is set just above that.
+    monkeypatch.setattr(
+        handler_delegation_workflow,
+        "resolve_required_bar_authority",
+        lambda **kwargs: replace(resolve_bar(**kwargs), required_bar=0.85),
+    )
     added = await _added_by_reask(
-        _SOURCE, _long_answer(rule.threshold // 10), ("no_refusal", "concise")
+        _SOURCE,
+        _long_answer(rule.threshold // 10),
+        ("concise", "semantic_adequacy"),
     )
 
     assert f"at most {rule.threshold} words" in added
@@ -197,3 +233,50 @@ async def test_reask_after_a_short_refused_answer_states_no_limit() -> None:
     added = await _added_by_reask(f"{_SOURCE} Use at most 40 words.", _REFUSAL)
 
     assert added == ""
+
+
+@pytest.mark.asyncio
+async def test_reask_after_a_missing_answer_marker_states_no_limit() -> None:
+    rule = resolve_quality_rule("concise")
+    assert rule is not None
+    assert rule.threshold is not None
+    # Over the class threshold, and refused only for the missing marker.
+    (added,) = await _added_by_each_reask(_SOURCE, [_long_answer(rule.threshold // 10)])
+
+    assert added == ""
+
+
+@pytest.mark.asyncio
+async def test_reask_after_an_answer_no_rule_can_accept_states_no_limit() -> None:
+    rule = resolve_quality_rule("concise")
+    assert rule is not None
+    assert rule.threshold is not None
+    # Neither rule can promote an answer, so it is refused for that.
+    added = await _added_by_reask(
+        _SOURCE, _long_answer(rule.threshold // 10), ("no_refusal", "concise")
+    )
+
+    assert added == ""
+
+
+@pytest.mark.asyncio
+async def test_reask_after_a_low_score_states_no_limit_the_answer_kept() -> None:
+    (added,) = await _added_by_each_reask(
+        _SOURCE,
+        [_marked(_SENTENCE)],
+        ("concise", "semantic_adequacy"),
+        restate=lambda verdict: verdict.model_copy(update={"quality_score": 0.5}),
+    )
+
+    assert added == ""
+
+
+@pytest.mark.asyncio
+async def test_third_ask_drops_the_limit_after_another_refusal() -> None:
+    second, third = await _added_by_each_reask(
+        f"{_SOURCE} Use at most 17 words.",
+        [_marked(_long_answer(4)), _marked(_REFUSAL)],
+    )
+
+    assert "at most 17 words" in second
+    assert third == ""

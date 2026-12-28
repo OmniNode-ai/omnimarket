@@ -26,7 +26,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -1789,22 +1789,19 @@ _REASK_LIMIT_DIRECTIVES = _load_reask_mapping("reask_limit_directives")
 _PROMPT_LIMIT_IN_DETAIL_RE = re.compile(r"allows at most (\d+)")
 
 
-def _broken_length_limits(
-    evaluations: Sequence[ModelQualityRuleEvaluation],
-) -> dict[str, int]:
+def _broken_length_limits(result: ModelQualityGateResult) -> dict[str, int]:
     """The limit of each declared length rule that refused this answer (OMN-18925).
 
     A rule's own threshold where the verdict records one, else the count the
-    refusal names. A scored rule refused the answer only when no blocking rule
-    did, so it is not stated beside one.
+    refusal names. A blocking rule refuses by failing. A scored rule refused
+    the answer only where the verdict passed it and the score bar did not.
     """
-    vetoed = any(not e.passed and e.enforcement == "blocking" for e in evaluations)
     broken: dict[str, int] = {}
-    for evaluation in evaluations:
+    for evaluation in result.rule_evaluations:
         if (
             evaluation.passed
             or evaluation.rule not in _REASK_LIMIT_DIRECTIVES
-            or (vetoed and evaluation.enforcement != "blocking")
+            or (evaluation.enforcement != "blocking" and not result.passed)
         ):
             continue
         if evaluation.threshold is not None:
@@ -1818,7 +1815,7 @@ def _with_reask_directives(workflow: DelegationWorkflowState, prompt: str) -> st
     """Append the text of each rule an earlier attempt of this run failed.
 
     OMN-18925. Read from the attempt history's rule names and the thresholds
-    those attempts broke, never from the refused answer. A first ask has
+    the last refused answer broke, never from that answer. A first ask has
     neither and is returned unchanged.
     """
     failed = {
@@ -3060,8 +3057,8 @@ class DelegationWorkflowState:
         default_factory=list
     )
     best_answered_draft: ModelAnsweredDraft | None = None
-    # OMN-18925: the threshold of each length rule a refused attempt broke, by
-    # rule name; the next ask states it.
+    # OMN-18925: the threshold of each length rule the last refused answer
+    # broke, by rule name; the next ask states it.
     reask_limits: dict[str, int] = field(default_factory=dict)
     # OMN-13535: cumulative metered spend across ALL attempted tiers (not just the
     # final accepted one). Each attempt recorded into ``escalation_history`` adds
@@ -5593,7 +5590,7 @@ class HandlerDelegationWorkflow:
         ).strip()
         if len(tiers_declaring_backend(rejected_backend_ref)) < 2:
             rejected_backend_ref = ""
-        workflow.reask_limits.update(_broken_length_limits(result.rule_evaluations))
+        workflow.reask_limits = _broken_length_limits(result)
         rejected_attempt_cost_usd = self._record_escalation_attempt(
             workflow,
             ModelDelegationEscalationAttempt(
