@@ -1,3 +1,3 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""What the closer asks of its injected parts."""
+"""The request, the answer and the stored setting of the image labels read."""

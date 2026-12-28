@@ -201,6 +201,8 @@ class _Cluster:
 
 class _Store:
     async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+        if overlay_id == "node_image_labels_read_effect":
+            return {"document": {"registry_call_timeout_seconds": 1}}
         if overlay_id != "sprint_closer_running_image":
             return None
         return {
@@ -805,11 +807,11 @@ def _built_on_holds(
 
 def _ticket_holds(home: Path, overlay: Any, decision: Any = None) -> Any:
     """The holds as the closer is given them: the decision is registered in a container and asked for there."""
+    from omnimarket.nodes.node_image_labels_read_effect.handlers.handler_image_labels_read import (
+        HandlerImageLabelsRead,
+    )
     from omnimarket.nodes.node_sprint_closer_effect.handlers import (
         handler_running_build_decision as handlers,
-    )
-    from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_image_labels_read import (
-        HandlerImageLabelsRead,
     )
     from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read import (
         HandlerRunningBuildRead,
@@ -868,7 +870,7 @@ def test_running_build_covers_every_workload_built_on_merge_in_every_workload_ru
 
 def _labels_answering(monkeypatch: pytest.MonkeyPatch, change: dict[str, Any]) -> None:
     """The labels effect answers as it did, with ``change`` applied to what it passes on."""
-    from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_image_labels_read import (
+    from omnimarket.nodes.node_image_labels_read_effect.handlers.handler_image_labels_read import (
         HandlerImageLabelsRead,
     )
 
@@ -951,7 +953,7 @@ def test_running_build_covers_every_workload_reads_with_the_handed_in_labels_eff
     from omnibase_core.container import ModelONEXContainer
     from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 
-    from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_image_labels_read import (
+    from omnimarket.nodes.node_image_labels_read_effect.handlers.handler_image_labels_read import (
         HandlerImageLabelsRead,
     )
     from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read import (
@@ -960,7 +962,7 @@ def test_running_build_covers_every_workload_reads_with_the_handed_in_labels_eff
     from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
         ModelRunningBuildReadRequest,
     )
-    from omnimarket.nodes.node_sprint_closer_effect.protocols.protocol_image_labels import (
+    from omnimarket.protocols.protocol_image_labels import (
         ProtocolImageLabels,
     )
 

@@ -9,25 +9,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
-
-class ModelImageRead(BaseModel):
-    """One image reference the pods run, and the labels of each runnable manifest behind its digest."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    image: str
-    labels: tuple[dict[str, str], ...] = ()
-    reason: str = ""
-
-
-class ModelImageLabelsReadRequest(BaseModel):
-    """One ``repository@digest`` to read, where the registry is and how long one answer is waited for."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    registry_address: str
-    timeout_seconds: int
-    image: str
+from omnimarket.models.image_labels.model_image_labels import ModelImageRead
 
 
 class ModelPodRead(BaseModel):
@@ -112,7 +94,6 @@ class ModelRunningBuildVerdict(BaseModel):
 
 __all__ = [
     "ModelImageCommit",
-    "ModelImageRead",
     "ModelPodRead",
     "ModelRunningBuildDecisionRequest",
     "ModelRunningBuildObservation",

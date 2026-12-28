@@ -4,6 +4,7 @@
 
 Every manifest and config is checked against its own digest, an index is read for every platform and the attestation
 entry is left out. An answer that is cut, refused or not what the digest names leaves the image unread, with the reason.
+How long one answer is waited for is the node's stored record; unread, no call is made and the reason names the key.
 """
 
 from __future__ import annotations
@@ -16,10 +17,16 @@ from typing import Any
 import httpx
 
 from omnimarket.handlers.lab_dev_build_decision import LabDevBuildError
-from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.models.image_labels.model_image_labels import (
     ModelImageLabelsReadRequest,
+    ModelImageLabelsReadSettings,
     ModelImageRead,
 )
+
+NODE_NAME = "node_image_labels_read_effect"
 
 _MANIFEST_ACCEPT = ", ".join(
     (
@@ -42,7 +49,11 @@ _UNREADABLE = (
 
 
 def _pinned(
-    request: ModelImageLabelsReadRequest, repository: str, kind: str, digest: object
+    request: ModelImageLabelsReadRequest,
+    timeout: int,
+    repository: str,
+    kind: str,
+    digest: object,
 ) -> dict[str, Any]:
     """One manifest or blob, accepted only when its bytes hash to the digest it was asked by."""
     if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
@@ -53,7 +64,7 @@ def _pinned(
         answer = httpx.get(
             url,
             headers={"Accept": accept, "Accept-Encoding": "identity"},
-            timeout=request.timeout_seconds,
+            timeout=timeout,
             follow_redirects=True,
         )
         answer.raise_for_status()
@@ -68,15 +79,15 @@ def _pinned(
 
 
 def _labels_behind(
-    request: ModelImageLabelsReadRequest, repository: str, digest: str
+    request: ModelImageLabelsReadRequest, timeout: int, repository: str, digest: str
 ) -> tuple[dict[str, str], ...]:
     """The labels of each runnable manifest: the image itself, or every platform of an index."""
-    top = _pinned(request, repository, "manifests", digest)
+    top = _pinned(request, timeout, repository, "manifests", digest)
     images = [top]
     children = top.get("manifests")
     if isinstance(children, list):
         images = [
-            _pinned(request, repository, "manifests", child["digest"])
+            _pinned(request, timeout, repository, "manifests", child["digest"])
             for child in children
             if (child.get("annotations") or {}).get("vnd.docker.reference.type")
             != "attestation-manifest"
@@ -86,10 +97,21 @@ def _labels_behind(
     found: list[dict[str, str]] = []
     for image in images:
         config: Any = image["config"]
-        blob: Any = _pinned(request, repository, "blobs", config["digest"])
+        blob: Any = _pinned(request, timeout, repository, "blobs", config["digest"])
         labels = blob["config"].get("Labels") or {}
         found.append({str(key): str(value) for key, value in labels.items()})
     return tuple(found)
+
+
+def _stored_timeout() -> int:
+    """The stored time one registry answer is waited for; raises LabDevBuildError that names the key."""
+    try:
+        settings = load_store_setting(NODE_NAME, ModelImageLabelsReadSettings)
+    except ValueError as error:
+        raise LabDevBuildError(
+            f"registry_call_timeout_seconds not read: {error}"
+        ) from error
+    return settings.registry_call_timeout_seconds
 
 
 class HandlerImageLabelsRead:
@@ -100,7 +122,7 @@ class HandlerImageLabelsRead:
         try:
             return ModelImageRead(
                 image=request.image,
-                labels=_labels_behind(request, repository, digest),
+                labels=_labels_behind(request, _stored_timeout(), repository, digest),
             )
         except _UNREADABLE as exc:
             return ModelImageRead(image=request.image, reason=str(exc)[:200])

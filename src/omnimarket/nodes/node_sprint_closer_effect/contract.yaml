@@ -51,6 +51,10 @@ dependencies:
     dependency_type: internal
     description: "the run's end answer: completed, degraded or failed, from the listed, errored and unreached tickets."
     required: true
+  - name: omnimarket.nodes.node_image_labels_read_effect
+    dependency_type: internal
+    description: "the labels behind a running image's digest, asked through ProtocolImageLabels; composed by live_sources."
+    required: true
   - name: temporalio
     dependency_type: library
     description: "the workflow, the activities, the worker, the schedule and the seen-running start."
@@ -75,14 +79,6 @@ handler_routing:
         module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read
       input_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build.ModelRunningBuildReadRequest
       output_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build.ModelRunningBuildObservation
-    # The labels behind one image digest: the one registry read, asked through ProtocolImageLabels.
-    - operation: image_labels_read
-      handler:
-        name: HandlerImageLabelsRead
-        module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_image_labels_read
-        handler_type: HTTP
-      input_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build.ModelImageLabelsReadRequest
-      output_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build.ModelImageRead
     - operation: running_build_decision
       handler:
         name: HandlerRunningBuildDecision

@@ -90,7 +90,10 @@ class _Store:
     """The settings store at its seam: one document per setting, or no answer."""
 
     def __init__(self) -> None:
-        self.documents: dict[str, Any] = {RECORD: _record()}
+        self.documents: dict[str, Any] = {
+            RECORD: _record(),
+            "node_image_labels_read_effect": {"registry_call_timeout_seconds": 1},
+        }
         self.address: str | None = ADDRESS
         self.broken = False
 

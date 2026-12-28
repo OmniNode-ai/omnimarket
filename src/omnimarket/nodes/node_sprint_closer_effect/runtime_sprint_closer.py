@@ -45,7 +45,7 @@ from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_ru
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
-from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_image_labels_read import (
+from omnimarket.nodes.node_image_labels_read_effect.handlers.handler_image_labels_read import (
     HandlerImageLabelsRead,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_decision import (

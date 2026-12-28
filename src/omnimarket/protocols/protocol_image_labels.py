@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
+from omnimarket.models.image_labels.model_image_labels import (
     ModelImageLabelsReadRequest,
     ModelImageRead,
 )

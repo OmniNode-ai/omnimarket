@@ -1342,6 +1342,13 @@ settable_settings:
     document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer_running_image:ModelSprintCloserRunningImage"
     first_document: {}
     whole_document: true
+  # OMN-26906: how long the image labels read waits for one registry answer. No file holds a value.
+  - overlay_id: node_image_labels_read_effect
+    loader_asserted: false
+    key: registry_call_timeout_seconds
+    path: registry_call_timeout_seconds
+    document_model: "omnimarket.models.image_labels.model_image_labels:ModelImageLabelsReadSettings"
+    first_document: {}
   # OMN-28340: the operating limits of the sprint closer and of the local Done gate. The set value replaces the record
   # whole and the models need all their keys. A closer run, and a local Done gate run, stops while its record is unread.
   - overlay_id: sprint_closer_limits

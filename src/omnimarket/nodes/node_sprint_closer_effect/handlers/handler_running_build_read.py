@@ -22,13 +22,15 @@ from omnibase_core.container import ModelONEXContainer
 from omnibase_core.errors.error_service_resolution import ServiceResolutionError
 
 from omnimarket.handlers.lab_dev_build_decision import LabDevBuildError
+from omnimarket.models.image_labels.model_image_labels import (
+    ModelImageLabelsReadRequest,
+    ModelImageRead,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
     read_registry_address,
     read_running_image_settings,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
-    ModelImageLabelsReadRequest,
-    ModelImageRead,
     ModelPodRead,
     ModelRunningBuildObservation,
     ModelRunningBuildReadRequest,
@@ -38,9 +40,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer_runni
     ModelExpectedWorkload,
     ModelSprintCloserRunningImage,
 )
-from omnimarket.nodes.node_sprint_closer_effect.protocols.protocol_image_labels import (
-    ProtocolImageLabels,
-)
+from omnimarket.protocols.protocol_image_labels import ProtocolImageLabels
 
 _LOG = logging.getLogger(__name__)
 _KINDS = ("pods", "deployments", "replicasets")
@@ -226,15 +226,13 @@ def _serving(
 
 
 def _read_image(
-    labels: ProtocolImageLabels, address: str, timeout: int, image: str
+    labels: ProtocolImageLabels, address: str, image: str
 ) -> ModelImageRead:
     _, at, digest = image.rpartition("@")
     if not at or not digest.startswith("sha256:"):
         return ModelImageRead(image=image, reason="the pod names no image digest")
     read = labels.handle(
-        ModelImageLabelsReadRequest(
-            registry_address=address, timeout_seconds=timeout, image=image
-        )
+        ModelImageLabelsReadRequest(registry_address=address, image=image)
     )
     if read.image != image:
         return ModelImageRead(
@@ -284,9 +282,7 @@ class HandlerRunningBuildRead:
                 for pod in row.pods
                 for image in pod.images.values()
             )
-            images = tuple(
-                _read_image(labels, address, timeout, image) for image in run
-            )
+            images = tuple(_read_image(labels, address, image) for image in run)
             _, second, _ = _serving(record, timeout)
             unrecorded = _unrecorded(
                 listed,

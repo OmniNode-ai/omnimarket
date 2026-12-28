@@ -280,3 +280,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_running_build_covers_every_workload.py -q -k "labels_effect or another_image or unreadable_registry_answer or attestation_entry"
     cwd: .
+- id: dod-omn26906-image-labels-read-node
+  description: The labels behind a digest are read by a node of their own that declares its transport; it waits the stored time and refuses without it, refuses an answer that is not what the digest names and an index with no runnable manifest, and sends no login to a redirected host.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_image_labels_read_effect -q
+    cwd: .

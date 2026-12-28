@@ -28,6 +28,7 @@ from omnimarket.models.closeout_scope_overlay import (
     ModelCloseoutScopeOverlay,
     ModelPrRepository,
 )
+from omnimarket.models.image_labels.model_image_labels import ModelImageRead
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     EnumRuntimeReceiptKind,
 )
@@ -37,7 +38,6 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_p
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
     ModelImageCommit,
-    ModelImageRead,
     ModelRunningBuildDecisionRequest,
     ModelRunningBuildReadRequest,
     ModelRunningBuildVerdict,
@@ -48,9 +48,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build_holds
     ProtocolRunningBuildDecision,
     ProtocolRunningBuildRead,
 )
-from omnimarket.nodes.node_sprint_closer_effect.protocols.protocol_image_labels import (
-    ProtocolImageLabels,
-)
+from omnimarket.protocols.protocol_image_labels import ProtocolImageLabels
 
 # The repository whose build the lab receipts are of: the one lab-pass entry the running images speak for.
 _PRODUCT = "omnimarket"
