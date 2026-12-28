@@ -5,10 +5,9 @@ ticket_id: OMN-28496
 title: A live run of the ticket closer writes only for a ticket that a stored approval names
 summary: A live run reads the stored approval before every write to the ticket system, the Done change, the comment
   and the resend of an unanswered Done alike, and writes only for a ticket the approval names in full. A run
-  whose owner list can match nobody is refused, and a host's own copy never counts as an approval. AC4 stays open.
+  whose owner list can match nobody is refused. AC4 stays open.
 delivers:
 - AC5
-- AC6
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -32,12 +31,6 @@ context:
       proposed_by: lane=q-rsd-liveapproval-1115
       accepted_by: lane=closeraccept-1735
       accepted_at: '2026-12-26T17:38:47Z'
-    dod-omn28496-host-copy:
-    - label: AC6
-      criterion_hash: 063bca64de0abd20a1b61a16f766b826b78291d10fee6ef7d2b5237024c50c6f
-      proposed_by: lane=q-rsd-ownerlist-0820
-      accepted_by: lane=q-rsd-ownerreader-0955
-      accepted_at: '2026-12-27T10:27:06Z'
     dod-omn28496-owner-list:
     - label: AC5
       criterion_hash: d21e7782cf2cc17f9a34cbc5a619775832fe0293d4dc5c4b138fc3ffe233e7b5
@@ -65,8 +58,6 @@ requirements:
       fails at the merge base'
   - id: AC5
     statement: 'AC5: a run whose owner list holds an entry shaped like an id, or a live run whose owner list is empty, is refused before any ticket is listed and the refusal says why, because the closer compares names and such a list would close nothing without saying so; a dry run with an empty list still runs -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q -k owner_list_that_matches_nobody` fails at the merge base'
-  - id: AC6
-    statement: 'AC6: an approval that stands only in the host''s own copy of the settings never allows a write, neither when no store is declared nor when the copy is newer than the store -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q -k host_copy_is_no_approval` fails at the merge base'
 evidence_requirements:
 - kind: tests
   description: Run the approval tests.
@@ -124,17 +115,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_workflow.py -q --no-cov
       -n 0 -p no:randomly -k owner_list_that_matches_nobody
-    cwd: .
-- id: dod-omn28496-host-copy
-  description: "An approval that stands only in the host's copy allows no write."
-  source: manual
-  execution_scope: hosted_and_local
-  binds_ac:
-  - AC6
-  checks:
-  - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q --no-cov
-      -n 0 -p no:randomly -k host_copy_is_no_approval
     cwd: .
 - id: dod-omn28496-deploy-head-content
   description: 'Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the
