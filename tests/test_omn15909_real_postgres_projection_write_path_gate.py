@@ -58,10 +58,10 @@ import pytest
 from omnibase_core.models.delegation.wire import EnumTierCostType, ModelTierCost
 
 from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
-from omnimarket.handlers.overlay_store import customer_path_settings
-from omnimarket.nodes.node_projection_delegation.handlers.delegation_runtime_coalescing import (
+from omnimarket.handlers.coalescing_projection_base import (
     CoalescingProjectionBase,
 )
+from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
     SNAPSHOT_GRAIN_COLUMN,
     DelegationProjectionRunner,
