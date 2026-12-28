@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """OMN-26905: a local rung ruling tick that exits 2 says on stderr which input it could not read, and why.
 
-The unit failed with exit 2 and wrote nothing to its logs; the settings store read raised and the cause was swallowed.
+The unit failed with exit 2 and wrote nothing to its logs.
 """
 
 from __future__ import annotations
@@ -15,9 +15,6 @@ import pytest
 
 from omnimarket.models.delegation.model_delegation_routing_overlay import (
     ModelDelegationRoutingOverlay,
-)
-from omnimarket.nodes.node_delegation_health_compute import (
-    runtime_local_rung_ruling_tick as tick,
 )
 from omnimarket.nodes.node_delegation_health_compute.runtime_local_rung_ruling_tick import (
     EXIT_UNREADABLE,
@@ -47,22 +44,21 @@ def _overlay(model: str, *, tier: str = "local") -> ModelDelegationRoutingOverla
     return ModelDelegationRoutingOverlay.model_validate(document)
 
 
-def test_local_rung_ruling_unreadable_says_why_blank_ruled_model(
+def test_local_rung_ruling_unreadable_says_why_model_list_unread(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    overlay = _overlay("served-model")
     rows: list[str] = []
     code = run_tick(
-        overlay=overlay,
-        ruled_model=" ",
+        overlay=_overlay("served-model"),
+        read_models=lambda _url: None,
         now=NOW,
         state_dir=tmp_path,
         append=rows.append,
     )
     assert code == EXIT_UNREADABLE
-    captured = capsys.readouterr()
-    assert "node_delegation_health_compute" in captured.err
-    assert "required_local_model" in captured.err
+    assert rows == []
+    err = capsys.readouterr().err
+    assert "unread input: no model list read for local-coder" in err
 
 
 def test_local_rung_ruling_unreadable_says_why_no_local_endpoints(
@@ -74,7 +70,7 @@ def test_local_rung_ruling_unreadable_says_why_no_local_endpoints(
     rows: list[str] = []
     code = run_tick(
         overlay=overlay,
-        ruled_model="ruled-model",
+        read_models=lambda _url: None,
         now=NOW,
         state_dir=tmp_path,
         append=rows.append,
@@ -82,18 +78,3 @@ def test_local_rung_ruling_unreadable_says_why_no_local_endpoints(
     assert code == EXIT_UNREADABLE
     captured = capsys.readouterr()
     assert "local_endpoints" in captured.err
-
-
-def test_local_rung_ruling_unreadable_says_why_read_overlay_raises(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def _boom(*args: Any, **kwargs: Any) -> None:
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(tick, "read_overlay", _boom)
-    result = tick.read_ruled_model()
-    assert result == ""
-    captured = capsys.readouterr()
-    assert "node_delegation_health_compute" in captured.err
-    assert "RuntimeError" in captured.err
-    assert "boom" in captured.err

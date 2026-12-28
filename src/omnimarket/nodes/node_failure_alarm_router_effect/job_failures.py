@@ -33,7 +33,8 @@ from omnimarket.nodes.node_failure_alarm_router_effect.rules import (
 
 JOB_FAILURE = "job-failure"
 UNIT_RESTART_LOOP = "unit-restart-loop"
-JOB_CLASSES = frozenset({JOB_FAILURE, UNIT_RESTART_LOOP})
+WORKFLOW_OVERDUE = "workflow-overdue"
+JOB_CLASSES = frozenset({JOB_FAILURE, UNIT_RESTART_LOOP, WORKFLOW_OVERDUE})
 
 _FAILED_STATUSES = frozenset({"failed", "timedout", "timed_out", "terminated"})
 _RESTART = re.compile(r"scheduled restart job|restart counter is at", re.IGNORECASE)
@@ -172,6 +173,47 @@ def parse_unit_events(lines: list[str], host: str = "") -> list[UnitEvent]:
     return events
 
 
+def parse_workflow_runs(lines: list[str]) -> list[JobRun]:
+    """The listed runs of workflows, oldest first, stamped with the time each was created."""
+    records: list[dict[str, object]] = []
+    for record in _records(lines):
+        result = record.get("result")
+        listed = result.get("runs") if isinstance(result, dict) else None
+        if isinstance(listed, list):
+            records.extend(run for run in listed if isinstance(run, dict))
+        else:
+            records.append(record)
+    runs: list[JobRun] = []
+    for record in records:
+        job = _text(record.get("name"))
+        at = _moment(record.get("created_at"))
+        if job and at is not None:
+            runs.append(JobRun(job=job, at=at, failed=False, error=""))
+    runs.sort(key=lambda run: run.at)
+    return runs
+
+
+def workflow_overdue_causes(
+    runs: list[JobRun], now: datetime, max_age: timedelta
+) -> list[Cause]:
+    """A workflow whose newest run is older than ``max_age``.
+
+    The cause starts at the moment it became overdue, so a later silence after a recovery opens a new one.
+    """
+    newest = {run.job: run.at for run in runs}
+    return [
+        Cause(
+            WORKFLOW_OVERDUE,
+            job,
+            stamp_of(at + max_age),
+            cell(f"no run since {stamp_of(at)}"),
+            blocker=True,
+        )
+        for job, at in newest.items()
+        if now - at > max_age
+    ]
+
+
 def job_failure_causes(runs: list[JobRun], rules: ModelJobFailureRules) -> list[Cause]:
     """A job whose newest ``min_failed_runs`` runs all failed; it names the count and the newest error line."""
     found: list[Cause] = []
@@ -236,6 +278,11 @@ def job_resolution(
 ) -> datetime | None:
     """When an open job-failure or unit-restart-loop cause ended, or None while it has not."""
     first = parse_stamp(opened.first_at)
+    if opened.failure_class == WORKFLOW_OVERDUE:
+        for run in runs:
+            if run.job == opened.subject and run.at > first:
+                return run.at
+        return None
     if opened.failure_class == JOB_FAILURE:
         for run in runs:
             if run.job == opened.subject and run.at > first and not run.failed:
@@ -254,11 +301,14 @@ __all__ = [
     "JOB_CLASSES",
     "JOB_FAILURE",
     "UNIT_RESTART_LOOP",
+    "WORKFLOW_OVERDUE",
     "JobRun",
     "UnitEvent",
     "job_failure_causes",
     "job_resolution",
     "parse_job_runs",
     "parse_unit_events",
+    "parse_workflow_runs",
     "unit_restart_causes",
+    "workflow_overdue_causes",
 ]
