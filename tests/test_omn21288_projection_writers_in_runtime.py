@@ -50,6 +50,8 @@ EXPECTED_SUBSCRIPTIONS = {
         "onex.evt.omnibase-infra.routing-decision.v1",
         "onex.evt.omnibase-infra.inference-response.v1",
         "onex.evt.omnibase-infra.quality-gate-result.v1",
+        # OMN-18925: the gate record has its own topic, apart from the bus result.
+        "onex.evt.omnimarket.quality-gate-record.v1",
         "onex.evt.omnibase-infra.delegation-completed.v1",
         "onex.evt.omnibase-infra.delegation-failed.v1",
         "onex.cmd.omnimarket.node-generation-requested.v1",

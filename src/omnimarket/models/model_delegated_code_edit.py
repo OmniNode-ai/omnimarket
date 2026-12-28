@@ -314,6 +314,8 @@ class ModelTurnReply(BaseModel):
     backend_id: str = ""
     #: This turn's call was cut off by time, so it carries no answer (OMN-28279).
     cut_off: bool = False
+    #: The quality checks the run records as refusing the answer (OMN-28661).
+    refused_by: tuple[str, ...] = ()
     #: Calls of this turn that were cut off before this one was asked.
     earlier_cut_off: int = Field(default=0, ge=0)
 

@@ -3,6 +3,7 @@
 """Typed input and result for the lane guard unit node (OMN-22192)."""
 
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -33,6 +34,10 @@ class ModelLaneGuardUnitRequest(BaseModel):
     mem_max: str | None = None
     cpu_quota: int | None = None
     kind: str = "lane"
+    host_name: str | None = Field(
+        default=None,
+        description="The lab host table row of this host; None reads the local short host name.",
+    )
     end_record: ModelLaneGuardEndRecordSettings | None = Field(
         default=None,
         description="Where and how the guard writes its end record on a kill; None writes none.",
@@ -45,6 +50,14 @@ class ModelLaneGuardOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     end_record: ModelLaneGuardEndRecordSettings
+
+
+class ModelLaneGuardCoresPerLane(BaseModel):
+    """The one value a host without a declared cap needs from the lane host pool's settings record."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    cores_per_lane: int = Field(ge=1)
 
 
 class ModelLaneGuardMember(BaseModel):
@@ -72,3 +85,6 @@ class ModelLaneGuardUnitResult(BaseModel):
     systemd_stopped: bool | None = None
     confirmed_empty: bool | None = None
     refusal: str | None = None
+    refusal_code: Literal["host_lane_cap", "host_lane_cap_unread"] | None = None
+    running_units: tuple[str, ...] = ()
+    lane_cap: int | None = None
