@@ -422,6 +422,24 @@ def test_other_request_is_refused_and_no_exception_text_is_kept(
     _assert_nothing_kept(tmp_path, request)
 
 
+def test_other_request_is_refused_and_no_file_keeps_the_request_from_an_exception_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(self: Runner, request: ModelLabWorkUnitRequest, host_name: str) -> object:
+        raise RuntimeError(f"lost: {request.argv}")
+
+    monkeypatch.setattr(Runner, "run", fail)
+    request = _request(argv=["uv", "run", "zq-one", "--zq=two"])
+
+    async def scenario() -> None:
+        async with _Serve(tmp_path) as serve:
+            await serve.send(_command(request))
+            assert serve.results()
+
+    asyncio.run(scenario())
+    _assert_nothing_kept(tmp_path, request)
+
+
 @pytest.mark.parametrize("case", ["exception", "detail", "unreadable"])
 def test_other_request_is_refused_and_no_written_text_holds_an_environment_value(
     case: str,
