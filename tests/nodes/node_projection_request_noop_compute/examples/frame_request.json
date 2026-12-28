@@ -1,0 +1,6 @@
+{
+  "node_name": "ProjectionRequestNoopCompute",
+  "node_kind": "compute",
+  "protocol_name": "RequestNoop",
+  "protocol_source": "from __future__ import annotations\n\nfrom enum import StrEnum\nfrom typing import Protocol\n\nfrom pydantic import BaseModel\n\n\nclass EnumRequestNoop(StrEnum):\n    ATTEST_SKIPPED = \"attest_skipped\"\n    SAY_NOTHING = \"say_nothing\"\n\n\nclass ModelRequestNoopFacts(BaseModel):\n    is_request: bool\n    projected: bool\n    has_tenant: bool\n    has_run_id: bool\n    has_prompt: bool\n    held: bool\n\n\nclass RequestNoop(Protocol):\n    def request_noop(self, facts: ModelRequestNoopFacts) -> EnumRequestNoop:\n        \"\"\"Say whether a delivery that wrote no row did so by design.\n\n        The facts of one delivery: is_request, the delivery is the delegation\n        request command; projected, something was written; has_tenant, a tenant\n        is known for it; has_run_id, it names the run (the non-blank\n        correlation_id the prompt is held under); has_prompt, it carries a\n        non-blank prompt; held, its prompt is kept in the hold.\n\n        Answer ATTEST_SKIPPED only when is_request is true, projected is false,\n        has_tenant is true, has_run_id is true, has_prompt is true and held is\n        true. Every other combination of the six facts answers SAY_NOTHING.\n        \"\"\"\n        ...\n"
+}
