@@ -28,8 +28,15 @@ from omnimarket.models.model_first_naming import (
     ModelFirstNamingOwnerComputeRequest,
     ModelNamingFacts,
 )
+from omnimarket.models.model_ownerless_merge_count import (
+    ModelNamedMerge,
+    ModelOwnerlessMergeCountComputeRequest,
+)
 from omnimarket.nodes.node_first_naming_owner_compute import (
     HandlerFirstNamingOwnerCompute,
+)
+from omnimarket.nodes.node_ownerless_merge_count_compute import (
+    HandlerOwnerlessMergeCountCompute,
 )
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.handlers.closing_rows import (
     decide_closing_row,
@@ -51,6 +58,9 @@ from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcome
     ModelRsdArmOutcomesResult,
     ModelRsdVersionReport,
     ModelUnmatchedClosingRow,
+)
+from omnimarket.protocols.protocol_ownerless_merge_count import (
+    ProtocolOwnerlessMergeCount,
 )
 
 PRIMARY_OUTCOME = (
@@ -384,17 +394,21 @@ def _version_reports(
         ).first_owner
         for key, of_key in namings.items()
     }
-    # the pull requests the watcher shows as merged by now, and how many of them have no owner
-    merged_keys = {
-        key
-        for key, fact in facts.items()
-        if fact.merged_at and fact.merged_at <= request.now
-    }
-    without_owner = (
-        None
-        if source is None
-        else sum(key in merged_keys and holder is None for key, holder in owner.items())
-    )
+    # every named change with what was read of it; the node holds the rule of the count
+    ownerless: ProtocolOwnerlessMergeCount = HandlerOwnerlessMergeCountCompute()
+    without_owner = ownerless.handle(
+        ModelOwnerlessMergeCountComputeRequest(
+            state_read=source is not None,
+            now=request.now,
+            changes=tuple(
+                ModelNamedMerge(
+                    merged_at=facts[key].merged_at if key in facts else None,
+                    first_owner=holder,
+                )
+                for key, holder in owner.items()
+            ),
+        )
+    ).ownerless_merges
     window = timedelta(hours=cfg.version_return_window_hours)
     # a later job on the same pull request is a fix, whatever its version; a review job is not
     later: dict[_PrKey, list[_Job]] = defaultdict(list)
@@ -449,7 +463,9 @@ def _version_reports(
         if source is not None:
             merged = 0
             for key, holder in owner.items():
-                merged += holder == version and key in merged_keys
+                fact = facts.get(key)
+                if holder == version and fact and fact.merged_at:
+                    merged += fact.merged_at <= request.now
         share = came_back / settled if settled else None
         per_merged = minutes / merged if merged else None
         report = ModelRsdVersionReport(

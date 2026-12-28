@@ -32,6 +32,7 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
+  external_trigger: "node_rsd_arm_outcomes_compute calls the handler with the typed request in its own process."
   # Called as a function in the report's process.
   callers:
     - path: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/handlers/handler_rsd_arm_outcomes.py
@@ -41,3 +42,5 @@ descriptor:
   runtime_profiles: []
   idempotent: true
   timeout_ms: 500
+metadata:
+  transport_type: local

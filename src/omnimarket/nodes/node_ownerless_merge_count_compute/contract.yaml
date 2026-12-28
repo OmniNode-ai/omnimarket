@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Ownerless Merge Count Compute (OMN-28682)
+# No event bus or terminal event: the RSD arm outcomes report calls it in its own process.
+name: "node_ownerless_merge_count_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "1.0.0"
+description: >-
+  How many merged changes have no owner. It takes one entry for each change that some job named, with the time the
+  change was merged and its owner, and gives none when the merge state was not read.
+input_model:
+  name: "ModelOwnerlessMergeCountComputeRequest"
+  module: "omnimarket.models.model_ownerless_merge_count"
+  description: "Whether the merge state was read, the instant of the report and the named changes."
+output_model:
+  name: "ModelOwnerlessMergeCountComputeResult"
+  module: "omnimarket.models.model_ownerless_merge_count"
+  description: "The count, or none."
+handler:
+  module: "omnimarket.nodes.node_ownerless_merge_count_compute.handlers.handler_ownerless_merge_count_compute"
+  class: "HandlerOwnerlessMergeCountCompute"
+  input_model: "omnimarket.models.model_ownerless_merge_count.ModelOwnerlessMergeCountComputeRequest"
+  output_model: "omnimarket.models.model_ownerless_merge_count.ModelOwnerlessMergeCountComputeResult"
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "node_rsd_arm_outcomes_compute calls the handler with the typed request in its own process."
+  # Called as a function in the report's process.
+  callers:
+    - path: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/handlers/handler_rsd_arm_outcomes.py
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 500
+metadata:
+  transport_type: local

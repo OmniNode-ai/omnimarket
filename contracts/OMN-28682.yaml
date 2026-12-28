@@ -5,8 +5,9 @@ ticket_id: OMN-28682
 title: "The hourly version report credits a merged change to the job that named it first"
 summary: >-
   A compute node decides which version owns a merged change, the one whose job named it first, and the hourly version
-  report asks it. The report also prints how many merged changes have no owner. A second worker who wrote none of
-  the change has accepted AC1 and AC2.
+  report asks it. A second compute node counts the merged changes without an owner, and the report prints and
+  returns its answer. A second worker accepted AC1 and AC2 before that count moved into its node; the checks of the
+  count node and of the report's call to it have not yet been accepted by a second worker.
 delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
@@ -66,14 +67,23 @@ dod_evidence:
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28682 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_first_naming_owner_compute tests/nodes/node_rsd_arm_outcomes_compute -q --no-cov -n 0 -p no:randomly'
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28682 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_first_naming_owner_compute tests/nodes/node_ownerless_merge_count_compute tests/nodes/node_rsd_arm_outcomes_compute -q --no-cov -n 0 -p no:randomly'
         cwd: .
   - id: dod-omn28682-ownerless-count-report
-    description: The report asks the count of merged changes without an owner once and publishes its answer. It fails until that count's rule and caller are written.
+    description: The report asks the count of merged changes without an owner once and publishes its answer.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute/test_ownerless_merge_count_report.py -q --no-cov -n 0 -p no:randomly -k ownerless_merge_count
+        cwd: .
+  - id: dod-omn28682-ownerless-count-rule
+    description: The count node gives none for an unread merge state and otherwise the number of merged changes without an owner.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_ownerless_merge_count_compute/test_ownerless_merge_count.py -q --no-cov -n 0 -p no:randomly -k ownerless_merge_count
         cwd: .
