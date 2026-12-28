@@ -33,14 +33,15 @@ emergency_bypass:
   follow_up_ticket_id: ""
 # Second reading at head 90f0d62ff6f07e5a32ac5a758f92862996c6e7b1: AC1, AC3 and AC5 are accepted below. Follow-ups, not
 # refusals, are listed in the pull request comment of this reading.
+# AC1 read again at head 04db4b3b9736d95a2d95647f774fbd57f3c9ff33, after the join with dev, and accepted below.
 context:
   ac_binding_provenance:
     dod-omn28627-no-companion-asked:
       - label: AC1
         criterion_hash: "sha256:49058cb1aedb4c0a36760700e837b6b6f3a5e7fb169b42d96ff97c3ff4c9ba63"
         proposed_by: "lane=q-rsd-nocompanion2-1640"
-        accepted_by: "lane=q-rsd-nocompreader-1930"
-        accepted_at: "2026-12-27T21:27:00Z"
+        accepted_by: "lane=q-rsd-companionreader2-1945"
+        accepted_at: "2026-12-28T21:22:00Z"
     dod-omn28627-other-stops-hold:
       - label: AC3
         criterion_hash: "sha256:5d346803e71f08d29b85490b071775768e57e0b1a027b069935a7a2a4eea40af"
