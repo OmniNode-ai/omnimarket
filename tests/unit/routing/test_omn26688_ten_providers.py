@@ -19,6 +19,15 @@ Failure modes, listed before the tests:
   T10 a flat-rate subscription is offered with no ruling row
   T11 a provider outside the ten is asked for its key before it is refused
 
+A request for JSON (``response_format``) on an Anthropic key:
+  T12 the run stops before anything is sent
+  T13 the OpenAI field is sent to Anthropic
+  T14 the wish for JSON is dropped without a word
+  T15 the caller's own system prompt is lost, or a call without one gets no sentence
+  T16 it is accepted with message blocks or a tool, where the sentence has no place
+  T17 a schema or another format is accepted and then ignored
+  T18 a call that asks for no format changes, or another provider loses the field
+
 Fakes only at the edges: the model lists, Z.AI's plan probe, the pinned test
 delegation and the outbound call. The commands, the key store, the routes and the key lookup are real.
 """
@@ -42,8 +51,10 @@ from uuid import uuid4
 import pytest
 import yaml
 from click.testing import CliRunner
+from pydantic import ValidationError
 
 from omnimarket.cli.cli_secret import models_group
+from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
 from omnimarket.handlers import model_catalog
 from omnimarket.handlers.model_provider_labels import MODEL_LABELS
 from omnimarket.handlers.routing import byok_model_discovery
@@ -68,6 +79,10 @@ from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     registered_local_byok_providers,
 )
+from omnimarket.models.delegation.prompt_text_block import (
+    ModelPromptMessage,
+    ModelPromptTextBlock,
+)
 from omnimarket.models.priced_spend import priced_spend
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as dispatch,
@@ -76,6 +91,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     handler_llm_delegation_call as effect,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.anthropic_messages import (
+    build_messages_payload,
+)
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
@@ -410,10 +428,12 @@ def _delegate(
     state: Path,
     monkeypatch: pytest.MonkeyPatch,
     sent: list[tuple[str, dict[str, str], dict[str, Any]]] | None = None,
+    **over: Any,
 ) -> _Sent:
     """One delegation pinned to ``backend_id`` through the real local dispatch: it
     finds the route and the key itself, and stores the run. Only the outbound call is
-    answered here. ``sent`` collects those calls for a run that raises."""
+    answered here. ``sent`` collects those calls for a run that raises; ``over`` is
+    what the caller asks for besides the prompt."""
     sent = [] if sent is None else sent
 
     def post(
@@ -471,6 +491,7 @@ def _delegate(
             acceptance_criteria=(),
             tenant_id="omninode",
             backend_id=backend_id,
+            **over,
         )
     )
     assert len(sent) == 1, receipt
@@ -549,6 +570,120 @@ def test_ac2_a_name_onex_does_not_know_has_no_route(
     with pytest.raises(RuntimeError, match="No delegation backend"):
         _delegate(f"byok-{name}", state, monkeypatch, sent)
     assert sent == []
+
+
+_JSON_OBJECT = {"type": "json_object"}
+_JSON_SENTENCE = (
+    "Answer with one JSON object only, with no other text and no code fence."
+)
+_JSON_SCHEMA = {
+    "type": "json_schema",
+    "json_schema": {"name": "result", "schema": {"type": "object"}},
+}
+_CALLER_RULE = "Caller rule: name every source you cite."
+
+
+def _native_request(**over: Any) -> ModelLlmDelegationCallRequest:
+    """A plain-prompt call on Anthropic's own protocol."""
+    fields: dict[str, Any] = {
+        "request_id": "r1",
+        "correlation_id": "c1",
+        "causation_id": "c1",
+        "model_id": _MODEL,
+        "endpoint_ref": "https://api.anthropic.com/v1/messages",
+        "prompt": "List the sources.",
+        "prompt_hash": "h",
+        "task_type": "research",
+        "timeout_seconds": 30.0,
+        "model_tier": "cheap_cloud",
+        "provider": "byok-anthropic-native",
+        "inference_protocol": "anthropic_messages",
+    }
+    return ModelLlmDelegationCallRequest(**{**fields, **over})
+
+
+def test_ac2_a_request_for_json_on_an_anthropic_key_is_sent_as_an_instruction(
+    lists: _Lists, local_server: str, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T12-T15: Anthropic has no JSON mode without a schema and refuses the OpenAI
+    field, so the wish goes into the system prompt, after the caller's own. The same
+    run without the wish differs in that one sentence only."""
+    _add_all_ten(local_server)
+    backend_id = _route("anthropic").backend_id
+
+    plain = _delegate(backend_id, state, monkeypatch, system_prompt=_CALLER_RULE)
+    asked = _delegate(
+        backend_id,
+        state,
+        monkeypatch,
+        system_prompt=_CALLER_RULE,
+        response_format=_JSON_OBJECT,
+    )
+
+    assert asked.url == "https://api.anthropic.com/v1/messages"
+    assert "response_format" not in asked.payload
+    assert _CALLER_RULE in plain.payload["system"]
+    assert _JSON_SENTENCE not in json.dumps(plain.payload)
+    assert asked.payload == {
+        **plain.payload,
+        "system": f"{plain.payload['system']}\n\n{_JSON_SENTENCE}",
+    }
+
+
+def test_ac2_a_request_for_json_on_an_openai_key_keeps_the_field(
+    lists: _Lists, local_server: str, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T18: a provider with a JSON mode still gets the field, and no sentence."""
+    _add_all_ten(local_server)
+
+    sent = _delegate(
+        _route("openai").backend_id, state, monkeypatch, response_format=_JSON_OBJECT
+    )
+
+    assert sent.payload["response_format"] == _JSON_OBJECT
+    assert _JSON_SENTENCE not in json.dumps(sent.payload)
+
+
+def test_ac2_a_request_for_json_with_no_system_prompt_still_says_so() -> None:
+    """T15: the sentence is then the whole system prompt."""
+    asked = build_messages_payload(_native_request(response_format=_JSON_OBJECT))
+    plain = build_messages_payload(_native_request())
+
+    assert "system" not in plain
+    assert asked == {**plain, "system": _JSON_SENTENCE}
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"response_format": _JSON_SCHEMA},
+        {"response_format": {"type": "text"}},
+        {"response_format": {**_JSON_OBJECT, "strict": True}},
+        {
+            "response_format": _JSON_OBJECT,
+            "prompt": "",
+            "messages": (
+                ModelPromptMessage(
+                    role="user", blocks=(ModelPromptTextBlock(text="List them."),)
+                ),
+            ),
+        },
+        {
+            "response_format": _JSON_OBJECT,
+            "tool_schema": {"name": "submit", "input_schema": {"type": "object"}},
+        },
+    ],
+    ids=["schema", "text", "extra-field", "message-blocks", "tool"],
+)
+def test_ac2_a_format_anthropic_cannot_be_asked_for_is_refused(
+    over: dict[str, Any],
+) -> None:
+    """T16, T17: refused by name, never accepted and then ignored. The same call
+    without the format is accepted, so the refusal is about the format."""
+    _native_request(**{k: v for k, v in over.items() if k != "response_format"})
+
+    with pytest.raises(ValidationError, match="response_format"):
+        _native_request(**over)
 
 
 # ------------------------------------------------------------------------- AC3

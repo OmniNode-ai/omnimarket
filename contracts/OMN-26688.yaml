@@ -15,7 +15,7 @@ requirements:
   - id: AC1
     statement: 'AC1: onex models add takes a key for each of the ten under its own name, and a second key does not replace the first. Local Provider takes no key: its address is stored and no key is asked for. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac1_all_ten_keep_their_own_key_and_address'
   - id: AC2
-    statement: 'AC2: delegation sends a task to the chosen provider''s own address with its own key, and a name onex does not know has no route. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_delegation_posts_to_its_own_address_with_its_own_key'
+    statement: 'AC2: delegation sends a task to the chosen provider''s own address with its own key, and a name onex does not know has no route. A request for a JSON object on an Anthropic key is sent, with that request in the system prompt. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_delegation_posts_to_its_own_address_with_its_own_key'
   - id: AC3
     statement: 'AC3: metering and the TUI name each provider as its own docs do and price its calls by its own price, else models.dev, else unknown. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac3_each_of_the_ten_has_the_name_its_own_docs_use'
   - id: AC4
@@ -45,13 +45,13 @@ dod_evidence:
     check_value: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py::test_ac1_all_ten_keep_their_own_key_and_address tests/unit/routing/test_omn26688_ten_providers.py::test_ac1_each_model_list_is_read_with_only_its_own_key -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac2
-  description: 'AC2: delegation sends a task to the chosen provider''s own address with its own key, and a name onex does not know has no route.'
+  description: 'AC2: delegation sends a task to the chosen provider''s own address with its own key, and a name onex does not know has no route. A request for a JSON object on an Anthropic key is sent, with that request in the system prompt.'
   source: manual
   binds_ac:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_delegation_posts_to_its_own_address_with_its_own_key tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_a_local_provider_is_called_at_its_address_with_no_key tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_a_name_onex_does_not_know_has_no_route -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_delegation_posts_to_its_own_address_with_its_own_key tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_a_local_provider_is_called_at_its_address_with_no_key tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_a_name_onex_does_not_know_has_no_route tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_a_request_for_json_on_an_anthropic_key_is_sent_as_an_instruction tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_a_request_for_json_on_an_openai_key_keeps_the_field tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_a_request_for_json_with_no_system_prompt_still_says_so tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_a_format_anthropic_cannot_be_asked_for_is_refused -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac3
   description: 'AC3: metering and the TUI name each provider as its own docs do and price its calls by its own price, else models.dev, else unknown.'
