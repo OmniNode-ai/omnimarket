@@ -257,6 +257,8 @@ class World:
     queued: bool = False
     answer: str = "merged"
     reads_merged: bool = False
+    #: What the independent read says differently from the change as granted.
+    read_back_over: dict[str, object] | None = None
     pending: bool = True
     goal: str = "admitted"
     proof_head: str | None = HEAD
@@ -308,6 +310,7 @@ class World:
                 "merged": self.reads_merged,
                 "head": {"sha": self.head},
                 "merge_commit_sha": COMMIT if self.reads_merged else None,
+                **(self.read_back_over or {}),
             }
         else:
             body = {}
@@ -931,6 +934,56 @@ async def test_grant_survives_race_crash_and_replay_read_back(store: Any) -> Non
     result = await world.handler().handle(command())
     assert isinstance(result, ModelPrLandingGithubCompleted), result
     assert row(store).merge_commit_sha == COMMIT
+    assert len(world.merges) == 1
+
+
+@pytest.mark.parametrize(
+    ("read_back_over", "confirmed"),
+    [
+        ({}, True),
+        ({"head": {"sha": "d" * 40}}, False),
+        ({"head": None}, False),
+        ({"number": 8}, False),
+        ({"merged": False}, False),
+        ({"merge_commit_sha": "abc"}, False),
+        ({"merge_commit_sha": None}, False),
+    ],
+    ids=[
+        "as_granted",
+        "another_head",
+        "no_head",
+        "another_number",
+        "not_merged",
+        "short_commit",
+        "no_commit",
+    ],
+)
+async def test_grant_survives_race_crash_and_replay_read_back_must_match(
+    store: Any, read_back_over: dict[str, object], confirmed: bool
+) -> None:
+    """One request, one independent read: only the granted change confirms."""
+    open_window(store)
+    world = World(
+        store, answer="lost", reads_merged=True, read_back_over=read_back_over
+    )
+    result = await world.handler().handle(command())
+    assert [r.body["variables"]["head"] for r in world.merges] == [HEAD]
+    assert world.sent[-1].method == "GET"
+    assert world.sent[-1].path == f"/repos/{REPO}/pulls/7"
+    if confirmed:
+        assert isinstance(result, ModelPrLandingGithubCompleted), result
+        assert (row(store).state.value, row(store).merge_commit_sha) == (
+            "reconciled",
+            COMMIT,
+        )
+    else:
+        assert refusal(result) == "outcome_uncertain"
+        assert result.head_sha == HEAD
+        assert (row(store).state.value, row(store).merge_commit_sha) == (
+            "uncertain",
+            None,
+        )
+    assert refusal(await world.handler().handle(command())) == "not_mine"
     assert len(world.merges) == 1
 
 

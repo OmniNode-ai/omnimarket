@@ -109,6 +109,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q -k grant_survives_race_crash_and_replay
         cwd: .
+  - id: dod-omn28609-read-back-compared
+    description: >-
+      After a lost answer one independent read confirms the merge only when it shows the granted number and head as
+      merged with a full merge commit; anything else is left uncertain and nothing is sent again.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q -k grant_survives_race_crash_and_replay_read_back_must_match
+        cwd: .
   - id: dod-omn28609-merge-lane
     description: >-
       Under the contract's merge lane an unnumbered merge, arm or enqueue is refused, and the record, the exact grant
