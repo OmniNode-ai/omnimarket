@@ -13,7 +13,7 @@
   "lab_filler_words": "(?i)\\b(?:a|the|more|also|it|both|all|be|am|is|are|was|were|been|being|have|has|had|having|do|does|did|doing|done)\\b",
   "lab_part_split": "(?i)\\b(?:and|but|while|where|whereas|then|yet)\\b|\\bobserved\\s*[=:]|->|=>|\u2192|\u21d2",
   "lab_given_name": "(?i)\\b(head|base)=`?([\\w./-]*\\w)",
-  "lab_before_change": "(?i)\\bbefore (?:the change|this change|the fix|the repair|the (?:[\\w-]+ )?edits|the module existed|it(?=\\s*$))\\b",
+  "lab_before_change": "(?i)\\bbefore (?:the change|this change|the fix|the repair|the (?:[\\w-]+ )?edits|the module existed|(?<=\\d failed before )it(?=\\s*$))\\b",
   "lab_head_mark": "(?i)(?<!\\bsource )\\bhead\\b(?!['\u2019]s)|\\bsource head\\b(?!.*\\bwith (?:the )?(?:merge[- ])?base\\b)|\\b(?:this|the) change\\b(?!['\u2019]s)|\\bthe current revision\\b|^(?!.*(?<!like )(?<!not )(?<!than )(?<!as )\\b(?:on|at|against) (?:the )?(?:merge[- ]base|base|baseline)\\b)(?:(?!\\bbase(?:line)?\\b).)*?(?:\\bhead|\\b(?:this|the) change)['\u2019]s",
   "lab_base_mark": "(?i)\\bbase\\b|\\bbaseline\\b|\\bred first\\b|\\bbefore[=:]",
   "lab_trailing_base": "(?i)\\b(?:on|at) (?:the )?(?:merge base|base|baseline)\\b(?![=:])|\\bbefore (?:the change|this change|the fix|the repair|the (?:[\\w-]+ )?edits)\\b",

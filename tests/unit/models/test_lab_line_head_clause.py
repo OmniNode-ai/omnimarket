@@ -328,6 +328,9 @@ LEADING_CELL_HEAD_FAILED = {
     "passed_before_module": "40 passed before the module existed, 3 failed on this head",
     "before_it_goes_on": "40 passed; the run failed before it could publish",
     "before_it_at_the_head": "40 passed; 3 failed on this head before it",
+    "uncounted_before_it": "40 passed; the run failed before it",
+    "exit_before_it": "exit 1 before it; 40 passed",
+    "counted_before_it_goes_on": "40 passed; 2 failed before it could publish",
     "known_bad_without_good": "known-bad refused; 40 passed",
 }
 
