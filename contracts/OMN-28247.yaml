@@ -106,3 +106,41 @@ dod_evidence:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28247 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly'
         cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn28247-never-forgotten:
+      - label: AC1
+        criterion_hash: "5b87551befd58661fc7638564ba1f5ddbc9d8ad976fda139cb8e0a551bf4df7b"
+        proposed_by: "lane=q-rsd-captake-1835"
+        accepted_by: "lane=q-rsd-capreader2-0955"
+        accepted_at: "2026-12-28T12:19:55Z"
+    dod-omn28247-list-must-be-read:
+      - label: AC2
+        criterion_hash: "18663248fb457f3a7c380882b79e5f14399673ad6cfec153e8d58934232421cb"
+        proposed_by: "lane=q-rsd-captake-1835"
+        accepted_by: "lane=q-rsd-capreader2-0955"
+        accepted_at: "2026-12-28T12:19:55Z"
+    dod-omn28247-unread-list-keeps-todays-alarms:
+      - label: AC2
+        criterion_hash: "18663248fb457f3a7c380882b79e5f14399673ad6cfec153e8d58934232421cb"
+        proposed_by: "lane=q-rsd-capfix-0235"
+        accepted_by: "lane=q-rsd-capreader2-0955"
+        accepted_at: "2026-12-28T12:19:55Z"
+    dod-omn28247-second-read-keeps-alarms:
+      - label: AC2
+        criterion_hash: "18663248fb457f3a7c380882b79e5f14399673ad6cfec153e8d58934232421cb"
+        proposed_by: "lane=q-rsd-capfix2-0550"
+        accepted_by: "lane=q-rsd-capreader2-0955"
+        accepted_at: "2026-12-28T12:19:55Z"
+    dod-omn28247-72-hours:
+      - label: AC4
+        criterion_hash: "3c6e3466524225eb398da785c3ba450a0c31d04402f67fc18a7e824293583a34"
+        proposed_by: "lane=q-rsd-captake-1835"
+        accepted_by: "lane=q-rsd-capreader2-0955"
+        accepted_at: "2026-12-28T12:19:55Z"
+    dod-omn28247-timer-declared:
+      - label: AC5
+        criterion_hash: "7cf029be87424a453bb75255e644e6cca2c65c773d6101d56a978529d6b19267"
+        proposed_by: "lane=q-rsd-captake-1835"
+        accepted_by: "lane=q-rsd-capreader2-0955"
+        accepted_at: "2026-12-28T12:19:55Z"
