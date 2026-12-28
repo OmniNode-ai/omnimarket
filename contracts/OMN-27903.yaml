@@ -15,6 +15,14 @@ delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27903-ac5-worker-instructions:
+      - label: "AC5"
+        criterion_hash: "c9091324d67c6a49433485c8a3a6f5a38a3f962923eb660634c81373b76a029a"
+        proposed_by: "lane=q-fwg27903a-0002"
+        accepted_by: "lane=q-rd9330c-0120"
+        accepted_at: "2026-12-28T07:58:50Z"
 requirements:
   - id: req-omn27903-proven-head
     statement: A worker is not told to merge the base into a head with no conflict and no base repair.
