@@ -57,11 +57,15 @@ dod_evidence:
     description: >-
       A lane reading of 540 seconds gives a deadline over 600 seconds, no reading keeps the contract deadline, and a
       missing row names the bound and its source.
+
+      must-fail-control: impossible (test-only): the code under test, tests/delegation_golden/runner.py, counts as a
+      test file by its path, and the hand-over check cannot repeat this shell command on the base; the command restores
+      the committed runner before pytest, so repo-evidence / dod-verify reads the earlier runner on the merge base.
     source: "manual"
     binds_ac: ["AC6"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -k served_bound -q --no-cov -p no:randomly"
+        check_value: "git show HEAD:tests/delegation_golden/runner.py > tests/delegation_golden/runner.py && uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -k served_bound -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28158-integration-proof"
     description: >-
