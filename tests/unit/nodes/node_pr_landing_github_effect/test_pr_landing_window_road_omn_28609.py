@@ -32,6 +32,9 @@ from omnimarket.handlers.floor_fill_state_store_postgres import (
     PostgresFloorStateStore,
 )
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
+from omnimarket.models.pr_landing_window.enum_pr_landing_window_refusal import (
+    EnumPrLandingWindowRefusal,
+)
 from omnimarket.models.pr_landing_window.model_pr_landing_window_admission import (
     ModelPrLandingWindowAdmission,
 )
@@ -52,6 +55,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
 )
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.handler_pr_landing_github import (
     HandlerPrLandingGithubEffect,
+    admission_holds,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     ModelPrLandingGithubCompleted,
@@ -771,6 +775,53 @@ async def test_target_or_admission_changes_before_send_base_tip_moves_during_the
     assert refusal(result) == "mismatch_base_sha"
     assert world.merges == []
     assert row(store).state.value == "unsent"
+
+
+def test_target_or_admission_changes_before_send_equal_held_verdicts_do_not_admit() -> (
+    None
+):
+    x = ModelPrLandingWindowAdmission(
+        head_sha=HEAD,
+        base_ref="dev",
+        base_sha=TIP,
+        dispatch_pending=True,
+        goal_verdict="goal_held",
+        holds=(),
+        kill_switch=False,
+        mode="enforce",
+        proof_head_sha=HEAD,
+    )
+    assert admission_holds(x, x) == (
+        EnumPrLandingWindowRefusal.GATE_REFUSED,
+        "goal_verdict",
+    )
+
+
+async def test_target_or_admission_changes_before_send_grant_replaced_during_the_reads_takes_no_mark(
+    store: Any,
+) -> None:
+    open_window(store)
+    world = World(store)
+    marks: list[int] = []
+    inner = store.compare_and_set_guarded
+
+    def guarded(*args: Any, **kwargs: Any) -> bool:
+        marks.append(1)
+        return inner(*args, **kwargs)
+
+    store.compare_and_set_guarded = guarded
+
+    def replace_grant() -> None:
+        text = store.load(grant_key("g-1")).payload
+        grant = ModelPrLandingWindowGrant.model_validate_json(text)
+        changed = grant.model_copy(update={"issuer": "another person"})
+        store.put(grant_key("g-1"), changed.model_dump_json())
+
+    world.on_facts = replace_grant
+    result = await world.handler().handle(command())
+    assert refusal(result) == "admission_changed"
+    assert marks == []
+    assert world.merges == []
 
 
 # --- AC4: used up in one step --------------------------------------------------
