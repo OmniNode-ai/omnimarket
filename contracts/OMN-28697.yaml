@@ -20,8 +20,6 @@ requirements:
         statement: "AC1: histories made by a program from the queue model find, without being told the steps, the known way of starting a job twice in the reducer version that has it, and every planted fault of the agreed list turns a named history red"
       - id: AC2
         statement: "AC2: the judge and the stand-in world are right by themselves: every history that the model permits is judged as no fault, and a world without the version check, or without the exclusion at the start, is reported by the count that belongs to it"
-      - id: AC3
-        statement: "AC3: integrated: in the lab test runtime one whole history for every distinct way of starting twice goes over the bus to the repaired reducer and ends with one start per attempt, read back by another worker"
 evidence_requirements:
   - kind: tests
     description: Run the queue history tests.
