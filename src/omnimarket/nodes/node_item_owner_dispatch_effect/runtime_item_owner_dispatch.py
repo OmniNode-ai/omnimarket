@@ -199,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
             overlay, root=args.registry_root, environ=os.environ
         )
         if args.command == "read":
-            result = reading.read()
+            result = reading.read(dry_run=args.dry_run)
             sys.stdout.write(
                 f"item-unowned verdict={result.verdict.value} unowned={len(result.unowned)} "
                 f"items={result.items_read} appended={'yes' if result.status_row else 'no'} {result.detail}\n"

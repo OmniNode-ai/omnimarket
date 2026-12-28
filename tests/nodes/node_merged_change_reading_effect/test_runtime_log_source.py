@@ -758,3 +758,36 @@ def test_kubernetes_reads_get_and_logs_only() -> None:
     # the check itself rejects an argv that holds exec (positive control)
     bad = ["readonly-kubectl", "-n", "test-ns", "exec", "pod", "--", "sh"]
     assert bad[3] not in ("get", "logs")
+
+
+# Lines from a Kubernetes runtime's log of 2026-12-26 with the environment prefix of each consumer group
+# replaced by cluster-env: a deployed runtime's groups do not start local.
+DEV_JOIN_LINES = (
+    "2026-12-26 15:45:12 [INFO] aiokafka.consumer.group_coordinator: Setting newly assigned partitions {TopicPartition(topic='onex.cmd.omnibase-infra.delegation-quality-gate-request.v1', partition=0)} for group cluster-env.omnimarket.node_delegation_quality_gate_reducer.consume.0.2.0.__t.onex.cmd.omnibase-infra.delegation-quality-gate-request.v1",
+    "2026-12-26 15:45:12 [INFO] aiokafka.consumer.group_coordinator: Setting newly assigned partitions {TopicPartition(topic='onex.intent.platform.runtime-tick.v1', partition=0)} for group cluster-env.omnibase_infra.node_registration_orchestrator.consume.1.1.2.__t.onex.intent.platform.runtime-tick.v1",
+    "2026-12-26 15:45:00 [INFO] aiokafka.consumer.group_coordinator: Setting newly assigned partitions {TopicPartition(topic='onex.cmd.omnibase-infra.delegation-request.v1', partition=0)} for group cluster-env.runtime_config.delegation-orchestrator.consume.1.0.0.__t.onex.cmd.omnibase-infra.delegation-request.v1",
+)
+
+
+def test_dev_runtime_consumer_groups_read_as_joins() -> None:
+    facts = parse_runtime_log("\n".join(DEV_JOIN_LINES), labels())
+    expected = {
+        (
+            line.split(" for group ")[1].split(".")[2],
+            line.split("topic='")[1].split("'")[0],
+        )
+        for line in DEV_JOIN_LINES
+    }
+    assert {(s.node, s.topic) for s in facts.subscriptions} == expected
+
+
+def test_failing_control_a_healthy_log_with_no_publish_line_reads_published_unread() -> (
+    None
+):
+    """The dev runtime writes publish lines at DEBUG, so their absence says nothing about whether a node ran."""
+    text = "\n".join(
+        x for x in LOG_TEXT.splitlines() if "Published output event" not in x
+    )
+    facts = parse_runtime_log(text, labels())
+    assert facts.published == ()
+    assert facts.unread == ("published",)

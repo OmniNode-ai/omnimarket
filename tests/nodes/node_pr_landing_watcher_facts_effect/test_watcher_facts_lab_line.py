@@ -112,3 +112,27 @@ def test_no_lab_line_anywhere_with_comments_read_is_needs_proof() -> None:
     facts = map_watcher_state(state, _overlay(), REQ, {KEY: ["unrelated"]})
     assert facts.prs[0].lab_line is not None
     assert facts.prs[0].lab_line.named_head is None
+
+
+@pytest.mark.parametrize(
+    "observed", ["observed=not yet green", "observed=3 failed", "observed=pending"]
+)
+@pytest.mark.parametrize("comments_read", [False, True])
+def test_ac7_a_lab_line_at_the_head_with_no_pass_is_not_counted(
+    observed: str, comments_read: bool
+) -> None:
+    state = _state(f"Lab: host h1, head={HEAD}, exit 0, {observed}")
+    lab: dict[str, list[str]] | None = {KEY: []} if comments_read else None
+    facts = map_watcher_state(state, _overlay(), REQ, lab)
+    assert facts.prs[0].lab_line is not None
+    assert facts.prs[0].lab_line.named_head is None
+    assert "merge" not in _kinds(state, lab)
+
+
+@pytest.mark.parametrize("comments_read", [False, True])
+def test_ac7_control_a_passing_lab_line_at_the_head_is_counted(
+    comments_read: bool,
+) -> None:
+    state = _state(f"Lab: host h1, head={HEAD}, exit 0, 12 passed, 0 failed")
+    lab: dict[str, list[str]] | None = {KEY: []} if comments_read else None
+    assert "merge" in _kinds(state, lab)

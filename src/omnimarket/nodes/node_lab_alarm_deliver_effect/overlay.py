@@ -163,6 +163,17 @@ class ModelPlacementOutageSettings(BaseModel):
         return value
 
 
+class ModelDeliveryProbeSettings(BaseModel):
+    """Where the delivery probe reaches the running member (OMN-26619)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The bus lane the running delivery member reads its command topic on.
+    bus_lane: str = Field(min_length=1)
+    #: The time the completed event of the test alarm has to arrive in.
+    timeout_seconds: float = Field(gt=0)
+
+
 class ModelDeliveryOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -193,6 +204,10 @@ class ModelDeliveryOverlay(BaseModel):
     #: The lab-wide placement outage. Absent means a request carrying placement attempts is a failed run.
     placement_outage: ModelPlacementOutageSettings | None = None
 
+    #: The delivery probe's bus and time. Absent means the probe refuses, naming this block. A build older than the key
+    #: refuses a document that carries it, so it is written only after every reader runs a build that knows it.
+    delivery_probe: ModelDeliveryProbeSettings | None = None
+
     @model_validator(mode="after")
     def _one_push_per_outage(self) -> ModelDeliveryOverlay:
         if self.placement_outage and PLACEMENT_OUTAGE_CONDITION in self.owner_routes:
@@ -220,6 +235,7 @@ __all__ = [
     "NODE_NAME",
     "ModelChannelSettings",
     "ModelDeliveryOverlay",
+    "ModelDeliveryProbeSettings",
     "ModelFallbackRoute",
     "ModelLedgerSettings",
     "ModelOwnerRoute",

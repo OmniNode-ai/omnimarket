@@ -83,12 +83,14 @@ _DEFAULT_WAIT_S = {
     "create": 60.0,
     "read": 60.0,
     "read_batch": 120.0,
+    "read_first_text": 120.0,
     "comment": 60.0,
     "transition": 570.0,
     "append_criteria": 60.0,
     "replace_criterion": 60.0,
     "remove_criterion": 60.0,
     "search": 60.0,
+    "list_comments": 120.0,
 }
 
 
@@ -270,7 +272,7 @@ def _command(operation: str) -> click.Command:
             click.option("--pillar", default=None),
         ):
             decorated = option(decorated)
-    elif operation == "read_batch":
+    elif operation in ("read_batch", "read_first_text"):
         decorated = click.argument("ticket_ids", nargs=-1, required=True)(decorated)
     elif operation == "search":
         decorated = click.argument("query")(decorated)
@@ -297,6 +299,12 @@ def _command(operation: str) -> click.Command:
             show_default=True,
             type=click.IntRange(1, MAX_SEARCH_LIMIT),
             help="Most tickets to return.",
+        )(decorated)
+    elif operation == "list_comments":
+        decorated = click.option(
+            "--since",
+            required=True,
+            help="Only comments created after this ISO instant.",
         )(decorated)
     else:
         decorated = click.argument("ticket_id")(decorated)
@@ -340,31 +348,38 @@ def _command(operation: str) -> click.Command:
         decorated = click.option(
             "--replacement-line-file", type=click.Path(exists=True, dir_okay=False)
         )(decorated)
-    return click.command(operation.replace("_", "-"), help=_HELP[operation])(decorated)
+    name = (
+        "read-first" if operation == "read_first_text" else operation.replace("_", "-")
+    )
+    return click.command(name, help=_HELP[operation])(decorated)
 
 
 _HELP: dict[str, str] = {
     "create": "Create a ticket.",
     "read": "Read one ticket.",
     "read_batch": "Read several tickets in one request; an unreadable ticket is marked unread.",
+    "read_first_text": "How each ticket read when it was created, or the reason that is not known.",
     "comment": "Add a comment to a ticket.",
     "transition": "Move a ticket to another state.",
     "append_criteria": "Append one acceptance criterion line to a ticket.",
     "replace_criterion": "Replace one criterion line, named by its exact current text.",
     "remove_criterion": "Remove one criterion line, named by its exact current text.",
     "search": "Search tickets by text, with optional state, parent and assignee filters; the duplicate check before a create.",
+    "list_comments": "List the comments created after --since: ticket, id and first line.",
 }
 
 for _operation in (
     "create",
     "read",
     "read_batch",
+    "read_first_text",
     "comment",
     "transition",
     "append_criteria",
     "replace_criterion",
     "remove_criterion",
     "search",
+    "list_comments",
 ):
     ticket_group.add_command(_command(_operation))
 

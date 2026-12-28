@@ -111,7 +111,7 @@ class NarrowingCountingStore(CountingStore):
         since: datetime,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         return self._hand_back(
             tuple(
@@ -119,7 +119,7 @@ class NarrowingCountingStore(CountingStore):
                 for r in self.records
                 if since <= r.row_ts <= until
                 and (not kinds or r.row_type in kinds)
-                and (not contains or contains in r.raw_row)
+                and all(text in r.raw_row for text in contains)
             )
         )
 

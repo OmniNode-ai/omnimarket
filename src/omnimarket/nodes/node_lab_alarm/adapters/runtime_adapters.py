@@ -636,30 +636,27 @@ class FileManifestCache:
 
 
 def lane_client_kwargs(lane: str, timeout_ms: int) -> dict[str, Any]:
-    """The admin client settings of the lane, from the lane declaration the dev-lane clients resolve."""
+    """The admin client settings of the lane, from the lane declaration the dev-lane clients resolve.
+
+    A runtime job holds the lane's login in its environment and has no credential store, so the
+    resolver returns no transport; the lane config the other clients of the lane build reads it there.
+    """
     from omnibase_infra.cli.delegate_lane_credentials import resolve_lane_binding
+    from omnibase_infra.handlers.lane_kafka_event_bus_config import (
+        lane_event_bus_config,
+    )
 
     selection, transport = resolve_lane_binding(lane)
+    config = lane_event_bus_config(selection, transport)
     kwargs: dict[str, Any] = {
-        "bootstrap_servers": selection.bootstrap_servers,
-        "security_protocol": selection.security_protocol,
-        "sasl_mechanism": selection.sasl_mechanism,
+        "bootstrap_servers": config.bootstrap_servers,
+        "security_protocol": config.security_protocol,
+        "sasl_mechanism": config.sasl_mechanism,
         "request_timeout_ms": timeout_ms,
     }
-    if transport is not None:
-        overrides = transport.as_client_config_overrides()
-        kwargs.update(
-            {
-                key: overrides[key]
-                for key in (
-                    "security_protocol",
-                    "sasl_mechanism",
-                    "sasl_plain_username",
-                    "sasl_plain_password",
-                )
-                if key in overrides
-            }
-        )
+    if config.security_protocol.upper().startswith("SASL_"):
+        kwargs["sasl_plain_username"] = config.sasl_plain_username
+        kwargs["sasl_plain_password"] = config.sasl_plain_password
     return kwargs
 
 

@@ -16,9 +16,9 @@ Rules this handler enforces (knowledge-base#94, revision 1 of the plan):
   contract's floor, inside that reading's window, is refused with
   ``quota_floor`` before it is sent.
 - **Arm and enqueue read first (P1, R4).** One GraphQL read returns the PR's
-  head, draft flag, title and labels (the hold markers), open state and the
+  head, draft flag, title and labels (hold words, recorded only), open state and the
   repository's live merge policy. The mutation is sent only when the PR is
-  open, at the expected head, not draft, not held, and the policy fits the
+  open, at the expected head, not draft, and the policy fits the
   operation (auto-merge allowed and no merge queue for an arm; a merge queue
   for an enqueue). The mutation also carries the expected head, so GitHub
   refuses it if the head moves between the read and the mutation.
@@ -73,7 +73,6 @@ from omnimarket.github_landing.model_github_http_exchange import (
 )
 from omnimarket.handlers.github_quota_readings import GithubQuotaReadings
 from omnimarket.inference.secret_store_resolver import resolve_api_key_async
-from omnimarket.merge_control.hold_marker import evaluate_merge_hold
 from omnimarket.models.model_github_pr_merge_state_fact import (
     ModelGithubPrMergeStateFact,
 )
@@ -257,6 +256,7 @@ class _Exchange:
         required_contexts: tuple[str, ...] | None = None,
         pr_state: ModelGithubPrMergeStateFact | None = None,
         started_attempts: tuple[ModelGithubRunAttempt, ...] = (),
+        holds_without_force: tuple[str, ...] = (),
     ) -> ModelPrLandingGithubCompleted:
         command = self.command
         return ModelPrLandingGithubCompleted(
@@ -274,6 +274,7 @@ class _Exchange:
             required_contexts=required_contexts,
             pr_state=pr_state,
             started_attempts=started_attempts,
+            holds_without_force=holds_without_force,
             quota=self.quota,
         )
 
@@ -650,7 +651,7 @@ class HandlerPrLandingGithubEffect:
             )
         # A recovered command can predate a HOLD. Reconcile already-applied
         # operations above, then authorize the exact head immediately before I/O.
-        refusal_code = await mutation_refusal(
+        refusal_code, holds_read = await mutation_refusal(
             command.repository,
             command.pr_number,
             command.required_head_sha(),
@@ -659,6 +660,8 @@ class HandlerPrLandingGithubEffect:
             base_ref=state.base_ref,
             reader_factory=self._gate_facts_factory,
             command_pending=lambda: self._command_pending(command, state),
+            title=state.title,
+            labels=state.labels,
         )
         if refusal_code is not None:
             raise exchange.failed(
@@ -667,7 +670,7 @@ class HandlerPrLandingGithubEffect:
                 pr_state=state,
             )
         await exchange.send(mutation)
-        return exchange.completed(pr_state=state)
+        return exchange.completed(pr_state=state, holds_without_force=holds_read)
 
 
 def _arm_refusal(
@@ -688,9 +691,6 @@ def _arm_refusal(
         )
     if state.draft:
         return reasons.DRAFT, "the PR is a draft"
-    hold = evaluate_merge_hold(title=state.title, labels=state.labels)
-    if not hold.is_merge_eligible:
-        return reasons.HELD, hold.reason
     if state.pr_node_id != command.pr_node_id:
         return (
             reasons.VALIDATION_FAILED,

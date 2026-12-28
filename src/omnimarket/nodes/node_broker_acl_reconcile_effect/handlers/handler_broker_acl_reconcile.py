@@ -50,6 +50,7 @@ _RENDER_NODE = "node_broker_acl_overlay_render_compute"
 _REPORT = re.compile(r"declared=(\d+) live=(\d+) missing=(\d+) undeclared=(\d+)")
 
 Runner = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
+LiveReader = Callable[[], frozenset[driver_broker_acl.AclGrant]]
 
 
 def contract() -> dict[str, Any]:
@@ -377,18 +378,23 @@ class HandlerBrokerAclReconcile:
         environ: Mapping[str, str] | None = None,
         remote_runner: driver_broker_acl.RemoteRunner | None = None,
         on_broker_host: bool = False,
+        live_reader: LiveReader | None = None,
     ) -> None:
         self._runner = runner
         self._remote_runner = remote_runner
         self._environ = os.environ if environ is None else environ
         # The unit on the broker host (OMN-24005): the runner is local, so no ssh target and no command override apply.
         self._on_broker_host = on_broker_host
+        # The read-only check (OMN-24005 AC6): the broker's rows come from this reader and no script is built.
+        self._live_reader = live_reader
 
     def handle(
         self, request: ModelBrokerAclReconcileRequest
     ) -> ModelBrokerAclReconcileResult:
         loaded = contract()
         settings = loaded["broker_acl_reconcile"]
+        if self._live_reader is not None:
+            return self._read_only_check(request, loaded, self._live_reader)
         target = (
             "broker"
             if self._on_broker_host
@@ -459,6 +465,38 @@ class HandlerBrokerAclReconcile:
                     mode=request.mode, exit_code=2, error=str(error)
                 )
         return self._result(request, completed)
+
+    def _read_only_check(
+        self,
+        request: ModelBrokerAclReconcileRequest,
+        loaded: Mapping[str, Any],
+        live_reader: LiveReader,
+    ) -> ModelBrokerAclReconcileResult:
+        """Name each declared, derived or moved-write row the broker lacks. It creates and removes nothing."""
+        if request.mode != "dry_run":
+            return ModelBrokerAclReconcileResult(
+                mode=request.mode,
+                exit_code=2,
+                error="the read-only check creates and removes nothing: mode must be dry_run",
+            )
+        try:
+            # No script is built from this connection, so its SSH target cell is never used.
+            connection, grants, _, derived, uncovered = self._prepare(loaded, "broker")
+            live = live_reader()
+            owed = driver_broker_acl.moved_write_rows(declared_write_moves(), live)
+            missing, lines = driver_broker_acl.compare(
+                frozenset(grants) | owed, live, connection.lane
+            )
+            completed = subprocess.CompletedProcess(
+                [], int(bool(missing)), "\n".join(lines) + "\n", ""
+            )
+            return self._result(request, completed).model_copy(
+                update={"derived": derived, "uncovered_topics": uncovered}
+            )
+        except (ValueError, OSError, RuntimeError) as error:
+            return ModelBrokerAclReconcileResult(
+                mode=request.mode, exit_code=2, error=str(error)
+            )
 
     def _ready_check(
         self,

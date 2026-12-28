@@ -14,7 +14,17 @@ requirements:
       - id: "AC1"
         statement: |-
           AC1: The canary passes --state-root run_dir/.onex_state to onex delegate and the main-stage test fails if the flag is absent -- falsifier: uv run pytest tests/test_omn19454_install_canary.py passes
+  - id: "req-pipx-proof-offline-pip"
+    statement: |-
+      Every pipx install of the release candidate tests is an offline pip install on the runner's pipx.
+    acceptance:
+      - id: "AC2"
+        statement: |-
+          AC2: Both pipx install paths of the test helpers select the pip backend and leave the shared pip as bundled -- falsifier: uv run pytest tests/nodes/node_release_candidate_verify_effect/test_pipx_backend.py passes
 evidence_requirements:
+  - kind: tests
+    description: "AC2: both pipx install paths pass the offline pip environment"
+    command: "uv run pytest tests/nodes/node_release_candidate_verify_effect/test_pipx_backend.py -q -p no:randomly"
   - kind: tests
     description: "AC1: the install canary tests pass with the delegate fixture writing to the state root named on the command line, or HOME when the flag is missing"
     command: "uv run pytest tests/test_omn19454_install_canary.py -q -p no:randomly"
@@ -31,3 +41,11 @@ dod_evidence:
         check_value: "uv run pytest tests/test_omn19454_install_canary.py -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC1"]
+  - id: dod-ac2-pipx-offline-pip
+    description: "AC2: both pipx install paths of the release candidate tests pass the offline pip environment"
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_release_candidate_verify_effect/test_pipx_backend.py -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]

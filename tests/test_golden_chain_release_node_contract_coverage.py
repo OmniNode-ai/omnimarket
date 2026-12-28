@@ -37,7 +37,6 @@ RELEASE_TOUCHED_NODES = (
     "node_knowledge_context_assembler_orchestrator",
     "node_knowledge_context_assembler_reducer",
     "node_linear_updater_effect",
-    "node_llm_delegation_projection",
     "node_log_persistence_effect",
     "node_model_comparison_runner",
     "node_model_router",

@@ -34,6 +34,12 @@ SCM_STATUS_WRITE_VERBS: Final[tuple[ModelScmVerb, ...]] = (
         replaces="gh api --method PUT /orgs/{o}/actions/secrets/{name}",
     ),
     ModelScmVerb(
+        verb="repo-secret-set",
+        node=_W,
+        operation="repo_secret_set",
+        replaces="gh api --method PUT /repos/{o}/{r}/actions/secrets/{name}",
+    ),
+    ModelScmVerb(
         verb="runner-group-member-add",
         node=_W,
         operation="runner_group_member_add",

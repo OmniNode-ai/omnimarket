@@ -72,6 +72,12 @@ class SqlRecordingAdapter:
         self.closes += 1
         self.loop = None
 
+    async def execute_in_transaction(
+        self, queries: list[tuple[str, tuple[Any, ...]]], *, tenant: str | None = None
+    ) -> None:
+        for query, params in queries:
+            await self.execute(query, *params, tenant=tenant)
+
     async def execute(
         self, sql: str, *params: Any, tenant: str | None = None
     ) -> list[dict[str, Any]]:

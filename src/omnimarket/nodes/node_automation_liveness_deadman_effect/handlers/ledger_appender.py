@@ -4,52 +4,63 @@
 
 The dead-man runs on the host that holds the ledger, so it appends through the
 ledger's validated writer (the argv it is given, with the row as the last
-argument) and reads the ledger file back for the line the row landed on. A
-refused append or a row that cannot be found afterwards is a failure.
+argument) and reads the row back from the work-ledger reader (OMN-28261). A
+refused append, a row that cannot be found afterwards or a read that does not
+answer is a failure.
 """
 
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
+from omnimarket.handlers.ledger_rows_via_node import (
+    MAX_WINDOW_HOURS,
+    read_ledger_rows_range_via_node,
+)
 from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
 from omnimarket.models.liveness.model_automation_liveness_deadman import (
     ModelDeadmanEpisodeKey,
 )
 
 _STDERR_TAIL = 200
+_READER = "automation-liveness-deadman"
 
 
 class LedgerCommandAppender:
     def __init__(
         self,
-        ledger: Path,
         command: tuple[str, ...],
         *,
         timeout_seconds: float | None = None,
+        rows_reader: Callable[..., tuple[str, ...]] = read_ledger_rows_range_via_node,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        self._ledger = ledger
+        self._rows_reader = rows_reader
+        self._sleep = sleep
         self._command = command
+        timeouts = load_node_timeouts("node_automation_liveness_deadman_effect")
         self._timeout = (
             timeout_seconds
             if timeout_seconds is not None
-            else load_node_timeouts("node_automation_liveness_deadman_effect").get(
-                "ledger_command_timeout_seconds"
-            )
+            else timeouts.get("ledger_command_timeout_seconds")
+        )
+        # The projection trails an accepted append by a short time.
+        self._readback_wait = timeouts.get("ledger_readback_wait_seconds")
+        self._readbacks = int(
+            timeouts.get("ledger_readback_window_seconds") // self._readback_wait
         )
 
     def find_line(self, key: ModelDeadmanEpisodeKey) -> str | None:
         needle_episode = f"| episode={key.episode_id} "
         needle_phase = f"| phase={key.phase.value} "
-        try:
-            lines = self._ledger.read_text(encoding="utf-8").splitlines()
-        except FileNotFoundError:
-            return None
-        for number in range(len(lines), 0, -1):
-            line = lines[number - 1]
+        since = datetime.now(UTC) - timedelta(hours=MAX_WINDOW_HOURS)
+        lines = self._rows_reader(_READER, since, terms=(f"episode={key.episode_id}",))
+        for line in reversed(lines):
             if needle_episode in line and needle_phase in line:
-                return f"{self._ledger.name}:{number}"
+                return f"ledger:{line.split(' | ', 1)[0]}"
         return None
 
     def append(self, key: ModelDeadmanEpisodeKey, row: str) -> str:
@@ -71,6 +82,11 @@ class LedgerCommandAppender:
             tail = proc.stderr.strip()[-_STDERR_TAIL:]
             raise RuntimeError(f"ledger append returned {proc.returncode}: {tail}")
         line = self.find_line(key)
+        for _ in range(self._readbacks - 1):
+            if line is not None:
+                break
+            self._sleep(self._readback_wait)
+            line = self.find_line(key)
         if line is None:
             raise RuntimeError(
                 "ledger append returned 0 but the row is not in the ledger"
