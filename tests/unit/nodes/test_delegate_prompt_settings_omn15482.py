@@ -132,7 +132,10 @@ async def test_delegation_request_keeps_response_format_on_the_handler_own_port(
     bus = LoopbackBus(accepted)
     handler = HandlerDelegateSkill(cast(Any, bus), harness_overlay=load_overlay())
 
-    terminal = await handler.handle(_request(HARNESS_BACKEND, **{name: value}))
+    # wait=False: without the refusal the run publishes and returns, so this fails at once.
+    terminal = await handler.handle(
+        _request(HARNESS_BACKEND, wait=False, **{name: value})
+    )
 
     assert bus.published == []
     assert terminal.terminal_failure_reason == "dispatch_option_unsupported"
