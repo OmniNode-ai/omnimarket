@@ -97,7 +97,8 @@ def parse_receipt(
         return ModelCompareRunRecord(
             **fields, outcome="pin_not_honoured", detail=f"answered by {answered}"
         )
-    if status == "completed" and payload.get("quality_gate_passed") is True:
+    # OMN-28293: null, sent or dropped, is an accepted code answer no test ran.
+    if status == "completed" and payload.get("quality_gate_passed") is not False:
         return ModelCompareRunRecord(**fields, outcome="accepted")
     reason = (
         payload.get("terminal_failure_reason") or payload.get("error_message") or ""

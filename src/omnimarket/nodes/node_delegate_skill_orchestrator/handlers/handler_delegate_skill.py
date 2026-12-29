@@ -126,6 +126,7 @@ from omnimarket.models.delegation.wire.model_quality_gate_record import (
 from omnimarket.models.delegation.wire.model_response_source_attempt import (
     ModelResponseSourceAttempt,
 )
+from omnimarket.models.delegation.wire.model_tests_outcome import ran_untested
 from omnimarket.models.model_delegation_split_recombine import EnumDelegationSizeBand
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     budget_cancelled_result,
@@ -1270,6 +1271,39 @@ def _ladder_end_text(result: Mapping[str, object]) -> str:
     return "".join(f"; {part}" for part in parts)
 
 
+def _caller_reply(
+    response: ModelDelegateSkillResponse,
+) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
+    """The terminal the caller is sent, saying what the stored row says (OMN-28293).
+
+    A completed code answer that no test ran stays accepted, with no pass flag
+    and no score.
+    """
+    terminal = delegate_skill_terminal_from_response(response)
+    if not (
+        isinstance(terminal, ModelDelegateSkillCompleted)
+        and terminal.quality_gate_passed
+        and ran_untested(terminal.rule_evaluations)
+    ):
+        return terminal
+    return terminal.model_copy(
+        update={
+            "quality_gate_passed": None,
+            "quality_score": None,
+            "required_quality_bar": None,
+            "score_vs_required_bar": None,
+        }
+    )
+
+
+def _last_refusal_reasons(result: dict[str, object]) -> list[str]:
+    """Return the quality check's reasons on the last escalation history row."""
+    history = result.get("escalation_history")
+    if isinstance(history, list | tuple) and history and isinstance(history[-1], dict):
+        return _as_str_list(history[-1].get("failure_reasons"))
+    return []
+
+
 def _response_from_result(
     request: ModelDelegateSkillRequest,
     result: dict[str, object],
@@ -1299,6 +1333,18 @@ def _response_from_result(
         result.get("quality_gate_passed", result.get("quality_passed", False))
     )
     attempts = _attempt_records(result)
+    # OMN-18925: a bus terminal whose retry never answered carries no check
+    # fields of its own; the refused rung's history row holds the check's reasons.
+    if (
+        status_value == "failed"
+        and "quality_gates_failed" not in result
+        and not result.get("rule_evaluations")
+        and not result.get("failed_acceptance_criteria")
+        and attempts
+        and attempts[-1].failure_class
+        == EnumDelegationFailureClass.QUALITY_GATE_FAILED.value
+    ):
+        quality_failures = _last_refusal_reasons(result) or quality_failures
     # OMN-19436: the accepted rung decides the terminal's stop reason, else the
     # last recorded rung. A completed terminal whose history holds no accepted
     # rung (history from before OMN-16932 lists rejected rungs only) names none,
@@ -2428,7 +2474,7 @@ class HandlerDelegateSkill:
                 "timeout",
                 f"handler execution budget expired at stage={cancelled_stage}",
             )
-            return delegate_skill_terminal_from_response(
+            return _caller_reply(
                 _response_from_result(
                     request,
                     budget_cancelled_result(
@@ -2507,7 +2553,7 @@ class HandlerDelegateSkill:
         result = drop_saving_priced_elsewhere(
             result, request, session_token is not None
         )
-        return delegate_skill_terminal_from_response(
+        return _caller_reply(
             _response_from_result(
                 request,
                 result,

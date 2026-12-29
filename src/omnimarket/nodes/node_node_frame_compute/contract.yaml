@@ -121,3 +121,59 @@ metadata:
   transport_type: kafka
 lifecycle: experimental
 subcontracts: {}
+chain_scenarios:
+  schema_version: 1
+  success_topic: onex.evt.omnimarket.node-frame-written.v1
+  failures:
+    - name: protocol_refused
+      topic: onex.evt.omnimarket.node-frame-written.v1
+      discriminators:
+        handler_path: ""
+  cases:
+    - case_name: golden_compute_protocol_writes_frame
+      kind: GOLDEN
+      input:
+        topic: onex.cmd.omnimarket.node-frame-requested.v1
+        payload:
+          node_name: SampleNode
+          node_kind: compute
+          protocol_name: SampleProtocol
+          protocol_source: "from typing import Protocol\n\n\nclass SampleProtocol(Protocol):\n    def decide(self, value: int) -> int: ...\n"
+      expected_events:
+        - topic: onex.evt.omnimarket.node-frame-written.v1
+          fields:
+            handler_path: node_sample_node/handlers/handler_sample_node.py
+            models_path: node_sample_node/models/model_sample_node.py
+            models_module: omnimarket.nodes.node_sample_node.models.model_sample_node
+            request_model: ModelSampleNodeRequest
+            result_model: ModelSampleNodeResult
+            refusals: []
+      oracle:
+        basis: CONTRACT_RULE
+        statement: A compute protocol with one fully typed method is expressed, so the frame is written with the ModelSampleNode request and result names and no refusals.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
+    - case_name: error_protocol_name_not_in_source_is_refused
+      kind: ERROR
+      input:
+        topic: onex.cmd.omnimarket.node-frame-requested.v1
+        payload:
+          node_name: SampleNode
+          node_kind: compute
+          protocol_name: MissingProtocol
+          protocol_source: "from typing import Protocol\n\n\nclass SampleProtocol(Protocol):\n    def decide(self, value: int) -> int: ...\n"
+      fault:
+        kind: BAD_PAYLOAD
+      expected_events:
+        - topic: onex.evt.omnimarket.node-frame-written.v1
+          fields:
+            files: []
+            handler_path: ""
+      failure: protocol_refused
+      ledger_failure_row:
+        row_type: FRICTION
+        subject: node_frame_compute
+      reading: NOT_WORKING
+      oracle:
+        basis: CONTRACT_RULE
+        statement: A protocol_name that the source does not hold is refused, so nothing is written and no handler path is reported.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]

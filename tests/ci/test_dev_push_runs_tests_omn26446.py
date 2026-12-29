@@ -45,7 +45,7 @@ ADJACENCY = ROOT / "scripts/ci/test_selection_adjacency.yaml"
 PROBE = "dev-tree-pass-probe"
 VERDICT = "dev-suite-reuse-verdict"
 PROBE_RUN_TESTS = f"needs.{PROBE}.outputs.run_tests"
-FULL_SPLITS = 12
+FULL_SPLITS = 18
 TREE, PUSHED = "a" * 40, "b" * 40
 REPO = "repos/example/repo"
 

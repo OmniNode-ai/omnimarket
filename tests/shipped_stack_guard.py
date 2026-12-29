@@ -8,8 +8,8 @@ put first on PATH for those tests: it hands a command that only reads to the doc
 held before, refuses every other one, and records the refusal. ``open`` and ``osascript``,
 which start and quit Docker Desktop on a Mac, are judged the same way. A program that a test
 starts gets the guard before the real docker, whatever PATH the test gave it; a program of the
-test's own that PATH finds first stays the one that runs. The fixture that installs all this
-fails the test that asked.
+test's own that PATH finds first stays the one that runs. The fixture at the end installs
+all this and fails the test that asked. A folder or a test module gets it by importing its name.
 
 Not seen: a shell line or a child that itself sets another PATH or names the real docker by its
 whole path, ``os.system`` and ``executable=``, and a program that talks to Docker's socket.
@@ -20,9 +20,12 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import subprocess
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import pytest
 
 _REFUSE = """#!/bin/sh
 refuse() {
@@ -89,6 +92,9 @@ exec {real} "$@"
 """
 )
 
+# Kept from before any test: a test may replace ``shutil.which``.
+_which = shutil.which
+
 # How `open` and `osascript` name Docker Desktop. A link to a page about Docker is not one.
 _ASKS = {
     "open": '*"-a "[Dd]ocker*|*/[Dd]ocker.app|*/[Dd]ocker.app/*|*com.docker*',
@@ -129,7 +135,7 @@ class ShippedStackGuard:
         """Stand before these programs; by default before the ones PATH holds now."""
         if real is None:
             real = {
-                name: Path(found) if (found := shutil.which(name)) else None
+                name: Path(found) if (found := _which(name)) else None
                 for name in ("docker", *_ASKS)
             }
         self.real = dict(real)
@@ -159,7 +165,7 @@ class ShippedStackGuard:
             found = [
                 name
                 for name, real in self.real.items()
-                if _is(shutil.which(name, path=path), real)
+                if _is(_which(name, path=path), real)
             ]
             if found:
                 more["env"] = {**given, "PATH": self.before(path, found)}
@@ -194,3 +200,26 @@ class ShippedStackGuard:
         refused = self.record.read_text(encoding="utf-8").splitlines()
         self.record.unlink()
         return refused
+
+
+@pytest.fixture(autouse=True)
+def shipped_stack_guard(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[ShippedStackGuard]:
+    """No test here starts or changes the shipped stack on the machine that runs it
+    (OMN-26620). A test that asks is refused and fails: it must fake compose
+    (``cli_stack.run_compose``). Another PATH does not take the guard away."""
+    guard = ShippedStackGuard(tmp_path_factory.mktemp("stack-guard"))
+    guard.write()
+    monkeypatch.setenv("PATH", guard.before(os.environ["PATH"]))
+    monkeypatch.setattr(
+        subprocess.Popen,
+        "__init__",
+        guard.before_the_real_ones(subprocess.Popen.__init__),
+    )
+    yield guard
+    refused = guard.take_refusals()
+    assert not refused, (
+        "this test asked docker to start or change the shipped onex-self-hosted stack; "
+        f"fake cli_stack.run_compose in it: {refused}"
+    )

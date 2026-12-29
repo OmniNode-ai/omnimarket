@@ -3,7 +3,8 @@
 """What the waiting report reads and writes around one fill pass (OMN-28116).
 
 It hears each line the pass closes through the queue's own hooks, times the first placement, reads the waiting lines from
-the queue and appends the decision's one MSG through the append command the pass already holds. The reported keys, and
+the queue and appends the decision's one MSG through the append command the pass already holds. A dry run's report does
+none of that. The reported keys, and
 closed lines whose append failed, are one document of the queue's store, so the next pod reads them. Nothing here stops a
 pass: a failure is named in the result.
 """
@@ -69,6 +70,7 @@ class WaitingReport:
         p0_after_s: int,
         *,
         decision: HandlerWaitingReport,
+        dry_run: bool,
     ) -> None:
         self._queue = queue
         self._config = config
@@ -77,6 +79,7 @@ class WaitingReport:
         self._started = started
         self._p0_after_s = p0_after_s
         self._decision = decision
+        self._dry_run = dry_run
         self._closed: list[tuple[str, str]] = []
         self._placements: list[datetime] = []
 
@@ -106,7 +109,8 @@ class WaitingReport:
         return make
 
     def __call__(self, result: ModelLaneFillTickResult) -> ModelLaneFillTickResult:
-        if result.dry_run:
+        # The request's flag, not the result's: a result that lost it must still send nothing.
+        if self._dry_run:
             return result
         try:
             named, failed = self._send(result)
@@ -154,7 +158,10 @@ class WaitingReport:
         )
         refusal = result.refusal.kind if result.refusal else None
         # The room under the floor, before the pass's time cut it: a late pass had room and started nothing.
-        room = max(0, min(result.min_lanes, result.ceiling) - result.running)
+        # A refusal with no ceiling in force had no room to fill.
+        room = 0
+        if result.ceiling is not None:
+            room = max(0, min(result.min_lanes, result.ceiling) - result.running)
         nothing = (
             room > 0
             and result.placed == 0

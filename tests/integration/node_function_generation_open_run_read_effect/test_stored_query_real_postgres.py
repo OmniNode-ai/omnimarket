@@ -84,3 +84,16 @@ async def test_the_stored_query_names_the_run_of_an_open_row(stored_runs: str) -
 
     opened = [r.run_id for r in rows if r.state == "OPEN" and r.run_id]
     assert str(RUN_ID) in opened, "the stored query did not name the open run"
+
+
+async def test_single_pass_query_reads_only_its_own_key(stored_runs: str) -> None:
+    from omnimarket.models.function_generation import job_key_of
+
+    key = job_key_of(RUN_ID)
+    row = await reader_module.read_run(stored_runs, key)
+    assert row is not None
+    assert row.job_key == key
+    assert row.run is not None
+    assert row.run.run_id == RUN_ID
+    assert row.run.contract.digest() == row.run.contract_hash
+    assert await reader_module.read_run(stored_runs, "absent") is None
