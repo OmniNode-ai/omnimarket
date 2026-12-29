@@ -6615,6 +6615,7 @@
   "tests/unit/nodes/node_lab_proof_judge_use_effect/test_overlay.py": 1.65,
   "tests/unit/nodes/node_lab_proof_judge_use_effect/test_use_error_chain.py": 1.66,
   "tests/unit/nodes/node_lab_proof_judge_use_effect/test_use_recorded.py": 1.68,
+  "tests/unit/nodes/node_lab_rollout_scheduled_effect/test_apply_refused_before_change_omn28116.py": 2.0,
   "tests/unit/nodes/node_lab_story_log_effect/test_lab_story_log.py": 0.25,
   "tests/unit/nodes/node_lab_test_harness/test_reading_rules.py": 0.03,
   "tests/unit/nodes/node_landing_canary_effect/test_canary_backend_refusal.py": 0.05,
