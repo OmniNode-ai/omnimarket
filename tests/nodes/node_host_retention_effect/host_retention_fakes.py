@@ -303,6 +303,11 @@ class FakeMounts:
     def mount_sources(self) -> set[str] | None:
         return self.sources
 
+    def mounts_folder(
+        self, container: str, user: str, home_relative_path: str, host_folder: Path
+    ) -> bool | None:
+        return True
+
 
 class FakeSuperseded:
     """The superseded folder port: ``mounts`` of every container, ``holder`` for a host process of the owner; records each

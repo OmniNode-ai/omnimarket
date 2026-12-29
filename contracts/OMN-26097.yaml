@@ -7,7 +7,7 @@ title: The disk watermark scan skips an entry that vanishes mid-scan and ends in
 summary: 'The onex-disk-watermark user unit on h201 failed 93 of 620 runs from 2026-11-20T00:00-05:00 to 2026-11-23: 83 ended by the 600 s start timeout and 10 by exit 3, each a FileNotFoundError on a uv-cache archive-v0 entry or a worktree that another lane removed while the scan walked it (the owner read of a vanished entry raised). A class scan now skips an entry that is gone and counts it in the reading''s scan_skipped result, never raising. The class scan walked every file of the 149 GB uv cache each run (median unit run 527 s of the 600 s timeout), so it now takes a budget (scan_budget_percent of timeout_start_seconds, declared in the contract) and keeps the walk of each uv-cache entry, which is content addressed and written once, keyed by inode and change time, so a later run walks only what is new and a scan that spends its budget reads as an unread class with the reason and exits 0. A docker command that fails or times out was run again by each of the classes that read its output (docker system df feeds three, and it timed out at 60 s in the first run read after install), so its failure is now kept and run once per reading. The temp-directory retention node removed entries directly under /tmp, but pytest keeps its run folders under /tmp/pytest-of-<user>, a folder that changes whenever a run starts, so an old pytest-N folder inside it was never reached (h051 read 2026-11-19T21:33Z: 25 of 34 folders older than 12 hours, 3.9 GiB, root disk 87 percent used). The contract now lets an overlay declare a root named pytest-of-<user>, the node overlay declares it on h051, h053, h201 and h202, and a pass takes a time budget so a host whose disk cannot finish a scan inside the unit start timeout (h053: every run since 2026-11-19T19:47Z ended by the 900 s timeout) ends with a partial pass and exit 0.'
 is_seam_ticket: false
 delivers:
-- AC7
+- AC15
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -71,6 +71,11 @@ requirements:
   acceptance:
   - id: AC7
     statement: 'AC7: after a unit installer run that installs a new revision under .onex_state/branch-installs/<unit>/, that unit holds no revision folder other than the ones an install record, a rendered unit file, a kept previous copy or a live process names, plus the declared number of extra revisions -- falsifier: a test that installs one unit twice at two revisions still finds the first unreferenced revision folder, or removes a referenced one'
+- id: req-omn26097-runner-row-is-the-mount
+  statement: A runner_work row acts only when its host folder is the folder the runner mounts at its container path; otherwise the row is refused, named in the errors, and nothing is removed for it.
+  acceptance:
+  - id: AC15
+    statement: 'AC15: a runner row whose host folder is not the folder mounted at its container path, or whose mounts cannot be read, removes and sets aside nothing for an idle or a busy runner and names the row, and a bind alias of the mounted folder is accepted -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention.py -q --no-cov -n 0 -p no:randomly -k ''mounted_folder or unreadable_container''; the tests fail at the merge base'
 evidence_requirements:
 - kind: tests
   description: The pytest temp root and pass budget tests pass at the pushed head.
@@ -219,4 +224,21 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26097-prune --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_branch_install_prune_omn26097.py tests/nodes/node_host_installer_registry_units/test_branch_install_from_lane.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26097-runner-row-is-the-mount
+  description: 'AC15: a runner row that is not the mounted folder is refused and removes nothing.'
+  source: manual
+  binds_ac:
+  - AC15
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention.py -q --no-cov -n 0 -p no:randomly -k 'mounted_folder or unreadable_container'
+    cwd: .
+- id: dod-omn26097-runner-row-integration-proof
+  description: The pushed head's host retention tests ran on a lab host through the bus and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26097-runner-row --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_retention_effect -q --no-cov -n 0 -p no:randomly
     cwd: .

@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import os
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
 
 from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention import (
+    DockerRunnerMounts,
     load_bounds,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
@@ -828,3 +829,83 @@ def test_budget_spent_refusal_names_the_reason_counts(tmp_path: Path) -> None:
     assert "time budget spent" in result.refusals[0]
     assert "too_new=3" in result.refusals[0]
     assert len(list(root.iterdir())) == 7
+
+
+class _SharedMount(FakeMounts):
+    """The runner mounts another folder at the row's container path, or its mounts cannot be read."""
+
+    def __init__(self, answer: bool | None) -> None:
+        super().__init__(set())
+        self.answer = answer
+
+    def mounts_folder(self, *_: Any) -> bool | None:
+        return self.answer
+
+
+@pytest.mark.parametrize("idle", [True, False])
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [(False, "host_folder_not_mounted"), (None, "mounts_unreadable")],
+)
+def test_a_runner_row_that_is_not_the_mounted_folder_is_refused(
+    tmp_path: Path, idle: bool, answer: bool | None, reason: str
+) -> None:
+    entries = runner_scene(tmp_path)
+    remove = FakeRunnerRemove(entries[0].parent)
+    ports = make_ports(
+        runner_state=FakeRunnerState(idle),
+        runner_remove=remove,
+        mounts=_SharedMount(answer),
+    )
+
+    result = run(tmp_path, runner_fields(tmp_path, 0.0), ports=ports)
+
+    assert remove.calls == []
+    assert remove.requests == []
+    assert all(path.exists() for path in entries)
+    assert kept_reasons(result)["work"] == reason
+    assert any(reason in error for error in result.errors)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [("per-runner", True), ("alias", True), ("shared", False), (None, False)],
+)
+def test_the_mounted_folder_is_compared_by_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str | None,
+    expected: bool,
+) -> None:
+    row_folder = tmp_path / "per-runner"
+    row_folder.mkdir()
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "alias").symlink_to(row_folder)
+    inside = str(PurePosixPath("/", "home", "runner", ".cache", "pip"))
+    mounts = "" if source is None else f"{tmp_path / source}\t{inside}\n"
+
+    def fake_run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        out = f"{PurePosixPath(inside).parents[1]}\n" if "exec" in argv else mounts
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    got = DockerRunnerMounts(5).mounts_folder(
+        "ci-runner-1", "runner", ".cache/pip", row_folder
+    )
+
+    assert got is expected
+
+
+def test_an_unreadable_container_answers_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 1, "", "no such container")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert (
+        DockerRunnerMounts(5).mounts_folder("c", "runner", ".cache/pip", tmp_path)
+        is None
+    )

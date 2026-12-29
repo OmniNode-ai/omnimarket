@@ -16,13 +16,14 @@ import fnmatch
 import os
 import re
 import stat
+import subprocess
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import yaml
 from pydantic import ValidationError
@@ -42,6 +43,8 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass im
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
     ArchivePort,
+    ContainerMountPort,
+    DockerContainerMounts,
     HostRetentionPorts,
     LaneLedgerState,
     LaneReceiptsPort,
@@ -1027,6 +1030,108 @@ def _runner_mount(
         remaining -= size
 
 
+class RunnerMountsPort(ContainerMountPort, Protocol):
+    """The container mounts port, able to say what one runner mounts at a row's path."""
+
+    def mounts_folder(
+        self, container: str, user: str, home_relative_path: str, host_folder: Path
+    ) -> bool | None:  # None = unreadable
+        """Whether the container's folder under the user's home is ``host_folder``."""
+        ...
+
+
+class DockerRunnerMounts(DockerContainerMounts):
+    """Reads one runner's mounts and the user's home, and compares folders by identity, so a bind alias matches."""
+
+    def mounts_folder(
+        self, container: str, user: str, home_relative_path: str, host_folder: Path
+    ) -> bool | None:
+        read = partial(
+            subprocess.run,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=self.timeout_s,
+        )
+        try:
+            home = read(
+                [
+                    "docker",
+                    "exec",
+                    "--user",
+                    user,
+                    container,
+                    "sh",
+                    "-c",
+                    'echo "$HOME"',
+                ]
+            )
+            inspected = read(
+                [
+                    "docker",
+                    "inspect",
+                    "--format",
+                    '{{range .Mounts}}{{.Source}}{{"\\t"}}{{.Destination}}{{println}}{{end}}',
+                    container,
+                ]
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if home.returncode != 0 or inspected.returncode != 0 or not home.stdout.strip():
+            return None
+        wanted = PurePosixPath(home.stdout.strip()) / home_relative_path
+        mounts = [
+            (PurePosixPath(destination), source)
+            for source, tab, destination in (
+                line.partition("\t") for line in inspected.stdout.splitlines()
+            )
+            if tab and wanted.is_relative_to(destination)
+        ]
+        if not mounts:
+            return False
+        destination, source = max(mounts, key=lambda item: len(item[0].parts))
+        try:
+            return os.path.samefile(
+                Path(source) / wanted.relative_to(destination), host_folder
+            )
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return None
+
+
+def _mounted_rows(
+    group: ModelRunnerGroup,
+    runner_id: str,
+    ports: HostRetentionPorts,
+    out: _Pass,
+) -> ModelRunnerGroup:
+    """The group without the rows whose host folder is not what this runner mounts there.
+
+    A removal runs inside the container, so such a row would act on a folder it never measured.
+    """
+    container = group.container_template.format(id=runner_id)
+    rows: list[ModelRunnerMount] = []
+    for mount in group.mounts:
+        host_root = Path(mount.host_root_template.format(id=runner_id))
+        if not host_root.is_dir():
+            rows.append(mount)
+            continue
+        mounted = cast("RunnerMountsPort", ports.container_mounts).mounts_folder(
+            container, group.container_user, mount.container_root, host_root
+        )
+        if mounted:
+            rows.append(mount)
+            continue
+        reason = "mounts_unreadable" if mounted is None else "host_folder_not_mounted"
+        out.keep(RUNNER_WORK, str(host_root), reason)
+        out.errors.append(
+            f"{host_root}: row refused, {reason} at {container}:{mount.container_root}; "
+            "nothing removed"
+        )
+    return group.model_copy(update={"mounts": type(group.mounts)(rows)})
+
+
 def _runner_group(
     group: ModelRunnerGroup,
     bounds: ModelRetentionBounds,
@@ -1045,11 +1150,13 @@ def _runner_group(
         idle = ports.runner_state.is_idle(container)
         if idle is None:
             out.keep(RUNNER_WORK, container, "runner_state_unknown")
-        elif idle is False:
+            continue
+        mounted = _mounted_rows(group, runner_id, ports, out)
+        if idle is False:
             if not dry_run:
-                _clear_leftovers(group, runner_id, bounds, ports, out)
+                _clear_leftovers(mounted, runner_id, bounds, ports, out)
             measure = whole > 0 and out.remaining(whole) > whole / 2
-            excess = _measure_excess(group, runner_id, bounds, out) if measure else []
+            excess = _measure_excess(mounted, runner_id, bounds, out) if measure else []
             if not excess or dry_run:
                 out.keep(RUNNER_WORK, container, "runner_busy")
                 for one in excess:
@@ -1057,7 +1164,7 @@ def _runner_group(
             else:
                 pending[container] = excess
         else:
-            for mount in group.mounts:
+            for mount in mounted.mounts:
                 _runner_mount(
                     group,
                     mount,
@@ -1301,7 +1408,10 @@ class HandlerHostRetention:
             return self._refused(request, str(exc)[:300])
         if refusals:
             return self._refused(request, *refusals)
-        ports = self.ports or HostRetentionPorts.default(row.docker_timeout_seconds)
+        ports = self.ports or replace(
+            HostRetentionPorts.default(row.docker_timeout_seconds),
+            container_mounts=DockerRunnerMounts(row.docker_timeout_seconds),
+        )
         wanted = set(request.classes)
 
         def runs(kind: str) -> bool:
