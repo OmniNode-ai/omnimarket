@@ -169,9 +169,9 @@ work_ledger_query:
   # Each caller's share (OMN-24239): one lane reading single tickets over long windows, up to six at
   # a time, held every slot and pushed other callers' held windows out. A caller is the lane in the
   # request's sender. A read past this many in flight for one caller is answered
-  # caller_share_exceeded at once; point queries are not counted. It is below consume_concurrency,
-  # which the loader enforces, so one caller never holds every slot. A full cache of held windows
-  # drops the oldest copy of the caller that holds the most.
+  # caller_share_exceeded at once; point queries are not counted, window-digest and repo-rows reads are.
+  # It is below consume_concurrency, which the loader enforces, so one caller never holds every slot. A full
+  # cache of held windows drops the oldest copy of the caller that holds the most.
   caller_share:
     max_reads_in_flight: 2
   # A latest-state query with no page_size reads this many entries (OMN-23606): entries are small, so the

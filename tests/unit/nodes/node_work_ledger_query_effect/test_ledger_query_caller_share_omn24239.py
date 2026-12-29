@@ -178,6 +178,57 @@ class _CountingReader(InMemoryWorkLedgerQueryReader):
         return super().read_rows(since=since, until=until)
 
 
+class _BlockingWindowReader(InMemoryWorkLedgerQueryReader):
+    """The window reads of the flooding caller's threads block until released."""
+
+    def __init__(self, *, now: Callable[[], datetime]) -> None:
+        super().__init__(now=now)
+        self.release = threading.Event()
+        self.blocked = threading.Semaphore(0)
+
+    def read_rows_matching(self, **kwargs: Any) -> Any:
+        if threading.current_thread().name.startswith(FLOOD):
+            self.blocked.release()
+            self.release.wait(timeout=20)
+        return super().read_rows_matching(**kwargs)
+
+
+def test_ledger_query_caller_share_counts_window_digest_and_repo_rows() -> None:
+    reader = _BlockingWindowReader(now=lambda: NOW)
+    node = HandlerWorkLedgerQuery(reader=reader, now=lambda: NOW)
+    kinds: tuple[dict[str, object], ...] = (
+        {"query": EnumWorkLedgerQueryKind.WINDOW_DIGEST},
+        {"query": EnumWorkLedgerQueryKind.REPO_ROWS, "repo": "omnimarket"},
+    )
+    pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix=FLOOD)
+    try:
+        flood = [
+            pool.submit(node.handle, _ask("reader:r0@lane-flood", **kinds[n % 2]))
+            for n in range(6)
+        ]
+        # every flooding read is by now either inside the reader or answered
+        held = 0
+        for _ in range(200):
+            while reader.blocked.acquire(blocking=False):
+                held += 1
+            done, _pending = wait(flood, timeout=0.05)
+            if len(done) + held >= 6:
+                break
+
+        second = [node.handle(_ask("reader:board@lane-second", **k)) for k in kinds]
+
+        assert held == 2
+        refused = [f.result() for f in flood if f.done()]
+        assert len(refused) == 4
+        for answer in refused:
+            assert (answer.error or "").startswith("caller_share_exceeded")
+        for answer in second:
+            assert answer.status != "error", answer.error
+    finally:
+        reader.release.set()
+        pool.shutdown(wait=True)
+
+
 def _node(*, max_windows: int, max_read_windows: int) -> tuple[Any, ...]:
     reader = _CountingReader(now=lambda: NOW)
     for minute in range(12):

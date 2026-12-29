@@ -200,7 +200,7 @@ class HandlerWorkLedgerQuery:
             raise TypeError("work ledger query handler requires its contract payload")
         if request.deadline is not None and self._now() >= request.deadline:
             return self._count(request, self._expired(request))
-        if request.query in POINT_QUERY_KINDS or request.query in WINDOW_POINT_KINDS:
+        if request.query in POINT_QUERY_KINDS:
             answer = self._answer_request(request)
         else:
             caller = caller_of(request.sender)
