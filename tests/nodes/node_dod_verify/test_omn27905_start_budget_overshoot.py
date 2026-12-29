@@ -280,3 +280,47 @@ def test_a_run_with_nothing_deferred_still_runs_the_gate_and_is_not_kept(
 
     assert run.collections == 2
     assert run.after_checks == ["durable_gate", "second_ticket_read"] * 2
+
+
+def test_a_deferred_disposition_record_does_not_skip_the_gate(clock: _Clock) -> None:
+    """A disposition record deferred for budget does not skip the gate."""
+
+    class _DispositionCollector(_Collector):
+        def collect(
+            self,
+            ticket_id: str,
+            contract_path: str | None = None,
+            execution_audience: EnumDodVerifyExecutionAudience = (
+                EnumDodVerifyExecutionAudience.HOSTED
+            ),
+            full_contract_path: str | None = None,
+        ) -> list[ModelEvidenceCheckResult]:
+            return [
+                *super().collect(
+                    ticket_id,
+                    contract_path=contract_path,
+                    execution_audience=execution_audience,
+                    full_contract_path=full_contract_path,
+                ),
+                ModelEvidenceCheckResult(
+                    evidence_id="dod-disposition",
+                    description="a disposition record",
+                    status=EnumEvidenceCheckStatus.SKIPPED,
+                    unverifiable_cause=EnumEvidenceUnverifiableCause.CHECK_BUDGET_EXCEEDED,
+                    message=f"{DISPATCH_BUDGET_MARKER} the budget was spent",
+                    is_disposition=True,
+                ),
+            ]
+
+    run = _Run(clock, defer=False, ran_status="verified")
+
+    class _Handler(HandlerDodVerify):
+        def _make_collector(self) -> EvidenceCollector:
+            return _DispositionCollector(run)
+
+    state = _Handler()._handle_typed(
+        ModelDodVerifyStartCommand.model_validate(_PAYLOAD)
+    )
+
+    assert run.after_checks == ["durable_gate", "second_ticket_read"]
+    assert _gate_checks(state) == []

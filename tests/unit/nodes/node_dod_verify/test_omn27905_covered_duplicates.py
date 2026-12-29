@@ -21,12 +21,19 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+import yaml
 
 from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
 )
+from omnimarket.enums.enum_dod_verify_unresolved_cause import (
+    EnumDodVerifyUnresolvedCause,
+)
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
     HandlerDodVerify,
+)
+from omnimarket.nodes.node_dod_verify.models.model_dod_verify_covered_settings import (
+    ModelDodVerifyCoveredSettings,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command import (
     ModelDodVerifyStartCommand,
@@ -47,6 +54,9 @@ from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
 )
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
+)
+from omnimarket.nodes.node_undeclared_read_check_compute.handlers.handler_undeclared_read_check import (
+    contract_declares,
 )
 
 pytestmark = pytest.mark.unit
@@ -347,3 +357,46 @@ def test_a_dispatch_budget_deferral_is_kept_beside_any_other_cause() -> None:
     assert _Collector.collected == ["OMN-17427"]
     assert second.status is first.status
     assert second.checks == first.checks
+
+
+def test_node_contract_declares_the_window_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The contract declares the covered-window setting the settings model reads."""
+    env_prefix = ModelDodVerifyCoveredSettings.model_config["env_prefix"]
+    declared_envs = [
+        (env_prefix + field_name).upper()
+        for field_name in ModelDodVerifyCoveredSettings.model_fields
+    ]
+    assert declared_envs == [COVERED_WINDOW_ENV]
+    contract_path = Path(covered_verdicts.__file__).parents[1] / "contract.yaml"
+    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    assert contract_declares(contract, COVERED_WINDOW_ENV)
+    entry = contract["env_dependencies"][COVERED_WINDOW_ENV]
+    assert entry["required"] is False
+    assert (
+        entry["default"]
+        == ModelDodVerifyCoveredSettings.model_fields["covered_window_s"].default
+    )
+    monkeypatch.setenv(COVERED_WINDOW_ENV, entry["default"])
+    assert covered_verdicts.covered_window_s() is None
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"status": EnumDodVerifyStatus.UNRESOLVED},
+        {"unresolved_cause": next(iter(EnumDodVerifyUnresolvedCause))},
+    ],
+)
+def test_an_undecided_verdict_is_not_kept(update: dict[str, object]) -> None:
+    """An undecided verdict is not kept for covering repeats."""
+    command = _command("OMN-17427")
+    _Collector.result = _decided()
+    decided = _Handler()._handle_typed(command)
+    covered_verdicts.clear()
+    covered_verdicts.keep(command, decided)
+    assert covered_verdicts.covering_verdict(command) is not None
+    covered_verdicts.clear()
+    covered_verdicts.keep(command, decided.model_copy(update=update))
+    assert covered_verdicts.covering_verdict(command) is None

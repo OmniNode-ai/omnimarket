@@ -56,8 +56,9 @@ dod_evidence:
     description: >-
       The covered-duplicates test file holds that a verdict with a check deferred by the dispatch budget covers its
       repeats inside the window whatever else could not be evaluated, and that without such a deferral an unresolved
-      verdict or any other unverifiable cause is still never kept. It fails at the merge base, where the deferred verdict
-      is not kept.
+      verdict or any other unverifiable cause is still never kept. It also holds that the node contract declares the
+      covered window setting with the settings model's empty default. It fails at the merge base, where the deferred
+      verdict is not kept.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
