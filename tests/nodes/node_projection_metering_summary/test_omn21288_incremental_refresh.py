@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -125,6 +125,7 @@ class FakeStore:
     def __init__(self, runs: list[dict[str, Any]]) -> None:
         self.runs = runs
         self.rows: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+        self.pairs: dict[tuple[str, str], bool] = {}
         self.records_read = 0
         self.full_reads = 0
         self.incremental_reads = 0
@@ -146,6 +147,8 @@ class FakeStore:
     ) -> list[dict[str, Any]]:
         if "DISTINCT tenant_id" in sql:
             return [{"tenant_id": _DEV}]
+        if "savings_priced_byok_pairs" in sql or "DISTINCT delegated_to" in sql:
+            return self._byok_pairs(sql, params, tenant)
         if "FROM public.delegation_events" in sql:
             assert tenant == params[0], "a tenant read runs under its own tenant"
             if len(params) == 1:
@@ -191,6 +194,39 @@ class FakeStore:
             return []
         raise AssertionError(f"unexpected statement: {sql}")
 
+    def _byok_pairs(
+        self, sql: str, params: tuple[Any, ...], tenant: str | None
+    ) -> list[dict[str, Any]]:
+        """OMN-27499: the BYOK pair fill, which each refresh runs before it folds.
+
+        ``records_read`` counts the runs read to be folded, so the pairs the fill
+        reads are not in it.
+        """
+        if "INSERT INTO public.savings_priced_byok_pairs" in sql:
+            _refuse_unbound_tenant_scoped_write(sql, tenant)
+            backends, models, frees, gone_backends, gone_models = params
+            self.pairs.update(
+                zip(zip(backends, models, strict=True), frees, strict=True)
+            )
+            for gone in zip(gone_backends, gone_models, strict=True):
+                self.pairs.pop(gone, None)
+            return []
+        if "DISTINCT delegated_to" in sql:
+            backends, tenant_id = params
+            assert tenant == tenant_id, "a tenant read runs under its own tenant"
+            # A set: this scan stands for the database's and runs on the loop.
+            wanted = set(backends)
+            named = {
+                (r["delegated_to"], r["model_name"] or r["delegated_to"])
+                for r in self.runs
+                if r["delegated_to"].strip() in wanted
+            }
+            return [{"backend_id": b, "model_key": m} for b, m in named]
+        return [
+            {"backend_id": b, "model_key": m, "free": free}
+            for (b, m), free in self.pairs.items()
+        ]
+
 
 def _writer(store: FakeStore) -> MeteringSummaryProjectionWriter:
     writer = MeteringSummaryProjectionWriter.__new__(MeteringSummaryProjectionWriter)
@@ -231,6 +267,15 @@ def _bootstrap(store: FakeStore) -> None:
 @pytest.fixture(autouse=True)
 def _no_overlay(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _every_fill_works(caplog: pytest.LogCaptureFixture) -> Iterator[None]:
+    """A failed fill is logged and the refresh goes on, so a statement the fake does
+    not know would leave these tests green on the failed path alone."""
+    yield
+    failed = [r.message for r in caplog.get_records("call") if r.levelname == "ERROR"]
+    assert failed == []
 
 
 @pytest.fixture

@@ -576,6 +576,7 @@ async def _byok_run(
     tier: str = "cheap_cloud",
     source: str = "no_cost_model",
     backend_id: str | None = None,
+    at: datetime = WHEN,
 ) -> None:
     await conn.execute(
         """
@@ -593,7 +594,7 @@ async def _byok_run(
         delegated_to,
         model,
         cost,
-        WHEN,
+        at,
         source,
         tier,
         backend_id,
@@ -601,14 +602,16 @@ async def _byok_run(
 
 
 async def _refresh_through_the_writer(
-    writer: MeteringSummaryProjectionWriter, tenant: uuid.UUID
+    writer: MeteringSummaryProjectionWriter,
+    tenant: uuid.UUID,
+    reason: EnumMeteringRefreshReason = EnumMeteringRefreshReason.DELEGATION_TERMINAL,
 ) -> dict[str, Any]:
     """One refresh of the tenant as a delegation terminal asks for it, fills included."""
     writer._coalescer = MeteringRefreshCoalescer(timedelta(0))
     return await writer._refresh(
         ModelMeteringSummaryRefreshRequested(
             refresh_id=str(uuid.uuid4()),
-            reason=EnumMeteringRefreshReason.DELEGATION_TERMINAL,
+            reason=reason,
             tenant_ids=(str(tenant),),
             days=None,
             requested_at=WHEN,
@@ -642,10 +645,14 @@ def _models_dev(*models: str) -> ModelsDevIndex:
     )
 
 
-async def test_a_price_withdrawn_later_leaves_the_run_unpriced_in_both(
+async def test_a_price_withdrawn_later_leaves_the_run_unpriced_in_both_after_a_rebuild(
     store: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A price models.dev no longer states is dropped at the next fill, whichever tenant asks for it."""
+    """A price models.dev no longer states is dropped at the next fill, whichever tenant asks for it.
+
+    ``_refresh`` folds every stored run again, as a backfill does. The next test shows a
+    normal refresh, which does not.
+    """
     tenant, other = uuid.uuid4(), uuid.uuid4()
     await _byok_run(store, tenant, BYOK_BACKEND, BYOK_UNLISTED, _CENTS)
     await _byok_run(store, other, *BYOK_PRICED, _CENTS)
@@ -660,6 +667,58 @@ async def test_a_price_withdrawn_later_leaves_the_run_unpriced_in_both(
     )
     await _refresh_through_the_writer(_real_writer(store), other)
     assert await _view_count(store, tenant) == await _refresh(tenant, store) == 1
+
+
+async def _stored_count(conn: asyncpg.Connection, tenant: uuid.UUID) -> int:
+    """The unpriced count the refresh stored, not one folded again for the test."""
+    return int(
+        await conn.fetchval(
+            "SELECT runs_unknown_spend FROM metering_summary "
+            "WHERE tenant_id::text = $1 AND window_kind = 'all'",
+            str(tenant),
+        )
+    )
+
+
+async def test_a_price_withdrawn_later_moves_the_view_but_not_the_stored_count_until_a_backfill(
+    store: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A known limit: a normal refresh folds new runs only, so a run already folded keeps the price it had."""
+    tenant, other = uuid.uuid4(), uuid.uuid4()
+    await _byok_run(store, tenant, BYOK_BACKEND, BYOK_UNLISTED, _CENTS)
+    await _byok_run(store, other, *BYOK_PRICED, _CENTS)
+    monkeypatch.setattr(
+        model_catalog, "pricing_models_dev_index", lambda: _models_dev(BYOK_UNLISTED)
+    )
+    await _refresh_through_the_writer(_real_writer(store), tenant)
+    counts = (await _view_count(store, tenant), await _stored_count(store, tenant))
+    assert counts == (0, 0)
+
+    monkeypatch.setattr(
+        model_catalog, "pricing_models_dev_index", lambda: _models_dev("vendor/other")
+    )
+    await _refresh_through_the_writer(_real_writer(store), other)
+    counts = (await _view_count(store, tenant), await _stored_count(store, tenant))
+    assert counts == (1, 0), "the next fill, another tenant's, moves the view alone"
+
+    result = await _refresh_through_the_writer(_real_writer(store), tenant)
+    assert result["tenants_unchanged"] == [str(tenant)]
+    assert await _stored_count(store, tenant) == 0
+
+    later = WHEN + timedelta(minutes=1)
+    await _byok_run(store, tenant, BYOK_BACKEND, BYOK_UNLISTED, _CENTS, at=later)
+    result = await _refresh_through_the_writer(_real_writer(store), tenant)
+    assert result["tenants_refreshed"] == [str(tenant)]
+    assert result["tenants_rebuilt_in_full"] == []
+    counts = (await _view_count(store, tenant), await _stored_count(store, tenant))
+    assert counts == (2, 1), "the new run is unpriced, the old one keeps its price"
+
+    result = await _refresh_through_the_writer(
+        _real_writer(store), tenant, EnumMeteringRefreshReason.BACKFILL
+    )
+    assert result["tenants_rebuilt_in_full"] == [str(tenant)]
+    counts = (await _view_count(store, tenant), await _stored_count(store, tenant))
+    assert counts == (2, 2)
 
 
 async def test_an_unreadable_models_dev_keeps_held_prices_and_adds_none(
