@@ -53,6 +53,8 @@ class AlarmOwners:
     conditions: frozenset[str]
     owner_required_after_hours: float
     redispatch_after_hours: float
+    declared_conditions: frozenset[str] = frozenset()
+    declared_lane: str = ""
 
     def owner(
         self,

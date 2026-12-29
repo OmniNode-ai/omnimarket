@@ -119,6 +119,11 @@ config:
     conditions: [onex_dev_image_stale]
     owner_required_after_hours: 1
     redispatch_after_hours: 24
+  # The responder names a lane per episode that nothing dispatches or reads, so these conditions get one MSG row
+  # to this lane; the settings store overlay key declared_owner_lane overrides it. It reuses responder_owners' two bounds.
+  declared_owners:
+    conditions: [dev_tag_heartbeat]
+    lane: operator
 
 overlay:
   node: node_lab_alarm_deliver_effect
