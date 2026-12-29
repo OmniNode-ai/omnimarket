@@ -39,6 +39,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     LaneQueueInputError,
     ModelLaneRows,
 )
+from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
     ModelLaneFillTickRequest,
@@ -586,3 +587,36 @@ def test_the_pass_writes_when_the_pods_wait_on_its_runners_must_end(
     )
     assert code == 0
     assert int(until.read_text()) == started + budget["deadline_s"] - budget["margin_s"]
+
+
+@pytest.mark.parametrize("step", ["plan", "launch"])
+def test_queue_load_msg_fill_tick_tells_the_loader_of_a_line_it_ends_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """The CronJob's own entry, with the refusal in its plan step or its launch step."""
+    _one_at_a_time(monkeypatch)
+    rows: list[str] = []
+
+    def append(text: str, _request_id: str) -> str:
+        rows.extend(text.splitlines())
+        return ""
+
+    monkeypatch.setattr(runtime_lane_queue_fill, "ledger_appender", lambda *_: append)
+    lab = _Lab(tmp_path, settings=_settings(), running=29)
+    # The document a load by q-loader keeps; written by name so the base run fails on behaviour, not on an import.
+    lab.queue.put_document("@loader/q-1", "q-loader")
+    if step == "plan":
+        # Declared an umbrella after the line was stored, so it is refused before any lease.
+        monkeypatch.setattr(
+            runtime_fill_tick, "pass_umbrella_tickets", lambda: ("OMN-1",)
+        )
+    else:
+        lab.refuse = {"q-1"}
+
+    assert lab.run() == 0
+
+    assert (lab.queue.row("q-1") or {}).get("state") == "refused"
+    (message,) = [row for row in rows if " | to=q-loader | " in row]
+    assert " | MSG | from=lane-queue-fill.q-1 | " in message
+    assert " | ticket=OMN-1 | " in message
+    assert "your stored line q-1 ended refused" in message

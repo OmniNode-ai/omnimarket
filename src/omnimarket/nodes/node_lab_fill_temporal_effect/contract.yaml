@@ -66,6 +66,12 @@ handler_routing:
       handler:
         name: HandlerStartLookCount
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look_count
+    - operation: load_answers
+      handler:
+        name: HandlerLoadAnswers
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_load_answers
+      input_model: omnimarket.nodes.node_lab_fill_temporal_effect.models.model_load_answers.ModelLoaderNoticeRequest
+      output_model: omnimarket.nodes.node_lab_fill_temporal_effect.models.model_load_answers.ModelLoaderNotice
     - operation: place_line
       handler:
         name: HandlerLanePlacement

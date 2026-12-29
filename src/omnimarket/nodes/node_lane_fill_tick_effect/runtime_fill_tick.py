@@ -620,15 +620,21 @@ def main(
             job_history=read_job_history or ledger_history_reader(config, env),
         )
 
-    if args.floor_reading is not None:
-        if store is None:
-            from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
-                live_store,
-            )
+    def pass_store() -> ProtocolFloorStateStore:
+        """The injected store, or else the live one."""
+        if store is not None:
+            return store
+        from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
+            live_store,
+        )
 
-            store = live_store(env)
+        return live_store(env)
+
+    if args.floor_reading is not None:
         queue = HandlerFloorFillWorkQueue(
-            store=store, now=clock, lease_ttl_seconds=int(config["lease_ttl_seconds"])
+            store=pass_store(),
+            now=clock,
+            lease_ttl_seconds=int(config["lease_ttl_seconds"]),
         )
         reading = ModelFloorBackfillRequest.model_validate_json(
             args.floor_reading.read_text(encoding="utf-8")
@@ -651,18 +657,14 @@ def main(
         )
     memory = pass_memory_settings()
     try:
-        if store is None:
-            from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
-                live_store,
-            )
-
-            store = live_store(env)
         queue = HandlerFloorFillWorkQueue(
-            store=store, now=clock, lease_ttl_seconds=int(config["lease_ttl_seconds"])
+            store=pass_store(),
+            now=clock,
+            lease_ttl_seconds=int(config["lease_ttl_seconds"]),
         )
         # Read before anything is leased: a pass that cannot read its parallel limit places nothing and says why.
         config = with_store_limits(config, env, limits_store)
-        batch = LedgerRowBatch(config, env, clock)
+        batch = LedgerRowBatch(config, env, clock, queue=queue)
         report = WaitingReport(
             queue,
             config,
