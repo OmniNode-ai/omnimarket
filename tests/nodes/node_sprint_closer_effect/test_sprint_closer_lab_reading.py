@@ -94,7 +94,6 @@ def run(
     )
 
     plan = ModelSprintCloserPlan(
-        project_id="p",
         owner_assignees=("Owner",),
         actor="test (none)",
         dry_run=False,

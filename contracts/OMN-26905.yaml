@@ -4,10 +4,16 @@ title: Delegation routing picks Qwen4-35B-A3B on the PC for real local tasks
 summary: First rung of OMN-26905 - the lab host row accepts extra serving ports beside model_port, so a host can declare :8112 beside :8111. The routing overlay rung that delivers AC1 to AC4 follows in a later change, which carries those bindings; this contract declares AC1 for the prerequisite item to bind and finishes none of AC1 to AC4.
 is_seam_ticket: false
 interface_change: false
-delivers: [AC5, AC6]
+delivers: [AC7]
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn26905-local-rung-tick-says-why:
+      - label: AC7
+        criterion_hash: "a6eab66d3e0760edc84fdd3b6d1f4f7e9799b79ffc7781dadb93baf2206d244d"
+        proposed_by: "lane=q-unitrung-1635"
+        accepted_by: "lane=q-rd9069-1715"
+        accepted_at: "2026-12-28T20:15:44Z"
     dod-omn26905-harness-reply-read-joins-no-group:
       - label: AC6
         criterion_hash: "8a7f173a99c42a229142e639a5f1bdfde2afa28812d6b75cbc22ef41ef2d3641"
@@ -23,6 +29,8 @@ requirements:
     statement: "AC5: a harness reply published before the waiting run's consumer group is assigned reaches the waiter, so a harness-pinned delegation does not hold its slot until the wait budget ends -- falsifier: with the reply written before the group is assigned, the waiter ends with status timeout"
   - id: AC6
     statement: "AC6: the harness reply read joins no consumer group and ends with its request whatever the outcome, so no group member is left on the broker -- falsifier: a harness-pinned delegation that completed, was refused or timed out leaves a consumer group or an open reply read"
+  - id: AC7
+    statement: "AC7: the local rung ruling tick that exits 2 says why in its log -- falsifier: uv run pytest tests -k local_rung_ruling_unreadable_says_why -q"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -116,4 +124,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26905 --kind test --timeout 3000 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_health_compute -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26905-local-rung-tick-says-why
+  description: Every exit 2 of the local rung ruling tick writes one stderr line naming the input it could not read (the routing overlay's local rung, or the model list of each rung that was not read). The two tests assert that line on stderr. It binds AC7 only.
+  source: manual
+  binds_ac: [AC7]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_health_compute/test_local_rung_ruling_unreadable_says_why_omn26905.py -q --no-cov -n 0 -p no:randomly
     cwd: .

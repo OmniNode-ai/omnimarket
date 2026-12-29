@@ -175,7 +175,8 @@ dod_evidence:
   - id: "dod-omn28167-backup-must-succeed"
     description: >-
       A required CronJob that is stale, never succeeded or absent alarms once; a recent success and a new CronJob not
-      yet due read OK; an unreadable answer is never OK; the real adapter reads one CronJob. All fail at the merge base.
+      yet due read OK. A running database with no required job and no exemption alarms, as does a namespace or workload
+      list that cannot be read; an unreadable answer is never OK.
     source: "manual"
     binds_ac: ["AC17"]
     checks:
@@ -349,6 +350,7 @@ dod_evidence:
           tests/unit/delegation/test_routing_overlay_store_first.py
           tests/nodes/node_delegate_skill_orchestrator/test_late_answer_kept_omn28167.py
           tests/nodes/node_lab_alarm/test_lab_alarm_k3s_datastore.py
+          tests/nodes/node_lab_alarm/test_lab_alarm_failed_jobs.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py
           tests/nodes/node_failure_alarm_router_effect/test_host_unit_restarts_omn28167.py tests/nodes/node_host_installer_net_units/test_host_net_units_card_budget_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py

@@ -44,8 +44,15 @@ Failure modes this file is written against:
   route columns;
 * a positive stored cost on a free model or route is taken as spend;
 * a paid model off the price list becomes measured $0;
-* a failed run with no tokens counts as measured;
-* a measured free run carries no saving against the baseline.
+* a failed run with no tokens counts as measured, unless it ended
+  ``returned_to_caller`` (AC60);
+* a measured free run carries no saving against the baseline;
+* (AC60) the saving of a completed run is above zero, but is not its tokens at
+  the baseline price;
+* (AC60) a failed local run with tokens folds as unknown spend, or is given a
+  saving;
+* (AC60) a ``returned_to_caller`` run with no tokens or with estimated usage
+  folds as unknown tokens.
 """
 
 from __future__ import annotations
@@ -418,6 +425,44 @@ def test_a_failed_run_with_no_tokens_is_not_measured() -> None:
     summary = _fold_rows([_local_row(cost=None, tokens=(0, 0), cause="timeout")])
     assert summary.runs_measured == 0
     assert summary.runs_unknown_tokens == 1
+
+
+def test_a_completed_local_run_saves_exactly_its_tokens_at_the_baseline_price() -> None:
+    """AC60: the amount, not only that it is above zero."""
+    summary = _fold_rows([_local_row(cost=0.0, tokens=(1316, 206))])
+    assert summary.savings_usd == Decimal("0.004692")
+
+
+@pytest.mark.parametrize("cost", [0.0, None])
+def test_a_failed_local_run_with_tokens_is_measured_with_no_saving(
+    cost: float | None,
+) -> None:
+    """AC60: a failed run replaced no work, so it saves nothing."""
+    summary = _fold_rows([_local_row(cost=cost, cause="quality_gate_refused")])
+    assert (summary.runs_failed, summary.runs_measured) == (1, 1)
+    assert summary.runs_unknown_spend == 0
+    assert summary.spend_usd == Decimal("0")
+    assert summary.savings_usd == Decimal("0")
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    [
+        {"tokens_input": 0, "tokens_output": 0},
+        {METERING_USAGE_COLUMN: "estimated"},
+    ],
+    ids=["no_tokens", "estimated_usage"],
+)
+def test_a_returned_run_is_measured_with_no_saving(
+    recorded: dict[str, object],
+) -> None:
+    """AC60: ``returned_to_caller`` is measured whatever its tokens and calls (OMN-21264 AC3)."""
+    returned = _local_row(cost=None, cause="returned_to_caller")
+    summary = _fold_rows([{**returned, **recorded}])
+    assert (summary.runs_measured, summary.runs_unknown_tokens) == (1, 0)
+    assert summary.runs_unknown_spend == 0
+    assert summary.spend_usd == Decimal("0")
+    assert summary.savings_usd == Decimal("0")
 
 
 def test_the_local_store_read_carries_the_route_to_the_spend_check(
