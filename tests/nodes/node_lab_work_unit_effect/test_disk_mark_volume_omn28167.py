@@ -37,11 +37,11 @@ from omnimarket.nodes.node_lab_placement_compute.models import (
     ModelLabPoolPlaceRequest,
     ModelPlacement,
 )
-from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_host_capacity_advertise_effect import (
-    HandlerHostCapacityAdvertiseEffect,
+from omnimarket.nodes.node_lab_work_unit_effect.handlers import (
+    handler_host_capacity_advertise_effect as advertise_module,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_host_capacity_advertise_effect import (
-    _device_of as real_device_of,
+    HandlerHostCapacityAdvertiseEffect,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     ModelHostCapacityProbeRequest,
@@ -377,6 +377,11 @@ def test_the_installed_serve_unit_starts_serve_with_its_work_root() -> None:
         / "serve.service.tmpl"
     ).read_text(encoding="utf-8")
     assert '--work-root "$LAB_WORK_ROOT"' in unit
+
+
+def real_device_of(path: Path) -> int | None:
+    """The handler's own reader, looked up when called: the file must still import at the merge base."""
+    return advertise_module._device_of(path)
 
 
 def test_real_device_of_reads_a_folder_and_its_unmade_child(tmp_path: Path) -> None:
