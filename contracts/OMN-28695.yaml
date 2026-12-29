@@ -33,7 +33,7 @@ requirements:
       - id: AC1
         statement: "AC1: one judged day has one request id and one time, both made from the ledger scope, the lane, the ticket and the day, so a second try after a stored row whose answer was lost is answered as a duplicate by the append step and one row stands"
       - id: AC2
-        statement: "AC2: a request with a fixed id leaves the outbox as the caller made it, neither replaced by an earlier attempt nor taken for one, and requests with random ids are retried as before"
+        statement: "AC2: a request whose caller marks its id as fixed (UUID version 8) leaves the outbox as the caller made it, neither replaced by an earlier attempt nor taken for one, and every other request is retried as before"
       - id: AC3
         statement: "AC3: each try of the daily verdict leaves one line with the day, the id asked, the id answered, the raw answer and the stored sequence, and an ordinary notice goes out only after an accepted row"
 evidence_requirements:
