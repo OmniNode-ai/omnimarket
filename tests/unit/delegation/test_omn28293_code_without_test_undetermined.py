@@ -15,6 +15,7 @@ must not read passed with a score of 1.000. The answer stays accepted.
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,11 @@ from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
+from omnibase_core.models.delegation.wire import ModelDelegationCompleted
 
+from omnimarket.handlers.handler_modelled_terminal_savings import (
+    modelled_terminal_savings,
+)
 from omnimarket.models.delegation.wire.model_answer_gate_request import (
     EnumAnswerGateKind,
     ModelAnswerGateRequest,
@@ -36,14 +41,34 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
 from omnimarket.models.delegation.wire.model_named_test_run import ModelNamedTestRun
 from omnimarket.models.delegation.wire.model_quality_gate import ModelQualityGateInput
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
+    HandlerDelegateSkill,
+    _caller_reply,
     _response_from_result,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegation_recovery import (
+    HandlerDelegationRecovery,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
+    DelegationClaimPort,
 )
 from omnimarket.nodes.node_delegation_answer_gate_compute.handlers.handler_delegation_answer_gate import (
     HandlerDelegationAnswerGate,
     gate_as_quality_gate_result,
 )
+from omnimarket.nodes.node_delegation_model_compare_effect.handlers.runner_model_compare import (
+    parse_receipt,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate import (
     delta,
+)
+from omnimarket.nodes.node_delegation_receipt_verdict_compute import (
+    NodeDelegationReceiptVerdictCompute,
+)
+from omnimarket.nodes.node_delegation_receipt_verdict_compute.models.model_client_terminal import (
+    ModelClientTerminal,
+)
+from omnimarket.nodes.node_delegation_receipt_verdict_compute.models.model_receipt_verdict_request import (
+    ModelReceiptVerdictRequest,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
     resolve_task_class_dod_checks,
@@ -54,11 +79,21 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation imp
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
 )
+from omnimarket.nodes.node_work_ledger_delegation_mirror import (
+    HandlerWorkLedgerDelegationMirror,
+)
+from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
 from omnimarket.projection.runner import MessageMeta
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from tests.helpers.tenant_registry import (
     PROJECTION_TENANT_SLUG,
     mock_tenant_registry,
+)
+from tests.nodes.node_delegation_receipt_verdict_compute import (
+    test_golden_chain_receipt_verdict as exchange,
+)
+from tests.unit.nodes.node_delegate_skill_orchestrator import (
+    test_restart_recovery_omn20117 as restart,
 )
 
 pytestmark = pytest.mark.unit
@@ -322,3 +357,209 @@ def test_a_store_the_omniclaude_adapter_created_takes_an_undetermined_row(
         ).fetchone() == (0,)
     finally:
         conn.close()
+
+
+def _reply(
+    run: ModelNamedTestRun | None, tenant_id: str = PROJECTION_TENANT_SLUG
+) -> dict[str, Any]:
+    """What the caller is sent: the terminal variant the handler returns."""
+    return _caller_reply(
+        _response_from_result(
+            ModelDelegateSkillRequest(
+                prompt=_PROMPT,
+                task_type="refactor",
+                source="claude-code",
+                correlation_id=_RUN,
+            ),
+            _gate_terminal(_RUN, "refactor", _ANSWER, run),
+            tenant_id=tenant_id,
+            queue_wait_ms=None,
+            execution_duration_ms=10,
+            budget_evidence=None,
+        )
+    ).model_dump(mode="json")
+
+
+def test_the_reply_states_what_the_row_stores() -> None:
+    reply = _reply(None)
+
+    assert reply["status"] == "completed"
+    assert reply["quality_gate_passed"] is None
+    assert reply["quality_score"] is None
+    assert "score_vs_required_bar" not in reply
+    assert "def dups(a):" in reply["response"]
+
+
+def test_the_reply_of_a_passed_named_test_still_says_passed() -> None:
+    run = ModelNamedTestRun(test_ids=("test_dups",), exit_code=0, failed_test_ids=())
+
+    reply = _reply(run)
+
+    assert reply["quality_gate_passed"] is True
+    assert reply["quality_score"] is not None
+
+
+def test_the_reply_is_stored_as_it_reads(tmp_path: Path) -> None:
+    db_path = tmp_path / "delegation.db"
+    HandlerProjectionDelegation().project_delegate_skill_terminal(
+        ModelDelegateSkillTerminalProjection.from_payload(_reply(None, "omninode")),
+        SqliteDatabaseAdapter(db_path),
+    )
+    columns = _runner_insert(_reply(None))
+
+    row = _row(db_path, _RUN)
+    for stored in (row, columns):
+        assert stored.get("quality_gate_passed") is None
+        assert stored.get("actual_score") is None
+        assert stored["content_verdict"] == "undetermined"
+    assert row["terminal_ok"] == 1
+    assert "def dups(a):" in row["response_text"]
+
+
+def test_a_waiting_client_still_accepts_the_reply() -> None:
+    terminal = ModelClientTerminal.model_validate(
+        {
+            **_reply(None),
+            "admitted": True,
+            "effective_mode": "required",
+            "client_call_key": "a" * 64,
+            "request_fingerprint": "b" * 64,
+        }
+    )
+
+    assert terminal.status == "completed"
+    assert terminal.quality_gate_passed is None
+
+
+class _AnswersUntested:
+    """A dispatch port that hands back what the gates give the recorded answer."""
+
+    async def dispatch(self, **_kwargs: object) -> dict[str, object]:
+        return _gate_terminal(_RUN, "refactor", _ANSWER, None)
+
+
+async def test_the_reply_of_handle_carries_no_pass_flag() -> None:
+    handler = HandlerDelegateSkill(
+        dispatch_port=_AnswersUntested(),
+        idempotency_port=DelegationClaimPort(database=InmemoryDatabaseAdapter()),
+    )
+
+    reply = await handler.handle(
+        ModelDelegateSkillRequest(
+            prompt=_PROMPT, task_type="refactor", source="claude-code"
+        )
+    )
+
+    assert reply is not None
+    assert reply.status == "completed"
+    assert reply.quality_gate_passed is None
+    assert reply.quality_score is None
+
+
+async def test_the_reply_of_a_recovered_run_carries_no_pass_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _db, port, request, delivery_id, _ctx = await restart._restart(
+        tmp_path, monkeypatch
+    )
+    gated = _gate_terminal(request.correlation_id, "refactor", _ANSWER, None)
+    inner = ModelDelegationCompleted.model_validate(
+        {
+            **restart._inner(request).model_dump(mode="python"),
+            "content": _ANSWER,
+            "quality_score": gated["quality_score"],
+            "required_quality_bar": gated["required_quality_bar"],
+            "score_vs_required_bar": gated["score_vs_required_bar"],
+            "rule_evaluations": gated["rule_evaluations"],
+        }
+    )
+
+    reply = await restart._recover(
+        HandlerDelegationRecovery(port=port), inner, delivery_id
+    )
+
+    assert reply is not None
+    assert reply.status == "completed"
+    assert reply.quality_gate_passed is None
+    assert reply.quality_score is None
+
+
+def test_a_waiting_client_is_answered_with_an_untested_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    exchange._serve_settings(monkeypatch, {"allowlisted_task_types": ["research"]})
+    payload = exchange.request(
+        (
+            exchange.receipt(exchange.ADMISSION, exchange.admission()),
+            exchange.receipt(
+                exchange.COMPLETED, exchange.terminal(quality_gate_passed=None)
+            ),
+        ),
+        published=True,
+    )
+
+    result = NodeDelegationReceiptVerdictCompute().handle(
+        ModelReceiptVerdictRequest.model_validate(payload)
+    )
+
+    assert result.hook_output == {"result": "verified answer"}
+
+
+def _projected(**extra: object) -> ModelDelegateSkillTerminalProjection:
+    return ModelDelegateSkillTerminalProjection.from_payload(
+        {**_reply(None, "omninode"), **extra}
+    )
+
+
+def test_an_untested_reply_still_has_a_modelled_saving() -> None:
+    saving = modelled_terminal_savings(
+        _projected(
+            baseline_state="RESOLVED",
+            metrics={
+                "input_tokens": 1000,
+                "output_tokens": 1000,
+                "total_tokens": 2000,
+                "cost_usd": 0.0,
+            },
+        )
+    )
+
+    assert saving is not None
+
+
+def test_the_ledger_reason_of_an_untested_reply_is_none() -> None:
+    # A completed run names no failure, whatever its ladder holds.
+    request = HandlerWorkLedgerDelegationMirror().handle(
+        _projected(quality_gates_failed=["contract:shape"])
+    )
+
+    assert "reason=none" in request.rows.split(" | ")
+
+
+def _receipt_of(reply: dict[str, Any]) -> str:
+    payload = {**reply, "attempts": [{"backend_id": "local-a"}]}
+    return json.dumps(
+        {"run_id": str(_RUN), "result": {"terminal_payload": {"payload": payload}}}
+    )
+
+
+@pytest.mark.parametrize("task_type", ["code_generation", "refactor", "test"])
+def test_the_comparison_counts_an_untested_reply_as_accepted(task_type: str) -> None:
+    record = parse_receipt(
+        _receipt_of(_reply(None)), "local-a", task_type=task_type, task_id="t"
+    )
+
+    assert record.outcome == "accepted"
+
+
+def test_the_comparison_still_rejects_a_reply_that_did_not_pass() -> None:
+    reply = {**_reply(None), "quality_gate_passed": False}
+
+    assert parse_receipt(_receipt_of(reply), "local-a").outcome == "rejected"
+
+
+def test_the_comparison_reads_a_dropped_null_flag_as_null() -> None:
+    reply = _reply(None)
+    del reply["quality_gate_passed"]
+
+    assert parse_receipt(_receipt_of(reply), "local-a").outcome == "accepted"

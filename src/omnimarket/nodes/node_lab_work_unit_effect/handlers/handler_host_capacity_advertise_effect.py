@@ -27,9 +27,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -70,6 +72,14 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     read_run_root_writable,
     tools_for_drain_and_lanes,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
+    _env as unit_environment,
+)
+
+#: Advertised beside ``disk-watermark:page`` when no volume past its mark holds a folder a unit writes (OMN-28167); the
+#: value names the needs and kinds that stay refused. Placement reads this prefix. It stays short: a longer
+#: ``disk-watermark-`` name matches the public boundary check's key pattern.
+_SPARE_TOOL_PREFIX = "disk-watermark-spare:"
 
 
 def _watermark_tools(host_name: str) -> tuple[str, ...]:
@@ -91,6 +101,68 @@ def _watermark_tools(host_name: str) -> tuple[str, ...]:
     )
 
 
+def _served_work_root() -> Path | None:
+    """The ``--work-root`` this process was started with, the one its units run under; None for a process with none.
+    Read from the command line so any thread sees it; the installed serve unit always passes it."""
+    words = sys.argv
+    for index, word in enumerate(words):
+        name, joined, value = word.partition("=")
+        if name == "--work-root":
+            value = value if joined else "".join(words[index + 1 : index + 2])
+            return Path(value) if value else None
+    return None
+
+
+def _device_of(path: Path) -> int | None:
+    """The device ``path`` sits on, or that of its nearest existing parent; None when it cannot be read."""
+    for probe in (path, *path.parents):
+        try:
+            return os.stat(probe).st_dev
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+    return None
+
+
+def _spare_tool(
+    work_root: Path,
+    mark: tuple[str, ...],
+    environ: Mapping[str, str],
+    device_of: Callable[[Path], int | None],
+) -> str | None:
+    """The spare pseudo-tool when each volume line of ``mark`` names a mount that was read and holds no folder of the
+    node contract's ``disk_mark``; None refuses the whole host."""
+    # Each line begins with its mount: "<mount> has <n> GiB free, ..." (read_paged_volumes, OMN-28162).
+    lines = [
+        tool.removeprefix(DISK_WATERMARK_VOLUME_TOOL_PREFIX).partition(" has ")
+        for tool in mark
+        if tool.startswith(DISK_WATERMARK_VOLUME_TOOL_PREFIX)
+    ]
+    home = environ.get("HOME")
+    if not home or not lines:
+        return None
+    if not all(found and mount.startswith("/") for mount, found, _ in lines):
+        return None
+    rule = yaml.safe_load(CONTRACT_PATH.read_text())["disk_mark"]
+    folders = (
+        work_root,
+        *(work_root / name for name in rule["unit_work_folders"]),
+        *(Path(home) / name for name in rule["unit_home_folders"]),
+        *(Path(name) for name in rule["unit_fixed_folders"]),
+        *(
+            Path(v)
+            for name in rule["unit_folder_variables"]
+            if (v := environ.get(name))
+        ),
+    )
+    marked = {device_of(Path(mount)) for mount, _, _ in lines}
+    written = {device_of(folder) for folder in folders}
+    if None in marked | written or marked & written:
+        return None
+    return _SPARE_TOOL_PREFIX + ",".join(rule["spare_excludes"])
+
+
 class HandlerHostCapacityAdvertiseEffect:
     """EFFECT handler: read this host and return its advertisement."""
 
@@ -102,6 +174,8 @@ class HandlerHostCapacityAdvertiseEffect:
         watermark: Callable[[str], tuple[str, ...]] = _watermark_tools,
         run_root: Callable[[], Path] = default_run_root,
         registry_root: Callable[[], Path | None] = default_registry_root,
+        work_root: Callable[[], Path | None] = _served_work_root,
+        device_of: Callable[[Path], int | None] = _device_of,
     ) -> None:
         self._reader = reader or LocalHostReader()
         self._now = now
@@ -109,6 +183,9 @@ class HandlerHostCapacityAdvertiseEffect:
         self._watermark = watermark
         self._run_root = run_root
         self._registry_root = registry_root
+        # Where this process's units run (OMN-28167); a process that runs none never says a marked volume is clear of them.
+        self._work_root = work_root
+        self._device_of = device_of
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -125,7 +202,12 @@ class HandlerHostCapacityAdvertiseEffect:
         declared = load_lane_toolchain_table().advertised
         reading = self._reader.read(sorted({*request.tools, *declared}))
         tools = set(reading.tools)
-        tools.update(self._watermark(request.host_name))
+        mark = self._watermark(request.host_name)
+        tools.update(mark)
+        if mark and (root := self._work_root()) is not None:
+            spare = _spare_tool(root, mark, unit_environment(), self._device_of)
+            if spare:
+                tools.add(spare)
         writable = read_run_root_writable(self._run_root())
         if writable is not None:
             tools.add(f"{RUN_ROOT_WRITABLE_TOOL_PREFIX}{str(writable).lower()}")
