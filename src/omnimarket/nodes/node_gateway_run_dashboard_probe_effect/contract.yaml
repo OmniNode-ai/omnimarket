@@ -1,0 +1,111 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# ONEX Node Contract - Gateway Run Dashboard Probe Effect (OMN-26622)
+#
+# Sends one real request through a gateway as a customer does and checks, in Chrome, that the local dashboard's Runs page
+# shows it with the receipt's run id, model, tokens and cost, and shows neither an unknown run nor another tenant's.
+# It subscribes to the runtime scheduler's tick and gates on its own overlay (run_interval_seconds, a day at least: every
+# run is paid). It needs onex, Chrome and the customer's saved key on the host the runtime runs on.
+name: node_gateway_run_dashboard_probe_effect
+contract_name: node_gateway_run_dashboard_probe_effect
+node_name: node_gateway_run_dashboard_probe_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  On the tick its overlay's interval makes due, claims the run on disk so no other run is paid for inside the interval, sends one request through the overlay's gateway with the customer's saved key, reads the local Runs page in Chrome and grades it against the receipt. The run is kept in a history file and returned as a schedule run event; anything but a PASS asks for the lab alarm, a missing key included, which sends no request. A runtime with no overlay leaves the node idle; an overlay that does not load, or a settings store that does not answer, is refused once and nothing is sent.
+
+handler:
+  module: omnimarket.nodes.node_gateway_run_dashboard_probe_effect.handlers.handler_gateway_run_dashboard_probe_scheduled
+  class: HandlerGatewayRunDashboardProbeScheduled
+  input_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: gateway_run_dashboard_probe.scheduled_tick
+      handler:
+        name: HandlerGatewayRunDashboardProbeScheduled
+        module: omnimarket.nodes.node_gateway_run_dashboard_probe_effect.handlers.handler_gateway_run_dashboard_probe_scheduled
+      handler_module: omnimarket.nodes.node_gateway_run_dashboard_probe_effect.handlers.handler_gateway_run_dashboard_probe_scheduled
+      event_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+      event_type: platform.runtime-tick
+      description: >
+        Gate on the overlay's run_interval_seconds, claim the run, then probe once, ask for the alarm and return the run event.
+
+input_model:
+  name: ModelRuntimeTick
+  module: omnibase_infra.runtime.models.model_runtime_tick
+  description: The runtime scheduler's tick.
+output_model:
+  name: ModelScheduleRunEvent
+  module: omnimarket.models.schedule_trigger.model_schedule_trigger
+  description: "One scheduled job run, with when it was scheduled, when it fired and how it went."
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: false
+  timeout_ms: 2700000
+  side_effects:
+    - paid-gateway-request
+    - local-process
+    - file-write
+    - alarm-delivery-request
+
+input_subscriptions:
+  - topic: "onex.intent.platform.runtime-tick.v1"
+    operation: "gateway_run_dashboard_probe.scheduled_tick"
+
+terminal_event: onex.evt.omnimarket.schedule-run.v1
+
+event_bus:
+  subscribe_topics:
+    - "onex.intent.platform.runtime-tick.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.schedule-run.v1"
+    - "onex.cmd.omnimarket.lab-alarm-delivery-requested.v1"
+
+# The exposure the local dashboard's Runs page reads, served from node_projection_delegation's table.
+runs_page_reading:
+  exposure: onex.snapshot.projection.delegation.decisions.v1 # onex-topic-allow: projection snapshot exposure read over the projection API
+
+published_events:
+  - event_type: ModelScheduleRunEvent
+    topic: onex.evt.omnimarket.schedule-run.v1
+    description: "One scheduled gateway run dashboard probe."
+  - event_type: ModelLabAlarmDeliveryRequest
+    topic: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1
+    description: "ALARM naming each wrong part of the run, or OK on a PASS."
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.schedule-run.v1
+
+# Where the schedule reads its settings: the overlay file the node name selects under ONEX_SKILL_OVERLAY_ROOTS.
+runtime:
+  schedule_overlay: {overlay_id: node_gateway_run_dashboard_probe_effect, model: omnimarket.nodes.node_gateway_run_dashboard_probe_effect.models.model_gateway_run_dashboard_probe.ModelGatewayRunDashboardProbeOverlay}
+
+# Only the host that runs the check holds the overlay. Without one the node is idle: no request and no alarm. An overlay
+# that is there but does not load is refused with an alarm row.
+overlay:
+  node: node_gateway_run_dashboard_probe_effect
+  example: overlay.example.yaml
+  required: false
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.schedule-run.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-26622
+  transport_type: kafka
