@@ -2247,6 +2247,7 @@
   "tests/nodes/node_host_installer_registry_units/test_unit_text_drift.py": 4.51,
   "tests/nodes/node_host_installer_registry_units/test_work_ledger_parity_receipt_systemd_unit.py": 0.52,
   "tests/nodes/node_host_installer_serve_units/test_golden_chain_host_serve_units.py": 1.0,
+  "tests/nodes/node_host_installer_serve_units/test_host_serve_units_cache_worktree_mount.py": 0.2,
   "tests/nodes/node_host_installer_serve_units/test_host_serve_units.py": 1.0,
   "tests/nodes/node_host_installer_serve_units/test_host_serve_units_dev_lane.py": 0.16,
   "tests/nodes/node_host_installer_serve_units/test_host_serve_units_idle_restart.py": 0.14,

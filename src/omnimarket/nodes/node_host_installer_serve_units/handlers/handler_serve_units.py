@@ -53,6 +53,26 @@ LOG_TAIL_LINES = 20
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 HostsLoader = Callable[[], ModelLabHostsTable]
 OverlayLoader = Callable[[], ModelServeUnitsOverlay]
+MountReader = Callable[[Path], str]
+
+
+def mount_point_of(path: Path, mount_table: Path) -> str:
+    """The mount point ``path`` sits under, a path not yet made included; raises ``OSError`` when the table cannot be read.
+
+    Two mounts of one device share a device number and still refuse a hard link between them, so the answer is the mount
+    point from the kernel's mount table. A host with no such table (macOS) walks up to the nearest mount point.
+    """
+    target = Path(os.path.realpath(path))
+    try:
+        table = mount_table.read_text(encoding="utf-8", errors="surrogateescape")
+    except FileNotFoundError:
+        return str(next(p for p in (target, *target.parents) if os.path.ismount(p)))
+    # The fifth field is the mount point, with space, tab, newline and backslash written as octal escapes.
+    points = (
+        re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), line.split()[4])
+        for line in table.splitlines()
+    )
+    return max((p for p in points if target.is_relative_to(p)), key=len)
 
 
 def run_command(
@@ -156,6 +176,7 @@ class HandlerServeUnits:
         user: Callable[[], str] = getpass.getuser,
         contract_path: Path | None = None,
         volume: VolumeReader = read_live_volume,
+        mount: MountReader | None = None,
         uid: Callable[[], int] = os.getuid,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
@@ -169,6 +190,9 @@ class HandlerServeUnits:
         self._overlay = overlay
         self._user = user
         self._contract = load_contract(contract_path)
+        self._mount = mount or (
+            lambda path: mount_point_of(path, Path(self._unit["mount_table"]))
+        )
 
     # -- entry --------------------------------------------------------------------------------
 
@@ -384,6 +408,7 @@ class HandlerServeUnits:
             )
         except WorktreeRootRefusalError as exc:
             raise RefusalError(exc.code, exc.reason, str(exc)) from exc
+        self._cache_on_the_worktree_mount(row, worktrees)
         texts = self._render(
             request,
             declared,
@@ -448,6 +473,33 @@ class HandlerServeUnits:
             if key == "XDG_CACHE_HOME":
                 lines.append(f"UV_CACHE_DIR={declared}/uv")
         return lines
+
+    def _cache_on_the_worktree_mount(
+        self, row: ModelLabHostRow, worktrees: WorktreeRootPlan
+    ) -> None:
+        """Refuse a declared cache root on another mount than the directory lanes make worktrees in."""
+        if row.lab_cache_root is None:
+            return
+        cache = Path(row.lab_cache_root) / "uv"
+        # The declared root once the registry link names it; else the registry directory itself (undeclared or held).
+        trees = worktrees.link
+        if worktrees.declared and worktrees.action in ("link", "already-linked"):
+            trees = worktrees.declared
+        try:
+            cache_mount, trees_mount = self._mount(cache), self._mount(trees)
+        except OSError as exc:
+            raise RefusalError(
+                75,
+                "mount-table-unreadable",
+                f"the mounts of {cache} and {trees} could not be read: {exc}",
+            ) from exc
+        if cache_mount != trees_mount:
+            raise RefusalError(
+                78,
+                "cache-worktree-mount-differs",
+                f"the uv cache {cache} is on mount {cache_mount} and lane worktrees {trees} on mount {trees_mount}; "
+                "a hard link does not cross a mount, so declare lab_cache_root and lab_worktree_root on one mount",
+            )
 
     def _render(
         self,
