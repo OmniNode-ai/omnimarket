@@ -4,10 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC131: the host installer node grows a host's system volume to the size its settings row states,
-  online, and reads it back. It refuses a volume group with too little free room, a machine that is not the stated host,
-  a smaller size and a filesystem that does not grow online, and a dry run prints both numbers.
-delivers: ["AC131"]
+  This change delivers AC143: one lane holds at most the number of test places the settings store declares at once.
+  Each serve process advertises the units it holds per lane, placement adds them up over the pool and refuses the next
+  unit by a reason naming the lane and the count, and a store without the number places as before.
+delivers: ["AC143"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -176,6 +176,11 @@ requirements:
     acceptance:
       - id: "AC131"
         statement: "AC131: isolated: the host installer node grows a host's system volume to the size its settings row states, reads it back, and refuses when the volume group has too little free room, when the host name is not the stated one, when the size would shrink or when the filesystem does not grow online; a dry run prints both numbers; never a shrink, another volume or a restart -- falsifier: uv run pytest tests/nodes/node_host_installer_serve_units/test_grow_system_volume_omn28167.py -q fails at the merge base, where no step grows a volume, and passes on the change with a planted wrong host and a planted smaller size refused"
+  - id: "req-omn28167-lane-place-limit"
+    statement: "One lane holds at most the stored number of test places over the pool at once."
+    acceptance:
+      - id: "AC143"
+        statement: "AC143: isolated: one lane holds at most the number of test places the settings store declares at once; a unit past it is refused by a reason naming the lane and the count, and with no stored number placement is as before -- falsifier: a test under tests/nodes/node_lab_placement_compute places one lane's units up to the number and refuses the next while another lane's unit is taken; it fails at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -466,4 +471,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_serve_units/test_grow_system_volume_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-lane-place-limit"
+    description: >-
+      One lane's units are placed up to the stored number, counted over two hosts, and the next is refused naming the
+      lane and the count while another lane's unit is taken; with no stored number it places as before; a real serve
+      holding a unit on the in-memory bus is counted by the real caller; the settings command stores the number. The
+      file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC143"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_placement_compute/test_lane_place_cap_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."

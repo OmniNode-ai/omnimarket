@@ -39,6 +39,8 @@ class EnumRefusalReason(StrEnum):
     TEST_ENVIRONMENT_UNKNOWN = "test_environment_unknown"
     #: A shared admission limit could not be read from the settings store; the detail names each key (OMN-28225).
     ADMISSION_LIMITS_UNREAD = "admission_limits_unread"
+    #: The unit's lane already holds the most test places the settings store allows one lane (OMN-28167).
+    LANE_CAP = "lane_cap"
 
     @property
     def hosts_unjudged(self) -> bool:
@@ -104,6 +106,8 @@ class ModelLabPoolPlaceRequest(BaseModel):
     repo: str = ""
     kind: str = "other"
     weight: str | None = None
+    #: The lane sending the unit (OMN-28167). Empty: no lane is named, so no lane's place limit is judged.
+    lane: str = ""
     #: The caller's own load bar. Unset: the shared admission limits judge load and pressure (OMN-28225).
     max_load_per_core: float | None = None
     #: The caller's own memory floor. Unset: the shared admission limits judge free memory and swap-out. A host

@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Iterable, Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 
 from omnimarket.handlers.admit_bars_overlay import load_admit_bars
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_admit_bars import ModelAdmitBars
 from omnimarket.models.model_host_capacity_advertisement import (
+    LANE_UNITS_TOOL_PREFIX,
     ModelHostCapacityAdvertisement,
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
@@ -63,6 +64,34 @@ _GIB = 1024**3
 #: A serve process advertises this beside its page mark when no marked volume holds a folder its units write (OMN-28167);
 #: the value names the needs and kinds that stay refused.
 _SPARE_TOOL_PREFIX = "disk-watermark-spare:"
+
+
+def _age_and_bound(
+    ad: ModelHostCapacityAdvertisement, evaluated_at: datetime
+) -> tuple[float, float]:
+    """An advertisement's age and the age in either direction past which it is stale, in seconds."""
+    return (
+        (evaluated_at - ad.advertised_at).total_seconds(),
+        timedelta(seconds=2 * ad.cadence_seconds).total_seconds(),
+    )
+
+
+def _lane_units_held(request: ModelLabPoolPlaceRequest) -> int:
+    """The units the request's lane holds on every host whose newest advertisement is fresh (OMN-28167).
+
+    A host that takes no new unit (draining, down, left alone, not the requested one) still counts: its units run.
+    """
+    mark = f"{LANE_UNITS_TOOL_PREFIX}{request.lane}="
+    held = 0
+    for ad in newest_per_host(request.advertisements):
+        age, bound = _age_and_bound(ad, request.evaluated_at)
+        if -bound <= age <= bound:
+            held += sum(
+                int(count)
+                for tool in ad.tools
+                if tool.startswith(mark) and (count := tool[len(mark) :]).isdigit()
+            )
+    return held
 
 
 def _spares(ad: ModelHostCapacityAdvertisement, wants: frozenset[str]) -> bool:
@@ -134,6 +163,22 @@ class HandlerLabPoolPlace:
         self._down_hosts = down_hosts or self._down_node_hosts
         self._bars_source = bars_source
 
+    def _lane_cap(self, bars: ModelAdmitBars | None) -> tuple[int | None, str]:
+        """The stored most test places of one lane, and why it was not read ('' when it was).
+
+        A caller that states both of its own bars has no limits loaded, so they are read here for the lane number
+        alone; a store that does not answer then caps no lane and says so, as the caller's bars still judge.
+        """
+        if bars is None:
+            try:
+                bars = self._bars_source(self._environ)
+            except (OSError, ValueError, NodeOverlayError) as exc:
+                return None, (
+                    f"lane place limit could not be read ({type(exc).__name__}: {exc}): "
+                    "placement went on without it"
+                )
+        return bars.max_units_per_lane, ""
+
     def _down_node_hosts(self) -> tuple[str, ...]:
         from omnimarket.nodes.node_host_down_reading_effect.runtime_host_down import (
             read_down_hosts,
@@ -189,6 +234,21 @@ class HandlerLabPoolPlace:
                         f"({type(exc).__name__}: {exc})"
                     ),
                 )
+        if request.lane:
+            cap, unread = self._lane_cap(bars)
+            down_detail = "; ".join(p for p in (down_detail, unread) if p)
+            if cap is not None and (held := _lane_units_held(request)) >= cap:
+                over = (
+                    f"lane {request.lane} holds {held} test place{'' if held == 1 else 's'} "
+                    f"and the settings store's admit.max_units_per_lane is {cap}: "
+                    "no further unit of this lane is placed until one of its units ends"
+                )
+                return ModelPlacement(
+                    decision=EnumPlacementDecision.REFUSED,
+                    refusal=EnumRefusalReason.LANE_CAP,
+                    verdicts=[],
+                    detail="; ".join(p for p in (down_detail, over) if p),
+                )
         replaced_from = ""
         only_host = request.only_host
         if only_host is not None and only_host in down:
@@ -241,8 +301,7 @@ class HandlerLabPoolPlace:
         # OMN-21470: the requested host was refused for a drain, a capacity reading or full unit slots.
         requested_overflowed = False
         for ad in newest_per_host(request.advertisements):
-            age = (request.evaluated_at - ad.advertised_at).total_seconds()
-            bound = timedelta(seconds=2 * ad.cadence_seconds).total_seconds()
+            age, bound = _age_and_bound(ad, request.evaluated_at)
             table = table_verdicts.get(ad.host_name)
             reason = ""
             if ad.host_name in request.avoid_hosts:

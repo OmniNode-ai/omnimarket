@@ -30,6 +30,7 @@ import json
 import logging
 import time
 import uuid
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from importlib import resources
@@ -202,6 +203,8 @@ class LabWorkHost:
         self.drain_mark = HostDrainMark(self._host)
         self._lane_reader = lane_reader
         self.running = 0
+        #: The units in ``running``, counted by the lane that sent each (OMN-28167).
+        self._units_by_lane: Counter[str] = Counter()
         self.processed = 0
         self.advertised = 0
         self.checks = 0
@@ -266,6 +269,7 @@ class LabWorkHost:
             rank_penalty=self._rank_penalty,
             draining_until=self.drain_mark.until(self._now()),
             running_lanes=running_lanes,
+            units_by_lane=dict(+self._units_by_lane),
         )
         try:
             ad = await asyncio.to_thread(self._advertise.handle, request)
@@ -382,7 +386,7 @@ class LabWorkHost:
                 correlation_id=correlation_id,
             )
             return
-        age = self._age(raw)
+        age = HandlerLabWorkUnitEffect.command_age_seconds(raw, self._now())
         if age is not None and age > self._max_age:
             logger.warning(
                 "lab-work host %s: unit %s is %ds old (limit %ds), not run and not answered",
@@ -393,6 +397,7 @@ class LabWorkHost:
             )
             return
         self.running += 1
+        self._units_by_lane[request.lane] += 1
         started = time.monotonic()
         now = self._clock()
         self._held[index] = ModelLabWorkHeldUnit(
@@ -415,6 +420,7 @@ class LabWorkHost:
             return
         finally:
             self.running -= 1
+            self._units_by_lane[request.lane] -= 1
             self.processed += 1
         envelope = ModelEventEnvelope[dict[str, object]](
             payload=receipt.model_copy(
@@ -427,18 +433,6 @@ class LabWorkHost:
         await self._bus.publish(
             self._topics.success, receipt.work_unit_id.encode("utf-8"), _bytes(envelope)
         )
-
-    def _age(self, raw: dict[str, object]) -> float | None:
-        stamp = raw.get("envelope_timestamp")
-        if not isinstance(stamp, str):
-            return None
-        try:
-            sent = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-        if sent.tzinfo is None:
-            sent = sent.replace(tzinfo=UTC)
-        return (self._now() - sent).total_seconds()
 
     async def _publish_failure(
         self,

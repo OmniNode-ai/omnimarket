@@ -43,6 +43,7 @@ import logging
 import os
 import pwd
 import socket
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -217,6 +218,30 @@ class HandlerLabWorkUnitEffect:
             "LAB_WORK_REPO": request.repo,
             "LAB_WORK_LANE": request.lane,
         }
+
+    @staticmethod
+    def command_age_seconds(raw: dict[str, object], now: datetime) -> float | None:
+        """How long ago a command envelope was sent, or None when it carries no readable timestamp."""
+        stamp = raw.get("envelope_timestamp")
+        if not isinstance(stamp, str):
+            return None
+        try:
+            sent = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if sent.tzinfo is None:
+            sent = sent.replace(tzinfo=UTC)
+        return (now - sent).total_seconds()
+
+    @staticmethod
+    def exit_code_of(receipt: ModelLabWorkUnitReceipt, not_run: int) -> int:
+        """The command's exit code for a unit that completed with one, else ``not_run``."""
+        if (
+            receipt.status is EnumLabWorkUnitStatus.COMPLETED
+            and receipt.exit_code is not None
+        ):
+            return receipt.exit_code
+        return not_run
 
     async def handle(self, request: ModelLabWorkUnitRequest) -> ModelLabWorkUnitReceipt:
         refusal = self.refusal(request)

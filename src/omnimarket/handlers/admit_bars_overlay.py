@@ -5,7 +5,8 @@
 The values are the store's record of overlay id ``node_host_capability_compute``. A process that declares a settings
 store reads that store; one that declares none reads the store's snapshot topic, the way ``onex settings get`` does. A
 store that is not declared or cannot be read, holds no record, or lacks or holds an invalid value for a key raises
-``AdmitLimitsUnreadError`` naming the keys. Nothing falls back to a number.
+``AdmitLimitsUnreadError`` naming the keys. Nothing falls back to a number. ``admit.max_units_per_lane`` is the one
+optional key: a record without it is read and caps no lane, and a value it cannot use is refused like any other.
 """
 
 from __future__ import annotations

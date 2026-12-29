@@ -35,6 +35,8 @@ class ModelHostCapacityProbeRequest(BaseModel):
     rank_penalty: float = Field(default=0.0, ge=0.0, le=10.0)
     draining_until: datetime | None = None
     running_lanes: list[str] | None = Field(default=None, max_length=256)
+    #: The units the serve process holds for each lane (OMN-28167).
+    units_by_lane: dict[str, int] = Field(default_factory=dict)
 
     @field_validator("host_name")
     @classmethod

@@ -74,6 +74,10 @@ settings:
       type: float
       unit: GiB of memory
       meaning: free memory a host keeps above one lane's memory cap
+    admit.max_units_per_lane:
+      type: int
+      unit: test places
+      meaning: the most test places one lane holds at once over the pool; a unit past it is refused; optional, no stored number caps no lane
 event_bus:
   subscribe_topics: []
   publish_topics: []

@@ -12,6 +12,11 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+#: One per lane whose units the serve process holds, ``lane-units:<lane>=<count>`` in ``tools`` (OMN-28167). A
+#: pseudo-tool, not a field: a reader that predates it ignores it, where it would refuse an unknown field and drop the
+#: whole advertisement.
+LANE_UNITS_TOOL_PREFIX = "lane-units:"
+
 
 class ModelHostCapacityAdvertisement(BaseModel):
     """One pool host's capacity at ``advertised_at``."""

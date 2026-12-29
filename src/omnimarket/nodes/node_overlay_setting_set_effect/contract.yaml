@@ -158,6 +158,12 @@ settable_settings:
     key: admit.headroom_gb
     path: admit/headroom_gb
     document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
+  # OMN-28167: the most test places one lane holds at once over the pool. A record without it caps no lane.
+  - overlay_id: node_host_capability_compute
+    loader_asserted: false
+    key: admit.max_units_per_lane
+    path: admit/max_units_per_lane
+    document_model: "omnimarket.models.model_admit_bars:ModelAdmitBarsDocument"
   # OMN-28109: a container's CPU and memory override, per environment and node. The first record is set as the whole
   # ``document``; after that one quantity of a container the record already holds is set on its own.
   - overlay_id: runtime_resources

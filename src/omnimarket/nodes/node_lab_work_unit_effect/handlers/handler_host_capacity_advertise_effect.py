@@ -51,6 +51,9 @@ from omnimarket.models.model_host_capacity import (
     ModelHostCapacityReading,
     ModelHostCapacityRequest,
 )
+from omnimarket.models.model_host_capacity_advertisement import (
+    LANE_UNITS_TOOL_PREFIX,
+)
 from omnimarket.nodes.node_host_capacity_compute.handlers.handler_host_capacity import (
     HandlerHostCapacity,
 )
@@ -216,6 +219,11 @@ class HandlerHostCapacityAdvertiseEffect:
         tools.update(read_environment_tools(registry_root, environment_layout()))
         tools.update(
             tools_for_drain_and_lanes(request.draining_until, request.running_lanes)
+        )
+        tools.update(
+            f"{LANE_UNITS_TOOL_PREFIX}{lane}={count}"
+            for lane, count in request.units_by_lane.items()
+            if count > 0
         )
         max_units, record, refusal = self._slot_cap(request, reading)
         return ModelHostCapacityAdvertisement(

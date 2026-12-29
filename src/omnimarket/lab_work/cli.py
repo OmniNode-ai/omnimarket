@@ -43,7 +43,6 @@ from omnimarket.nodes.node_lab_placement_compute.runtime_lab_judge import judge_
 from omnimarket.nodes.node_lab_work_unit_effect import (
     DEFAULT_ALLOWED_EXECUTABLES,
     DEFAULT_ALLOWED_OWNERS,
-    EnumLabWorkUnitStatus,
     HandlerHostCapacityAdvertiseEffect,
     HandlerLabWorkUnitEffect,
     ModelLabWorkUnitRequest,
@@ -345,6 +344,7 @@ def run_command(
                     read_only=read_only,
                     repo=repo,
                     kind=kind,
+                    lane=lane,
                 )
                 click.echo(placement.describe(), err=True)
                 if not placement.placed:
@@ -381,12 +381,7 @@ def run_command(
             json.dumps(receipt.model_dump(mode="json", exclude={"output_tail"})),
             err=True,
         )
-        if (
-            receipt.status is EnumLabWorkUnitStatus.COMPLETED
-            and receipt.exit_code is not None
-        ):
-            return receipt.exit_code
-        return EXIT_NOT_RUN
+        return HandlerLabWorkUnitEffect.exit_code_of(receipt, EXIT_NOT_RUN)
 
     try:
         code = asyncio.run(main())
