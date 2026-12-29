@@ -10,6 +10,7 @@ import os
 import stat
 import sys
 import textwrap
+from collections.abc import Callable
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
@@ -151,11 +152,12 @@ class FakeConcord:
 
 
 class Topic(FakeAgentMessageNode):
-    """The fake topic with a bus that can be down."""
+    """The fake topic with a bus that can be down, and what happens while it is read."""
 
     def __init__(self) -> None:
         super().__init__()
         self.down = False
+        self.on_read: Callable[[], None] = lambda: None
 
     def _check(self) -> None:
         if self.down:
@@ -169,6 +171,7 @@ class Topic(FakeAgentMessageNode):
 
     def read(self, query: ModelAgentMessageQuery) -> ModelAgentMessageReadReport:
         self._check()
+        self.on_read()
         return super().read(query)
 
     def from_relay(self) -> list[ModelAgentMessage]:
@@ -821,7 +824,9 @@ def test_a_message_dated_ahead_does_not_hide_the_next_one(
     relay.node.hear(f"@{SESSION} odd", "evt-odd", sender=sender, at=_seconds(ahead))
     _run_at(relay, timedelta(minutes=3))
     later = timedelta(hours=5)
-    relay.node.hear(f"@{SESSION} next", "evt-next", at=_seconds(later))
+    # Sent between two passes, so bringing the position back to the clock alone would miss it.
+    sent = _seconds(later - timedelta(minutes=1))
+    relay.node.hear(f"@{SESSION} next", "evt-next", at=sent)
     first = _run_at(relay, later)
     again = _run_at(relay, later + timedelta(minutes=5))
     assert first.to_concord == ("evt-next",)
@@ -865,7 +870,83 @@ def test_a_waiting_message_dated_ahead_does_not_hide_the_next_one() -> None:
     waiting = _run_at(relay, timedelta(minutes=3))
     assert waiting.waiting_recipients == ("evt-odd",)
     relay.concord.agents.add(SESSION)
-    relay.node.hear(f"@{SESSION} next", "evt-next", at=_seconds(timedelta(hours=1)))
+    relay.node.hear(f"@{SESSION} next", "evt-next", at=_seconds(timedelta(minutes=59)))
     _run_at(relay, timedelta(hours=1))
     _run_at(relay, timedelta(hours=2))
     assert _posted_ids(relay) == ["evt-next", "evt-odd"]
+
+
+def _position_ahead_with_dropped_ids(relay: Relay) -> None:
+    """Two messages a peer 12 hours ahead sent, carried once, whose ids a later position dropped."""
+    relay.run()
+    relay.node.hear(f"@{SESSION} one", "evt-1", at=_seconds(_HALF_DAY))
+    relay.node.hear("no recipient named", "evt-2", at=_seconds(_HALF_DAY) + 1)
+    state = ModelConcordRelayState.model_validate_json(relay.saved)
+    relay._save(state.model_copy(update={"bus_since": FIXED_NOW + timedelta(hours=13)}))
+
+
+def test_a_position_brought_back_repeats_no_message_it_had_passed() -> None:
+    relay = Relay(max_messages_per_hour=1)
+    _position_ahead_with_dropped_ids(relay)
+    healed = _run_at(relay, timedelta(hours=2))
+    # Dated ahead too, but below the old position: sent after the position came back, so carried.
+    sent = _seconds(_HALF_DAY + timedelta(minutes=30))
+    relay.node.hear(f"@{SESSION} next", "evt-next", at=sent)
+    after = _run_at(relay, timedelta(hours=2, minutes=1))
+    assert (healed.to_concord, healed.refused) == ((), ())
+    assert (after.to_concord, after.refused) == (("evt-next",), ())
+    assert _posted_ids(relay) == ["evt-next"]
+
+
+def test_a_clock_set_back_leaves_a_position_brought_back_with_no_repeat() -> None:
+    relay = Relay()
+    relay.run()
+    relay.node.hear(f"@{SESSION} one", "evt-1", at=_seconds(timedelta(hours=1)))
+    relay.node.hear("no recipient named", "evt-2", at=_seconds(timedelta(hours=1)))
+    _run_at(relay, timedelta(hours=1, minutes=1))
+    relay.node.hear(f"@{SESSION} two", "evt-3", at=_seconds(timedelta(hours=4)))
+    _run_at(relay, timedelta(hours=4, minutes=1))
+    back = _run_at(relay, timedelta(minutes=30))
+    assert (back.to_concord, back.refused, back.refused_total) == ((), (), 1)
+    assert _posted_ids(relay) == ["evt-1", "evt-3"]
+
+
+def test_a_message_sent_while_the_position_is_brought_back_is_carried() -> None:
+    relay = Relay()
+    _position_ahead_with_dropped_ids(relay)
+    offset = timedelta(hours=2)
+
+    def one_arrives() -> None:
+        nonlocal offset
+        if not any(m.message_id == "evt-next" for m in relay.node.topic):
+            at = _seconds(offset) + 5
+            relay.node.hear(f"@{SESSION} next", "evt-next", at=at)
+        offset += timedelta(seconds=10)  # the read takes ten seconds
+
+    relay.node.on_read = one_arrives
+    report = HandlerConcordRelay().handle(
+        ModelConcordRelayRequest(
+            config=relay.config,
+            state=ModelConcordRelayState.model_validate_json(relay.saved),
+        ),
+        inbox=relay.concord,
+        runtime=make_runtime(relay.node),
+        clock=lambda: FIXED_NOW + offset,
+        checkpoint=relay._save,
+    )
+    assert report.to_concord == ("evt-next",)
+
+
+def test_a_position_brought_back_repeats_nothing_after_the_topic_was_down() -> None:
+    relay = Relay(max_messages_per_hour=1)
+    _position_ahead_with_dropped_ids(relay)
+    relay.node.down = True
+    for minute in (0, 1):
+        with pytest.raises(AgentMessageRefusalError):
+            _run_at(relay, timedelta(hours=2, minutes=minute))
+    sent = _seconds(timedelta(hours=2, minutes=1)) + 5
+    relay.node.hear(f"@{SESSION} next", "evt-next", at=sent)
+    relay.node.down = False
+    healed = _run_at(relay, timedelta(hours=2, minutes=2))
+    assert (healed.to_concord, healed.refused) == (("evt-next",), ())
+    assert set(healed.state.handled_bus) == {"evt-1", "evt-2", "evt-next"}

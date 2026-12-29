@@ -507,7 +507,7 @@ def relay_agent_hub_command(
                 report = handler.relay_once(config, _load_relay_state(state_file))
             except OSError as unreachable:
                 # A hub that refuses connections is waited out inside this process (OMN-27631); the
-                # cursors only move after a pass completes, so the retry resumes from the cursor file.
+                # cursors move forward only when a pass completes, so the retry resumes from the file.
                 if interval <= 0 or not hub_unreachable(unreachable):
                     raise
                 wait = next_backoff(wait, interval)

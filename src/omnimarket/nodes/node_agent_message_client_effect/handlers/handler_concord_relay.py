@@ -30,6 +30,7 @@ from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_messag
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message_request import (
     ModelAgentMessageReadRequest,
+    ModelAgentMessageReadResult,
     ModelAgentMessageSendRequest,
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_concord_relay import (
@@ -54,6 +55,8 @@ from omnimarket.nodes.node_agent_message_client_effect.runtime import (
 _KEY_PREFIX = "concord-relay:"
 #: The agent message's text bound; a Concord message over it with its header cannot go to the bus.
 _BUS_TEXT_CHARS = 8000
+#: Not a message id: the entry of ``handled_bus`` that keeps the old position while it is brought back.
+_OLD_POSITION = "position-before-it-was-brought-back"
 _RATE_WINDOW = timedelta(hours=CONCORD_RATE_WINDOW_HOURS)
 _RECIPIENT = re.compile(r"^\s*@(\S+)")
 _PEER_MARKER = re.compile(r"\[(?=\s*concord\s+from\b)", re.IGNORECASE)
@@ -164,7 +167,16 @@ class HandlerConcordRelay:
             checkpoint(state)
         elif state.bus_since is not None and state.bus_since > now:
             # A position ahead of this clock comes back to it, kept before any call for the same reason.
-            state = state.model_copy(update={"bus_since": now})
+            old = max(state.bus_since, state.handled_bus.get(_OLD_POSITION, now))
+            state = state.model_copy(
+                update={
+                    "bus_since": now,
+                    "handled_bus": {**state.handled_bus, _OLD_POSITION: old},
+                }
+            )
+            checkpoint(state)
+        if _OLD_POSITION in state.handled_bus:
+            state = self._record_passed(config, state, runtime, clock)
             checkpoint(state)
         inbox.register()
         refused: list[ModelConcordRelayRefusal] = []
@@ -180,6 +192,45 @@ class HandlerConcordRelay:
         )
         return self._bus_to_concord(
             config, state, refused, to_bus, held, inbox, runtime, checkpoint, now
+        )
+
+    def _record_passed(
+        self,
+        config: ModelConcordRelayConfig,
+        state: ModelConcordRelayState,
+        runtime: AgentMessageRuntime,
+        clock: Callable[[], datetime],
+    ) -> ModelConcordRelayState:
+        """Record as handled what the old position had passed, or it would be carried twice.
+
+        The ids below the old position were pruned, and the position that came back returns those
+        messages again. One dated at or before the clock is left to be carried: it may have been sent
+        since. The clock is read after the topic, so that holds for one sent during the read too.
+        """
+        messages = self._read_topic(config, state, runtime).messages
+        now = clock()
+        handled = dict(state.handled_bus)
+        old = handled.pop(_OLD_POSITION)
+        for message in messages:
+            if now < message.sent_at < old:
+                handled.setdefault(message.message_id, message.sent_at)
+        return state.model_copy(update={"handled_bus": handled})
+
+    def _read_topic(
+        self,
+        config: ModelConcordRelayConfig,
+        state: ModelConcordRelayState,
+        runtime: AgentMessageRuntime,
+    ) -> ModelAgentMessageReadResult:
+        if state.bus_since is None:
+            raise ConcordRelayRefusalError("the relay state has no read position")
+        return runtime.read(
+            ModelAgentMessageReadRequest(
+                to=config.bus_sender,
+                thread=config.thread,
+                since=state.bus_since.isoformat(),
+                limit=CONCORD_READ_LIMIT,
+            )
         )
 
     def _concord_to_bus(
@@ -260,14 +311,7 @@ class HandlerConcordRelay:
         since = state.bus_since
         if since is None:
             raise ConcordRelayRefusalError("the relay state has no read position")
-        result = runtime.read(
-            ModelAgentMessageReadRequest(
-                to=config.bus_sender,
-                thread=config.thread,
-                since=since.isoformat(),
-                limit=CONCORD_READ_LIMIT,
-            )
-        )
+        result = self._read_topic(config, state, runtime)
         handled = dict(state.handled_bus)
         total = state.refused_total
         posted: list[str] = []
