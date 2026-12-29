@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shlex
 import sys
 from collections.abc import Sequence
@@ -151,6 +152,32 @@ def test_an_accepted_row_ends_the_run_with_exit_0(
     assert delivery["reason"]
     assert delivery["requested_id"] == _asked_id(tmp_path)
     assert delivery["effective_id"] == _asked_id(tmp_path)
+    (sent,) = _sent(tmp_path)
+    assert sent["argv"][sent["argv"].index("--host") + 1] == "a-host"
+
+
+def test_a_run_without_an_environment_argument_reads_the_process_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    declared = _environ(tmp_path)
+    for name in list(os.environ):
+        monkeypatch.delenv(name)
+    for name, value in declared.items():
+        monkeypatch.setenv(name, value)
+
+    def report(argv: Sequence[str]) -> int:
+        print("\n".join(_LINES))
+        return 0
+
+    monkeypatch.setattr(tick, "run_report", report)
+    state = tmp_path / "state"
+    code = tick.main(
+        ["--omni-home", str(tmp_path / "omni"), "--state-dir", str(state)],
+        stdout=io.StringIO(),
+    )
+    record = json.loads((state / "last-run.json").read_text("utf-8"))
+    assert record["delivery"]["state"] == "accepted", record["delivery"]
+    assert code == 0
     (sent,) = _sent(tmp_path)
     assert sent["argv"][sent["argv"].index("--host") + 1] == "a-host"
 
