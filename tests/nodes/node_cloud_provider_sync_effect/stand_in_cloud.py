@@ -94,21 +94,29 @@ class StandInCloud:
         revoked: bool = False,
         name: str | None = None,
     ) -> dict[str, Any]:
-        """A stored key; each is newer than the one before. The web page sends the
-        provider as its name."""
+        """A key saved on the web page, which sends the provider as its name."""
+        row = self._new_row(provider, models, name or provider)
+        if revoked:
+            row["revoked_at"] = row["created_at"]
+        self.rows.append(row)
+        self._recorded[provider] = row["api_key_ref"]
+        return row
+
+    def _new_row(
+        self, provider: str, models: list[str] | None, name: str
+    ) -> dict[str, Any]:
+        """Each is newer than the one before."""
         count = len(self.rows) + len(self._pending) + 1
         when = _START + timedelta(hours=count)
-        row = {
+        return {
             "api_key_ref": f"cred_tenant_{provider}_{count}",
-            "name": name or provider,
+            "name": name,
             "provider": provider,
             "created_at": when.isoformat(),
-            "revoked_at": when.isoformat() if revoked else None,
+            "revoked_at": None,
             "models": models,
             "version": 1,
         }
-        self.rows.append(row)
-        return row
 
     @property
     def pending(self) -> bool:
@@ -140,7 +148,7 @@ class StandInCloud:
         that of dev only the one it recorded last, or every one when it has no record."""
         last = None if self.old else self._recorded.get(row["provider"])
         for earlier in self.active(row["provider"]):
-            if earlier is not row and last in (None, earlier["api_key_ref"]):
+            if last in (None, earlier["api_key_ref"]):
                 earlier["revoked_at"] = row["created_at"]
         self._recorded[row["provider"]] = row["api_key_ref"]
 
@@ -178,15 +186,16 @@ class StandInCloud:
                     for e in exc.errors(include_input=False)
                 ]
             }
-        row = self.add(asked.provider, asked.models, name=asked.name)
+        row = self._new_row(asked.provider, asked.models, asked.name)
         if self.takes_back:
             row["revoked_at"] = row["created_at"]
         else:
             self._retire_before(row)
         if self.lag:
-            self.rows.remove(row)
             self._pending.append(row)
             self._reads_left = self.lag
+        else:
+            self.rows.append(row)
         stored = ModelInferenceCredentialResponse(
             api_key_ref=row["api_key_ref"],
             name=asked.name,

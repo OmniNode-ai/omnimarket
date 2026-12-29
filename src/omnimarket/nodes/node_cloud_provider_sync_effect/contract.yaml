@@ -3,7 +3,7 @@
 ---
 # ONEX Node Contract - the providers of one cloud environment (OMN-28737)
 #
-# The onex CLI and the onex TUI both use this node, so they cannot differ: it reads which
+# The onex CLI and the onex TUI will both use this node, so they cannot differ: it reads which
 # providers the environment in use has, saves one key after the person's yes, and changes the
 # models of a key that is there. Dev, staging and prod are never copied to each other.
 name: node_cloud_provider_sync_effect
@@ -72,22 +72,27 @@ endpoints:
     description: >-
       Stores one provider key and retires the account's earlier key of that provider, if the cloud's list shows it by
       then. If not, as after two saves close together, both keys stay active, and a disconnect of one leaves the other
-      in use. Sent: name, provider, key_value and models, and the id of the yes as Idempotency-Key. The name is the
-      provider and eight characters of that id, such as openai 3f9a12bc. A server of 8 December does not read
-      Idempotency-Key, so one yes used twice can leave the same key active twice there. That server also uses the newest
-      key of each name, so it splits the tasks between two active keys with different names. The names stay different:
-      nothing else in its list proves that a save without an answer arrived.
+      in use. On the server of dev a later save does not retire such an earlier key either. Sent: name, provider,
+      key_value and models, and the id of the yes as Idempotency-Key. The name is the provider and eight characters of
+      that id, such as openai 3f9a12bc. A server of 8 December does not read Idempotency-Key, so one yes used twice can
+      leave the same key active twice there. That server also uses the newest key of each name, so it splits the tasks
+      between two active keys with different names. The names stay different: nothing else in its list proves that a
+      save without an answer arrived.
   change_models:
     path: /v1/tenants/me/inference-credentials/{api_key_ref}/models
     method: PATCH
     description: "Replaces a stored key's ordered models, checked against the version they were read at."
 
-# Built in process by its caller: no bus topic.
+# No bus topic: its caller will build it in the same process.
 event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "The onex CLI and the onex TUI build the handlers in process; neither calls them yet (OMN-28737, step 2)."
+  external_trigger: "The onex CLI and the onex TUI will build the handlers in process; neither calls them yet (OMN-28737, step 2)."
+  # `onex node` cannot run it: the handlers need the container that the caller builds with its sign-in check.
+  on_demand:
+    command: "none yet: only this node's tests build the handlers; the onex CLI and the onex TUI are the planned callers, in process (OMN-28737, step 2)"
+    owner: OmniNode Platform Team
 
 dependency_ownership:
   container: "Built by the caller with create_cloud_provider_container, which registers this contract's config, its routes and the caller's sign-in check; the shared runtime does not construct these handlers."

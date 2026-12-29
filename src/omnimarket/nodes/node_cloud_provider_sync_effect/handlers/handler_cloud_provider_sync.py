@@ -337,7 +337,7 @@ class HandlerCloudProviderKeySave:
         The save has a name of its own, made from the yes, so the list tells this key from
         every other. A yes whose key is in the list sends nothing more. When the list does not
         show it yet, a second try sends it again: the save id lets the server of dev keep one
-        key; a server of 8 December does not read it and keeps the same key twice, both active.
+        key; a server of 8 December does not read it and can keep the same key twice, both active.
 
         Known limit: a server that cannot record a key it stored revokes it and answers 503. When
         the list shows that key before it shows the revoke, the answer here is done."""
