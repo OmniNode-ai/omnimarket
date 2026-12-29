@@ -7,11 +7,6 @@ The live limits are only in the settings store. These are a test's own values, n
 
 from __future__ import annotations
 
-from omnimarket.models.model_operating_limits import (
-    ModelLaneGuardHostMemory,
-    ModelLaneGuardMemoryLimits,
-)
-
 ADMIT_LIMITS: dict[str, float] = {
     "max_load_per_core": 1.5,
     "max_cpu_psi": 60.0,
@@ -37,10 +32,15 @@ class AdmitStore:
         return {"document": self.document}
 
 
-class AnyHostLaneMemory(ModelLaneGuardMemoryLimits):
-    """A test's lane memory record that holds the same row for every host (OMN-20199)."""
+class AnyHostLaneMemory:
+    """A test's lane memory record that holds the same row for every host (OMN-20199).
 
-    def for_host(self, name: str) -> ModelLaneGuardHostMemory:
+    The model is imported on use, so this module still loads on a base that has no such model.
+    """
+
+    def for_host(self, name: str) -> object:
+        from omnimarket.models.model_operating_limits import ModelLaneGuardHostMemory
+
         return ModelLaneGuardHostMemory(
             default_mem_bytes=8 * 1024**3,
             max_mem_bytes=32 * 1024**3,

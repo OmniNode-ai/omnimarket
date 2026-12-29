@@ -276,7 +276,8 @@ def lab_admit_limits(
     # OMN-20199: a placement also reads each host's stored lane memory limit.
     monkeypatch.setattr(
         "omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_pool_place.read_limits",
-        lambda *_a: AnyHostLaneMemory(hosts={}),
+        lambda *_a: AnyHostLaneMemory(),
+        raising=False,
     )
     return dict(ADMIT_LIMITS)
 
