@@ -10,7 +10,7 @@ summary: >-
   writing part claims the number together with the open row in one transaction, reads the gates, the actual base tip and
   the document again and sends one squash at most once. The integrated run on a lab host (AC5) stays open and is not part
   of this change.
-delivers: [AC1, AC2, AC4, AC6]
+delivers: [AC1, AC2, AC3, AC4, AC6]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events]
@@ -125,6 +125,21 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q -k target_or_admission_changes_before_send
+        cwd: .
+  - id: dod-omn28609-change-after-mark
+    description: >-
+      A fact changed, withdrawn, unread, late or expired after the may-be-sent mark, a second execution and a
+      cancellation send no request and leave the reason in the row, also answered through the orchestrator. No second
+      worker has checked this criterion yet.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest
+          tests/unit/nodes/node_pr_landing_github_effect/test_pr_landing_window_after_mark_omn_28609.py
+          tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_window_after_mark_omn_28609.py -q
         cwd: .
   - id: dod-omn28609-used-once
     description: Two workers, a lost answer, a crash and a repeat give at most one request and no untrue confirmation.
