@@ -4,7 +4,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import socket
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -292,6 +293,45 @@ def test_a_saved_position_dated_ahead_comes_back_to_the_clock() -> None:
     relay.hear("evt-next", timedelta(hours=2))
     relay.run_at(timedelta(hours=2))
     assert relay.posted() == ["evt-next"]
+
+
+def test_the_command_keeps_a_position_brought_back_when_the_hub_is_down(
+    tmp_path: Path,
+) -> None:
+    token, state_file = tmp_path / "token", tmp_path / "state.json"
+    token.write_text("t", encoding="utf-8")
+    ahead = datetime.now(UTC) + timedelta(days=365)
+    state_file.write_text(
+        ModelAgentHubRelayState(
+            room_seq=3, bus_since=ahead, relayed_bus_ids=("evt-1",)
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        closed_port = probe.getsockname()[1]
+    result = CliRunner().invoke(
+        agent_message_group,
+        [
+            "relay-agent-hub",
+            "--hub-url",
+            f"http://127.0.0.1:{closed_port}",
+            "--hub-token-file",
+            str(token),
+            "--bus-to",
+            PEER,
+            "--thread",
+            "hub-t1",
+            "--state-file",
+            str(state_file),
+        ],
+        obj=make_runtime(FakeAgentMessageNode(), {"ONEX_LANE": RELAY}),
+    )
+    assert isinstance(result.exception, OSError)
+    kept = ModelAgentHubRelayState.model_validate_json(state_file.read_text("utf-8"))
+    assert kept.bus_since is not None
+    assert kept.bus_since <= datetime.now(UTC)
+    assert (kept.room_seq, kept.relayed_bus_ids) == (3, ("evt-1",))
 
 
 def test_a_late_message_is_carried_while_one_dated_ahead_is_in_the_topic() -> None:

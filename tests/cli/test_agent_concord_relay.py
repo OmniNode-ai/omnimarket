@@ -99,6 +99,7 @@ class FakeConcord:
         self.rows: list[ModelConcordMessage] = []
         self.posted: list[tuple[str, str]] = []
         self.keys: set[str] = set()
+        self.prompts: list[str] = []
         self.agents = {SESSION}
         self.down = False
         self.calls = 0
@@ -139,6 +140,8 @@ class FakeConcord:
 
     def prompt(self, *, to: str, content: str, idempotency_key: str) -> None:
         self._check()
+        if to in self.agents:
+            self.prompts.append(idempotency_key)
         if idempotency_key in self.keys:
             return
         if to not in self.agents:
@@ -805,7 +808,8 @@ def _seconds(offset: timedelta) -> int:
 
 
 def _posted_ids(relay: Relay) -> list[str]:
-    return sorted(key.split(":", 1)[1] for key in relay.concord.keys)
+    """Every id the relay handed to Concord, a repeat included, which Concord itself would hide."""
+    return sorted(key.split(":", 1)[1] for key in relay.concord.prompts)
 
 
 @pytest.mark.parametrize(("sender", "ahead"), [("stranger", _YEAR), (PEER, _HALF_DAY)])
@@ -822,6 +826,8 @@ def test_a_message_dated_ahead_does_not_hide_the_next_one(
     again = _run_at(relay, later + timedelta(minutes=5))
     assert first.to_concord == ("evt-next",)
     assert again.to_concord == ()
+    _run_at(relay, ahead + timedelta(minutes=1))
+    _run_at(relay, ahead + timedelta(minutes=2))
     expected = ["evt-next", "evt-odd"] if sender == PEER else ["evt-next"]
     assert _posted_ids(relay) == expected
 
@@ -838,6 +844,19 @@ def test_a_saved_position_dated_ahead_comes_back_to_the_clock() -> None:
     assert _run_at(relay, timedelta(hours=2)).to_concord == ("evt-next",)
 
 
+def test_a_position_brought_back_is_kept_when_the_pass_fails() -> None:
+    relay = Relay()
+    relay.run()
+    state = ModelConcordRelayState.model_validate_json(relay.saved)
+    relay._save(state.model_copy(update={"bus_since": FIXED_NOW + _YEAR}))
+    relay.concord.down = True
+    with pytest.raises(ConcordUnavailableError):
+        _run_at(relay, timedelta(hours=1))
+    relay.node.hear(f"@{SESSION} next", "evt-next", at=3605)
+    relay.concord.down = False
+    assert _run_at(relay, timedelta(hours=1, seconds=10)).to_concord == ("evt-next",)
+
+
 def test_a_waiting_message_dated_ahead_does_not_hide_the_next_one() -> None:
     relay = Relay()
     relay.concord.agents.clear()
@@ -850,4 +869,3 @@ def test_a_waiting_message_dated_ahead_does_not_hide_the_next_one() -> None:
     _run_at(relay, timedelta(hours=1))
     _run_at(relay, timedelta(hours=2))
     assert _posted_ids(relay) == ["evt-next", "evt-odd"]
-    assert len(relay.concord.posted) == 2

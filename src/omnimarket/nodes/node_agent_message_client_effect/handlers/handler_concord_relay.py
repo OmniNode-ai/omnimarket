@@ -157,10 +157,14 @@ class HandlerConcordRelay:
                 refused_total=state.refused_total,
                 state=state,
             )
+        now = clock()
         if state.started_at is None:
-            now = clock()
             state = state.model_copy(update={"started_at": now, "bus_since": now})
             # Kept before any call, so a first pass that fails does not move the start forward.
+            checkpoint(state)
+        elif state.bus_since is not None and state.bus_since > now:
+            # A position ahead of this clock comes back to it, kept before any call for the same reason.
+            state = state.model_copy(update={"bus_since": now})
             checkpoint(state)
         inbox.register()
         refused: list[ModelConcordRelayRefusal] = []
@@ -256,7 +260,6 @@ class HandlerConcordRelay:
         since = state.bus_since
         if since is None:
             raise ConcordRelayRefusalError("the relay state has no read position")
-        since = min(since, now)
         result = runtime.read(
             ModelAgentMessageReadRequest(
                 to=config.bus_sender,
