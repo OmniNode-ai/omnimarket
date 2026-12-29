@@ -11,7 +11,8 @@ summary: >-
   change delivers neither; AC3 below is this change's own and restates no part of AC1 or AC2. A later change adds AC4:
   on cloud dev the savings writer, once started, stopped on one delegation event whose row the amounts check refused.
   A further change adds AC11: a read of either savings view for one tenant computes that tenant's rows only.
-delivers: ["AC11"]
+  The same change adds AC20: the migration base check refuses a view replacement numbered at or below one on dev.
+delivers: ["AC11", "AC20"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -35,6 +36,12 @@ requirements:
     acceptance:
       - id: "AC11"
         statement: "AC11: on a seeded Postgres at work_mem 4MB, a savings publish's read of projection_delegation_savings and projection_cost_savings_overview for one tenant returns what the previous definitions returned and writes less temporary data than they do, and a small tenant beside a large one writes none -- falsifier: uv run pytest -q tests/test_omn27064_savings_publish_read_temp_bytes_real_postgres.py"
+  - id: "req-omn27064-view-replacement-order"
+    statement: >-
+      A new migration cannot replace a view under a number that a newer text of that view already holds.
+    acceptance:
+      - id: "AC20"
+        statement: "AC20: isolated: the migration base check also refuses a new migration that replaces a view a higher number on dev already replaced, and names the open changes that replace the same view -- falsifier: uv run pytest tests/ci/test_migration_view_order_omn27064.py -q --no-cov fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -106,4 +113,15 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27064 --kind test -- sh -c \"env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn27064_savings_publish_read_temp_bytes_real_postgres.py -q --no-cov | grep -F '8 passed'\""
+        cwd: "."
+  - id: "dod-omn27064-view-replacement-order"
+    description: >-
+      Over a planted repository with the three savings view migrations, the check refuses a replacement numbered at or
+      below one on the base ref and names the open changes on the same view.
+    source: "manual"
+    binds_ac: ["AC20"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_migration_view_order_omn27064.py -q --no-cov"
         cwd: "."
