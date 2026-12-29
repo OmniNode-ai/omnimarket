@@ -16,7 +16,9 @@ from typing import Any
 
 import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
+from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 
+from omnimarket.lab_work.bus import LabWorkCaller
 from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect import (
     HandlerLabWorkUnitEffect,
 )
@@ -160,6 +162,7 @@ def test_the_memory_peak_is_the_guards_end_line() -> None:
     assert read(log) == 5121208320
     assert read("LANE-GUARD-END {broken\n") is None
     assert read('LANE-GUARD-END {"mem_peak_bytes": null}\n') is None
+    assert read('LANE-GUARD-END {"mem_peak_bytes": "9"}\n') is None
     assert read("no end line\n") is None
 
 
@@ -300,3 +303,40 @@ def test_a_run_past_its_time_is_recorded(origin: tuple[Path, str]) -> None:
     assert receipt.status.value == "timed_out"
     held = list((root / "work" / "test-run-records").glob("*.json"))
     assert len(held) == 1
+
+
+def test_a_serving_host_keeps_its_records_under_its_work_root(tmp_path: Path) -> None:
+    handler = HandlerLabWorkUnitEffect.serving(
+        object(), "h1", tmp_path, allowed_owners=(), allowed_executables=()
+    )
+    assert handler._records_root == tmp_path
+
+
+def test_a_narrowed_test_run_leaves_no_record(origin: tuple[Path, str]) -> None:
+    root, sha = origin
+    argv = [sys.executable, "-c", "print('WORDS []')", "pytest", "tests/ci", "-k", "x"]
+    run(root, ModelLabWorkUnitRequest.model_validate(unit_fields(sha, argv)))
+    assert not (root / "work" / "test-run-records").exists()
+
+
+def test_a_commands_own_memory_word_is_not_the_guards() -> None:
+    command = ["pytest", "tests/ci", "--mem-bytes", str(8 * GIB)]
+    assert limits(command, records(5, 100.0, 9 * GIB)).argv == command
+
+
+def test_the_caller_waits_for_the_hosts_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def never(*_: Any, **__: Any) -> None:
+        raise TimeoutError
+
+    async def main() -> str:
+        bus = EventBusInmemory()
+        await bus.start()
+        caller = LabWorkCaller(bus, wait_slack_seconds=1)
+        monkeypatch.setattr(asyncio, "wait_for", never)
+        request = ModelLabWorkUnitRequest.model_validate(unit_fields("a" * 40, WHOLE))
+        receipt = await caller.dispatch(request)
+        return receipt.detail
+
+    assert "within 3601s" in asyncio.run(main())
