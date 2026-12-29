@@ -25,6 +25,8 @@ context:
       - label: AC14
         criterion_hash: "fc7981e0609af7a146504291ebaa794cf84a50a4496e266e526282b79a5117cf"
         proposed_by: lane=q-tenantalarm-2157
+        accepted_by: lane=q-rd9451-0812
+        accepted_at: "2026-12-29T08:49:58Z"
 requirements:
   - id: "req-omn28022-ac6-unread-check-named-and-red"
     statement: "a check the probe cannot read names its missing part and counts red"
