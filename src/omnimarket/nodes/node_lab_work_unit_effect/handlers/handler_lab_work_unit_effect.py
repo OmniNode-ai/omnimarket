@@ -247,6 +247,12 @@ class HandlerLabWorkUnitEffect:
         return ModelProducerCeiling(max_request_size=size)
 
     @property
+    def claim_root(self) -> Path | None:
+        """Where this host keeps its unit claims, under the runner's work root."""
+        root: Path | None = getattr(self._runner, "work_root", None)
+        return None if root is None else root / "claims" / self._host
+
+    @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
         return "NODE_HANDLER"
 
@@ -379,6 +385,9 @@ class HandlerLabWorkUnitEffect:
             )
         elif not command:
             reason = "env names no command to run after its assignments"
+        elif exe not in self._executables and "=" in command[0]:
+            # An assignment this host does not read lands here, with its value.
+            reason = "the command word holds '=' and is not one this host runs"
         elif exe not in self._executables:
             reason = (
                 f"executable {exe!r} is not one this host runs "

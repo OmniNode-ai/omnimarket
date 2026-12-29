@@ -76,6 +76,30 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28560: how long a pool host keeps a finished unit claim; unread keeps every claim.
+  - overlay_id: lab_work_claim_retention
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_lab_work_unit_effect.models.model_unit_claim:ModelLabWorkClaimRetention"
+    first_document: {}
+    whole_document: true
+  # OMN-28560: whether a pool host names a unit's request on its receipts and failures; unread writes nothing.
+  - overlay_id: lab_work_result_identity
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_lab_work_unit_effect.models.model_unit_claim:ModelLabWorkResultIdentity"
+    first_document: {}
+    whole_document: true
+  # OMN-28431: the time a sent lab-fill unit may wait for a worker to take it before it is recorded as not taken.
+  - overlay_id: node_lab_fill_orchestrator
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_lab_fill_orchestrator_overlay:ModelLabFillOrchestratorOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28423: the tries of one item without progress after which a function generation run closes as stuck.
   - overlay_id: node_function_generation_orchestrator
     loader_asserted: false

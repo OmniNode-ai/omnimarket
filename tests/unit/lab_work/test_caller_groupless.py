@@ -151,10 +151,10 @@ def test_many_calls_create_at_most_the_serving_hosts_groups() -> None:
     drain_group = next(iter(drain_groups))
     assert drain_group.startswith(f"{host_group_id(HOST)}.drain-")
     assert not any("lab_work_client" in group for group in bus.groups)
-    # Each call read the capacity topic and both terminals, none of them in a group.
+    # Each call read the capacity topic, both terminals and the taken answers, none of them in a group.
     topics = load_lab_work_topics()
     assert sorted(bus.ungrouped_topics) == sorted(
-        [topics.capacity, topics.success, topics.failure] * CALLS
+        [topics.capacity, topics.success, topics.failure, topics.taken] * CALLS
     )
 
 

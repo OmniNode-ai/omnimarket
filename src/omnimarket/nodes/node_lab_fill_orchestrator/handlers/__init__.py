@@ -11,11 +11,13 @@ from .handler_lab_fill_host_readings import (
     HandlerLabFillHostReadings,
     LabHostReadings,
 )
+from .handler_lab_fill_unit_start import HandlerLabFillUnitStart
 
 __all__ = [
     "LAB_HOST_READINGS",
     "HandlerLabFillFireHeadroom",
     "HandlerLabFillHostReadings",
+    "HandlerLabFillUnitStart",
     "LabHostReadings",
     "fire_correlation_id",
 ]

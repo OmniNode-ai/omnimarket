@@ -11,11 +11,15 @@ from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_e
     DEFAULT_ALLOWED_OWNERS,
     HandlerLabWorkUnitEffect,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_unit_claim import (
+    HandlerUnitClaim,
+)
 
 __all__ = [
     "DEFAULT_ALLOWED_EXECUTABLES",
     "DEFAULT_ALLOWED_OWNERS",
     "HandlerHostCapacityAdvertiseEffect",
     "HandlerLabWorkUnitEffect",
+    "HandlerUnitClaim",
     "HostAdvertiser",
 ]

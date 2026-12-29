@@ -19,6 +19,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models import (
     ModelLabWorkUnitRequest,
     ModelSeedFile,
     WorkKind,
+    request_digest,
 )
 
 __all__ = [
@@ -32,4 +33,5 @@ __all__ = [
     "ModelLabWorkUnitRequest",
     "ModelSeedFile",
     "WorkKind",
+    "request_digest",
 ]

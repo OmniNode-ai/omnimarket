@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Typed I/O models for node_lab_work_unit_effect (OMN-20105)."""
 
+from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_bus import (
+    ModelLabWorkCommandFailure,
+    ModelLabWorkTopics,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output import (
     ModelLabWorkOutputCut,
     ModelLabWorkOutputCutRequest,
@@ -20,8 +24,10 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
     ModelLabWorkOutputFacts,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
+    ModelLabWorkUnitTaken,
     ModelSeedFile,
     WorkKind,
+    request_digest,
 )
 
 __all__ = [
@@ -33,13 +39,17 @@ __all__ = [
     "ModelHostCapacityAdvertisement",
     "ModelHostCapacityProbeRequest",
     "ModelLabCodeDraft",
+    "ModelLabWorkCommandFailure",
     "ModelLabWorkOutputCut",
     "ModelLabWorkOutputCutRequest",
     "ModelLabWorkOutputFacts",
     "ModelLabWorkReceiptOutputRequest",
+    "ModelLabWorkTopics",
     "ModelLabWorkUnitReceipt",
     "ModelLabWorkUnitRequest",
+    "ModelLabWorkUnitTaken",
     "ModelProducerCeiling",
     "ModelSeedFile",
     "WorkKind",
+    "request_digest",
 ]
