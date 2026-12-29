@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Typed request, result and overlay for the lab-work serve unit installer."""
+"""Typed request, result and overlay for the lab-work serve unit installer and its system volume step."""
 
 from __future__ import annotations
 
@@ -11,7 +11,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ModelServeUnitsRequest(BaseModel):
-    """Install, inspect or remove the serve units of one Linux pool host.
+    """Install, inspect or remove the serve units of one Linux pool host, or grow its system volume.
+
+    ``unit: system-volume`` (OMN-28167) grows the logical volume mounted at ``/`` to the host row's ``system_volume_gib``:
+    ``dry-run`` and ``status`` read and print both sizes, ``install`` grows, ``uninstall`` is refused. It needs no
+    ``serve_root``, ``registry_root`` or ``home``; the serve units need all three.
 
     ``host_name`` is a row of the lab_hosts overlay. ``serve_root`` is the registry root whose omnimarket venv runs the
     serve (``OMNIBASE_PATH`` in the unit's environment) and ``registry_root`` the registry root the lanes and the clone
@@ -22,15 +26,41 @@ class ModelServeUnitsRequest(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    unit: Literal["lab-work-serve-systemd"] = "lab-work-serve-systemd"
+    unit: Literal["lab-work-serve-systemd", "system-volume"] = "lab-work-serve-systemd"
     mode: Literal["dry-run", "install", "status", "uninstall"] = "dry-run"
     platform: Literal["systemd", "launchd"] = "systemd"
     host_name: str
-    serve_root: str
-    registry_root: str
-    home: str
+    serve_root: str = ""
+    registry_root: str = ""
+    home: str = ""
     knowledge_base_path: str | None = None
     skill_overlay_roots: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _the_serve_units_name_their_roots(self) -> ModelServeUnitsRequest:
+        if self.unit == "lab-work-serve-systemd":
+            missing = [
+                name
+                for name in ("serve_root", "registry_root", "home")
+                if not getattr(self, name)
+            ]
+            if missing:
+                raise ValueError(f"unit {self.unit} needs {', '.join(missing)}")
+        return self
+
+
+class ModelSystemVolumeReading(BaseModel):
+    """The system volume as last read: before a grow on a dry run or a refusal, after it on an install (OMN-28167)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    volume: str = Field(min_length=1)
+    volume_group: str = Field(min_length=1)
+    filesystem: str = Field(min_length=1)
+    current_bytes: int = Field(ge=0)
+    wanted_bytes: int = Field(ge=0)
+    volume_group_free_bytes: int = Field(ge=0)
+    filesystem_bytes: int = Field(ge=0)
 
 
 class ModelServeUnitsResult(BaseModel):
@@ -53,6 +83,8 @@ class ModelServeUnitsResult(BaseModel):
     environments: dict[str, str] = Field(default_factory=dict)
     # The registry root's omni_worktrees: undeclared, would-link, linked, already-linked or held: <n> entries ... (OMN-26371).
     worktree_root: str = ""
+    # The system-volume step's reading; absent for the serve units.
+    system_volume: ModelSystemVolumeReading | None = None
 
 
 class ModelUnitDeclaration(BaseModel):

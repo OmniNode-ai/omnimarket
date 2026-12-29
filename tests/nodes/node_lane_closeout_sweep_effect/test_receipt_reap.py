@@ -8,6 +8,7 @@ import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -157,3 +158,47 @@ def test_a_young_receipt_and_a_receipt_with_no_pid_wait(tmp_path: Path) -> None:
     result = sweep(tmp_path)
     assert (young.read_bytes(), no_pid.read_bytes()) == before
     assert result.receipts_lost == ()
+
+
+def _spy_read_text(monkeypatch: pytest.MonkeyPatch, target: Path) -> list[Path]:
+    opened: list[Path] = []
+    original = Path.read_text
+
+    def spy(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self == target:
+            opened.append(self)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", spy)
+    return opened
+
+
+def test_a_final_receipt_is_opened_once_and_memoised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = receipt(tmp_path, status="done", final=True)
+    opened = _spy_read_text(monkeypatch, path)
+    sweep(tmp_path)
+    assert len(opened) == 1
+    sweep(tmp_path)
+    assert len(opened) == 1
+    memo = Path(sweep_request(tmp_path).state_dir) / "receipts-final.txt"
+    assert memo.read_text(encoding="utf-8").splitlines() == [
+        path.relative_to(tmp_path / "receipts").as_posix()
+    ]
+
+
+def test_a_non_final_live_receipt_is_opened_on_every_sweep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = receipt(tmp_path, pid=LIVE_PID)
+    opened = _spy_read_text(monkeypatch, path)
+    sweep(tmp_path)
+    sweep(tmp_path)
+    assert len(opened) == 2
+
+
+def test_a_read_only_sweep_writes_no_memo(tmp_path: Path) -> None:
+    receipt(tmp_path, status="done", final=True)
+    sweep(tmp_path, read_only=True)
+    assert not (Path(sweep_request(tmp_path).state_dir) / "receipts-final.txt").exists()

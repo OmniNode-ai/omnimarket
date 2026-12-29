@@ -204,17 +204,15 @@ def retired_unit(record: Path) -> str:
 STALE_INTERVALS = 3
 # The service types a systemd registry unit may declare: a timer-fired tick (the default) or a long-running service.
 SERVICE_TYPES = ("oneshot", "simple")
-# The ExecCondition program of state_writer_condition: argv is the tick record and the freshness bar in seconds.
-# Exit 0 where the last row is younger than the bar and not read_only; anything else, an error included, exits 1.
+# The ExecCondition program of state_writer_condition: argv is the state JSON file and the freshness bar in seconds.
+# Exit 0 only where last_tick is younger than the bar; anything else, an error included, exits 1.
 # Standard library only, so it runs on the host interpreter before any project environment.
 STATE_WRITER_PROGRAM = (
-    "import collections, datetime as d, json, os, sys; "
-    "os.path.isfile(sys.argv[1]) or sys.exit(1); "
-    "rows = collections.deque(open(sys.argv[1]), maxlen=1); "
-    "rows or sys.exit(1); "
-    "row = json.loads(rows[0]); "
-    "age = d.datetime.now(d.timezone.utc) - d.datetime.fromisoformat(row['ts'].replace('Z', '+00:00')); "
-    "sys.exit(int(bool(row.get('read_only')) or age.total_seconds() >= int(sys.argv[2])))"
+    "import datetime as d, json, sys; "
+    "data = json.load(open(sys.argv[1])); "
+    "stamp = d.datetime.fromisoformat(str(data['last_tick']).replace('Z', '+00:00')); "
+    "stamp.tzinfo is not None or sys.exit(1); "
+    "sys.exit(int((d.datetime.now(d.timezone.utc) - stamp).total_seconds() >= int(sys.argv[2])))"
 )
 PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
 NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
@@ -434,7 +432,9 @@ class HandlerRegistryUnits:
                 "nothing was written, loaded, unloaded or run\n"
             )
             return self.result(request, 0, out=plan_text)
-        if request.mode in ("dry-run", "install"):
+        if request.mode in ("dry-run", "install") or (
+            request.mode == "status" and unit.get("exec_condition_state_writer")
+        ):
             request = with_installed_inputs(request, unit)
         try:
             with self.install_lock(request, unit):
@@ -1577,27 +1577,69 @@ class HandlerRegistryUnits:
         return f"\nExecCondition=/usr/bin/systemctl --user -q is-active {declared}"
 
     def state_writer_condition(
-        self, unit: dict[str, Any], root: Path, python: str
+        self,
+        request: ModelRegistryUnitsRequest,
+        unit: dict[str, Any],
+        root: Path,
+        python: str,
     ) -> str:
         """The ExecCondition line of a unit that declares ``exec_condition_state_writer``, else nothing.
 
-        Several hosts run the watcher serve unit and one of them writes the PR state, so an active unit does not
-        name the writer. The host's own tick record does: it gets a row for each of the host's ticks, a tick that
-        may not write carries ``read_only``, and a host that only copies the state adds no row. The pass runs when
-        the last row is younger than ``max_age_s`` and has no ``read_only``; a missing or unreadable record exits 1,
-        which systemd treats as a skipped start.
+        The pass runs while the state file's ``last_tick`` is younger than ``max_age_s``; a missing,
+        unreadable or stale state file exits 1, which systemd treats as a skipped start. Several hosts
+        run the watcher serve unit and one of them writes the state, so only the host the request's
+        ``watcher_serve_host`` names renders the unit: the install is refused anywhere else.
         """
         declared = unit.get("exec_condition_state_writer")
         if declared is None:
             return ""
-        ticks = declared.get("ticks_path") if isinstance(declared, dict) else None
+        state_path = declared.get("state_path") if isinstance(declared, dict) else None
         max_age = declared.get("max_age_s") if isinstance(declared, dict) else None
-        if not isinstance(ticks, str) or not ticks or type(max_age) is not int:
+        if (
+            not isinstance(state_path, str)
+            or not state_path
+            or type(max_age) is not int
+        ):
             raise ValueError(
                 f"{unit['label']} declares exec_condition_state_writer {declared!r}; "
-                "it must name a ticks_path and a whole max_age_s"
+                "it must name a state_path and a whole max_age_s"
             )
-        words = [python, "-c", STATE_WRITER_PROGRAM, str(root / ticks), str(max_age)]
+        serve = request.watcher_serve_host.strip()
+        host = (request.host_name or request.ledger_host_name).strip()
+        if not serve or not host:
+            raise ValueError(
+                f"{unit['label']} declares exec_condition_state_writer: the install needs "
+                "watcher_serve_host (--watcher-serve-host or ONEX_PR_WATCHER_SERVE_HOST) "
+                "and host_name (--host-name or ledger_host_name)"
+            )
+        destination = serve.rsplit("@", 1)[-1]
+        if destination != host:
+            # The table is read only when the serve host's plain destination does not already
+            # equal this install's host.
+            try:
+                table = self.hosts()
+            except NodeOverlayError as exc:
+                raise ValueError(f"the lab host table cannot be read: {exc}") from exc
+            row = next((row for row in table.hosts if row.name == host), None)
+            candidates = (
+                (row.target, *row.fallback_targets, *row.hostnames)
+                if row is not None
+                else ()
+            )
+            if destination not in tuple(
+                candidate.rsplit("@", 1)[-1] for candidate in candidates
+            ):
+                raise ValueError(
+                    f"{unit['label']} runs only on the declared watcher serve host {serve}; "
+                    f"this install is for {host}"
+                )
+        words = [
+            python,
+            "-c",
+            STATE_WRITER_PROGRAM,
+            str(root / state_path),
+            str(max_age),
+        ]
         quoted = " ".join(f'"{self.systemd_value(word)}"' for word in words)
         return f"\nExecCondition={quoted}"
 
@@ -1728,7 +1770,7 @@ class HandlerRegistryUnits:
             self.kill_mode(unit)
             + self.cpu_quota(unit)
             + self.exec_condition(unit)
-            + self.state_writer_condition(unit, root, python),
+            + self.state_writer_condition(request, unit, root, python),
         )
         service = service.replace("__SERVICE_TYPE__", self.service_type_lines(unit))
         service = service.replace(

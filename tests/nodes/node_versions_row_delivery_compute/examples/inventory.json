@@ -1,0 +1,128 @@
+{
+  "note": "Programs wrote the structure. The one decision, delivery_of, has no body yet. No model was called for code.",
+  "run": [
+    "frame program (node_node_frame_compute) on frame_request.json gives frame_output.json",
+    "move_to_shared.py shared_request.json frame_output.json gives shared_output.json",
+    "write_node_documents.py documents_request.json shared_output.json gives documents_output.json",
+    "--apply <root> writes the files; --check <root> names every file that differs"
+  ],
+  "generated_files": [
+    {
+      "file": "src/omnimarket/enums/enum_versions_row_delivery.py",
+      "program": "frame program, then move_to_shared.py",
+      "request": "frame_request.json, shared_request.json",
+      "sha256": "d7484e3ad6f212f091931fede65463428c4142e99e2f163786fe9884eba58dbf",
+      "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/models/model_versions_row_delivery.py",
+      "program": "frame program, then move_to_shared.py",
+      "request": "frame_request.json, shared_request.json",
+      "sha256": "231e87f3e7f6120ca4524b7514555feb9f6451f497b925679a819d850126eed6",
+      "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/nodes/node_versions_row_delivery_compute/__init__.py",
+      "program": "frame program, then move_to_shared.py",
+      "request": "frame_request.json, shared_request.json",
+      "sha256": "00963ba746b89f3c046a2b6ff583d6eae86ebca2363de11d426767d8ac6e4af3",
+      "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/nodes/node_versions_row_delivery_compute/handlers/__init__.py",
+      "program": "frame program, then move_to_shared.py",
+      "request": "frame_request.json, shared_request.json",
+      "sha256": "505395a166967d651249bfa9e797108fbcab5ae8b33655216faa3eb9f7a7057f",
+      "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/nodes/node_versions_row_delivery_compute/handlers/handler_versions_row_delivery_compute.py",
+      "program": "frame program, then move_to_shared.py",
+      "request": "frame_request.json, shared_request.json",
+      "sha256": "bcc56e956b7fea423bd57e565f231aade666a5cafa78b975abba749853011973",
+      "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/protocols/protocol_versions_row_delivery.py",
+      "program": "frame program, then move_to_shared.py",
+      "request": "frame_request.json, shared_request.json",
+      "sha256": "ab59b4c15c745dec49c02e609051c29c55981ec2ff91b8c2838978984c23d000",
+      "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/nodes/node_versions_row_delivery_compute/contract.yaml",
+      "program": "write_node_documents.py",
+      "request": "documents_request.json",
+      "sha256": "06b29052fbbb93c8ed55cdaa33182205b939e4a25afc85d6217ed424abd9d8be",
+      "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/nodes/node_versions_row_delivery_compute/metadata.yaml",
+      "program": "write_node_documents.py",
+      "request": "documents_request.json",
+      "sha256": "83e1c649ba39e9760cc629d1e83c9980dc8cc85cbdeff468bb0174905713a037",
+      "hand_lines": 0
+    }
+  ],
+  "programs": [
+    {
+      "program": "frame program",
+      "request_sha256": "a78eb6ca28ee9c0902d513d39031db380503d438cd7210e22e81b4b9402c32be",
+      "output_sha256": "f874bcfc8363cc76534a7e88466bbae54dc8a28ecca2175c41799a34f91d5d68"
+    },
+    {
+      "program": "move_to_shared.py",
+      "request_sha256": "46a56d097ee9ebc3d255b0a2306cd369fafe848523be7cde84d64445d6dcb5ab",
+      "output_sha256": "d8c62b6294c77863de45cf6f15374348f8b22e14b660ddd7fad0b161a89e9f3f",
+      "program_sha256": "091b6182684504581cdee0fb8268e2d895281df4e2eda300be0f89605dd0c797"
+    },
+    {
+      "program": "write_node_documents.py",
+      "request_sha256": "03f1d3c3c68e960165bc83dc427a028f9e8b541e957bb778e0328ad9634052fe",
+      "output_sha256": "7a99063b61c030f7eefd87d452ced1f0039c5d17ccd0f7f0c3254b2c2c2250af",
+      "program_sha256": "671ff8f22c3d9fb050ceaf06637939bf9180cf7c2895d5303a94ff1751b2acbb"
+    }
+  ],
+  "hand_written": [
+    {
+      "file": "write_node_documents.py",
+      "lines": "37 added, 5 removed",
+      "why": "optional fields for a node that is reached over the bus; the first node's output is unchanged byte for byte"
+    },
+    {
+      "file": "shared_request.json",
+      "lines": 34,
+      "why": "destinations, names and docstrings"
+    },
+    {
+      "file": "documents_request.json",
+      "lines": 130,
+      "why": "every contract and metadata value not read from the frame"
+    },
+    {
+      "file": "frame_request.json",
+      "lines": 6,
+      "why": "rebuilt by a short script from the earlier generated models and rule text; the frame program gives those files back byte for byte"
+    },
+    {
+      "file": "pyproject.toml",
+      "lines": 1,
+      "why": "the onex.nodes entry point of the node, taken from the earlier change"
+    },
+    {
+      "file": "inventory.json",
+      "lines": "all",
+      "why": "this inventory"
+    },
+    {
+      "file": "the check files and their duration entries",
+      "lines": "not structure",
+      "why": "checks written apart from the structure; only their import lines changed here"
+    }
+  ],
+  "open": [
+    "the body of delivery_of",
+    "the scheduled run does not ask the decision yet",
+    "move_to_shared.py was used unchanged; both programs sit in the folder of the node they were first written for"
+  ]
+}

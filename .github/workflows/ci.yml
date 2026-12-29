@@ -1615,17 +1615,17 @@ jobs:
       # OMN-19684: the full-suite shards run only the files `merge_test_durations.py
       # plan` assigns them. This job already syncs the tree and finishes in about
       # 100 s, so it also collects the whole tree once (86 s on a hosted runner),
-      # off the shards' critical path, and fails when the 12 plans are not an
+      # off the shards' critical path, and fails when the 18 plans are not an
       # exact partition of the test files pytest collects: a file the planner's
       # discovery missed would otherwise run in no shard and nothing else would
-      # notice. 12 is the policy's full_split_count; the partition
+      # notice. 18 is the policy's full_split_count; the partition
       # property does not depend on it (tests/unit/test_ci_shard_plan_omn19684.py).
       # It is not the integration-guard job: that job already runs 313-509 s and
       # would become the slowest job of the run once the shards drop below it.
       - name: Collect the whole tree once (OMN-19684)
         run: uv run pytest tests/ --collect-only -q -m "not kafka and not release_proof and not tui_pilot" -p no:cacheprovider > collected.txt
       - name: Prove the shard plans partition the collected files (OMN-19684)
-        run: python3 scripts/ci/merge_test_durations.py verify --splits 12 --collected collected.txt
+        run: python3 scripts/ci/merge_test_durations.py verify --splits 18 --collected collected.txt
 
   # ---------------------------------------------------------------------------
   # Detect Changes — emits matrix for test job (OMN-10759)
@@ -2100,7 +2100,7 @@ jobs:
       # longest-first from the committed config/test_file_durations.json, which
       # is identical on every runner, and the shard hands pytest only its own
       # files, so it also collects only those. The `Test Shard Plan`
-      # job proves against a real `pytest --collect-only` that the 12 plans are an
+      # job proves against a real `pytest --collect-only` that the 18 plans are an
       # exact partition of the collected files, so no file falls between shards.
       - name: Plan this shard's test files (OMN-19684)
         if: vars.ENABLE_SMART_TESTS != 'true' || needs.detect-changes.outputs.is_full_suite == 'true'

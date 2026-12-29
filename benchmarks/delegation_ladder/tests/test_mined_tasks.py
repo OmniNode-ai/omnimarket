@@ -11,10 +11,12 @@ real code passes, a diagnosis cannot be passed by echoing its own trace.
 
 from __future__ import annotations
 
+import getpass
 import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -156,6 +158,69 @@ def test_the_focused_run_scrubs_the_machine_it_ran_on() -> None:
     assert "1 failed" in out
     assert "assert 3 == 4" in out
     assert not re.search(r"/tmp/|/home/|\d+\.\d+s\b", out)
+
+
+@pytest.fixture
+def stuck_temp_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """An invented shared pytest temp root holding folders that cannot be removed.
+
+    A lab machine's real one collects such folders. pytest tries to remove them
+    whenever a run uses ``tmp_path`` there, and each failure adds a warning to
+    that run's summary line. (A user who may remove anything sees no warning.)
+    """
+    root = tmp_path / "shared"
+    user_root = root / f"pytest-of-{getpass.getuser()}"
+    user_root.mkdir(parents=True, mode=0o700)
+    held = [user_root / f"garbage-planted-{i}" / "held" for i in range(3)]
+    for folder in held:
+        folder.mkdir(parents=True)
+        (folder / "file").touch()
+        folder.chmod(0o000)
+    monkeypatch.setenv("PYTEST_DEBUG_TEMPROOT", str(root))
+    try:
+        yield root
+    finally:
+        # pytest renames a folder it tries to remove, so find them again.
+        for folder in user_root.glob("*/held"):
+            folder.chmod(0o700)
+
+
+@pytest.mark.parametrize(
+    ("recorded", "warns", "regenerates"),
+    [
+        pytest.param("1 failed, 1 warning", True, True, id="as-recorded"),
+        pytest.param("2 failed, 1 warning", True, False, id="other-failure-count"),
+        pytest.param("1 failed, 1 warning", False, False, id="own-warning-gone"),
+    ],
+)
+def test_a_trace_is_compared_on_the_proof_test_alone(
+    stuck_temp_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    recorded: str,
+    warns: bool,
+    regenerates: bool,
+) -> None:
+    warn = "    warnings.warn('the proof test warns')\n" if warns else ""
+    proof_test = (
+        "import warnings\n\nfrom subject import clamp\n\n\n"
+        f"def test_it(tmp_path):\n{warn}    assert clamp(5, 0, 3) == 4\n"
+    )
+    real = next(b for b in _mined() if b.scorer.value == "diagnosis_location")
+    planted = real.model_copy(
+        update={
+            "prompt": f"PYTEST OUTPUT:\n{recorded} in 0.1s\n",
+            "scorer_config": {
+                "proof_subject_text": SUBJECT,
+                "proof_test_text": proof_test,
+            },
+        }
+    )
+    monkeypatch.setitem(globals(), "_mined", lambda: [planted])
+    if regenerates:
+        test_every_mined_diagnosis_trace_regenerates_from_its_inline_sources()
+    else:
+        with pytest.raises(AssertionError):
+            test_every_mined_diagnosis_trace_regenerates_from_its_inline_sources()
 
 
 # --------------------------------------------------------------------------

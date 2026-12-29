@@ -32,6 +32,7 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.pin_receipt import (
     delegate_run,
+    delegate_terminal,
     pin_violation,
 )
 
@@ -65,6 +66,8 @@ def _recorded_attempt_backend() -> str:
 def _write_receipt_file(state: Path, envelope: dict[str, object]) -> Path:
     """``receipt.json`` as ``_write_local_run_files`` writes it: identity, then the envelope."""
     run_id = str(envelope["run_id"])
+    # The loop acts only on the graded response, so the recorded one is the answer.
+    delegate_terminal(envelope["result"])["response"] = _ANSWER
     run_dir = state / "runs" / run_id
     run_dir.mkdir(parents=True)
     (run_dir / "result.txt").write_text(_ANSWER)
@@ -130,7 +133,7 @@ def test_the_recorded_envelope_names_the_node_not_delegate() -> None:
 def test_a_recorded_real_receipt_is_accepted(tmp_path: Path) -> None:
     envelope = _recorded()
     _write_receipt_file(tmp_path, envelope)
-    verified = delegate_run(_stdout(envelope), "", tmp_path)
+    verified = delegate_run(_stdout(envelope), "", tmp_path, Path.read_text)
     assert verified.problem == ""
     assert verified.run_id == envelope["run_id"]
 
@@ -152,7 +155,7 @@ def test_the_timeout_envelope_is_accepted(tmp_path: Path) -> None:
     envelope = {**_recorded(), "skill_name": "delegate", "status": "failed"}
     envelope["exit_code"] = 1
     _write_receipt_file(tmp_path, envelope)
-    verified = delegate_run(_stdout(envelope), "", tmp_path)
+    verified = delegate_run(_stdout(envelope), "", tmp_path, Path.read_text)
     assert verified.problem == ""
     assert verified.run_id == envelope["run_id"]
 
@@ -165,7 +168,7 @@ def test_a_json_line_of_another_skill_is_not_the_envelope(
 ) -> None:
     envelope = {**_recorded(), "skill_name": name}
     _write_receipt_file(tmp_path, envelope)
-    verified = delegate_run(_stdout(envelope), "", tmp_path)
+    verified = delegate_run(_stdout(envelope), "", tmp_path, Path.read_text)
     assert verified.run_id == ""
     assert "no verifiable run id" in verified.problem
 
@@ -178,9 +181,16 @@ def test_the_pin_reads_the_attempts_of_a_recorded_receipt(tmp_path: Path) -> Non
         host="model.example",
         endpoint_url="https://model.example",
     )
-    assert pin_violation(run_dir / "receipt.json", served) == ""
+    assert (
+        pin_violation(
+            run_dir / "receipt.json", served, (run_dir / "receipt.json").read_text()
+        )
+        == ""
+    )
     other = served.model_copy(update={"backend_id": "some-other-backend"})
-    problem = pin_violation(run_dir / "receipt.json", other)
+    problem = pin_violation(
+        run_dir / "receipt.json", other, (run_dir / "receipt.json").read_text()
+    )
     assert "an attempt on backend" in problem
 
 
@@ -220,7 +230,9 @@ def test_an_in_process_receipt_carries_the_terminal_bare(tmp_path: Path) -> None
         host="model.example",
         endpoint_url="https://model.example",
     )
-    assert "an attempt on backend" in pin_violation(run_dir / "receipt.json", other)
+    assert "an attempt on backend" in pin_violation(
+        run_dir / "receipt.json", other, (run_dir / "receipt.json").read_text()
+    )
     reply = _ports(tmp_path / "state", envelope).delegate(
         _request(tmp_path, envelope), "PROMPT", {"type": "object"}, 1
     )
