@@ -47,12 +47,12 @@ def test_a_hot_shape_survives_a_new_shape() -> None:
         ),
         clock=lambda: now[0],
     )
-    cache.put(("hot",), _held())
+    cache.put(("hot",), _held(), "lane-a")
     now[0] = 1.0
-    cache.put(("cold",), _held())
+    cache.put(("cold",), _held(), "lane-a")
     now[0] = 2.0
     assert cache.get(("hot",)) is not None  # a hit, never put again
     now[0] = 3.0
-    cache.put(("new",), _held())
+    cache.put(("new",), _held(), "lane-a")
     assert cache.get(("hot",)) is not None
     assert cache.get(("cold",)) is None

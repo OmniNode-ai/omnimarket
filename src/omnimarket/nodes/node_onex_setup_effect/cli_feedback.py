@@ -30,6 +30,12 @@ from textual.widgets import Static
 from textual.widgets._toast import Toast, ToastRack
 
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import HintLine
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    tui_design,
+)
+
+#: Ends words that were cut.
+_CUT = tui_design().drawing.ellipsis
 
 if TYPE_CHECKING:
     from omnimarket.handlers.model_removal_undo import ModelRemovalSnapshot
@@ -152,7 +158,7 @@ class ToastStack:
         room = 2 * line - 3
         if len(words) <= room:
             return words
-        return words[: room - 1].rstrip() + "\u2026"
+        return words[: room - 1].rstrip() + _CUT
 
     def _seat(self) -> None:
         """Seat the rack bottom right, just above the hint line or the prompt box."""
@@ -356,7 +362,7 @@ def _clean(words: str, limit: int) -> str:
     """Text that cannot end the escape it is written inside, or start another."""
     kept = "".join(c if c.isprintable() else " " for c in words).replace(";", ",")
     kept = " ".join(kept.split())
-    return kept if len(kept) <= limit else kept[: limit - 1] + "…"
+    return kept if len(kept) <= limit else kept[: limit - 1] + _CUT
 
 
 def terminal_notification(title: str, body: str, *, failed: bool) -> tuple[str, ...]:

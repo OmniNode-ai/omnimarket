@@ -1943,16 +1943,26 @@ def _stale_cancelled(p: ModelLandingPrFacts) -> bool:
     )
 
 
+def _carries_lab_line(p: ModelLandingPrFacts) -> bool:
+    """The PR's newest Lab line names this exact head."""
+    return p.lab_line is not None and p.lab_line.named_head == p.head_sha
+
+
 def _refresh_stale_cancelled(
     t: _Tick, p: ModelLandingPrFacts, rec: ModelLandingPrRecord
 ) -> None:
     """One update-branch per head, at most ``max_stale_refreshes`` per PR; never a worker.
 
-    A merge-queue base takes none (OMN-20497): the PR is named degraded at once.
+    A merge-queue base takes none (OMN-20497): the PR is named degraded at once. Nor does a head its newest Lab line
+    names (OMN-27903): no check of it failed, so no base repair allows a new head, which would void the Lab line.
     """
     if p.head_sha in rec.update_heads:  # refreshed already: wait for the new head
         return
-    if p.merge_queue or rec.stale_refreshes >= t.facts.policy.max_stale_refreshes:
+    if (
+        p.merge_queue
+        or _carries_lab_line(p)
+        or rec.stale_refreshes >= t.facts.policy.max_stale_refreshes
+    ):
         t.degraded.append(
             ModelLandingDegraded(
                 reason=EnumLandingDegradedReason.STALE_REFRESH_EXHAUSTED,
@@ -2039,12 +2049,16 @@ def _red_from_older_base(t: _Tick, p: ModelLandingPrFacts) -> bool:
     red that is neither green nor red on the base is unread, the PR's own. A repo
     whose base head or green checks are unread, a conflicting head and a head
     with a red of its own keep the worker path.
+
+    A head its newest Lab line names is red from its base only with ``base_repaired``
+    (OMN-27903): the update makes a new head, which voids the Lab line.
     """
     if (
         p.ci is not EnumLandingCi.RED
         or not p.lacks_base_head
         or p.merge_state is EnumLandingMergeState.CONFLICTING
         or p.red_class is not EnumLandingRedClass.PRODUCT
+        or (_carries_lab_line(p) and not p.base_repaired)
     ):
         return False
     repo = repo_of(p.pr)

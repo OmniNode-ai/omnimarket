@@ -166,6 +166,14 @@ work_ledger_query:
     # at 2 each new shape evicted the one asked next, so every read on dev logged path=rebuilt and
     # the append path never ran. The overlay field rows_window_cache_max_read_windows replaces it.
     max_read_windows: 16
+  # Each caller's share (OMN-24239): one lane reading single tickets over long windows, up to six at
+  # a time, held every slot and pushed other callers' held windows out. A caller is the lane in the
+  # request's sender. A read past this many in flight for one caller is answered
+  # caller_share_exceeded at once; point queries are not counted, window-digest and repo-rows reads are.
+  # It is below consume_concurrency, which the loader enforces, so one caller never holds every slot. A full
+  # cache of held windows drops the oldest copy of the caller that holds the most.
+  caller_share:
+    max_reads_in_flight: 2
   # A latest-state query with no page_size reads this many entries (OMN-23606): entries are small, so the
   # default page is larger than a point query's, and the answer bound below still refuses an answer over it.
   latest_default_page_size: 1000

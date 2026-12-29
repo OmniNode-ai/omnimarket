@@ -60,7 +60,7 @@ def _classify_topic(topic: str) -> tuple[str, str]:
         return "ROUTING", service
     if action == "inference-response":
         return "INFERENCE", service
-    if action in {"quality-gate-result", "delegation-judge-verdict"}:
+    if action.startswith("quality-gate-") or action == "delegation-judge-verdict":
         return "EVALUATION", service
     if (
         "delegation" in action

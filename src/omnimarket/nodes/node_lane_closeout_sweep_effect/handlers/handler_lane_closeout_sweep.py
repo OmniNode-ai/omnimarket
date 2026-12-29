@@ -268,22 +268,61 @@ class HandlerLaneCloseoutSweep:
         root = Path(request.settings.receipts_root).expanduser()
         if not root.is_dir():
             return ()
+        memo_path = Path(request.state_dir) / "receipts-final.txt"
+        remembered: set[str] = set()
+        try:
+            remembered = {
+                line.strip()
+                for line in memo_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            }
+        except OSError:
+            remembered = set()
+        initial_remembered = set(remembered)
+        seen: set[str] = set()
+        newly = 0
         lost: list[str] = []
         for path in sorted(root.glob("*/rlane-*.json")) + sorted(
             root.glob("rlane-*.json")
         ):
             if path.name.endswith(_RECEIPT_SKIP) or path.is_symlink():
                 continue
+            relative = path.relative_to(root).as_posix()
+            seen.add(relative)
+            if relative in remembered:
+                continue
             try:
                 body = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
+                continue
+            if isinstance(body, dict) and body.get("final") is True:
+                remembered.add(relative)
+                newly += 1
+                if not request.read_only and newly % 500 == 0:
+                    self._write_receipt_memo(memo_path, remembered)
                 continue
             if not self._receipt_lost(request, body):
                 continue
             lost.append(str(body.get("run_id") or path.stem))
             if not request.read_only:
                 self._end_receipt(path, body)
+        if not request.read_only:
+            kept = remembered & seen
+            if newly or kept != initial_remembered:
+                self._write_receipt_memo(memo_path, kept)
         return tuple(lost)
+
+    @staticmethod
+    def _write_receipt_memo(memo_path: Path, entries: set[str]) -> None:
+        try:
+            memo_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = memo_path.with_name(memo_path.name + ".tmp")
+            tmp_path.write_text(
+                "".join(f"{entry}\n" for entry in sorted(entries)), encoding="utf-8"
+            )
+            tmp_path.replace(memo_path)
+        except OSError:
+            pass
 
     def _receipt_lost(
         self, request: ModelLaneCloseoutSweepRequest, body: object

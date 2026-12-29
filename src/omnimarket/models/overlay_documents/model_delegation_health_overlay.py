@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Model the settings store validates the delegation health overlay through.
 
-``required_local_model`` is the local model the delegation routing document names under the operator ruling: the first
-ordinary rung of the required tier must name it, and ``read_ruled_model`` in the local rung ruling tick reads it from this
-document. A model name is a setting, never a contract literal. No secret lives here.
+``required_local_model`` is the ruled local model name. The local rung tick does not read it: that check judges each
+route against the model the route declares. A model name is a setting, never a contract literal. No secret lives here.
 """
 
 from __future__ import annotations

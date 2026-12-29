@@ -81,6 +81,8 @@ metadata:
   transport_type: kafka
 
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/handlers/handler_harness_eval.py
   command_topic: onex.cmd.omnimarket.delegation-gate-eval-requested.v1
 
 externally_consumed_topics:

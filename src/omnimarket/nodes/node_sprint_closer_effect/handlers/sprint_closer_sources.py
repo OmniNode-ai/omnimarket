@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -19,7 +21,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from importlib import resources
@@ -135,8 +137,13 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelMergedChange,
     ModelSprintCloserLimits,
     ModelSprintCloserPlan,
+    ModelTicketChoice,
+    ModelTicketChoiceRequest,
     ModelTicketEvidence,
+    ModelTicketListRead,
+    ModelTicketListReadRequest,
     ModelTicketOutcome,
+    ModelTicketSelection,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.lab_pass_receipts import (
     build_runtime_receipts,
@@ -367,18 +374,33 @@ def _error_name(exc: BaseException) -> str:
 LIMITS_RECORD = "sprint_closer_limits"
 
 
-def read_closer_limits() -> ModelSprintCloserRunLimits:
-    """The closer's limits, read now; :class:`LimitsUnreadError` names what was not read."""
-    return read_limits(LIMITS_RECORD, ModelSprintCloserRunLimits)
+def read_closer_limits(*, own_reader: bool = False) -> ModelSprintCloserRunLimits:
+    """The closer's limits; :class:`LimitsUnreadError` names what was not read.
+
+    ``own_reader`` reads the store now, as a run's start does (OMN-28660); without it the process's earlier read answers.
+    """
+    return read_limits(LIMITS_RECORD, ModelSprintCloserRunLimits, own_reader=own_reader)
+
+
+class ProtocolTicketListRead(Protocol):
+    """The handler that reads the hourly ticket list."""
+
+    def handle(self, request: ModelTicketListReadRequest) -> ModelTicketListRead: ...
+
+
+class ProtocolTicketChoice(Protocol):
+    """The handler that chooses a run's tickets from the list."""
+
+    def handle(self, request: ModelTicketChoiceRequest) -> ModelTicketChoice: ...
 
 
 class ProtocolSprintCloserSources(Protocol):
     publish_max_attempts: int
 
     def ticket_read_limits(self) -> ModelSprintCloserLimits: ...
-    def start_run(self) -> ModelSprintCloserRunLimits: ...
+    def start_run(self, *, own_reader: bool = False) -> ModelSprintCloserRunLimits: ...
 
-    def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]: ...
+    def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection: ...
 
     def run_ticket(
         self, plan: ModelSprintCloserPlan, ticket_id: str
@@ -418,10 +440,12 @@ class TicketReadOrder:
             return {}
         return cast(dict[str, int], json.loads(path.read_text(encoding="utf-8")))
 
-    def order(self, ticket_ids: list[str]) -> list[str]:
+    def numbers(self) -> dict[str, int]:
+        """The number to sort each ticket by: an unread one below zero, so it precedes a ticket with no number (zero)."""
         numbers = self._numbers()
         unread = self._unread()
-        return sorted(ticket_ids, key=lambda i: (i not in unread, numbers.get(i, 0)))
+        above = max(numbers.values(), default=0) + 1
+        return numbers | {i: numbers.get(i, 0) - above for i in unread}
 
     def _unread(self) -> dict[str, int]:
         """Each unread ticket and the number its refused read took."""
@@ -452,7 +476,7 @@ class TicketReadOrder:
 class ProtocolCriterionReadings(Protocol):
     """The publications of lab readings, as ``integration_rows`` hands over integration rows."""
 
-    def __call__(self) -> Sequence[bytes]: ...
+    def __call__(self, window_s: float) -> Sequence[bytes]: ...
 
 
 class ProtocolNodeRunner(Protocol):
@@ -634,16 +658,6 @@ class LinearTicketNode:
             return {}
         return cast(dict[str, str], json.loads(path.read_text(encoding="utf-8")))
 
-    def open_issue_ids(self, project_id: str) -> list[str]:
-        out = self.run(
-            {
-                "operation": "list_open",
-                "project": project_id,
-                "idempotency_key": f"{project_id}:list_open",
-            }
-        )
-        return sorted(str(i) for i in cast(list[object], out["candidate_ids"]))
-
     def read_issue(self, ticket_id: str) -> LinearIssue:
         out = self._request("read", ticket_id)
         last = self._comments().get(ticket_id)
@@ -776,9 +790,12 @@ class LiveSprintCloserSources:
     linear: LinearTicketNode
     dod: DodVerifyCall
     # Reads what the floor_integration_rows snapshot topic holds; None where the host declares no projection read.
-    integration_rows: Callable[[], Sequence[bytes]] | None = None
+    # Each of the three projection reads is given the read time of the activity that asks (OMN-28660).
+    integration_rows: Callable[[float], Sequence[bytes]] | None = None
     # Reads the receipts lab hosts published and the requests they answer; None: no source of records is declared.
-    recorded_runs: Callable[[], tuple[Sequence[bytes], Sequence[bytes]]] | None = None
+    recorded_runs: Callable[[float], tuple[Sequence[bytes], Sequence[bytes]]] | None = (
+        None
+    )
     # Reads the stored lab readings; None: no source of readings is declared.
     criterion_readings: ProtocolCriterionReadings | None = None
     # Puts a finished run's list of owed readings on the bus; None: no publisher is declared.
@@ -786,7 +803,11 @@ class LiveSprintCloserSources:
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
     pr_state: Callable[[], Mapping[str, object] | None] | None = None
     overlay: ModelCloseoutScopeOverlay | None = None
-    # None: tickets are read in the order Linear lists them.
+    # The hourly ticket list: its folder and the two handlers that read and choose from it. Unwired, no ticket is read.
+    ticket_list_dir: str | None = None
+    ticket_list: ProtocolTicketListRead | None = None
+    ticket_choice: ProtocolTicketChoice | None = None
+    # None: tickets are read in the order of their ids.
     read_order: TicketReadOrder | None = None
     # Asked before any Done; None: nothing answers, so no ticket is set Done.
     closeout: ProtocolCloseoutDecision | None = None
@@ -797,31 +818,58 @@ class LiveSprintCloserSources:
     )
     # The stored time limits of a ticket read, read when asked; a value not stored refuses.
     ticket_read_limits: Callable[[], ModelSprintCloserLimits] = read_ticket_read_limits
-    # Reads the stored limits; called at the start of every run, never at construction.
-    limits_reader: Callable[[], ModelSprintCloserRunLimits] = field(
-        default=lambda: read_closer_limits()
+    # Reads the stored limits, never at construction; True asks for a reader of its own.
+    limits_reader: Callable[[bool], ModelSprintCloserRunLimits] = field(
+        default=lambda own_reader: read_closer_limits(own_reader=own_reader)
     )
-    # The limits of the latest run; None until one has read them.
+    # In the shared sources: the limits of the latest started run, read by the worker's slot width only. In an
+    # activity's copy: the limits that activity enforces. None until read.
     limits: ModelSprintCloserRunLimits | None = None
+    # Orders run starts, so the one that began last holds ``limits`` whatever order their reads end in.
+    _start_lock: threading.Lock = field(
+        default_factory=threading.Lock, repr=False, compare=False
+    )
+    _starts: Iterator[int] = field(
+        default_factory=itertools.count, repr=False, compare=False
+    )
+    _published_start: int | None = field(default=None, repr=False, compare=False)
 
-    def use_limits(self, limits: ModelSprintCloserRunLimits) -> None:
-        """Hand a run's limits to the readers that enforce them."""
-        self.limits = limits
+    def start_run(self, *, own_reader: bool = False) -> ModelSprintCloserRunLimits:
+        """A run's start: read the limits and publish them; raises before anything is read of a ticket.
+
+        No verifier, ticket call or projection reader is changed: each activity enforces the limits of its own plan.
+        """
+        with self._start_lock:
+            start = next(self._starts)
+        limits = self.limits_reader(own_reader)
+        with self._start_lock:
+            if self._published_start is None or start > self._published_start:
+                self._published_start, self.limits = start, limits
+        return limits
+
+    def _for_activity(
+        self, limits: ModelSprintCloserRunLimits
+    ) -> LiveSprintCloserSources:
+        """A copy of these sources that enforces ``limits``; a run that starts meanwhile changes nothing of it.
+
+        The copy's verifier keeps its own verdict states; its ticket calls share the comment file's lock.
+        """
+        # Shallow copies: every collaborator a field does not name here stays the one the shared sources hold.
+        mine = copy.copy(self)
+        mine.limits = limits
         if isinstance(self.dod, DodVerifyCall):
-            self.dod.timeout_seconds = limits.verify_timeout_s
-            self.dod.child_env = {
-                **(self.dod.child_env or {}),
+            dod = mine.dod = copy.copy(self.dod)
+            dod.timeout_seconds = limits.verify_timeout_s
+            dod.child_env = {
+                **(dod.child_env or {}),
                 "DOD_VERIFY_CHECK_TIMEOUT_S": str(limits.check_timeout_s),
             }
+            dod.states = {}
         run = getattr(self.linear, "run", None)
         if isinstance(run, BusTicketCall):
-            run.timeout_seconds = limits.ticket_call_timeout_s
-
-    def start_run(self) -> ModelSprintCloserRunLimits:
-        """Read the limits from the store and use them; raises before anything is read of a ticket."""
-        limits = self.limits_reader()
-        self.use_limits(limits)
-        return limits
+            linear = mine.linear = copy.copy(self.linear)
+            linear.run = replace(run, timeout_seconds=limits.ticket_call_timeout_s)
+        return mine
 
     def _pr_facts(
         self, ticket_id: str, state: Mapping[str, object] | None
@@ -837,8 +885,9 @@ class LiveSprintCloserSources:
         """The projection's publications, or why they could not be read; a refused read never fails the ticket."""
         if self.integration_rows is None:
             return None, None
+        assert self.limits is not None  # an activity's copy holds them
         try:
-            return self.integration_rows(), None
+            return self.integration_rows(self.limits.projection_read_timeout_s), None
         except Exception as exc:
             logger.warning(
                 "%s: integration rows unreadable: %s: %s",
@@ -860,8 +909,12 @@ class LiveSprintCloserSources:
         readings: tuple[ModelCriterionReading, ...] | None = None
         error: str | None = None
         if self.criterion_readings is not None:
+            assert self.limits is not None
             try:
-                readings = read_criterion_readings(ticket_id, self.criterion_readings())
+                readings = read_criterion_readings(
+                    ticket_id,
+                    self.criterion_readings(self.limits.projection_read_timeout_s),
+                )
             except Exception as exc:
                 logger.warning(
                     "%s: lab readings unreadable: %s: %s",
@@ -890,8 +943,13 @@ class LiveSprintCloserSources:
         if self.recorded_runs is None:
             error = "no source of records is declared"
         else:
+            assert self.limits is not None
             try:
-                runs = read_recorded_runs(ticket_id, checks, *self.recorded_runs())
+                runs = read_recorded_runs(
+                    ticket_id,
+                    checks,
+                    *self.recorded_runs(self.limits.projection_read_timeout_s),
+                )
             except Exception as exc:
                 logger.warning(
                     "%s: recorded runs unreadable: %s: %s",
@@ -936,15 +994,35 @@ class LiveSprintCloserSources:
             raise RuntimeError("no publisher of the owed readings list is declared")
         self.readings_owed_publisher(owed)
 
-    def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
+    def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection:
+        # A plan with no limits reads the process's earlier answer: it is not a run's start, and unread limits refuse here.
         if plan.limits is None:
-            self.start_run()
-        else:
-            self.use_limits(plan.limits)
+            self.limits_reader(False)
         if plan.ticket_ids:
-            return list(plan.ticket_ids)
-        ids = self.linear.open_issue_ids(plan.project_id)
-        return self.read_order.order(ids) if self.read_order else ids
+            return ModelTicketSelection(ticket_ids=plan.ticket_ids)
+        if (
+            self.ticket_list is None
+            or self.ticket_choice is None
+            or self.ticket_list_dir is None
+        ):
+            return ModelTicketSelection(list_unread="no ticket list is wired")
+        read = self.ticket_list.handle(
+            ModelTicketListReadRequest(folder=self.ticket_list_dir)
+        )
+        if read.snapshot is None:
+            return ModelTicketSelection(list_unread=read.unread)
+        choice = self.ticket_choice.handle(
+            ModelTicketChoiceRequest(
+                snapshot=read.snapshot,
+                read_numbers=self.read_order.numbers() if self.read_order else {},
+            )
+        )
+        return ModelTicketSelection(
+            ticket_ids=choice.ticket_ids,
+            listed=choice.listed,
+            left_out=choice.left_out,
+            list_read_at=read.written_at,
+        )
 
     def _read_checks(
         self, plan: ModelSprintCloserPlan, ticket_id: str, started: float
@@ -1075,10 +1153,13 @@ class LiveSprintCloserSources:
     def run_ticket(
         self, plan: ModelSprintCloserPlan, ticket_id: str
     ) -> ModelTicketOutcome:
-        if plan.limits is None:
-            self.start_run()
-        else:
-            self.use_limits(plan.limits)
+        mine = self._for_activity(plan.limits or self.limits_reader(False))
+        return mine.judge_ticket(plan, ticket_id)
+
+    def judge_ticket(
+        self, plan: ModelSprintCloserPlan, ticket_id: str
+    ) -> ModelTicketOutcome:
+        """Read, judge and write one ticket with these sources' own limits: ``run_ticket`` calls it on its copy."""
         started = time.monotonic()
         # Numbered before the read, so a ticket whose activity fails does not stay first.
         order = self._marked_order(plan)
@@ -1326,16 +1407,11 @@ def live_sources_from_env(
     *,
     closeout_node: ProtocolCloseoutNode | None = None,
     verifier_receipt: VerifierReceipt | None = None,
+    ticket_list: ProtocolTicketListRead | None = None,
+    ticket_choice: ProtocolTicketChoice | None = None,
 ) -> LiveSprintCloserSources:
     def setting(name: str) -> str:
         return os.environ.get(name, "").strip() or _contract_default(name)
-
-    def window() -> float:
-        if sources.limits is None:
-            raise RuntimeError(
-                f"the projection read time of {LIMITS_RECORD} was not read"
-            )
-        return sources.limits.projection_read_timeout_s
 
     topic = setting("ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC")
     bus_lane = setting("ONEX_SPRINT_CLOSER_BUS_LANE")
@@ -1347,16 +1423,16 @@ def live_sources_from_env(
         )
     )
 
-    def read_rows() -> Sequence[bytes]:
+    def read_rows(window_s: float) -> Sequence[bytes]:
         return read_integration_publications(
             topic=topic,
             bus_lane=bus_lane,
             kafka_bootstrap=bootstrap,
             root=workspace_root(os.environ),
-            window_s=window(),
+            window_s=window_s,
         )
 
-    def read_readings() -> Sequence[bytes]:
+    def read_readings(window_s: float) -> Sequence[bytes]:
         (rows,) = read_every_record(
             lambda: open_lane_bus(
                 bus="kafka",
@@ -1365,7 +1441,7 @@ def live_sources_from_env(
                 root=workspace_root(process_environment()),
             ),
             (setting("ONEX_SPRINT_CLOSER_CRITERION_READINGS_TOPIC"),),
-            window(),
+            window_s,
         )
         return rows
 
@@ -1418,7 +1494,7 @@ def live_sources_from_env(
 
         asyncio.run(asyncio.wait_for(publish(), timeout_s))
 
-    def read_runs() -> tuple[Sequence[bytes], Sequence[bytes]]:
+    def read_runs(window_s: float) -> tuple[Sequence[bytes], Sequence[bytes]]:
         receipts, requests = read_every_record(
             lambda: open_lane_bus(
                 bus="kafka",
@@ -1427,7 +1503,7 @@ def live_sources_from_env(
                 root=workspace_root(process_environment()),
             ),
             record_topics(),
-            window(),
+            window_s,
         )
         return receipts, requests
 
@@ -1445,6 +1521,11 @@ def live_sources_from_env(
         criterion_readings=read_readings,
         pr_state=read_pr_state,
         overlay=overlay,
+        ticket_list_dir=str(
+            home_root / str(_declared_closer_setting("ticket_list_dir"))
+        ),
+        ticket_list=ticket_list,
+        ticket_choice=ticket_choice,
         read_order=TicketReadOrder(state_dir),
         closeout=closeout,
     )
