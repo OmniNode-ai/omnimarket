@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# The open run reader of the function generation loop (OMN-28637). Exemplar: node_function_generation_test_effect.
+name: "node_function_generation_open_run_read_effect"
+contract_name: "node_function_generation_open_run_read_effect"
+node_name: "node_function_generation_open_run_read_effect"
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: "EFFECT_GENERIC"
+lifecycle: experimental
+description: >
+  Reads one page of the stored function generation runs, in key order after a stored position, and names those
+  that are open. A runtime tick's page request reads at most the stored page size; nothing is written.
+input_model:
+  name: "ModelGenerationPageDue"
+  module: "omnimarket.models.function_generation"
+output_model:
+  name: "ModelGenerationOpenRunsFound"
+  module: "omnimarket.models.function_generation"
+terminal_event: "onex.evt.omnimarket.function-generation-open-runs-found.v1"
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  runtime_profiles:
+    - main
+runtime_profiles:
+  - main
+settings:
+  record: node_function_generation_open_run_read_effect
+  keys:
+    - name: page_size
+      type: int
+      unit: rows
+      description: "Stored run rows one tick reads at most while looking for open runs."
+    - name: database_url_secret_ref
+      type: str
+      unit: secret reference
+      description: "Where the address of the database that holds the stored runs is found."
+db_io:
+  db_tables:
+    # The reducer's state_io table (OMN-28423); this node only reads it.
+    - name: function_generation_workflow_state
+      database_ref: omnibase_infra
+      schema: public
+      migration: "omnibase_infra/docker/migrations/forward/121_create_rsd_workflow_state_tables.sql"
+      access: read
+      role: function_generation_workflow_state
+event_bus:
+  version: {major: 1, minor: 0, patch: 0}
+  subscribe_topics:
+    - onex.evt.omnimarket.function-generation-page-due.v1
+  publish_topics:
+    - onex.evt.omnimarket.function-generation-open-runs-found.v1
+published_events:
+  - event_type: "GenerationOpenRunsFound"
+    topic: onex.evt.omnimarket.function-generation-open-runs-found.v1
+    description: "The open runs of one page, and the position of the next."
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-page-due.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-page-due.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-open-runs-found.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-open-runs-found.v1, operation: DESCRIBE}
+handler_routing:
+  routing_strategy: "payload_type_match"
+  handlers:
+    - operation: "function_generation.read_open_runs"
+      message_category: "event"
+      handler:
+        name: "HandlerFunctionGenerationOpenRunRead"
+        module: "omnimarket.nodes.node_function_generation_open_run_read_effect.handlers.handler_function_generation_open_run_read"
+      event_model:
+        name: "ModelGenerationPageDue"
+        module: "omnimarket.models.function_generation"
+      topic: onex.evt.omnimarket.function-generation-page-due.v1
+metadata:
+  # The handler reads the stored runs with its own database connection (see db_io).
+  transport_type: database
+  description: "Function generation open run reader."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-27"
+  tags:
+    - effect
+    - code-generation
+  related_tickets:
+    - "OMN-28637"
