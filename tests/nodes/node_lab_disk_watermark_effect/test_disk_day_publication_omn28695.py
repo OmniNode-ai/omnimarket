@@ -31,11 +31,13 @@ from omnimarket.models.work_ledger_append import (
     ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
 )
-from omnimarket.nodes.node_lab_disk_watermark_effect.handlers import disk_day
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers import (
+    disk_day,
+    handler_lab_disk_watermark,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
     HandlerLabDiskWatermark,
     Usage,
-    disk_day_identity,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import (
     InodeUsage,
@@ -584,7 +586,9 @@ def test_fixed_request_id_is_sent_as_asked_beside_an_outstanding_random_one(
 def test_fixed_request_id_is_sent_as_asked_when_the_disk_day_made_it(
     tmp_path: Path,
 ) -> None:
-    made, _stamp = disk_day_identity("scope", "lane-a", "OMN-28174", DAY, 10)
+    made, _stamp = handler_lab_disk_watermark.disk_day_identity(
+        "scope", "lane-a", "OMN-28174", DAY, 10
+    )
     request = _request(uuid.UUID(made))
 
     assert outbox.first_attempt(tmp_path / "state", request) == request
