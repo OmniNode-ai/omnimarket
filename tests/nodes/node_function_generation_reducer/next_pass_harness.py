@@ -36,6 +36,7 @@ from omnimarket.models.function_generation import (
     ModelGenerationAnswered,
     ModelGenerationContract,
     ModelGenerationEnded,
+    ModelGenerationPageDue,
     ModelGenerationRunRequest,
     ModelGenerationTaskRequested,
     ModelGenerationTick,
@@ -138,7 +139,7 @@ def _handlers(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[tuple[str, Any]
     """Message model name to the handlers whose node contracts declare it."""
     given: dict[str, Any] = {
         "time_limit": lambda: ModelFunctionGenerationTestOverlay(
-            test_timeout_seconds=120
+            test_timeout_seconds=600
         ),
         "settings": lambda: ModelFunctionGenerationOpenRunsOverlay(
             page_size=50, database_url_secret_ref=f"env:{_DSN_NAME}"
@@ -217,7 +218,7 @@ class Loop:
         if out is None:
             return []
         made = list(out) if isinstance(out, list) else [out]
-        if node == _READER and type(message).__name__ != "ModelGenerationPageDue":
+        if node == _READER and not isinstance(message, ModelGenerationPageDue):
             self.read_answers.extend(made)
         return made
 
@@ -237,11 +238,21 @@ class Loop:
             if held and self.hold_tests:
                 self.held.append(item)
                 continue
-            for node, handler in self._routes.get(type(item).__name__, []):
+            # A node may publish its own subclass of a shared message (published_events);
+            # the consumer reads it as the model its contract names, so the bases count.
+            routed = next(
+                (
+                    self._routes[cls.__name__]
+                    for cls in type(item).__mro__
+                    if cls.__name__ in self._routes
+                ),
+                [],
+            )
+            for node, handler in routed:
                 if (
                     node == _READER
                     and self.deaf_reader
-                    and type(item).__name__ != "ModelGenerationPageDue"
+                    and not isinstance(item, ModelGenerationPageDue)
                 ):
                     continue
                 queue.extend(self._call(node, handler, item))

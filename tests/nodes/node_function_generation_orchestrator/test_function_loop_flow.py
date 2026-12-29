@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 from omnibase_infra.enums import EnumMessageCategory
+from pydantic import BaseModel
 
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
@@ -210,6 +211,10 @@ def test_the_reducer_publishes_its_three_events_on_their_declared_topics() -> No
     assert sorted(declared.values()) == sorted(_REDUCER["event_bus"]["publish_topics"])
 
 
+def _given(message: BaseModel) -> tuple[str, dict[str, object]]:
+    return type(message).__name__.removeprefix("Model"), message.model_dump()
+
+
 def test_next_part_starts_only_by_passing_what_it_was_given() -> None:
     orchestrator = HandlerFunctionGenerationOrchestrator(limits=lambda: None)
     request = run_request()
@@ -240,7 +245,11 @@ def test_next_part_starts_only_by_passing_what_it_was_given() -> None:
         for _ in range(2):
             sent = orchestrator.handle(state)
             receipts = [m for m in sent if isinstance(m, ModelGenerationCallSent)]
-            assert sent == [*receipts, *emissions]
+            # The node returns its own class for each: the same kind and the same values.
+            assert sent[: len(receipts)] == receipts
+            assert [_given(m) for m in sent[len(receipts) :]] == [
+                _given(e) for e in emissions
+            ]
             assert [r.call_id for r in receipts] == [
                 e.correlation_id
                 for e in emissions

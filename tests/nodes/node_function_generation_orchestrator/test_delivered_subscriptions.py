@@ -97,7 +97,7 @@ def test_every_answer_of_the_model_reaches_the_loop() -> None:
     names: dict[str, str] = {}
     while left and not ended:
         for m in left:
-            if type(m).__name__ == "ModelGenerationTaskRequested":
+            if type(m).__name__.removeprefix("Model") == "GenerationTaskRequested":
                 names[str(m.task_correlation_id)] = m.function
         item = left.pop(0)
         if isinstance(item, ModelGenerationEnded):
