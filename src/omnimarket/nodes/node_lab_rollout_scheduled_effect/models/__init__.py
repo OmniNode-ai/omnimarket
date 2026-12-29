@@ -18,6 +18,16 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_branch_
     ModelLabBranchPin,
     ModelLabBranchWorkload,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_roll_gate import (
+    LEAVE_OUT_FLAG,
+    ModelLabMemberHold,
+    ModelLabMemberHolds,
+    ModelLabRollDay,
+    ModelLabRollGateRequest,
+    ModelLabRollGateResult,
+    ModelRecordWriterMoveRequest,
+    ModelRecordWriterMoveResult,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_roll_wait import (
     ModelLabRollWait,
 )
@@ -39,6 +49,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_record_prov
 )
 
 __all__: list[str] = [
+    "LEAVE_OUT_FLAG",
     "EnumBranchDeployVerdict",
     "EnumRolloutVerdict",
     "ModelCronJobPin",
@@ -49,6 +60,11 @@ __all__: list[str] = [
     "ModelLabBranchDeployResult",
     "ModelLabBranchPin",
     "ModelLabBranchWorkload",
+    "ModelLabMemberHold",
+    "ModelLabMemberHolds",
+    "ModelLabRollDay",
+    "ModelLabRollGateRequest",
+    "ModelLabRollGateResult",
     "ModelLabRollWait",
     "ModelLabRolloutSettings",
     "ModelMergedChange",
@@ -56,6 +72,8 @@ __all__: list[str] = [
     "ModelProvenBuild",
     "ModelRecordProvenBuildRequest",
     "ModelRecordProvenBuildResult",
+    "ModelRecordWriterMoveRequest",
+    "ModelRecordWriterMoveResult",
     "ModelRolloutCheck",
     "ModelRolloutStatusRow",
 ]

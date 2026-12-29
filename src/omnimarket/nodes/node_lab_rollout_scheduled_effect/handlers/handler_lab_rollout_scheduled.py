@@ -33,6 +33,11 @@ A recorded roll hold names the commit the namespace waits for, its owner and its
 nothing and the runtime row still counts every missing change and names the hold. The run removes the hold once the newest
 build holds the commit or the hold expires, and rolls as usual. A record that does not load applies nothing and is a
 failed run (OMN-27589).
+
+A recorded member hold keeps one member on its image until it expires: that member takes no part in any read, apply or
+rollback of the run. A due roll then passes the gate (handler_lab_roll_gate): the daily window, one start a day and no
+delegation run in flight; a roll that waits applies nothing and the next tick asks again. After the check passed the
+work record writer moves to the same build, last and alone; if it does not come up it goes back and the run is failed.
 """
 
 from __future__ import annotations
@@ -70,10 +75,14 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelCronJobPin,
     ModelFailedRollAlarmRequest,
     ModelLabBranchPin,
+    ModelLabMemberHold,
+    ModelLabRollDay,
+    ModelLabRollGateRequest,
     ModelLabRolloutSettings,
     ModelMergedChange,
     ModelPinAlarm,
     ModelProvenBuild,
+    ModelRecordWriterMoveRequest,
     ModelRolloutStatusRow,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_rollout_ports import (
@@ -545,6 +554,16 @@ class HandlerLabRolloutScheduled:
                 f"no roll; branch pin {pinned.tag} holds {pinned.namespace} until"
                 f" {pinned.until.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}",
             )
+        holds: tuple[ModelLabMemberHold, ...] = ()
+        scheduled = ports.scheduled
+        if scheduled is not None:
+            try:
+                holds = scheduled.holds.load(now)
+            except (OSError, ValueError) as exc:
+                detail = f"the member hold record could not be read: {type(exc).__name__}; nothing was changed"
+                if not self._write_unrolled(overlay, detail):
+                    detail += "; no STATUS row written"
+                return self._event(request, "failed", detail)
         try:
             tags = ports.registry.read_tags()
         except Exception as exc:
@@ -610,6 +629,24 @@ class HandlerLabRolloutScheduled:
             return self._event(
                 request, "completed", f"no roll; newest={decision.newest_tag}"
             )
+        day = None
+        if scheduled is not None:
+            gate = scheduled.gate.handle(
+                ModelLabRollGateRequest(
+                    namespace=overlay.namespace, now=now, holds=holds
+                )
+            )
+            if gate.day is None:
+                self._wait_note = f"; {gate.reason}"
+                if not gate.failed:
+                    return self._event(request, "completed", f"no roll; {gate.reason}")
+                detail = f"no roll; {gate.reason}; nothing was changed"
+                if not self._write_row(
+                    overlay, roll, EnumRolloutVerdict.FAILED, detail
+                ):
+                    detail += "; the STATUS row was not written"
+                return self._event(request, "failed", detail)
+            day = gate.day
         try:
             readiness = ports.workloads.read_readiness(overlay.namespace)
         except Exception as exc:
@@ -628,6 +665,15 @@ class HandlerLabRolloutScheduled:
                 detail += "; the STATUS row was not written"
             return self._event(request, "failed", detail)
         factory_image, factory_note = self._factory_image(ports, overlay.namespace)
+        if scheduled is not None and day is not None:
+            try:
+                scheduled.day.write(ModelLabRollDay(day=day, started_at=self._clock()))
+            except OSError as exc:
+                return self._event(
+                    request,
+                    "failed",
+                    f"no roll; the day's start could not be recorded: {type(exc).__name__}; nothing was changed",
+                )
         try:
             if factory_image is None:
                 ports.applier.apply(roll)
@@ -637,6 +683,8 @@ class HandlerLabRolloutScheduled:
             # Raised while the images are resolved, before the apply command runs: nothing changed, so
             # there is nothing to roll back.
             detail = f"the roll to {roll.to_tag} was refused before it applied: {exc}; nothing was changed"
+            if scheduled is not None and day is not None:
+                scheduled.day.write(None)
             if not self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail):
                 detail += "; the STATUS row was not written"
             return self._event(request, "failed", detail)
@@ -691,6 +739,21 @@ class HandlerLabRolloutScheduled:
         detail = f"rolled {roll.from_tag} -> {roll.to_tag}"
         if factory_note:
             detail = f"{detail}; {factory_note}"
+        for held_member in holds:
+            until = held_member.expires_at.astimezone(UTC).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+            detail = f"{detail}; kept {held_member.member} held by {held_member.owner} until {until}"
+        writer_note, writer_moved = self._move_record_writer(ports, overlay, roll)
+        if writer_note:
+            detail = f"{detail}; {writer_note}"
+        if not writer_moved:
+            wrote = self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail)
+            return self._event(
+                request,
+                "failed",
+                detail if wrote else f"{detail}; no STATUS row written",
+            )
         if self._left_behind(overlay, roll, tags, now):
             self._write_hold(ports, roll)
             detail = (
@@ -712,6 +775,28 @@ class HandlerLabRolloutScheduled:
                 f"{detail}; the STATUS row was not written: {type(exc).__name__}",
             )
         return self._event(request, "completed", detail)
+
+    def _move_record_writer(
+        self,
+        ports: LabRolloutPorts,
+        overlay: ModelLabRolloutSettings,
+        roll: ModelRoll,
+    ) -> tuple[str, bool]:
+        """What the record writer's move did, and False when it failed; it runs after every other step of the roll."""
+        if ports.scheduled is None:
+            return "", True
+        writer = ports.scheduled.writer
+        try:
+            request = ModelRecordWriterMoveRequest(
+                namespace=overlay.namespace, tag=roll.to_tag
+            )
+            return writer.handle(request).note, True
+        except Exception as exc:
+            return (
+                f"the record writer {writer.name} did not move:"
+                f" {type(exc).__name__}{self._named(exc)}",
+                False,
+            )
 
     @staticmethod
     def _admissible(

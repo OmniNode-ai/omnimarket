@@ -43,6 +43,16 @@ in_process_handlers:
     handler:
       module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_failed_roll_alarm
       class: HandlerFailedRollAlarm
+  # What a due roll passes before it starts (config.lab_roll_gate): member holds, the daily window and the drain.
+  roll_gate:
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_roll_gate
+      class: HandlerLabRollGate
+  # The record writer's move, last in a scheduled roll.
+  record_writer_move:
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_record_writer_move
+      class: HandlerRecordWriterMove
   # Manual operation only (lab_rollout.build_only, run by runtime_lab_branch_deploy build-only): no tick, subscription,
   # pin or new writer. Its container binds the build ports, which the auto-wiring cannot supply.
   build_only:
@@ -80,6 +90,7 @@ descriptor:
   timeout_ms: 30000
   side_effects:
     - applies one roll to the lab namespace, rolls it back on a failed check, writes one STATUS row
+    - "after a passed check, kubectl set image on the work record writer alone, put back if it does not come up"
     - "a failed or rolled-back roll posts one alarm per cause to the shared alert channel; the next rolled run writes one alarm_resolved STATUS row"
     - "kubectl set image on a runtime-image workload that the apply left behind and rollout-exceptions does not name"
     - "runtime_lab_rollout_tick --record-running: runs the check and writes the proven-build record; applies nothing"
@@ -133,6 +144,19 @@ config:
     ref: refs/remotes/origin/dev
   # The failed-roll alarm (OMN-27589): the alert library the silent failure alarm sends through, under the registry root
   # (ONEX_ALERT_CHANNEL_LIB names another), and the bound of one send.
+  # What a due roll passes before it starts (OMN-27589). A recorded member hold (member-holds.json in the state directory:
+  # member, owner, expires_at) keeps that member on its image: the apply command is told to leave out the overlay
+  # directory of a member under member_prefix (overlay_dir_prefix plus the rest of its name, beside the apply script),
+  # and the record writer is not moved. A hold on any other workload applies nothing. The roll waits while a Deployment
+  # in drain_deployments has a delegation run in flight, starts at most once in each day's stored window, and after its
+  # check passed moves record_writer_deployment to the same build, alone. The window and how far back the drain reads
+  # are settings-store rows (settings_store below); an unset row applies nothing and names the key.
+  lab_roll_gate:
+    member_prefix: omninode-runtime-dev-bus-
+    overlay_dir_prefix: dev-bus-
+    record_writer_deployment: onex-work-ledger-serve
+    record_writer_container: work-ledger-serve
+    drain_deployments: [omninode-runtime-dev-bus-delegation]
   lab_rollout_alarm:
     alert_channel_library: omniclaude/plugins/onex/hooks/scripts/alert-channel.sh
     send_timeout_seconds: 60
@@ -214,6 +238,10 @@ settings_store:
   # Optional: a comma-separated list of Deployments the lab no longer runs. The readiness read before the apply skips them, so
   # one that lingers unready until its removal is applied holds no roll. Unset or empty skips none.
   retired_deployments: LAB_ROLLOUT_RETIRED_DEPLOYMENTS
+  # The daily roll window, HH:MM-HH:MM in UTC, and how many seconds of a delegation member's log the drain reads for runs
+  # still in flight. Neither has a default: an unset row applies nothing and names the key.
+  roll_window: LAB_ROLLOUT_ROLL_WINDOW
+  drain_log_since_seconds: LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS
   # Optional: the minutes after which a still-open failed-roll episode is posted and sent to its owner again
   # (OMN-28302). Unset means no repeat. The host units do not pass it yet: the store reader refuses to start a unit
   # for a named key the store does not answer for, so it is added to their names once the row is written.
