@@ -24,6 +24,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import re
 import time
 from collections.abc import Callable, Mapping, MutableMapping
@@ -147,6 +148,10 @@ from omnimarket.handlers.delegation_thinking_control import (
     with_thinking_off,
 )
 from omnimarket.handlers.hosted_model_retry import next_customer_retry
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
 from omnimarket.handlers.routing.backend_placement import (
     load_bound_bifrost_placements,
     placement_digest,
@@ -166,6 +171,7 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
     with_backend_reasoning_effort,
 )
 from omnimarket.handlers.routing.measured_correct_ceiling import (
+    CODE_BUDGET_OVERLAY_ID,
     refuse_above_measured_correct_ceiling,
 )
 from omnimarket.handlers.routing.pin_refusal import PIN_REFUSED_CODE
@@ -240,6 +246,7 @@ from omnimarket.models.delegation.wire.model_named_test_run_request import (
     ModelNamedTestRunResult,
     ModelNamedTestSpec,
 )
+from omnimarket.models.model_delegation_code_budget import ModelCodeBudgetOverlay
 from omnimarket.models.model_own_machine import (
     ERROR_OFFLINE,
 )
@@ -1253,10 +1260,18 @@ def _inference_timeout_seconds(workflow: DelegationWorkflowState) -> float:
     """Return the selected backend timeout in seconds, within wire-model bounds.
 
     Never longer than what is left of the request's time limit (OMN-18925).
+    With a stored idle bound the effect cuts a call that delivers no token, so
+    the route's total does not apply and the wire bound stands in its place.
     """
     if workflow.routing_decision is None:
         return 30.0
     timeout = workflow.routing_decision.timeout_ms / 1000.0
+    try:
+        budget = load_store_setting(CODE_BUDGET_OVERLAY_ID, ModelCodeBudgetOverlay)
+    except NodeOverlayNotFoundError:
+        budget = None
+    if budget is not None and budget.stream_idle_bound_s is not None:
+        timeout = math.inf
     seconds_left = _request_seconds_left(workflow.request)
     if seconds_left is not None:
         timeout = min(timeout, seconds_left)
