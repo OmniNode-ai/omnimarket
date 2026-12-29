@@ -14,14 +14,14 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.models.model_linear_snapshot import (
+    ModelLinearSnapshot,
+    ModelSnapshotIssue,
+)
 from omnimarket.nodes.node_factory_floor_compute.handlers.floor_stopped import (
     build_stopped,
 )
 from omnimarket.nodes.node_factory_floor_effect.source_loader import load_linear
-from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
-    ModelLinearSnapshot,
-    ModelSnapshotIssue,
-)
 from tests.nodes.node_factory_floor_compute.test_stopped_lane_child_tickets import (
     CHILD,
     ROOT,
