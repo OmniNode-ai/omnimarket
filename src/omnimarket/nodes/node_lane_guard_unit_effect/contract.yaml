@@ -47,6 +47,12 @@ handler_routing:
   routing_strategy: "operation_match"
   default_handler: "omnimarket.nodes.node_lane_guard_unit_effect.handlers.handler_lane_guard_unit:HandlerLaneGuardUnit"
   handlers:
+    - operation: "write_limit"
+      handler:
+        name: "HandlerWriteLimit"
+        module: "omnimarket.nodes.node_lane_guard_unit_effect.handlers.handler_write_limit"
+      input_model: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_write_limit.ModelWriteLimitRequest"
+      output_model: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_write_limit.ModelWriteLimitResult"
     - operation: "handle"
       handler:
         name: "HandlerLaneGuardUnit"
@@ -80,6 +86,16 @@ published_events:
 externally_consumed_topics:
   - onex.evt.omnimarket.lane-guard-unit-completed.v1
   - onex.evt.omnimarket.lane-guard-unit-failed.v1
+# OMN-28167: how much a lab worker may hold on disk. The limit is the host's row of the settings record
+# lane_write_limit (hosts.{host}.max_bytes); a host with no row has no limit. {cwd} is the folder the worker starts in
+# (its run folder), {lane} its name; $VAR is the worker's own. A new measurement starts once the last is interval_s old:
+# a walk of one worker's folders took 1.5 s at the median and 9 s at the ninth tenth over 82 workers, so 30 s keeps the
+# walk a small share of the time while a fast writer is met within one interval.
+write_limit:
+  settings_overlay_id: lane_write_limit
+  store_snapshot_root: $HOME/.local/state/onex/overlay-store
+  own_paths: ["{cwd}", "{cwd}.ctx", "$OMNI_HOME/omni_worktrees/{lane}"]
+  interval_s: 30
 metadata:
   transport_type: kafka
   ticket: OMN-22192

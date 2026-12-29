@@ -79,6 +79,10 @@ MODE_SCOPE = "systemd-scope"
 MODE_TIMEOUT = "timeout-prlimit"
 MODE_WATCHDOG = "python-watchdog"
 EXIT_USAGE = 64
+# OMN-28167: the worker's write limit. Its launcher puts the request here; the node's handler_write_limit measures and
+# decides, and this program only asks it each turn of its loop and stops the command when it answers.
+WRITE_LIMIT_ENV = "ONEX_LANE_WRITE_LIMIT"
+CAUSE_WRITE_LIMIT = "write_limit"
 
 _SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([KMGT]?)(?:i?B)?\s*$", re.IGNORECASE)
 _SIZE_UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": GIB, "T": 1024**4}
@@ -356,6 +360,10 @@ def _read(path: str) -> bytes:
         return handle.read()
 
 
+def _read_text(path: str) -> str:
+    return _read(path).decode("utf-8", "replace")
+
+
 def read_proc_table_linux(proc_root: str = "/proc") -> list[Proc]:
     """Every process this user can read: pid, parent, age, RSS, command line, cgroup and the guard tag."""
     try:
@@ -370,18 +378,13 @@ def read_proc_table_linux(proc_root: str = "/proc") -> list[Proc]:
             continue
         base = f"{proc_root}/{name}"
         try:
-            stat = _read(f"{base}/stat").decode("utf-8", "replace")
+            stat = _read_text(f"{base}/stat")
             fields = stat[stat.rindex(")") + 2 :].split()
             ppid, start = int(fields[1]), int(fields[19])
             rss_kb = int(_read(f"{base}/statm").split()[1]) * page_kb
-            cmd = (
-                _read(f"{base}/cmdline")
-                .replace(b"\0", b" ")
-                .decode("utf-8", "replace")
-                .strip()
-            )
+            cmd = _read_text(f"{base}/cmdline").replace("\0", " ").strip()
             if not cmd:
-                cmd = _read(f"{base}/comm").decode("utf-8", "replace").strip()
+                cmd = _read_text(f"{base}/comm").strip()
         except (OSError, ValueError, IndexError):
             continue
         tag: str | None = None
@@ -396,12 +399,7 @@ def read_proc_table_linux(proc_root: str = "/proc") -> list[Proc]:
         except OSError:
             pass
         try:
-            cgroup = (
-                _read(f"{base}/cgroup")
-                .decode("utf-8", "replace")
-                .strip()
-                .splitlines()[0]
-            )
+            cgroup = _read_text(f"{base}/cgroup").strip().splitlines()[0]
         except (OSError, IndexError):
             cgroup = ""
         table.append(
@@ -666,7 +664,10 @@ def classify_end(
     stopped_by_signal: int | None,
     oom_kills: int,
 ) -> str | None:
-    """How the command ended: ``oom_kill``, ``runtime_max``, ``signal``, ``exit_code``, or None for a clean exit."""
+    """How the command ended: ``write_limit``, ``oom_kill``, ``runtime_max``, ``signal``, ``exit_code``, or None for a
+    clean exit."""
+    if verdict == CAUSE_WRITE_LIMIT:
+        return CAUSE_WRITE_LIMIT
     if verdict == "oom-kill" or oom_kills > 0:
         return CAUSE_OOM_KILL
     if deadline_hit:
@@ -683,8 +684,6 @@ def find_trees(worktrees_dir: str, lane: str, max_trees: int) -> list[str]:
     reads), sorted, at most ``max_trees``; empty when the lane directory is missing."""
     lane_dir = Path(worktrees_dir) / lane
     found: list[str] = []
-    if not lane_dir.is_dir():
-        return found
     for root, dirs, files in os.walk(lane_dir):
         depth = len(Path(root).relative_to(lane_dir).parts)
         if depth in TREE_DEPTHS and ".git" in (*dirs, *files):
@@ -822,9 +821,7 @@ def _emit(label: str, payload: dict[str, object], stream: Any = None) -> None:
 
 def _cgroup_dir(pid: int) -> Path | None:
     try:
-        for line in (
-            _read(f"/proc/{pid}/cgroup").decode("utf-8", "replace").splitlines()
-        ):
+        for line in _read_text(f"/proc/{pid}/cgroup").splitlines():
             if line.startswith("0::"):
                 return Path("/sys/fs/cgroup") / line[3:].lstrip("/")
     except OSError:
@@ -917,7 +914,7 @@ def run_guarded(
     that ended by a memory kill, the runtime limit, a signal or a non-zero exit leaves one typed record in
     ``record_dir``; a clean exit leaves none."""
     if not command:
-        sys.stderr.write("lane_guard_host: no command after --" + "\n")
+        sys.stderr.write("lane_guard_host: no command after --\n")
         return EXIT_USAGE
     started = time.time()
     deadline = started + limits.runtime_s
@@ -952,6 +949,14 @@ def run_guarded(
         "mem_enforced": enforced["memory"],
         "host": os.uname().nodename,
     }
+    ask_limit: Any = dict
+    if WRITE_LIMIT_ENV in env:
+        from omnimarket.nodes.node_lane_guard_unit_effect.handlers import (
+            handler_write_limit,
+        )
+
+        ask_limit = handler_write_limit.watch(env.pop(WRITE_LIMIT_ENV))
+    over: dict[str, int] = {}
     stop_signal: list[int] = []
 
     def on_signal(signum: int, _frame: object) -> None:
@@ -996,6 +1001,9 @@ def run_guarded(
         except subprocess.TimeoutExpired:
             pass
         now = time.time()
+        # A worker past its write limit is stopped the way a signalled one is: notice, then SIGTERM, then SIGKILL.
+        if not over and (over := ask_limit()):
+            stop_signal.append(signal.SIGTERM)
         # An engine lane's own deadline is enforced here in every mode, so it gets the notice (OMN-22991); the OS limit
         # is the backstop ``backstop_runtime_s`` sets after it. A tests run keeps the OS limit as its only deadline.
         if (
@@ -1044,6 +1052,7 @@ def run_guarded(
         "stop_phase": stop_phase,
         "residue_killed": len(residue["killed"]),
         "residue": residue["killed"],
+        **over,
     }
     if mode == MODE_SCOPE:
         end_info["scope_result"] = verdict
@@ -1057,7 +1066,7 @@ def run_guarded(
         )
     cause = classify_end(
         rc,
-        verdict,
+        CAUSE_WRITE_LIMIT if over else verdict,
         bool(deadline_hit),
         stop_signal[0] if stop_signal else None,
         watch.oom_kills if watch else 0,
@@ -1088,7 +1097,7 @@ def run_guarded(
                 trees=trees,
             )
             end_info["end_record"] = write_end_record(
-                str(end_record["record_dir"]), unit, record
+                str(end_record["record_dir"]), unit, record | over
             )
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
             end_info["end_record_error"] = type(exc).__name__
@@ -1144,10 +1153,10 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--tasks-max", type=int, default=TASKS_MAX)
     run.add_argument("--kind", choices=KINDS, default="lane")
     run.add_argument("--stop-notice-s", type=float, default=STOP_NOTICE_S)
-    run.add_argument("--record-dir", default=None)
-    run.add_argument("--worktrees-dir", default=None)
-    run.add_argument("--git-timeout-s", type=int, default=None)
-    run.add_argument("--max-trees", type=int, default=None)
+    run.add_argument("--record-dir")
+    run.add_argument("--worktrees-dir")
+    run.add_argument("--git-timeout-s", type=int)
+    run.add_argument("--max-trees", type=int)
     reap = sub.add_parser("reap")
     reap.add_argument("--unit", required=True)
     sub.add_parser("probe")
@@ -1200,26 +1209,24 @@ def main(argv: list[str] | None = None) -> int:
         split = words.index("--")
         words, command = words[:split], words[split + 1 :]
     ns = _parser().parse_args(words)
+    if ns.cmd in ("run", "reap") and not ns.unit.startswith(UNIT_PREFIX):
+        sys.stderr.write(
+            f"lane_guard_host: unit {ns.unit!r} must start with {UNIT_PREFIX}\n"
+        )
+        return EXIT_USAGE
     if ns.cmd == "run":
-        if not ns.unit.startswith(UNIT_PREFIX):
-            sys.stderr.write(
-                f"lane_guard_host: unit {ns.unit!r} must start with {UNIT_PREFIX}"
-                + "\n"
-            )
-            return EXIT_USAGE
         try:
             limits = Limits(
                 ns.runtime_s, ns.mem_bytes, ns.cpu_pct, ns.tasks_max, ns.kind
             )
         except ValueError as exc:
-            sys.stderr.write(f"lane_guard_host: {exc}" + "\n")
+            sys.stderr.write(f"lane_guard_host: {exc}\n")
             return EXIT_USAGE
         end_record: dict[str, Any] | None = None
         if ns.record_dir is not None:
             if None in (ns.worktrees_dir, ns.git_timeout_s, ns.max_trees):
                 sys.stderr.write(
-                    "lane_guard_host: --record-dir needs --worktrees-dir, --git-timeout-s and --max-trees"
-                    + "\n"
+                    "lane_guard_host: --record-dir needs --worktrees-dir, --git-timeout-s and --max-trees\n"
                 )
                 return EXIT_USAGE
             end_record = {
@@ -1237,12 +1244,6 @@ def main(argv: list[str] | None = None) -> int:
             stop_notice_s=ns.stop_notice_s,
         )
     if ns.cmd == "reap":
-        if not ns.unit.startswith(UNIT_PREFIX):
-            sys.stderr.write(
-                f"lane_guard_host: unit {ns.unit!r} must start with {UNIT_PREFIX}"
-                + "\n"
-            )
-            return EXIT_USAGE
         _emit("LANE-GUARD-STOP", reap_unit(ns.unit), sys.stdout)
         return 0
     if ns.cmd == "probe":

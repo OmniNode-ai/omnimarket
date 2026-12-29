@@ -2212,6 +2212,15 @@ settable_settings:
     key: targets
     path: targets
     document_model: "omnimarket.models.overlay_documents.model_observability_overlay:ModelObservabilityOverlay"
+  # OMN-28167: the most a lab worker's own folders may hold, by host. No file of record holds it; a host that is not
+  # listed has no limit, so it is switched on one host at a time.
+  - overlay_id: lane_write_limit
+    loader_asserted: false
+    key: hosts.{host}
+    path: hosts/{host}
+    document_model: "omnimarket.models.overlay_documents.model_lane_write_limit_overlay:ModelLaneWriteLimitOverlay"
+    first_document: {hosts: {}}
+
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.
