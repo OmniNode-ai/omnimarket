@@ -433,9 +433,9 @@ class MeteringSummaryProjectionWriter(BaseProjectionRunner):
                 unpriced,
             )
             unpriced = []
-        # The upserts go in sorted order, but the DELETE has no fixed order, so two
-        # releases with different prices filling at once can deadlock. Postgres then
-        # ends one of them; _fill_priced_pairs logs it and the refresh goes on.
+        # Sorted, so the upserts of two fills lock in one order. Two fills that read
+        # different prices can still deadlock: each deletes a pair the other upserts.
+        # Postgres ends one; _fill_priced_pairs logs it and the refresh goes on.
         changed = sorted(p for p, free in priced.items() if held.get(p) != free)
         if changed or unpriced:
             await db.execute(

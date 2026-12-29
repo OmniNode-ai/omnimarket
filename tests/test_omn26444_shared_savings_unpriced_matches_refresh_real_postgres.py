@@ -745,6 +745,48 @@ async def test_an_unreadable_models_dev_keeps_held_prices_and_adds_none(
     assert any("models.dev" in r.message for r in caplog.records)
 
 
+async def test_runs_folded_with_no_price_readable_stay_counted_until_a_backfill(
+    store: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A known limit: a price that can be read again moves the view, never the stored count.
+
+    A pair first seen without a price is not held, so its price needs a fill that names it.
+    """
+    held, first_seen = uuid.uuid4(), uuid.uuid4()
+    unseen = f"{BYOK_UNLISTED}-new"
+
+    async def counts(tenant: uuid.UUID) -> tuple[int, int]:
+        return await _view_count(store, tenant), await _stored_count(store, tenant)
+
+    readable = _models_dev(BYOK_UNLISTED, unseen)
+    monkeypatch.setattr(model_catalog, "pricing_models_dev_index", lambda: readable)
+    await _byok_run(store, held, BYOK_BACKEND, BYOK_UNLISTED, _CENTS)
+    await _refresh_through_the_writer(_real_writer(store), held)
+    assert await counts(held) == (0, 0)
+
+    monkeypatch.setattr(
+        model_catalog, "pricing_models_dev_index", lambda: model_catalog.EMPTY_INDEX
+    )
+    later = WHEN + timedelta(minutes=1)
+    await _byok_run(store, held, BYOK_BACKEND, BYOK_UNLISTED, _CENTS, at=later)
+    await _byok_run(store, first_seen, BYOK_BACKEND, unseen, _CENTS)
+    await _refresh_through_the_writer(_real_writer(store), held)
+    await _refresh_through_the_writer(_real_writer(store), first_seen)
+    assert (await counts(held), await counts(first_seen)) == ((0, 1), (1, 1))
+
+    monkeypatch.setattr(model_catalog, "pricing_models_dev_index", lambda: readable)
+    await _refresh_through_the_writer(_real_writer(store), held)
+    assert (await counts(held), await counts(first_seen)) == ((0, 1), (1, 1))
+    await _refresh_through_the_writer(_real_writer(store), first_seen)
+    assert await counts(first_seen) == (0, 1)
+
+    for tenant in (held, first_seen):
+        await _refresh_through_the_writer(
+            _real_writer(store), tenant, EnumMeteringRefreshReason.BACKFILL
+        )
+        assert await counts(tenant) == (0, 0)
+
+
 class _WriterRoleReads(_Reads):
     """The writer's adapter surface as the shared lanes run it: the tenant in the
     row-level-security setting for one transaction, and no tenant where none is named."""

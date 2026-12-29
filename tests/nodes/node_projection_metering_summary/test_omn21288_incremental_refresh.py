@@ -22,6 +22,7 @@ validation.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
@@ -31,6 +32,7 @@ from typing import Any, cast
 import pytest
 
 from omnimarket.adapters.asyncpg_adapter import _refuse_unbound_tenant_scoped_write
+from omnimarket.handlers.routing.byok_provider_backends import load_byok_plan_catalog
 from omnimarket.models.model_metering_summary_refresh_requested import (
     EnumMeteringRefreshReason,
     ModelMeteringSummaryRefreshRequested,
@@ -222,10 +224,12 @@ class FakeStore:
                 if r["delegated_to"].strip() in wanted
             }
             return [{"backend_id": b, "model_key": m} for b, m in named]
-        return [
-            {"backend_id": b, "model_key": m, "free": free}
-            for (b, m), free in self.pairs.items()
-        ]
+        if sql.startswith("SELECT backend_id, model_key, free FROM"):
+            return [
+                {"backend_id": b, "model_key": m, "free": free}
+                for (b, m), free in self.pairs.items()
+            ]
+        raise AssertionError(f"unexpected statement: {sql}")
 
 
 def _writer(store: FakeStore) -> MeteringSummaryProjectionWriter:
@@ -271,11 +275,12 @@ def _no_overlay(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _every_fill_works(caplog: pytest.LogCaptureFixture) -> Iterator[None]:
-    """A failed fill is logged and the refresh goes on, so a statement the fake does
-    not know would leave these tests green on the failed path alone."""
+    """A failed fill is logged as an error, a failed read of a tenant's pairs as a
+    warning, and the refresh goes on, so a statement the fake refuses would leave
+    these tests green on the failed path alone."""
     yield
-    failed = [r.message for r in caplog.get_records("call") if r.levelname == "ERROR"]
-    assert failed == []
+    logged = caplog.get_records("call")
+    assert [r.getMessage() for r in logged if r.levelno >= logging.WARNING] == []
 
 
 @pytest.fixture
@@ -329,6 +334,20 @@ def test_a_terminal_refresh_never_reads_the_whole_store_once_state_exists() -> N
         _terminal(store, _run(9000 + i, newest + timedelta(minutes=i + 1)), n=i)
     assert store.full_reads == 1
     assert store.incremental_reads == 3
+
+
+def test_a_refresh_stores_the_price_of_a_byok_run() -> None:
+    """The one run here on a customer's own key, so the fill has a pair to store."""
+    backend, model = next(
+        (plan.backend_id, price.model_name)
+        for plan in load_byok_plan_catalog().values()
+        for price in plan.model_prices
+        if price.input_per_1m_usd > 0
+    )
+    byok_run = {**_run(10, _T0, model=model), "delegated_to": backend}
+    store = FakeStore([*_runs(10), byok_run])
+    _bootstrap(store)
+    assert store.pairs == {(backend, model): False}
 
 
 def _stored_rows(store: FakeStore) -> dict[tuple[str, str, str, str], dict[str, Any]]:
