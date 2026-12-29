@@ -42,7 +42,7 @@ exec jq -r "$filter" "$GH_ANSWER"
 def _accepts(item_id: str, answer: Any, tmp_path: Path, must_say: str) -> bool:
     contract = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
     item = next(i for i in contract["dod_evidence"] if i["id"] == item_id)
-    (check,) = item["checks"]
+    (check,) = [c for c in item["checks"] if c["check_type"] == "command"]
     gh = tmp_path / "gh"
     gh.write_text(_GH, encoding="utf-8")
     gh.chmod(0o755)

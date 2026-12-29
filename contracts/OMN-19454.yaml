@@ -5,6 +5,7 @@ summary: "install-canary-nightly.yml installs onex from the marketplace hint on 
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: ["AC1", "AC2", "AC3"]
 requirements:
   - id: "req-nightly-install-canary"
     statement: |-
@@ -52,6 +53,9 @@ dod_evidence:
           --branch dev --status completed --limit 1 --json conclusion,createdAt
           --jq '.[0] | .conclusion == "success" and (now - (.createdAt | fromdateiso8601)) < 93600' | grep -qx true
         cwd: "${OMNI_HOME}/omnimarket"
+      - check_type: test_passes
+        check_value: "uv run pytest tests/ci/test_canary_proof_checks_omn19454.py -q -p no:randomly -k 'accepts_the_run or nightly_check_refuses'"
+        cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC1"]
   - id: dod-ac2-planted-pin-run
     description: "AC2: run 52427713968 was dispatched on dev at a5d0d2a6e1b4c1d5199af413cb794c88c461a388 with plant_bad_pin=true. Both canary legs failed in the install stage, because no omninode-onex>=999.0.0 exists. The check reads that both legs failed in the canary step."
@@ -65,6 +69,9 @@ dod_evidence:
           | .conclusion == "failure" and any(.steps[]; .name == "Run install canary" and .conclusion == "failure")]
           | length == 2 and all)' | grep -qx true
         cwd: "${OMNI_HOME}/omnimarket"
+      - check_type: test_passes
+        check_value: "uv run pytest tests/ci/test_canary_proof_checks_omn19454.py -q -p no:randomly -k 'accepts_the_run or planted_pin_check or one_platform'"
+        cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
   - id: dod-ac3-manual-run
     description: "AC3: run 52427732274 was dispatched on dev at a5d0d2a6e1b4c1d5199af413cb794c88c461a388 with no planted pin. Both legs passed and the install line names omninode-onex."
@@ -76,6 +83,9 @@ dod_evidence:
           --jq '.event == "workflow_dispatch" and .headBranch == "dev" and .workflowName == "Install Canary Nightly"
           and .conclusion == "success" and ([.jobs[] | select(.name | startswith("canary (")) | .conclusion == "success"]
           | length == 2 and all)' | grep -qx true
+        cwd: "${OMNI_HOME}/omnimarket"
+      - check_type: test_passes
+        check_value: "uv run pytest tests/ci/test_canary_proof_checks_omn19454.py -q -p no:randomly -k 'accepts_the_run or manual_run_check or one_platform'"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC3"]
   - id: dod-run-checks-refuse-wrong-runs
