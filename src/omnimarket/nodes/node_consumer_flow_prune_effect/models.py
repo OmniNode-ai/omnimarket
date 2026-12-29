@@ -153,6 +153,10 @@ class ModelConsumerFlowPruneResult(BaseModel):
     sink_location: str | None = None
     days: list[ModelConsumerFlowDayResult] = Field(default_factory=list)
     detail: str = ""
+    alarm: str = Field(
+        default="",
+        description="Named alarm when the run could not bind and did nothing.",
+    )
 
     @property
     def rows_eligible(self) -> int:

@@ -44,6 +44,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
 )
 from tests.helpers.operating_limits import LimitsStore, limits
 from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
+from tests.nodes.node_sprint_closer_effect.listed_seam import listed
 
 pytestmark = pytest.mark.unit
 
@@ -55,8 +56,8 @@ IDS = [f"OMN-{n}" for n in range(1, 7)]
 
 
 class FakeLinear:
-    def open_issue_ids(self, project_id: str) -> list[str]:
-        return list(IDS)
+    def comment(self, ticket_id: str, body: str) -> None:
+        """A live run comments on a ticket with a missing answer."""
 
     def read_issue(self, ticket_id: str) -> LinearIssue:
         return LinearIssue(
@@ -115,9 +116,10 @@ def _sources(
 
     sources = LiveSprintCloserSources(
         linear=cast(Any, FakeLinear()),
+        **listed(IDS),
         dod=cast(Any, dod),
         read_order=TicketReadOrder(state_dir),
-        limits_reader=lambda: limits(batch_width=width, run_budget_s=budget),
+        limits_reader=lambda _own: limits(batch_width=width, run_budget_s=budget),
         ticket_read_limits=stored_limits(),
     )
     return sources
@@ -125,7 +127,6 @@ def _sources(
 
 def _plan(**kw: object) -> str:
     base: dict[str, object] = {
-        "project_id": "p",
         "owner_assignees": ("Owner",),
         "actor": "test (none)",
         "retry_initial_seconds": 1,
@@ -186,7 +187,8 @@ async def test_no_ticket_starts_after_the_budget_and_the_rest_are_read_first_nex
         ).result(timeout=30)
 
     dod = FakeDod(on_read=outlast_budget)
-    plan = _plan()
+    # A live run: only a live run moves the reading order for the next one.
+    plan = _plan(dry_run=False)
     first = await _run(env, _sources(dod, tmp_path, 2, budget=600), plan)
     assert [o.ticket_id for o in first.outcomes] == IDS[0:2]
     assert first.not_reached == tuple(IDS[2:])
@@ -261,7 +263,7 @@ def test_the_worker_slots_follow_the_stored_width(
     assert seen["width"]() == 5
     # A value changed in the record is the one the next run uses.
     stored["batch_width"] = 2
-    seen["activities"][0].__self__._sources.start_run()
+    seen["activities"][0].__self__._sources.start_run(own_reader=True)
     assert seen["width"]() == 2
 
 

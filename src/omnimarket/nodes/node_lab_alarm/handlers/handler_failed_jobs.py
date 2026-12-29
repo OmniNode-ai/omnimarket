@@ -9,6 +9,17 @@ writer restart alarm, the lab database reconcile) reached nobody. For each names
 that fails every five minutes is one episode, not one per Job. A Job that completed, or is still running, does not
 breach. A namespace that cannot be read, or an answer that is not a Job list, is INDETERMINATE and dominates: a partial
 read that found nothing wrong says nothing about the namespace it could not reach.
+
+A subject of a namespace that was read and does not breach is named as cleared, so its episode ends although other
+Jobs still alarm and its next failure posts again. That includes a subject whose Jobs are all gone: the delivery,
+which holds the open episodes, ends each one of a namespace that was read and does not alarm, except a required
+success whose CronJob could not be read. A namespace that was not read clears nothing.
+
+With a ``backup_coverage`` block (OMN-28167) coverage is judged from the databases too: every running workload of a
+declared namespace whose image is one of the contract's database images, and every declared outside database, needs a
+coverage entry that names a required backup job or an exemption. One that has none is an ALARM, and so is a namespace
+list or a workload list that cannot be read, because a database nobody could see is not covered. These alarms are
+raised although a Job read failed in the same run.
 """
 
 from __future__ import annotations
@@ -18,6 +29,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from importlib import resources
 from importlib.resources.abc import Traversable
+from typing import Any
 
 import yaml
 
@@ -73,8 +85,8 @@ class _Failure:
         self.message = message
 
 
-def _failures(document: str, namespace: str) -> tuple[int, list[_Failure]]:
-    """The Job count of a ``kubectl get jobs -o json`` answer and every Job in it that ended Failed."""
+def _failures(document: str, namespace: str) -> tuple[int, set[str], list[_Failure]]:
+    """The Job count of a ``kubectl get jobs -o json`` answer, every Job owner and every Job that ended Failed."""
     try:
         data = json.loads(document)
     except ValueError:
@@ -82,6 +94,7 @@ def _failures(document: str, namespace: str) -> tuple[int, list[_Failure]]:
     items = data.get("items") if isinstance(data, dict) else None
     if not isinstance(items, list):
         raise JobsUnreadableError(f"{namespace}: the answer is not a Job list")
+    owners: set[str] = set()
     failures: list[_Failure] = []
     for item in items:
         if not isinstance(item, dict):
@@ -90,6 +103,15 @@ def _failures(document: str, namespace: str) -> tuple[int, list[_Failure]]:
         name = str(meta.get("name") or "")
         if not name:
             raise JobsUnreadableError(f"{namespace}: a Job entry names no Job")
+        owner = next(
+            (
+                str(ref.get("name"))
+                for ref in meta.get("ownerReferences") or []
+                if ref.get("kind") == "CronJob" and ref.get("name")
+            ),
+            name,
+        )
+        owners.add(owner)
         for condition in (item.get("status") or {}).get("conditions") or []:
             if condition.get("type") != "Failed" or condition.get("status") != "True":
                 continue
@@ -98,14 +120,6 @@ def _failures(document: str, namespace: str) -> tuple[int, list[_Failure]]:
                 raise JobsUnreadableError(
                     f"{namespace}/{name}: the Failed condition carries no readable time"
                 )
-            owner = next(
-                (
-                    str(ref.get("name"))
-                    for ref in meta.get("ownerReferences") or []
-                    if ref.get("kind") == "CronJob" and ref.get("name")
-                ),
-                name,
-            )
             failures.append(
                 _Failure(
                     owner,
@@ -116,7 +130,49 @@ def _failures(document: str, namespace: str) -> tuple[int, list[_Failure]]:
                 )
             )
             break
-    return len(items), failures
+    return len(items), owners, failures
+
+
+def load_database_images(path: Traversable = CONTRACT) -> frozenset[str]:
+    """The image names that make a workload a database, from the node's contract."""
+    contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return frozenset(contract["backup_coverage_bounds"]["database_images"])
+
+
+def _image_name(image: str) -> str:
+    """The repository's last segment: registry, path, tag and digest dropped."""
+    return image.partition("@")[0].rsplit("/", 1)[-1].partition(":")[0]
+
+
+def _names(document: str, label: str) -> list[dict[str, Any]]:
+    """The items of a kubectl JSON list, each with a name, or raise JobsUnreadableError."""
+    try:
+        items = json.loads(document)["items"]
+        if not all(item["metadata"]["name"] for item in items):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise JobsUnreadableError(f"{label}: the answer is not a list") from None
+    return list(items)
+
+
+def _databases(document: str, namespace: str, images: frozenset[str]) -> dict[str, str]:
+    """``<namespace>/<workload>`` to its database image, for every workload that is not scaled to zero."""
+    found: dict[str, str] = {}
+    for item in _names(document, namespace):
+        try:
+            spec = item["spec"]
+            containers = spec["template"]["spec"]["containers"]
+            matched = [
+                c["image"] for c in containers if _image_name(c["image"]) in images
+            ]
+            name = item["metadata"]["name"]
+        except (KeyError, TypeError, AttributeError):
+            raise JobsUnreadableError(
+                f"{namespace}: a workload entry names no containers"
+            ) from None
+        if matched and spec.get("replicas") != 0:
+            found[f"{namespace}/{name}"] = matched[0]
+    return found
 
 
 def _missing_success(
@@ -164,15 +220,20 @@ class HandlerFailedJobs:
         unreadable: list[str] = []
         breaches: dict[str, _Failure] = {}
         counts: dict[str, int] = {}
+        read: set[str] = set()
+        seen: set[str] = set()
+        held: set[str] = set()
         for namespace in self._settings.namespaces:
             try:
-                total, failures = _failures(
+                total, owners, failures = _failures(
                     self._reader.read(namespace, self._settings.timeout_seconds),
                     namespace,
                 )
             except JobsUnreadableError as exc:
                 unreadable.append(f"{namespace} ({exc})")
                 continue
+            read.add(namespace)
+            seen.update(f"{namespace}/{owner}" for owner in owners)
             recent = [
                 f
                 for f in failures
@@ -203,25 +264,45 @@ class HandlerFailedJobs:
                 )
             except JobsUnreadableError as exc:
                 unreadable.append(f"{subject} ({exc})")
+                # Its missing success may still hold, whatever its Jobs say.
+                seen.discard(subject)
+                held.add(subject)
                 continue
             readings.append(reading)
+            if required.namespace in read:
+                seen.add(subject)
             if why:
                 missing[subject] = why
+        cleared = tuple(sorted(seen - set(breaches) - set(missing)))
+        scopes = tuple(f"{namespace}/" for namespace in sorted(read))
+        judged = (scopes, tuple(sorted(held)))
+        uncovered, covered = self._coverage()
+        readings.extend(covered)
         evidence = f"jobs read: {'; '.join(readings) or 'none'}"
+        unread = tuple(f"unreadable:{line.partition(' (')[0]}" for line in unreadable)
         if unreadable:
+            evidence = f"{evidence}; UNREADABLE: {'; '.join(unreadable)}"
+        # An uncovered database is reported although a Job read failed: an ALARM clears no other episode.
+        if unreadable and not uncovered:
             return self._finish(
                 request,
                 EnumFailedJobsOutcome.INDETERMINATE,
                 (),
                 tuple(readings),
-                tuple(f"unreadable:{line.partition(' (')[0]}" for line in unreadable),
-                f"{evidence}; UNREADABLE: {'; '.join(unreadable)}",
+                unread,
+                evidence,
+                cleared,
+                judged,
             )
-        if breaches or missing:
+        if breaches or missing or uncovered:
             # One alarm per CronJob: a failed Job says more than the missing success it causes.
             lines = {
                 subject: f"{subject}: {why[:_DETAIL_LIMIT]}"
                 for subject, why in missing.items()
+            }
+            lines |= {
+                subject: f"{subject}: {why[:_DETAIL_LIMIT]}"
+                for subject, why in uncovered.items()
             }
             lines |= {
                 subject: self._alarm_line(subject, failure, counts[subject])
@@ -232,8 +313,10 @@ class HandlerFailedJobs:
                 EnumFailedJobsOutcome.ALARM,
                 tuple(lines[subject] for subject in sorted(lines)),
                 tuple(readings),
-                tuple(sorted(lines)),
+                (*sorted(lines), *unread),
                 evidence,
+                cleared,
+                judged,
             )
         return self._finish(
             request,
@@ -242,7 +325,62 @@ class HandlerFailedJobs:
             tuple(readings),
             (),
             f"{evidence}; no Job failed inside the {self._settings.window_seconds:g}s window",
+            cleared,
+            judged,
         )
+
+    def _coverage(self) -> tuple[dict[str, str], list[str]]:
+        """Why each uncovered database or unread list alarms, by subject, and what was read."""
+        coverage = self._settings.backup_coverage
+        if coverage is None:
+            return {}, []
+        timeout = self._settings.timeout_seconds
+        alarms: dict[str, str] = {}
+        existing: set[str] | None = None
+        try:
+            existing = {
+                str(item["metadata"]["name"])
+                for item in _names(self._reader.read_namespaces(timeout), "namespaces")
+            }
+        except JobsUnreadableError as exc:
+            alarms["backup-coverage/namespaces"] = (
+                f"the namespace list cannot be read: {exc}"
+            )
+        images = load_database_images()
+        databases: dict[str, str] = {}
+        for namespace in coverage.namespaces:
+            subject = f"backup-coverage/{namespace}"
+            if existing is not None and namespace not in existing:
+                alarms[subject] = "the declared namespace does not exist"
+                continue
+            try:
+                databases |= _databases(
+                    self._reader.read_workloads(namespace, timeout), namespace, images
+                )
+            except JobsUnreadableError as exc:
+                alarms[subject] = f"its workload list cannot be read: {exc}"
+        databases |= dict.fromkeys(coverage.outside_databases, "")
+        entries = {entry.database: entry for entry in coverage.coverage}
+        required = {
+            f"{r.namespace}/{r.cronjob}" for r in self._settings.required_successes
+        }
+        exempt: list[str] = []
+        for database, image in sorted(databases.items()):
+            what = f"database {database}" + (
+                f" ({_image_name(image)})" if image else ""
+            )
+            entry = entries.get(database)
+            if entry is None:
+                why = f"{what} has no required backup job and no exemption"
+            elif entry.job and entry.job not in required:
+                why = f"{what} maps to {entry.job}, not one of required_successes"
+            else:
+                if entry.exempt_reason:
+                    exempt.append(f"{database} exempt ({entry.exempt_reason})")
+                continue
+            alarms[f"backup-coverage/{database}"] = why
+        reading = f"backup coverage: {len(databases)} databases"
+        return alarms, ["; ".join([reading, *exempt])]
 
     @staticmethod
     def _alarm_line(subject: str, failure: _Failure, count: int) -> str:
@@ -261,6 +399,8 @@ class HandlerFailedJobs:
         readings: tuple[str, ...],
         reasons: tuple[str, ...],
         evidence: str,
+        cleared: tuple[str, ...],
+        judged: tuple[tuple[str, ...], tuple[str, ...]],
     ) -> ModelFailedJobsResult:
         failure = ""
         if outcome is EnumFailedJobsOutcome.ALARM:
@@ -274,12 +414,16 @@ class HandlerFailedJobs:
             readings=readings,
             reasons=reasons,
             evidence=evidence,
+            cleared_subjects=cleared,
             failure=failure,
         )
-        return self._deliver(request, result)
+        return self._deliver(request, result, judged)
 
     def _deliver(
-        self, request: ModelFailedJobsCommand, result: ModelFailedJobsResult
+        self,
+        request: ModelFailedJobsCommand,
+        result: ModelFailedJobsResult,
+        judged: tuple[tuple[str, ...], tuple[str, ...]],
     ) -> ModelFailedJobsResult:
         """Hand the verdict to the alarm delivery; a probe never delivers.
 
@@ -306,18 +450,30 @@ class HandlerFailedJobs:
                     outcome=EnumDeliveryCondition(result.outcome.value),
                     alarms=tuple(typed),
                     evidence=result.evidence,
+                    cleared_subjects=result.cleared_subjects,
+                    cleared_scopes=judged[0],
+                    held_subjects=judged[1],
                 )
             )
         except (ValueError, OSError) as exc:
             return self._with_delivery_failure(
                 result, (), f"delivery-unavailable:{type(exc).__name__}"
             )
-        entries = tuple(d.line() for d in reply.deliveries)
+        entries = tuple(d.line() for d in reply.deliveries) + tuple(
+            f"cleared {key}" for key in reply.cleared
+        )
         if reply.outcome is EnumDeliveryOutcome.FAILED:
             return self._with_delivery_failure(
                 result, entries, f"delivery-failed:{reply.failure}"
             )
-        return result.model_copy(update={"delivery": entries})
+        # A subject whose Jobs are all gone is known only to the delivery: name it in the result too.
+        ended = {key.removeprefix(f"{CONDITION}:") for key in reply.cleared}
+        return result.model_copy(
+            update={
+                "delivery": entries,
+                "cleared_subjects": tuple(sorted({*result.cleared_subjects, *ended})),
+            }
+        )
 
     @staticmethod
     def _with_delivery_failure(
@@ -364,5 +520,6 @@ __all__ = [
     "CONDITION",
     "HandlerFailedJobs",
     "events_for",
+    "load_database_images",
     "load_topics",
 ]

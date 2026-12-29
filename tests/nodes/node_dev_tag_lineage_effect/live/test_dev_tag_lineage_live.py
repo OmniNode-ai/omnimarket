@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from omnibase_core.validation.validator_dev_tag_lineage import ValidatorDevTagLineage
@@ -40,9 +41,10 @@ def _source(
     return text
 
 
-# Set from measured runs, both under the file's per-test limit: the hosted run of the cases
-# that passed took 19 to 30 s each with an install of their own, and one install into an
-# empty cache in a clean container took 31 s, then 6 s for the command itself.
+# The cases share one install, so the limits are per step and fit the per-test limit
+# above, which also covers the fixture for the first case. Measured: a case that
+# installed for itself took 18 to 38 s on a loaded lab host and 22 s with an empty uv
+# cache; the hosted record for this file was 139 s for seven such cases.
 _INSTALL_LIMIT_S = 150
 _COMMAND_LIMIT_S = 60
 
@@ -69,16 +71,14 @@ def _outside_env() -> dict[str, str]:
     return env
 
 
-@pytest.fixture(scope="module")
-def consumer_python(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Install this checkout once, as a consumer does, for every command line case.
+def _install_consumer(root: Path) -> Path:
+    """Install this checkout into a new environment, as a consumer does.
 
     The dependencies resolve from the package's own declarations, not from this
-    repository's lock. The uv cache is the one the caller already filled, so only what
-    it does not hold is downloaded, and a download that goes silent is retried by uv
-    after 30 s however long the calling job allows.
+    repository's lock. The caller's uv cache is kept, so only what it does not hold is
+    downloaded, and uv retries a download that goes silent for 30 s whatever the
+    calling job allows.
     """
-    root = tmp_path_factory.mktemp("consumer")
     python = root / "venv" / "bin" / "python"
     worktree = Path(__file__).resolve().parents[4]
     env = _outside_env()
@@ -107,6 +107,12 @@ def consumer_python(tmp_path_factory: pytest.TempPathFactory) -> Path:
         )
         assert result.returncode == 0, result.stdout + result.stderr
     return python
+
+
+@pytest.fixture(scope="module")
+def consumer_python(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One install for every command line case in this module."""
+    return _install_consumer(tmp_path_factory.mktemp("consumer"))
 
 
 @pytest.mark.parametrize(("tag", "expected"), [(_REAL, []), (_MISSING, ["tag_absent"])])
@@ -183,3 +189,41 @@ def test_cli_from_external_directory(
     assert result.returncode == exit_code, result.stdout + result.stderr
     if rule is not None:
         assert rule in result.stdout
+
+
+def _record_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[list[str], dict[str, str]]]:
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append((argv, kwargs["env"]))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    return calls
+
+
+def test_cli_install_reuses_the_runner_uv_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner_cache = str(tmp_path / "runner-cache")
+    monkeypatch.setenv("UV_CACHE_DIR", runner_cache)
+    calls = _record_runs(monkeypatch)
+    _install_consumer(tmp_path)
+    _, (install, env) = calls
+    assert env["UV_CACHE_DIR"] == runner_cache
+    assert env["UV_HTTP_TIMEOUT"] == "30"
+    assert install[install.index("--refresh-package") + 1] == "omnimarket"
+
+
+def test_cli_case_runs_the_installed_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    python = tmp_path / "installed" / "python"
+    calls = _record_runs(monkeypatch)
+    test_cli_from_external_directory(
+        tmp_path, python, _REAL, ">=0.47.58,<0.48.0", None, "tag", None, 0, None
+    )
+    ((argv, _),) = calls
+    assert argv[:2] == [str(python), "-m"]
