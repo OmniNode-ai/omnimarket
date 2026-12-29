@@ -12,6 +12,8 @@ description: >
   criteria-drift judge), the hooks and commands only CI runs, the tests of the evidence items the
   change adds, the tests the CI selector runs for every change, the changed tests and the tests that
   name a changed file. CI runs the rest of its selection. A red the base shows too is not counted.
+  When the base ref has moved past the merge base, the same list runs once on HEAD merged with its tip,
+  in place of HEAD alone; a merge conflict is NOT-READY naming the files.
   An added evidence item whose pytest run also passes on the merge base with the change's test files
   is NOT-READY.
   A contract that delivers less than the job was given is NOT-READY, with the missing labels named;
@@ -150,6 +152,7 @@ handover_check:
         - onex-validate-patterns
       tests:
         - tests/ci/test_config_value_audit_omn26732.py
+        - tests/ci/test_repo_evidence_caller_workflow_omn20073.py::test_every_repo_contract_binds_every_criterion
       pytest_args:
         - "--no-cov"
         - "-m"
