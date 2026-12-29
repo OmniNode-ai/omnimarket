@@ -398,7 +398,7 @@ def list_and_remember_models(
 
 
 def models_dev_price_with_read_time(
-    provider: str, model_id: str
+    provider: str, model_id: str, index: ModelsDevIndex | None = None
 ) -> tuple[tuple[Decimal, Decimal], str | None] | None:
     """A model's models.dev ``(input, output)`` USD per 1M and when it was read, or None.
 
@@ -408,14 +408,14 @@ def models_dev_price_with_read_time(
     ``fetched_at`` of the same index the price came from. ``provider`` is the ONEX provider id,
     mapped to models.dev's through ``provider_ids``. None when the provider has
     no models.dev id, models.dev does not list the model, or the entry states
-    no input or output price.
+    no input or output price. A caller pricing many models passes one ``index``,
+    since each read of the kept copy parses the whole file.
     """
     md_provider = models_dev_provider_id(provider)
     if not md_provider:
         return None
-    index = pricing_models_dev_index()
-    metadata = index.models.get((str(md_provider), model_id))
-    cost = metadata.get("cost") if metadata else None
+    index = index or pricing_models_dev_index()
+    cost = (index.models.get((md_provider, model_id)) or {}).get("cost")
     if not isinstance(cost, dict):
         return None
     price_in, price_out = _decimal(cost.get("input")), _decimal(cost.get("output"))

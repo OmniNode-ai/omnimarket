@@ -7,15 +7,21 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from datetime import UTC, datetime
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from omnimarket.handlers import model_catalog
+from omnimarket.handlers.routing import byok_provider_backends
 from omnimarket.handlers.savings_priced_models_fill import (
+    FILL_PAIRS_SQL,
+    HELD_PAIRS_SQL,
+    TENANT_PAIRS_SQL,
+    VISIBLE_PAIRS_SQL,
     refresh_shared_priced_models,
 )
 from omnimarket.models.model_metering_summary_refresh_requested import (
@@ -347,6 +353,7 @@ class MeteringSummaryProjectionWriter(BaseProjectionRunner):
                 if decision.request.tenant_ids is None
                 else frozenset()
             )
+            await self._fill_priced_pairs(decision.request.tenant_ids, tried_late)
             result = await refresh_incrementally(
                 decision.request,
                 reads_for=self._reads_for,
@@ -384,6 +391,131 @@ class MeteringSummaryProjectionWriter(BaseProjectionRunner):
         )
         return {**result, "refresh_coalesced": False, **_coalesce_cells(stats)}
 
+    async def _fill_priced_pairs(
+        self, tenants: Collection[str] | None, late_tenants: Collection[str] = ()
+    ) -> None:
+        """OMN-27499: price the BYOK pairs the tenants' stored runs name, for the shared savings view.
+
+        As with the priced models, a failed fill is logged and the refresh goes on:
+        the view then reads the pairs last filled.
+        """
+        try:
+            await self._refresh_priced_pairs(tenants, late_tenants)
+        except Exception:
+            logger.error(
+                "the BYOK pair fill failed; the metering summary proceeds without it",
+                exc_info=True,
+            )
+
+    async def _refresh_priced_pairs(
+        self, tenants: Collection[str] | None, late_tenants: Collection[str]
+    ) -> None:
+        """Price the pairs held and the pairs the tenants' runs name, and store what changed.
+
+        Every held pair is priced again, whichever tenant named it, so a withdrawn
+        price is dropped. When models.dev cannot be read, a held pair with no price
+        is kept and logged. No pair is stored without a price.
+        """
+        db = self.db_for("metering_summary")
+        held: dict[tuple[str, str], bool] = {
+            (row["backend_id"], row["model_key"]): row["free"]
+            for row in await db.execute(HELD_PAIRS_SQL)
+        }
+        pairs = held.keys() | await self._named_pairs(tenants, late_tenants)
+        if not pairs:
+            return
+        priced, models_dev_readable = await self._blocking(self._price_pairs, pairs)
+        unpriced = sorted(held.keys() - priced.keys())
+        if unpriced and not models_dev_readable:
+            logger.warning(
+                "models.dev could not be read; %d BYOK pair(s) keep the price held: %s",
+                len(unpriced),
+                unpriced,
+            )
+            unpriced = []
+        # Sorted, so two fills at once lock the rows in one order.
+        changed = sorted(p for p, free in priced.items() if held.get(p) != free)
+        if changed or unpriced:
+            await db.execute(
+                FILL_PAIRS_SQL,
+                [backend_id for backend_id, _ in changed],
+                [model for _, model in changed],
+                [priced[pair] for pair in changed],
+                [backend_id for backend_id, _ in unpriced],
+                [model for _, model in unpriced],
+            )
+
+    async def _named_pairs(
+        self, tenants: Collection[str] | None, late_tenants: Collection[str]
+    ) -> set[tuple[str, str]]:
+        """The pairs the refresh's tenants name, each tenant read under its own row-level security.
+
+        With no tenant named, the runs visible without one, as the refresh lists its
+        tenants, and the late tenants. A lane whose policy refuses the read with no
+        tenant still reads the others.
+        """
+        catalogue = byok_provider_backends.load_byok_plan_catalog()
+        backends = sorted({backend.backend_id for backend in catalogue.values()})
+        reads = self._reads_for("delegation_events")
+        scopes: list[str | None] = [None] if tenants is None else []
+        scopes += sorted({*(tenants or ()), *late_tenants})
+        named: set[tuple[str, str]] = set()
+        for tenant in scopes:
+            try:
+                rows = (
+                    await reads.execute(VISIBLE_PAIRS_SQL, backends)
+                    if tenant is None
+                    else await reads.execute(
+                        TENANT_PAIRS_SQL, backends, tenant, tenant=tenant
+                    )
+                )
+            except Exception:
+                logger.warning(
+                    "the BYOK pairs of %s could not be read; its new pairs stay "
+                    "unpriced in the savings view until a fill reads them",
+                    tenant or "the visible runs",
+                    exc_info=True,
+                )
+                continue
+            named.update((row["backend_id"], row["model_key"]) for row in rows)
+        return named
+
+    @staticmethod
+    def _price_pairs(
+        pairs: Collection[tuple[str, str]],
+    ) -> tuple[dict[tuple[str, str], bool], bool]:
+        """Each priced pair and whether its price is zero, and whether models.dev could be read.
+
+        The lookup is the one priced_spend uses for a run whose model the manifest
+        does not name. models.dev is read at most once, and only for a pair neither
+        the catalogue nor the registry prices; not needing it counts as readable.
+        """
+
+        @cache
+        def index() -> model_catalog.ModelsDevIndex:
+            return model_catalog.pricing_models_dev_index()
+
+        priced: dict[tuple[str, str], bool] = {}
+        for backend_id, model in pairs:
+            backend = byok_provider_backends.resolve_byok_backend_by_id(backend_id)
+            if backend is None:
+                continue
+            found = byok_provider_backends.byok_model_price_with_source(
+                backend_id,
+                backend.endpoint_url,
+                model,
+                models_dev_price=lambda provider, name: (
+                    model_catalog.models_dev_price_with_read_time(
+                        provider, name, index()
+                    )
+                ),
+            )
+            if found is not None:
+                price_in, price_out = found[0]
+                priced[backend_id, model] = price_in == 0 and price_out == 0
+        readable = index.cache_info().currsize == 0 or bool(index().models)
+        return priced, readable
+
     async def _project(
         self, request: ModelMeteringSummaryFoldRequest
     ) -> dict[str, Any]:
@@ -402,6 +534,7 @@ class MeteringSummaryProjectionWriter(BaseProjectionRunner):
                     request.baseline_model,
                     exc_info=True,
                 )
+            await self._fill_priced_pairs((request.tenant_id,))
         result = await self._blocking(
             HandlerProjectionMeteringSummary().handle, request
         )

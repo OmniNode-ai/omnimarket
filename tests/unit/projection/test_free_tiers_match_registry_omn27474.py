@@ -45,6 +45,11 @@ _VIEWS = (
         "omnimarket.nodes.node_projection_savings",
         "migrations/104_delegation_savings_free_model_zero.sql",
     ),
+    # OMN-27499: the newest shared savings view still names them.
+    (
+        "omnimarket.nodes.node_projection_savings",
+        "migrations/107_delegation_savings_byok_price.sql",
+    ),
 )
 _LIST = re.compile(r"cost_tier_name, ''\)\)\) IN \(([^)]*)\)")
 

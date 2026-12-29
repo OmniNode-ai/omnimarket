@@ -7,13 +7,18 @@ delegation_events rows."""
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
+import asyncpg
 import pytest
 
+from omnimarket.handlers import model_catalog
+from omnimarket.handlers.model_catalog import ModelsDevIndex
+from omnimarket.handlers.routing.byok_provider_backends import load_byok_plan_catalog
 from omnimarket.handlers.savings_priced_models_fill import (
     refresh_shared_priced_models,
 )
@@ -21,6 +26,9 @@ from omnimarket.models.model_local_install_schema import local_priced_models_row
 from omnimarket.models.model_metering_summary_refresh_requested import (
     EnumMeteringRefreshReason,
     ModelMeteringSummaryRefreshRequested,
+)
+from omnimarket.models.model_tenant_routing_overlay_backend import (
+    TENANT_OVERLAY_TIER_NAME,
 )
 from omnimarket.nodes.node_projection_metering_summary import (
     ModelMeteringSummaryFoldRequest,
@@ -31,9 +39,13 @@ from omnimarket.nodes.node_projection_metering_summary.handlers.handler_metering
 from omnimarket.nodes.node_projection_metering_summary.metering_incremental_refresh import (
     refresh_incrementally,
 )
+from omnimarket.nodes.node_projection_metering_summary.metering_refresh_coalescer import (
+    MeteringRefreshCoalescer,
+)
 from omnimarket.nodes.node_projection_metering_summary.models import (
     ModelMeteringRecord,
 )
+from omnimarket.pricing import _load_table
 from tests.test_omn17426_savings_aggregate_views_per_tenant import (
     _CONCURRENT_INDEX,
     _ENSURE_ROLES,
@@ -428,3 +440,291 @@ async def test_a_fold_with_runs_fills_priced_models(store):
     after = await _priced_models(store)
     assert after != before, "a fold with runs did not fill the table"
     assert after == manifest
+
+
+# --- OMN-27499: a run on a customer's own key (BYOK) ---------------------------------
+#
+# The refresh also prices a run from its provider's catalogue, or models.dev, found by
+# the backend delegated_to names, and from a metered cost on the tenant_overlay tier
+# (OMN-27585). Each case goes through the real writer, which fills the prices and folds.
+
+
+def _catalogue_pair(*, free: bool) -> tuple[str, str]:
+    """The first (backend, model) the shipped catalogue declares at a zero, or a paid, price and the manifest does not name."""
+    table = _load_table()
+    return next(
+        (backend.backend_id, price.model_name)
+        for backend in load_byok_plan_catalog().values()
+        for price in (backend.pricing, *backend.model_prices)
+        if price is not None
+        and (price.input_per_1m_usd == price.output_per_1m_usd == 0) is free
+        and not price.model_name.endswith(":free")
+        and table.get_entry(price.model_name) is None
+        and table.get_entry(price.model_name.lower()) is None
+    )
+
+
+BYOK_PRICED = _catalogue_pair(free=False)
+BYOK_FREE = _catalogue_pair(free=True)
+#: A backend models.dev prices for, on a model only the test's own copy lists.
+BYOK_BACKEND = "byok-openrouter"
+BYOK_UNLISTED = "vendor/omn27499-unlisted-model"
+_CENTS = Decimal("0.02")
+
+# case: (delegated_to, model, cost, tier, cost source, backend_id, unpriced count)
+BYOK_CASES: dict[str, tuple[str, str, Decimal, str, str, str | None, int]] = {
+    "ac1_catalogue_priced": (
+        *BYOK_PRICED,
+        _CENTS,
+        "cheap_cloud",
+        "no_cost_model",
+        None,
+        0,
+    ),
+    "ac2_catalogue_free_positive_cost": (
+        *BYOK_FREE,
+        _CENTS,
+        "cheap_cloud",
+        "no_cost_model",
+        None,
+        1,
+    ),
+    "ac3_overlay_metered_no_backend": (
+        BYOK_UNLISTED,
+        BYOK_UNLISTED,
+        _CENTS,
+        TENANT_OVERLAY_TIER_NAME,
+        "metered",
+        None,
+        0,
+    ),
+    # A model alone does not name a price: another provider does not list this one.
+    "priced_by_another_provider_only": (
+        BYOK_BACKEND,
+        BYOK_PRICED[1],
+        _CENTS,
+        "cheap_cloud",
+        "no_cost_model",
+        None,
+        1,
+    ),
+    "stored_zero_on_a_catalogue_priced_model": (
+        *BYOK_PRICED,
+        Decimal("0"),
+        "cheap_cloud",
+        "no_cost_model",
+        None,
+        1,
+    ),
+    # A catalogue-free price comes before the overlay rule, as in priced_spend.
+    "catalogue_free_on_the_metered_overlay": (
+        *BYOK_FREE,
+        _CENTS,
+        TENANT_OVERLAY_TIER_NAME,
+        "metered",
+        None,
+        1,
+    ),
+    "overlay_with_another_source": (
+        BYOK_UNLISTED,
+        BYOK_UNLISTED,
+        _CENTS,
+        TENANT_OVERLAY_TIER_NAME,
+        "no_cost_model",
+        None,
+        1,
+    ),
+    "overlay_metered_zero": (
+        BYOK_UNLISTED,
+        BYOK_UNLISTED,
+        Decimal("0"),
+        TENANT_OVERLAY_TIER_NAME,
+        "metered",
+        None,
+        1,
+    ),
+    # Catalogue model names are exact, unlike the manifest's lower-case fallback.
+    "upper_case_catalogue_model": (
+        BYOK_PRICED[0],
+        BYOK_PRICED[1].upper(),
+        _CENTS,
+        "cheap_cloud",
+        "no_cost_model",
+        None,
+        1,
+    ),
+    # The refresh does not select backend_id, so a backend named only there prices
+    # nothing in the refresh, and the view must not price it either.
+    "backend_named_only_in_backend_id": (
+        BYOK_PRICED[1],
+        BYOK_PRICED[1],
+        _CENTS,
+        "cheap_cloud",
+        "no_cost_model",
+        BYOK_PRICED[0],
+        1,
+    ),
+}
+
+
+async def _byok_run(
+    conn: asyncpg.Connection,
+    tenant: uuid.UUID,
+    delegated_to: str,
+    model: str,
+    cost: Decimal,
+    tier: str = "cheap_cloud",
+    source: str = "no_cost_model",
+    backend_id: str | None = None,
+) -> None:
+    await conn.execute(
+        """
+        INSERT INTO delegation_events (
+            correlation_id, session_id, tenant_id, task_type, delegated_to,
+            model_name, quality_gate_passed, cost_usd, cost_savings_usd,
+            tokens_input, tokens_output, timestamp, created_at,
+            cost_measurement_source, data_source, cost_tier_name, cost_tier_type,
+            backend_id
+        ) VALUES ($1, $1, $2, 'research', $3, $4, TRUE, $5::numeric, 0, 10, 10, $6, $6,
+                  $7, 'real', $8, '', $9)
+        """,
+        str(uuid.uuid4()),
+        str(tenant),
+        delegated_to,
+        model,
+        cost,
+        WHEN,
+        source,
+        tier,
+        backend_id,
+    )
+
+
+async def _refresh_through_the_writer(
+    writer: MeteringSummaryProjectionWriter, tenant: uuid.UUID
+) -> dict[str, Any]:
+    """One refresh of the tenant as a delegation terminal asks for it, fills included."""
+    writer._coalescer = MeteringRefreshCoalescer(timedelta(0))
+    return await writer._refresh(
+        ModelMeteringSummaryRefreshRequested(
+            refresh_id=str(uuid.uuid4()),
+            reason=EnumMeteringRefreshReason.DELEGATION_TERMINAL,
+            tenant_ids=(str(tenant),),
+            days=None,
+            requested_at=WHEN,
+        )
+    )
+
+
+@pytest.mark.parametrize("case", list(BYOK_CASES))
+async def test_a_byok_run_is_priced_alike_by_the_view_and_the_refresh(
+    case: str, store: asyncpg.Connection
+) -> None:
+    *run, expected = BYOK_CASES[case]
+    tenant = uuid.uuid4()
+    await _byok_run(store, tenant, *run)
+    result = await _refresh_through_the_writer(_real_writer(store), tenant)
+    assert result["tenants_refreshed"] == [str(tenant)], "control: the run was folded"
+    view = await _view_count(store, tenant)
+    refresh = await _refresh(tenant, store)
+    assert (view, refresh) == (expected, expected), (case, view, refresh, expected)
+
+
+def _models_dev(*models: str) -> ModelsDevIndex:
+    """A models.dev copy that prices ``models`` above zero for OpenRouter."""
+    provider = model_catalog.models_dev_provider_id("openrouter")
+    assert provider is not None
+    return ModelsDevIndex(
+        models={(provider, m): {"cost": {"input": 1, "output": 2}} for m in models},
+        fetched_at=WHEN.isoformat(),
+        stale=False,
+        error=None,
+    )
+
+
+async def test_a_price_withdrawn_later_leaves_the_run_unpriced_in_both(
+    store: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A price models.dev no longer states is dropped at the next fill, whichever tenant asks for it."""
+    tenant, other = uuid.uuid4(), uuid.uuid4()
+    await _byok_run(store, tenant, BYOK_BACKEND, BYOK_UNLISTED, _CENTS)
+    await _byok_run(store, other, *BYOK_PRICED, _CENTS)
+    monkeypatch.setattr(
+        model_catalog, "pricing_models_dev_index", lambda: _models_dev(BYOK_UNLISTED)
+    )
+    await _refresh_through_the_writer(_real_writer(store), tenant)
+    assert await _view_count(store, tenant) == await _refresh(tenant, store) == 0
+
+    monkeypatch.setattr(
+        model_catalog, "pricing_models_dev_index", lambda: _models_dev("vendor/other")
+    )
+    await _refresh_through_the_writer(_real_writer(store), other)
+    assert await _view_count(store, tenant) == await _refresh(tenant, store) == 1
+
+
+async def test_an_unreadable_models_dev_keeps_held_prices_and_adds_none(
+    store: asyncpg.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    held, new = uuid.uuid4(), uuid.uuid4()
+    await _byok_run(store, held, BYOK_BACKEND, BYOK_UNLISTED, _CENTS)
+    monkeypatch.setattr(
+        model_catalog, "pricing_models_dev_index", lambda: _models_dev(BYOK_UNLISTED)
+    )
+    await _refresh_through_the_writer(_real_writer(store), held)
+    assert await _view_count(store, held) == 0
+
+    monkeypatch.setattr(
+        model_catalog, "pricing_models_dev_index", lambda: model_catalog.EMPTY_INDEX
+    )
+    await _byok_run(store, new, BYOK_BACKEND, f"{BYOK_UNLISTED}-new", _CENTS)
+    with caplog.at_level(logging.WARNING):
+        await _refresh_through_the_writer(_real_writer(store), new)
+    assert await _view_count(store, held) == 0, "a held price was dropped unread"
+    assert await _view_count(store, new) == 1, "a pair was marked priced with no price"
+    assert any("models.dev" in r.message for r in caplog.records)
+
+
+class _WriterRoleReads(_Reads):
+    """The writer's adapter surface as the shared lanes run it: the tenant in the
+    row-level-security setting for one transaction, and no tenant where none is named."""
+
+    async def execute(self, query, *params, tenant=None):
+        async with self._conn.transaction():
+            await self._conn.execute(
+                "SELECT set_config('app.tenant_id', $1, true)", tenant or ""
+            )
+            return await super().execute(query, *params, tenant=tenant)
+
+
+async def test_the_byok_fill_works_under_the_writer_role_and_row_level_security(
+    store: asyncpg.Connection,
+) -> None:
+    """The writer sees a tenant's runs only under that tenant, so a fill that names none reads nothing."""
+    tenant = uuid.uuid4()
+    await _byok_run(store, tenant, *BYOK_PRICED, _CENTS)
+    schema = await store.fetchval("SELECT current_schema()")
+    await store.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO tenant_projection_writer')
+    writer = _real_writer(store)
+    writer._db = cast(Any, _WriterRoleReads(store))
+    await store.execute("SET ROLE tenant_projection_writer")
+    try:
+        result = await _refresh_through_the_writer(writer, tenant)
+    finally:
+        await store.execute("RESET ROLE")
+    assert result["tenants_refreshed"] == [str(tenant)]
+    assert await _view_count(store, tenant) == 0
+
+
+async def test_the_refresh_still_folds_where_the_pairs_table_is_missing(
+    store: asyncpg.Connection, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The writer can reach a lane before migration 107 does: the fill fails and is logged, the refresh goes on."""
+    tenant = uuid.uuid4()
+    await _byok_run(store, tenant, *BYOK_PRICED, _CENTS)
+    await store.execute("DROP TABLE savings_priced_byok_pairs CASCADE")
+    with caplog.at_level(logging.ERROR):
+        result = await _refresh_through_the_writer(_real_writer(store), tenant)
+    assert result["tenants_refreshed"] == [str(tenant)]
+    assert any("BYOK pair fill failed" in r.message for r in caplog.records)
