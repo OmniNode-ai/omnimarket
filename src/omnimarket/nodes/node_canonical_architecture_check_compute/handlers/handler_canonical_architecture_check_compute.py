@@ -579,16 +579,14 @@ def words_and_signs(lines: Sequence[str]) -> int:
 def run_step_size(
     text: str, step: yaml.MappingNode, limit: int
 ) -> tuple[str, int, int] | None:
-    """Return the logic entry of a run step that holds more shell lines than the limit allows."""
+    """Return the logic entry of a run step that holds more lines of script (shell or python) than the limit allows."""
     fields = {
         key.value: value
         for key, value in step.value
         if isinstance(key, yaml.ScalarNode)
     }
-    run, shell = fields.get("run"), fields.get("shell")
-    if not isinstance(run, yaml.ScalarNode) or (
-        isinstance(shell, yaml.ScalarNode) and shell.value.startswith("python")
-    ):
+    run = fields.get("run")
+    if not isinstance(run, yaml.ScalarNode):
         return None
     lines = text[run.start_mark.index : run.end_mark.index].splitlines()
     if run.style in ("|", ">"):
@@ -600,7 +598,7 @@ def run_step_size(
 
 
 def shell_run_steps(text: str, policy: Policy) -> list[tuple[str, int, int]]:
-    """Return the shell run steps of a yaml file that hold more lines than the policy allows."""
+    """Return the run steps of a yaml file that hold more lines of script (shell or python) than the policy allows."""
     budget = policy.get("run_step_lines")
     if not budget:
         return []

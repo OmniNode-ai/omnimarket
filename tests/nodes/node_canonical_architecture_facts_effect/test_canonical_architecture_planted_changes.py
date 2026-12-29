@@ -214,13 +214,16 @@ PYTHON_SHELL_STEP = "jobs:\n  a:\n    steps:\n      - shell: python\n        run
 PROGRAM_WRITTEN_THEN_RUN = "jobs:\n  a:\n    steps:\n      - run: |\n          cat > pick.py <<'PY'\n          def pick(rows):\n              return rows[:3]\n          PY\n          python3 pick.py\n"
 
 
-def _workflow_step(lines: int, keys: str = "") -> str:
-    """A workflow whose one run step holds this many lines of shell."""
-    body = "".join(f"          echo row{n}\n" for n in range(lines))
+def _workflow_step(lines: int, keys: str = "", line: str = "echo row{n}") -> str:
+    """A workflow whose one run step holds this many lines of script."""
+    body = "".join(f"          {line.format(n=n)}\n" for n in range(lines))
     return f"jobs:\n  a:\n    steps:\n      - {keys}run: |\n{body}"
 
 
 LONG_STEP = _workflow_step(21)
+# A step python runs, written as plain statements with no def, class or block.
+PYTHON_SHELL = "shell: python\n        "
+STRAIGHT_LINES = "row{n} = str({n}).strip()"
 PROGRAM_UNDER_A_KEY = "expression: |\n  def pick(rows):\n      return rows[:3]\n"
 FOLDED_STEP = LONG_STEP.replace("run: |", "run: >")
 # A program whose top level is one block and no def, class or loop.
@@ -241,6 +244,8 @@ BREAKS: dict[str, tuple[str, Callable[[Checkout], None]]] = {
     },
     "code_in_yaml-long-shell-run-step": ("shell-script", _new(".github/workflows/x.yml", LONG_STEP)),
     "code_in_yaml-long-folded-run-step": ("shell-script", _new(".github/workflows/x.yml", FOLDED_STEP)),
+    "code_in_yaml-long-straight-line-python-shell-step": ("shell-script", _new(".github/workflows/x.yml", _workflow_step(62, PYTHON_SHELL, STRAIGHT_LINES))),
+    "code_in_yaml-python-shell-step-over-the-line-limit": ("shell-script", _new(".github/workflows/x.yml", _workflow_step(21, PYTHON_SHELL, STRAIGHT_LINES))),
     "file-named-test-in-handlers": ("helper-module", _new(f"{NODE}/handlers/test_helper.py")),
     "file-named-conftest-in-services": ("logic-outside-nodes", _new("src/pkg/services/conftest_rows.py")),
     "fixtures-folder-in-a-node": ("helper-module", _new(f"{NODE}/fixtures/calc.py")),
@@ -363,6 +368,8 @@ ALLOWED: dict[str, Callable[[Checkout], None]] = {
     "code_in_yaml-prose-and-data-blocks": _new(f"{NODE}/commands.yaml", "notes: |\n  Takes rows for each run.\n  It returns them.\ndata: |\n  name: a\n  size: 3\n"),
     "code_in_yaml-prose-that-reads-as-a-block": _new(f"{NODE}/commands.yaml", "a: 'if unsure: skip'\nb: 'with care: slowly'\nc: 'while_away: yes'\nd: |\n  if possible:\n      retry\n"),
     "code_in_yaml-run-step-at-the-line-limit": _new(".github/workflows/x.yml", _workflow_step(20)),
+    "code_in_yaml-python-shell-step-at-the-line-limit": _new(".github/workflows/x.yml", _workflow_step(20, PYTHON_SHELL, STRAIGHT_LINES)),
+    "code_in_yaml-step-with-no-run-script": _new(".github/workflows/x.yml", "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n"),
     "code_in_yaml-long-list-under-a-run-key-outside-steps": _new(f"{NODE}/commands.yaml", "run: |\n" + "  echo row\n" * 30),
     "new-handler-named-by-class": lambda c: _second_handler(c, HANDLER_B + LOGIC),
     "new-handler-named-by-module-and-class": lambda c: _second_handler(c, HANDLER_B, NAMED_B),
@@ -470,15 +477,20 @@ def test_code_in_yaml_that_the_base_already_holds_may_stay(checkout: Checkout) -
 @pytest.mark.parametrize(
     ("lines", "refused"), [(30, []), (25, []), (31, ["shell-script"])]
 )
+@pytest.mark.parametrize(
+    ("keys", "line"),
+    [("", "echo row{n}"), (PYTHON_SHELL, STRAIGHT_LINES)],
+    ids=["shell", "python-shell"],
+)
 def test_code_in_yaml_long_run_step_of_the_base_may_only_shrink(
-    checkout: Checkout, lines: int, refused: list[str]
+    checkout: Checkout, keys: str, line: str, lines: int, refused: list[str]
 ) -> None:
     path = ".github/workflows/x.yml"
     checkout.git("checkout", "-q", "dev")
-    checkout.write(path, "name: a\n" + _workflow_step(30))
+    checkout.write(path, "name: a\n" + _workflow_step(30, keys, line))
     checkout.commit()
     checkout.git("checkout", "-q", "-b", "edits")
-    checkout.write(path, "name: b\n" + _workflow_step(lines))
+    checkout.write(path, "name: b\n" + _workflow_step(lines, keys, line))
     assert [f.rule for f in checkout.judge().findings] == refused
 
 

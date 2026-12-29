@@ -105,7 +105,7 @@ config:
         - os
       # The parts of those modules that only compute.
       pure_names: [os.path, os.sep, os.linesep, os.pathsep, os.PathLike, os.fspath]
-      # A run step of a yaml file that holds more lines of shell than this is logic.
+      # A run step of a yaml file that holds more lines of script (shell or python) than this is logic.
       run_step_lines: ['20']
 
 lab_proof_surface:
