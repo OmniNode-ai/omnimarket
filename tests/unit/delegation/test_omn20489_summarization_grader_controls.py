@@ -43,7 +43,7 @@ def test_real_disclaimers_still_veto(answer: str) -> None:
 
 
 def test_bare_unverified_vetoes_other_classes_still() -> None:
-    answer = "The scan found 0 unverified secrets and 3 unverified findings."
+    answer = "The scan ran. This summary is unverified."
     assert _check_accurate(answer, None) is not None
     assert _check_accurate_summary(answer, None) is None
 

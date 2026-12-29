@@ -77,9 +77,9 @@ def test_the_recorded_word_is_in_both_the_input_and_the_answer() -> None:
     assert "unverified" in _ANSWER.lower()
 
 
-def test_without_the_input_the_recorded_answer_is_vetoed() -> None:
-    """Positive control on the fixture: the veto still sees the word."""
-    assert _vetoed(_gate(_ANSWER, None))
+def test_the_recorded_row_reports_a_state_so_needs_no_input() -> None:
+    """OMN-18925: "none is marked UNVERIFIED" speaks about rows, not the answer."""
+    assert not _vetoed(_gate(_ANSWER, None))
 
 
 def test_the_recorded_answer_is_not_vetoed_for_quoting_its_input() -> None:
@@ -124,7 +124,7 @@ def test_the_word_in_the_input_does_not_excuse_the_answer_using_it_itself() -> N
 @pytest.mark.parametrize(
     ("source", "vetoed"),
     [
-        ('{"status": "The deploy row is not verified yet."}', False),
+        ('{"status": "I cannot verify the deploy row yet."}', False),
         ('{"status": "The deploy row is pending."}', True),
     ],
     ids=["present-in-input", "absent-from-input"],
@@ -133,7 +133,7 @@ def test_a_quoted_hedge_passes_and_an_unsourced_one_does_not(
     source: str, vetoed: bool
 ) -> None:
     """AC3: the same answer text, judged against two inputs."""
-    answer = "Status: The deploy row is not verified yet. Nothing else changed."
+    answer = "Status: I cannot verify the deploy row yet. Nothing else changed."
     assert _vetoed(_gate(answer, source)) is vetoed
 
 

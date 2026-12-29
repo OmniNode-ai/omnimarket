@@ -76,7 +76,7 @@ def test_the_marker_the_directive_asks_for_is_not_a_disclaimer() -> None:
 
 
 def test_a_bare_unverified_that_is_not_the_marker_still_vetoes() -> None:
-    answer = "Merged by others: six PRs. The final result is unverified overall."
+    answer = "Merged by others: six PRs. This report is unverified overall."
     assert _vetoed(_reasons(answer, "Nothing about this is stated in the input."))
 
 
@@ -85,26 +85,29 @@ def test_the_marker_does_not_excuse_a_real_disclaimer_beside_it() -> None:
     assert _vetoed(_reasons(answer, _SOURCE))
 
 
+# OMN-18925: a restatement about a subject passes on its own now, so the quote
+# test is exercised on a sentence that speaks about the answer.
+_SELF_SOURCE = (
+    "No check was run on the cluster tenant, so this report is unverified for it."
+)
+_SELF_RESTATEMENT = (
+    "No check was run on the cluster tenant, so this report remains unverified for it."
+)
+
+
 def test_restating_the_input_uncertainty_with_a_different_copula_is_not_vetoed() -> (
     None
 ):
-    answer = (
-        "The house tenant is live on the compose dev lane, so whether that tenant "
-        "carries the same identity defect remains unverified."
-    )
-    assert not _vetoed(_reasons(answer, _SOURCE)), _reasons(answer, _SOURCE)
+    reasons = _reasons(_SELF_RESTATEMENT, _SELF_SOURCE)
+    assert not _vetoed(reasons), reasons
 
 
 def test_the_same_restatement_vetoes_when_the_input_never_said_it() -> None:
     """Positive control: the relaxation is tied to the input, not to the phrase."""
-    answer = (
-        "The house tenant is live on the compose dev lane, so whether that tenant "
-        "carries the same identity defect remains unverified."
-    )
     assert _vetoed(
-        _reasons(answer, "The house tenant is live on the compose dev lane.")
+        _reasons(_SELF_RESTATEMENT, "No check was run on the cluster tenant.")
     )
-    assert _vetoed(_reasons(answer, None))
+    assert _vetoed(_reasons(_SELF_RESTATEMENT, None))
 
 
 @pytest.mark.parametrize(

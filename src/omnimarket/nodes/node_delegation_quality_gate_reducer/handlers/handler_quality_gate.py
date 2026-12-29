@@ -139,6 +139,9 @@ from omnimarket.models.delegation.wire.model_quality_gate import (
     SCORE_SOURCE_DETERMINISTIC_ACCEPTANCE,
     SHAPE_REFUSED_VERDICT_PREFIX,
 )
+from omnimarket.nodes.node_delegation_quality_gate_reducer.container.container_accurate import (
+    ACCURATE,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.container.container_numbers_grounded import (
     NUMBERS_GROUNDED,
 )
@@ -200,6 +203,9 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_senten
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.response_contract_class_checks import (
     scored_when_unvetoed,
     with_executed_class_checks,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_accuracy_disclaimer import (
+    ModelAccuracyDisclaimerRequest,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_identifier_grounding import (
     ModelIdentifierGroundingVerdict,
@@ -683,33 +689,6 @@ _HEURISTIC_CONTAINS_ANY_CHECKS: dict[str, tuple[str, tuple[str, ...]]] = {
         ),
     ),
 }
-
-_ACCURACY_UNCERTAINTY_PHRASES: tuple[str, ...] = (
-    "cannot verify",
-    "can't verify",
-    "unable to verify",
-    "not verified",
-    "unverified",
-    "not sure",
-    "i don't know",
-    "i do not know",
-    "may be inaccurate",
-    "might be inaccurate",
-    "could be inaccurate",
-    "without evidence",
-)
-
-# OMN-20489: a summary of a scan report, a CI log or a changelog reports the word
-# "unverified" as a fact ("0 unverified secrets", `score_unverified_because`), so
-# the bare word is not the summary disclaiming its own accuracy. Three of the
-# 120 calibration answers were vetoed on it. Every other phrase, which does say
-# the writer cannot vouch for the text, stays, and so does the `(unverified)`
-# marker exemption. Scoped to the summarization class by the check name
-# `accurate_summary`; `accurate` keeps the full list for every other class.
-_SUMMARY_ACCURACY_UNCERTAINTY_PHRASES: tuple[str, ...] = tuple(
-    phrase for phrase in _ACCURACY_UNCERTAINTY_PHRASES if phrase != "unverified"
-)
-
 
 _THINKING_TRACE_RE = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
 
@@ -1866,46 +1845,11 @@ def _dangling_tail_is_quoted(content: str, grounding_source: str | None) -> bool
     return re.search(pattern, grounding_source.lower()) is not None
 
 
-def _is_gate_marker(lowered: str, start: int, end: int) -> bool:
-    """Whether the phrase at ``[start, end)`` is the parenthesised marker ``(unverified)``.
-
-    OMN-19432. The ``claims_grounded`` directive tells the model "if a state is
-    essential and not given, write (unverified) right after it", and the
-    grounding checks treat that marker as the sanctioned way to flag one. An
-    answer that followed the directive was vetoed here for the same word, so
-    the gate refused an answer for obeying the gate. Only the exact bracketed
-    form counts; a bare "unverified" in prose is still the answer's own.
-    """
-    return start > 0 and lowered[start - 1] == "(" and lowered[end : end + 1] == ")"
-
-
-def _unquoted_offsets(
-    lowered: str,
-    phrase: str,
-    words: list[tuple[str, int, int]],
-    source_words: str | None,
-    source_core: str | None = None,
-) -> list[int]:
-    """Offsets of every occurrence of ``phrase`` that the answer did not quote."""
-    offsets: list[int] = []
-    start = lowered.find(phrase)
-    while start != -1:
-        end = start + len(phrase)
-        if _is_gate_marker(lowered, start, end):
-            start = lowered.find(phrase, end)
-            continue
-        if source_words is None or not _is_quoted_from_source(
-            words, start, end, source_words, source_core
-        ):
-            offsets.append(start)
-        start = lowered.find(phrase, end)
-    return offsets
-
-
 def _check_accurate(
     content: str,
     grounding_source: str | None = None,
-    phrases: tuple[str, ...] | None = None,
+    *,
+    summary: bool = False,
 ) -> str | None:
     """Heuristic: response must not explicitly disclaim its own accuracy.
 
@@ -1929,21 +1873,28 @@ def _check_accurate(
     :func:`_is_quoted_from_source`. Every other occurrence still vetoes, and the
     offset named is the first one that does. With no grounding source, every
     occurrence vetoes, as before.
+
+    OMN-18925: only a phrase that speaks about the answer is a disclaimer;
+    :class:`HandlerAccurate` reads which ones do.
     """
-    lowered = content.lower()
     words = _words_with_spans(content) if grounding_source is not None else []
     source_words = (
         _joined_words(grounding_source) if grounding_source is not None else None
     )
     source_core = _core_joined(source_words) if source_words is not None else None
-    detected: list[str] = []
-    for phrase in _ACCURACY_UNCERTAINTY_PHRASES if phrases is None else phrases:
-        offsets = _unquoted_offsets(lowered, phrase, words, source_words, source_core)
-        if offsets:
-            detected.append(f"{phrase}@offset={offsets[0]}")
+    found = ACCURATE.handle(
+        ModelAccuracyDisclaimerRequest(content=content, summary=summary)
+    )
+    detected: dict[str, str] = {}
+    for item in found.disclaimers:
+        end = item.offset + len(item.phrase)
+        if source_words is None or not _is_quoted_from_source(
+            words, item.offset, end, source_words, source_core
+        ):
+            detected.setdefault(item.phrase, f"{item.phrase}@offset={item.offset}")
     if detected:
         return "TASK_MISMATCH: response explicitly disclaims accuracy: " + ", ".join(
-            detected
+            detected.values()
         )
     return None
 
@@ -1952,9 +1903,7 @@ def _check_accurate_summary(
     content: str, grounding_source: str | None = None
 ) -> str | None:
     """``accurate`` for a summary: the bare word "unverified" is not a disclaimer."""
-    return _check_accurate(
-        content, grounding_source, _SUMMARY_ACCURACY_UNCERTAINTY_PHRASES
-    )
+    return _check_accurate(content, grounding_source, summary=True)
 
 
 # OMN-19433: heuristic checks that read the grounding source as well as the
