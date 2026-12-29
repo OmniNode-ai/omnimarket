@@ -17,7 +17,7 @@ context:
     dod-omn27211-draft-time-summary:
     - label: AC5
       criterion_hash: "sha256:2decca381ef08cd8efa292b7f144500f87b989961adc77add2724e508daa9fca"
-      proposed_by: lane=q-draftred27211-0205
+      proposed_by: lane=q-draftred27211-2355
 requirements:
   - id: req-omn27211-summary-of-an-older-run
     statement: A required summary check left red by an older run holds the head only while a check it waits for is running for a newer run, and no longer than the pending bound.
@@ -25,7 +25,7 @@ requirements:
       - id: AC6
         statement: "AC6: the pending-required operation of the triage node names a head's required reds as still being decided when each is a summary check declared in pending_required.summed_checks and a check it waits for is running in a later workflow run than that summary's own and within pending_required.bound_minutes; a truly red required check of the only run is never named -- falsifier: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 fails at the merge base"
   - id: req-omn27211-draft-time-summary
-    statement: A head whose only red is a draft run's summary gets no fix worker while a job of the newer CI run is queued or running.
+    statement: A head whose only red is a draft run's summary gets no fix worker while any check at the head is queued or running and a later run of the summary's workflow is there.
     acceptance:
       - id: AC5
         statement: "AC5: a red head whose only red names are the summary of a draft-time run gets no fix worker while any check at that head is queued or running -- falsifier: uv run pytest tests/test_landing_dispatch_ci_wait.py -k draft_time"
@@ -47,7 +47,7 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn27211-draft-time-summary
-    description: "AC5: a draft run's summary is held while only repository script jobs or one gate of the newer run are queued or running; a real required red beside it and a red summary of the only run are not. The check reads the CI job names the contract lists; a job of another workflow does not hold. This does not assert that the running landing controller has this revision."
+    description: "AC5: a draft run's summary is held while any check is queued or running, one job of the newer run or a check of another workflow, once a later run of the summary's workflow is at the head; a real required red beside it and a red summary of the only run are not. Workflow names are the watcher record's run_workflows. This does not assert that the running watcher writes that field or that the landing controller has this revision."
     source: manual
     binds_ac: [AC5]
     checks:
