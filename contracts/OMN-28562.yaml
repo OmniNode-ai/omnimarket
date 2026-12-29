@@ -42,6 +42,12 @@ context:
       proposed_by: lane=q-rsd-strictapproval-1920
       accepted_by: lane=q-rsd-claimreader-2359
       accepted_at: '2026-12-27T00:45:00Z'
+    dod-omn28562-entry-by-revision:
+    - label: AC9
+      criterion_hash: 0d644adc05bbbef862e4478e84c65e2425d8b977dbe15b6921b0dbb561c63bf9
+      proposed_by: lane=q-rsd-grantrow-2055
+      accepted_by: lane=q-rsd-approvalreader2-0035
+      accepted_at: '2026-12-29T04:58:00Z'
 requirements:
   - id: req-omn28562-strict-approval
     statement: The permission to write is read strictly and anew.
