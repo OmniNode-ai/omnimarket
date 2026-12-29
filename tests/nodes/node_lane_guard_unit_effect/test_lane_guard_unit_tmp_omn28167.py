@@ -11,7 +11,9 @@ the property. The tests above them hold the rules that need no mount, on any hos
 from __future__ import annotations
 
 import builtins
+import errno
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -26,6 +28,7 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -117,6 +120,35 @@ def test_a_host_that_cannot_mount_runs_the_command_as_before_and_says_why(
     )
     assert env == {"TMPDIR": str(root)}
     assert list(root.iterdir()) == []
+
+
+@pytest.mark.parametrize("cause", ["file_in_the_way", "full_disk"])
+def test_a_folder_that_cannot_be_made_runs_the_command_as_before_and_says_why(
+    root: Path, monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    folder = root / f"u-{hashlib.sha256(UNIT.encode()).hexdigest()[:12]}"
+    if cause == "file_in_the_way":
+        folder.write_text("not a folder", encoding="utf-8")
+        expected = "FileExistsError"
+    else:
+        real_mkdir = Path.mkdir
+
+        def mkdir(path: Path, *args: Any, **kwargs: Any) -> None:
+            if path == folder:
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            real_mkdir(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "mkdir", mkdir)
+        expected = "OSError"
+    mounts: list[object] = []
+    env = {"TMPDIR": str(root)}
+    got = gh.give_unit_tmp(
+        UNIT, ["true"], env, gh.MODE_SCOPE, run=lambda *a, **_: mounts.append(a)
+    )
+    why = f"cannot make a folder under {root.resolve()}: {expected}"
+    assert got == (None, {"private": False, "why": why}, ["true"])
+    assert env == {"TMPDIR": str(root)}
+    assert mounts == []
 
 
 def test_no_declared_root_and_no_linux_leave_the_command_alone(
