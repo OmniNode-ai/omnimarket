@@ -49,7 +49,9 @@ def _connect_or_skip(dsn: str) -> psycopg2.extensions.connection:
     try:
         return psycopg2.connect(dsn)
     except psycopg2.OperationalError as exc:
-        pytest.skip(f"no reachable Postgres for the table silence proof: {exc}")
+        raise pytest.skip.Exception(
+            f"no reachable Postgres for the table silence proof: {exc}"
+        ) from exc
 
 
 @pytest.fixture
