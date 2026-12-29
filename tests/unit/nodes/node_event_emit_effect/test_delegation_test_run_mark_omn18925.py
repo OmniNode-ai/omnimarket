@@ -194,7 +194,8 @@ def test_a_declared_class_is_kept(tmp_path: Path, traffic_class: str) -> None:
 def test_a_process_with_no_test_signal_marks_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in _SIGNALS:
+    # ONEX_LANE: a lane process has its own mark, tested beside this file.
+    for name in (*_SIGNALS, "ONEX_LANE"):
         monkeypatch.delenv(name, raising=False)
 
     capture, _ = _send(
