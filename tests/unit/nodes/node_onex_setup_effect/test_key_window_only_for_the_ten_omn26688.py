@@ -23,7 +23,10 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     KeyScreen,
     ModelTuiSelection,
 )
-from omnimarket.nodes.node_onex_setup_effect.tui_models import ProviderModelTable
+from omnimarket.nodes.node_onex_setup_effect.tui_models import (
+    ProviderModelsScreen,
+    ProviderModelTable,
+)
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     Backend,
     app,
@@ -42,6 +45,20 @@ __all__ = ["offline"]  # an autouse fixture
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 _SAVED = "made-up-saved-key-of-the-test-000"
+_REFUSED = "is not a provider onex can set up"
+
+
+@pytest.fixture(autouse=True)
+def _count_lists_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Models page's ``_lists_read`` grows when it has read a list to its end."""
+    find = ProviderModelsScreen._find
+
+    async def counted(page: Any) -> None:
+        await find(page)
+        page._lists_read += 1
+
+    monkeypatch.setattr(ProviderModelsScreen, "_lists_read", 0, raising=False)
+    monkeypatch.setattr(ProviderModelsScreen, "_find", counted)
 
 
 async def _config_ctrl_k(pilot: Any) -> None:
@@ -51,10 +68,12 @@ async def _config_ctrl_k(pilot: Any) -> None:
 async def _models_page(pilot: Any) -> None:
     await pilot.press("enter")
     assert await until(pilot, lambda: bool(pilot.app.screen.query("#picker-save")))
-    # The page first reads the saved key's list, and says what came of it on the same line.
+    # The page first reads the saved key's list and says what came of it on the same line,
+    # so an answer that comes after the key press would take the refusal's place.
     page = pilot.app.screen
-    await until(pilot, lambda: page._loading)
-    assert await until(pilot, lambda: not page._loading)
+    assert await until(pilot, lambda: page._lists_read, seconds=30), (
+        "the Models page did not finish reading its first list within 30 s"
+    )
     await settle(pilot)
 
 
@@ -103,6 +122,18 @@ async def _after(way: Any, provider: str) -> tuple[bool, str, list[tuple[str, bo
         table.focus()
         await settle(pilot)
         await way(pilot)
+        answered = await until(
+            pilot,
+            lambda: (
+                isinstance(tui.screen, KeyScreen)
+                or _REFUSED in " ".join(screen_text(tui).split())
+            ),
+            seconds=30,
+        )
+        assert answered, (
+            "neither a key window nor the refusal came within 30 s:\n"
+            + screen_text(tui)
+        )
         await settle(pilot, 15)
         return isinstance(tui.screen, KeyScreen), screen_text(tui), asked
 
@@ -115,7 +146,7 @@ async def test_ac7_no_key_window_opens_for_a_provider_outside_the_ten(
     """R4."""
     opened, words, asked = await _after(way, provider)
     assert not opened, words
-    assert "is not a provider onex can set up" in " ".join(words.split())
+    assert _REFUSED in " ".join(words.split())
     assert not [name for name, typed in asked if typed]
 
 
