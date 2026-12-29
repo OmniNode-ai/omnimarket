@@ -129,3 +129,76 @@ def test_processor_share_has_no_number_in_the_guard_program() -> None:
     )
     assert done.returncode != 0
     assert "--cpu-pct" in done.stderr
+
+
+def _processor_argv(cpu_pct: int, *extra: str) -> list[str]:
+    return [
+        "run",
+        "--unit",
+        "onexlane-x-1",
+        "--runtime-s",
+        "5",
+        "--mem-bytes",
+        str(GIB),
+        "--mem-ceiling-bytes",
+        str(GIB),
+        "--cpu-pct",
+        str(cpu_pct),
+        *extra,
+        "--",
+        "true",
+    ]
+
+
+def _fake_guarded(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    calls: list[object] = []
+    monkeypatch.setattr(host, "run_guarded", lambda *a, **_: calls.append(a) or 0)
+    return calls
+
+
+@pytest.mark.parametrize(("cpu_pct", "runs"), [(500, False), (400, True)])
+def test_processor_share_cpu_count_ceiling(
+    monkeypatch: pytest.MonkeyPatch, cpu_pct: int, runs: bool
+) -> None:
+    monkeypatch.setattr(host.os, "cpu_count", lambda: 4)
+    calls = _fake_guarded(monkeypatch)
+    result = host.main(_processor_argv(cpu_pct))
+    assert result == (0 if runs else host.EXIT_USAGE)
+    assert bool(calls) is runs
+
+
+@pytest.mark.parametrize(("cpu_pct", "runs"), [(100, True), (101, False)])
+def test_processor_share_unknown_cpu_count(
+    monkeypatch: pytest.MonkeyPatch, cpu_pct: int, runs: bool
+) -> None:
+    monkeypatch.setattr(host.os, "cpu_count", lambda: None)
+    calls = _fake_guarded(monkeypatch)
+    result = host.main(_processor_argv(cpu_pct))
+    assert result == (0 if runs else host.EXIT_USAGE)
+    assert bool(calls) is runs
+
+
+@pytest.mark.parametrize(("cpu_pct", "runs"), [(300, False), (200, True)])
+def test_processor_share_explicit_ceiling(
+    monkeypatch: pytest.MonkeyPatch, cpu_pct: int, runs: bool
+) -> None:
+    monkeypatch.setattr(host.os, "cpu_count", lambda: 16)
+    calls = _fake_guarded(monkeypatch)
+    result = host.main(_processor_argv(cpu_pct, "--cpu-ceiling-pct", "200"))
+    assert result == (0 if runs else host.EXIT_USAGE)
+    assert bool(calls) is runs
+
+
+def test_processor_share_under_the_smallest_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _fake_guarded(monkeypatch)
+    assert host.main(_processor_argv(9)) == host.EXIT_USAGE
+    assert not calls
+
+
+def test_processor_share_ceiling_is_the_rows_and_not_the_ask(
+    started: list[list[str]],
+) -> None:
+    assert _start("narrow", 100).refusal is None
+    assert _flag(started[0], "--cpu-ceiling-pct") == 200
