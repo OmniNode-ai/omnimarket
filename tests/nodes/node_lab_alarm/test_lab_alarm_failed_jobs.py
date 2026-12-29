@@ -232,6 +232,92 @@ def test_failed_jobs_alarm_is_delivered_once_and_ok_ends_the_episode() -> None:
     assert len(rig.channel.posts) == 2
 
 
+def test_failed_jobs_a_recovered_job_is_cleared_while_another_still_alarms() -> None:
+    lasting = _failed_job("stray-job", "2026-12-21T11:20:00Z", owner=None)
+    broken = _failed_job("example-db-reconcile-1", "2026-12-21T11:10:00Z")
+    rig = _Rig(_job_list(lasting, broken))
+    subject = f"{_NAMESPACE}/example-db-reconcile"
+    rig.handler.handle(_command())
+    assert len(rig.channel.posts) == 2
+    rig.reader.documents[_NAMESPACE] = _job_list(lasting, _running_job())
+    second = rig.handler.handle(_command())
+    assert second.outcome is EnumFailedJobsOutcome.ALARM
+    assert second.cleared_subjects == (subject,)
+    assert f"cleared {CONDITION}:{subject}" in second.delivery
+    assert len(rig.channel.posts) == 2
+    rig.reader.documents[_NAMESPACE] = _job_list(lasting, broken)
+    third = rig.handler.handle(_command())
+    assert any(
+        line.startswith(f"{CONDITION}:{subject} channel=delivered")
+        for line in third.delivery
+    )
+    assert len(rig.channel.posts) == 3
+    assert subject in rig.channel.posts[-1][1]
+
+
+def test_failed_jobs_an_unread_namespace_clears_nothing() -> None:
+    other = "example-lab-other"
+    rig = _Rig(_job_list(_running_job()))
+    rig.handler._settings = ModelFailedJobsSettings.model_validate(
+        {**_settings().model_dump(), "namespaces": [_NAMESPACE, other]}
+    )
+    rig.reader.documents[other] = _job_list(
+        _failed_job("example-db-reconcile-9", "2026-12-21T11:10:00Z")
+    )
+    rig.handler.handle(_command())
+    assert len(rig.channel.posts) == 1
+    rig.reader.unreadable[other] = "cluster unreachable"
+    unread = rig.handler.handle(_command())
+    assert unread.outcome is EnumFailedJobsOutcome.INDETERMINATE
+    assert unread.cleared_subjects == (f"{_NAMESPACE}/example-db-reconcile",)
+    assert not any(line.startswith("cleared ") for line in unread.delivery)
+    del rig.reader.unreadable[other]
+    rig.handler.handle(_command())
+    assert len(rig.channel.posts) == 1, "the episode stayed open"
+
+
+def test_failed_jobs_a_job_that_is_gone_is_cleared_while_another_still_alarms() -> None:
+    lasting = _failed_job("stray-job", "2026-12-21T11:20:00Z", owner=None)
+    one_off = _failed_job("one-off-job", "2026-12-21T11:10:00Z", owner=None)
+    rig = _Rig(_job_list(lasting, one_off))
+    subject = f"{_NAMESPACE}/one-off-job"
+    rig.handler.handle(_command())
+    assert len(rig.channel.posts) == 2
+    rig.reader.documents[_NAMESPACE] = _job_list(lasting)
+    second = rig.handler.handle(_command())
+    assert second.outcome is EnumFailedJobsOutcome.ALARM
+    assert second.cleared_subjects == (subject,)
+    assert second.delivery == (
+        f"{CONDITION}:{_NAMESPACE}/stray-job channel=suppressed ledger=not-due",
+        f"cleared {CONDITION}:{subject}",
+    )
+    rig.reader.documents[_NAMESPACE] = _job_list(lasting, one_off)
+    rig.handler.handle(_command())
+    assert len(rig.channel.posts) == 3
+    assert subject in rig.channel.posts[-1][1]
+
+
+@pytest.mark.parametrize("unread", ["jobs", "cronjob"])
+def test_failed_jobs_required_success_episode_stays_open_while_a_read_fails(
+    unread: str,
+) -> None:
+    rig = _required(_cronjob_document(last_success=None))
+    subject = f"{_NAMESPACE}/{_BACKUP}"
+    rig.handler.handle(_command())
+    assert len(rig.channel.posts) == 1
+    if unread == "jobs":
+        rig.reader.documents[_NAMESPACE] = "not json"
+        rig.reader.cronjobs[subject] = _cronjob_document(
+            last_success="2026-12-21T11:00:00Z"
+        )
+    else:
+        rig.reader.cronjobs[subject] = "not json"
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.INDETERMINATE
+    assert result.cleared_subjects == ()
+    assert result.delivery == ()
+
+
 def test_failed_jobs_a_failed_delivery_is_named_and_ends_as_a_failed_run() -> None:
     rig = _Rig()
     rig.ledger.refuse = "ledger host unreachable"
@@ -507,6 +593,26 @@ def test_failed_jobs_required_success_that_cannot_be_read_is_indeterminate() -> 
     assert result.outcome is EnumFailedJobsOutcome.INDETERMINATE
 
 
+def test_failed_jobs_required_success_is_cleared_only_when_it_was_read() -> None:
+    rig = _required(_cronjob_document(last_success="2026-12-21T11:00:00Z"))
+    subject = f"{_NAMESPACE}/{_BACKUP}"
+    assert rig.handler.handle(_command(write=False)).cleared_subjects == (subject,)
+    rig.reader.documents[_NAMESPACE] = _job_list(
+        _failed_job(f"{_BACKUP}-1", "2026-12-01T00:00:00Z", owner=_BACKUP)
+    )
+    rig.reader.cronjobs[subject] = "not json"
+    assert rig.handler.handle(_command(write=False)).cleared_subjects == ()
+
+
+def test_failed_jobs_required_success_of_an_unread_namespace_is_not_cleared() -> None:
+    rig = _required(_cronjob_document(last_success="2026-12-21T11:00:00Z"))
+    rig.reader.documents[_NAMESPACE] = "not json"
+    result = rig.handler.handle(_command(write=False))
+    assert result.outcome is EnumFailedJobsOutcome.INDETERMINATE
+    assert any(_BACKUP in line for line in result.readings), "the CronJob was read"
+    assert f"{_NAMESPACE}/{_BACKUP}" not in result.cleared_subjects
+
+
 def test_failed_jobs_real_adapter_reads_one_cronjob(tmp_path: Path) -> None:
     stub = tmp_path / "kubectl"
     stub.write_text(f"#!/bin/sh\necho \"$@\" >> {tmp_path}/argv\necho '{{}}'\n")
@@ -521,4 +627,193 @@ def test_failed_jobs_real_adapter_reads_one_cronjob(tmp_path: Path) -> None:
         "-o",
         "json",
         "--ignore-not-found",
+    ]
+
+
+# OMN-28167: backup coverage is judged from the databases that run, not only from the job names somebody listed.
+
+
+def _workload(
+    name: str, *images: str, kind: str = "StatefulSet", replicas: int = 1
+) -> dict[str, object]:
+    containers = [{"name": f"c{i}", "image": image} for i, image in enumerate(images)]
+    return {
+        "kind": kind,
+        "metadata": {"name": name, "namespace": _NAMESPACE},
+        "spec": {
+            "replicas": replicas,
+            "template": {"spec": {"containers": containers}},
+        },
+    }
+
+
+def _covering(
+    *workloads: dict[str, object],
+    coverage: tuple[dict[str, str], ...] = (),
+    outside: tuple[str, ...] = (),
+    namespaces: tuple[str, ...] | None = (_NAMESPACE,),
+) -> _Rig:
+    """A rig whose one required backup job is fresh; ``namespaces`` is what the cluster lists (None: it cannot)."""
+    rig = _required(_cronjob_document(last_success="2026-12-21T04:17:00Z"))
+    rig.reader.namespaces = namespaces
+    rig.reader.workloads = {_NAMESPACE: _job_list(*workloads)}
+    rig.handler._settings = ModelFailedJobsSettings.model_validate(
+        {
+            **rig.handler._settings.model_dump(),
+            "backup_coverage": {
+                "namespaces": [_NAMESPACE],
+                "outside_databases": list(outside),
+                "coverage": list(coverage),
+            },
+        }
+    )
+    return rig
+
+
+_JOB = f"{_NAMESPACE}/{_BACKUP}"
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        "postgres:16.4-alpine",
+        "registry.example:5000/mirror/postgres:16@sha256:" + "a" * 64,
+        "valkey/valkey:8.0-alpine",
+        "memgraph/memgraph:2.18.1",
+    ],
+)
+def test_failed_jobs_required_success_coverage_unmapped_database_alarms(
+    image: str,
+) -> None:
+    rig = _covering(_workload("example-db", image))
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.ALARM
+    [alarm] = result.alarms
+    subject, _, detail = alarm.partition(": ")
+    assert subject == f"backup-coverage/{_NAMESPACE}/example-db"
+    assert "no required backup job and no exemption" in detail
+    assert len(rig.ledger.rows) == 1
+
+
+def test_failed_jobs_required_success_coverage_mapped_and_exempt_are_ok() -> None:
+    rig = _covering(
+        _workload("example-db", "postgres:16"),
+        _workload("example-cache", "example-app:1", "valkey/valkey:8.0"),
+        coverage=(
+            {"database": f"{_NAMESPACE}/example-db", "job": _JOB},
+            {
+                "database": f"{_NAMESPACE}/example-cache",
+                "exempt_reason": "a cache rebuilt from the database",
+            },
+            {"database": "example-outside-db", "job": _JOB},
+        ),
+        outside=("example-outside-db",),
+    )
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.OK, result.alarms
+    assert any("3 databases" in line for line in result.readings)
+
+
+def test_failed_jobs_required_success_coverage_ignores_what_is_no_running_database() -> (
+    None
+):
+    rig = _covering(
+        _workload("example-app", "example/infisical:v1-postgres", kind="Deployment"),
+        _workload("example-off", "postgres:16", replicas=0),
+    )
+    assert rig.handler.handle(_command()).outcome is EnumFailedJobsOutcome.OK
+
+
+def test_failed_jobs_required_success_coverage_job_not_required_alarms() -> None:
+    rig = _covering(
+        _workload("example-db", "postgres:16"),
+        coverage=(
+            {"database": f"{_NAMESPACE}/example-db", "job": f"{_NAMESPACE}/unwatched"},
+        ),
+    )
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.ALARM
+    assert "not one of required_successes" in result.alarms[0]
+
+
+def test_failed_jobs_required_success_coverage_unmapped_outside_database_alarms() -> (
+    None
+):
+    result = _covering(outside=("example-outside-db",)).handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.ALARM
+    assert result.alarms[0].startswith("backup-coverage/example-outside-db: ")
+
+
+@pytest.mark.parametrize(
+    ("namespaces", "subject", "expected"),
+    [
+        pytest.param(
+            None,
+            "backup-coverage/namespaces",
+            "namespace list cannot be read",
+            id="list-unreadable",
+        ),
+        pytest.param(
+            ("example-other",),
+            f"backup-coverage/{_NAMESPACE}",
+            "does not exist",
+            id="declared-namespace-absent",
+        ),
+    ],
+)
+def test_failed_jobs_required_success_coverage_namespaces_not_read_alarm(
+    namespaces: tuple[str, ...] | None, subject: str, expected: str
+) -> None:
+    result = _covering(namespaces=namespaces).handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.ALARM
+    [alarm] = result.alarms
+    assert alarm.startswith(f"{subject}: ")
+    assert expected in alarm
+
+
+def test_failed_jobs_required_success_coverage_alarms_while_jobs_are_unreadable() -> (
+    None
+):
+    rig = _covering()
+    rig.reader.unreadable = {_NAMESPACE: "cluster unreachable"}
+    rig.reader.namespaces = None
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumFailedJobsOutcome.ALARM
+    assert f"unreadable:{_NAMESPACE}" in result.reasons
+    subjects = [line.partition(": ")[0] for line in result.alarms]
+    assert subjects == [
+        f"backup-coverage/{_NAMESPACE}",
+        "backup-coverage/namespaces",
+    ]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param({"database": "a/b"}, id="neither"),
+        pytest.param({"database": "a/b", "exempt_reason": "  "}, id="blank-reason"),
+        pytest.param(
+            {"database": "a/b", "job": "a/c", "exempt_reason": "why"}, id="both"
+        ),
+    ],
+)
+def test_failed_jobs_required_success_coverage_entry_names_a_job_or_a_reason(
+    entry: dict[str, str],
+) -> None:
+    with pytest.raises(ValueError, match="exactly one of job or exempt_reason"):
+        _covering(coverage=(entry,))
+
+
+def test_failed_jobs_required_success_coverage_reads_through_kubectl(
+    tmp_path: Path,
+) -> None:
+    stub = tmp_path / "kubectl"
+    stub.write_text(f"#!/bin/sh\necho \"$@\" >> {tmp_path}/argv\necho '{{}}'\n")
+    stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+    reader = SshKubectlJobReader((str(stub),))
+    reader.read_namespaces(30)
+    reader.read_workloads(_NAMESPACE, 30)
+    assert (tmp_path / "argv").read_text().splitlines() == [
+        "get namespaces -o json",
+        f"get deployments,statefulsets,daemonsets -n {_NAMESPACE} -o json",
     ]

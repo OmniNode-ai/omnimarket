@@ -39,7 +39,9 @@ from omnimarket.nodes.node_host_reconcile_compute.handlers.handler_host_reconcil
     HandlerHostReconcileCompute,
 )
 from omnimarket.nodes.node_host_reconcile_effect import runtime_host_units
-from omnimarket.nodes.node_host_reconcile_effect.handlers import host_units
+from omnimarket.nodes.node_host_reconcile_effect.handlers import (
+    handler_host_reconcile_effect as host_units,
+)
 from omnimarket.nodes.node_host_reconcile_effect.handlers.adapter_schedule_cli import (
     host_unit_targets,
 )

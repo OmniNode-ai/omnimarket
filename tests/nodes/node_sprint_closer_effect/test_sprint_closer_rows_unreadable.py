@@ -30,16 +30,14 @@ from tests.nodes.node_sprint_closer_effect.closer_seam import AllowingCloseout
 pytestmark = pytest.mark.unit
 
 _LIMIT = "DOD_VERIFY_CHECK_TIMEOUT_S"
-PLAN = ModelSprintCloserPlan(
-    project_id="p", owner_assignees=("Owner",), actor="closer", dry_run=False
-)
+PLAN = ModelSprintCloserPlan(owner_assignees=("Owner",), actor="closer", dry_run=False)
 
 
 class TopicAuthorizationFailedError(Exception):
     pass
 
 
-def _refused() -> Sequence[bytes]:
+def _refused(_window_s: float) -> Sequence[bytes]:
     raise TopicAuthorizationFailedError("broker refused")
 
 
@@ -124,9 +122,9 @@ def test_refused_rows_read_without_checks_says_unread_not_absent() -> None:
 
 
 def test_a_wrapped_refusal_names_the_broker_error() -> None:
-    def wrapped() -> Sequence[bytes]:
+    def wrapped(window_s: float) -> Sequence[bytes]:
         try:
-            return _refused()
+            return _refused(window_s)
         except TopicAuthorizationFailedError as exc:
             raise ConnectionError("consumer did not start") from exc
 
@@ -146,7 +144,7 @@ def test_a_readable_topic_names_no_error() -> None:
     sources = LiveSprintCloserSources(
         linear=cast(Any, _Linear()),
         dod=cast(Any, _Dod(None)),
-        integration_rows=lambda: (),
+        integration_rows=lambda _window_s: (),
     )
     outcome = sources.run_ticket(PLAN, "OMN-1")
     assert outcome.integration_rows_error is None
@@ -160,8 +158,10 @@ def _limit_dod_verify_saw(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> st
     script.chmod(0o755)
     monkeypatch.setenv("ONEX_SPRINT_CLOSER_DOD_PYTHON", str(script))
     live = live_sources_from_env(tmp_path)
-    live.start_run()
-    live.dod.run("OMN-1")
+    live.linear = cast(Any, _Linear())
+    live.integration_rows = live.criterion_readings = live.recorded_runs = None
+    live.pr_state = live.closeout = live.read_order = None
+    live.run_ticket(PLAN.model_copy(update={"dry_run": True}), "OMN-1")
     return seen.read_text()
 
 
