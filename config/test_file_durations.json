@@ -3844,6 +3844,7 @@
   "tests/nodes/node_work_ledger_host_mirror_effect/test_work_ledger_host_mirror.py": 9.61,
   "tests/nodes/node_work_ledger_parity_receipt_effect/test_golden_chain_parity_receipt.py": 0.17,
   "tests/nodes/node_work_ledger_parity_receipt_effect/test_verb_command.py": 1.94,
+  "tests/nodes/node_work_ledger_reader_effect/test_caller_bound_omn22478.py": 48.0,
   "tests/nodes/node_work_ledger_reducer_compute/test_golden_chain_work_ledger_reducer_compute.py": 0.05,
   "tests/nodes/node_work_ledger_reducer_scheduled_effect/test_contract_topics.py": 1.5,
   "tests/nodes/node_work_ledger_reducer_scheduled_effect/test_golden_chain_work_ledger_reducer_scheduled.py": 0.22,
