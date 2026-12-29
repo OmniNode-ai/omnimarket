@@ -35,6 +35,9 @@ spread:
 steering:
   enabled: true
   max_lanes_per_label: 4
+  # Files on a pool host holding its workers' engine streams. With enabled true, resolve reads their usage
+  # notices and stays off a label judged close to its limit (OMN-23607). Left out, none is read.
+  notice_stream_globs: [/var/lib/example/lane-runs/*.ctx/run.out]
   verdict_argv: [onex-example-verdict, --json]
   verdict_timeout_seconds: 20
   open_claim_max_age_seconds: 21600

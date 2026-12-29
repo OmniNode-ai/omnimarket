@@ -132,6 +132,9 @@ class ModelRotationSteering(BaseModel):
     counts the lanes running under each label from the open CLAIM rows no older than
     ``open_claim_max_age_seconds``. ``max_lanes_per_label`` is the hard cap ``resolve`` holds those counts
     against; unset, a label carries any number of lanes. A cap needs the counts, so it needs the switch on.
+    ``notice_stream_globs`` names the files on a pool host that hold its workers' engine streams; with the
+    switch on, ``resolve`` itself reads the usage notices in them and stays off a label judged close to its
+    limit (OMN-23607). Empty, none is read.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -141,6 +144,7 @@ class ModelRotationSteering(BaseModel):
     verdict_argv: tuple[str, ...] = ()
     verdict_timeout_seconds: float | None = Field(default=None, gt=0)
     open_claim_max_age_seconds: int | None = Field(default=None, ge=60)
+    notice_stream_globs: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def _on_needs_its_values(self) -> ModelRotationSteering:
