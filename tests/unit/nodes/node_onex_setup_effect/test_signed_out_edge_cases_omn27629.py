@@ -9,7 +9,7 @@ Stood in for: the sign-in server's HTTP, its addresses (a file with dev and stag
 only), the browser, what every other ``onex`` command answers, and the read of a local
 server. A sign-in ends by the node's own refresh, which a running ``onex`` would call;
 the other task of ``other_window_busy`` is an empty one.
-Each case saves at least one picture of the screen, and a picture without words fails it.
+Each case saves at least one picture of the screen, and a picture that is blank, or nearly, fails it.
 
 Failures these catch, one test each:
   header            the header still names the person after a sign-out
@@ -364,8 +364,9 @@ class _World:
             drawn = re.findall(
                 r'<text(?![^>]*-title")[^>]*>([^<]*)', picture.read_text("utf-8")
             )
-            words = html.unescape("".join(drawn)).strip()
-            assert words, f"{picture.name} is blank"
+            words = "".join(html.unescape("".join(drawn)).split())
+            # The emptiest real screen, the prompt at 80x24, has about 200 characters.
+            assert len(words) > 100, f"{picture.name} is blank, or nearly: {words}"
 
 
 @pytest.fixture
@@ -466,6 +467,24 @@ def _says_cloud_went_off(app: OnexTui, where: str = "DEV") -> bool:
     """The one line that says why tasks no longer go to the cloud."""
     line = f"You are not signed in to {where}, so tasks run on this computer"
     return line in _toasts(app)
+
+
+def _says_no_key_for_staging(app: OnexTui) -> bool:
+    """The same line for a person who is signed in there."""
+    return "Your cloud key is for another environment, not STAGING" in _toasts(app)
+
+
+async def _settled(pilot: Pilot[int], app: OnexTui) -> None:
+    """The page has stopped changing: its parts are drawn one after the other."""
+    before, same = "", 0
+    for _ in range(150):
+        await pilot.pause(0.1)
+        now = sup.screen_text(app)
+        same = same + 1 if now == before else 0
+        if same == 5:
+            return
+        before = now
+    raise AssertionError("still changing after 15 seconds")
 
 
 def _account(app: OnexTui) -> str:
@@ -798,7 +817,7 @@ async def test_signed_out_edge_cases_other_window_environment(
     world.sign_in("dev")
     world.sign_in("staging", name="somebody")
     app = world.app()
-    async with app.run_test(size=size) as pilot:
+    async with app.run_test(size=size, notifications=True) as pilot:
         await _ready(pilot, app)
         await pilot.press("shift+tab")
         await _enter(pilot, app, "/settings")
@@ -807,6 +826,7 @@ async def test_signed_out_edge_cases_other_window_environment(
         assert _mode(app).startswith("Cloud (DEV)"), _mode(app)
         world.store.choose_environment("staging")
         await _until(pilot, lambda: "somebody" in _who(app))
+        await _until(pilot, lambda: _says_no_key_for_staging(app))
         await _ready(pilot, app)
         world.shoot(app, "other_window_environment")
         assert _who(app).startswith("STAGING"), _who(app)
@@ -829,12 +849,13 @@ async def test_signed_out_edge_cases_other_window_environment_nobody(
     world.save_cloud_key()
     world.sign_in("dev")
     app = world.app()
-    async with app.run_test(size=size) as pilot:
+    async with app.run_test(size=size, notifications=True) as pilot:
         await _ready(pilot, app)
         await pilot.press("shift+tab")
         assert _who(app).split() == ["DEV", NAME], _who(app)
         world.store.choose_environment("staging")
         await _until(pilot, lambda: _who(app).split() == ["STAGING", *NOBODY])
+        await _until(pilot, lambda: _says_cloud_went_off(app, "STAGING"))
         world.shoot(app, "other_window_environment_nobody")
         assert _mode(app).startswith("Local"), _mode(app)
 
@@ -878,7 +899,7 @@ async def test_signed_out_edge_cases_other_window_switch_waits(
         world.sign_in("staging", name="somebody")
     world.onex.cloud_may_end.clear()
     app = world.app()
-    async with app.run_test(size=size) as pilot:
+    async with app.run_test(size=size, notifications=True) as pilot:
         await _ready(pilot, app)
         await pilot.press("shift+tab")
         await _type(pilot, "a long task")
@@ -896,7 +917,13 @@ async def test_signed_out_edge_cases_other_window_switch_waits(
         await pilot.pause(0.5)  # and it stays
         if size[0] > 80:
             assert NAME in _tab_who(app), _tab_who(app)
+        # Nothing of it is said while the task runs.
+        assert "STAGING" not in _toasts(app), _toasts(app)
         world.onex.cloud_may_end.set()
+        if staging == "somebody":
+            await _until(pilot, lambda: _says_no_key_for_staging(app))
+        else:
+            await _until(pilot, lambda: _says_cloud_went_off(app, "STAGING"))
         await _until(pilot, lambda: _who(app).split() == ["STAGING", *shown.split()])
         if staging == "somebody":  # the status too, not only the drawn name
             assert app._status.account == "somebody@example.test"
@@ -998,6 +1025,10 @@ async def test_signed_out_edge_cases_other_window_settings_catches_up(
             await _until(pilot, lambda: NOT_SIGNED_IN in _account(app))
         assert app.busy()
         await _until(pilot, lambda: not _waiting(app))
+        if size[0] > 80:  # at 80 columns only the dot is drawn
+            shown = "other" if then == "other_person" else NOT_SIGNED_IN.lower()
+            await _until(pilot, lambda: shown in _tab_who(app))
+        await _settled(pilot, app)
         world.shoot(app, f"other_window_settings_catches_up_{then}")
         may_end.set()
         await _until(pilot, lambda: not app.busy())
@@ -1084,7 +1115,7 @@ async def test_signed_out_edge_cases_other_window_task_end(
         world.sign_in("staging", name="somebody")
     world.onex.cloud_may_end.clear()
     app = world.app()
-    async with app.run_test(size=size) as pilot:
+    async with app.run_test(size=size, notifications=True) as pilot:
         await _ready(pilot, app)
         await pilot.press("shift+tab")
         await _type(pilot, "a long task")
@@ -1097,6 +1128,10 @@ async def test_signed_out_edge_cases_other_window_task_end(
         await _until(pilot, lambda: not app.busy())
         await pilot.pause()
         assert _who(app).split() == ["STAGING", *shown.split()], _who(app)
+        if staging == "somebody":
+            await _until(pilot, lambda: _says_no_key_for_staging(app))
+        else:
+            await _until(pilot, lambda: _says_cloud_went_off(app, "STAGING"))
         world.shoot(app, f"other_window_task_end_{staging}")
         assert app._status.account == (
             "somebody@example.test" if staging == "somebody" else None
@@ -1139,7 +1174,7 @@ async def test_signed_out_edge_cases_other_window_mid_task_read(
     world.sign_in("staging", name="somebody")
     world.onex.cloud_may_end.clear()
     app = world.app()
-    async with app.run_test(size=size) as pilot:
+    async with app.run_test(size=size, notifications=True) as pilot:
         await _ready(pilot, app)
         await pilot.press("shift+tab")
         await _type(pilot, "a long task")
@@ -1154,6 +1189,7 @@ async def test_signed_out_edge_cases_other_window_mid_task_read(
         world.shoot(app, "other_window_mid_task_read")
         world.onex.cloud_may_end.set()
         await _until(pilot, lambda: not app.busy())
+        await _until(pilot, lambda: _says_cloud_went_off(app, "STAGING"))
 
 
 @pytest.mark.parametrize("staging", ["signs_out", "nobody", "somebody"])
@@ -1505,7 +1541,7 @@ async def test_signed_out_edge_cases_read_mid_local_task(
     async def other_task() -> None:
         await may_end.wait()
 
-    async with app.run_test(size=size) as pilot:
+    async with app.run_test(size=size, notifications=True) as pilot:
         await _ready(pilot, app)
         await pilot.press("shift+tab")
         assert app._cloud
@@ -1516,6 +1552,7 @@ async def test_signed_out_edge_cases_read_mid_local_task(
         may_end.set()
         await _until(pilot, lambda: not app.busy())
         await _until(pilot, lambda: _mode(app).startswith("Local"))
+        await _until(pilot, lambda: "DEV needs a cloud key" in _toasts(app))
         world.shoot(app, "read_mid_local_task")
 
 
@@ -1633,13 +1670,14 @@ async def test_signed_out_edge_cases_environment(
         assert _mode(app).startswith("Cloud (DEV)"), _mode(app)
         await _enter(pilot, app, "/settings")
         app.screen.query_one("#env-staging", Button).press()
+        # First, because it goes away by itself after some seconds.
+        await _until(pilot, lambda: _says_cloud_went_off(app, "STAGING"))
         await _ready(pilot, app)
         await _until(
             pilot, lambda: _who(app).split() == ["STAGING", *NOT_SIGNED_IN.split()]
         )
         await _until(pilot, lambda: _mode(app).startswith("Local"))
         await _until(pilot, lambda: _account(app) == NOT_SIGNED_IN)
-        await _until(pilot, lambda: _says_cloud_went_off(app, "STAGING"))
         world.shoot(app, "environment")
         app.screen.query_one("#env-dev", Button).press()
         await _ready(pilot, app)
