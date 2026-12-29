@@ -139,7 +139,7 @@ def volume_faults(
         hours = (now - baseline[0]).total_seconds() / 3600
         rate = (baseline[1][volume.path] - volume.free_bytes) / _GIB / hours
         room = free - floor_gb
-        # A volume already under its floor and not paged is the system drive, which the volume floor's own fault names.
+        # A volume already under its floor has its mark fault or the volume floor's own, so no hours are left to say.
         if room >= 0 and rate > 0 and room / rate <= horizon_hours:
             faults.append(
                 DiskFault(

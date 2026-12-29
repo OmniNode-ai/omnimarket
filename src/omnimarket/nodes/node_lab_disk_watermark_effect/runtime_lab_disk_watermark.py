@@ -24,7 +24,10 @@ from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_host_disk_reading import (
     ModelHostDiskReadFailed,
 )
-from omnimarket.models.model_volume_floor import VolumeFloorsReader
+from omnimarket.models.model_volume_floor import (
+    SYSTEM_VOLUME,
+    VolumeFloorsReader,
+)
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.runtime_adapters import (
     ChannelFromSlackApi,
 )
@@ -164,9 +167,14 @@ def _run(args: argparse.Namespace) -> int:
     if reading.paged:
         # A paged reading lists its paged volumes first, the one with the least free space ahead.
         worst = reading.volumes[0]
+        floor_gb = (
+            reading.system_free_floor_gb
+            if worst.path == SYSTEM_VOLUME
+            else reading.free_floor_gb
+        )
         sys.stderr.write(
             f"PAGE {reading.host_name}: {worst.path} {worst.free_bytes} bytes free, "
-            f"below the {reading.free_floor_gb:g} GiB free space floor\n"
+            f"below the {floor_gb:g} GiB free space floor\n"
         )
         code = EXIT_PAGE
     if reading.growth_paged:

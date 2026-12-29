@@ -467,6 +467,56 @@ def test_free_space_floor_still_pages_the_data_drive_beside_a_low_system_drive(
     assert line.startswith("/data has 91.0 GiB free, below the 92 GiB")
 
 
+@pytest.mark.parametrize(("free", "level"), [(39, "page"), (40, "ok")])
+def test_free_space_floor_system_drive_pages_under_its_own_floor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, free: int, level: str
+) -> None:
+    """The system drive's floor is the volume floor (40 here), never the host's 92: under it, it alarms."""
+    reading = _read_drives(tmp_path, {"/": free, "/data": 500})
+    assert reading.level == level
+    assert {volume.path: volume.level for volume in reading.volumes}["/"] == level
+    marks = [alarm for alarm in reading.disk_alarms if alarm.key == "mark:/"]
+    lines = _served_two_drives(tmp_path, monkeypatch)
+    if level == "ok":
+        assert (marks, lines) == ([], ())
+        return
+    (mark,) = marks
+    assert "/ on host-a has 39 GiB free, below the 40 GiB free space floor" in mark.text
+    (line,) = lines
+    assert line.startswith("/ has 39.0 GiB free, below the 40 GiB free space floor")
+    assert "needs 1.0 GiB more free" in line
+    assert "node_lab_disk_watermark_effect volume_floor.free_floor_gb" in line
+    assert "lab_volume_floors" not in line
+
+
+def test_free_space_floor_system_drive_page_line_names_its_own_floor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reading = _read_drives(tmp_path, {"/": 39, "/data": 500})
+    monkeypatch.setattr(runtime_lab_disk_watermark, "_read", lambda *_args: reading)
+    code = runtime_lab_disk_watermark.main(
+        ["run", "--host", "host-a", "--overlay", str(_two_drives(tmp_path))]
+    )
+    assert code == 2
+    assert capsys.readouterr().err.startswith(
+        f"PAGE host-a: / {39 * GIB} bytes free, below the 40 GiB free space floor"
+    )
+
+
+def _served_two_drives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, ...]:
+    monkeypatch.setenv("ONEX_LAB_DISK_WATERMARK_OVERLAY", str(_two_drives(tmp_path)))
+    monkeypatch.setenv("ONEX_SETTINGS_STORE_KIND", "")
+    monkeypatch.setattr(
+        "omnimarket.handlers.node_overlay_reader._declared_store",
+        lambda *_args, **_kwargs: None,
+    )
+    return read_paged_volumes("host-a", os.environ, tmp_path)
+
+
 def test_free_space_floor_growth_of_the_system_drive_pages_no_one(
     tmp_path: Path,
 ) -> None:

@@ -9,8 +9,8 @@ node_version: "1.0.0"
 description: >-
   Read each volume a pool host declares, write the reading to the host's declared reading file, and page when a volume
   has less free space than the host's floor in the settings store (lab_volume_floors, OMN-28167). The floor judges the
-  volume a lab test unit writes to and never the host's system drive, mounted at /: that one reads ok here, is judged
-  by volume_floor below, and its growth is projected against that floor. A full root volume once stopped every merge-queue job on one host's
+  volume a lab test unit writes to and never the host's system drive, mounted at /: that one pages when it has less
+  than the free_floor_gb of volume_floor below, and its growth is projected against that floor. A full root volume once stopped every merge-queue job on one host's
   runners with nothing reading it. A volume with the floor or more free is `ok` and one with less is `page`,
   whatever share of it that is: a page is the service exiting with status 2, a PAGE line in the journal and the reading
   file's `level`, which the automation-liveness watchdog and the floor read. A host with no stored floor is refused by

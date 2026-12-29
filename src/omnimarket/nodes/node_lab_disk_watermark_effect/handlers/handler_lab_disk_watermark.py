@@ -300,6 +300,18 @@ def _floor_file(reading_file: Path) -> Path:
     return reading_file.with_name(f"{reading_file.name}.floor-gb")
 
 
+def _system_floor_file(reading_file: Path) -> Path:
+    """The same for the system drive, which is judged against the node's own floor."""
+    return reading_file.with_name(f"{reading_file.name}.system-floor-gb")
+
+
+def _stored_floor_gb(floor_file: Path) -> float | None:
+    try:
+        return float(floor_file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+
 def read_paged_volumes(
     host_name: str, environ: Mapping[str, str] | None = None, home: Path | None = None
 ) -> tuple[str, ...]:
@@ -309,23 +321,25 @@ def read_paged_volumes(
     if found is None:
         return ()
     listed = found[1].get("volumes")
-    try:
-        floor = float(_floor_file(found[0]).read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        floor = None
+    host_floor = _stored_floor_gb(_floor_file(found[0]))
+    system_floor = _stored_floor_gb(_system_floor_file(found[0]))
     lines: list[str] = []
     for item in listed if isinstance(listed, list) else []:
         volume = ModelVolumeReading.model_validate(item)
         if volume.level != "page":
             continue
         free = volume.free_bytes / _GIB
+        if volume.path == SYSTEM_VOLUME:
+            floor, setting = system_floor, f"{NODE_NAME} volume_floor.free_floor_gb"
+        else:
+            floor, setting = host_floor, VOLUME_FLOOR_SETTING.format(host=host_name)
         why = (
             f"below the {floor:g} GiB free space floor, needs {max(0.0, floor - free):.1f} GiB more free"
             if floor is not None
             else "paged by an earlier reading that holds no free space floor"
         )
         lines.append(
-            f"{volume.path} has {free:.1f} GiB free, {why} (setting {VOLUME_FLOOR_SETTING.format(host=host_name)})"
+            f"{volume.path} has {free:.1f} GiB free, {why} (setting {setting})"
         )
     return tuple(lines)
 
@@ -800,10 +814,12 @@ class HandlerLabDiskWatermark:
                     used_percent=round(percent, 2),
                     warn_percent=volume.warn_percent,
                     page_percent=volume.page_percent,
-                    # The host floor never pages the system drive: it keeps the volume floor, which lowers the lane cap.
+                    # The host floor never judges the system drive: that one pages under the volume floor, which, as for
+                    # the lane cap, judges no volume it could never fill.
                     level="ok"
                     if volume.path == SYSTEM_VOLUME
-                    else level_of(usage.free, floor_gb),
+                    and usage.total <= system_floor_gb * _GIB
+                    else level_of(usage.free, floor_of(volume.path)),
                 )
             )
         worst = max((v.level for v in volumes), key=LEVEL_ORDER.index)
@@ -837,6 +853,7 @@ class HandlerLabDiskWatermark:
             paged=worst == "page",
             volumes=tuple(volumes),
             free_floor_gb=floor_gb,
+            system_free_floor_gb=system_floor_gb,
             reading_file=str(reading_file),
             written=not request.dry_run,
             growth=growth,
@@ -1308,11 +1325,16 @@ class HandlerLabDiskWatermark:
         # The growth fields are the run's result and never part of the file: the file is the contract's own model.
         if reading.free_floor_gb is not None:
             self._write_text(_floor_file(target), f"{reading.free_floor_gb}\n")
+        if reading.system_free_floor_gb is not None:
+            self._write_text(
+                _system_floor_file(target), f"{reading.system_free_floor_gb}\n"
+            )
         text = json.dumps(
             reading.model_dump(
                 exclude={
                     "host_disk",
                     "free_floor_gb",
+                    "system_free_floor_gb",
                     "growth",
                     "growth_paged",
                     "inodes",

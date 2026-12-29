@@ -302,6 +302,8 @@ class ModelLabDiskWatermarkGrowthReading(ModelLabDiskWatermarkReading):
 
     #: The stored free space floor the volumes were judged against, in GiB; None in a reading written before it.
     free_floor_gb: float | None = None
+    #: The volume floor the system drive was judged against, in GiB.
+    system_free_floor_gb: float | None = None
 
     growth: tuple[ModelVolumeGrowth, ...] = ()
     growth_paged: bool = False

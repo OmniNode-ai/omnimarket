@@ -13,6 +13,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
+    ModelVolumeReading,
+)
 from omnimarket.nodes.node_lab_host_repair_dispatch_effect.handlers.adapters import (
     ArgvDispatcher,
     InMemoryDispatcher,
@@ -364,3 +367,28 @@ def test_the_shipped_overlays_load() -> None:
         assert overlay.retry_budget >= 1
         assert "{df}" in overlay.brief_template
         assert "{findmnt}" in overlay.brief_template
+
+
+@pytest.mark.parametrize("marks", [{}, {"warn_percent": 80, "page_percent": 90}])
+def test_a_paged_reading_is_dispatched_with_or_without_the_old_marks(
+    marks: dict[str, int],
+) -> None:
+    """A volume row declared without percent marks writes a reading whose marks are null (OMN-28167)."""
+    volume = ModelVolumeReading(
+        path="/",
+        total_bytes=100,
+        free_bytes=1,
+        used_percent=99.0,
+        level="page",
+        **marks,
+    )
+    read = ModelHostDiskAlarm.model_validate(
+        {
+            "host_name": "pool-a",
+            "read_at": stamp(T0),
+            "level": "page",
+            "volumes": [volume.model_dump(mode="json")],
+        }
+    )
+    assert read.volumes[0].used_percent == 99.0
+    assert read.volumes[0].page_percent == marks.get("page_percent")

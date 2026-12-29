@@ -482,7 +482,7 @@ dod_evidence:
   - id: "dod-omn28167-free-space-floor"
     description: >-
       A big volume at 92 percent used with room is admitted and a small one at 80 percent without room is refused by the
-      installer and the watermark; the system drive is never judged by the host floor; the serve line names the floor and
+      installer and the watermark; the system drive is never judged by the host floor and pages under the volume floor; the serve line names the floor and
       its setting; a host with no stored floor is refused by name. The file does not import at the merge base.
     source: "manual"
     binds_ac: ["AC138"]
