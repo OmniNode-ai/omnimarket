@@ -53,7 +53,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_ap
     StrictApprovalReader,
 )
 from omnimarket.testing.publisher_contract_fixture import publisher_event_type
-from tests.nodes.node_sprint_closer_effect import closer_seam
+from tests.nodes.node_sprint_closer_effect import closer_seam, listed_seam
 from tests.test_overlay_store_real_postgres import MIGRATION_FILES, MIGRATIONS, _dsn
 
 pytestmark = pytest.mark.unit
@@ -1498,8 +1498,8 @@ class Ran:
             activity_heartbeat_interval_seconds=10.0,
         )
 
-    def list_ticket_ids(self, plan: Any) -> list[str]:
-        return list(plan.ticket_ids)
+    def list_tickets(self, plan: Any) -> Any:
+        return sources_module.ModelTicketSelection(ticket_ids=plan.ticket_ids)
 
     def run_ticket(self, plan: Any, ticket_id: str) -> Any:
         from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
@@ -3928,3 +3928,66 @@ def test_one_claim_one_request_says_done_already_for_a_ticket_done_meanwhile(
     assert start.outcome.close_ready is None
     assert "Done already" in start.outcome.close_report.detail
     assert start.system.sent == []
+
+
+# --- AC7: the run that chooses from the whole ticket list --------------------
+
+
+class AskedList:
+    """A list reader whose list holds TICKET, and that counts how often it was asked."""
+
+    def __init__(self) -> None:
+        self.asked = 0
+
+    def handle(self, request: Any) -> Any:
+        self.asked += 1
+        return listed_seam.ListedRead((TICKET,)).handle(request)
+
+
+def closer_as_it_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: Any
+) -> tuple[TicketSystem, Any, AskedList]:
+    from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
+
+    grant_at_seven(store)
+    declare(monkeypatch, store)
+    monkeypatch.setenv("ONEX_SPRINT_CLOSER_BUS_LANE", LANE)
+    system = TicketSystem()
+    system.install(monkeypatch)
+    sources = runtime_sprint_closer.live_sources(tmp_path)
+    names = AskedList()
+    sources.ticket_list = names
+    return system, sources, names
+
+
+@pytest.mark.parametrize("named", [(), (TICKET,)], ids=["whole-list", "named"])
+def test_one_claim_one_request_needs_a_claim_before_a_live_run_reads_a_ticket(
+    named: tuple[str, ...],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+) -> None:
+    system, sources, names = closer_as_it_runs(monkeypatch, tmp_path, store)
+    selection = sources.list_tickets(
+        plan_for(None, ticket_ids=named, limits=run_limits())
+    )
+    assert selection.ticket_ids == (), "a live run with no claim was given tickets"
+    assert "no claim" in (selection.list_unread or "")
+    assert (names.asked, system.lanes, system.sent) == (0, [], [])
+
+
+def test_one_claim_one_request_asks_the_same_claim_for_a_listed_ticket(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: Any
+) -> None:
+    """The list only chooses: the ticket it chose is written by no road that a named ticket lacks."""
+    system, sources, names = closer_as_it_runs(monkeypatch, tmp_path, store)
+    dry = plan_for(None, dry_run=True, ticket_ids=(), limits=run_limits())
+    assert sources.list_tickets(dry).ticket_ids == (TICKET,)
+    built = sources.linear.run
+    assert isinstance(built, BusTicketCall)
+    built.timeout_seconds = CALL_SECONDS
+    assert transition(built) == "no_claim", "a listed ticket was written with no claim"
+    assert system.sent == []
+    claimed = plan_for(claim(store), limits=run_limits())
+    assert sources.list_tickets(claimed).ticket_ids == (TICKET,)
+    assert names.asked == 1

@@ -36,6 +36,8 @@ class ModelFailedJobsResult(BaseModel):
     #: Why the run is INDETERMINATE, or which owners failed on an ALARM.
     reasons: tuple[str, ...]
     evidence: str
+    #: Subjects of the namespaces read that have no failure now; the delivery ends any episode they hold.
+    cleared_subjects: tuple[str, ...] = ()
     failure: str = ""
     delivery: tuple[str, ...] = ()
 

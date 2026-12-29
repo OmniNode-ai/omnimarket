@@ -99,7 +99,6 @@ def run(
         closeout=closeout or AllowingCloseout(),
     )
     plan = ModelSprintCloserPlan(
-        project_id="p",
         owner_assignees=(OWNER,),
         actor="test (none)",
         dry_run=dry_run,
