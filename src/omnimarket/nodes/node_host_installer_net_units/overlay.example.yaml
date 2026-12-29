@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Synthetic host names. A deployment declares its own `units_file` outside this repository.
+schema: host_net_units.v1
+units:
+  serving-mac-stay-awake:
+    kind: mac-stay-awake
+    platform: darwin
+    hosts: [example-mac]
+  serving-mac-restart-after-power-loss:
+    kind: mac-restart-after-power-loss
+    platform: darwin
+    hosts: [example-mac]

@@ -1,6 +1,6 @@
 name: node_host_installer_net_units
 version: "1.0.0"
-description: "Installs declared root-owned Linux host units (a systemd service with its script, sshd drop-ins) byte for byte, validating sshd before it reloads"
+description: "Installs declared root-owned Linux host units (a systemd service with its script, sshd drop-ins) byte for byte, validating sshd before it reloads; sets the declared power settings of a Mac"
 omnibase_core_compat: ">=0.39.0,<1.0.0"
 entry_points:
   onex.nodes:
@@ -18,7 +18,7 @@ dependencies:
   - "pydantic>=2.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
-tags: ["install", "systemd", "sshd", "linux", "effect"]
+tags: ["install", "systemd", "sshd", "linux", "macos", "effect"]
 pack: "install"
 display_name: "Host Installer Net Units"
 node_role: "effect"

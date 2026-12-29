@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Typed request and result for the Linux host net unit installer."""
+"""Typed request and result for the host unit installer."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class ModelNetUnitsRequest(BaseModel):
-    """Install, inspect or remove one declared root-owned host unit of a Linux pool host.
+    """Install, inspect or remove one declared host unit: root-owned files of a Linux pool host, or a Mac power setting.
 
     ``overlay_root`` is the directory that holds ``units.yaml`` and the payload files the unit installs. ``host_name``
     is the pool name of the host the request runs on; the unit installs only on a host its declaration names.

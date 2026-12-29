@@ -1,12 +1,20 @@
 schema_version: "1.0.0"
 ticket_id: OMN-28118
-delivers: [AC20]
+delivers: [AC20, AC21]
 title: A node's own contract declares where it runs and what proves it, the lab proof judge reads that, and a node with no determinable surface is refused at pre-commit and in the PR's CI
 summary: >-
   The landing lab proof refused 29 revisions with changed_path_live from 2026-12-16 to 2026-12-21, 27 because the silent node was absent from a hand-kept declaration list outside the node. A node contract can now carry a lab_proof_surface block (runs_by, reason, substitute_proof) that the judge reads from the probe text beside the overlay entries; a repository the overlay does not name is judged by its contracts alone. The judge node's contract-surface command classifies each touched node contract as local, consumed, declared or undetermined and refuses the undetermined ones at pre-commit and in the PR's CI. A silent runtime node, and a declared node with no substitute receipt, are still refused in the lab.
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28118-mac-power:
+    - label: AC21
+      criterion_hash: "sha256:83f7ddb1c259c4f4850497f003f9a2e0647cbb074da746c1a1fcf07991c3c1ee"
+      proposed_by: lane=q-macpower28118-1852
+      accepted_by: lane=q-rd9546-0803
+      accepted_at: "2026-12-29T08:17:39Z"
 requirements:
   - id: req-omn28118-surface
     statement: A node's contract says where the lab can see it run, the judge reads it, and a contract that does not say is refused before a lab slot is spent.
@@ -26,6 +34,11 @@ requirements:
     acceptance:
       - id: AC20
         statement: 'AC20: a declared model server that gives no answer to its declared health check (timeout, or a connection that fails) or answers it with a 5xx raises one lab state alarm on the scheduled tick, a sleeping host included, does not raise again while it stays silent and clears when it answers; an answer below 500 raises none -- falsifier: uv run pytest tests/nodes/node_lab_state_alarm_scheduled_effect/test_model_server_alarm.py -q'
+  - id: req-omn28118-mac-power
+    statement: The declared serving Macs have a declared power setting that keeps them awake and one that starts them again after a power failure, applied only when a person installs it.
+    acceptance:
+      - id: AC21
+        statement: 'AC21: the host net units installer, given a declared Mac power unit on a host its declaration names, reports the declared pmset setting as not applied on dry-run without writing, sets it on install and reads it back, and refuses a host the unit does not name -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_mac_power_omn28118.py -q'
 evidence_requirements:
   - kind: tests
     description: The judge node's tests, the three new files and the existing ones they extend.
@@ -35,6 +48,23 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: dod-omn28118-mac-power
+    description: A Mac power unit reads as not applied on dry-run with no write, is set on install and read back, and is refused on a host it does not name.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC21]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_net_units/test_host_net_units_mac_power_omn28118.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28118-mac-integration-proof
+    description: Runs the installer node's tests at the pushed head on a lab host through the lab work runner; hosted CI cannot reach the lab runner, so only the local Done gate runs this check. It binds no acceptance criterion and applies nothing on any Mac.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-mac-power-28118 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_net_units -q --no-cov -n 0 -p no:randomly'
+        cwd: .
   - id: dod-omn28118-planted-refused
     description: The planted node with a profile and a publish topic but no consumer and no declaration is refused by the command, and a declared node is accepted.
     source: manual

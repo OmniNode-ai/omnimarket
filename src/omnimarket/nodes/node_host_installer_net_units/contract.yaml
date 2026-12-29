@@ -20,7 +20,8 @@ description: >-
   allow exactly the files inside that unit's own `<service>.d` directory. A `service-dropin` unit declares only such
   files, for a service a package installed, and never restarts or stops it. A payload that is rendered
   from the host takes the interface that carries the lowest-metric IPv4 default route. Any host that is not Linux is
-  refused with a typed reason.
+  refused with a typed reason, except that a Mac takes the declared power-setting kinds: stay awake with the lid
+  shut, and start again after a power failure.
 input_model:
   name: ModelNetUnitsRequest
   module: omnimarket.nodes.node_host_installer_net_units.models.model_net_units
@@ -49,6 +50,14 @@ overlay:
   schema: host_net_units.v1
 # The group a file is installed with when its kind names none (`install -g <group>`, `chown root:<group>`).
 default_file_group: root
+# The hosts this node acts on: what `platform.system()` answers, and the `platform` a unit for it declares. A Linux host
+# takes the file kinds below, a Mac the `power_settings` kinds.
+platforms: {Linux: linux, Darwin: darwin}
+# `pmset` reads without privilege; a write goes through `sudo -n`, which never prompts.
+mac_power:
+  command: /usr/bin/pmset
+  read_args: [-g]
+  write_args: [-a]
 # What an overlay unit may be. A destination outside its kind's roots is refused, so an overlay cannot make this root
 # installer write anywhere else.
 unit_kinds:
@@ -85,6 +94,17 @@ unit_kinds:
     needs_slice: true
   server-package:
     needs_package: true
+  # A serving Mac's power settings (OMN-28118): a serving Mac slept with its lid shut on mains power and its model
+  # server stopped answering. These kinds declare no files. `value` is what an install sets, `revert_value` what an uninstall
+  # sets back, `read_as` the name `pmset -g` reports the setting under, and `absent_reads` what a missing line means; a
+  # setting with no `absent_reads` that a host does not report is refused. The overlay names each unit's hosts.
+  mac-stay-awake:
+    power_settings:
+      # `disablesleep` is one flag for every power source: it also keeps the Mac awake on battery.
+      disablesleep: {value: 1, revert_value: 0, read_as: SleepDisabled, absent_reads: 0}
+  mac-restart-after-power-loss:
+    power_settings:
+      autorestart: {value: 1, revert_value: 0, read_as: autorestart}
   # A systemd-resolved drop-in (OMN-19998): the lab gateway's DNS service stopped answering every lab host at once on 2026-12-16, and
   # a host whose only resolver was the gateway resolved nothing. A global `DNS=` entry is queried in parallel with the link's servers.
   # The unit's service is restarted after a change (install and uninstall) and is never disabled or stopped.
