@@ -159,6 +159,14 @@ class HandlerRecordReading:
         return cells.get("host") == "none" and code != "0"
 
     @staticmethod
+    def send_ticket(queue: FloorFillQueue, lane: str, row: Mapping[str, Any]) -> str:
+        """The ticket of the lane's send: the one kept with it, else the one its line names."""
+        if stored := row.get("send_ticket"):
+            return str(stored)
+        cells = (queue.document(lane) or "").split("\t")
+        return cells[1] if len(cells) > 1 else ""
+
+    @staticmethod
     def proof(at: datetime, raw: str, cells: Mapping[str, str]) -> ModelFailedProof:
         """The failed start a STATUS row proves, with what the runner printed, one statement a line."""
         code = int(cells["exit"])
@@ -180,9 +188,15 @@ class HandlerRecordReading:
 
     @staticmethod
     def send_reading(
-        sent_at: datetime, rows: Sequence[Mapping[str, Any]], *, end_kind: EndKind
+        sent_at: datetime,
+        rows: Sequence[Mapping[str, Any]],
+        *,
+        end_kind: EndKind,
+        ticket: str = "",
     ) -> ModelSendReading | None:
         """The newest claim, end and failed start of one lane's rows that can belong to the send of ``sent_at``.
+
+        A failed start a row reports for another ticket than ``ticket``, the send's, is none of this send.
 
         A row whose time cannot be read makes the whole reading ambiguous: None, so nothing is concluded from the rest.
         """
@@ -208,11 +222,15 @@ class HandlerRecordReading:
                     ends.append((when, end_kind({"raw_row": raw})))
             elif sum(1 for at, _ in claims if sent_at < at <= when) <= 1:
                 ends.append((when, end_kind({"raw_row": raw})))
-        failed = [
-            _proof(when, raw, cells)
-            for kind, when, cells, raw in read
-            if kind == "STATUS" and _failed_start(cells)
-        ]
+        failed: list[ModelFailedProof] = []
+        other_ticket: set[datetime] = set()
+        for kind, when, cells, raw in read:
+            if kind != "STATUS" or not _failed_start(cells):
+                continue
+            if ticket and cells.get("ticket", ticket) != ticket:
+                other_ticket.add(when)
+            else:
+                failed.append(_proof(when, raw, cells))
         end_at = max((at for at, _ in ends), default=None)
         failed_at = max((each.at for each in failed), default=None)
         return ModelSendReading(
@@ -228,6 +246,7 @@ class HandlerRecordReading:
                 )
             ),
             end_kinds=tuple(sorted({kind for at, kind in ends if at == end_at})),
+            other_ticket_at=tuple(sorted(other_ticket)),
         )
 
     @staticmethod
@@ -641,7 +660,10 @@ class HandlerRecordReading:
                 ):
                     continue
                 reading = send_reading(
-                    at, list(kept["rows"].values()), end_kind=_end_identity
+                    at,
+                    list(kept["rows"].values()),
+                    end_kind=_end_identity,
+                    ticket=_send_ticket(queue, lane, rows_now.get(lane, {})),
                 )
                 if reading is None:
                     sys.stderr.write(f"lane-rows: {lane} has a row with no time\n")
@@ -686,7 +708,8 @@ class HandlerRecordReading:
             return (deadline - now().astimezone(UTC)).total_seconds()
 
         sent = sent_at.isoformat()
-        send_no = int((queue.row(lane) or {}).get("send_no", 0))
+        row = queue.row(lane) or {}
+        send_no = int(row.get("send_no", 0))
         kept = queue.readings([lane]).get(lane, {})
         same = (kept.get("sent"), kept.get("send_no", 0)) == (sent, send_no)
         covered = kept.get("upto") if same else ""
@@ -712,14 +735,23 @@ class HandlerRecordReading:
         if not queue.keep_reading(lane, sent, send_no=send_no, upto=_stamp(mark)):
             return None
         stored = list(queue.readings([lane])[lane]["rows"].values())
-        return last_reading(sent_at, stored, end_kind=_end_identity)
+        return last_reading(
+            sent_at,
+            stored,
+            end_kind=_end_identity,
+            ticket=_send_ticket(queue, lane, row),
+        )
 
     @staticmethod
     def last_reading(
-        sent_at: datetime, rows: Sequence[Mapping[str, Any]], *, end_kind: EndKind
+        sent_at: datetime,
+        rows: Sequence[Mapping[str, Any]],
+        *,
+        end_kind: EndKind,
+        ticket: str = "",
     ) -> ModelLastLook | None:
         """What the rows of one lane say for a last look: today's reading, and the newest end of the lane of any run."""
-        reading = send_reading(sent_at, rows, end_kind=end_kind)
+        reading = send_reading(sent_at, rows, end_kind=end_kind, ticket=ticket)
         if reading is None:
             return None
         ends = [
@@ -744,6 +776,7 @@ _ask = HandlerRecordReading.ask
 _cells = HandlerRecordReading.cells
 _when = HandlerRecordReading.when
 _failed_start = HandlerRecordReading.failed_start
+_send_ticket = HandlerRecordReading.send_ticket
 _proof = HandlerRecordReading.proof
 start_evidence = HandlerRecordReading.start_evidence
 send_reading = HandlerRecordReading.send_reading

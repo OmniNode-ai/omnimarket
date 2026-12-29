@@ -25,6 +25,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_place
     HELD_TICKET,
     HandlerQueuePlaces,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_record_reading import (
+    read_line,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     SECOND_HELD,
 )
@@ -37,6 +40,7 @@ from tests.nodes.node_lab_fill_temporal_effect.test_missing_claim_sends_nothing_
 )
 from tests.nodes.node_lab_fill_temporal_effect.test_missing_claim_sends_nothing_twice_reading_step import (
     _Pass,
+    _row,
 )
 
 pytestmark = pytest.mark.unit
@@ -245,3 +249,44 @@ def test_missing_claim_sends_nothing_twice_and_a_resumed_second_start_fills_no_o
     assert plan.take == ("q-first", "q-a"), (
         f"the ordinary place went to no first start: {plan.take}"
     )
+
+
+@pytest.mark.parametrize(("status", "code"), [("no-host", 75), ("mint-refused", 2)])
+@pytest.mark.parametrize(("ticket", "starts"), [("OMN-1", 1), ("OMN-2", 0)])
+def test_missing_claim_sends_nothing_twice_and_a_failed_start_of_another_ticket_is_no_proof(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    status: str,
+    code: int,
+    ticket: str,
+    starts: int,
+) -> None:
+    world = _Pass(tmp_path, monkeypatch, capsys)
+    sent_at = world.sent("q-a", 1, timedelta(hours=1))
+    said = f" | ticket={ticket} | status={status} | host=none | exit={code}"
+    world.reader.rows = [_row("STATUS", "q-a", sent_at + timedelta(seconds=30), said)]
+    for _ in range(4):
+        world.run()
+    assert [lane for lane, _ in world.started].count("q-a") == starts, (
+        f"a row of {ticket} decided the send of OMN-1: {world.started}"
+    )
+
+
+def test_missing_claim_sends_nothing_twice_and_the_last_look_takes_no_other_ticket(
+    world: _Pass,
+) -> None:
+    sent_at = world.sent("q-a", 1, timedelta(hours=1))
+    said = " | ticket=OMN-2 | status=no-host | host=none | exit=75"
+    world.reader.rows = [_row("STATUS", "q-a", sent_at + timedelta(seconds=30), said)]
+    found = read_line(
+        world.queue,
+        "q-a",
+        sent_at,
+        world.clock[0] + timedelta(seconds=300),
+        config=fill.load_queue_config(str(world.tmp_path))["lane_rows"],
+        environ={"ONEX_LEDGER_BUS_READ_COMMAND": "read"},
+        now=lambda: world.clock[0],
+    )
+    assert found is not None, "the line was not read"
+    assert not found.reading.proofs, f"proof of another ticket: {found.reading.proofs}"

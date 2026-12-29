@@ -440,6 +440,12 @@ class HandlerSentLines:
             if (refused := runner_refused.get(lane)) is not None:
                 stamp, code, said = refused
                 proofs.append(ModelFailedProof(at=stamp, code=code, said=said))
+            # What the plan read by lane name alone is no proof where this send's reading names another ticket.
+            proofs = [
+                each
+                for each in proofs
+                if each.at not in reading.other_ticket_at or each in reading.proofs
+            ]
             newest_at = max((each.at for each in proofs), default=None)
             # A stored reading that did not reach a proof cannot say what came after it: the next one can.
             if reading.upto and newest_at and newest_at > reading.upto:

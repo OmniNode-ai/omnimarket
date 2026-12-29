@@ -43,6 +43,8 @@ class ModelSendReading(BaseModel):
     proofs: tuple[ModelFailedProof, ...] = ()
     #: The kinds of the ends at the newest instant of one: an empty string is an ordinary end.
     end_kinds: tuple[str, ...] = ()
+    #: The instants of the failed starts a row reports for another ticket than the send's: no proof of this send.
+    other_ticket_at: tuple[AwareDatetime, ...] = ()
     #: The mark a stored reading reached; None where the reading was taken for this answer.
     upto: AwareDatetime | None = None
     #: The proof a stored reading has read every day again for, up to a mark taken after it; empty when there is none.
