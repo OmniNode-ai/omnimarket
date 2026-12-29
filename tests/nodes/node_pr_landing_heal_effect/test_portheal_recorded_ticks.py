@@ -28,13 +28,15 @@ from omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal i
     ModelHealEntry,
     ModelHealMergeRow,
     ModelHealRepoState,
-    ModelHealSettings,
     ModelHealState,
     ModelPrLandingHealRequest,
     ModelPrLandingHealResult,
 )
+from tests.helpers.operating_limits import LimitsStore
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("operating_limits_store")]
+
+RECORD = "pr_landing_heal_limits"
 
 HEAD = "a" * 40
 MOVED = "b" * 40
@@ -359,28 +361,11 @@ def test_portheal_autobind_over_the_quota_is_skipped_and_tried_later() -> None:
     assert rows(later) == [("autobind_redrive", PR, "dispatched")]
 
 
-def test_portheal_autobind_stops_at_the_redrives_per_head() -> None:
-    autobind = Autobind()
-    settings = ModelHealSettings(autobind_max_per_head=1)
-    first = handle(autobind_request(), autobind=autobind)
-    second_window = ModelPrLandingHealRequest(
-        operation="autobind_redrive",
-        targets={PR: HEAD},
-        declines={PR: DECLINE.replace("13448", "13594")},
-        window_states={13594: "MERGED"},
-        read_budget=5,
-        settings=settings,
-        state=first.state,
-    )
-    assert handle(second_window, autobind=autobind).outcomes == ()
-    assert autobind.calls == [PR]
-
-
-def test_portheal_autobind_cap_defaults_to_the_contracts_three_per_head() -> None:
-    autobind = Autobind()
+def window_redrives(autobind: Autobind, windows: tuple[int, ...]) -> list[int]:
+    """One head declined by each window in turn: the re-drives each pass asked for."""
     state = ModelHealState()
     outcomes = []
-    for window in (1, 2, 3, 4):
+    for window in windows:
         result = handle(
             ModelPrLandingHealRequest(
                 operation="autobind_redrive",
@@ -394,7 +379,58 @@ def test_portheal_autobind_cap_defaults_to_the_contracts_three_per_head() -> Non
         )
         state = result.state
         outcomes.append(len(result.outcomes))
-    assert outcomes == [1, 1, 1, 0]
+    return outcomes
+
+
+@pytest.mark.parametrize(("cap", "asked"), [(1, [1, 0, 0, 0]), (3, [1, 1, 1, 0])])
+def test_portheal_autobind_cap_is_the_stored_redrives_per_head(
+    operating_limits_store: LimitsStore, cap: int, asked: list[int]
+) -> None:
+    operating_limits_store.records[RECORD] = {"autobind_max_per_head": cap}
+    assert window_redrives(Autobind(), (1, 2, 3, 4)) == asked
+
+
+@pytest.mark.parametrize(
+    "stored", [None, {}, {"autobind_max_per_head": 0}, ConnectionError("down")]
+)
+def test_portheal_autobind_with_its_limit_unread_dispatches_nothing(
+    operating_limits_store: LimitsStore, stored: object
+) -> None:
+    operating_limits_store.records[RECORD] = stored
+    autobind = Autobind()
+    request = autobind_request()
+    result = handle(request, autobind=autobind)
+    assert autobind.calls == []
+    assert result.outcomes == ()
+    assert result.state == request.state
+    assert result.terminal_failure_cause is not None
+    assert "LIMITS_UNREAD" in result.terminal_failure_cause
+    assert "autobind_max_per_head" in result.terminal_failure_cause
+
+
+def test_portheal_autobind_with_nothing_due_reads_no_limit(
+    operating_limits_store: LimitsStore,
+) -> None:
+    operating_limits_store.records[RECORD] = None
+    result = handle(autobind_request(window="OPEN"), autobind=Autobind())
+    assert result.terminal_failure_cause is None
+
+
+@pytest.mark.parametrize(
+    ("request_model", "reading"),
+    [
+        (merge_request(merge_row(837)), "elapsed_s"),
+        (autobind_request(), "read_budget"),
+    ],
+)
+def test_portheal_a_tick_reading_left_out_is_refused(
+    request_model: ModelPrLandingHealRequest, reading: str
+) -> None:
+    left_out = ModelPrLandingHealRequest.model_validate(
+        request_model.model_dump(exclude={reading})
+    )
+    with pytest.raises(ValueError, match=reading):
+        handle(left_out, Port(), Autobind())
 
 
 def test_portheal_autobind_ignores_a_decline_for_another_reason() -> None:
@@ -597,6 +633,7 @@ def test_portheal_autobind_keeps_memory_only_of_live_pull_requests() -> None:
             operation="autobind_redrive",
             targets={PR: HEAD},
             open_subjects=("omnimarket#2",),
+            read_budget=5,
             state=ModelHealState(
                 autobind_seen={gone: 1, kept: 1},
                 autobind_dispatched={gone: tried, kept: tried},

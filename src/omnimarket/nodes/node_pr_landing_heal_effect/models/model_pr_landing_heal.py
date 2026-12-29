@@ -30,11 +30,6 @@ class ModelHealSettings(BaseModel):
         ge=1,
         description="Heals in a row failing in one repository that suspend it.",
     )
-    autobind_max_per_head: int | None = Field(
-        default=None,
-        ge=1,
-        description="Autobind re-drives one pull request head may get; the contract's value when unset.",
-    )
 
 
 class ModelHealEntry(BaseModel):
@@ -140,8 +135,8 @@ class ModelPrLandingHealRequest(BaseModel):
     merge_rows: tuple[ModelHealMergeRow, ...] = Field(
         default=(), description="merge_conflict_heal: this tick's earlier rows."
     )
-    elapsed_s: float = Field(
-        default=0.0, description="merge_conflict_heal: seconds the tick has spent."
+    elapsed_s: float | None = Field(
+        default=None, description="merge_conflict_heal: seconds the tick has spent."
     )
     tick_budget_s: float | None = Field(
         default=None, description="merge_conflict_heal: the tick's seconds."
@@ -154,8 +149,8 @@ class ModelPrLandingHealRequest(BaseModel):
         default_factory=dict,
         description="autobind_redrive: batch window number to MERGED, CLOSED, OPEN or UNKNOWN.",
     )
-    read_budget: int = Field(
-        default=0, description="autobind_redrive: dispatches the quota leaves."
+    read_budget: int | None = Field(
+        default=None, description="autobind_redrive: dispatches the quota leaves."
     )
     now: str = Field(default="", description="autobind_redrive: the tick's time.")
 

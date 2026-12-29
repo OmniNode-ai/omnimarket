@@ -89,9 +89,6 @@ git_limits:
   read_timeout_s: 300
   commit_timeout_s: 2400
   push_timeout_s: 2400
-# Autobind re-drives one pull request head may get.
-autobind_limits:
-  max_per_head: 3
 descriptor:
   node_archetype: effect
   purity: effectful
@@ -105,7 +102,8 @@ invariants:
   - The first heal of a tick always starts; heals past the tick budget are deferred.
   - A repository whose last repo_trip heals failed is suspended; one probe heal runs after its backoff.
   - A window refused at one head is retried when the head moves, its backoff passes, or the base advance changed its files.
-  - A head gets one autobind re-drive per blocking window, only once that window merged or closed, up to a cap.
+  - A head gets one autobind re-drive per blocking window, only once that window merged or closed, up to the cap in the
+    settings store's pr_landing_heal_limits record; with that record unread no re-drive is asked.
 metadata:
   transport_type: kafka
   created: '2026-12-15'

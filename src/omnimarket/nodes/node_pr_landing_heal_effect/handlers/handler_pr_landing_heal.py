@@ -17,7 +17,7 @@ settings store by the caller) and the memory lives behind ``HealStateStore``; no
 head moves, its backoff passed, or the base advance changed a file the window changes. ``merge_conflict_heal`` heals,
 in the same tick, a PR whose merge was refused for conflicts a sibling's merge made, on the contract heal's memory.
 ``autobind_redrive`` asks the autobind producer again for a PR a batch window declined, once that window merged or
-closed, at most the contract's cap of times per head.
+closed, at most the stored cap of times per head.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from typing import Any, Protocol
 
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 
+from omnimarket.handlers.operating_limits import LimitsUnreadError
 from omnimarket.models.model_contract_heal_conflict import (
     HOOKS_KILLED,
     ConflictedFile,
@@ -125,8 +126,8 @@ class HandlerPrLandingHeal:
     def _merge_conflict_heal(
         self, request: ModelPrLandingHealRequest
     ) -> ModelPrLandingHealResult:
-        if request.tick_budget_s is None:
-            raise ValueError("merge_conflict_heal needs tick_budget_s")
+        if request.tick_budget_s is None or request.elapsed_s is None:
+            raise ValueError("merge_conflict_heal needs elapsed_s and tick_budget_s")
         refused = {
             r.subject.rpartition("/")[2]: r.head_sha
             for r in request.merge_rows
@@ -269,6 +270,10 @@ class HandlerPrLandingHeal:
             )
         except LookupError as exc:
             return self._unresolved("autobind", exc, request)
+        except LimitsUnreadError as exc:
+            return ModelPrLandingHealResult(
+                state=request.state, terminal_failure_cause=str(exc)[:MAX_DETAIL]
+            )
         return ModelPrLandingHealResult(outcomes=rows, state=state)
 
     def _resolve(
