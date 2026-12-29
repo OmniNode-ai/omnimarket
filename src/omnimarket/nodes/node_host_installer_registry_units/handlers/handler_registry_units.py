@@ -344,6 +344,28 @@ def load_extra_branch_revisions(contract_path: Path | None = None) -> int:
 SECONDS_PER_DAY = 86400
 
 
+def refuse_roots_without_content(unit: dict[str, Any], filled: dict[str, str]) -> None:
+    """Refuse an install whose declared roots do not hold what the unit reads there (OMN-28012).
+
+    Each entry of an ``overlay_root_environment`` variable holds at least one ``<id>/overlay.yaml``; a
+    ``config_root_environment`` variable names a folder with at least one YAML file under ``config/``.
+    """
+    for name in unit.get("overlay_root_environment") or []:
+        for entry in filled.get(str(name), "").split(os.pathsep):
+            if not entry or not any(Path(entry).glob("*/overlay.yaml")):
+                raise ValueError(
+                    f"{name} entry {entry!r} holds no <id>/overlay.yaml: name the folder inside "
+                    "the clone that holds them, not the clone itself"
+                )
+    for name in unit.get("config_root_environment") or []:
+        value = filled.get(str(name), "")
+        if not value or not any(Path(value, "config").rglob("*.yaml")):
+            raise ValueError(
+                f"{name} {value!r} holds no YAML file under config/: name the folder that holds the "
+                "workspace config"
+            )
+
+
 class HandlerRegistryUnits:
     """``handle(request) -> result``. ``run`` runs one command; tests inject it."""
 
@@ -865,6 +887,7 @@ class HandlerRegistryUnits:
             if pinned:
                 raise UnitRootPinnedError(request.unit, pinned)
         if request.mode == "install":
+            refuse_roots_without_content(unit, filled)
             for name in unit.get("directory_environment_inputs") or []:
                 value = filled.get(str(name), "")
                 if value and not Path(value).is_dir():
