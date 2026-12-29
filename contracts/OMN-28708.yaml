@@ -17,6 +17,24 @@ context:
       proposed_by: lane=q-rsd-testwaitchecks-0315
       accepted_by: lane=q-rsd-testwaitreader-0900
       accepted_at: '2026-12-29T09:59:00Z'
+    dod-omn28708-waits-for-a-place:
+    - label: AC1
+      criterion_hash: "sha256:b350a17e88b03b608a56885231fd27c28898d86dba4c041bcfe40308b11bf0e4"
+      proposed_by: lane=q-rsd-testwaitchecks-0315
+      accepted_by: lane=q-rsd-testwaitreader2-1600
+      accepted_at: '2026-12-29T21:07:00Z'
+    dod-omn28708-exit-by-the-rules-word:
+    - label: AC1
+      criterion_hash: "sha256:b350a17e88b03b608a56885231fd27c28898d86dba4c041bcfe40308b11bf0e4"
+      proposed_by: lane=q-rsd-testwaitexit-1615r4
+      accepted_by: lane=q-rsd-testwaitreader2-1600
+      accepted_at: '2026-12-29T21:07:00Z'
+    dod-omn28708-stored-ceiling:
+    - label: AC1
+      criterion_hash: "sha256:b350a17e88b03b608a56885231fd27c28898d86dba4c041bcfe40308b11bf0e4"
+      proposed_by: lane=q-rsd-waitceiling-1740r2
+      accepted_by: lane=q-rsd-testwaitreader2-1600
+      accepted_at: '2026-12-29T21:07:00Z'
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
