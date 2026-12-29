@@ -43,6 +43,12 @@ context:
         criterion_hash: 'sha256:120dc458213f86053f2bfd56790f9fa316e1b9f7d571e400d4a63d182756d692'
         accepted_by: 'lane=q-fwreada9306-0741'
         accepted_at: '2026-12-28T03:08:28Z'
+    dod-omn28167-disk-mark-per-volume:
+      - label: AC130
+        criterion_hash: 'sha256:3e139ff0cf39352fa9d534d705cfd03103a4c1389ec3bd7da16f3ecf17731422'
+        proposed_by: 'lane=q-diskmark28167-0342'
+        accepted_by: 'lane=q-rd9565-0621'
+        accepted_at: '2026-12-29T06:56:23Z'
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
