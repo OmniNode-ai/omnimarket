@@ -13,4 +13,6 @@ dependencies:
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["code-generation", "reducer"]
+pack: "generation"
+display_name: "Function Generation Reducer"
 node_role: "reducer"
