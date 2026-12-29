@@ -332,7 +332,9 @@ def test_two_jobs_at_once_keep_their_own_logs(origin: tuple[Path, str]) -> None:
     requests = [unit(sha, writes(word), 100) for word in (b"first", b"second")]
     with ThreadPoolExecutor(max_workers=2) as pool:
         got = list(pool.map(lambda r: runner.run(r, "h1"), requests))
-    assert [item.output_tail for item in got] == ["first", "second"]
+    assert [item.output_tail for item in got] == ["first", "second"], [
+        (str(item.status), item.detail) for item in got
+    ]
 
 
 def test_the_shared_cache_is_locked_while_a_worktree_is_written(
