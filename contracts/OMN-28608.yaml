@@ -44,6 +44,15 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py -q --no-cov -n 0 -k "verdict_on_a_whole_answer or not_whole or reassignment_before_a_judged_read"
         cwd: .
+  - id: dod-omn28608-read-right-before-write
+    description: The ticket is read again after the receipt gate, right before it is written, and the adapter's own read must name the issue.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py -q --no-cov -n 0 -k "written_in_this_order or changed_during_the_gate or adapters_own_read"
+        cwd: .
   - id: dod-omn28608-integration-proof
     description: Run the ticket node and ticket write tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual

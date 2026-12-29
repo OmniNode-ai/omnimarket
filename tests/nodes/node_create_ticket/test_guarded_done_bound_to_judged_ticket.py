@@ -8,7 +8,10 @@ The real ticket node and the real write effect run against the in-memory ticket 
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -29,6 +32,9 @@ from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
 from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ticket_write import (
     HandlerLinearTicketWriteEffect,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    LinearTicketNode,
+)
 from tests.nodes.node_create_ticket.linear_ticket_system_fake import (
     ISSUE_ID,
     OWNER_ID,
@@ -38,15 +44,16 @@ from tests.nodes.node_create_ticket.linear_ticket_system_fake import (
     TicketSystem,
     edit,
     foreign_issue,
+    lost,
 )
 
 pytestmark = [pytest.mark.unit]
 
 EXPECTED = {"issue_id": ISSUE_ID, "state_id": "st-review", "assignee_id": OWNER_ID}
 
-# The calls the infra adapter makes by itself inside its update. The writer sees no
-# issue id in them; the adapter's own comparison is a later change in its repository.
-ADAPTER_CALLS = frozenset({"GetWorkflowState", "GetIssue"})
+# The adapter's own question inside its update that is about no issue: its answer
+# names a state, so there is no issue id to compare.
+ADAPTER_CALLS = frozenset({"GetWorkflowState"})
 
 
 class _Guard:
@@ -294,7 +301,7 @@ def test_each_remote_call_answering_for_another_issue_is_not_used(
         written = written or name == "UpdateIssue"
         if name not in ADAPTER_CALLS:
             calls.append((name, seen[name], written))
-    assert len(calls) == 7, calls
+    assert len(calls) == 8, calls
 
     for name, nth, after_write in calls:
         system = TicketSystem(monkeypatch)
@@ -430,3 +437,219 @@ async def test_the_same_key_with_another_expectation_is_a_conflict(
     assert str(other.guarded_answer) == "not_written"
     assert len(system.mutations) == 1
     assert WRITER_ID in str(system.history[-1]["actor"])
+
+
+# -- the ticket is read again right before it is written --------------------------
+GUARDED_SEQUENCE = [
+    "GetTicketSnapshot",
+    "GetGuardedTargetState",
+    "GetGuardedStateHistory",
+    "GetWorkflowState",
+    "GetIssue",
+    "gate",
+    "GetTicketSnapshot",
+    "UpdateIssue",
+    "GetGuardedStateHistory",
+    "GetTicketSnapshot",
+]
+
+# The calls of a Done without expected, recorded at the merge base.
+PLAIN_SEQUENCE = [
+    "GetIssue",
+    "GetIssueTeamState",
+    "GetIssueTeamState",
+    "GetIssueStateHistory",
+    "GetIssueTeamState",
+    "GetWorkflowState",
+    "GetIssue",
+    "gate",
+    "UpdateIssue",
+    "GetIssue",
+    "GetIssueStateHistory",
+]
+
+
+@pytest.mark.asyncio
+async def test_nothing_changed_during_the_gate_is_written_in_this_order(
+    system: TicketSystem,
+) -> None:
+    answer = await send(effect())
+    assert isinstance(answer, ModelTicketWriteCompleted)
+    assert str(answer.result.guarded_answer) == "reads_done"
+    assert system.trace == GUARDED_SEQUENCE
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda system: system.reassign(("user-other", OWNER_NAME)),
+        lambda system: system.person_moves("st-paused"),
+    ],
+    ids=["assignee", "state"],
+)
+@pytest.mark.asyncio
+async def test_a_ticket_changed_during_the_gate_is_not_written(
+    system: TicketSystem, change: Callable[[TicketSystem], None]
+) -> None:
+    system.during_gate = lambda: change(system)
+    answer = await send(effect())
+    assert system.gate_runs == 1
+    assert system.mutations == [], "a ticket that changed is not written"
+    assert isinstance(answer, ModelTicketWriteFailed)
+    assert (answer.reason, str(answer.guarded_answer)) == (
+        "done_expected_changed",
+        "not_written",
+    )
+
+
+def no_issue_id(body: Any) -> None:
+    del body["data"]["issue"]["id"]
+
+
+@pytest.mark.parametrize(
+    "spoilt", [foreign_issue, no_issue_id], ids=["other-issue", "no-id"]
+)
+@pytest.mark.asyncio
+async def test_the_adapters_own_read_must_name_the_issue(
+    system: TicketSystem, spoilt: Callable[[Any], None]
+) -> None:
+    system.spoil[("GetIssue", 1)] = edit(spoilt)
+    answer = await send(effect())
+    assert system.gate_runs == 0, "no receipt is judged for another ticket"
+    assert system.mutations == []
+    assert isinstance(answer, ModelTicketWriteFailed)
+    assert (answer.reason, str(answer.guarded_answer)) == (
+        "done_expected_unread",
+        "not_written",
+    )
+
+
+def test_a_done_without_expected_makes_the_calls_it_made_before(
+    system: TicketSystem,
+) -> None:
+    result = writer().handle(request(expected=None))
+    assert result.status == "transitioned"
+    assert system.trace == PLAIN_SEQUENCE
+
+
+# -- nine further guarded behaviours -------------------------------------------
+def test_errors_next_to_whole_data_is_not_used(system: TicketSystem) -> None:
+    system.spoil[("GetGuardedTargetState", 1)] = edit(
+        lambda body: body.setdefault("errors", [{"message": "no"}])
+    )
+    not_written(system, "done_target_unread")
+
+
+def test_an_assignee_not_admitted_is_refused(
+    system: TicketSystem, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ONEX_TICKET_WRITE_ADMITTED_ASSIGNEES", "someone else")
+    not_written(system, "assigned_to_other_principal")
+
+
+def test_a_ticket_already_in_done_is_not_written_again(system: TicketSystem) -> None:
+    system.person_moves("st-done")
+    assert run(expected={**EXPECTED, "state_id": "st-done"}) == (
+        "not_written",
+        "done_already_in_state",
+    )
+    assert system.mutations == []
+    assert system.comments == []
+
+
+def test_two_new_moves_after_the_write_are_unresolved(system: TicketSystem) -> None:
+    def two_moves() -> None:
+        system.person_moves("st-paused")
+        system.person_moves("st-done")
+
+    system.before[("GetGuardedStateHistory", 2)] = two_moves
+    unresolved(system)
+
+
+def test_the_one_new_move_by_somebody_else_is_unresolved(system: TicketSystem) -> None:
+    system.records_history = False
+    system.before[("GetGuardedStateHistory", 2)] = lambda: system.history.append(
+        system.move("st-review", "st-done", "user-person", "2026-12-24T21:00:00Z")
+    )
+    unresolved(system)
+
+
+def test_a_read_after_the_write_that_no_longer_matches_is_unresolved(
+    system: TicketSystem,
+) -> None:
+    system.before[("GetTicketSnapshot", 3)] = lambda: system.reassign(
+        ("user-other", OWNER_NAME)
+    )
+    unresolved(system)
+
+
+def test_an_unclear_answer_after_the_call_is_unresolved(system: TicketSystem) -> None:
+    system.spoil[("UpdateIssue", 1)] = lost
+    unresolved(system)
+
+
+@pytest.mark.asyncio
+async def test_together_requests_with_different_expectations_get_own_answers(
+    system: TicketSystem,
+) -> None:
+    write = effect()
+    first, second = await asyncio.gather(
+        send(write),
+        send(write, expected={**EXPECTED, "assignee_id": None}),
+    )
+    assert isinstance(first, ModelTicketWriteCompleted)
+    assert isinstance(second, ModelTicketWriteFailed), "not the first's answer"
+    assert second.reason == "idempotency_conflict"
+
+    system.state_id = "st-review"
+    system.history = system.history[:1]
+    system.mutations.clear()
+    write = effect()
+    answers = await asyncio.gather(send(write), send(write, requested_by_lane="lane-b"))
+    completed = sum(isinstance(a, ModelTicketWriteCompleted) for a in answers)
+    assert completed == 1, "a request of another lane never takes this answer"
+    assert sum(isinstance(a, ModelTicketWriteFailed) for a in answers) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failure_after_the_write_is_unresolved_never_not_written(
+    system: TicketSystem,
+) -> None:
+    class FailsAfterwards(Writer):
+        def handle(self, request: Any) -> Any:
+            super().handle(request)
+            raise RuntimeError("after the write")
+
+    failing = HandlerLinearTicketWriteEffect(
+        handler_factory=lambda _lane: FailsAfterwards(
+            ticket_guard=_Guard(), read_copies=TicketReadCopies()
+        )
+    )
+    answer = await send(failing)
+    assert isinstance(answer, ModelTicketWriteFailed)
+    assert str(answer.guarded_answer) == "unresolved"
+
+
+# -- the closer's own request ----------------------------------------------------
+def closer_done_request(tmp_path: Path) -> dict[str, object]:
+    """What the sprint closer asks of the write effect when it sets a ticket Done."""
+    sent: list[dict[str, object]] = []
+
+    def keep(payload: dict[str, object]) -> dict[str, object]:
+        sent.append(payload)
+        return {}
+
+    LinearTicketNode(run=keep, state_dir=tmp_path).set_done(TICKET)
+    (payload,) = sent
+    return payload
+
+
+@pytest.mark.asyncio
+async def test_the_closer_request_with_expected_is_not_written_to_a_paused_ticket(
+    system: TicketSystem, tmp_path: Path
+) -> None:
+    system.during_gate = lambda: system.person_moves("st-paused")
+    answer = await send(effect(), **closer_done_request(tmp_path))
+    assert system.mutations == []
+    assert isinstance(answer, ModelTicketWriteFailed)
+    assert answer.reason == "done_expected_changed"

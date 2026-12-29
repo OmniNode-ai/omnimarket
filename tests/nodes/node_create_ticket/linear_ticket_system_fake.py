@@ -41,6 +41,8 @@ class TicketSystem(Linear):
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         super().__init__(monkeypatch)
         self.calls: list[str] = []
+        # The requests and the receipt gate's runs, in the order they happened.
+        self.trace: list[str] = []
         self.sent: list[dict[str, Any]] = []
         self.mutations: list[dict[str, Any]] = []
         self.comments: list[str] = []
@@ -62,6 +64,7 @@ class TicketSystem(Linear):
 
         async def _enforce(_guard: object, **_kwargs: object) -> None:
             self.gate_runs += 1
+            self.trace.append("gate")
             if self.during_gate is not None:
                 self.during_gate()
             if self.gate_refusal is not None:
@@ -130,6 +133,7 @@ class TicketSystem(Linear):
         assert found, query
         name = found.group(1)
         self.calls.append(name)
+        self.trace.append(name)
         self.sent.append(payload)
         self.requests.append(payload)
         nth = self.calls.count(name)

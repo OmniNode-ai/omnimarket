@@ -628,6 +628,56 @@ def _added_lines(before: str, after: str) -> list[str]:
     return added
 
 
+class _WriteNotSentError(RuntimeError):
+    """A guarded Done stopped before its mutation left; the message is the refusal."""
+
+
+class _JudgedDoneTracker(AdapterLinearGraphQLProjectTracker):
+    """The adapter that writes a guarded Done, with its requests checked as they leave.
+
+    Its update reads the issue and runs the receipt gate by itself. An answer to its
+    question about the named issue is used only when it names that issue, and the
+    mutation leaves only after ``last_read`` returns no refusal, with no wait between.
+    """
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        issue_id: str,
+        own_issue: Callable[[str | None, str], dict[str, Any] | None],
+        last_read: Callable[[_JudgedDoneTracker], Awaitable[str]],
+    ) -> None:
+        super().__init__(api_key)
+        self._issue_id = issue_id
+        self._own_issue = own_issue
+        self._last_read = last_read
+        self.refusal = ""
+        self.sent = False
+
+    async def post_graphql(
+        self, query: str, variables: dict[str, object] | None = None
+    ) -> Any:
+        if query.lstrip().startswith("mutation"):
+            refusal = await self._last_read(self)
+            if refusal:
+                self.refusal = refusal
+                raise _WriteNotSentError(refusal)
+            self.sent = True
+            return await super().post_graphql(query, variables)
+        response = await super().post_graphql(query, variables)
+        if (variables or {}).get("id") == self._issue_id:
+            body = str(response.text) if response.status_code == 200 else None
+            if self._own_issue(body, self._issue_id) is None:
+                self.refusal = "done_expected_unread"
+                raise _WriteNotSentError(self.refusal)
+        return response
+
+    async def read_past_checks(self, query: str, variables: dict[str, object]) -> Any:
+        """One request the writer asks itself, whose answer it judges itself."""
+        return await super().post_graphql(query, variables)
+
+
 def _run_coroutine[T](factory: Callable[[], Awaitable[T]]) -> T:
     """Run a coroutine from this sync handler, whether or not a loop is running."""
 
@@ -1500,8 +1550,14 @@ class HandlerCreateTicket:
             )
         return moved(new_state, str(getattr(issue, "url", "") or ""))
 
-    def _move_issue(self, ticket_id: str, state_id: str) -> Any:
-        tracker = self._get_tracker()
+    def _move_issue(
+        self,
+        ticket_id: str,
+        state_id: str,
+        *,
+        tracker: TicketTrackerProtocol | None = None,
+    ) -> Any:
+        tracker = tracker or self._get_tracker()
 
         async def _move() -> Any:
             try:
@@ -1537,21 +1593,24 @@ class HandlerCreateTicket:
                 await cast(TicketTrackerProtocol, tracker).close()
 
         try:
-            response = _run_coroutine(_send)
-            status = response.status_code
-            body = str(response.text)
-            if status == 429 or '"RATELIMITED"' in body:
-                limit = self._copies.now()
-                retry_at = retry_at_from_headers(response.headers, limit)
-                if retry_at is not None:
-                    self._copies.block_until(retry_at)
-                if not written:
-                    raise TicketRateLimitedError(retry_at)
-                return None
+            return self._body_of(_run_coroutine(_send), written=written)
         except TicketRateLimitedError:
             raise
         except Exception as exc:
             _LOG.warning("guarded done read raised (%s)", type(exc).__name__)
+            return None
+
+    def _body_of(self, response: Any, *, written: bool) -> str | None:
+        """The body of one tracker answer, or None when it was not read."""
+        status = response.status_code
+        body = str(response.text)
+        if status == 429 or '"RATELIMITED"' in body:
+            limit = self._copies.now()
+            retry_at = retry_at_from_headers(response.headers, limit)
+            if retry_at is not None:
+                self._copies.block_until(retry_at)
+            if not written:
+                raise TicketRateLimitedError(retry_at)
             return None
         return body if status == 200 else None
 
@@ -1724,6 +1783,12 @@ class HandlerCreateTicket:
         body = self._guarded_answer_body(
             SNAPSHOT_QUERY, {"id": ticket_id}, written=written
         )
+        return self._judge(body, expected)
+
+    def _judge(
+        self, body: str | None, expected: ModelExpectedTicket
+    ) -> tuple[EnumExpectedMatch, dict[str, Any] | None, str]:
+        """``_judged_read``'s reading of one answer's body."""
         if body is None:
             return EnumExpectedMatch.UNREAD, None, ""
         verdict = self._expected_matches(expected, self._read_judged_fields(body))
@@ -1879,14 +1944,35 @@ class HandlerCreateTicket:
         before = self._guarded_history(ticket_id, expected.issue_id)
         if before is None:
             return refuse("done_history_unread")
-        # The last read before the write: fresh, and nothing but the write follows it.
-        verdict, issue, writer = self._judged_read(ticket_id, expected)
-        if verdict is not EnumExpectedMatch.MATCH or issue is None:
-            return refuse(unjudged(verdict))
+        # The write goes only through the tracker that reads again as it sends.
+        if self._injectable_tracker is not None:
+            return refuse("done_write_not_sent")
+        writer = ""
 
+        async def last_read(tracker: _JudgedDoneTracker) -> str:
+            nonlocal writer
+            try:
+                response = await tracker.read_past_checks(
+                    SNAPSHOT_QUERY, {"id": ticket_id}
+                )
+            except Exception as exc:
+                _LOG.warning("guarded done last read raised (%s)", type(exc).__name__)
+                return unjudged(EnumExpectedMatch.UNREAD)
+            body = self._body_of(response, written=False)
+            verdict, seen, writer = self._judge(body, expected)
+            if verdict is not EnumExpectedMatch.MATCH or seen is None:
+                return unjudged(verdict)
+            return ""
+
+        tracker = _JudgedDoneTracker(
+            api_key=self._linear_api_key(),
+            issue_id=expected.issue_id,
+            own_issue=self._own_issue,
+            last_read=last_read,
+        )
         unresolved = answer(EnumGuardedAnswer.UNRESOLVED, "done_unresolved")
         try:
-            written = self._move_issue(expected.issue_id, target_id)
+            written = self._move_issue(expected.issue_id, target_id, tracker=tracker)
             if str(written.id) != expected.issue_id:
                 return unresolved
             moves = before
@@ -1922,6 +2008,10 @@ class HandlerCreateTicket:
         except DoneWriteRefusedError:
             raise
         except Exception as exc:
+            if not tracker.sent:
+                if isinstance(exc, TicketRateLimitedError):
+                    raise
+                return refuse(tracker.refusal or "done_write_not_sent")
             _LOG.warning("guarded done unresolved (%s)", type(exc).__name__)
             return unresolved
         return answer(EnumGuardedAnswer.READS_DONE, url=str(issue.get("url") or ""))
