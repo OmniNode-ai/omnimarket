@@ -92,6 +92,9 @@ exec {real} "$@"
 """
 )
 
+# Kept from before any test: a test may replace ``shutil.which``.
+_which = shutil.which
+
 # How `open` and `osascript` name Docker Desktop. A link to a page about Docker is not one.
 _ASKS = {
     "open": '*"-a "[Dd]ocker*|*/[Dd]ocker.app|*/[Dd]ocker.app/*|*com.docker*',
@@ -132,7 +135,7 @@ class ShippedStackGuard:
         """Stand before these programs; by default before the ones PATH holds now."""
         if real is None:
             real = {
-                name: Path(found) if (found := shutil.which(name)) else None
+                name: Path(found) if (found := _which(name)) else None
                 for name in ("docker", *_ASKS)
             }
         self.real = dict(real)
@@ -162,7 +165,7 @@ class ShippedStackGuard:
             found = [
                 name
                 for name, real in self.real.items()
-                if _is(shutil.which(name, path=path), real)
+                if _is(_which(name, path=path), real)
             ]
             if found:
                 more["env"] = {**given, "PATH": self.before(path, found)}
