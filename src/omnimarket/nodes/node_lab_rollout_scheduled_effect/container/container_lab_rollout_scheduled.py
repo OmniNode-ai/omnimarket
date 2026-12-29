@@ -38,6 +38,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_failed_
     HandlerFailedRollAlarm,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_roll_gate import (
+    HandlerLabRollGate,
     scheduled_roll,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled import (
@@ -171,6 +172,7 @@ def create_handler(
             tags=tags,
             records=records,
             declared=declared,
+            gate=HandlerLabRollGate,
             writer=lambda holds: HandlerRecordWriterMove(
                 ctx=ctx, tags=tags, declared=declared, holds=holds
             ),

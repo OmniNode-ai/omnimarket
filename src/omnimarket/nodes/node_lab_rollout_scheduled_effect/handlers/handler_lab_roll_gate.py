@@ -305,6 +305,7 @@ def scheduled_roll(
     tags: ImageTagReader,
     records: Path,
     declared: Mapping[str, object],
+    gate: type[HandlerLabRollGate],
     writer: Callable[[FileMemberHolds], ProtocolRecordWriter],
 ) -> ScheduledRoll:
     """Bind the scheduled roll from the contract's ``lab_roll_gate`` block and the state directory."""
@@ -322,7 +323,7 @@ def scheduled_roll(
         applier=DeclaredApplier(command, tags, workloads),
         holds=holds,
         day=day,
-        gate=HandlerLabRollGate(
+        gate=gate(
             window=lambda: ctx.value("roll_window"),
             day=day,
             runs=DelegationRunReader(ctx),
