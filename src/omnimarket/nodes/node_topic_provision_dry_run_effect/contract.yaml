@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: MIT
 # ONEX Node Contract - Topic Provision Dry Run Effect (OMN-23614)
 #
-# Reads the contract tree named by the overlay and lists the broker's topics (list only: it never
-# creates, alters or deletes a topic), then asks node_topic_provision_plan_compute how many of the
+# The dry run reads the contract tree named by the overlay and lists the broker's topics (list only:
+# it never creates, alters or deletes a topic), then asks node_topic_provision_plan_compute how many of the
 # live topics would exist under the provision rule. The profile, lane manifest, contract roots and
 # the name of the environment variable that holds the broker address are overlay values.
 name: node_topic_provision_dry_run_effect
 contract_name: node_topic_provision_dry_run_effect
 node_name: node_topic_provision_dry_run_effect
-contract_version: {major: 0, minor: 1, patch: 0}
-node_version: {major: 0, minor: 1, patch: 0}
+contract_version: {major: 0, minor: 2, patch: 0}
+node_version: {major: 0, minor: 2, patch: 0}
 node_type: effect
 lifecycle: experimental
 runtime_profiles: [effects]
@@ -18,14 +18,17 @@ runtime_profiles: [effects]
 description: >
   The read-only dry run of provision on demand. Returns the plan of the compute node with the live
   topic counts filled in: how many live topics are under the rule, how many are outside it, and how
-  many are declared by no contract. The broker is read with list calls only.
+  many are declared by no contract. The dry run reads the broker with list calls only.
 
-  With --apply (python -m ...runtime_topic_provision_dry_run, the one write this node makes) it creates each service writer topic the
+  With --apply (python -m ...runtime_topic_provision_dry_run, the only mode that writes) it creates each service writer topic the
   plan names and the broker does not hold, and each publish topic a host-timer contract declares
   (runtime_dispatch.host_unit; a timer is no runtime node, so no boot creates them), and each publish topic a contract also lists in externally_consumed_topics (an operator CLI waits on it): for every contract that declares a writer_topics template,
   one topic per declared service login (the service writers overlay, and a broker scope overlay's
   WRITE grant on the topic the template composes), 1 partition and 1 replica. An existing topic is
-  accepted; a second run creates nothing.
+  accepted; a second run creates nothing. It then applies the declared topic_config retention.bytes
+  to each declared topic the broker already holds: a smaller broker value is raised, a larger or
+  unlimited one is kept, and the topic's other overrides are sent back unchanged. A broker refusal
+  ends the run with an error that names the topic.
 
 handler:
   module: omnimarket.nodes.node_topic_provision_dry_run_effect.handlers.handler_topic_provision_dry_run
@@ -41,12 +44,19 @@ entry_point_handlers:
       name: HandlerWriterTopicApply
       module: omnimarket.nodes.node_topic_provision_dry_run_effect.handlers.handler_writer_topic_apply
 
+lab_proof_surface:
+  runs_by: command
+  reason: "A scheduled job on the lab runs one pass of the apply every 900 s; no shared runtime consumes a command for this node."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, and the apply's result line from the scheduled job"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: effect
   runtime_profiles: [effects]
   purity: impure
   idempotent: true
-  side_effects: [broker-topic-list, broker-topic-create]
+  side_effects: [broker-topic-list, broker-topic-create, broker-topic-config-read, broker-topic-config-alter]
   timeout_ms: 120000
 
 input_model:

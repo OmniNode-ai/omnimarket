@@ -41,7 +41,7 @@ def _use(monkeypatch: pytest.MonkeyPatch, admin: FakeAdmin) -> None:
     async def fake_client(_bootstrap: str) -> AsyncIterator[FakeAdmin]:
         yield admin
 
-    monkeypatch.setattr(broker_topics, "_admin_client", fake_client)
+    monkeypatch.setattr(broker_topics, "admin_client", fake_client)
 
 
 async def test_writer_topic_creator_reports_created_on_no_error(

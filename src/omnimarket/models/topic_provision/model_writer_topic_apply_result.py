@@ -4,6 +4,10 @@
 
 from pydantic import BaseModel, ConfigDict
 
+from omnimarket.models.topic_provision.model_topic_retention import (
+    ModelTopicRetention,
+)
+
 
 class ModelWriterTopicApplyResult(BaseModel):
     """The planned writer topics, split into those created and those already on the broker."""
@@ -17,3 +21,4 @@ class ModelWriterTopicApplyResult(BaseModel):
     existing: tuple[str, ...]
     num_partitions: int
     replication_factor: int
+    retention: tuple[ModelTopicRetention, ...] = ()

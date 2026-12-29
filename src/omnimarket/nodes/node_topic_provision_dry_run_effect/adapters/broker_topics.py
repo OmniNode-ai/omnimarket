@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Broker topic listing for the provision dry run, and the one create the writer topic apply makes."""
+"""Broker topic listing for the provision dry run, and the admin connection the topic apply writes over."""
 
 from __future__ import annotations
 
@@ -33,8 +33,15 @@ class ProtocolBrokerTopicCreator(Protocol):
         ...
 
 
+@runtime_checkable
+class ProtocolBrokerTopicAdmin(Protocol):
+    """A broker writer that names its broker, so an admin connection can be opened to it."""
+
+    bootstrap_servers: str
+
+
 @asynccontextmanager
-async def _admin_client(bootstrap_servers: str) -> AsyncIterator[Any]:
+async def admin_client(bootstrap_servers: str) -> AsyncIterator[Any]:
     """A started admin client for this broker, closed on exit."""
     # The lane-aware resolver answers for THIS broker: a bound lane transport when the
     # caller opened one, else the standard runtime Kafka environment.
@@ -56,13 +63,13 @@ class AiokafkaBrokerTopicCreator:
     """Opens an aiokafka AIOKafkaAdminClient and creates one topic (the only write here)."""
 
     def __init__(self, bootstrap_servers: str) -> None:
-        self._bootstrap_servers = bootstrap_servers
+        self.bootstrap_servers = bootstrap_servers
 
     async def create_topic(
         self, name: str, num_partitions: int, replication_factor: int
     ) -> bool:
         """Create the topic; an existing one is accepted and reported as not created."""
-        async with _admin_client(self._bootstrap_servers) as admin:
+        async with admin_client(self.bootstrap_servers) as admin:
             response = await admin.create_topics(
                 [
                     NewTopic(
@@ -90,7 +97,7 @@ class AiokafkaBrokerTopicLister:
 
     async def list_topics(self) -> tuple[str, ...]:
         """List topics, filtering out internal (underscore-prefixed) topics."""
-        async with _admin_client(self._bootstrap_servers) as admin:
+        async with admin_client(self._bootstrap_servers) as admin:
             names = await admin.list_topics()
         return tuple(sorted(t for t in names if not t.startswith("_")))
 
