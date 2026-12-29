@@ -53,6 +53,12 @@
           ]
         },
         {
+          "name": "Joined Tree List Tests",
+          "note": [
+            "joined-tree-list-tests — the list tests on the head joined with the base as it is when the job starts (OMN-28718); it runs on every gating event, and on a push or a queue run its steps do nothing"
+          ]
+        },
+        {
           "name": "Topic Naming Lint",
           "note": [
             "topic-naming-lint — needs occ-preflight, no if:"

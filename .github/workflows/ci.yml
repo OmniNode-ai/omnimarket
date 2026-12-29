@@ -5765,6 +5765,71 @@ jobs:
           fi
           if [ "$status" -ne 0 ]; then exit 1; fi
 
+  # OMN-28718: list tests (a committed list read against the tree) can each pass on one pull request and fail on the
+  # base branch after two merges. This job joins the head with the base branch as it is when the job starts, and runs
+  # them there. It waits for the suite and the lint, so the base it reads is as late in the run as it can be. A merge
+  # that lands on the base after this job has read it is not covered. On a push or a queue run the checked-out tree is
+  # already the joined one and the job does nothing. A new list test is added to LIST_TESTS.
+  joined-tree-list-tests:
+    name: Joined Tree List Tests
+    needs: [lint, typecheck, test]
+    if: >-
+      !cancelled() && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LIST_TESTS: >-
+        tests/ci/test_code_written_limit_list.py
+        tests/ci/test_no_lab_values_in_product_source_omn19184.py
+        tests/ci/test_lint_split_omn24562.py
+        tests/ci/test_omn26316_local_file_bus_read_scan.py
+        tests/ci/test_omn27463_config_ratchets.py
+        tests/ci/test_canonical_file_shape_burndown_omn21524.py
+        tests/delegation_golden/test_xfail_ratchet_omn19446.py
+        tests/unit/cli/test_setup_step_inventory.py
+        tests/unit/contracts/test_landing_act_inventory.py
+        tests/unit/contracts/test_landing_workflow_inventory.py
+        tests/unit/contracts/test_model_call_inventory.py
+        tests/unit/nodes/node_work_ledger_file_census_effect/test_per_file_ratchet.py
+        tests/unit/scripts/test_application_relation_inventory.py
+        tests/unit/scripts/test_tenant_schema_retired_omn17887.py
+        tests/unit/validation/test_omn_18043_cursor_declared_ratchet.py
+        tests/unit/validators/test_ledger_file_census.py
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Join the head with the base branch as it is now
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          git checkout --quiet --detach "$HEAD_SHA"
+          git -c user.name=ci -c user.email=ci@example.invalid \
+            merge --no-ff --no-edit "origin/${BASE_REF}"
+          echo "joined head ${HEAD_SHA} with ${BASE_REF} at $(git rev-parse "origin/${BASE_REF}")"
+      - name: Install uv
+        if: github.event_name == 'pull_request'
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Set up Python 3.12
+        if: github.event_name == 'pull_request'
+        run: uv python install 3.12
+      - name: Install dependencies
+        if: github.event_name == 'pull_request'
+        run: uv sync --locked
+      - name: List tests on the joined tree
+        if: github.event_name == 'pull_request'
+        env:
+          CODE_WRITTEN_LIMIT_BASE: origin/${{ github.base_ref }}
+          CODE_WRITTEN_LIMIT_REQUIRE_BASE: "1"
+        run: uv run pytest $LIST_TESTS -q -n 4 --no-cov -p no:randomly
+
   ci-summary:
     name: CI Summary
     # REQUIRED branch-protection context: a GitHub-hosted, FAIL-CLOSED poller.
@@ -5859,6 +5924,7 @@ jobs:
       - undeclared-read-check
       - public-runner-placement
       - release-staleness
+      - joined-tree-list-tests
     if: always()
     permissions:
       actions: read

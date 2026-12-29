@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28718
+title: "Run the omnimarket list tests on the joined tree before a merge"
+summary: >-
+  A CI job joins the pull request head with the base branch as it is when the job starts and runs the list tests there.
+  It waits for the suite and the lint, and CI Summary requires it. A merge that lands on the base after the job has read
+  it is not covered. AC2 stays open.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28718-joined-tree:
+      - label: AC1
+        criterion_hash: "sha256:71abbb6ac4798270b666132f6bf0e58c706261a163bc57d44755fbdbc4f66415"
+        proposed_by: lane=q-listtests28718-0526
+requirements:
+  - id: req-omn28718-joined-tree
+    statement: The list tests run on the head joined with the base branch before the merge.
+    acceptance:
+      - id: AC1
+        statement: "AC1: isolated: the list tests of omnimarket run on the tree of a head joined with present dev before it merges, and a red list test stops the merge -- falsifier: uv run pytest tests/ci/test_joined_tree_list_tests.py -q fails at the merge base, where no step joins the head with dev, and passes on the change with a planted list clash"
+evidence_requirements:
+  - kind: tests
+    description: Run the joined tree job's shell lines on a planted list clash.
+    command: uv run pytest tests/ci/test_joined_tree_list_tests.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28718-joined-tree
+    description: >-
+      A planted list clash passes on each side alone and is red on the joined tree; a red or skipped job turns CI
+      Summary red.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_joined_tree_list_tests.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
