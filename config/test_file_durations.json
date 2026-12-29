@@ -6300,6 +6300,7 @@
   "tests/unit/nodes/node_dod_verify/test_omn26709_quoted_wrapper_budget.py": 0.08,
   "tests/unit/nodes/node_dod_verify/test_omn26725_unreadable_sibling_dir.py": 0.06,
   "tests/unit/nodes/node_dod_verify/test_omn26878_sibling_contract_lookup.py": 0.24,
+  "tests/unit/nodes/node_dod_verify/test_omn27905_smaller_budget_verdict.py": 3.5,
   "tests/unit/nodes/node_dod_verify/test_omn_13857_contract_repo_dir.py": 0.07,
   "tests/unit/nodes/node_dod_verify/test_omn_13888_supersession_and_rider.py": 0.16,
   "tests/unit/nodes/node_dod_verify/test_omn_14207_live_pr_state_check.py": 0.23,

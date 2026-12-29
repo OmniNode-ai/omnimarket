@@ -77,6 +77,7 @@ from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     START_BUDGET_ENV,
     budget_is_open,
     dispatch_budget,
+    on_merge_budget_s,
     start_budget_s,
 )
 
@@ -240,6 +241,7 @@ class HandlerDodVerify:
         rather than starting after the slowest part of it.
         """
         started_at = datetime.now(tz=UTC)
+        run_budget_s = on_merge_budget_s() if budget_is_open() else start_budget_s()
         # OMN-27919: a duplicate record of a ticket verified to a decided verdict inside
         # the overlay-declared window is answered from that verdict, under its own ids.
         caller_supplied_evidence = evidence_results is not None
@@ -247,15 +249,23 @@ class HandlerDodVerify:
             covering = covering_verdict(command)
             if covering is not None:
                 covered, first_correlation_id = covering
-                logger.info(
-                    "dod_verify_covered_duplicate ticket=%s correlation_id=%s "
-                    "covered_by=%s status=%s",
-                    command.ticket_id,
-                    command.correlation_id,
-                    first_correlation_id,
-                    covered.status.value,
+                # OMN-27905: a verdict a smaller budget cut short does not answer a
+                # record with a larger one.
+                cut = any(
+                    check.unverifiable_cause
+                    is EnumEvidenceUnverifiableCause.CHECK_BUDGET_EXCEEDED
+                    for check in covered.checks
                 )
-                return covered
+                if not (cut and (run_budget_s or 0) > (covered.dispatch_budget_s or 0)):
+                    logger.info(
+                        "dod_verify_covered_duplicate ticket=%s correlation_id=%s "
+                        "covered_by=%s status=%s",
+                        command.ticket_id,
+                        command.correlation_id,
+                        first_correlation_id,
+                        covered.status.value,
+                    )
+                    return covered
         contract_subject: ModelDodContractSubject | None = None
         contract_groups: list[
             tuple[ModelDodContractSubject, list[ModelEvidenceCheckResult]]
@@ -1017,6 +1027,7 @@ class HandlerDodVerify:
             superseded_count=superseded,
             budget_checks_run=budget_checks_run,
             budget_checks_not_run=budget_checks_not_run,
+            dispatch_budget_s=run_budget_s,
             non_probative_count=non_probative,
             behavior_proving_count=behavior_proving,
             readback_proving_count=readback_proving,
