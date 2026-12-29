@@ -19,6 +19,9 @@ from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
 )
 from omnimarket.events.github import ModelPrMergedEvent
+from omnimarket.models.model_dod_verify_completed_event import (
+    ModelDodVerifyCompletedEvent,
+)
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
     HandlerDodVerify,
 )
@@ -169,7 +172,11 @@ def test_a_larger_budget_is_answered_from_a_verdict_nothing_cut() -> None:
 
 
 def test_the_budget_is_not_part_of_the_published_verdict() -> None:
-    assert "dispatch_budget_s" not in _start_record().model_dump(mode="json")
+    published = _start_record().model_dump(mode="json")
+    event = ModelDodVerifyCompletedEvent.model_validate(published)
+
+    assert "dispatch_budget_s" not in published
+    assert "dispatch_budget_s" not in event.model_dump(mode="json")
 
 
 def test_a_record_with_no_declared_budget_is_still_answered(
