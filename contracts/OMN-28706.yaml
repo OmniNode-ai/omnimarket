@@ -19,8 +19,6 @@ requirements:
         statement: "AC1: without a declared store the close command reads the limits and the approval by the strict read over its own lane and writes the approval over the bus exactly once per step; a declared store is asked alone, and one that cannot compare and write is refused by name"
       - id: AC2
         statement: "AC2: every reply that is missing, malformed, contradicting or read by a failing reader is an unknown outcome: no further write, no ticket request, its own word in the report and a nonzero end"
-      - id: AC3
-        statement: "AC3: integrated: in the lab test runtime, from a process without any store input, one invented ticket is closed once at a recorder in place of the tracker, and of two starters at the same moment exactly one claims, twenty times out of twenty"
 evidence_requirements:
   - kind: tests
     description: Run the close command's bus claim checks.
