@@ -1224,14 +1224,14 @@ dod_evidence:
     cwd: .
 
 - id: dod-omn26620-ac228-ctrl-c-in-a-menu
-  description: 'AC228: ctrl+c stops a menu of the installer whenever it comes: alone, right behind another key, while the menu draws itself, while it closes and after it. While a menu is there the terminal hands ctrl+c over as a key and sends no signal, because bash can stand still for good when a signal comes as it begins to wait for a program. The tests are new, so the command fails at the merge base.'
+  description: 'AC228: ctrl+c stops a menu of the installer whenever it comes: alone, right behind another key, also behind enter and a long pasted text, while the menu draws itself, while it closes and after it, and also when stty fails once. While a menu is there the terminal hands ctrl+c over as a key and sends no signal, because bash can stand still for good when a signal comes as it begins to wait for a program. The tests are new, so the command fails at the merge base.'
   source: manual
   execution_scope: hosted_and_local
   binds_ac:
   - AC228
   checks:
   - check_type: test_passes
-    check_value: 'uv run pytest tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_installer_menu_omn26620_a34.py -k "before_its_program_ends or sends_no_signal_in_a_menu" -q -n 0 --no-cov -p no:cacheprovider'
+    check_value: 'uv run pytest tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_installer_menu_omn26620_a34.py -k "before_its_program_ends or never_stays_a_key or sends_no_signal_in_a_menu" -q -n 0 --no-cov -p no:cacheprovider'
     cwd: .
 
 - id: dod-omn26620-ac229

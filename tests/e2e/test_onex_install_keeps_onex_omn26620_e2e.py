@@ -323,10 +323,12 @@ def _pressed(script: Path, *keys: tuple[bytes, float, bytes]) -> tuple[int | Non
 def test_ac228_ctrl_c_is_never_lost(tmp_path: Path, what: str) -> None:
     """F27."""
     script = _again(tmp_path, _AGAIN[what])
+    # Until its last line is drawn, a menu only opens: it does that once, not again and again.
+    there = b"esc cancel" if what == "a menu" else b"ready"
     with ThreadPoolExecutor(6) as together:
         ends = list(
             together.map(
-                lambda number: _pressed(script, (b"ready", number / 400, b"\x03"))[0],
+                lambda number: _pressed(script, (there, number / 400, b"\x03"))[0],
                 range(_TRIES),
             )
         )
@@ -337,7 +339,7 @@ def test_ac228_ctrl_c_is_never_lost(tmp_path: Path, what: str) -> None:
 _SLOW_MENU = """
 ASK=1
 take_terminal
-slowly() { printf '%s' "$1"; command sleep 0.5; }
+slowly() { printf '%s' "$1"; command sleep 1; }
 stty() {
     case "$1" in *:*) slowly closing ;; esac
     command stty "$@"
@@ -356,6 +358,7 @@ _DOWN, _ENTER, _CTRL_C = b"\x1b[B", b"\r", b"\x03"
         [(b"esc cancel", 0.1, _ENTER + _CTRL_C)],
         [(b"esc cancel", 0.1, _DOWN + _CTRL_C)],
         [(b"esc cancel", 0.1, b"\x1b" + _CTRL_C)],
+        [(b"esc cancel", 0.1, _ENTER + b"x" * 3000 + _CTRL_C)],
         [(b"esc cancel", 0.1, _DOWN), (b"drawing", 0.1, _CTRL_C)],
         [(b"esc cancel", 0.1, _ENTER), (b"closing", 0.1, _CTRL_C)],
         [(b"esc cancel", 0.1, _ENTER), (b"went on", 0.1, _CTRL_C)],
@@ -365,6 +368,7 @@ _DOWN, _ENTER, _CTRL_C = b"\x1b[B", b"\r", b"\x03"
         "behind enter",
         "behind an arrow",
         "behind esc",
+        "behind enter and a long text",
         "while it draws",
         "while it closes",
         "after it",
@@ -373,12 +377,39 @@ _DOWN, _ENTER, _CTRL_C = b"\x1b[B", b"\r", b"\x03"
 def test_ac228_ctrl_c_stops_a_menu_also_before_its_program_ends(
     tmp_path: Path, keys: list[tuple[bytes, float, bytes]]
 ) -> None:
-    """F74, F75. In a menu ctrl+c is a key: it waits in the terminal, so it cannot be lost
-    there, and it is acted on after the programs that read the keys have ended."""
+    """F74. In a menu ctrl+c is a key: it waits in the terminal, so it cannot be lost there.
+    The programs that read the keys have ended when it is acted on, so none lives on (F75)."""
     code, drawn = _pressed(_again(tmp_path, _SLOW_MENU), *keys)
     assert code == 130, drawn
     assert "Stopped. Nothing was changed." in drawn
     assert ("went on" in drawn) == (keys[-1][0] == b"went on"), drawn
+
+
+@pytest.mark.parametrize(
+    ("fails", "keys"),
+    [
+        # Then the menu waits for a whole line, before it is drawn.
+        ("-g", [(b"ready", 1, _CTRL_C)]),
+        ("*:*", [(b"esc cancel", 0.1, _ENTER)]),
+    ],
+    ids=["reading the terminal", "giving ctrl+c back"],
+)
+def test_ac228_ctrl_c_never_stays_a_key_when_stty_fails(
+    tmp_path: Path, fails: str, keys: list[tuple[bytes, float, bytes]]
+) -> None:
+    """F74. When stty fails once, ctrl+c still stops the installer, or the installer stops."""
+    once = f"""
+stty() {{
+    case "$1" in
+        {fails}) if [ ! -e "$TMP_DIR/failed" ]; then : >"$TMP_DIR/failed"; return 1; fi ;;
+    esac
+    command stty "$@"
+}}"""
+    code, drawn = _pressed(
+        _again(tmp_path, once + _SLOW_MENU.replace("stty() {", "unused() {")), *keys
+    )
+    assert code == 130, drawn
+    assert "went on" not in drawn
 
 
 def test_ac228_a_first_install_that_is_stopped_leaves_nothing(

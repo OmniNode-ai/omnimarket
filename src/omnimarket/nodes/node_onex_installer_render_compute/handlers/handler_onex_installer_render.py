@@ -245,7 +245,6 @@ YES=0
 COLS=80
 DRAWN=0
 SAVED_STTY=""
-KEYS_STTY=""
 CTRL_C_STOPS=1
 KEY=""
 PENDING="" # bytes read and not yet answered, as hexadecimal numbers
@@ -1513,7 +1512,6 @@ take_terminal() {
     SAVED_STTY="$(stty -g </dev/tty 2>/dev/null)" || SAVED_STTY=""
     [ -n "$SAVED_STTY" ] || return 0
     stty -echo -icanon min 0 time 2 </dev/tty 2>/dev/null || true
-    KEYS_STTY="$(stty -g </dev/tty 2>/dev/null)" || KEYS_STTY=""
     printf '\033[?25l'
 }
 
@@ -1589,16 +1587,15 @@ redraw_all() {
 # menu runs programs again and again, and bash can lose a signal that comes as it begins to
 # wait for one, or stand still for good. A key waits in the terminal until it is read.
 ctrl_c_is_a_key() {
+    [ -n "$SAVED_STTY" ] || return 0 # nothing to go back to
     stty intr undef </dev/tty 2>/dev/null || true
 }
 
 # The other way round. A ctrl+c that came after the last key was read is still there: it counts.
 ctrl_c_is_a_signal() {
-    local left
-    [ -n "$KEYS_STTY" ] || return 0
-    stty "$KEYS_STTY" </dev/tty 2>/dev/null || true
-    stty time 0 </dev/tty 2>/dev/null || true
-    set_typed left 256
+    [ -n "$SAVED_STTY" ] || return 0
+    stty "$SAVED_STTY" -echo -icanon min 0 time 0 </dev/tty 2>/dev/null || on_interrupt
+    flush_keys
     stty time 2 </dev/tty 2>/dev/null || true
 }
 
