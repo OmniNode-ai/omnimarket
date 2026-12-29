@@ -54,15 +54,16 @@ class HandlerSetupAccountWatch:
             # A task keeps the environment it was sent to: a switch waits for its end. A
             # sign-out from the environment shown does not, nor does its person where a
             # status read has moved the TUI there already.
-            other_there = (
-                look.account is not None
-                and look.environment == look.shown_environment
-                and not agrees
-            )
+            there = look.environment == look.shown_environment
+            other_there = look.account is not None and there and not agrees
             return ModelSetupAccountStep(
                 seen=last,
                 show_account=signed_out or other_there or not look.status_read,
                 draw=signed_out,
+                # An open Settings page goes where the header is, not before it.
+                tell_settings=(look.environment, look.account)
+                if there and not look_again
+                else None,
                 look_again=look_again,
             )
         other_person = look.account is not None and (

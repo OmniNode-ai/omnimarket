@@ -104,11 +104,12 @@ def drew(
     )
 
 
-def waits_for_task(seen: ModelSetupSettingsSeen, kept: SignInShown | None) -> bool:
+def waits_for_task(seen: ModelSetupSettingsSeen, kept: str | None) -> bool:
     """Whether the page says that the window follows another one later: a running task
-    has ``kept`` the header on the environment and account it was sent with, while the
-    page shows the stored ones, which its buttons change (AC13). Not for a blank page,
-    nor for a switch made on it."""
+    has ``kept`` the header on the environment it was sent to, while the page shows the
+    one chosen now, which its buttons change (AC13). Only an environment waits for a
+    task: another person in the same one is followed at the next look. Not for a blank
+    page, nor for a switch made on it."""
     if kept is None or seen.switched_here or seen.drawn in (None, _UNREAD):
         return False
-    return seen.drawn != kept
+    return seen.drawn[0] != kept

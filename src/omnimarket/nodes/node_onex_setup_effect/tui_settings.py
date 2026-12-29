@@ -351,9 +351,10 @@ class SettingsScreen(ModalScreen[None]):
     _seen = ModelSetupSettingsSeen()
 
     def _show_waits(self) -> None:
-        """Say so while a task keeps the header on another sign-in than the page's."""
-        kept = cast("OnexApp", self.app).kept_by_task()
-        self.query_one("#swaits").display = waits_for_task(self._seen, kept)
+        """Say so while a task keeps the header on another environment than the page's."""
+        self.query_one("#swaits").display = waits_for_task(
+            self._seen, cast("OnexApp", self.app).kept_by_task()
+        )
 
     def follow(self, now: SignInShown) -> None:
         """Read the page again when another window changed the environment or account
@@ -404,6 +405,7 @@ class SettingsScreen(ModalScreen[None]):
             if environment is None:
                 self.query_one("#saccount", Static).update("")
                 self._seen = drew(self._seen, None)
+                self._show_waits()
                 words = "settings_read_failed"
                 if app.sign_command_failed("settings"):
                     words += "_again"
@@ -445,6 +447,7 @@ class SettingsScreen(ModalScreen[None]):
         )
         self.query_one("#settings-cloud", Button).display = not ready
         self._seen = drew(self._seen, page)
+        self._show_waits()
         # Signed out, the button signs in; signed in, it signs out.
         self._signed_out = not page.account
         set_button_words(
