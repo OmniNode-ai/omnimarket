@@ -8,6 +8,7 @@ import json
 from collections.abc import Iterable, Mapping
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import (
     AwareDatetime,
@@ -30,6 +31,7 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
     ModelRecordedRunAnswer,
 )
 from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
+from omnimarket.models.overlay_store import ModelOverlayWriteReply
 from omnimarket.models.readings_owed import ModelReadingOwed
 
 
@@ -450,6 +452,33 @@ class ModelCloseClaim(BaseModel):
     claimed_at: AwareDatetime
     valid_until: AwareDatetime
     limits_revision: int = Field(ge=1)
+
+
+class ModelClaimDecisionRequest(BaseModel):
+    """One reply window, one store confirmation or one possible release of a claim."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: Literal["collect", "confirm", "release"]
+    write_id: str = Field(min_length=1)
+    overlay_id: str = Field(min_length=1)
+    revision: int = Field(strict=True, ge=1)
+    records: tuple[tuple[bytes | None, bytes], ...] = ()
+    reply: ModelOverlayWriteReply | None = None
+    entry: ModelSprintCloserApprovalEntry | None = None
+    listed: bool = False
+    # Only the call holding a fresh sending commit can supply its revision.
+    sending_revision: int | None = Field(default=None, strict=True, ge=1)
+
+
+class ModelClaimDecision(BaseModel):
+    """The evidence for one step. An unknown outcome ends the attempt."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    outcome: Literal["answered", "unknown", "committed", "refused", "release", "keep"]
+    reply: ModelOverlayWriteReply | None = None
+    unrelated: int = Field(default=0, ge=0)
 
 
 class ModelCloseReport(BaseModel):

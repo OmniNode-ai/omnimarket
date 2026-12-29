@@ -34,9 +34,7 @@ from pydantic import ValidationError
 
 from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 from omnimarket.handlers.process_environment import process_environment
-from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.overlay_store import (
-    EnumOverlayWriteOutcome,
     ModelOverlaySettingAudit,
     ModelOverlayStoreWrite,
     ModelOverlayWriteReply,
@@ -44,6 +42,7 @@ from omnimarket.models.overlay_store import (
 )
 from omnimarket.models.scm import ModelScmTerminal
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
+from omnimarket.nodes.node_sprint_closer_effect.handlers import decide_claim
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
     DoneVerdictStore,
 )
@@ -52,7 +51,6 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_live_appr
     decide_live_write,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
-    LIMITS_RECORD,
     ticket_payload,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
@@ -62,6 +60,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     EnumApprovalEntryState,
     EnumClaimRequest,
     EnumLiveWriteRefusal,
+    ModelClaimDecisionRequest,
     ModelCloseClaim,
     ModelCloseFrozen,
     ModelCloseReady,
@@ -82,6 +81,10 @@ STARTER_ACTOR = "sprint-closer-run-starter"
 
 class CloseClaimRefusedError(RuntimeError):
     """No claim was taken; no run may start and nothing is tried again."""
+
+
+class CloseClaimUnknownError(CloseClaimRefusedError):
+    """The write may have committed. No further change to the entry is allowed."""
 
 
 @runtime_checkable
@@ -139,36 +142,6 @@ def claim_ticket_call(
         return send(request)
 
     return call
-
-
-async def read_claim_limits(
-    store: ProtocolClaimStore,
-) -> tuple[ModelSprintCloserRunLimits, int]:
-    """The stored limits and the revision of the record they are, from one read; unread raises before a claim."""
-    unread = f"LIMITS_UNREAD: record={LIMITS_RECORD}"
-    try:
-        record = await store.read_current(LIMITS_RECORD)
-        if record is None:
-            raise CloseClaimRefusedError(f"{unread}: the store holds no record of it")
-        revision = record.get("revision")
-        if type(revision) is not int or revision < 1:
-            raise CloseClaimRefusedError(f"{unread}: its revision is no whole number")
-        return ModelSprintCloserRunLimits.model_validate(
-            record.get("document")
-        ), revision
-    except CloseClaimRefusedError:
-        raise
-    except ValidationError as exc:
-        keys = sorted(
-            {str(e["loc"][0]) if e["loc"] else "<document>" for e in exc.errors()}
-        )
-        raise CloseClaimRefusedError(
-            f"{unread}: missing or invalid: {','.join(keys)}"
-        ) from None
-    except Exception as exc:
-        raise CloseClaimRefusedError(
-            f"{unread}: the settings store did not answer ({type(exc).__name__})"
-        ) from None
 
 
 def claim_workflow_id(claim: ModelCloseClaim) -> str:
@@ -263,21 +236,30 @@ async def _write_entry(
     )
     try:
         reply = await store.apply_write(write)
-    except Exception as exc:  # a lost answer is an unknown outcome: never tried again
-        raise CloseClaimRefusedError(
-            f"the store gave no answer ({type(exc).__name__}); outcome unknown"
-        ) from exc
-    if (
-        reply.outcome is not EnumOverlayWriteOutcome.COMMITTED
-        or reply.replayed
-        or reply.write_id != write_id
-        or reply.overlay_id != SETTING_ID
-        or reply.revision != based_on_revision + 1
-    ):
-        raise CloseClaimRefusedError(
-            f"not committed fresh: {reply.outcome.value}, replayed={reply.replayed}, "
-            f"revision {reply.revision} on {based_on_revision}"
+        if not isinstance(reply, ModelOverlayWriteReply):
+            raise TypeError("no typed write reply")
+        decision = decide_claim(
+            ModelClaimDecisionRequest(
+                operation="confirm",
+                write_id=write_id,
+                overlay_id=SETTING_ID,
+                revision=based_on_revision,
+                reply=reply,
+            )
         )
+    except Exception as exc:
+        raise CloseClaimUnknownError(
+            f"the store gave no reliable answer ({type(exc).__name__}); outcome unknown"
+        ) from exc
+    if decision.outcome == "committed":
+        return
+    detail = (
+        f"not committed fresh: {reply.outcome}, replayed={reply.replayed}, "
+        f"revision {reply.revision} on {based_on_revision}"
+    )
+    if decision.outcome == "refused":
+        raise CloseClaimRefusedError(detail)
+    raise CloseClaimUnknownError(f"{detail}; outcome unknown")
 
 
 async def claim_close(
@@ -423,6 +405,8 @@ async def mark_claim_used(
             write_id=write_id,
             now=now,
         )
+    except CloseClaimUnknownError:
+        raise
     except CloseClaimRefusedError:
         return False
     return True
@@ -466,17 +450,25 @@ async def release_unsent_claim(
     store: ProtocolClaimStore,
     claim: ModelCloseClaim,
     clock: Callable[[], datetime],
+    *,
+    sending_revision: int | None = None,
 ) -> bool:
-    """Back to approved after a failure proved before the send, only while the entry is this claim's and stands."""
+    """Release a claimed entry, or this call's own sending commit, on the revision read."""
     try:
         revision, held = await _read_grant(store)
         entry = held.entries.get(claim.ticket_id)
-        if (
-            entry is None
-            or not (entry.claim_unsent or entry.state is EnumApprovalEntryState.SENDING)
-            or entry.claim_write_id != claim.write_id
-            or claim.ticket_id not in held.approved_ticket_ids
-        ):
+        decision = decide_claim(
+            ModelClaimDecisionRequest(
+                operation="release",
+                write_id=claim.write_id,
+                overlay_id=SETTING_ID,
+                revision=revision,
+                entry=entry,
+                listed=claim.ticket_id in held.approved_ticket_ids,
+                sending_revision=sending_revision,
+            )
+        )
+        if entry is None or decision.outcome != "release":
             return False
         await _write_entry(
             store,
@@ -489,6 +481,8 @@ async def release_unsent_claim(
             write_id=str(uuid4()),
             now=clock(),
         )
+    except CloseClaimUnknownError:
+        raise
     except Exception:  # not released: the claim stays spent and nothing is sent
         return False
     return True
@@ -528,14 +522,33 @@ async def dispatch_claimed_close(
     def refused(why: str, **facts: object) -> ModelCloseReport:
         return ModelCloseReport.model_validate({"detail": why, **facts})
 
-    async def not_sent(exc: BaseException, note: str = "") -> ModelCloseReport:
-        released = await release_unsent_claim(store, claim, clock)
+    async def not_sent(
+        exc: BaseException,
+        note: str = "",
+        *,
+        sending_revision: int | None = None,
+    ) -> ModelCloseReport:
+        try:
+            released = await release_unsent_claim(
+                store, claim, clock, sending_revision=sending_revision
+            )
+        except CloseClaimUnknownError as error:
+            return refused(
+                f"{note}nothing was sent, release outcome unknown: {error}",
+                unknown_outcome=True,
+            )
         kept = "the grant stands again" if released else "the claim stays spent"
         unrecorded = ""
-        if not released:
-            why = await _end_sending(store, claim, clock, EnumClaimRequest.NOT_SENT)
+        unknown = False
+        if not released and sending_revision is not None:
+            why, unknown = await _end_sending(
+                store, claim, clock, EnumClaimRequest.NOT_SENT
+            )
             unrecorded = f"; its end was not recorded: {why}" if why else ""
-        return refused(f"{note}nothing was sent, {kept}: {exc}{unrecorded}"[:300])
+        return refused(
+            f"{note}nothing was sent, {kept}: {exc}{unrecorded}"[:300],
+            unknown_outcome=unknown,
+        )
 
     if ready.ticket_id != ticket_id:
         return refused("the ready answer names another ticket")
@@ -598,14 +611,17 @@ async def dispatch_claimed_close(
             write_id=str(uuid4()),
             now=clock(),
         )
+    except CloseClaimUnknownError as exc:
+        return refused(str(exc), unknown_outcome=True)
     except CloseClaimRefusedError as exc:
         return refused(str(exc))
+    sending_revision = revision + 1
     # Only the call that committed writes the verdict, so a call that lost leaves another run's record alone.
     try:
         previous = verdicts.read(ticket_id)
         verdicts.put(ticket_id, ready.verdict)
     except (OSError, ValueError) as exc:
-        return await not_sent(exc)
+        return await not_sent(exc, sending_revision=sending_revision)
 
     def put_back() -> str:
         """The record as it was before this call; why it was not put back, or an empty text."""
@@ -619,17 +635,20 @@ async def dispatch_claimed_close(
     if clock() >= claim.valid_until:
         unrestored = put_back()
         # This call committed and has not sent, so it is certain that nothing was sent.
-        why = await _end_sending(store, claim, clock, EnumClaimRequest.NOT_SENT)
+        why, unknown = await _end_sending(
+            store, claim, clock, EnumClaimRequest.NOT_SENT
+        )
         unrecorded = f"; its end was not recorded: {why}" if why else ""
         return refused(
             f"{unrestored}the claim expired at its commit; nothing was sent{unrecorded}"[
                 :300
-            ]
+            ],
+            unknown_outcome=unknown,
         )
     try:
         terminal = await asyncio.to_thread(port, request)
     except PROVED_UNSENT as exc:
-        return await not_sent(exc, put_back())
+        return await not_sent(exc, put_back(), sending_revision=sending_revision)
     except Exception as exc:  # no terminal: the write may still happen
         return refused(
             f"no answer ({type(exc).__name__}); the claim stays sending",
@@ -652,13 +671,14 @@ async def dispatch_claimed_close(
             unknown_outcome=True,
             observed_done=None if after is None else after == "Done",
         )
-    why = await _end_sending(store, claim, clock, EnumClaimRequest.ANSWERED)
+    why, unknown = await _end_sending(store, claim, clock, EnumClaimRequest.ANSWERED)
     return ModelCloseReport(
         requested=True,
         acknowledged=True,
         changed_by_run=after == "Done",
         observed_done=None if after is None else after == "Done",
         not_recorded=why is not None,
+        unknown_outcome=unknown,
         detail="" if why is None else f"sent, not recorded: {why}"[:300],
     )
 
@@ -668,8 +688,8 @@ async def _end_sending(
     claim: ModelCloseClaim,
     clock: Callable[[], datetime],
     request: EnumClaimRequest,
-) -> str | None:
-    """sending to used, only while the held entry is still this claim's; why it was not stored, or None."""
+) -> tuple[str | None, bool]:
+    """Record sending to used. Return the error, if any, and whether the write is uncertain."""
     try:
         revision, held = await _read_grant(store)
         entry = held.entries.get(claim.ticket_id)
@@ -678,7 +698,7 @@ async def _end_sending(
             or entry.state is not EnumApprovalEntryState.SENDING
             or entry.claim_write_id != claim.write_id
         ):
-            return "the held entry is no longer this claim's"
+            return "the held entry is no longer this claim's", False
         await _write_entry(
             store,
             held=held,
@@ -692,5 +712,7 @@ async def _end_sending(
         )
     except Exception as exc:  # the entry staying sending sends nothing
         cause = exc.__cause__ or exc
-        return f"{type(cause).__name__}: {cause}"
-    return None
+        return f"{type(cause).__name__}: {cause}", isinstance(
+            exc, CloseClaimUnknownError
+        )
+    return None, False

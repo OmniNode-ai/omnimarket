@@ -18,7 +18,7 @@ import json
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 
@@ -28,7 +28,9 @@ from omnimarket.handlers.overlay_store import (
 )
 from omnimarket.handlers.overlay_store.declared_source import lane_bus_overlay
 from omnimarket.handlers.overlay_store.lane_log_strict_read import StrictReadUnreadError
+from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.overlay_store import ModelOverlayStoreRecord
+from omnimarket.nodes.node_sprint_closer_effect.handlers import unique_json_members
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelLiveApprovalReading,
     ModelSprintCloserLiveApproval,
@@ -49,12 +51,12 @@ CLAIM_POINT = "before the claim a withdrawal always wins, after it only as best 
 
 
 def _held_record(document_bytes: bytes) -> tuple[int, ModelOverlayStoreRecord]:
-    """One record stored under the approval's key, with its revision; anything short of that raises."""
-    raw = json.loads(document_bytes.decode("utf-8"))
+    """One record stored under the requested key, with its revision; anything short of that raises."""
+    raw = json.loads(
+        document_bytes.decode("utf-8"), object_pairs_hook=unique_json_members
+    )
     if not isinstance(raw, dict):
-        raise StrictReadUnreadError(
-            "a malformed record stands under the approval's key"
-        )
+        raise StrictReadUnreadError("a malformed record stands under the requested key")
     revision = raw.get("revision")
     # bool is an int to isinstance, and the record's model would take the text "8" for 8.
     if type(revision) is not int or revision < 1:
@@ -68,13 +70,6 @@ def _held_record(document_bytes: bytes) -> tuple[int, ModelOverlayStoreRecord]:
 _NOTICE_SOURCE = "projection-reducer"
 
 
-def _no_duplicate_member(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    members = dict(pairs)
-    if len(members) != len(pairs):
-        raise ValueError("a member stands twice")
-    return members
-
-
 def _is_projection_notice(value: bytes, topic: str) -> bool:
     """True only for the projection's own terminal notice, which shares the settings topic and has no key.
 
@@ -83,7 +78,7 @@ def _is_projection_notice(value: bytes, topic: str) -> bool:
     no member twice. Any other record with no key stays one whose key cannot be told.
     """
     try:
-        raw = json.loads(value.decode("utf-8"), object_pairs_hook=_no_duplicate_member)
+        raw = json.loads(value.decode("utf-8"), object_pairs_hook=unique_json_members)
         if not isinstance(raw, dict) or not set(raw) <= set(
             ModelEventEnvelope.model_fields
         ):
@@ -101,51 +96,60 @@ def _is_projection_notice(value: bytes, topic: str) -> bool:
     )
 
 
-def decide_strict_approval(
-    records: Sequence[tuple[bytes | None, bytes]], topic: str
-) -> ModelLiveApprovalReading:
-    """The approval a complete reading holds, from the key and value of every record read."""
-    by_revision: dict[int, tuple[str, ModelSprintCloserLiveApproval]] = {}
+def _strict_record(
+    records: Sequence[tuple[bytes | None, bytes]],
+    topic: str,
+    overlay_id: str,
+    document_model: type[ModelSprintCloserLiveApproval]
+    | type[ModelSprintCloserRunLimits],
+) -> Mapping[str, object] | None:
+    """Validate every revision under one key, including superseded documents."""
+    by_revision: dict[int, ModelOverlayStoreRecord] = {}
     for key, value in records:
         if key is None:
             if _is_projection_notice(value, topic):
                 continue
             raise StrictReadUnreadError("a record whose key cannot be told")
         try:
-            decoded = key.decode("utf-8")
-        except Exception as exc:
+            if key.decode("utf-8") != overlay_id:
+                continue
+        except UnicodeDecodeError as exc:
             raise StrictReadUnreadError("a record whose key cannot be told") from exc
-        if decoded != SETTING_ID:
-            continue
         try:
             revision, record = _held_record(value)
-            if record.overlay_id != SETTING_ID:
+            if record.overlay_id != overlay_id:
                 raise StrictReadUnreadError(
-                    "a malformed record stands under the approval's key"
+                    "a malformed record stands under the requested key"
                 )
-            approval = ModelSprintCloserLiveApproval.model_validate(record.document)
+            document_model.model_validate(record.document)
         except StrictReadUnreadError:
             raise
         except Exception as exc:
             raise StrictReadUnreadError(
-                "a malformed record stands under the approval's key"
+                "a malformed record stands under the requested key"
             ) from exc
         existing = by_revision.get(revision)
-        if existing is not None and existing[0] != record.digest:
+        if existing is not None and existing.digest != record.digest:
             raise StrictReadUnreadError("two documents under one revision")
-        by_revision[revision] = (record.digest, approval)
+        by_revision[revision] = record
     if not by_revision:
-        return ModelLiveApprovalReading()
-    revision = max(by_revision)
-    return ModelLiveApprovalReading(
-        approved_ticket_ids=by_revision[revision][1].approved_ticket_ids,
-        entries=by_revision[revision][1].entries,
-        revision=revision,
+        return None
+    return by_revision[max(by_revision)].model_dump(mode="json")
+
+
+def decide_strict_approval(
+    records: Sequence[tuple[bytes | None, bytes]], topic: str
+) -> ModelLiveApprovalReading:
+    """The approval a complete reading holds, from the key and value of every record read."""
+    return _declared_reading(
+        _strict_record(records, topic, SETTING_ID, ModelSprintCloserLiveApproval)
     )
 
 
-def _declared_reading(record: Mapping[str, object]) -> ModelLiveApprovalReading:
+def _declared_reading(record: Mapping[str, object] | None) -> ModelLiveApprovalReading:
     """The declared store's current record, held to the same revision and document rules."""
+    if record is None:
+        return ModelLiveApprovalReading()
     revision = record.get("revision")
     if type(revision) is not int or revision < 1:
         raise StrictReadUnreadError(
@@ -159,14 +163,23 @@ def _declared_reading(record: Mapping[str, object]) -> ModelLiveApprovalReading:
     )
 
 
-async def _read_lane(
-    overlay: ModelOverlayStoreLoadOverlay,
-) -> ModelLiveApprovalReading:
+def settings_contract() -> dict[str, Any]:
+    """The settings command owns the topics and read budgets."""
     from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
         _contract,
     )
 
-    contract = _contract()
+    return _contract()
+
+
+async def read_lane_record(
+    overlay: ModelOverlayStoreLoadOverlay,
+    overlay_id: str,
+    document_model: type[ModelSprintCloserLiveApproval]
+    | type[ModelSprintCloserRunLimits],
+    contract: Mapping[str, Any],
+) -> Mapping[str, object] | None:
+    """Read the complete record for this key afresh, never a retained snapshot."""
     topic = contract["snapshot_read"]["topic"]
     budget_s = float(contract["config"]["read_max_window_s"])
     async with asyncio.timeout(budget_s):
@@ -179,7 +192,7 @@ async def _read_lane(
                 )
             finally:
                 await consumer.stop()
-    return decide_strict_approval(records, topic)
+    return _strict_record(records, topic, overlay_id, document_model)
 
 
 def _run[ResultT](work: Callable[[], ResultT]) -> ResultT:
@@ -201,27 +214,31 @@ def strict_read(
         store = customer_path_settings.declared_store_from_inputs(SETTING_ID)
         if store is not None:
             record = customer_path_settings.read_store_record(store, SETTING_ID)
-            reading = (
-                ModelLiveApprovalReading()
-                if record is None
-                else _declared_reading(record)
-            )
         else:
             source = "the lane's store"
             overlay = lane_bus_overlay()
-            if overlay is not None and bus_lane is not None:
-                # The command's one lane, not the loader's (OMN-28562).
-                overlay = overlay.model_copy(update={"bus_lane": bus_lane})
             if overlay is None:
                 raise StrictReadUnreadError(
                     "no settings store is declared and no declared root names the lane's store"
                 )
+            if bus_lane is not None:
+                overlay = overlay.model_copy(update={"bus_lane": bus_lane})
             if not overlay.bus_lane:
                 raise StrictReadUnreadError(
                     "no settings store is declared and the loader's overlay names no lane"
                 )
             source = f"the settings topic on lane {overlay.bus_lane}"
-            reading = _run(lambda: asyncio.run(_read_lane(overlay)))
+            record = _run(
+                lambda: asyncio.run(
+                    read_lane_record(
+                        overlay,
+                        SETTING_ID,
+                        ModelSprintCloserLiveApproval,
+                        settings_contract(),
+                    )
+                )
+            )
+        reading = _declared_reading(record)
     except Exception as exc:  # anything else is one fact: the approval was not read
         reason = str(exc) if isinstance(exc, StrictReadUnreadError) else repr(exc)
         return ModelLiveApprovalReading(
@@ -283,5 +300,7 @@ __all__ = [
     "SETTING_ID",
     "StrictApprovalReader",
     "decide_strict_approval",
+    "read_lane_record",
+    "settings_contract",
     "strict_read",
 ]

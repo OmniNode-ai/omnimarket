@@ -2,6 +2,12 @@
 # SPDX-License-Identifier: MIT
 from typing import TYPE_CHECKING
 
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_claim_decision import (
+    _no_duplicate_member as unique_json_members,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_claim_decision import (
+    decide_claim,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility import (
     HandlerSprintCloserEligibility,
     decide_eligibility,
@@ -19,7 +25,9 @@ __all__ = [
     "HandlerRequirementReport",
     "HandlerSprintCloserEligibility",
     "SprintCloserDecision",
+    "decide_claim",
     "decide_eligibility",
+    "unique_json_members",
 ]
 
 

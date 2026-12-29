@@ -18,7 +18,7 @@ description: >-
   comment naming what is missing, written again only when that changes. The rule lives
   once, in handler_sprint_closer_eligibility.decide_eligibility. A live run writes only for a ticket the stored approval
   names in full, read again before every write; without it the outcome says why and nothing is written. A live close is
-  close-once alone: it claims one ticket's grant by one compare-and-write on the declared store and starts that claim's
+  close-once alone: it claims one ticket's grant by one compare-and-write directly or over the bus and starts that claim's
   one workflow, which writes nothing and answers whether the ticket may close. close-once then, in one call, commits the
   claim to sending and sends one state change and no comment; before the claim a withdrawal always wins, after it only
   as best effort. close-once --settle OMN-n --expect-revision R sends nothing: it ends one claim with nothing sent,
@@ -68,6 +68,10 @@ handler_routing:
       handler:
         name: HandlerSprintCloserEligibility
         module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility
+    - operation: claim_decision
+      handler:
+        name: HandlerClaimDecision
+        module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_claim_decision
     - operation: strict_approval_read
       handler:
         name: HandlerStrictApprovalRead
@@ -85,6 +89,14 @@ event_bus:
 published_events:
   - topic: onex.evt.omnimarket.sprint-closer-readings-owed.v1
     event_type: ModelReadingsOwedList
+# The starter uses the settings command's contract and its existing host grants. Both reads use offsets.
+claim_store:
+  contract: node_overlay_setting_set_effect
+  publish_topic: onex.cmd.omnimarket.overlay-store-write-requested.v1
+  snapshot_topic: onex.snapshot.projection.overlay-store.v1
+  reply_topic: onex.evt.omnimarket.overlay-store-write-reply.v1
+  read_window: config.read_max_window_s
+  reply_window: config.reply_timeout_s
 lab_proof_surface:
   runs_by: command
   reason: "The Temporal worker, the schedule or a lab host runs this node's verbs; the node subscribes to no topic and publishes one list per run."
@@ -211,6 +223,11 @@ env_dependencies:
       and two documents under one revision are unread and write nothing. The read is bounded by the settings topic's
       read_max_window_s. In one sentence: permission is decided at the partition ends taken when the last approval read
       before a write starts, and a withdrawal after that point may still allow that one write.
+      Without a declared store the starter reads both records this way, on the same lane as its ticket calls.
+      Before each compare-and-write it takes the reply topic's end offsets. It publishes once and checks all
+      replies through the settings command's reply window. Only a fresh matching commit one revision on permits
+      the next step. A missing, malformed, conflicting or unread confirmation ends the command with
+      unknown_outcome and a nonzero exit. A definite revision conflict refuses the write.
       A live write also needs the claim: the record's entries hold each ticket's grant (state approved, claimed, sending
       or used, valid_until, and for a claim the grant revision, run, write id and time). The program that starts the run
       claims it; the closer has no write on it and its claimed run sends nothing. Before the claim it reads the stored
@@ -218,7 +235,8 @@ env_dependencies:
       ticket (state and assignee) and the grant again; any difference sends nothing. It writes the entry to sending,
       with everything the request was decided on, on the held revision, checks the time again and sends once, only on
       a fresh commit of its own, under a transition key that carries the claim. Only a terminal that says completed
-      makes it used. A bus that did not open published nothing: the grant goes back to approved. Every other failure
+      makes it used. After a proved failure to open the bus, a release compares the revision
+      of the unsent claim. Only the call that committed sending can release that revision. Every other failure
       counts as sent: the entry stays sending, the outcome is unknown, and no program sends again or frees it (an
       operator's new grant is a new claim). An entry's request field says how its claim ended: not_sent when it is
       certain that nothing was sent (the run did not answer ready, the dispatch refused before its commit, or the claim
@@ -238,8 +256,9 @@ env_dependencies:
       sent and the claim is released, and the claim's time is judged again after it.
       A refusal before the claim says why: an owner list that matches nobody, a record that is malformed (the record and
       the field), and the approval's case (no record, no ticket named, another ticket, only the number). A send whose end could not be stored is
-      reported "sent, not recorded" with the failure, and close-once exits not zero. A claimed run that does not answer
-      ready names why. A withdrawn (cancelled or duplicate) ticket is judged by the claimed run, so its claim ends
+      reported "sent, not recorded" with the failure, and close-once exits not zero. The claimed run answers ready only when the ticket read
+      before its answer still has the state and the assignee it was judged on, and an empty state is unread. A claimed
+      run that does not answer ready names why. A withdrawn (cancelled or duplicate) ticket is judged by the claimed run, so its claim ends
       not_sent. close-once takes one ticket and refuses more than one by name before any claim. A withdrawal, in one sentence:
       before the claim a withdrawal always wins, after it only as best effort.
   ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC:

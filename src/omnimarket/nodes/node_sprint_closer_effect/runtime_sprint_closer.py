@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from temporalio.client import Client
 
 from omnimarket.handlers.operating_limits import LimitsUnreadError
-from omnimarket.handlers.overlay_store import customer_path_settings
 from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.readings_owed import ModelReadingsOwedList
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
@@ -53,19 +52,25 @@ from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_ru
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_claim_decision import (
+    HandlerClaimDecision,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_strict_approval_read import (
+    BusClaimStore,
     HandlerStrictApprovalRead,
+    claim_store,
+    read_claim_limits,
+    settle_command,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
     CloseClaimRefusedError,
+    CloseClaimUnknownError,
     ProtocolClaimStore,
     claim_close,
     claim_ticket_call,
     claim_workflow_id,
     dispatch_claimed_close,
     mark_claim_used,
-    read_claim_limits,
-    settle_claim,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
     DoneVerdictStore,
@@ -81,7 +86,6 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
     CLAIM_POINT,
     DECISION_POINT,
-    SETTING_ID,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     ModelCloseReady,
@@ -361,21 +365,22 @@ async def close_once(
             report["unknown_outcome"] = sent.detail
     report["marked_used"] = False
     # A claim that sent has its end stored by the dispatch, or says there that it has none.
-    if ready is None or not sent.requested:
+    if ready is None or (not sent.requested and not sent.unknown_outcome):
         try:
             report["marked_used"] = await mark_claim_used(
                 store, claim, write_id=str(uuid4()), now=datetime.now(UTC)
             )
+        except CloseClaimUnknownError as exc:
+            report["unknown_outcome"] = str(exc)
         except Exception as exc:  # the report is still printed, with the failure
             cause = exc.__cause__ or exc
             report["record_error"] = f"{type(cause).__name__}: {cause}"[:300]
     return report
 
 
-def _claim_store() -> ProtocolClaimStore | None:
-    """The declared settings store when it can compare and write; no other store can hold a claim."""
-    store = customer_path_settings.declared_store_from_inputs(SETTING_ID)
-    return store if isinstance(store, ProtocolClaimStore) else None
+def _claim_store(bus_lane: str | None = None) -> ProtocolClaimStore:
+    """Bind both claim paths to the same decision about a write."""
+    return claim_store(bus_lane, HandlerClaimDecision.handle)
 
 
 async def read_run(target: str, namespace: str, workflow_id: str) -> str:
@@ -400,41 +405,6 @@ def _home_root(ap: argparse.ArgumentParser, value: str | None) -> Path:
     if not value:
         ap.error("--omni-home or the OMNI_HOME environment variable is required")
     return Path(value)
-
-
-def _settle(ap: argparse.ArgumentParser, args: argparse.Namespace) -> int:
-    """``close-once --settle``: end one claim whose run sent nothing. Nothing is sent and no setting is read but it."""
-    if args.settle is None:
-        ap.error("--expect-revision goes with --settle")
-    if args.verb != "close-once":
-        ap.error(f"--settle is close-once's, not {args.verb}'s")
-    if args.live or args.ticket:
-        ap.error("--settle sends nothing and takes no --live and no --ticket")
-    if len(args.settle) > 1:
-        ap.error(f"--settle takes one ticket; named: {', '.join(args.settle)}")
-    if args.expect_revision is None:
-        ap.error(
-            "--settle needs --expect-revision, the revision the record was read at"
-        )
-    store = _claim_store()
-    if store is None:
-        ap.error("--settle needs a declared settings store that holds the claim")
-    ticket_id = args.settle[0]
-    try:
-        revision = asyncio.run(
-            settle_claim(
-                store,
-                ticket_id=ticket_id,
-                expected_revision=args.expect_revision,
-                write_id=str(uuid4()),
-                now=datetime.now(UTC),
-            )
-        )
-    except CloseClaimRefusedError as exc:
-        sys.stderr.write(f"not settled: {exc}\n")
-        return 1
-    sys.stdout.write(json.dumps({"settled": ticket_id, "revision": revision}) + "\n")
-    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -501,7 +471,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     # Decided from the arguments alone, before the node's configuration is read.
     if args.settle is not None or args.expect_revision is not None:
-        return _settle(ap, args)
+        return settle_command(ap, args, _claim_store)
     queue, target = args.task_queue, args.target_host
     # run-once keeps the word: each of its writes is refused no_claim by the ticket call, and nothing is sent.
     if args.live and args.verb not in ("close-once", "run-once"):
@@ -522,14 +492,15 @@ def main(argv: list[str] | None = None) -> int:
         lane = sources.bus_lane
         if not lane:
             ap.error(f"close-once needs the bus lane: {BUS_LANE_ENV} is unset or empty")
-        store = _claim_store()
-        if store is None:
-            ap.error("close-once needs a declared settings store that holds the claim")
         if ModelKafkaEventBusConfig.default().max_retry_attempts:
             ap.error(
                 "close-once needs publish resends off (KAFKA_MAX_RETRY_ATTEMPTS): "
                 "a resent publish is a second request"
             )
+        try:
+            store = _claim_store(lane)
+        except CloseClaimRefusedError as exc:
+            ap.error(str(exc))
         state_dir = sources.linear.state_dir
         plan = build_plan(
             cfg, dry_run=True, trigger="manual", actor=args.actor, tickets=None
@@ -560,9 +531,12 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             report = asyncio.run(_close())
+        except CloseClaimUnknownError as exc:
+            report = {"unknown_outcome": str(exc)}
         except CloseClaimRefusedError as exc:
             sys.stderr.write(f"no claim, no run: {exc}\n")
             return 1
+        report["store"] = "bus" if isinstance(store, BusClaimStore) else "declared"
         sys.stdout.write(json.dumps(report) + "\n")
         broken = "unknown_outcome" in report or "record_error" in report
         dispatched = cast("dict[str, object]", report.get("dispatch", {}))

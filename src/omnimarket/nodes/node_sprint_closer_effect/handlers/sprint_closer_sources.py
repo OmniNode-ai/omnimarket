@@ -1289,17 +1289,11 @@ class LiveSprintCloserSources:
             # A claimed run writes nothing: it says whether the ticket may close, and the starter's dispatch sends.
             now_read = self.linear.read_issue(ticket_id)
             current = now_read.state
-            held_back = _not_ready_reason(decision, ruling, current, name, now_read)
+            held_back = _not_ready_reason(decision, ruling, issue.state, name, now_read)
             report = ModelCloseReport(
                 observed_done=current == "Done", detail=held_back or ""
             )
-            if (
-                decision.action is EnumCloserAction.SET_DONE
-                and ruling is not None
-                and ruling.may_close
-                and current != "Done"
-                and now_read.assignee == name
-            ):
+            if held_back is None and ruling is not None:
                 ready = ModelCloseReady(
                     ticket_id=ticket_id,
                     ticket_state=current,
@@ -1348,12 +1342,15 @@ class LiveSprintCloserSources:
 def _not_ready_reason(
     decision: ModelTicketDecision,
     ruling: ModelCloseoutRuling | None,
-    state: str,
+    judged_state: str,
     judged_assignee: str | None,
     now_read: LinearIssue,
 ) -> str | None:
-    """What holds a claimed run back from "ready", for its report; None when nothing does. It permits nothing."""
-    if state == "Done":
+    """What holds a claimed run back from "ready"; None when nothing does.
+
+    The one condition of the ready answer and its report. It permits no write: the dispatch checks the claim.
+    """
+    if now_read.state == "Done":
         return "not ready: the ticket reads Done already"
     if decision.action is EnumCloserAction.COMMENT_EVIDENCE:
         who = f"assigned to {judged_assignee}" if judged_assignee else "not assigned"
@@ -1363,6 +1360,11 @@ def _not_ready_reason(
     ):
         missing = "; ".join(decision.eligibility.missing)
         return f"not ready: the ticket is held: {missing}"[:300]
+    if not now_read.state or now_read.state != judged_state:
+        return (
+            f"not ready: the ticket was judged in state {judged_state or 'unread'}"
+            f" and now reads {now_read.state or 'unread'}"
+        )
     if now_read.assignee != judged_assignee:
         return "not ready: the ticket was reassigned after it was judged"
     return None

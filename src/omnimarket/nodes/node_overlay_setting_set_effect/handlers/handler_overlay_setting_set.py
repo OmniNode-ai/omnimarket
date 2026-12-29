@@ -148,6 +148,17 @@ class ProtocolOverlayBus(Protocol):
     ) -> object: ...
 
 
+async def publish_overlay_write(
+    bus: ProtocolOverlayBus,
+    topic: str,
+    write: ModelOverlayStoreWrite,
+) -> None:
+    """Send one keyed compare-and-write. The caller owns the reply and retry policy."""
+    await bus.publish(
+        topic, write.overlay_id.encode("utf-8"), write.model_dump_json().encode("utf-8")
+    )
+
+
 def load_settable_settings(
     contract: Mapping[str, Any],
 ) -> tuple[ModelSettableSetting, ...]:
@@ -466,11 +477,7 @@ class HandlerOverlaySettingSet:
         write_id = str(write.write_id)
         async with self._replies.expect(write_id) as pending:
             for _ in range(self._max_attempts):
-                await self._bus.publish(
-                    self._loaded_topic,
-                    write.overlay_id.encode("utf-8"),
-                    write.model_dump_json().encode("utf-8"),
-                )
+                await publish_overlay_write(self._bus, self._loaded_topic, write)
                 try:
                     return await pending.result(self._reply_timeout_s)
                 except TimeoutError:
@@ -501,5 +508,6 @@ __all__ = [
     "SettingValueInvalidError",
     "SettingWriteConflictError",
     "load_settable_settings",
+    "publish_overlay_write",
     "record_from_source_file",
 ]
