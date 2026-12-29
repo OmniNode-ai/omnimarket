@@ -9,6 +9,14 @@ interfaces_touched: []
 # This change delivers the ticket's AC5. The pin bump criterion an earlier change labelled AC5
 # here is AC8 now, because the ticket uses AC5 for another criterion.
 delivers: ["AC5"]
+context:
+  ac_binding_provenance:
+    dod-omn20001-pins-step-tests:
+      - label: AC5
+        criterion_hash: "sha256:0b7dc4b7c309293655a933932c8b4022fb8dfac89a1c29dc9482704d4c82a8f0"
+        proposed_by: lane=q-fix9505-1420
+        accepted_by: lane=q-last9505-1920
+        accepted_at: "2026-12-29T15:55:35Z"
 requirements:
   - id: "req-drift-check-pinned-and-guarded"
     statement: |-
