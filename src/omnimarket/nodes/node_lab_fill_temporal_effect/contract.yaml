@@ -66,6 +66,10 @@ handler_routing:
       handler:
         name: HandlerStartLookCount
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look_count
+    - operation: host_env_value
+      handler:
+        name: HandlerHostEnvValue
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_host_env_value
     - operation: place_line
       handler:
         name: HandlerLanePlacement
@@ -270,6 +274,8 @@ lane_queue:
     # One line a start, under task_dir.
     rows_file: start-look.jsonl
   # The host's own secret-store identity; a secret value is read by reference and reaches only the runner's process.
+  # The same file, when only its owner can read it (mode 0600), is also where the queue verbs read the store DSN on a host
+  # that does not hold the fill's own env file.
   identity_env_file: "{home}/.omnibase/.env"
   identity_env: [INFISICAL_ADDR, INFISICAL_CLIENT_ID, INFISICAL_CLIENT_SECRET, INFISICAL_PROJECT_ID, INFISICAL_ENVIRONMENT_SLUG]
   task_dir: "{registry_root}/.onex_state/lane-queue"
