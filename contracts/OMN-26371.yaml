@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26371
 title: The lab-work serve unit works under its host row's declared lane work root, and refuses a work root on a volume above 85 percent used
 summary: The serve unit installer rendered LAB_WORK_ROOT as the home directory's lab-run on every host and ignored the row's lab_work_root. It now renders the row's declared root (the home-directory root only for a row that declares none), creates it, and refuses to install when the live volume under the root is above 85 percent used. The rows that declare a root on each host's data drive are in the overlays repository (merged).
+delivers: [AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -13,8 +14,13 @@ requirements:
     statement: "AC2: the serve unit's LAB_WORK_ROOT is the host row's declared work root, and a row with no work root keeps the home-directory root -- falsifier: uv run pytest tests -q -k work_root_declared in omnimarket (the host rows themselves, each on its data drive, are held by tests/test_lab_host_work_root_declared.py in the overlays repository)"
   - id: AC3
     statement: "AC3: an install is refused when the live volume under the work root is above 85 percent used and admitted at or below it -- falsifier: uv run pytest tests -q -k work_root_volume_bar, failing with the bar removed"
+  - id: AC9
+    statement: "AC9: the serve unit installer links the registry root's omni_worktrees to the host row's lab_worktree_root, never over a directory that holds entries or a link to another place -- falsifier: uv run pytest tests/nodes/node_host_installer_serve_units -q -k worktree_root"
+- id: req-omn26371-cache-worktree-mount
+  statement: The serve unit installer refuses a uv cache root on another mount than the directory lanes make worktrees in.
+  acceptance:
   - id: AC7
-    statement: "AC7: the serve unit installer links the registry root's omni_worktrees to the host row's lab_worktree_root, never over a directory that holds entries or a link to another place -- falsifier: uv run pytest tests/nodes/node_host_installer_serve_units -q -k worktree_root"
+    statement: "AC7: a serve unit install is refused when the host row's uv cache root and the directory its lane worktrees are made in are on different mounts, also two mounts of one device, and is admitted on one mount -- falsifier: `uv run pytest tests/nodes/node_host_installer_serve_units -q -k cache_worktree_mount`, failing with the comparison removed"
 - id: req-omn26371-temp-cache-roots
   statement: The serve unit reads the host row's declared temp and cache roots into the serve environment, and an install whose temp or cache root sits on a volume above 85 percent used is refused.
   acceptance:
@@ -58,10 +64,19 @@ dod_evidence:
   description: The serve unit installer points the registry root's omni_worktrees at the host row's declared lab_worktree_root, never over a directory that holds entries, never over a link to another place, and refuses a root on a volume above 85 percent used. The test written first failed on dev with extra_forbidden for hosts.0.lab_worktree_root.
   source: manual
   binds_ac:
-  - AC7
+  - AC9
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_installer_serve_units -q --no-cov -n 0 -p no:randomly -k worktree_root
+    cwd: .
+- id: dod-omn26371-cache-worktree-mount
+  description: The serve unit installer refuses a uv cache root on another mount than the lane worktrees, two mounts of one device included, admits one mount, and writes nothing on a refusal. With the comparison removed five of these tests fail.
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_serve_units -q --no-cov -n 0 -p no:randomly -k cache_worktree_mount
     cwd: .
 - id: dod-omn26371-temp-cache-roots
   description: The serve unit installer writes TMPDIR, UV_CACHE_DIR and XDG_CACHE_HOME from the host row's lab_tmp_root and lab_cache_root, writes none for a row that declares neither, and refuses a root on a volume above 85 percent used. The test written first failed on dev with extra_forbidden for hosts.0.lab_tmp_root.

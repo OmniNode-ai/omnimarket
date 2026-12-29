@@ -12,7 +12,8 @@ description: >-
   clone and lane variables are read from its row of the lab_hosts overlay, and the roots the serve reads its overlays
   through (ONEX_SKILL_OVERLAY_ROOTS) from this node's overlay, so a serve started from a registry root finds the
   host_capacity overlay. A host the overlay does not list, a missing serve interpreter, a module the serve cannot import,
-  a root that is not a directory or a host with linger off is refused with a typed reason and nothing is written.
+  a root that is not a directory, a host with linger off or a uv cache root on another mount than the lane worktrees is
+  refused with a typed reason and nothing is written.
 input_model:
   name: ModelServeUnitsRequest
   module: omnimarket.nodes.node_host_installer_serve_units.models.model_serve_units
@@ -72,6 +73,8 @@ overlay:
 unit:
   header: "# Written by node_host_installer_serve_units ({ticket}). Re-run it; do not hand-edit.\n"
   unit_directory: .config/systemd/user
+  # OMN-26371: the kernel's mount table, read to compare the mount of the uv cache root with that of the lane worktrees.
+  mount_table: /proc/self/mountinfo
   work_directory: lab-run
   sync_engine: omniclaude/plugins/onex/hooks/lib/canonical_clone_sync.py
   path: "{home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
