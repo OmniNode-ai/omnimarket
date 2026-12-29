@@ -14,4 +14,6 @@ dependencies:
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["code-generation", "orchestrator"]
+pack: "generation"
+display_name: "Function Generation Orchestrator"
 node_role: "orchestrator"

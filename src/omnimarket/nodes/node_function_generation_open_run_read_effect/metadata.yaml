@@ -16,4 +16,6 @@ dependencies:
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["code-generation", "effect"]
+pack: "generation"
+display_name: "Function Generation Open Run Reader"
 node_role: "effect"

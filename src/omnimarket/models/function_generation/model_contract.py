@@ -472,7 +472,11 @@ class ModelGenerationContract(BaseModel):
         return {f.name: f for part in self.parts for f in part.functions}
 
     def digest(self) -> str:
-        return hashlib.sha256(self.model_dump_json().encode("utf-8")).hexdigest()
+        """Object key order can change in storage. Sequence order is significant."""
+        payload = json.dumps(
+            self.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def code_interface(self) -> ModelCodeInterface:
         return ModelCodeInterface(

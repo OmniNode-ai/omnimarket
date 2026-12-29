@@ -12,6 +12,9 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from omnimarket.models.model_linear_snapshot import (
+    ModelLinearSnapshot,
+)
 from omnimarket.nodes.node_linear_snapshot_effect.handlers.handler_linear_snapshot import (
     HandlerLinearSnapshot,
     Post,
@@ -19,7 +22,6 @@ from omnimarket.nodes.node_linear_snapshot_effect.handlers.handler_linear_snapsh
     read_snapshot,
 )
 from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
-    ModelLinearSnapshot,
     ModelLinearSnapshotRequest,
     ModelLinearSnapshotResult,
 )

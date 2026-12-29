@@ -12,6 +12,7 @@ from pathlib import Path
 import click
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.handlers.cli_failure import say
 from omnimarket.handlers.handler_endpoint_connections import (
     HandlerModelConnections,
     ModelEndpointConnectionRequest,
@@ -105,37 +106,24 @@ def shell_conflict_lines(value: object) -> list[str] | None:
             return None
     rendered: list[str] = []
     for conflict in conflicts:
+        where, remedy = conflict.location, say("shell_conflict_by_hand")
         if conflict.kind == "profile":
-            where = (
-                f"{conflict.location} line {conflict.line}"
-                if conflict.line is not None
-                else conflict.location
-            )
-            remedy = (
-                "--set-aside preserves and disables it when setup runs again."
-                if conflict.recoverable
-                else "resolve it by hand."
-            )
-            rendered.append(
-                f"{where}: {conflict.name} is set by this profile line; {remedy}"
-            )
+            if conflict.line is not None:
+                where = say("shell_conflict_line", place=where, line=conflict.line)
+            if conflict.recoverable:
+                remedy = say("shell_conflict_set_aside")
+            sentence = "shell_conflict_profile"
         elif conflict.kind == "environment":
-            rendered.append(
-                f"{conflict.location}: {conflict.name} is inherited from the current "
-                "environment; resolve it by hand."
-            )
+            sentence = "shell_conflict_environment"
         elif conflict.kind == "executable":
-            rendered.append(
-                f"{conflict.location}: another onex executable resolves first on "
-                "PATH; resolve it by hand."
-            )
+            sentence = "shell_conflict_executable"
         elif conflict.kind == "unsafe-profile":
-            rendered.append(
-                f"{conflict.location}: this profile is not a regular readable file; "
-                "resolve it by hand."
-            )
+            sentence = "shell_conflict_unsafe"
         else:
             return None
+        rendered.append(
+            say(sentence, where=where, setting=conflict.name, remedy=remedy)
+        )
     return rendered
 
 
@@ -196,7 +184,7 @@ def run_workflow_cli(
                 or completion_name is not None
             ):
                 raise ValueError("Plan and inline selections conflict")
-            plan = HandlerSetupConfiguration.load_plan(plan_file)
+            plan = HandlerSetupConfiguration.load_offered_plan(plan_file)
             if set_aside:
                 plan = plan.model_copy(update={"set_aside": True})
         else:

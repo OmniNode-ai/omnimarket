@@ -501,3 +501,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k next_pass_keeps_what_passed
         cwd: .
+  - id: dod-omn28423-continuation-replay
+    description: >-
+      Continue a five-function job through the stored run reader, retest three carried bodies
+      and account for both outstanding answers and the tokens spent in each pass.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC20]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_function_loop_restart.py -q --no-cov -n 0 -p no:randomly -k five_functions_continue_after_budget_drains_open_answers
+        cwd: .

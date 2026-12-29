@@ -1,6 +1,6 @@
 schema_version: "1.0.0"
 ticket_id: OMN-28118
-delivers: [AC4]
+delivers: [AC20]
 title: A node's own contract declares where it runs and what proves it, the lab proof judge reads that, and a node with no determinable surface is refused at pre-commit and in the PR's CI
 summary: >-
   The landing lab proof refused 29 revisions with changed_path_live from 2026-12-16 to 2026-12-21, 27 because the silent node was absent from a hand-kept declaration list outside the node. A node contract can now carry a lab_proof_surface block (runs_by, reason, substitute_proof) that the judge reads from the probe text beside the overlay entries; a repository the overlay does not name is judged by its contracts alone. The judge node's contract-surface command classifies each touched node contract as local, consumed, declared or undetermined and refuses the undetermined ones at pre-commit and in the PR's CI. A silent runtime node, and a declared node with no substitute receipt, are still refused in the lab.
@@ -21,6 +21,11 @@ requirements:
         statement: 'AC4: the pre-commit hook runs the contract-surface command over the touched node directories -- falsifier: uv run pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_wiring.py -q'
       - id: AC5
         statement: 'AC5: the contract-surface command refuses a node whose command topic has no publisher, schedule, unit or loaded workflow step that names it, unless the contract declares caller_owed with the ticket criterion that will add the caller -- falsifier: uv run pytest tests/unit/nodes/node_lab_proof_judge_compute/test_contract_surface_no_caller.py -q'
+  - id: req-omn28118-model-server-alarm
+    statement: A declared model server that stops answering raises the lab state alarm.
+    acceptance:
+      - id: AC20
+        statement: 'AC20: a declared model server that gives no answer to its declared health check (timeout, or a connection that fails) or answers it with a 5xx raises one lab state alarm on the scheduled tick, a sleeping host included, does not raise again while it stays silent and clears when it answers; an answer below 500 raises none -- falsifier: uv run pytest tests/nodes/node_lab_state_alarm_scheduled_effect/test_model_server_alarm.py -q'
 evidence_requirements:
   - kind: tests
     description: The judge node's tests, the three new files and the existing ones they extend.
@@ -113,4 +118,21 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28118 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_lab_proof_judge_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28118-model-server-alarm
+    description: The scheduled alarm run, built as the runtime builds it, raises one alarm for a declared server that times out, refuses or answers 5xx, keeps it while silent and clears it on an answer.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC20]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_state_alarm_scheduled_effect/test_model_server_alarm.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28118-alarm-integration-proof
+    description: The running effects runtime's alarm tick carries the model server reading; red until that runtime runs this change. Hosted CI cannot reach the lab runtime, so only the local Done gate runs this check, and it binds no acceptance criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'docker exec ${RUNTIME_CONTAINER:-omninode-runtime-effects} python -c "from omnimarket.nodes.node_lab_state_alarm_scheduled_effect.handlers.handler_lab_state_alarm_scheduled import HandlerLabStateAlarmScheduled as H; assert H._model_server_verdicts"'
         cwd: .

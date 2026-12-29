@@ -39,6 +39,11 @@ secondary_handlers:
     handler:
       name: HandlerRelationMapReading
       module: omnimarket.nodes.node_reading_writer_effect.handlers.handler_relation_map_reading
+  # Reads one run of the ledger append command; CommandLedgerAppender runs the command and asks it.
+  append_outcome:
+    handler:
+      name: HandlerAppendOutcome
+      module: omnimarket.nodes.node_reading_writer_effect.handlers.handler_append_outcome
 
 descriptor:
   node_archetype: effect
