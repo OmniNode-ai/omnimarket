@@ -21,6 +21,7 @@ import pwd
 import resource
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -212,6 +213,20 @@ def test_shared_names_point_at_the_host_and_a_new_project_lock_is_handed_back(
     assert gh.remove_unit_tmp(unit_tmp.folder, _ok, str(host)) is True
     assert (host / "uv-bb.lock").is_file()
     assert script.is_file()
+
+
+def test_a_lock_handed_back_to_the_host_is_for_its_owner_alone(
+    root: Path, tmp_path: Path
+) -> None:
+    host = tmp_path / "host"
+    unit_tmp = gh.prepare_unit_tmp(UNIT, str(root), [], "", str(host))
+    (unit_tmp.folder / "uv-bb.lock").touch()
+    before = os.umask(0)  # so the mode read is the mode the program asks for
+    try:
+        assert gh.remove_unit_tmp(unit_tmp.folder, _ok, str(host)) is True
+    finally:
+        os.umask(before)
+    assert stat.S_IMODE((host / "uv-bb.lock").stat().st_mode) == 0o600
 
 
 def test_only_a_folder_the_program_named_is_ever_removed(root: Path) -> None:

@@ -808,7 +808,8 @@ def prepare_unit_tmp(
 
 
 def _publish_shared(folder: Path, host_tmp: str = SYSTEM_TMP[0]) -> None:
-    """A wildcard lock a unit was the first to create becomes the host's, so the next units share it."""
+    """A wildcard lock a unit was the first to create becomes the host's, so the next units share it. It is made for its
+    owner alone: the units that share it run as one user."""
     wild = [n for n in SHARED_TMP_NAMES if "*" in n]
     with contextlib.suppress(OSError):
         for name in os.listdir(folder):
@@ -817,7 +818,7 @@ def _publish_shared(folder: Path, host_tmp: str = SYSTEM_TMP[0]) -> None:
                 with contextlib.suppress(OSError):
                     os.close(
                         os.open(
-                            os.path.join(host_tmp, name), os.O_CREAT | os.O_RDWR, 0o666
+                            os.path.join(host_tmp, name), os.O_CREAT | os.O_RDWR, 0o600
                         )
                     )
 
