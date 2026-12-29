@@ -24,6 +24,8 @@ context:
     - label: AC3
       criterion_hash: "sha256:e4096955e3b62bfa044659999a9dd3995f92d90c2ba028327d8d840cd3db8ccd"
       proposed_by: lane=q-unitsweep28581-1953
+      accepted_by: lane=q-prove9549-0250
+      accepted_at: "2026-12-29T08:45:19Z"
 requirements:
   - id: req-omn28581-every-unit
     statement: A merged change to a host unit reaches every lab host, or the difference reaches an inbox.
