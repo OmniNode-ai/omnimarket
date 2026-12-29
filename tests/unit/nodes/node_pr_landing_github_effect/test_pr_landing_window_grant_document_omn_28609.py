@@ -22,6 +22,9 @@ from pydantic import JsonValue
 import omnimarket.nodes.node_pr_landing_github_effect as effect_node
 import omnimarket.nodes.node_pr_landing_orchestrator as orchestrator_node
 from omnimarket.handlers.overlay_store import customer_path_settings
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayStoreUnansweredError,
+)
 from omnimarket.handlers.pr_landing_window_rules import read_window_document
 from omnimarket.models.pr_landing_github.enum_pr_landing_github_failure_reason import (
     EnumPrLandingGithubFailureReason,
@@ -732,6 +735,8 @@ async def test_grant_from_the_stored_window_document_ending_not_written_is_recov
         lab.tip = "e" * 40
     reply = await lab.run_effect(command)
     lab.store.compare_and_set = real
+    # An ending that was not written is never reported as done.
+    assert isinstance(reply, ModelPrLandingGithubFailedIngress)
     row = lab.row_now()
     assert row is not None
     assert row.state.value == ("consumed" if ending == "unsent" else "may_be_sent")
@@ -777,6 +782,27 @@ async def test_grant_from_the_stored_window_document_recovery_take_that_raises()
     assert member is not None
     assert member.outcome == "unsent"
     assert lab.writes == []
+
+
+async def test_grant_from_the_stored_window_document_lost_claim_sends_nothing() -> None:
+    """Another holder takes the row between this one's read and its claim."""
+    lab = await issued()
+    command = await lab.command()
+    real = lab.store.claim_open
+
+    def late(*args: Any) -> Any:
+        lab.put_row(1, "consumed", dispatch_id="other", execution_id="other")
+        return real(*args)
+
+    lab.store.claim_open = late
+    reply = await lab.run_effect(command)
+    lab.store.claim_open = real
+    assert isinstance(reply, ModelPrLandingGithubFailedIngress)
+    assert lab.writes == []
+    assert RECORD_1 not in lab.store.rows
+    row = lab.row_now()
+    assert row is not None
+    assert (row.state.value, row.dispatch_id) == ("consumed", "other")
 
 
 # --- what the lander cannot do, and how it reads -------------------------------
@@ -827,3 +853,14 @@ async def test_grant_from_the_stored_window_document_read_from_a_thread() -> Non
     assert read is not None
     assert read.grant is not None
     assert (read.revision, read.grant.head_sha) == (1, HEAD)
+
+
+def test_grant_from_the_stored_window_document_unanswered_store_is_not_absent() -> None:
+    """A store that raises on the read is never read as "no document"."""
+
+    class Down:
+        def __getattr__(self, _name: str) -> Any:
+            raise OSError("the settings store does not answer")
+
+    with pytest.raises(NodeOverlayStoreUnansweredError):
+        read_window_document(ModelPrLandingWindowSetting, store=Down())
