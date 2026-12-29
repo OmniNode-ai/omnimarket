@@ -77,7 +77,6 @@ from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.enum_head_check_ve
 from tests.chains.chain_assert import ChainRecorder, assert_chain
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     KEY,
-    REPO,
     FixedClassifier,
     answer,
     check_run,
@@ -94,7 +93,6 @@ _REDUCER_CONTRACT = _ROOT / "src/omnimarket/nodes/node_pr_landing_reducer/contra
 # The checks path: this repo needs no companion, so evaluation reads the checks.
 _ENFORCE = PrLandingOrchestratorConfig(
     github_mode=EnumPrLandingGithubMode.ENFORCE,
-    companion_exempt_repos=frozenset({REPO}),
 )
 
 

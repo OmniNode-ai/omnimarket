@@ -48,6 +48,9 @@ class ProtocolFetchedRecord(Protocol):
     @property
     def headers(self) -> Iterable[tuple[str, bytes]]: ...
 
+    @property
+    def timestamp(self) -> int: ...
+
 
 class ProtocolOffsetAtTime(Protocol):
     """The offset a time lookup answers with."""
@@ -94,14 +97,20 @@ class _KafkaReadSession:
     """Reads what the broker held when the read opened, partition after partition, and only then waits for more.
 
     A client fetches partitions in whatever order their brokers answer. Taking them in one fixed order is what makes
-    the same position give the same records in the same order.
+    the same position give the same records in the same order. A partition with an entry in ``not_before`` gives only
+    the records written at or after that time, in milliseconds.
     """
 
     def __init__(
-        self, consumer: ProtocolOffsetConsumer, ends: Mapping[TopicPartition, int]
+        self,
+        consumer: ProtocolOffsetConsumer,
+        ends: Mapping[TopicPartition, int],
+        not_before: Mapping[TopicPartition, int] | None = None,
     ) -> None:
         self._consumer = consumer
         self._ends = dict(ends)
+        self._not_before = dict(not_before or {})
+        self._left_out = 0
 
     async def _first_behind(self) -> TopicPartition | None:
         """The first partition holding records, as of when the read opened, that no poll has returned."""
@@ -117,18 +126,24 @@ class _KafkaReadSession:
         fetched = await self._consumer.getmany(
             *partitions, timeout_ms=int(timeout_s * 1000), max_records=max_records
         )
-        return tuple(
-            ModelBusRecord(
-                topic=strip_topic_namespace(partition.topic),
-                partition=partition.partition,
-                offset=item.offset,
-                key=item.key,
-                value=item.value or b"",
-                headers=tuple(item.headers),
-            )
-            for partition, items in fetched.items()
-            for item in items
-        )
+        records: list[ModelBusRecord] = []
+        for partition, items in fetched.items():
+            not_before = self._not_before.get(partition)
+            for item in items:
+                if not_before is not None and item.timestamp < not_before:
+                    self._left_out += 1
+                    continue
+                records.append(
+                    ModelBusRecord(
+                        topic=strip_topic_namespace(partition.topic),
+                        partition=partition.partition,
+                        offset=item.offset,
+                        key=item.key,
+                        value=item.value or b"",
+                        headers=tuple(item.headers),
+                    )
+                )
+        return tuple(records)
 
     async def poll(
         self, *, max_records: int, wait_s: float
@@ -140,12 +155,14 @@ class _KafkaReadSession:
                 break
             # A fetch answers later than the call that starts it, so records the broker already holds are waited for
             # even when the caller does not want to wait for new ones.
+            left_out = self._left_out
             records = await self._fetch(
                 behind,
                 timeout_s=_HELD_RECORDS_TIMEOUT_S,
                 max_records=max_records - len(held),
             )
-            if not records and await self._first_behind() == behind:
+            answered = bool(records) or self._left_out > left_out
+            if not answered and await self._first_behind() == behind:
                 raise BusReadUnavailableError(
                     "the broker holds records it did not return in time"
                 )
@@ -261,17 +278,35 @@ class KafkaBusRecordReader:
         consumer: ProtocolOffsetConsumer,
         partitions: list[TopicPartition],
         since: datetime,
-    ) -> dict[TopicPartition, int]:
-        """Place every partition at its first record from ``since`` on; the ends the partitions had."""
+    ) -> _KafkaReadSession:
+        """A read of every partition's records from ``since`` on, up to the ends the partitions have now.
+
+        A partition the broker gives an offset for starts there. One it gives none for may still hold such records, so
+        it starts at its oldest retained record and, if it holds any, the session leaves out those older than ``since``.
+        """
         consumer.assign(partitions)
         end_at = await consumer.end_offsets(partitions)
         ends = {partition: end_at[partition] for partition in partitions}
         millis = int(since.timestamp() * 1000)
         starts = await consumer.offsets_for_times(dict.fromkeys(partitions, millis))
+        offsets: dict[TopicPartition, int] = {}
+        unanswered: list[TopicPartition] = []
+        not_before: dict[TopicPartition, int] = {}
         for partition in partitions:
             at = starts.get(partition)
-            consumer.seek(partition, ends[partition] if at is None else at.offset)
-        return ends
+            if at is None:
+                unanswered.append(partition)
+            else:
+                offsets[partition] = at.offset
+        if unanswered:
+            begins = await consumer.beginning_offsets(unanswered)
+            for partition in unanswered:
+                offsets[partition] = begins[partition]
+                if begins[partition] < ends[partition]:
+                    not_before[partition] = millis
+        for partition in partitions:
+            consumer.seek(partition, offsets[partition])
+        return _KafkaReadSession(consumer, ends, not_before)
 
     @asynccontextmanager
     async def open_since(
@@ -282,9 +317,7 @@ class KafkaBusRecordReader:
             if not partitions:
                 yield _NoPartitionsSession()
                 return
-            yield _KafkaReadSession(
-                consumer, await self._seek_since(consumer, partitions, since)
-            )
+            yield await self._seek_since(consumer, partitions, since)
 
     async def read_to_end(self, topic: str) -> tuple[ModelBusRecord, ...]:
         """Every record ``topic`` holds, from its oldest to the end it had when the read began.
@@ -312,8 +345,8 @@ class KafkaBusRecordReader:
             partitions = await self._partitions(consumer, (topic,))
             if not partitions:
                 return ()
-            ends = await self._seek_since(consumer, partitions, since)
-            return await _KafkaReadSession(consumer, ends).drain()
+            session = await self._seek_since(consumer, partitions, since)
+            return await session.drain()
 
 
 __all__ = ["KafkaBusRecordReader", "ProtocolOffsetConsumer"]

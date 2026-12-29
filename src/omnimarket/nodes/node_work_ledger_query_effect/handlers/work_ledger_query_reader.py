@@ -22,6 +22,7 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerLatestEntry,
     ModelWorkLedgerLatestPage,
     ModelWorkLedgerLatestQuery,
+    ModelWorkLedgerLateWriter,
     ModelWorkLedgerRowRecord,
     ModelWorkLedgerStateEntity,
     ModelWorkLedgerStatePage,
@@ -147,8 +148,8 @@ class ProtocolWorkLedgerFilteredRowReader(Protocol):
     """Read rows of a window narrowed in the store before they are sent (OMN-19609).
 
     ``kinds`` keeps rows of those row types exactly. ``contains`` keeps rows whose
-    text holds that string, a superset of every row the ``lane`` filter keeps (it
-    matches the lane, from or to cell); ``term`` keeps rows whose text holds the
+    text holds every one of those strings, a superset of every row the ``lane``,
+    ``ticket`` and ``pr`` filters keep (``lane`` matches the lane, from or to cell); ``term`` keeps rows whose text holds the
     request's term ignoring case (an ASCII term only, so it is a superset of what the
     handler keeps); the handler still applies its own filters, so the answer is the
     answer of the unfiltered read. ``since`` is ``None`` for a read with no start (OMN-23615).
@@ -160,7 +161,7 @@ class ProtocolWorkLedgerFilteredRowReader(Protocol):
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
 
@@ -169,8 +170,8 @@ class ProtocolWorkLedgerFilteredRowReader(Protocol):
 class ProtocolWorkLedgerAppendedRowReader(Protocol):
     """Read only the rows of a window projected at or after a held read's watermark (OMN-26152).
 
-    The same narrowing as ``read_rows_matching`` (an empty ``kinds`` and a ``None`` ``contains``
-    and ``term`` narrow nothing), in the same row order. Rows projected exactly at ``after`` are
+    The same narrowing as ``read_rows_matching`` (an empty ``kinds`` and ``contains`` and a
+    ``None`` ``term`` narrow nothing), in the same row order. Rows projected exactly at ``after`` are
     returned again, so the caller drops the ones it holds by id.
     """
 
@@ -181,7 +182,7 @@ class ProtocolWorkLedgerAppendedRowReader(Protocol):
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
 
@@ -255,6 +256,33 @@ class ProtocolWorkLedgerLatestReader(Protocol):
     def read_latest_page(
         self, *, query: ModelWorkLedgerLatestQuery
     ) -> ModelWorkLedgerLatestPage: ...
+
+
+@runtime_checkable
+class ProtocolWorkLedgerLateRowReader(Protocol):
+    """Count, per writer, the rows stored in a window that were stored too long after their own stamp (OMN-24400)."""
+
+    def read_late_writers(
+        self, *, since: datetime, until: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]: ...
+
+
+# Bounded by ingested_at, the database's clock at first insert: a replay leaves it unchanged, and a row
+# from before the column existed has none and is not counted.
+_LATE_WRITERS_SQL = r"""
+SELECT COALESCE(
+           substring(raw_row from '\|\s*principal=([^ |]+)'),
+           substring(raw_row from '\|\s*host=([^ |]+)'),
+           'unnamed'
+       ) AS writer,
+       count(*) AS late_rows,
+       max(extract(epoch FROM ingested_at - row_ts)) AS max_delay
+FROM {relation}
+WHERE ingested_at >= %s AND ingested_at <= %s
+  AND extract(epoch FROM ingested_at - row_ts) > %s
+GROUP BY 1
+ORDER BY 2 DESC, 1
+"""
 
 
 #: The ruling horizon of the ``open-rulings`` verb: a ruling older than this is
@@ -703,7 +731,7 @@ class PostgresWorkLedgerQueryReader:
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         """The window's rows narrowed by row type and a text match, in the store."""
@@ -723,7 +751,7 @@ class PostgresWorkLedgerQueryReader:
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         """The narrowed window's rows projected at or after ``after``: the rows a held read lacks."""
@@ -743,30 +771,16 @@ class PostgresWorkLedgerQueryReader:
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
-        clauses = ["row_ts <= %s"]
-        params: list[object] = [until]
-        if since is not None:
-            clauses.insert(0, "row_ts >= %s")
-            params.insert(0, since)
+        where, params = self._narrow_clauses(since, until, kinds, contains, term)
         if after is not None:
-            clauses.append("projected_at >= %s")
+            where += " AND projected_at >= %s"
             params.append(after)
-        if kinds:
-            clauses.append("row_type = ANY(%s)")
-            params.append(list(kinds))
-        if contains:
-            clauses.append("strpos(raw_row, %s) > 0")
-            params.append(contains)
-        if term:
-            clauses.append("position(lower(%s) in lower(raw_row)) > 0")
-            params.append(term)
         rows = self._query(
-            "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at FROM {relation} WHERE "
-            + " AND ".join(clauses)
-            + " ORDER BY row_ts, projected_at, row_id",
+            "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at "
+            f"FROM {{relation}} WHERE {where} ORDER BY row_ts, projected_at, row_id",
             tuple(params),
         )
         return self._records(rows)
@@ -826,6 +840,17 @@ class PostgresWorkLedgerQueryReader:
                 ingested_at,
                 provisional,
             ) in rows
+        )
+
+    def read_late_writers(
+        self, *, since: datetime, until: datetime, over_seconds: float
+    ) -> tuple[ModelWorkLedgerLateWriter, ...]:
+        rows = self._query(_LATE_WRITERS_SQL, (since, until, over_seconds))
+        return tuple(
+            ModelWorkLedgerLateWriter(
+                writer=writer, rows=count, max_delay_seconds=float(delay)
+            )
+            for writer, count, delay in rows
         )
 
     def read_parity_receipts(

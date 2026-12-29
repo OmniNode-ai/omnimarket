@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-21313"
 title: "A delegation rung killed mid-call is typed failure_class=unknown, not model_unavailable"
 summary: "HandlerLlmDelegationCall typed only httpx.TimeoutException and httpx.HTTPStatusError ahead of its bare except Exception, so a server that closed or reset the connection after the chat POST (httpx.RemoteProtocolError, httpx.ReadError) was recorded unknown. An httpx.TransportError branch now records it model_unavailable with the error text kept."
+delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -33,6 +34,12 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: a regression test built from the recorded receipt of run cf7e176d-9213-42c2-ac8d-610571ace8bd (attempt error \"Server disconnected without sending a response.\", scrubbed) fails on f9bc19a9105a and passes on the fix -- falsifier: uv run pytest tests/unit/delegation/test_rung_killed_mid_call_failure_class.py -q -k receipt_cf7e176d"
+  - id: "req-omn21313-endpoint-source"
+    statement: |-
+      The endpoint a rung calls is the declared one, and the receipt names its source.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: the endpoint a delegation rung calls in process is the one the declared endpoint source names for that run, and the receipt names that source -- falsifier: uv run pytest tests/unit/delegation/test_rung_endpoint_source_omn21313.py -q fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: "tests"
     description: "The rung-killed failure-class tests pass."
@@ -85,4 +92,26 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation/test_rung_killed_mid_call_failure_class.py::test_receipt_cf7e176d_server_disconnected_is_model_unavailable -q -p no:randomly --no-cov"
+        cwd: "."
+  - id: "dod-omn21313-provenance-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the endpoint-source test file passes, including the dispatch of a
+      successful rung whose receipt names the source of its endpoint. It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-21313 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_rung_endpoint_source_omn21313.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn21313-endpoint-source-provenance"
+    description: >-
+      The in-process dispatch port calls the declared endpoint, and the attempt record of a rung that answers or
+      whose call fails names that declaration in acceptance_detail as endpoint_source=local_endpoints or
+      endpoint_source=bifrost_overlay.
+      A typed endpoint_source field waits for the pinned consumer to accept the key.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_rung_endpoint_source_omn21313.py -q --no-cov"
         cwd: "."

@@ -39,6 +39,34 @@ theme:
   # The welcome's violet cards (operator design 2026-12-06).
   violet: "#A78BFA"
 
+# An ANSI theme's tokens: words in the terminal's own foreground, muted words its
+# bright black, states its named colours; no truecolour of onex-dark's, which reads
+# 1.2:1 on a light terminal (Amendment 23, AC155).
+terminal_tokens:
+  ground: terminal
+  foreground: ansi_default
+  primary: ansi_default
+  secondary: ansi_default
+  accent: ansi_default
+  info: ansi_blue
+  success: ansi_green
+  warning: ansi_bright_red
+  error: ansi_red
+  muted: ansi_bright_black
+  background: ansi_default
+  surface: ansi_default
+  panel: ansi_default
+  border: ansi_bright_black
+  chip: ansi_default
+  toggle_on: ansi_green
+  toggle_off: ansi_bright_black
+  tab_open_fill: ansi_default
+  route_cheap: ansi_green
+  route_fallback: ansi_magenta
+  violet: ansi_magenta
+  faster: ansi_yellow
+  select_tint: null
+
 # The two-row ONEX wordmark on the start screen (OMN-26620 AC2).
 wordmark:
   rows: ["▄▀▄ █▄ █ █▀▀ ▀▄▀", "▀▄▀ █ ▀█ ██▄ █ █"]
@@ -227,10 +255,16 @@ drawing:
   # Ends a text that was cut.
   ellipsis: "…"
   # Between the parts of the status bar and of the line under an answer.
-  wide_separator: "  ·  "
+  wide_separator: &wide_separator "  ·  "
+  # A long value folds after one of these.
+  fold_after: ".:/·,"
 
 prompt_placeholder: Ask onex to delegate a task, or type / for commands, @ for files
-prompt_example: "Try “{example}” (press ↓), or type / for commands, @ for files"
+# The longest of these that has room in the prompt is shown (AC2).
+prompt_examples:
+  - "Try “{example}” (press ↓), or type / for commands, @ for files"
+  - "Try “{example}” (press ↓), / commands, @ files"
+  - "Try “{example}” (press ↓)"
 # Once a task was answered. A new task goes alone, for a provider charges for all that is
 # sent; one that starts with ``mark`` follows the last answer (OMN-26620 AC201).
 prompt_follow_up: Type a new task, or + and a follow-up question
@@ -613,6 +647,8 @@ words:
   doctor_left: "{count} checks have no result. See why: onex doctor --verbose"
   doctor_left_one: "1 check has no result. See why: onex doctor --verbose"
   cli_failed_try_doctor: "That did not work. Run onex doctor to see why, then try again."
+  cli_failed_damaged_file: "onex could not read {file}. It may be damaged: it is not valid YAML with settings. Correct it, or move it aside, then try again."
+  cli_failed_unexpected: "Something went wrong in onex. The details are in ~/.onex/logs. Run onex doctor to see what to fix, then try again."
   cli_failed_read_file: "onex could not read {file}. Check that it is there and readable, then try again."
   # OMN-27629 AC16 words: onex models add
   models_add_not_offered: "'{provider}' is not a provider onex can add. Use one of {names}."
@@ -620,6 +656,7 @@ words:
   models_local_unread: "onex could not read models from this address. Check the address and that the server is running, then try again. Nothing was saved."
   models_local_empty: "The server answered, but it lists no models. Load a model on the server, then try again. Nothing was saved."
   setup_provider_outside: "{provider} is not a provider onex can set up. Nothing was saved. Use one of {providers}."
+  setup_saved_outside: "The setup saved on this computer uses {provider}, which onex no longer sets up. Nothing was changed. Run onex setup --action install --provider NAME --model MODEL, where NAME is one of {providers}."
   models_local_name_one: "This server runs {models}. Name the one to use with --model, then run the command again. Nothing was saved."
   models_local_pick: "Which model should onex use? Type its number (1-{count})"
   # OMN-26620 AC190 words: the model servers that answer on this computer
@@ -693,6 +730,8 @@ words:
   # a25 words: metering, local and dashboard
   metering_store_missing: "onex has no delegation records yet, so there is nothing to report. Run onex delegate once to create them, then try again."
   metering_store_unreadable: "onex could not read its delegation records, so no metering can be reported. Run onex doctor to see why, then try again."
+  metering_title: "Local delegation metering — window {window}"
+  metering_no_baseline: "  baseline           BASELINE_UNRESOLVED — the baseline model is not in the pricing manifest, so no savings figure is computed"
   local_identity_absent: "This install has no tenant identity yet. Run onex local init once to create it."
   local_identity_malformed: "This install's recorded tenant identity is not valid. Run onex local init --tenant-id with the identity your existing records carry."
   local_identity_conflict: "This install already has a tenant identity, and it cannot be changed. Run onex local init without --tenant-id to keep it."
@@ -707,6 +746,17 @@ words:
   dashboard_bind_host: "The dashboard can only listen on this computer. Set dashboard.bind to a local address such as 127.0.0.1:8080, then start the dashboard again."
   local_store_unreadable: "onex could not read or write its tenant identity records. Run onex doctor to see why, then run onex local init again."
   dashboard_overlay_unreadable: "The dashboard settings file could not be read. Check that it is valid YAML text, then start the dashboard again."
+  # onex cloud: a key file with nothing in it, and a run that ended without a result
+  cloud_key_file_empty: "{path} is empty — it must contain the onxk_ API key."
+  cloud_run_ended: "delegation {run} reached terminal status '{status}'{code} — {detail} The receipt above records what the platform did; it was NOT retried."
+  # onex setup: what in the shell stands against the setup
+  shell_conflict_line: "{place} line {line}"
+  shell_conflict_profile: "{where}: {setting} is set by this profile line; {remedy}"
+  shell_conflict_environment: "{where}: {setting} is inherited from the current environment; {remedy}"
+  shell_conflict_executable: "{where}: another onex executable resolves first on PATH; {remedy}"
+  shell_conflict_unsafe: "{where}: this profile is not a regular readable file; {remedy}"
+  shell_conflict_set_aside: "--set-aside preserves and disables it when setup runs again."
+  shell_conflict_by_hand: "resolve it by hand."
   # a25 words: setup and update
   setup_runtime_failed: "onex setup could not finish its steps. Run onex doctor to see why, then run onex setup again."
   update_new_cannot_start: "onex {target} cannot start on this computer, so onex {now} stays. Run onex update again when a newer version is out."
@@ -716,6 +766,7 @@ words:
   update_another_runs: "Another installation is running on this computer, so onex {now} stays. Wait until it has ended, then run onex update again."
   update_stopped: "The update was stopped. onex {now} is still installed."
   update_stopped_late: "onex {now} was already in place when you stopped the update."
+  update_beside_separator: *wide_separator
   update_step_reading: "Reading the package list"
   update_step_downloading: "Downloading"
   update_step_downloading_large: "Downloading, {done} of {count} large files"
@@ -726,8 +777,15 @@ words:
   update_slow_list: "The package index answers slowly from here."
   update_slow_download: "The download takes a while from here."
   update_keeps_working: "You can stop at any time: onex {now} keeps working until the new one is ready."
-  update_not_a_release: "The version you named is not a release version. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
+  update_not_a_release: "The version you named is not a release version. onex {now} still works. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
   update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then try again. onex {now} still works."
+  # Why a page of the package index did not come (OMN-26620 AC236).
+  update_page_offline: "The package index cannot be reached. Is this computer online? A company network may block it. onex {now} still works."
+  update_page_server: "The package index has trouble right now. Try again in a while: onex {now} still works."
+  update_page_proxy: "Your proxy does not let onex reach the package index. Check the proxy settings of this computer. onex {now} still works."
+  update_page_certificate: "Your network uses a certificate that Python does not know. Set SSL_CERT_FILE to the file with your company's certificate, then try again. onex {now} still works."
+  update_page_certificate_file: "The file with certificates that SSL_CERT_FILE names is missing or holds no certificate. Correct SSL_CERT_FILE or remove it, then try again. onex {now} still works."
+  update_page_refused: "The package index refused to answer. A company network may block it. onex {now} still works."
   update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then try again. onex {now} still works."
   update_install_failed_kept: "uv could not install onex {target}, and onex {now} is still installed. Check your connection, then run onex update again."
   update_withdrawn: "onex {target} was withdrawn after its release, so onex {now} stays. Update again when a newer version is out."
@@ -750,10 +808,10 @@ words:
   update_uv_missing: "uv was not found. onex {now} still works. Run the installer to update onex: {line}"
   update_sudo: "Update onex without sudo: with it the files of your onex would belong to root. Nothing was changed: onex {now} still works."
   update_other_first: "When you type onex, {path} starts, and not {own}, which this command updates. Remove the first one if you no longer need it."
-  update_not_ours: "This onex was not installed by the onex installer, so onex update leaves it as it is. Update it the way you installed it, or remove it and run: {line}"
+  update_not_ours: "This onex was not installed by the onex installer, so onex update leaves it as it is, and it still works. Update it the way you installed it, or remove it and run: {line}"
   # An onex that something else installed keeps its own way to update (OMN-26620 AC237).
-  update_another_way: "This onex was installed with {tool}, so {tool} has to update it: {line}"
-  update_a_copy: "This onex runs from a copy of its source in {folder}. Update that copy, and onex is up to date."
+  update_another_way: "This onex still works. It was installed with {tool}, so {tool} has to update it: {line}"
+  update_a_copy: "This onex still works. It runs from a copy of its source in {folder}. Update that copy, and onex is up to date."
   # a25 words: stack stop
   stack_stop_failed: "The stack did not stop. Check that Docker is running, then run onex stack stop again."
   # a25 words: end
@@ -1113,6 +1171,9 @@ words:
   mode_local: Local
   mode_cloud: "Cloud{where} · {task_type}"
   mode_cloud_where: " ({badge})"
+  # The bar of onex update, a full cell and an empty one: in a colour, and without.
+  update_bar_colour: "■■"
+  update_bar_plain: "■･"
   cloud_on: "Cloud: tasks go to {where}. Press ctrl+t to change the task type."
   cloud_off: "Local: tasks run on this computer."
   cloud_type_auto: "Auto"
@@ -2259,6 +2320,20 @@ themes:
 icons:
   mode: plain
   glyphs:
+    # The delegation switch: its two ends and its knob. The Nerd Font forms are for a
+    # terminal that draws them itself; cli_toggle.py asks which one it is.
+    toggle_left:
+      nerd: "\ue0b6"
+      fallback: "▐"
+      ascii: "["
+    toggle_right:
+      nerd: "\ue0b4"
+      fallback: "▌"
+      ascii: "]"
+    toggle_knob:
+      nerd: "\uf111"
+      fallback: "●"
+      ascii: "o"
     # The welcome's Setup guide cards and How it works flow (operator design 2026-12-06).
     step_config:
       nerd: "\uf0c9"
@@ -2590,6 +2665,21 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.11"
+    summary: More kinds of keys in a prompt stay with Claude Code.
+    news:
+      - "More kinds of keys stay with Claude Code"
+      - "Models with a small window get your tasks again"
+      - "An update says in plain words what stops it"
+    changes:
+      - "Prompts with a key in them now stay with Claude Code in more cases: a key given to a name, such as OPENAI_API_KEY, a password in a web address, and keys of Groq, xAI, Perplexity, GitLab, npm, Stripe and others."
+      - "onex 0.0.2 to 0.0.10 could miss these. If you put a real key into a Claude Code prompt while delegation was on and a cloud model was set up, replace that key at its provider."
+      - "A model server on your computer with a small window gets your tasks again. onex 0.0.10 passed it over."
+      - "onex update names what stops it, such as no internet, a proxy or a certificate, and says that your installed onex still works."
+      - "Saving a result stays fast when many results wait in the event folder."
+      - "The example task in an empty prompt is shortened to fit a small terminal."
+      - "A damaged settings file is named in one plain sentence, with the next step."
+      - "onex now installs omnimarket 0.4.366, with OmniDash 1.1.21 as the local dashboard."
   - version: "0.0.10"
     summary: Updates that load only what changed and never take your working onex away.
     news:

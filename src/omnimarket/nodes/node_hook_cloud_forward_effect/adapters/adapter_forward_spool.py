@@ -20,6 +20,7 @@ import json
 import os
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_cloud_spool import (
@@ -32,22 +33,21 @@ OFFSETS_FILENAME = "offsets.json"
 STATE_FILENAME = "state.json"
 
 
-def _write_atomic(path: Path, data: bytes) -> None:
-    tmp = path.with_name(f".{path.name}.tmp")
-    with open(tmp, "wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    tmp.replace(path)
-
-
-def _fsync_dir(directory: Path) -> None:
-    with contextlib.suppress(OSError):
-        fd = os.open(directory, os.O_RDONLY)
+def _fsync(path: Path) -> None:
+    """``fsync`` a file or folder. One moved or removed since is passed over: the folder's flush records that."""
+    with contextlib.suppress(FileNotFoundError):
+        fd = os.open(path, os.O_RDONLY)
         try:
             os.fsync(fd)
         finally:
             os.close(fd)
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_bytes(data)
+    _fsync(tmp)
+    tmp.replace(path)
 
 
 class OutboxClaims:
@@ -89,6 +89,7 @@ class ForwardSpool:
         self.directory = directory
         self.held_dir = directory / HELD_DIRNAME
         self.outbox = CloudSpool(directory / OUTBOX_DIRNAME)
+        self._written: list[Path] = []
 
     def ensure(self) -> None:
         self.held_dir.mkdir(parents=True, exist_ok=True)
@@ -96,29 +97,23 @@ class ForwardSpool:
 
     def hold(self, partition: int, offset: int, value: bytes) -> Path:
         path = self.held_dir / f"{partition:04d}-{offset:020d}.json"
-        # No flush here: one per record cost 82 s for 3,000 records (OMN-28013). ``sync`` flushes them all,
-        # and the caller saves the offsets only after it.
+        # No flush here: one between every two writes cost 82 s for 3,000 records (OMN-28013). ``sync`` flushes
+        # them together, and the caller saves the offsets only after it.
         tmp = path.with_name(f".{path.name}.tmp")
         tmp.write_bytes(value)
-        tmp.replace(path)
+        self._written.append(tmp.replace(path))
         return path
 
     def held(self) -> list[Path]:
-        try:
-            names = sorted(
-                entry.name
-                for entry in os.scandir(self.held_dir)
-                if entry.is_file()
-                and entry.name.endswith(".json")
-                and not entry.name.startswith(".")
-            )
-        except FileNotFoundError:
-            return []
-        return [self.held_dir / name for name in names]
+        return sorted(
+            path
+            for path in self.held_dir.glob("*.json")
+            if path.is_file() and not path.name.startswith(".")
+        )
 
     def release(self, record: Path) -> None:
         """Move a held record into the outbox, under the same name."""
-        record.replace(self.outbox.directory / record.name)
+        self._written.append(record.replace(self.outbox.directory / record.name))
 
     def prune(self, record: Path) -> None:
         with contextlib.suppress(FileNotFoundError):
@@ -144,10 +139,22 @@ class ForwardSpool:
         return moved
 
     def sync(self) -> None:
-        """Put every held record on disk."""
-        os.sync()
-        _fsync_dir(self.held_dir)
-        _fsync_dir(self.outbox.directory)
+        """Put the records written or moved since the last call on disk, with the folders that name them.
+
+        Each is flushed by its own ``fsync``, never the whole file system (OMN-28013). The files go first,
+        several at a time so the file system can commit them together. A failed flush is raised, so a caller
+        never records progress over a write that did not reach the disk.
+        """
+        with ThreadPoolExecutor() as pool:
+            list(pool.map(_fsync, self._written))
+        for folder in (
+            self.outbox.directory,
+            self.held_dir,
+            self.directory,
+            self.directory.parent,
+        ):
+            _fsync(folder)
+        self._written.clear()
 
     def read_offsets(self, topic: str) -> dict[int, int] | None:
         path = self.directory / OFFSETS_FILENAME

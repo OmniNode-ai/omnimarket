@@ -75,11 +75,13 @@ class EnumAgentWakeRefusal(StrEnum):
 
 
 class ModelAgentWakeRefusal(BaseModel):
-    """One message the waker will never answer: its id and why, never its text."""
+    """One message the waker will never answer: its id, sender, thread and why, never its text."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     message_id: str
+    sender: str
+    thread: str | None
     reason: EnumAgentWakeRefusal
 
 

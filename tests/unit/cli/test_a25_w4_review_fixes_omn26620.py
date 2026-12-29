@@ -251,6 +251,38 @@ def test_every_update_refusal_takes_its_sentence_from_the_words() -> None:
     assert not composed, f"sentences composed in Python at lines {composed}"
 
 
+def test_ac232_every_refusal_of_an_update_says_that_the_installed_onex_still_works() -> (
+    None
+):
+    """Each sentence an update can refuse with is found in its code. The one exception is
+    an onex that is really not complete any more."""
+    source = Path(handler_onex_update.__file__).read_text(encoding="utf-8")
+    words = {name: str(said) for name, said in tui_design().words.items()}
+    refusals = {"update_not_ours"}
+    for call in ast.walk(ast.parse(source)):
+        if not isinstance(call, ast.Call) or not call.args:
+            continue
+        called = getattr(call.func, "id", getattr(call.func, "attr", ""))
+        if called not in ("OnexUpdateRefusedError", "_unread"):
+            continue
+        for argument in call.args:
+            for part in ast.walk(argument):
+                name = part.value if isinstance(part, ast.Constant) else ""
+                if not str(name).startswith("update_"):
+                    continue
+                if str(name).endswith("_"):  # one word for each reason
+                    refusals |= {word for word in words if word.startswith(str(name))}
+                else:
+                    refusals.add(str(name))
+    assert len(refusals) > 25, sorted(refusals)
+    works = re.compile(
+        r"onex \{now\} (still works|stays|is still installed)|and it still works"
+        r"|This onex still works"
+    )
+    silent = {name for name in refusals if not works.search(words[name])}
+    assert silent == {"update_not_complete"}
+
+
 def test_every_new_update_and_local_sentence_ends_with_the_fix() -> None:
     words = tui_design().words
     for name in (

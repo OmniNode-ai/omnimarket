@@ -913,8 +913,10 @@ def _run_focused(
                     "pytest",
                     "test_focused.py",
                     "-q",
-                    "-p",
-                    "no:cacheprovider",
+                    "-pno:cacheprovider",
+                    # A temp root of its own: pytest removes old folders from the
+                    # machine's shared one and counts each failure as a warning.
+                    f"--basetemp={work / 'basetemp'}",
                     f"--tb={tb}",
                     *extra,
                 ],

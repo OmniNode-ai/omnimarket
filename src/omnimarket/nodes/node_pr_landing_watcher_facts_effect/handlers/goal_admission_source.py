@@ -31,6 +31,9 @@ from omnimarket.models.goal_scope_admission.declared_ticket import (
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_errors import (
     WatcherFactsSourceError,
 )
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
+    ModelGoalRuleNotLoaded,
+)
 
 _MAX_PAGE = 100
 _log = logging.getLogger(__name__)
@@ -87,7 +90,7 @@ class LiveGoalAdmissionSource:
 
     def admission_request(
         self, candidates: dict[str, ModelGoalCandidate]
-    ) -> ModelGoalScopeAdmissionRequest | None:
+    ) -> ModelGoalScopeAdmissionRequest | ModelGoalRuleNotLoaded:
         try:
             rule = self._rule()
         except ValueError as exc:
@@ -104,7 +107,7 @@ class LiveGoalAdmissionSource:
             _log.warning("ticket scope unreadable, the rule alone decides: %s", exc)
             scope = None
         if rule is None and scope is None:
-            return None
+            return ModelGoalRuleNotLoaded()
         depth = rule.max_depth if rule is not None else 0
         reads = rule.reads_per_tick if rule is not None else 1
         roots = rule.roots if rule is not None else frozenset()
