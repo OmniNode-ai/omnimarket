@@ -84,6 +84,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     Level,
+    ModelClassRoot,
     ModelClassScanSkip,
     ModelDeadCleanupUnit,
     ModelDiskAlarm,
@@ -308,6 +309,68 @@ def _same_filesystem(first: str, second: str) -> bool:
         return os.stat(first).st_dev == os.stat(second).st_dev
     except OSError:
         return False
+
+
+def _volume_of(path: Path, volume_paths: Sequence[str]) -> str | None:
+    """The declared volume a folder lies on: the longest one above it, unless the folder is on another filesystem."""
+    real = os.path.realpath(path)
+    volumes = {os.path.realpath(volume): volume for volume in volume_paths}
+    found = volume_for(real, tuple(volumes))
+    if found is None or (os.path.exists(real) and not _same_filesystem(real, found)):
+        return None
+    return volumes[found]
+
+
+def _unmeasured_folders(volume: str, measured: set[str]) -> str:
+    """The folders at the top of a volume that no measured class covers whole, as the tail of its row."""
+    if os.path.realpath(volume) in measured:
+        return ""
+    try:
+        device = os.stat(volume).st_dev
+        with os.scandir(volume) as entries:
+            names = sorted(
+                entry.name
+                for entry in entries
+                if entry.is_dir(follow_symlinks=False)
+                and entry.stat(follow_symlinks=False).st_dev == device
+                and os.path.realpath(entry.path) not in measured
+            )
+    except OSError:
+        return "; the folders of this volume could not be listed"
+    if not names:
+        return ""
+    # A name is free text and a ledger row splits its cells on the bar.
+    listed = ", ".join(" ".join(name.replace("|", "?").split()) for name in names)
+    return f"; folders of this volume not measured: {listed}"
+
+
+def _faults_by_volume(
+    volumes: Sequence[ModelVolumeReading],
+    class_roots: Sequence[ModelClassRoot],
+    sizes: Mapping[str, int],
+    unread: Sequence[str],
+    faults_of: Callable[
+        [ModelVolumeReading, dict[str, int], list[str]], list[DiskFault]
+    ],
+) -> list[DiskFault]:
+    """Judge each volume with the folder classes that lie on it, so its row never names another volume's folder."""
+    paths = tuple(volume.path for volume in volumes)
+    folders: dict[str, Path] = {
+        root.name: Path(root.path) / root.entries_subdir for root in class_roots
+    }
+    lies_on = {name: _volume_of(folder, paths) for name, folder in folders.items()}
+    faults: list[DiskFault] = []
+    for volume in volumes:
+        on = {name for name, found in lies_on.items() if found == volume.path}
+        own: dict[str, int] = {n: size for n, size in sizes.items() if n in on}
+        measured = {os.path.realpath(folders[name]) for name in own}
+        for fault in faults_of(volume, own, [name for name in unread if name in on]):
+            # With no class on the volume there is nothing that could have grown.
+            if not on or "no measured folder class grew" in fault.text:
+                tail = _unmeasured_folders(volume.path, measured)
+                fault = fault._replace(text=fault.text + tail)
+            faults.append(fault)
+    return faults
 
 
 def _with_early(
@@ -549,23 +612,35 @@ class HandlerLabDiskWatermark:
             }
             unread = [c.class_name for c in host_disk.classes if c.status != "read"]
         faults = [
-            *volume_faults(
-                row.name,
+            *_faults_by_volume(
                 reading.volumes,
-                baseline_of(volumes, now, span),
-                now,
-                declared.horizon_hours,
-                grower(baseline_of(folders, now, span), sizes, unread),
-            ),
-            *drop_faults(
-                row.name,
-                reading.volumes,
-                volumes,
-                folders,
+                row.class_roots,
                 sizes,
                 unread,
-                now,
-                row.sudden_drop,
+                lambda volume, own, missing: volume_faults(
+                    row.name,
+                    (volume,),
+                    baseline_of(volumes, now, span),
+                    now,
+                    declared.horizon_hours,
+                    grower(baseline_of(folders, now, span), own, missing),
+                ),
+            ),
+            *_faults_by_volume(
+                reading.volumes,
+                row.class_roots,
+                sizes,
+                unread,
+                lambda volume, own, missing: drop_faults(
+                    row.name,
+                    (volume,),
+                    volumes,
+                    folders,
+                    own,
+                    missing,
+                    now,
+                    row.sudden_drop,
+                ),
             ),
             *(
                 DiskFault(
@@ -608,22 +683,24 @@ class HandlerLabDiskWatermark:
         )
         baseline = baseline_of(folders, now, declared.min_span_minutes)
         scanned_at, sizes = folders[-1] if folders else (None, {})
-        folder = grower(
-            baseline,
+        as_of = (
+            ""
+            if scanned_at is None
+            else f" (as of the last completed scan, {scanned_at:%Y-%m-%dT%H:%M:%SZ})"
+        )
+        faults = _faults_by_volume(
+            reading.volumes,
+            row.class_roots,
             sizes,
             [root.name for root in row.class_roots if root.name not in sizes],
-        )
-        if scanned_at is not None:
-            folder += (
-                f" (as of the last completed scan, {scanned_at:%Y-%m-%dT%H:%M:%SZ})"
-            )
-        faults = volume_faults(
-            row.name,
-            reading.volumes,
-            None,
-            now,
-            declared.horizon_hours,
-            folder,
+            lambda volume, own, missing: volume_faults(
+                row.name,
+                (volume,),
+                None,
+                now,
+                declared.horizon_hours,
+                grower(baseline, own, missing) + as_of,
+            ),
         )
         return raise_disk_alarms(
             row.name,

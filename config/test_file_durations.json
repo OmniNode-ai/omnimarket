@@ -2514,6 +2514,7 @@
   "tests/nodes/node_lab_disk_watermark_effect/test_inode_alarm_omn24562.py": 0.69,
   "tests/nodes/node_lab_disk_watermark_effect/test_lab_disk_watermark.py": 0.52,
   "tests/nodes/node_lab_disk_watermark_effect/test_mark_alarm_before_scan.py": 0.6,
+  "tests/nodes/node_lab_disk_watermark_effect/test_row_folder_volume_omn28171.py": 0.6,
   "tests/nodes/node_lab_fill_effect/test_cycle_chain_lab_fill.py": 0.02,
   "tests/nodes/node_lab_fill_effect/test_enumerate_approved_work_lab_fill.py": 0.17,
   "tests/nodes/node_lab_fill_effect/test_enumerate_local_facts_lab_fill.py": 0.17,

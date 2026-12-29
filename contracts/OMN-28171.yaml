@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-28171
 title: "The disk alarm writes one ledger row per fault and names the folder that grows"
 summary: A volume past its page mark, a volume that passes it within three days at its growth over the last day, and a dead cleanup unit each append one FRICTION row on the work ledger, once until the fault clears. The page used to reach only the host's own journal. A run that finds several faults reports every one.
-delivers: [AC76]
+delivers: [AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -86,4 +86,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_sudden_drop_omn28171.py -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28171-folder-volume
+    description: A volume's row names only the folder classes that lie on that volume, and lists its unmeasured folders when none grew.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_row_folder_volume_omn28171.py -q --no-cov -p no:cacheprovider
         cwd: .
