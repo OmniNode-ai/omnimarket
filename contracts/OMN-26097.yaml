@@ -75,7 +75,7 @@ requirements:
   statement: A runner_work row acts only when its host folder is the folder the runner mounts at its container path; otherwise the row is refused, named in the errors, and nothing is removed for it.
   acceptance:
   - id: AC15
-    statement: 'AC15: a runner row whose host folder is not the folder mounted at its container path, or whose mounts cannot be read, removes and sets aside nothing for an idle or a busy runner and names the row, and a bind alias of the mounted folder is accepted -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention.py -q --no-cov -n 0 -p no:randomly -k ''mounted_folder or unreadable_container''; the tests fail at the merge base'
+    statement: 'AC15: isolated: a runner row whose host folder is not the folder mounted at its container path, or whose mounts cannot be read, removes and sets aside nothing for an idle or a busy runner and names the row, and a bind alias of the mounted folder is accepted -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention.py -q --no-cov -n 0 -p no:randomly -k ''mounted_folder or unreadable_container'' fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The pytest temp root and pass budget tests pass at the pushed head.
