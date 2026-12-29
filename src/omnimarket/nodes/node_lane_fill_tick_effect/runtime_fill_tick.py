@@ -61,7 +61,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueuePlan,
     ModelLaneQueueSettings,
     launch_tick,
-    plan_tick,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     pass_umbrella_tickets,
@@ -75,7 +74,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     lane_rows,
     load_queue_config,
     placement_settings,
+    plan_lines,
     runner_placer,
+    running_prs,
     running_tickets,
     store_secrets,
     with_store_limits,
@@ -106,7 +107,6 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
-    ModelLaneFillRefusal,
     ModelLaneFillTickRequest,
     ModelLaneFillTickResult,
     ModelPassBudget,
@@ -189,17 +189,11 @@ def exit_code(result: ModelLaneFillTickResult) -> int:
 
 
 def _refusal_result(
-    min_lanes: int, kind: EnumLaneFillRefusal, detail: str
+    min_lanes: int, kind: EnumLaneFillRefusal, detail: str, *, dry_run: bool
 ) -> ModelLaneFillTickResult:
-    return ModelLaneFillTickResult(
-        min_lanes=max(0, min_lanes),
-        ceiling=0,
-        running=0,
-        room=0,
-        leased=0,
-        placed=0,
-        pending=0,
-        refusal=ModelLaneFillRefusal(kind=kind, detail=detail),
+    """A refusal of ``main``, which has no ceiling in force to report."""
+    return ModelLaneFillTickResult.refused_pass(
+        kind, detail, dry_run=dry_run, min_lanes=max(0, min_lanes), ceiling=None
     )
 
 
@@ -219,13 +213,34 @@ def _write_last_run(
     scratch.replace(target)
 
 
+class _ReadOnlyWindowCache:
+    """The queue's kept slot digests for a dry pass: read where one is stored, never written."""
+
+    def __init__(self, queue: HandlerFloorFillWorkQueue) -> None:
+        self._queue = queue
+
+    def document(self, item: str) -> str | None:
+        return self._queue.document(item)
+
+    def put_document(self, item: str, text: str) -> None:
+        return None
+
+
 def lane_reader(
-    config: Mapping[str, Any], queue: HandlerFloorFillWorkQueue, env: Mapping[str, str]
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    *,
+    dry_run: bool,
 ) -> ProtocolLaneRowsReader:
-    """The running lanes of the lookback, read over the bus; the digest of each sealed slot is kept in the queue's store."""
+    """The running lanes of the lookback, read over the bus; the digest of each sealed slot is kept in the queue's store.
+
+    A dry run reads the kept digests and keeps none.
+    """
+    cache = _ReadOnlyWindowCache(queue) if dry_run else queue
 
     def read(since: datetime, until: datetime, /) -> ModelLaneRows:
-        return lane_rows(config["lane_rows"], since, until, env, cache=queue)
+        return lane_rows(config["lane_rows"], since, until, env, cache=cache)
 
     return read
 
@@ -306,7 +321,7 @@ def lane_planner(
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
 
     def plan(room: int, lanes: ModelLaneRows, /) -> ModelLaneQueuePlan:
-        return plan_tick(
+        return plan_lines(
             queue,
             placer=placer_id,
             room=room,
@@ -321,6 +336,7 @@ def lane_planner(
             draft_pr=drafts_from_config(config["pr_state"]),
             on_refused=report.closing(batch.refused()),
             busy_tickets=running_tickets(lanes),
+            busy_prs=running_prs(lanes),
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
@@ -394,6 +410,15 @@ def p0_waiting(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
     ) as exc:  # the pass is already refusing; its own refusal must still be printed
         sys.stderr.write(f"lane-queue P0-UNREAD {type(exc).__name__}: {exc}\n")
         return ()
+
+
+def stored_lines(queue: HandlerFloorFillWorkQueue) -> int | None:
+    """The lines waiting in the queue's store; one that cannot be read is named on stderr and warns of nothing."""
+    try:
+        return len(queue.pending())
+    except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
+        sys.stderr.write(f"fill-tick STORED-UNREAD {type(exc).__name__}: {exc}\n")
+        return None
 
 
 def previous_pass(queue: HandlerFloorFillWorkQueue) -> ModelPreviousPass | None:
@@ -538,6 +563,7 @@ def main(
                     args.min_lanes,
                     EnumLaneFillRefusal.DIRECTORY_MISSING,
                     f"{name} {directory} is not a directory",
+                    dry_run=args.dry_run,
                 ),
                 None,
             )
@@ -547,7 +573,12 @@ def main(
 
     def bad_bounds(detail: str) -> int:
         return finish(
-            _refusal_result(args.min_lanes, EnumLaneFillRefusal.BAD_BOUNDS, detail),
+            _refusal_result(
+                args.min_lanes,
+                EnumLaneFillRefusal.BAD_BOUNDS,
+                detail,
+                dry_run=args.dry_run,
+            ),
             state_dir,
         )
 
@@ -667,12 +698,14 @@ def main(
                 )["p0_after_s"]
             ),
             decision=HandlerWaitingReport(),
+            dry_run=request.dry_run,
         )
         # Read once, before a line is leased; a later read the store does not answer cannot end the pass (OMN-28116).
         queue.umbrella_tickets = pass_umbrella_tickets()
         handler = HandlerLaneFillTick(
             read_settings=lambda: placement_settings(queue),
-            read_lanes=read_lanes or lane_reader(config, queue, env),
+            read_lanes=read_lanes
+            or lane_reader(config, queue, env, dry_run=request.dry_run),
             settle_lanes=settle_lanes
             or lane_settler(
                 config,
@@ -734,6 +767,8 @@ def main(
             runner_fit=lambda: runners_that_fit(memory),
             stored_min_lanes=config["lane_bounds"]["min_lanes"],
             stored_max_lanes=config["lane_bounds"]["max_lanes"],
+            queue_low_seconds=config["lane_bounds"]["queue_low_seconds"],
+            read_stored=lambda: stored_lines(queue),
             not_workers=tuple(
                 cast(
                     "Mapping[str, Sequence[str]]",
@@ -753,6 +788,7 @@ def main(
             args.min_lanes,
             EnumLaneFillRefusal.STORE_UNAVAILABLE,
             f"{type(exc).__name__}: {exc}"[:300],
+            dry_run=args.dry_run,
         )
     # After the pass, refused ones included: the parent lane hears which lines it left waiting or closed.
     if report is not None:

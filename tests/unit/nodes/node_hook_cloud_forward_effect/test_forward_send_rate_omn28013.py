@@ -168,18 +168,16 @@ def test_every_limit_is_named_by_the_settings_document() -> None:
     assert bare.max_batch_bytes is None
 
 
-def test_intake_flushes_once_not_once_per_record(
+def test_intake_flushes_after_every_record_is_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls: list[str] = []
-    monkeypatch.setattr(os, "fsync", lambda _fd: calls.append("fsync"))
-    monkeypatch.setattr(os, "sync", lambda: calls.append("sync"))
-    values = [_event(MAC, NOW, content=f"c{i}") for i in range(50)]
+    held: list[int] = []
     spool = ForwardSpool(tmp_path)
+    monkeypatch.setattr(os, "fsync", lambda _fd: held.append(len(spool.held())))
+    values = [_event(MAC, NOW, content=f"c{i}") for i in range(50)]
     HandlerHookCloudForward(spool).intake(
         _read(values), "onex.evt.omniclaude.hook-event.v1", (MAC,)
     )
     assert [p.read_bytes() for p in spool.held()] == values
-    assert calls.count("sync") == 1
-    # The held records' one flush, the two directories and the offsets file.
-    assert calls.count("fsync") <= 3
+    # No flush falls between two writes: the fifty records, four folders and the offsets file.
+    assert held == [50] * 55

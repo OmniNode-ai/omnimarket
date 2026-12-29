@@ -4,9 +4,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
+import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,6 +27,9 @@ from omnimarket.nodes.node_hourly_tick_effect.handlers.ledger_tick_store import 
     LedgerTickStore,
     is_tick_row,
 )
+from omnimarket.nodes.node_hourly_tick_effect.handlers.unread_queue import (
+    queue_unread_readings,
+)
 from omnimarket.nodes.node_hourly_tick_effect.models.model_hourly_tick import (
     ModelHourlyTickRequest,
     ModelHourlyTickResult,
@@ -33,6 +38,9 @@ from omnimarket.nodes.node_hourly_tick_effect.models.model_hourly_tick import (
     ModelSweepRequest,
     ModelSweepResult,
     ModelTickState,
+    ModelTickUnreadReading,
+    ModelTickUnreadRequest,
+    ModelTickUnreadResult,
 )
 
 HELD_CLASS_ORDER = (
@@ -46,6 +54,7 @@ HELD_CLASS_ORDER = (
 LEDGER_READER = "hourly-tick"
 LedgerRowsRead = Callable[[str, int], Sequence[str]]
 NewCommentsRead = Callable[[str, Path], ModelNewComments]
+UnreadQueue = Callable[[ModelTickUnreadRequest], ModelTickUnreadResult]
 TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 FIRE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
@@ -162,19 +171,56 @@ def facts_from_tail(tail: list[str], limit: int) -> str:
     )
 
 
+class TickReadings:
+    """Each reading the tick takes: the refusal of every one it could not take, and the ledger rows it did."""
+
+    def __init__(self) -> None:
+        self.unread: dict[str, str] = {}
+        self.ledger_rows: tuple[str, ...] = ()
+        self._first: Exception | None = None
+
+    def note(self, name: str, cause: str) -> None:
+        self.unread.setdefault(name, cause)
+
+    def take[T](self, name: str, read: Callable[[], T]) -> T | None:
+        try:
+            return read()
+        except Exception as error:  # every refusal is named; the first one is raised
+            self.note(name, str(error) or type(error).__name__)
+            self._first = self._first or error
+            return None
+
+    def refuse_if_unread(self) -> None:
+        """Raise the first refused reading's own error."""
+        if self._first is not None:
+            raise self._first
+
+
 def probe_ledger(
-    request: ModelHourlyTickRequest, read_rows: LedgerRowsRead | None = None
+    request: ModelHourlyTickRequest,
+    read_rows: LedgerRowsRead | None = None,
+    readings: TickReadings | None = None,
 ) -> tuple[ModelTickState, LedgerTickStore]:
     """The window, read from ledger rows alone; a host that never ticked reads one hour back."""
     now = request.now or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     read = read_rows or read_ledger_rows_via_node
-    ledger = list(read(LEDGER_READER, STORE_LOOKBACK_HOURS))
-    timestamped = [
-        line for line in ledger if len(line) >= 20 and TS.fullmatch(line[:20])
-    ]
-    if not timestamped:
-        raise ValueError("hourly-tick: the ledger read returned no rows")
+    readings = readings or TickReadings()
+
+    def ledger_rows() -> tuple[list[str], list[str]]:
+        rows = list(read(LEDGER_READER, STORE_LOOKBACK_HOURS))
+        stamped = [x for x in rows if len(x) >= 20 and TS.fullmatch(x[:20])]
+        if not stamped:
+            raise ValueError("hourly-tick: the ledger read returned no rows")
+        return rows, stamped
+
+    taken = readings.take("ledger rows", ledger_rows)
+    readings.refuse_if_unread()
+    assert taken is not None
+    ledger, timestamped = taken
+    readings.ledger_rows = tuple(ledger)
     store = LedgerTickStore(ledger)
+    if refused := store.unreadable_pointer():
+        readings.note("sweep pointer", refused)
     first = (
         datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - timedelta(hours=1)
     ).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -210,36 +256,64 @@ def probe(
     root: Path,
     request: ModelHourlyTickRequest,
     read_rows: LedgerRowsRead | None = None,
+    readings: TickReadings | None = None,
 ) -> ModelTickState:
-    tail = (root / request.checkpoint_file).read_text().splitlines()
-    checkpoints = [
-        m.group(1)
-        for line in tail
-        if (m := re.match(r"^- ([0-9T:Z-]*) 60m checkpoint:", line))
-    ]
-    if not checkpoints:
-        raise ValueError("hourly-tick: probe field PREV is not an ISO-Z timestamp")
-    prev = checkpoints[-1]
-    since = "".join((root / request.sweep_state_file).read_text().split())
-    if not TS.fullmatch(since):
-        raise ValueError(
-            "hourly-tick: probe field SWEEP_SINCE is not an ISO-Z timestamp"
-        )
+    readings = readings or TickReadings()
+
+    def checkpoint() -> tuple[list[str], str]:
+        lines = (root / request.checkpoint_file).read_text().splitlines()
+        found = [
+            m.group(1)
+            for line in lines
+            if (m := re.match(r"^- ([0-9T:Z-]*) 60m checkpoint:", line))
+        ]
+        if not found:
+            raise ValueError("hourly-tick: probe field PREV is not an ISO-Z timestamp")
+        return lines, found[-1]
+
+    def pointer() -> str:
+        value = "".join((root / request.sweep_state_file).read_text().split())
+        if not TS.fullmatch(value):
+            raise ValueError(
+                "hourly-tick: probe field SWEEP_SINCE is not an ISO-Z timestamp"
+            )
+        return value
+
+    checked = readings.take("checkpoint window start", checkpoint)
+    since = readings.take("sweep pointer", pointer)
     now = request.now or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     # The window's rows come over the bus from the work ledger reader node, never from the ledger file.
     wall_now = datetime.now(UTC)
-    start = datetime.strptime(prev, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-    if request.now is None and wall_now - start > timedelta(hours=MAX_WINDOW_HOURS):
-        raise ValueError(
-            f"hourly-tick: the last checkpoint {prev} is older than the {MAX_WINDOW_HOURS} hour ledger read window"
-        )
-    read = read_rows or read_ledger_rows_via_node
-    ledger = list(read(LEDGER_READER, window_hours_covering(start, wall_now)))
-    timestamped = [
-        line for line in ledger if len(line) >= 20 and TS.fullmatch(line[:20])
-    ]
-    if not timestamped:
-        raise ValueError("hourly-tick: the ledger read returned no rows")
+
+    def ledger_rows() -> tuple[list[str], list[str]]:
+        hours = STORE_LOOKBACK_HOURS
+        if checked is not None:
+            start = datetime.strptime(checked[1], "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=UTC
+            )
+            if request.now is None and wall_now - start > timedelta(
+                hours=MAX_WINDOW_HOURS
+            ):
+                raise ValueError(
+                    f"hourly-tick: the last checkpoint {checked[1]} is older than the {MAX_WINDOW_HOURS} hour ledger read window"
+                )
+            hours = window_hours_covering(start, wall_now)
+        read = read_rows or read_ledger_rows_via_node
+        rows = list(read(LEDGER_READER, hours))
+        stamped = [x for x in rows if len(x) >= 20 and TS.fullmatch(x[:20])]
+        if not stamped:
+            raise ValueError("hourly-tick: the ledger read returned no rows")
+        return rows, stamped
+
+    taken = readings.take("ledger rows", ledger_rows)
+    if taken is not None:
+        readings.ledger_rows = tuple(taken[0])
+    readings.refuse_if_unread()
+    assert checked is not None
+    assert since is not None
+    assert taken is not None
+    tail, prev = checked
+    ledger, timestamped = taken
     rows = [line for line in timestamped if prev < line[:20] <= now]
     terminal = [line for line in rows if "| TERMINAL |" in line]
     lanes: set[str] = set()
@@ -293,9 +367,60 @@ class HandlerHourlyTick:
         self,
         read_rows: LedgerRowsRead | None = None,
         read_comments: NewCommentsRead | None = None,
+        unread_queue: UnreadQueue | None = None,
     ) -> None:
         self.read_rows = read_rows
         self.read_comments = read_comments
+        self.unread_queue = unread_queue
+
+    async def queue_unread(
+        self,
+        root: Path,
+        request: ModelHourlyTickRequest,
+        readings: TickReadings,
+    ) -> str | None:
+        """Send the unread request and store its repair line; the readback names what happened.
+
+        A repair worker already claimed is found in the work ledger, read here over the tick's lookback: the
+        record step reads no ledger rows of its own, and a files prepare reads only back to its checkpoint.
+        A repair that cannot be queued is named beside the tick's own result and never replaces it.
+        """
+        if not readings.unread or request.dry_run:
+            return None
+        send = self.unread_queue or queue_unread_readings
+        read = self.read_rows or read_ledger_rows_via_node
+        claim_rows: tuple[str, ...] = ()
+        try:
+            claim_rows = tuple(
+                await asyncio.to_thread(read, LEDGER_READER, STORE_LOOKBACK_HOURS)
+            )
+        except Exception as error:  # named with the rest; the repair is still queued
+            readings.note("ledger rows", str(error) or type(error).__name__)
+        try:
+            queued = await asyncio.to_thread(
+                send,
+                ModelTickUnreadRequest(
+                    now=request.now or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    readings=tuple(
+                        ModelTickUnreadReading(name=name, cause=cause)
+                        for name, cause in readings.unread.items()
+                    ),
+                    ledger_rows=(*readings.ledger_rows, *claim_rows),
+                    registry_root=root,
+                    state_root=root
+                    / ".onex_state/hourly-tick"
+                    / str(request.correlation_id)
+                    / "unread",
+                ),
+            )
+        except Exception as error:  # the queue or bus is one more thing named
+            readback = f"QUEUE-FAILED: {type(error).__name__}: {error}"
+        else:
+            readback = f"QUEUE-{queued.outcome.upper()}: {queued.lane} {queued.refusal}".strip()
+        sys.stderr.write(
+            f"hourly-tick: unread {', '.join(readings.unread)}; {readback}\n"
+        )
+        return readback
 
     async def handle(self, request: ModelHourlyTickRequest) -> ModelHourlyTickResult:
         env_root = os.environ.get("OMNI_HOME")
@@ -306,6 +431,7 @@ class HandlerHourlyTick:
             ("checkpoint", "pointer", "completion", "result")
         )
         store: LedgerTickStore | None = None
+        readings = TickReadings()
         snapshot_path = (
             root / ".onex_state/hourly-tick/prepared" / f"{request.correlation_id}.json"
         )
@@ -331,10 +457,14 @@ class HandlerHourlyTick:
             if request.state_store == "ledger":
                 store = LedgerTickStore([])
         else:
-            if request.state_store == "ledger":
-                state, store = probe_ledger(request, self.read_rows)
-            else:
-                state = probe(root, request, self.read_rows)
+            try:
+                if request.state_store == "ledger":
+                    state, store = probe_ledger(request, self.read_rows, readings)
+                else:
+                    state = probe(root, request, self.read_rows, readings)
+            except Exception:
+                await self.queue_unread(root, request, readings)
+                raise
         if state is None:
             raise ValueError("hourly-tick: record requires prepared state")
         facts = request.facts or facts_from_tail(state.tail, request.tail_lines)
@@ -344,12 +474,24 @@ class HandlerHourlyTick:
         if request.operation == "prepare" and not skipped:
             # OMN-28386: read before any write, so a failed read leaves the hour unread.
             read = self.read_comments or read_new_comments
-            new_comments = read(state.sweep_since, root)
+            since = state.sweep_since
+            new_comments = readings.take("new comments", lambda: read(since, root))
+            if new_comments is None:
+                await self.queue_unread(root, request, readings)
+                readings.refuse_if_unread()
+            assert new_comments is not None
             if new_comments.nothing_to_act_on:
                 skipped = True
                 sweep_result = ModelSweepResult(
                     collected=new_comments.total, needing=0, accepted=0, held=0
                 )
+        if request.operation == "record" and sweep_result and sweep_result.failed:
+            readings.note(
+                "sweep",
+                f"the sweep failed: error_class={sweep_result.error_class or 'unclassified'}",
+            )
+        if repair := await self.queue_unread(root, request, readings):
+            readbacks["repair"] = repair
         if request.operation == "prepare" and not request.dry_run:
             if store is not None:
                 line = checkpoint_line(state)

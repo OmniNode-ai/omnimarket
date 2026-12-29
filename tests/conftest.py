@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import functools
 import hashlib
+import importlib.util
 import os
 import sys
 import time
@@ -37,6 +38,7 @@ from tests.bus_lane_guard import (
 # OMN-19987: the --refuse-skips option, for evidence checks that must not pass
 # when their proof skipped. Importing the hooks here loads them for every run.
 from tests.helpers.admit_limits import ADMIT_LIMITS
+from tests.helpers.operating_limits import LimitsStore
 from tests.refuse_skips import (
     pytest_addoption as pytest_addoption,
 )
@@ -252,6 +254,16 @@ def _no_live_admit_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+@pytest.fixture(autouse=True)
+def operating_limits_store(monkeypatch: pytest.MonkeyPatch) -> LimitsStore:
+    """No test reads the real settings store's operating limits (OMN-28340); a test edits ``records`` to change them."""
+    store = LimitsStore()
+    monkeypatch.setattr(
+        "omnimarket.handlers.operating_limits._process_store", lambda **_: store
+    )
+    return store
+
+
 @pytest.fixture
 def lab_admit_limits(
     _no_live_admit_limits: None, monkeypatch: pytest.MonkeyPatch
@@ -271,6 +283,11 @@ def _no_live_model_servers(monkeypatch: pytest.MonkeyPatch) -> None:
     The process's reader answers like a server that states nothing, so only the
     settings declaration bounds a member. A test of the reading builds its own reader.
     """
+    # The evidence gate runs this file over an older merged fix, whose tree has no
+    # reader to block (OMN-28298).
+    name = "omnimarket.handlers.routing.served_window_reader"
+    if importlib.util.find_spec(name) is None:
+        return
     from omnimarket.handlers.routing import served_window_reader
 
     def _states_nothing(*_args: object) -> object:
@@ -1217,18 +1234,27 @@ def pytest_collect_file(parent: pytest.Collector, file_path: Any) -> None:
 # OMN-18159: roles a real lane provisions before the node migrations run.
 # ---------------------------------------------------------------------------
 
+# Two xdist workers can both see a role missing on a fresh cluster, so each role
+# has its own block, whose handler takes the other worker's role (OMN-27629).
 _CROSS_NODE_MIGRATION_ROLES = """
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_dashboard') THEN
         CREATE ROLE app_dashboard;
     END IF;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN
+    NULL;
+END$$;
+DO $$
+BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_roles WHERE rolname = 'tenant_projection_writer'
     ) THEN
         CREATE ROLE tenant_projection_writer WITH NOLOGIN NOSUPERUSER
             NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;
     END IF;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN
+    NULL;
 END$$;
 """
 

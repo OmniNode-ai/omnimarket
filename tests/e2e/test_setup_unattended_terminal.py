@@ -15,6 +15,9 @@ from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
 
+# A prompt waits for ever, so this only has to outlast the CLI's start on a loaded host.
+REFUSAL_BUDGET_S = 60
+
 
 def test_unattended_setup_never_opens_a_hidden_terminal_prompt(tmp_path: Path) -> None:
     home = tmp_path / "home"
@@ -51,7 +54,7 @@ def test_unattended_setup_never_opens_a_hidden_terminal_prompt(tmp_path: Path) -
     os.close(slave)
     try:
         try:
-            stdout, stderr = process.communicate(timeout=8)
+            stdout, stderr = process.communicate(timeout=REFUSAL_BUDGET_S)
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             stdout, stderr = process.communicate(timeout=5)

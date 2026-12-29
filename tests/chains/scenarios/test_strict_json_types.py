@@ -12,6 +12,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from omnibase_core.enums.enum_chain_scenario_reading import EnumChainScenarioReading
+from omnibase_core.models.contracts.subcontracts.model_chain_scenario_failure_event import (
+    ModelChainScenarioFailureEvent,
+)
 from pydantic import JsonValue
 
 from omnimarket.handlers.chain_scenarios.assertions import fields_match
@@ -135,3 +139,37 @@ async def test_the_judge_fails_a_case_that_states_true_where_the_node_answers_on
     )
     subject = node(tmp_path, [route("HandlerOpened")], (chosen,))
     assert await verdict(subject) is code
+
+
+def test_tuple_and_list_remain_distinct() -> None:
+    assert not fields_match({"a": (1,)}, {"a": [1]})
+    assert not fields_match({"a": [1]}, {"a": (1,)})
+    assert not fields_match({"a": (True,)}, {"a": (1,)})
+
+
+@pytest.mark.parametrize(
+    ("discriminator", "expected_failure"),
+    [(False, None), (0, "zero"), (0.0, "zero"), (1, None)],
+)
+async def test_same_topic_failure_requires_a_typed_match(
+    tmp_path: Path, discriminator: JsonValue, expected_failure: str | None
+) -> None:
+    chosen = case(event(OPENED, **{"state.number": 0}))
+    chosen = chosen.model_copy(
+        update={"input": chosen.input.model_copy(update={"payload": {"number": 0}})}
+    )
+    subject = node(tmp_path, [route("HandlerOpened")], (chosen,))
+    failure = ModelChainScenarioFailureEvent(
+        name="zero", topic=OPENED, discriminators={"state.number": discriminator}
+    )
+    subject.scenario = subject.scenario.model_copy(update={"failures": (failure,)})
+    run = await subject.run(chosen)
+    (seen,) = run.events
+    assert seen.failure == expected_failure
+    if expected_failure is None:
+        assert not run.ledger_rows
+        assert not run.readings
+    else:
+        (row,) = run.ledger_rows
+        assert row.failure == expected_failure
+        assert run.readings == {subject.name: EnumChainScenarioReading.NOT_WORKING}

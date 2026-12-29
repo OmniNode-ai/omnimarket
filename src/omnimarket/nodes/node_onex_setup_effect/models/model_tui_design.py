@@ -304,6 +304,8 @@ class ModelTuiDrawing(BaseModel):
     card_bar: str = Field(min_length=1)
     ellipsis: str = Field(min_length=1)
     wide_separator: str = Field(min_length=1)
+    #: A long value folds after one of these.
+    fold_after: str = Field(min_length=1)
 
 
 class ModelTuiTableColumn(BaseModel):

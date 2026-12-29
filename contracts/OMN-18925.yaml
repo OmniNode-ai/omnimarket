@@ -3,12 +3,66 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC25"]
+delivers: ["AC38"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn18925-refused-retry-checks:
+      - label: AC42
+        criterion_hash: "e1041aab411413f3e299fd176bea008abce67c2072df71103f5b187fdab1714b"
+        proposed_by: "lane=q-checknoname18925-1845"
+        accepted_by: "lane=q-rd9554-1050"
+        accepted_at: "2026-12-29T10:37:41Z"
+    dod-omn18925-refused-retry-deploy:
+      - label: AC42
+        criterion_hash: "e1041aab411413f3e299fd176bea008abce67c2072df71103f5b187fdab1714b"
+        proposed_by: "lane=q-checknoname18925-1845"
+        accepted_by: "lane=q-rd9554-1050"
+        accepted_at: "2026-12-29T10:37:41Z"
+    dod-omn18925-named-rung-shares:
+      - label: AC38
+        criterion_hash: "7abfbca3c0a4abe281936bece255396057efe80c2692fcff171fd5bc53345e13"
+        proposed_by: "lane=q-localcoder18925-1953"
+        accepted_by: "lane=q-rd9583-1235"
+        accepted_at: "2026-12-29T13:47:15Z"
+    dod-omn18925-named-rung-deploy:
+      - label: AC38
+        criterion_hash: "7abfbca3c0a4abe281936bece255396057efe80c2692fcff171fd5bc53345e13"
+        proposed_by: "lane=q-localcoder18925-1953"
+        accepted_by: "lane=q-rd9583-1235"
+        accepted_at: "2026-12-29T13:47:15Z"
+    dod-omn18925-ladder-clause-checks:
+      - label: AC40
+        criterion_hash: "44e1cc9f63b999ff37e6f511cd4339b70333e944252fde2abcd03da86a1d4a3c"
+        proposed_by: "lane=q-fixc16b-1906"
+        accepted_by: "lane=q-rd9526-2022"
+        accepted_at: "2026-12-28T20:51:51Z"
+    dod-omn18925-ladder-clause-checks-deploy:
+      - label: AC40
+        criterion_hash: "44e1cc9f63b999ff37e6f511cd4339b70333e944252fde2abcd03da86a1d4a3c"
+        proposed_by: "lane=q-fixc16b-1906"
+        accepted_by: "lane=q-rd9526-2022"
+        accepted_at: "2026-12-28T20:51:51Z"
+    dod-omn18925-bare-method-answer:
+      - label: AC37
+        criterion_hash: "9c12c9f44a1bbfbdd0d5b7b28da80d5ea833478a5965ec8f0f425b7cfbc63d93"
+        proposed_by: "lane=q-barecodeb18925-0820"
+        accepted_by: "lane=q-rd9491-1330"
+        accepted_at: "2026-12-28T14:39:00Z"
+    dod-omn18925-bare-method-deploy:
+      - label: AC37
+        criterion_hash: "9c12c9f44a1bbfbdd0d5b7b28da80d5ea833478a5965ec8f0f425b7cfbc63d93"
+        proposed_by: "lane=q-barecodeb18925-0820"
+        accepted_by: "lane=q-rd9491-1330"
+        accepted_at: "2026-12-28T14:39:00Z"
+    dod-omn18925-writer-refused-before-dispatch:
+      - label: AC28
+        criterion_hash: "ff56ea3881dba17063080f49181b84bf119f355bcd4f69bc3c60657b74f90cb8"
+        proposed_by: "lane=devhealth-2225"
+        accepted_by: "lane=q-rd9298-2013"
+        accepted_at: "2026-12-28T00:49:07Z"
     dod-omn18925-every-ending-reason:
       - label: AC19
         criterion_hash: "b2a843e1278f067aa8c9e4a4a825ef0b3fd3eb378876a3ddbcc9bb9b578972eb"
@@ -33,6 +87,17 @@ context:
         proposed_by: "lane=q-norecord18925-0625"
         accepted_by: "lane=q-red9173stage-0915"
         accepted_at: "2026-12-26T09:53:00Z"
+    dod-omn18925-giveback-check-names:
+      - label: AC14
+        criterion_hash: 'sha256:66552b213b51715442c3ee4fd233d257ec8c08f0f31995b198d02fe42326676c'
+        accepted_by: 'lane=reader-0215'
+        accepted_at: '2026-12-27T04:24:58Z'
+    dod-omn18925-giveback-names-deploy:
+      - label: AC14
+        criterion_hash: 'sha256:66552b213b51715442c3ee4fd233d257ec8c08f0f31995b198d02fe42326676c'
+        proposed_by: 'lane=cases-0518'
+        accepted_by: 'lane=reader-0518'
+        accepted_at: '2026-12-27T06:40:45Z'
     dod-omn18925-start-wait:
       - label: AC25
         criterion_hash: "7370805c595d08411a6ae0984f578499fc202bb8f513df824d8985ce7841d4a7"
@@ -45,6 +110,42 @@ context:
         proposed_by: "lane=undertwo-1022"
         accepted_by: "lane=accept9201-1725"
         accepted_at: "2026-12-26T19:21:36Z"
+    dod-omn18925-bad-ending-names-cause:
+      - label: AC30
+        criterion_hash: "5712ae922f7cbe20a3c8de462400f4bad51dfcc3e215567c6b6dba3ebc782781"
+        proposed_by: "lane=q-endcausefix18925-1028"
+        accepted_by: "lane=q-rd9387-1206"
+        accepted_at: "2026-12-27T12:53:40Z"
+    dod-omn18925-bad-ending-cause-deploy:
+      - label: AC30
+        criterion_hash: "5712ae922f7cbe20a3c8de462400f4bad51dfcc3e215567c6b6dba3ebc782781"
+        proposed_by: "lane=q-endcausefix18925-1028"
+        accepted_by: "lane=q-rd9387-1206"
+        accepted_at: "2026-12-27T12:53:40Z"
+    dod-omn18925-gate-record-topic:
+      - label: AC27
+        criterion_hash: "51b5040ecf07ed17aa567c415cfdeb40917095864a4d87ff1a40e638d317b7da"
+        proposed_by: "lane=q-fwgatetopic2-0158"
+        accepted_by: "lane=q-rd9338d-0005"
+        accepted_at: "2026-12-28T01:03:40Z"
+    dod-omn18925-gate-record-topic-deploy:
+      - label: AC27
+        criterion_hash: "51b5040ecf07ed17aa567c415cfdeb40917095864a4d87ff1a40e638d317b7da"
+        proposed_by: "lane=q-fwgatetopic2-0158"
+        accepted_by: "lane=q-rd9338d-0005"
+        accepted_at: "2026-12-28T01:03:40Z"
+    dod-omn18925-test-run-mark:
+      - label: AC39
+        criterion_hash: "f7c6796730514c0ee907fc2a834e34ef65d35fe9bcd9d5b9fd0da81858410af6"
+        proposed_by: "lane=q-synthmark18925-1745"
+        accepted_by: "lane=q-rd9538-0342"
+        accepted_at: "2026-12-29T04:14:03Z"
+    dod-omn18925-test-run-mark-deploy:
+      - label: AC39
+        criterion_hash: "f7c6796730514c0ee907fc2a834e34ef65d35fe9bcd9d5b9fd0da81858410af6"
+        proposed_by: "lane=q-synthmark18925-1745"
+        accepted_by: "lane=q-rd9538-0342"
+        accepted_at: "2026-12-29T04:14:03Z"
 requirements:
   - id: "req-blank-output-unscored"
     statement: |-
@@ -147,6 +248,13 @@ requirements:
       - id: "AC25"
         statement: |-
           AC25: isolated: the host unit installer follows a service start that takes longer than its wait for one command to the end that systemd gives it, reports success when the service is active and failure when it failed or waits for an automatic restart -- falsifier: uv run pytest tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py -q -k start_wait fails at the merge base and passes on the change
+  - id: "req-bare-method-answer"
+    statement: |-
+      A bare method answer is read as methods, and lab code models are asked for one fenced block.
+    acceptance:
+      - id: "AC37"
+        statement: |-
+          AC37: isolated: a bare code answer holding only class methods under a leading comment is parsed as methods, an unparseable answer is still refused, and the lab code models are asked for one fenced code block -- falsifier: uv run pytest tests/unit/delegation/test_omn18925_bare_method_answer.py -q fails at the merge base and passes on the change
   - id: "req-every-ending-names-its-reason"
     statement: |-
       No path of the delegate skill handler ends a run without a typed cause and text a caller can act on.
@@ -161,6 +269,53 @@ requirements:
       - id: "AC20"
         statement: |-
           AC20: isolated: the delegation completion rate reader counts failures_without_reason for the day from the declared projection exposure, over every page of the window, and counts a failed run whose cause or text is absent -- falsifier: uv run pytest tests/nodes/node_delegation_completion_rate_effect/test_projection_source_omn18925.py -q fails at the merge base and passes on the change
+  - id: "req-gateway-row-closes-on-refusal-before-dispatch"
+    statement: "A run the orchestrator refused before dispatch does not leave its gateway row open."
+    acceptance:
+      - id: "AC28"
+        statement: "AC28: isolated: the gateway terminal writer closes the row of a run refused before dispatch as failed and leaves every other answer of the orchestrator alone -- falsifier: uv run pytest tests/nodes/node_gateway_workflow_terminal_effect/test_refused_before_dispatch_omn18925.py -q fails at the merge base and passes on the change"
+  - id: "req-bad-ending-names-cause"
+    statement: |-
+      A delegation run that ends badly names what ended it.
+    acceptance:
+      - id: "AC30"
+        statement: |-
+          AC30: isolated: a delegation run that ends provider_error or timeout names its terminal cause and, once routed, its model in the terminal -- falsifier: uv run pytest tests/unit/delegation/test_omn18925_end_cause_named.py -q fails at the merge base and passes on the change
+  - id: "req-gate-record-own-topic"
+    statement: |-
+      The in-process gate record and the bus gate result do not share a topic.
+    acceptance:
+      - id: "AC27"
+        statement: |-
+          AC27: isolated: the bare quality gate record of the in-process delegate path is published on its own declared topic, producer and reader move in one change, and a record of either shape is refused by the other's reader -- falsifier: uv run pytest tests/unit/delegation/test_quality_gate_record_own_topic_omn18925.py -q fails at the merge base and passes on the change
+  - id: "req-ladder-clause-declared-checks"
+    statement: |-
+      The node's contract declares which delegation checks carry the local ladder liveness clauses.
+    acceptance:
+      - id: "AC40"
+        statement: |-
+          AC40: isolated: the node_delegation_check_probe_effect contract declares which delegation checks carry the local ladder liveness clauses, C13, C14 and C15, so a silent local backend leaves C16, C28 and C30 judged on their own clauses and still turns C15 red naming its address -- falsifier: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q fails at the merge base and passes on the change
+  - id: "req-refused-retry-names-checks"
+    statement: |-
+      A run whose retry is refused at routing still names the checks that refused its answer.
+    acceptance:
+      - id: "AC42"
+        statement: |-
+          AC42: isolated: a delegation run whose retry is refused at routing after the quality check refused an answer carries that answer's check results in its terminal, so its work record row names the failed checks -- falsifier: uv run pytest tests/unit/delegation/test_omn18925_routing_refusal_names_checks.py -q fails at the merge base and passes on the change
+  - id: "req-test-run-terminal-synthetic"
+    statement: |-
+      A delegation terminal that a test run sends is counted as test traffic.
+    acceptance:
+      - id: "AC39"
+        statement: |-
+          AC39: isolated: a delegation terminal that a process under a test runner sends through the event emit effect with no traffic class declared is spooled and published as synthetic with a named producer surface, and a declared class is kept -- falsifier: uv run pytest tests/unit/nodes/node_event_emit_effect/test_delegation_test_run_mark_omn18925.py -q fails at the merge base and passes on the change
+  - id: "req-named-rung-shares"
+    statement: |-
+      A run naming a shared backend is picked by load among the servers of the same model.
+    acceptance:
+      - id: "AC38"
+        statement: |-
+          AC38: isolated: a run naming a backend the routing contract lists in shared_when_named reads the server load and is picked among the declared servers of the same model, as an unnamed run is, and a run naming any other backend keeps it -- falsifier: uv run pytest tests/unit/routing/test_omn18925_named_rung_shares.py -q fails at the merge base and passes on the change
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -380,16 +535,16 @@ dod_evidence:
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py -q --no-cov -n 0 -p no:randomly"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py tests/unit/delegation/test_repeated_deterministic_floor_omn18831.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn18925-giveback-names-deploy"
-    description: "Deploy-gate evidence: the gate intent handler the runtime builds, run at the checked-out head, logs the failed check names. No topic, migration or image is added."
+    description: "Deploy-gate evidence: the gate intent handler and the mirror the runtime builds, run at the checked-out head, log and record the failed check names. No topic, migration or image is added."
     source: "manual"
     binds_ac: ["AC14"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py -q --no-cov -n 0 -p no:randomly -k gate_log_line"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_bus_mirror/test_delegation_failed_check_names.py -q --no-cov -n 0 -p no:randomly -k 'gate_log_line or mirror_names_failed_checks'"
         cwd: "."
   - id: "dod-omn18925-giveback-names-integration-proof"
     description: "The failed check name tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
@@ -541,3 +696,187 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-every-ending-omn18925 --kind test -- uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_every_ending_names_its_reason_omn18925.py tests/nodes/node_delegation_completion_rate_effect/test_projection_source_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-writer-refused-before-dispatch"
+    description: "The declared part only: the gateway terminal writer closes a run refused before dispatch as failed and leaves every other answer of the orchestrator alone. No running writer is read by this check."
+    source: "manual"
+    binds_ac: ["AC28"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_gateway_workflow_terminal_effect/test_refused_before_dispatch_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-bad-ending-names-cause"
+    description: "A routing refusal ends with its own code and no attempt, and a run cut by its request time limit names that limit and the model that ran last."
+    source: "manual"
+    binds_ac: ["AC30"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn18925_end_cause_named.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-bad-ending-cause-deploy"
+    description: "Deploy-gate evidence: the handlers and mirror the runtime builds, run at the checked-out head, record a refusal and a time-limit cut by name. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC30"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn18925_end_cause_named.py -q --no-cov -n 0 -p no:randomly -k 'refusal or request_limit'"
+        cwd: "."
+  - id: "dod-omn18925-bad-ending-cause-integration-proof"
+    description: "The end cause tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-endcause-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_omn18925_end_cause_named.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-gate-record-topic"
+    description: "The gate record is published on its own declared topic and each reader refuses the other shape."
+    source: "manual"
+    binds_ac: ["AC27"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_quality_gate_record_own_topic_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-gate-record-topic-deploy"
+    description: "Deploy-gate evidence: the producer run at the checked-out head sends to the declared record topic, which the live-events reader subscribes. No migration or image is added."
+    source: "manual"
+    binds_ac: ["AC27"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_quality_gate_record_own_topic_omn18925.py -q --no-cov -n 0 -p no:randomly -k 'own_declared_topic or moved_with'"
+        cwd: "."
+  - id: "dod-omn18925-gate-record-topic-integration-proof"
+    description: "The record topic tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-gate-record-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_quality_gate_record_own_topic_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-bare-method-answer"
+    description: "A bare method answer passes, an unparseable one is refused, and lab code calls ask for one fenced block."
+    source: "manual"
+    binds_ac: ["AC37"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn18925_bare_method_answer.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-bare-method-deploy"
+    description: "Deploy-gate evidence: the quality gate and the protocol config the runtime loads, run at the checked-out head. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC37"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn18925_bare_method_answer.py -q --no-cov -n 0 -p no:randomly -k 'bare_method or asked_for'"
+        cwd: "."
+  - id: "dod-omn18925-bare-method-integration-proof"
+    description: "The bare method answer tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-bare-method-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_omn18925_bare_method_answer.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-ladder-clause-checks"
+    description: "A silent local backend fails C13, C14 and C15, which the node's contract declares, and C16, C28 and C30 are judged on their own clauses."
+    source: "manual"
+    binds_ac: ["AC40"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-ladder-clause-checks-deploy"
+    description: "Deploy-gate evidence: the probe handler and the node contract it loads, run at the checked-out head. No topic, migration, stored setting or image is added."
+    source: "manual"
+    binds_ac: ["AC40"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q --no-cov -n 0 -p no:randomly -k 'does_not_carry or contract_declares or dead_address'"
+        cwd: "."
+  - id: "dod-omn18925-ladder-clause-integration-proof"
+    description: "The liveness cases run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-ladder-clause-omn18925 --kind test -- uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-refused-retry-checks"
+    description: "A run whose retry is refused at routing names the failed checks in its work record row, without answer text."
+    source: "manual"
+    binds_ac: ["AC42"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn18925_routing_refusal_names_checks.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-refused-retry-deploy"
+    description: "Deploy-gate evidence: the delegate skill handler and the mirror the runtime builds, run at the checked-out head on the failed terminal of the routing leg. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC42"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn18925_routing_refusal_names_checks.py -q --no-cov -n 0 -p no:randomly -k 'row_names_every_check or shaped_like_a_check'"
+        cwd: "."
+  - id: "dod-omn18925-refused-retry-integration-proof"
+    description: "The refused retry cases run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-refused-retry-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_omn18925_routing_refusal_names_checks.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-test-run-mark"
+    description: "A delegation terminal sent from a test run is spooled and published as synthetic; a declared class, another topic and a process with no test signal are left as sent."
+    source: "manual"
+    binds_ac: ["AC39"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_delegation_test_run_mark_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-test-run-mark-deploy"
+    description: "Deploy-gate evidence: the emit handler the runtime loads marks a test run's terminal in the published and the spooled bytes, at the checked-out head. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC39"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_delegation_test_run_mark_omn18925.py -q --no-cov -n 0 -p no:randomly -k 'published_synthetic or already_carries_the_mark'"
+        cwd: "."
+  - id: "dod-omn18925-test-run-mark-integration-proof"
+    description: "The test-run mark tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-testrunmark-omn18925 --kind test -- uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_delegation_test_run_mark_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-named-rung-shares"
+    description: "A run naming a backend the routing contract shares is picked by load among the servers of the same model."
+    source: "manual"
+    binds_ac: ["AC38"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/routing/test_omn18925_named_rung_shares.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-named-rung-deploy"
+    description: "Deploy-gate evidence: the handler the reducer contract declares, run at the checked-out head with a load reading passed in, picks the idle server for a named shared backend. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC38"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/routing/test_omn18925_named_rung_shares.py -q --no-cov -n 0 -p no:randomly -k deployed_decision"
+        cwd: "."
+  - id: "dod-omn18925-named-rung-integration-proof"
+    description: "The same tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-named-rung-omn18925 --kind test -- uv run --frozen pytest tests/unit/routing/test_omn18925_named_rung_shares.py -q --no-cov -n 0 -p no:randomly"

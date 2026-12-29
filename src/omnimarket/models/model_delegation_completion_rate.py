@@ -10,9 +10,11 @@ window's real, non-shadow rows that did not end ``terminal_ok``. The window, the
 the overlay's (``ModelDelegationRateOverlay``); nothing here has a default.
 
 The overlay's optional ``day`` section adds a second, longer window (24 hours where the floor owner sets it). Over its real,
-non-shadow rows ``unfinished_share`` is the share that did not end ``terminal_ok``, and ``failures_without_reason`` counts and
-names the ones among those that carry no typed ``terminal_failure_cause``, or a cause and no words beside it where the source
-reads the words (OMN-18925). With no ``day`` section neither is reported.
+non-shadow rows ``unfinished_share`` is the share that did not end ``terminal_ok`` or failed the quality gate, and
+``failures_without_reason`` counts and names the ones among those that carry no typed ``terminal_failure_cause``, or a cause and
+no words beside it where the source reads the words (OMN-18925). ``synthetic_left_out`` counts the non-shadow day-window rows
+whose data source is the experiment source, which are left out of the real-row numbers. With no ``day`` section none of these
+is reported.
 """
 
 from __future__ import annotations
@@ -127,6 +129,7 @@ class ModelDelegationCompletionRate(BaseModel):
     unfinished_share: float | None = None
     failures_without_reason: int | None = None
     failures_without_reason_ids: tuple[str, ...] = ()
+    synthetic_left_out: int | None = None
 
 
 __all__: list[str] = [

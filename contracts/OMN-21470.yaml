@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-21470
+title: "A requested lab host that is draining or full does not strand the unit"
+summary: >-
+  Binds AC9 only. When the requested host is refused for a drain, a capacity reading or full unit slots, placement
+  judges every advertising host under the request's own bars and names the host it gave up. A read-only or strict
+  request stays on its host. The other criteria of the ticket are not claimed here.
+context:
+  ac_binding_provenance:
+    dod-omn21470-requested-host-falls-through:
+      - label: AC9
+        criterion_hash: "992d690432165bcf02bae0159de8b3d1314bbfd9b9f8c3695364b181b08a787e"
+        proposed_by: "lane=q-pinfall21470-1645"
+        accepted_by: "lane=q-rd9520-2046"
+        accepted_at: "2026-12-28T20:52:29Z"
+delivers: [AC9]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn21470-requested-host
+    statement: A requested host is a preference unless the request is read-only or strict.
+    acceptance:
+      - id: AC9
+        statement: "AC9: isolated: a placement request whose requested host is refused for a drain, a capacity reading or full unit slots is judged against the other hosts under the same bars and placed on an eligible one, the answer naming the host it replaced; a read-only request for one host stays on that host -- falsifier: a test under tests/nodes/node_lab_placement_compute with a draining requested host and one eligible other host is answered refused at the merge base and placed on the other host with this change"
+evidence_requirements:
+  - kind: tests
+    description: Run the requested-host fall-through tests.
+    command: uv run --frozen pytest tests/nodes/node_lab_placement_compute/test_pinned_host_refused_falls_through_omn21470.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn21470-requested-host-falls-through
+    description: A refused requested host is replaced under the same bars; a read-only request is not moved.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_placement_compute/test_pinned_host_refused_falls_through_omn21470.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn21470-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      fall-through from a refused requested host.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_placement_compute/handlers/handler_lab_pool_place.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'requested_overflowed' > /dev/null"
+        cwd: .
+  - id: dod-omn21470-integration-proof
+    description: Run the placement node tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21470 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_placement_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .

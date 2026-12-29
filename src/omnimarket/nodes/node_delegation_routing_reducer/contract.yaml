@@ -206,6 +206,10 @@ db_io:
 # of the root's file. How old a copy may be is its stale_after_s (int, seconds) in the machine's keep list record.
 delegation_routing:
   store_snapshot_root: ~/.local/state/onex/overlay-store
+  # OMN-18925: backend ids (list of str). A run naming one is picked, by load, among the spread peers and stand-ins
+  # that serve the same model, as an unnamed run is. Any other named backend takes the run itself.
+  shared_when_named:
+    - local-coder
 
 config:
   BIFROST_CONTRACT_PATH:

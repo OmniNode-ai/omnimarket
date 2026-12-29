@@ -10,10 +10,19 @@ summary: >-
   AC4 is a reading of a version 2 job on a lab host after the launch text calls the command.
   AC6 adds the must-fail control: an added evidence item that passes on the merge base is NOT-READY.
   AC7 runs the criteria-drift judge against the live ticket, so the drift the hand-off refuses is named before the push.
-delivers: ["AC7"]
+  AC10 runs the handler routing test before the hand-over when a change touches a node contract.
+delivers: ["AC10"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28204-routing-test-listed:
+      - label: "AC10"
+        criterion_hash: "911377850b8a7471ac8d3e078326a7f322af12fd37780352154cb557101837e4"
+        proposed_by: "lane=q-handover28204-0638"
+        accepted_by: "lane=q-rd9584-0831"
+        accepted_at: "2026-12-29T15:58:58Z"
 requirements:
   - id: "req-omn28204-handover-check"
     statement: >-
@@ -31,6 +40,8 @@ requirements:
         statement: "AC6: an evidence item the change adds whose tests pass on the merge base answers NOT-READY naming the item -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k passes_at_base`"
       - id: "AC7"
         statement: "AC7: a change whose contract would be refused for criteria drift at hand-off answers NOT-READY from the hand-over check before the push, naming the labels -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k criteria_drift_before_push`"
+      - id: "AC10"
+        statement: "AC10: isolated: for a change that touches a handler contract the hand-over check runs tests/test_handler_routing_boot_resolvable.py and answers NOT-READY when it is red -- falsifier: uv run pytest tests/nodes/node_rsd_handover_check_effect/test_boot_resolvable_listed_omn28204.py -q --no-cov fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -92,6 +103,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect -q --no-cov -p no:randomly -k criteria_drift_before_push"
+        cwd: "."
+  - id: "dod-omn28204-routing-test-listed"
+    description: >-
+      A change to a node contract that turns the handler routing test red answers NOT-READY naming that test; a change
+      to no node contract does not run it.
+    source: "manual"
+    binds_ac: ["AC10"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect/test_boot_resolvable_listed_omn28204.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28204-integration-proof"
     description: >-

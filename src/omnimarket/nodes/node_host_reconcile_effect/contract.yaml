@@ -16,9 +16,16 @@ node_version:
   major: 1
   minor: 0
   patch: 0
-description: Host-local reconciliation with content-proven surfaces and dispatch floor eligibility. A unit installed
+description: >-
+  Host-local reconciliation with content-proven surfaces and dispatch floor eligibility. A unit installed
   from a branch checkout is re-rendered onto the canonical clone once the branch's change is on the dev branch, and a
   drift line names each unit still on another tree with the merged changes it lacks (OMN-22171).
+  A clone on the host's clone list whose history is cut short is made whole under the clone sync lock;
+  any other cut folder is named and left alone. The repair moves no branch, remote branch, tag, HEAD,
+  index, worktree or working file and writes no FETCH_HEAD. Only these may differ afterwards: the cut
+  mark .git/shallow, the history under .git/objects (with Git's own maintenance files there) and the
+  two clone sync lock files. A git process that takes no lock is not held out: the run reads the clone
+  back after its fetch and refuses by name when the history is not whole (OMN-18984).
 retirement:
   retired_repositories:
   - onex_change_control

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from omnibase_core.models.event_bus.model_run_node_hosted import ModelRunNodeHosted
 
+from tests.shipped_stack_guard import shipped_stack_guard
 from tests.unit.nodes.node_onex_setup_effect.test_onex_setup_model_step import (
     home,
     recorder,
@@ -23,7 +24,14 @@ from tests.unit.nodes.node_onex_setup_effect.tui_parts import (
     tasks_begin_at_once,
 )
 
-__all__ = ["home", "monkeypatch", "recorder", "server", "tasks_begin_at_once"]
+__all__ = [
+    "home",
+    "monkeypatch",
+    "recorder",
+    "server",
+    "shipped_stack_guard",
+    "tasks_begin_at_once",
+]
 
 
 def _delivery_not_required(node_id: str, state_root: Path) -> None:

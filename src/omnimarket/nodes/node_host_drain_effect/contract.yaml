@@ -15,7 +15,10 @@ description: >
   and the lanes it names, two advertisements of one window) and every host read the overlay declares (its model servers,
   an argv that prints a count) read 0, and the mark outlives the verb's process because the host's serve process holds it
   and advertises it on every beat. The mark is on the bus where every launcher and the lab fill read it; no machine keeps a
-  drain state of its own and no file holds one. Anything unread, any count above 0, a mark held in memory or a host with
+  drain state of its own and no file holds one. A serve takes the mark only from its own lane's bus, so a deployment whose
+  hosts serve on more than one lane names the others in the bus block's also_lanes: the command is written to each, and the
+  host reads draining only when every lane reads the mark; its units, lane names and guard hold are read over every
+  lane as well, and a lane that cannot be read leaves the count unreadable (OMN-28167). Anything unread, any count above 0, a mark held in memory or a host with
   no host read is NOT SAFE, and an unreadable count is never a measured zero. A host held by its own guard (heat, memory,
   swap, slots: its advertisement carries a capacity refusal) reads HELD, which is neither a failure nor SAFE.
   The idle-only runner stop first sets the runner's host draining and reads it back, so no start is admitted
@@ -53,6 +56,22 @@ runner_stop_handler:
     module: omnimarket.nodes.node_host_drain_effect.handlers.handler_idle_runner_stop
     input_model: omnimarket.nodes.node_host_drain_effect.models.model_host_drain.ModelIdleRunnerStopRequest
     output_model: omnimarket.nodes.node_host_drain_effect.models.model_host_drain.ModelIdleRunnerStopResult
+
+# The bus profile's store is built by its own handler: one store per bus lane the hosts serve on.
+lane_stores_handler:
+  handler:
+    name: HandlerDrainLaneStores
+    module: omnimarket.nodes.node_host_drain_effect.handlers.handler_drain_lane_stores
+    input_model: omnimarket.nodes.node_host_drain_effect.models.model_drain_lane_stores.ModelDrainLaneStoresRequest
+    output_model: omnimarket.nodes.node_host_drain_effect.models.model_drain_lane_stores.ModelDrainLaneStores
+
+# The node subscribes to no topic: a person or a lane runs its command line.
+lab_proof_surface:
+  runs_by: command
+  reason: "A person or a lane runs one drain, undrain or status from a shell; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host: the verb against serving hosts on in-memory buses"
+    host_classes: [lab]
 
 handler_routing:
   routing_strategy: operation_match

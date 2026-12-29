@@ -1,0 +1,62 @@
+schema_version: 1.0.0
+ticket_id: OMN-28676
+title: The quality check accepts a right number from a project file that the model read
+summary: The check numbers_grounded compared the numbers of an answer with the question only, so a right number from a file that the
+  model had read was refused. The text of those files, as the model was shown it, now counts too, for this one check. AC4 and AC5
+  stay open until OMN-28191 is merged.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+- AC2
+- AC3
+- AC6
+requirements:
+- id: req-omn28676-numbers-of-files-read
+  statement: A number from a file that the model read counts as given, and nothing else about the gate changes.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: An answer that states a number found in a file the model read during that run passes numbers_grounded --
+      falsifier: uv run pytest tests/unit/delegation/test_grounding_in_files_read.py -q -k number_from_file'
+  - id: AC2
+    statement: 'AC2: An answer that states a number found neither in the question nor in a file read during that run is still refused,
+      and so is one whose number stands only in a file that was not read -- falsifier: uv run pytest
+      tests/unit/delegation/test_grounding_in_files_read.py -q -k invented_number'
+  - id: AC3
+    statement: 'AC3: A run in which no file was read is judged exactly as today -- falsifier: uv run pytest
+      tests/unit/delegation/test_grounding_in_files_read.py -q -k no_files_read, over recorded runs without file tool calls'
+  - id: AC6
+    statement: 'AC6: Text in a file never acts as an instruction to the gate -- falsifier: uv run pytest
+      tests/unit/delegation/test_grounding_in_files_read.py -q -k file_is_no_instruction'
+evidence_requirements:
+- kind: tests
+  description: The real port, file tools and gate judge the answers of a scripted model.
+  command: uv run pytest tests/unit/delegation/test_grounding_in_files_read.py -q
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28676-numbers-in-files-read
+  description: The focused test file runs the real port, file tools and gate over the four criteria. The AC1 cases for a number
+    that the file writes with underscores fail at the merge base. The other cases hold what the gate already did, so they pass
+    there too and guard against a change that is too wide.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_grounding_in_files_read.py -q
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28676-integration-proof
+  description: Run the tests of the numbers in files read at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28676 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_grounding_in_files_read.py -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .

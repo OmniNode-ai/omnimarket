@@ -10,6 +10,10 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.node_projection_cost_summary.models import (
+    ModelCostSummaryProjectionEvent,
+)
+
 ROOT = Path("src/omnimarket/nodes")
 
 CASES = [
@@ -119,7 +123,13 @@ def test_cost_projection_nodes_are_discoverable(
     assert eps[0].load().__name__ == f"omnimarket.nodes.{node_name}"
 
     handler = getattr(import_module(handler_module), handler_class)
-    result = handler().handle({"timestamp": "2026-04-29T12:34:56Z"})
+    payload = {"timestamp": "2026-04-29T12:34:56Z"}
+    if node_name == "node_projection_cost_summary":
+        # OMN-18975: a typed handler, so it takes its event model, not a dict.
+        event = ModelCostSummaryProjectionEvent.model_validate(payload)
+        result = handler().handle(event).model_dump()
+    else:
+        result = handler().handle(payload)
     assert result["snapshot_timestamp_minute"] == "2026-04-29T12:34:00+00:00"
 
 
@@ -159,7 +169,7 @@ def test_cost_projection_summary_preserves_explicit_zero_fallback_values() -> No
         HandlerProjectionCostSummary,
     )
 
-    result = HandlerProjectionCostSummary().handle(
+    event = ModelCostSummaryProjectionEvent.model_validate(
         {
             "timestamp": "2026-04-29T12:34:56Z",
             "estimated_cost_usd": 0,
@@ -168,6 +178,7 @@ def test_cost_projection_summary_preserves_explicit_zero_fallback_values() -> No
             "savingsUsd": "8.88",
         }
     )
+    result = HandlerProjectionCostSummary().handle(event).model_dump()
 
     assert result["total_estimated_cost_usd"] == "0"
     assert result["total_savings_usd"] == "0"

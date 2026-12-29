@@ -990,9 +990,10 @@ def _pull(
     }
 
 
-def _pr_heads_exchange(limit: int) -> JsonExchange:
+def _pr_heads_exchange(limit: int, *, head: str = "") -> JsonExchange:
+    narrowed = f"&head={head}" if head else ""
     return JsonExchange(
-        get(f"{_BASE}/pulls?state=all&per_page={limit}"),
+        get(f"{_BASE}/pulls?state=all{narrowed}&per_page={limit}"),
         json_response(
             [
                 _pull(12, head=HEAD, ref="jonah/omn-1-open", state="open"),
@@ -1032,7 +1033,7 @@ def test_pr_heads_narrows_to_a_branch_or_a_head() -> None:
         _req(
             EnumGithubGatewayOperation.PR_HEADS, limit=50, branch="jonah/omn-1-merged"
         ),
-        [_pr_heads_exchange(50)],
+        [_pr_heads_exchange(50, head="OmniNode-ai%3Ajonah%2Fomn-1-merged")],
     )
     assert isinstance(by_branch, ModelPrHeadsResult)
     assert [pr.number for pr in by_branch.prs] == [11]

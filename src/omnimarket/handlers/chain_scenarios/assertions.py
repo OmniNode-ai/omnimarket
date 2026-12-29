@@ -49,8 +49,7 @@ def _value_at(value: object, path: str) -> object:
 def _same_json(found: object, stated: object) -> bool:
     """Whether two JSON values have the same type and value at every depth.
 
-    As in JSON Schema equality, a boolean is not a number, and every number is one
-    type compared by its mathematical value, so 1 and 1.0 are the same number.
+    Keep booleans distinct from numbers and compare 1 and 1.0 equally.
     """
     if isinstance(found, bool) or isinstance(stated, bool):
         return found is stated
@@ -62,7 +61,7 @@ def _same_json(found: object, stated: object) -> bool:
         )
     if isinstance(stated, (list, tuple)):
         return (
-            isinstance(found, (list, tuple))
+            isinstance(found, type(stated))
             and len(found) == len(stated)
             and all(map(_same_json, found, stated))
         )

@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-26423
+title: "A pull request head lookup for one branch asks GitHub for that head branch"
+summary: >-
+  The gateway's pr_heads read listed pull requests of every state up to its limit, at most 300, and filtered by branch
+  afterwards, so a branch whose pull request was older than those was missed and the answer was cut. With a branch the
+  list request now names the head (owner:branch). The answer keeps its shape. A fork's branch of the same name is no
+  longer listed by a branch lookup. AC1, AC2, AC3 and AC4 are not delivered by this change.
+delivers: [AC5]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26423-pr-heads-by-head-branch
+    statement: A pr_heads read for one branch is complete however many pull requests the repository has.
+    acceptance:
+      - id: AC5
+        statement: "AC5: isolated: a pull request head lookup for one branch asks GitHub for that head branch, so a repository with more than 300 pull requests still answers it complete -- falsifier: a test under tests/unit that gives the pr_heads read 400 pull requests whose only match is the oldest returns that match with truncated false; it fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: The pr_heads read finds the oldest of 400 pull requests by its head branch.
+    command: uv run pytest tests/unit/nodes/node_github_repo_gateway_effect/test_pr_heads_by_head_branch.py -q --no-cov -n 0
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26423-pr-heads-by-head-branch
+    description: >-
+      Over 400 pull requests whose only match is the oldest, the read returns that match with truncated false. The two
+      branch cases of this file fail at the merge base.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_github_repo_gateway_effect/test_pr_heads_by_head_branch.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn26423-deploy-probe
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's pr_heads
+      read passes the request's branch to the list request, which the merge base does not. It binds no criterion.
+    source: manual
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: command
+        check_value: "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_github_repo_gateway_effect/read_operations.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"head=request.branch,\" > /dev/null'"
+        cwd: .
+  - id: dod-omn26423-integration-proof
+    description: Run the pr_heads branch tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26423 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_github_repo_gateway_effect/test_pr_heads_by_head_branch.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
