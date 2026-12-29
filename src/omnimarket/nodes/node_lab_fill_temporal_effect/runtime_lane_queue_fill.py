@@ -8,7 +8,8 @@ queue-place     place each leased line with the remote-lane runner and settle it
                 not answer holds the line (OMN-28304)
 queue-load      load queue lines from a file, or ``-`` for stdin, each brief carrying a ``Read at: <ISO UTC>`` line, and store
                 the load time; ``--held`` stores them without making them placeable until ``--until`` (a time with a UTC
-                offset), for ``--reason``; it is refused without both. A line the runner's brief check is sure
+                offset), for ``--reason``; it is refused without both. A held load replaces the work only of a job it can hold
+                (or a refused one); any other is named not loaded with its state. A line the runner's brief check is sure
                 to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
                 stored, then exit 65. A brief with ``priority: P0`` on a line of its own goes before every line without it.
                 A line continuing a pull request takes its ``proves:`` labels from the ``delivers`` list of the contract
@@ -1656,6 +1657,12 @@ class _Stored(NamedTuple):
     not_loaded: list[ModelLineRefusal]
 
 
+def _job_state(row: Mapping[str, Any] | None) -> str:
+    """The word a refusal of a load names a job's state by."""
+    state = str((row or {}).get("state") or "queued")
+    return "started" if state != STATE_DONE and _row_taken(row) else state
+
+
 def _store_lines(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -1663,15 +1670,15 @@ def _store_lines(
     now: Callable[[], datetime],
     lines: Mapping[str, str],
     seen: Mapping[str, Mapping[str, Any] | None],
-    held: bool,
     hold: Mapping[str, str] | None,
 ) -> _Stored:
     """Store each job in one write over one read of it: whole, or not at all.
 
     Any claim, start, close, hold or other load between the read and the write changes a row the write is over, so
     the job is read and judged again. A line that changes a claimed job's delivers list is refused and that job's line
-    ends ``needs-split``. A job that another holds and one claimed since the load first looked (``seen``) are not
-    loaded and keep their text, list and start time; a later load decides anew."""
+    ends ``needs-split``. A job that another holds, one claimed since the load first looked (``seen``) and, under a
+    held load, one that cannot be held keep their text, list and start time and are answered ``NOT-LOADED`` with their
+    state."""
     stored = _Stored({}, [], [])
     holder = f"{LOADER_PREFIX}{_stamp(now())}-{uuid.uuid4().hex}"
     loaded = _stamp(now())
@@ -1679,12 +1686,13 @@ def _store_lines(
         cells = raw.split("\t")
         ticket, wanted = cells[1], delivers_of(cells[5].replace("\\n", "\n"))
         left = f"{lane} kept changing while this load ran"
+        fix = "load it again later"
         refusal = ""
         wrote = False
         for _ in queue.attempts():
             job = queue.read_job(lane, DELIVERS_PREFIX + lane, LOADED_AT_PREFIX + lane)
             if other := queue.load_holder(job.row):
-                left = f"{lane} is held by {other}"
+                left = f"{lane} is held by {other} (state {_job_state(job.row)})"
                 break
             state = (job.row or {}).get("state")
             # Work that is missing is stored as new, unless the job is closed or a lane has it.
@@ -1696,7 +1704,7 @@ def _store_lines(
                     and _row_claimed(config, queue, lane, job.row, env, now())
                 )
             ):
-                left = f"{lane} is closed or claimed and has no stored work"
+                left = f"{lane} is closed or claimed and has no stored work (state {_job_state(job.row)})"
                 break
             have = _delivers_in(job.listed, job.text)
             if (
@@ -1714,13 +1722,26 @@ def _store_lines(
                     refusal = reason
                     break
             elif _taken_since(seen.get(lane), job.row):
-                left = f"{lane} was claimed while this load ran"
+                left = f"{lane} was claimed while this load ran (state {_job_state(job.row)})"
                 break
             else:
-                # A held load never replaces stored work, and a list left unset is read from the work beside it.
-                keep = job.text is not None and (held or job.listed == LIST_UNSET)
+                # A list left unset is read from the work beside it, which stays.
+                keep = job.text is not None and job.listed == LIST_UNSET
                 text = str(job.text) if keep else raw
-                listed = json.dumps(list(delivers_of(_brief_in(text))))
+                wanted = delivers_of(_brief_in(text))
+                # A held load writes other work only over a job it can leave held.
+                if (
+                    hold is not None
+                    and (job.text, have) != (text, wanted)
+                    and not queue.takes_hold(job, hold)
+                ):
+                    left = (
+                        f"{lane} cannot be held and keeps its stored work "
+                        f"(state {_job_state(job.row)})"
+                    )
+                    fix = "to replace its work, load it without --held"
+                    break
+                listed = json.dumps(list(wanted))
                 if queue.load_job(lane, job, text, listed, loaded, hold):
                     wrote = True
                     break
@@ -1732,9 +1753,7 @@ def _store_lines(
             )
             ended_appender(config, env, now)(lane, ticket, NEEDS_SPLIT)
         else:
-            reason = (
-                f"NOT-LOADED: {left}; this load leaves it as it is; load it again later"
-            )
+            reason = f"NOT-LOADED: {left}; this load leaves it as it is; {fix}"
             stored.not_loaded.append(
                 ModelLineRefusal(lane=lane, ticket=ticket, reason=reason)
             )
@@ -2014,7 +2033,7 @@ def load_text(
     lines, patched = _refuse_patch_delivers(at_base[0], lines)
     refused = (*corrected.refused, *refused, *doubled, *patched)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
-    done = _store_lines(config, queue, env, now, lines, seen, held, hold)
+    done = _store_lines(config, queue, env, now, lines, seen, hold)
     lines = done.lines
     added = queue.enqueue(lines)
     stored = sum(queue.document(lane) is not None for lane in lines)

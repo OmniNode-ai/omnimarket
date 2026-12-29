@@ -273,6 +273,11 @@ class HandlerFloorFillWorkQueue:
             loaded_at,
         )
 
+    def takes_hold(self, read: ModelJobRead, hold: Mapping[str, str]) -> bool:
+        """Whether a held load of the job read leaves it held, or it is a refused one, which nothing places."""
+        row = self._row_after_load(read.row, hold, new=read.text is None)
+        return row.get("state") in (STATE_HELD, STATE_REFUSED)
+
     def refuse_job(
         self, read: ModelJobRead, placer: str, reason: str, listed: str
     ) -> bool:
@@ -326,7 +331,8 @@ class HandlerFloorFillWorkQueue:
     ) -> Mapping[str, Any]:
         """The lease row a loaded job is left with. An ended lease of a loader that never started it is no lease.
 
-        A job whose work was missing (``new``) is stored as new, so a held load holds it."""
+        A held load holds a job that is held, released or delayed and was never sent. A job whose work was missing
+        (``new``) is stored as new, so a held load holds it."""
         left = (
             row is not None
             and row.get("state") == STATE_LEASED
@@ -341,9 +347,11 @@ class HandlerFloorFillWorkQueue:
             if row is not None and left
             else {}
         )
-        if hold is not None and (
-            fresh or new or (row or {}).get("state") == STATE_HELD
-        ):
+        state = (row or {}).get("state")
+        queued = state == STATE_HELD or (
+            state == STATE_RELEASED and "started_at" not in (row or {})
+        )
+        if hold is not None and (fresh or new or queued):
             # A delay the row already waits out stays: the end of the hold does not end it.
             gate = {k: row[k] for k in ("not_before",) if row and k in row}
             return {**_carried(row), **gate, **hold}

@@ -342,16 +342,26 @@ def test_delivers_corrected_one_write_stalled_load_leaves_one_whole_job(
     assert answer.get("not_loaded", []) == ([LANE] if said == "not-loaded" else [])
 
 
-# Hand-worked end of an undisturbed load of AC2: a held load over stored work adds the hold and keeps the work.
+# Hand-worked end of an undisturbed load of AC2: a held load over a queued job takes the given work and holds it.
 UNDISTURBED = {
     ("new", "plain"): _job(AC2),
     ("new", "held"): _job(AC2, HOLD),
     ("stored", "plain"): _job(AC2),
-    ("stored", "held"): _job(AC1, HOLD),
+    # A held load of a job nobody has leased takes the text it is given.
+    ("stored", "held"): _job(AC2, HOLD),
 }
 
 
-@pytest.mark.parametrize(("seeded", "kind"), UNDISTURBED)
+@pytest.mark.parametrize(
+    ("seeded", "kind"),
+    UNDISTURBED,
+    ids=[
+        "new-plain",
+        "new-held",
+        "stored-plain",
+        "stored-held-takes-the-given-text",
+    ],
+)
 def test_delivers_corrected_one_write_killed_at_any_call_then_loaded_again(
     doors: Doors, seeded: str, kind: str
 ) -> None:
@@ -382,6 +392,174 @@ def test_delivers_corrected_one_write_killed_at_any_call_then_loaded_again(
         assert (code, answer["stored_names"]) == (0, [LANE]), (at, answer)
         assert _whole(door) == UNDISTURBED[(seeded, kind)], (at, _whole(door))
         assert door.queue.lease(LANE, "run-1") is (kind == "plain"), at
+
+
+# The state table: every state a stored job can have, times a load and a held load of it.
+NOTED = "note: corrected"
+
+
+def _given(change: str) -> str:
+    """The line a load is given over a stored AC1 job: the same line, the same list in another text, or another list."""
+    label = "AC2" if change == "list" else "AC1"
+    line = _line(label)
+    if change != "text":
+        return line
+    return line.replace(f"proves: {label}", f"proves: {label}\\n{NOTED}")
+
+
+def _lease(door: _Door) -> None:
+    assert door.queue.lease(LANE, "run-1")
+
+
+def _start(door: _Door) -> None:
+    _lease(door)
+    assert door.queue.mark_started(LANE, "run-1")
+
+
+def _delay(door: _Door) -> None:
+    _lease(door)
+    assert door.queue.release(LANE, "run-1", "later", delay_seconds=10**9)
+
+
+def _lapsed(prepare: Callable[[_Door], None]) -> Callable[[_Door], None]:
+    def run(door: _Door) -> None:
+        prepare(door)
+        _lapse(door)
+
+    return run
+
+
+def _reopened(door: _Door) -> None:
+    _take(door, finish=True)
+    assert door.queue.reopen(LANE, "claimed, then ended", keep_start=True)
+
+
+def _left_by_a_loader(door: _Door) -> None:
+    _seed(door, ROW_KEY, LOADER)
+
+
+def _unlisted(door: _Door) -> None:
+    read = door.store.load(LIST_KEY)
+    assert door.store.compare_and_set(
+        LIST_KEY, read.version, read.version + 1, json.dumps("null")
+    )
+
+
+# A state: how a stored AC1 job reaches it, and the word a refusal names it by.
+STATES: dict[str, tuple[Callable[[_Door], None] | None, str]] = {
+    "absent": (None, ""),
+    "queued": (lambda _: None, "queued"),
+    "unlisted": (_unlisted, "queued"),
+    "held": (
+        lambda door: _other_load(
+            "AC1", ("--held", "--reason", "old", "--until", "2999-01-01T00:00:00Z")
+        )(door),
+        "held",
+    ),
+    "released": (_give_back, "released"),
+    "delayed": (_delay, "released"),
+    "left-by-a-loader": (_left_by_a_loader, "leased"),
+    "leased": (_lease, "leased"),
+    "lease-ended": (_lapsed(_lease), "leased"),
+    "started": (_lapsed(_start), "started"),
+    "reopened": (_reopened, "started"),
+    "done": (lambda door: _take(door, finish=True), "done"),
+    "refused": (_close, "refused"),
+}
+# The states a held load can leave held; a refused job is one nothing places. Any other keeps its text under a held load.
+TAKES_A_HOLD = ("absent", "queued", "unlisted", "held", "released", "delayed")
+TAKES_A_HOLD += ("left-by-a-loader", "refused")
+# A lane has these: another list ends their line.
+CLAIMED = ("started", "reopened", "done")
+
+
+def _outcome(state: str, kind: str, change: str) -> str:
+    if state == "leased":
+        return "kept"
+    if state in CLAIMED and change == "list":
+        return "split"
+    if kind == "held" and state not in TAKES_A_HOLD and change != "same":
+        return "kept"
+    return "stored"
+
+
+CELLS = [
+    (state, kind, change)
+    for state in STATES
+    for kind in ("load", "held")
+    for change in ("same", "text", "list")
+    # A list left unset keeps the stored work: test_delivers_corrected_one_write_unset_list_is_read_from_the_kept_work
+    if not (state == "unlisted" and change != "same")
+    and not (state == "absent" and change != "list")
+]
+
+
+@pytest.mark.parametrize(
+    ("state", "kind", "change"), CELLS, ids=["-".join(cell) for cell in CELLS]
+)
+def test_delivers_corrected_one_write_load_truth_table(
+    state: str, kind: str, change: str, doors: Doors
+) -> None:
+    """A job is named stored only when the text and the list stored now are the ones given."""
+    prepare, word = STATES[state]
+    door = doors()
+    if prepare is not None:
+        assert _load(door, "AC1")[0] == 0
+        prepare(door)
+    old_text, old_list = door.queue.document(LANE), _listed(door)
+    old_row = door.queue.row(LANE)
+    line = _given(change)
+    code, answer = door.load(line, held=HELD if kind == "held" else ())
+    text, listed, row = door.queue.document(LANE), _listed(door), door.queue.row(LANE)
+    given_text, given_list = (
+        line.rstrip("\n"),
+        delivers_of(line.split("\t")[5].replace("\\n", "\n")),
+    )
+    said = LANE in answer["stored_names"]
+    assert not said or (text, listed) == (given_text, given_list), (
+        "named stored, not stored"
+    )
+    expected = _outcome(state, kind, change)
+    assert (code == 0, said) == (expected == "stored",) * 2, answer
+    if expected == "stored":
+        if kind == "held" and state in TAKES_A_HOLD and state != "refused":
+            assert (row or {}).get("state") == "held", row
+            assert (row or {}).get("reason") == "wait", row
+            for carried in ("not_before", "attempts") if state == "delayed" else ():
+                assert (row or {})[carried] == (old_row or {})[carried], carried
+            assert not door.queue.lease(LANE, "run-2")
+        elif state == "left-by-a-loader":
+            assert row is None
+        else:
+            assert row == old_row
+        return
+    assert (text, listed) == (old_text, old_list)
+    reason = answer["refused"][0]["reason"]
+    if expected == "split":
+        assert reason.startswith("needs-split: q-a claimed"), reason
+        assert (row or {}).get("state") == "refused", row
+        return
+    assert answer["not_loaded"] == [LANE]
+    assert f"(state {word})" in reason, reason
+    assert row == old_row
+
+
+def test_delivers_corrected_one_write_load_truth_claimed_delayed_job_keeps_its_delay(
+    doors: Doors, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A claimed job that waits out a delay refuses another list and keeps its row, so the delay stays."""
+    door = _stored_job(doors)
+    _delay(door)
+    claimed = fill.ModelLaneRows(frozenset(), frozenset())._replace(
+        claimed=frozenset({LANE})
+    )
+    monkeypatch.setattr(fill, "_recent_lanes", lambda *_: claimed)
+    row = door.queue.row(LANE)
+    code, answer = _load(door, "AC2")
+    assert code != 0, answer
+    assert answer["refused"][0]["reason"].startswith("needs-split: q-a claimed")
+    assert door.queue.row(LANE) == row, "the delay the job waits out is gone"
+    assert _listed(door) == AC1
 
 
 def _unknown_outcome(door: _Door) -> None:
