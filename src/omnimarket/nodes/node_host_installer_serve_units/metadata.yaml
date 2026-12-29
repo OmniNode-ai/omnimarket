@@ -18,7 +18,7 @@ dependencies:
   - "pydantic>=2.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
-tags: ["install", "systemd", "lab-work", "serve", "effect"]
+tags: ["install", "systemd", "lab-work", "serve", "volume", "effect"]
 pack: "install"
 display_name: "Host Installer Serve Units"
 node_role: "effect"

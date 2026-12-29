@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "node": "node_node_frame_compute",
+  "receipts": [
+    {
+      "case_name": "golden_compute_protocol_writes_frame",
+      "case_hash": "71e19aee2984a928ce19864265bca8b2bad0e7822160fa448b1658bde59c0119",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "golden_compute_protocol_writes_frame",
+      "case_hash": "71e19aee2984a928ce19864265bca8b2bad0e7822160fa448b1658bde59c0119",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    },
+    {
+      "case_name": "error_protocol_name_not_in_source_is_refused",
+      "case_hash": "afbe8c8058402b5e197e785010beeeeba86cdb3bf2c6995ed580d2bcd526cf2c",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "error_protocol_name_not_in_source_is_refused",
+      "case_hash": "afbe8c8058402b5e197e785010beeeeba86cdb3bf2c6995ed580d2bcd526cf2c",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    }
+  ]
+}
