@@ -10,6 +10,32 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28714-accepted:
+      - label: AC1
+        criterion_hash: "b48b1b92850b50c2b8ce6948d3da11c0dfe15d3fdb49dd31324e5c55e672e2da"
+        proposed_by: "lane=q-rsd-infrahomebuild-0725"
+        accepted_by: "lane=q-rsd-infrahomereader-0900"
+        accepted_at: "2026-12-29T14:29:03Z"
+    dod-omn28714-refused:
+      - label: AC2
+        criterion_hash: "59288b9472c0353260c10dde670c7c573b61eaa09d8543161958afd18defd048"
+        proposed_by: "lane=q-rsd-infrahomebuild-0725"
+        accepted_by: "lane=q-rsd-infrahomereader-0900"
+        accepted_at: "2026-12-29T14:29:03Z"
+    dod-omn28714-unchanged:
+      - label: AC3
+        criterion_hash: "d23ee1e9094e2d12a2222de1f9fe73ac49980336c155cd40a508073ca0b29c24"
+        proposed_by: "lane=q-rsd-infrahomebuild-0725"
+        accepted_by: "lane=q-rsd-infrahomereader-0900"
+        accepted_at: "2026-12-29T14:29:03Z"
+    dod-omn28714-own-handle:
+      - label: AC1
+        criterion_hash: "b48b1b92850b50c2b8ce6948d3da11c0dfe15d3fdb49dd31324e5c55e672e2da"
+        proposed_by: "lane=q-rsd-infrahomebuild-0725"
+        accepted_by: "lane=q-rsd-infrahomereader-0900"
+        accepted_at: "2026-12-29T14:29:03Z"
 requirements:
   - id: req-omn28714-shared-handler
     statement: A shared handler needs a matching declaration in its own package and a working handle method.
