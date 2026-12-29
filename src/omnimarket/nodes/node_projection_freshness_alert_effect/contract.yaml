@@ -11,6 +11,8 @@ description: >
   through the canonical Slack publisher. A zero demand minimum keeps the hook
   alarm active when the runtime hosting both hook and work projections is down.
   Unreadable sources produce UNKNOWN findings on the terminal event and ERROR logs.
+  A table that a node contract declares a write for, that got no new row within
+  the stored bound while its writer received records or had no consumer, alerts.
   OMN-26435 adds a done-items coverage check: done events older than its threshold with no done_items row alert; refused ledger rows make an otherwise covered result UNKNOWN, never hide an alarm.
 
 handler:
@@ -69,6 +71,16 @@ coverage_checks:
     # A rolling window: for one lookback after the done-items writer first
     # reaches a lane, done events from before it can alarm unless it backfills.
     lookback_seconds: 86400
+
+# Every table a node contract declares a write for is graded from those
+# declarations. The bound and the read timeout live in the settings store record
+# named here; with no record every table is UNKNOWN and nothing else is read.
+# writer_group_name is the group segment a standalone projection writer joins
+# under, {writer} being the node name without node_ and projection_ with hyphens.
+declared_table_check:
+  settings_overlay_id: projection_declared_table_silence
+  database_ref: application
+  writer_group_name: "omnimarket-projections.{writer}-writer"
 
 db_io:
   db_tables:
@@ -150,12 +162,16 @@ dod_evidence:
   - test: tests/test_omn26435_done_items_coverage_real_postgres.py::test_unprojected_old_done_event_reads_back_stale
     description: "Against real Postgres the coverage reader counts an unprojected done event and classifies STALE"
 
+  - test: tests/test_omn19513_declared_table_silence.py::test_silent_table_with_records_raises_one_alert
+    description: "A declared table with records on its writer's topics and no recent row publishes one alert naming table, writer and last write"
+
 dependencies:
   packages:
     - "omnibase_core>=0.39.0"
     - "pyyaml>=6.0"
     - "pydantic>=2.0"
     - "psycopg2-binary>=2.9"
+    - "aiokafka>=0.11.0"
 
 metadata:
   transport_type: kafka
