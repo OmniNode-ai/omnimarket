@@ -23,6 +23,9 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from omnimarket.handlers import ledger_row_grammar as grammar
 from omnimarket.handlers.work_ledger_query_topics import work_ledger_query_max_window
 from omnimarket.models.model_reading import ModelLedgerEvidenceRow
+from omnimarket.nodes.node_reading_writer_effect.handlers.handler_append_outcome import (
+    HandlerAppendOutcome,
+)
 from omnimarket.nodes.node_reading_writer_effect.overlay import (
     ModelCommandLedgerReadRoute,
     ModelFileLedgerReadRoute,
@@ -31,6 +34,7 @@ from omnimarket.nodes.node_reading_writer_effect.overlay import (
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ModelAppendOutcome,
+    ModelAppendRun,
     ModelLedgerQuery,
     ModelLedgerRead,
     ProtocolLedgerBatchRowSource,
@@ -443,37 +447,8 @@ def stamp_request_cell(rows: str, request_id: str) -> str:
     return "".join(lines)
 
 
-def _refusal_text(done: subprocess.CompletedProcess[str]) -> str:
-    """Why the append command refused: the receipt it printed on stdout, else the stderr tail.
-
-    The command prints its refusal as one JSON receipt on stdout and writes only diagnostics
-    to stderr, so the reason is the receipt's message and never the stderr tail alone.
-    """
-    last = done.stdout.strip().splitlines()[-1:] or [""]
-    try:
-        receipt = json.loads(last[0])
-    except json.JSONDecodeError:
-        receipt = None
-    if isinstance(receipt, dict) and receipt.get("message"):
-        return str(receipt["message"])[:400]
-    return done.stderr[-400:] or "refused-without-reason"
-
-
-_STDERR_TAIL_CHARS = 400
-
-
-def _exit_error_text(done: subprocess.CompletedProcess[str]) -> str:
-    """Why the append command died on an exit nothing else claims: the code, then the stderr tail.
-
-    The scheduled unit logs only this message, so the tail travels with the code: a line such as
-    ``append-command-exit-69: bus: the lane declaration ... does not exist`` names its own cause.
-    The tail is flattened to one line and bounded, so the message stays far inside the model's
-    2000-character limit whatever the command wrote; stderr that says nothing names the code alone.
-    """
-    tail = done.stderr.strip()[-_STDERR_TAIL_CHARS:].replace("\n", " | ")
-    if not tail:
-        return f"append-command-exit-{done.returncode}"
-    return f"append-command-exit-{done.returncode}: {tail}"
+# Built once: the reading keeps nothing between runs, so every appender shares it.
+_APPEND_OUTCOME = HandlerAppendOutcome()
 
 
 class CommandLedgerAppender:
@@ -509,30 +484,21 @@ class CommandLedgerAppender:
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            return ModelAppendOutcome(
-                status="error", message=f"append-command-failed:{type(exc).__name__}"
+            stopped = isinstance(exc, subprocess.TimeoutExpired)
+            run = ModelAppendRun(
+                failure=type(exc).__name__,
+                ended="time_limit" if stopped else "not_started",
+                stdout=getattr(exc, "stdout", None),
+                stderr=getattr(exc, "stderr", None),
             )
-        if done.returncode == 75:
-            return ModelAppendOutcome(status="pending", message="no receipt in time")
-        if done.returncode == 65:
-            return ModelAppendOutcome(status="refused", message=_refusal_text(done))
-        if done.returncode != 0:
-            return ModelAppendOutcome(status="error", message=_exit_error_text(done))
-        last = done.stdout.strip().splitlines()[-1:] or [""]
-        try:
-            receipt = json.loads(last[0])
-        except json.JSONDecodeError:
-            return ModelAppendOutcome(status="error", message="receipt-not-json")
-        status = receipt.get("status") if isinstance(receipt, dict) else None
-        if status in ("accepted", "duplicate", "already-present"):
-            return ModelAppendOutcome(
-                status="duplicate" if status != "accepted" else "accepted",
-                message=str(receipt.get("message", ""))[:300],
+        else:
+            run = ModelAppendRun(
+                returncode=done.returncode,
+                stdout=done.stdout,
+                stderr=done.stderr,
+                ended="exit",
             )
-        return ModelAppendOutcome(
-            status="pending" if status == "pending" else "error",
-            message=f"receipt-status-{status}",
-        )
+        return _APPEND_OUTCOME.handle(run)
 
 
 def _required_env(name: str, environ: Mapping[str, str]) -> str:

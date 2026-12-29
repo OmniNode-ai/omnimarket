@@ -2112,15 +2112,11 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             )
             return True
 
-        session_id = data.get("session_id") or data.get("sessionId") or None
-        timestamp = safe_parse_date(data.get("timestamp"))
+        session_id = data.get("session_id") or data.get("sessionId")
         divergence_detected = bool(
             data.get("divergence_detected")
             if data.get("divergence_detected") is not None
-            else data.get("divergenceDetected") or False
-        )
-        divergence_score = _safe_numeric_str(
-            data.get("divergence_score") or data.get("divergenceScore")
+            else data.get("divergenceDetected")
         )
         primary_latency_ms = _safe_int_or_none(
             data.get("primary_latency_ms") or data.get("primaryLatencyMs")
@@ -2134,16 +2130,16 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         shadow_cost_usd = _safe_numeric_str(
             data.get("shadow_cost_usd") or data.get("shadowCostUsd")
         )
-        divergence_reason = (
-            data.get("divergence_reason") or data.get("divergenceReason") or None
+        divergence_reason = data.get("divergence_reason") or data.get(
+            "divergenceReason"
         )
 
         # OMN-18693 restores the tenant-scoped relation. The explicit UUID
         # value is both the persisted identity and the adapter's RLS GUC, so
         # the policy accepts the write and future replay has attribution.
-        shadow_tenant = str(
-            house_tenant_write_stamp(table=self._table_shadow)["tenant_id"]
-        )
+        shadow_tenant = await self._resolve_write_tenant_uuid(
+            envelope_tenant_identity(data)
+        ) or str(house_tenant_write_stamp(table=self._table_shadow)["tenant_id"])
         await self.db_for(self._table_shadow, operation="write").execute(
             f"""
             INSERT INTO {self._table_shadow} (
@@ -2161,12 +2157,14 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             """,
             correlation_id,
             str(session_id) if session_id else None,
-            timestamp,
+            safe_parse_date(data.get("timestamp")),
             str(task_type),
             str(primary_agent),
             str(shadow_agent),
             divergence_detected,
-            divergence_score,
+            _safe_numeric_str(
+                data.get("divergence_score") or data.get("divergenceScore")
+            ),
             primary_latency_ms,
             shadow_latency_ms,
             primary_cost_usd,

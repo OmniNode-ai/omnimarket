@@ -21,6 +21,9 @@ from omnimarket.models.runtime_proof.model_runtime_proof_close import (
 )
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.models import ModelTicketOutcome
+from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    ModelTicketSelection,
+)
 from tests.nodes.node_sprint_closer_effect import closeout_seam, closer_seam
 from tests.nodes.node_sprint_closer_effect.test_running_image_settings_from_store import (
     RECORD,
@@ -117,7 +120,7 @@ def run(
     assert sources.closeout is not None
     sources.closeout.running.lab_pass = _LabPasses(world.sha, other_sha)
     sources.dod = _Dod(world.sha)
-    sources.list_ticket_ids = lambda _plan: tickets
+    sources.list_tickets = lambda _plan: ModelTicketSelection(ticket_ids=tuple(tickets))
     sources.publish_readings_owed = lambda _owed: None
     monkeypatch.setattr(runtime_sprint_closer, "live_sources", lambda _home: sources)
     monkeypatch.setenv(
