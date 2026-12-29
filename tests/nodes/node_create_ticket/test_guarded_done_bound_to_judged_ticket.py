@@ -49,6 +49,7 @@ from tests.nodes.node_create_ticket.linear_ticket_system_fake import (
     lost,
     rate_limited,
 )
+from tests.nodes.node_create_ticket.unguarded_recorder import REQUESTS, record
 
 pytestmark = [pytest.mark.unit]
 
@@ -388,6 +389,21 @@ def test_a_null_assignee_stays_inside_expected() -> None:
 def test_an_ordinary_answer_carries_no_new_word(system: TicketSystem) -> None:
     result = writer().handle(request(expected=None))
     assert "guarded_answer" not in result.model_dump(mode="json")
+
+
+# Printed by ``unguarded_recorder`` run over the code without the guarded Done.
+RECORDED = json.loads(
+    Path(__file__).with_name("recorded_without_expected.json").read_text()
+)
+
+
+@pytest.mark.parametrize("kind", sorted(REQUESTS))
+def test_every_request_a_present_caller_sends_is_sent_and_answered_as_before(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    seen = record(monkeypatch, kind)
+    assert seen["calls"] == RECORDED[kind]["calls"]
+    assert seen["answer"] == RECORDED[kind]["answer"]
 
 
 # -- the write effect ------------------------------------------------------------
