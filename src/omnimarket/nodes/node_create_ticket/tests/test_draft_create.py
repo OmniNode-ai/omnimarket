@@ -851,3 +851,18 @@ def test_draft_compare_forgives_what_linear_changes(stored: str, written: str) -
 )
 def test_draft_compare_keeps_every_other_difference(stored: str, written: str) -> None:
     assert _normalize_description(stored) != _normalize_description(written)
+
+
+def test_linear_transport_keeps_the_error_entries_of_an_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer = {"errors": [{"extensions": {"code": "RATELIMITED"}}], "data": None}
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *_args, **_kwargs: nullcontext(
+            SimpleNamespace(read=lambda: json.dumps(answer).encode())
+        ),
+    )
+    with pytest.raises(_LinearGraphQLError) as refused:
+        LinearTicketHttpGateway("test-only").read_draft_issue(_DRAFT_ID)
+    assert refused.value.graphql_codes == ["RATELIMITED"]

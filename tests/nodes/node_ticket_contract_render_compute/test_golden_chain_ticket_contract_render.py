@@ -479,3 +479,8 @@ def test_parse_takes_a_plain_block_only_when_it_states_the_standard_form(
     other = stored.replace("schema_version: 1.1.0", version_line)
     assert other != stored
     assert _codes(_parse(other)) == {Finding.CONTRACT_BLOCK_MISSING.value}
+
+
+def test_parse_takes_no_unclosed_plain_block_without_the_standard_form() -> None:
+    body = "## Contract\n\n```yaml\nticket_id: OMN-1\n"
+    assert _codes(_parse(body)) == {Finding.CONTRACT_BLOCK_MISSING.value}
