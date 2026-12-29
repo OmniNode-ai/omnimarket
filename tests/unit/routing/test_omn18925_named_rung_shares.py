@@ -49,6 +49,7 @@ pytestmark = pytest.mark.unit
 __all__ = ["_bound"]
 
 _UNSHARED = "cloud-x"
+_UNDECLARED = "undeclared-backend"
 
 
 def _share(monkeypatch: pytest.MonkeyPatch, *refs: str) -> None:
@@ -57,11 +58,12 @@ def _share(monkeypatch: pytest.MonkeyPatch, *refs: str) -> None:
 
 def _reads(
     monkeypatch: pytest.MonkeyPatch, snapshot: ModelEndpointLoadSnapshot | None
-) -> list[None]:
-    reads: list[None] = []
+) -> list[str | None]:
+    """The tenant of every load reading taken."""
+    reads: list[str | None] = []
 
     def read(*, tenant_id: str | None = None) -> ModelEndpointLoadSnapshot | None:
-        reads.append(None)
+        reads.append(tenant_id)
         return snapshot
 
     monkeypatch.setattr(pick, "read_spread_load_snapshot", read)
@@ -100,7 +102,9 @@ def test_the_deployed_decision_shares_a_named_rung_by_load(
     assert len(reads) == len(_KEYS)
     assert all(f"Caller-named: backend_ref='{_RUNG}'" in text for text in rationales)
     _reads(monkeypatch, _snapshot(rung=0, peer=16))
-    assert _deployed(_RUNG)[0] == {_RUNG: len(_KEYS)}
+    picks, rationales = _deployed(_RUNG)
+    assert picks == {_RUNG: len(_KEYS)}
+    assert not any("taken by" in text for text in rationales)
 
 
 @pytest.mark.usefixtures("_bound", "stub_provider_quota_reader")
@@ -140,6 +144,22 @@ def test_an_excluded_named_rung_keeps_its_name_and_reads_nothing(
             excluded_backend_refs=frozenset({_RUNG}),
         )
         == _RUNG
+    )
+    assert reads == []
+
+
+@pytest.mark.parametrize(
+    ("named", "spread_key"), [(_RUNG, None), (_UNDECLARED, str(_KEYS[0]))]
+)
+@pytest.mark.usefixtures("_bound")
+def test_no_spread_key_or_an_undeclared_name_keeps_the_name(
+    monkeypatch: pytest.MonkeyPatch, named: str, spread_key: str | None
+) -> None:
+    _share(monkeypatch, named)
+    reads = _reads(monkeypatch, _snapshot(rung=16, peer=0))
+    assert (
+        pick.member_for_named_rung(named, "document", spread_key, "Summarize: ok.")
+        == named
     )
     assert reads == []
 
@@ -195,13 +215,19 @@ def test_a_peer_serving_another_model_never_takes_a_named_run(
 
 
 @pytest.mark.parametrize(
-    "line", ["explicit_pin_only: true", "api_key_ref: llm.test.api_key"]
+    "declared",
+    [
+        f"{_PEER_ENDPOINT}\n    explicit_pin_only: true",
+        f"{_PEER_ENDPOINT}\n    api_key_ref: llm.test.api_key",
+        'endpoint_url: ""',
+    ],
+    ids=["pin-only", "credentialed", "no-endpoint"],
 )
 @pytest.mark.usefixtures("_bound", "stub_provider_quota_reader")
-def test_a_pin_only_or_credentialed_peer_never_takes_a_named_run(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, line: str
+def test_a_peer_a_named_run_cannot_use_never_takes_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, declared: str
 ) -> None:
-    _rebind(tmp_path, _PEER_ENDPOINT, f"{_PEER_ENDPOINT}\n    {line}")
+    _rebind(tmp_path, _PEER_ENDPOINT, declared)
     _share(monkeypatch, _RUNG)
     reads = _reads(monkeypatch, _snapshot(rung=16, peer=0))
     assert _deployed(_RUNG)[0] == {_RUNG: len(_KEYS)}
@@ -225,6 +251,9 @@ def test_a_named_run_leaves_a_silent_server_for_its_stand_in(
     assert _deployed(_RUNG)[0] == {_PEER: len(_KEYS)}
     _reads(monkeypatch, _snapshot(rung=0, peer=0))
     assert _deployed(_RUNG)[0] == {_RUNG: len(_KEYS)}
+    # An idle stand-in takes a run while the named server has a queue.
+    _reads(monkeypatch, _snapshot(rung=16, peer=0))
+    assert _deployed(_RUNG)[0] == {_PEER: len(_KEYS)}
 
 
 @pytest.mark.parametrize("own", ["tenant-own", _PEER])
@@ -233,7 +262,7 @@ def test_a_tenant_overlay_run_names_no_server_that_did_not_take_it(
     monkeypatch: pytest.MonkeyPatch, own: str
 ) -> None:
     _share(monkeypatch, _RUNG)
-    _reads(monkeypatch, _snapshot(rung=16, peer=0))
+    reads = _reads(monkeypatch, _snapshot(rung=16, peer=0))
     monkeypatch.setattr(
         routing_intent_decider,
         "resolve_tenant_overlay",
@@ -254,6 +283,7 @@ def test_a_tenant_overlay_run_names_no_server_that_did_not_take_it(
     )
     decision = asyncio.run(handler.handle(ModelRoutingIntent(payload=payload)))
     assert decision.selected_backend_ref == own
+    assert set(reads) == {"tenant-a"}
     assert "taken by" not in decision.rationale
 
 
