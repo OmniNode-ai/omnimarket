@@ -7,6 +7,9 @@ and commits, so callers are decided one at a time on the committed state whereve
 run. The transition's time is the database's own clock, read after the lock is held, so
 two hosts with different clocks agree on the day and never go back in time. A missing
 row, an unreachable database or a lock that is not given in time raises: no grant.
+
+Two databases are two totals, and each would allow the whole limit. So the caller names
+the one database that counts, and a connection to any other raises before it is read.
 """
 
 from __future__ import annotations
@@ -24,6 +27,16 @@ from omnimarket.models.claude_review_budget.model_review_budget_admission import
 
 Connect = Callable[[], Any]
 
+#: Which database a connection is on: the server's own identifier and the database's name.
+DATABASE_ID_SQL = (
+    "SELECT system_identifier::text || '/' || current_database() "
+    "FROM pg_control_system()"
+)
+
+
+class WrongCounterDatabaseError(RuntimeError):
+    """The connection is on a database other than the one the setting names."""
+
 
 def postgres_connector(dsn: str, *, connect_timeout_seconds: int) -> Connect:
     """The connector of this effect's store: each call opens one connection to ``dsn``."""
@@ -39,9 +52,12 @@ def postgres_connector(dsn: str, *, connect_timeout_seconds: int) -> Connect:
 class PostgresReviewBudgetStore:
     """``ProtocolReviewBudgetStore`` on the ``claude_review_budget_authority`` row."""
 
-    def __init__(self, connect: Connect, *, lock_timeout_ms: int) -> None:
+    def __init__(
+        self, connect: Connect, *, lock_timeout_ms: int, database: str
+    ) -> None:
         self._connect = connect
         self._lock_timeout_ms = lock_timeout_ms
+        self._database = database
         self._read = threading.local()
 
     def clock(self) -> datetime:
@@ -57,6 +73,12 @@ class PostgresReviewBudgetStore:
         connection = self._connect()
         try:
             with connection.cursor() as cursor:
+                cursor.execute(DATABASE_ID_SQL)
+                found = cursor.fetchone()[0]
+                if found != self._database:
+                    raise WrongCounterDatabaseError(
+                        f"the counter is {self._database}, this connection is on {found}"
+                    )
                 cursor.execute(
                     "SELECT set_config('lock_timeout', %s, true)",
                     (f"{self._lock_timeout_ms}ms",),
@@ -89,4 +111,10 @@ class PostgresReviewBudgetStore:
             connection.close()
 
 
-__all__ = ["Connect", "PostgresReviewBudgetStore", "postgres_connector"]
+__all__ = [
+    "DATABASE_ID_SQL",
+    "Connect",
+    "PostgresReviewBudgetStore",
+    "WrongCounterDatabaseError",
+    "postgres_connector",
+]

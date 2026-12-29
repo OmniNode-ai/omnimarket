@@ -96,6 +96,12 @@ _V2_TERMINAL_ADAPTER: TypeAdapter[
 )
 
 
+class DispatchOptionRefusedError(ValueError):
+    """An option this path does not carry: refused before anything is published."""
+
+    refusal_code = "dispatch_option_unsupported"
+
+
 class RuntimeDelegationDispatchPort:
     """Dispatch consumer-facing delegation requests into the runtime bus."""
 
@@ -164,7 +170,7 @@ class RuntimeDelegationDispatchPort:
         # port, whose provider calls it can name or fault. Refused rather than
         # dropped, so a probe is never run as an ordinary delegation.
         if probe_ladder is not None:
-            raise ValueError(
+            raise DispatchOptionRefusedError(
                 "a probe ladder is not carried by this dispatch port's delegation "
                 "request; a synthetic probe runs it through the in-process path "
                 "(onex delegate --bus inmemory)"
@@ -174,7 +180,7 @@ class RuntimeDelegationDispatchPort:
         # caller who named tests is told where they run instead of reading an
         # INSUFFICIENT refusal for tests that never ran.
         if named_tests is not None:
-            raise ValueError(
+            raise DispatchOptionRefusedError(
                 "named tests are not run by this dispatch port; a code answer is "
                 "tested against its named tests only on the in-process path, "
                 "by the named-test runner that port is given"
@@ -184,7 +190,7 @@ class RuntimeDelegationDispatchPort:
         # caller named cannot reach the consumer. Refused rather than dropped,
         # so the call cannot run on a model the caller did not choose.
         if model is not None:
-            raise ValueError(
+            raise DispatchOptionRefusedError(
                 "model is not carried by this dispatch port's delegation request; "
                 "a per-call model runs on your own key through the in-process "
                 "path (onex delegate --bus inmemory --model <id>)"
@@ -202,7 +208,7 @@ class RuntimeDelegationDispatchPort:
         # locks, so a true value cannot reach the consumer. Refused rather than
         # dropped, so the request cannot escalate unseen.
         if no_escalation:
-            raise ValueError(
+            raise DispatchOptionRefusedError(
                 "no_escalation is not carried by this dispatch port's delegation "
                 "request; route the dogfood fault control through the trusted "
                 "runtime consumer's port"
@@ -216,7 +222,7 @@ class RuntimeDelegationDispatchPort:
         # developer's own models or back to the provider that gave them (AC201).
         along = task_context.given()
         if along.earlier:
-            raise ValueError(
+            raise DispatchOptionRefusedError(
                 f"{task_context.STAYS}: the runtime behind this dispatch port chooses "
                 "the model, so the answers before this task are not sent to it"
             )

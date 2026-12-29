@@ -445,6 +445,13 @@ class ModelThroughputTickRequest(BaseModel):
     policy_load_error: str | None = None
     policy_error: str = ""
     land_like_operator: list[str] = Field(default_factory=list)
+    our_bot_logins: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Bot logins the landing policy declares as ours (OMN-28574); the floors count a bot's "
+            "open pull request as waiting only when its author is one of them."
+        ),
+    )
 
     lab_headroom: ModelLabHeadroomFacts | None = Field(
         default=None,
