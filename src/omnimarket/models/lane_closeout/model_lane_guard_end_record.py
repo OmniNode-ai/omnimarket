@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class EnumLaneGuardEndCause(StrEnum):
+    WRITE_LIMIT = "write_limit"
     OOM_KILL = "oom_kill"
     RUNTIME_MAX = "runtime_max"
     SIGNAL = "signal"
@@ -52,6 +53,13 @@ class ModelLaneGuardEndRecord(BaseModel):
     mem_limit_bytes: int
     mem_enforced: bool = Field(
         description="False on a host whose guard has no memory limit, e.g. macOS."
+    )
+    write_limit_bytes: int | None = Field(
+        default=None, description="The worker's write limit, when it was stopped by it."
+    )
+    written_bytes: int | None = Field(
+        default=None,
+        description="The bytes counted in the worker's folders when it was stopped for its write limit.",
     )
     runtime_s: float
     runtime_limit_s: int

@@ -4,9 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  Each lab work unit sets UV_PYTHON_INSTALL_DIR to the host account's declared Python directory.
-  A unit can use a temporary home while uv continues to use the same directory.
-delivers: ["AC128"]
+  This change delivers AC135: on a host whose stored settings declare a write limit, a lab worker whose own folders pass
+  it is stopped, and the guard's end record names the cause and the bytes. The limit is held by measurement. It is installed
+  on no host.
+delivers: ["AC135"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -48,6 +49,11 @@ context:
         criterion_hash: "sha256:f4fcbf949a7486393bb6fd2e238c12fbbf3e5c529c84cb48209b30325b2900af"
         proposed_by: "lane=q-uvpython28167-0336"
 requirements:
+  - id: "req-omn28167-write-limit"
+    statement: "A lab worker may hold no more than the limit its host declares."
+    acceptance:
+      - id: "AC135"
+        statement: "AC135: isolated: a lab worker whose own folders pass the size limit the settings store declares is stopped by the guard with one named reason and its report kept, and with no limit declared runs as before -- falsifier: uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_size_limit_omn28167.py -q --no-cov fails at the merge base, where a worker over the limit runs on, and passes on the change"
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
     acceptance:
@@ -165,6 +171,16 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn28167-write-limit"
+    description: >-
+      A worker started through the launcher and the real guard program writes past its host's stored limit: it is stopped
+      before it finishes and the end record names write_limit. A host with no limit runs as before.
+    source: "manual"
+    binds_ac: ["AC135"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_size_limit_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28167-cap-node-stored-limit"
     description: >-
       A units file that carries 500 and a store that holds 300 sets 300; a unit with no number takes the store's; a card

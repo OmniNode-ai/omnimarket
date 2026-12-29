@@ -25,15 +25,26 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping
+from importlib.resources import files
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from omnimarket.handlers.node_overlay_reader import (
     load_structured_overlay,
     local_host_short_name,
 )
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
+from omnimarket.handlers.overlay_store.snapshot_document import (
+    StoreSnapshotUnusableError,
+    read_snapshot_overlay,
+)
+from omnimarket.handlers.process_environment import process_environment
+from omnimarket.models.overlay_documents.model_lane_write_limit_overlay import (
+    ModelLaneWriteLimitOverlay,
+)
 from omnimarket.nodes.node_lane_guard_unit_effect import (
     runtime_lane_guard_host as host,
 )
@@ -45,8 +56,12 @@ from omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_guard_unit i
     ModelLaneGuardUnitRequest,
     ModelLaneGuardUnitResult,
 )
+from omnimarket.nodes.node_lane_guard_unit_effect.models.model_write_limit import (
+    ModelWriteLimitRequest,
+)
 
 HOST_PROGRAM = Path(host.__file__)
+CONTRACT = files("omnimarket.nodes.node_lane_guard_unit_effect") / "contract.yaml"
 CONFIRM_ATTEMPTS = 10
 CONFIRM_INTERVAL_S = 0.3
 
@@ -123,6 +138,53 @@ def running_lane_units(table: list[host.Proc], me: int) -> frozenset[str]:
     return frozenset(lane_units - test_units)
 
 
+def _own_folders(declared: list[str], lane: str, cwd: str) -> tuple[str, ...]:
+    """The declared folders of one worker. One that is not a full path, names an unset variable or no lane, or
+    holds the home folder is left out, so a worker is never measured on folders that are not its own."""
+    home = os.path.realpath(os.path.expandvars("$HOME")) + os.sep
+    own = [
+        os.path.expandvars(path.replace("{cwd}", cwd).replace("{lane}", lane))
+        for path in declared
+        if lane or "{lane}" not in path
+    ]
+    return tuple(
+        path
+        for path in own
+        if os.path.isabs(path)
+        and "$" not in path
+        and not home.startswith(os.path.realpath(path).rstrip(os.sep) + os.sep)
+    )
+
+
+def read_write_limit_env(unit: str, host_name: str, lane: str) -> dict[str, str]:
+    """The environment that has the guard program hold this worker's folders to the write limit its host's row
+    of the stored settings declares (OMN-28167). Empty when there is no row, which leaves the start as it was;
+    empty too when the settings cannot be read, and one line then says so."""
+    declared = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["write_limit"]
+    said: dict[str, object] = {"unit": unit, "host": host_name}
+    extra: dict[str, str] = {}
+    try:
+        record = read_snapshot_overlay(
+            declared["settings_overlay_id"],
+            ModelLaneWriteLimitOverlay,
+            os.path.expandvars(declared["store_snapshot_root"]),
+        )
+        row = record.hosts.get(host_name) if record else None
+        if row is None:
+            return extra
+        request = ModelWriteLimitRequest(
+            limit_bytes=row.max_bytes,
+            paths=_own_folders(declared["own_paths"], lane, os.getcwd()),
+            interval_s=declared["interval_s"],
+        )
+        extra[host.WRITE_LIMIT_ENV] = request.model_dump_json()
+        said.update(limit_bytes=request.limit_bytes, paths=request.paths)
+    except (StoreSnapshotUnusableError, OSError, ValueError) as exc:
+        said["not_applied"] = type(exc).__name__
+    sys.stderr.write(f"LANE-GUARD-WRITE-LIMIT {json.dumps(said, sort_keys=True)}\n")
+    return extra
+
+
 class HandlerLaneGuardUnit:
     def __init__(
         self,
@@ -131,8 +193,12 @@ class HandlerLaneGuardUnit:
         read_table: Callable[[], list[host.Proc]] = host.read_proc_table,
         spawn: Callable[..., Any] | None = None,
         lock_path: Path | None = None,
+        write_limit_env: Callable[
+            [str, str, str], Mapping[str, str]
+        ] = read_write_limit_env,
     ) -> None:
         self._cap_reader = cap_reader
+        self._write_limit_env = write_limit_env
         self._read_table = read_table
         self.spawn = spawn or subprocess.Popen
         self._lock_path = lock_path
@@ -189,6 +255,10 @@ class HandlerLaneGuardUnit:
                     running_units=running,
                     lane_cap=cap,
                 ), None
+            lane = _flag_value(argv, "--lane") or ""
+            limited = self._write_limit_env(unit, host_name, lane)
+            if limited:
+                popen_kwargs["env"] = {**process_environment(), **limited}
             proc = self.spawn(argv, **popen_kwargs)
             return answer(
                 started_pid=proc.pid, running_units=running, lane_cap=cap
