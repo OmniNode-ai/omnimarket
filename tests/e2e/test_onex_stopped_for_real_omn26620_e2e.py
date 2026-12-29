@@ -3,28 +3,38 @@
 """A real ``/update`` is stopped, and a second installation really starts (OMN-26620 AC228).
 
 The real onex TUI in a terminal of its own, the real ``onex update``, the rendered installer
-and the real uv, with a slow package index on this computer. The release brings onex's own
-list of files, as it does for a person. The other tests of AC228 stop ``/update`` with a
-stand-in for the updater, and hold uv's lock where a second installation would run.
+and the real uv, with a slow package index on this computer. The other tests of AC228 stop
+``/update`` with a stand-in for the updater, and hold uv's lock where a second installation
+would run.
+
+An update loads in one of two ways, and both are stopped here. A release brings the list of
+its files: then onex loads them itself, and uv only puts them together. Without that list, or
+with an index of the person's own, uv loads them. In both ways the key is pressed while the
+real uv is seen at work, and with the list once more while onex still loads.
 
 Failure modes, listed before the code:
-  R1  esc or ctrl+c reaches the window, and the load goes on behind it.
+  R1  esc or ctrl+c reaches the window, and the load goes on behind it, in onex or in uv.
   R2  the key ends onex itself, and not only the update.
   R3  the stopped update has taken away the onex that works, or left something behind.
   R4  nothing says which onex is installed now.
   R5  the second installation did not run while the first one did, so the test shows nothing.
-  R6  while both run there is a moment without an onex, or with half of one.
+  R6  while both run, onex does not answer for some time.
   R7  both give up, or the end is not the new onex, or uv does not know it.
+
+Not seen here: that the change itself is a single step, and that the second one waits for uv's
+lock. The other tests of AC228 hold the lock and stop at the change on purpose.
 """
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
+import psutil
 import pytest
 
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
@@ -39,6 +49,7 @@ from tests.e2e.test_onex_update_exact_parts_omn26620_a34 import (
     machine,
 )
 from tests.e2e.test_onex_update_keeps_onex_omn26620_e2e import (
+    _PARTS,
     NEW,
     OLD,
     Machine,
@@ -59,6 +70,33 @@ def _in_the_middle(machine: Machine) -> bool:
     return _LARGE // 4 < machine.index.sent[_CHANGED] < _LARGE
 
 
+def _uv_at_work(person: Person) -> list[str]:
+    """What the uv that this onex has started is doing."""
+    found = []
+    for one in psutil.Process(person.terminal._run.pid).children(recursive=True):
+        with contextlib.suppress(psutil.Error):
+            words = one.cmdline()
+            if words and Path(words[0]).name == "uv":
+                found.append(" ".join(words[1:]))
+    return found
+
+
+def _publish_many_files(machine: Machine, patch: pytest.MonkeyPatch) -> None:
+    """A new version that uv needs more than a second to put together."""
+    many = {f"omnimarket/many/{n // 500}/{n}.txt": str(n) for n in range(40_000)}
+    patch.setattr(f"{_publish.__module__}._PARTS", {**_PARTS, **many})
+    _publish(machine.index, NEW)
+
+
+def _an_index_of_ones_own(machine: Machine) -> None:
+    """uv reads the index of this test, as with a person's own settings."""
+    settings = machine.home / ".config/uv/uv.toml"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(
+        f'[[index]]\nurl = "{machine.index.url}/simple"\ndefault = true\n'
+    )
+
+
 def _installed_with(machine: Machine, python: str) -> None:
     """The old onex, on this interpreter and no other."""
     machine.uv("tool", "uninstall", "omninode-onex")
@@ -69,26 +107,52 @@ def _installed_with(machine: Machine, python: str) -> None:
     machine.index.sent.clear()
 
 
-@pytest.mark.parametrize("python", ["the same", "another"])
-@pytest.mark.parametrize(("key", "sent"), [("esc", "\x1b"), ("ctrl+c", "\x03")])
+def _leaves(person: Person) -> None:
+    person.terminal.press("\x03")  # closes the window
+    time.sleep(1)
+    person.terminal.press("\x03")
+    person.terminal.ended(30)
+
+
+@pytest.mark.parametrize(
+    ("loads", "key", "python"),
+    [
+        ("uv", "esc", "the same"),
+        ("uv", "esc", "another"),
+        ("uv", "ctrl+c", "the same"),
+        ("uv", "ctrl+c", "another"),
+        ("onex", "esc", "another"),
+        ("onex", "ctrl+c", "the same"),
+    ],
+)
 def test_ac228_a_real_update_in_the_window_is_stopped(
-    machine: Machine, key: str, sent: str, python: str
+    machine: Machine, loads: str, key: str, python: str
 ) -> None:
     """R1 to R4."""
     _installed_with(
         machine, machine.another_python() if python == "another" else _python(PYTHON)
     )
-    _publish(machine.index, NEW)
+    if loads == "uv":
+        _publish(machine.index, NEW, listed="")
+        _an_index_of_ones_own(machine)
+    else:
+        _publish(machine.index, NEW)
     machine.index.rate = _SLOW
     person = Person(machine)
     try:
         person.terminal.press("/update\r")
         person.chooses("Update now")
-        assert _until(lambda: _in_the_middle(machine))
+        assert _until(lambda: _in_the_middle(machine)), machine.index.asked
+        at_work = _uv_at_work(person)
+        if loads == "uv":
+            assert any(f"omninode-onex=={NEW}" in words for words in at_work), at_work
+        else:
+            assert at_work == []
         assert machine.onex() == f"onex {OLD}", "while the new one is on its way"
-        person.terminal.press(sent)
+        person.terminal.press("\x1b" if key == "esc" else "\x03")
         shown = person.terminal.wait(f"onex {OLD} is still installed.")
         assert "The update was stopped." in shown
+        assert _uv_at_work(person) == [], "uv goes on"
         # The index sees with its next pieces that nobody takes them any more.
         assert _until(lambda: machine.index.at_work == 0, 3), "the load goes on"
         arrived = machine.index.sent[_CHANGED]
@@ -97,9 +161,46 @@ def test_ac228_a_real_update_in_the_window_is_stopped(
         assert machine.index.sent[_CHANGED] == arrived, "the load goes on"
         assert person.terminal._run.poll() is None, f"{key} ended onex"
         assert machine.onex() == f"onex {OLD}"
-        person.terminal.quit()
+        _leaves(person)
     finally:
         person.terminal.close()
+    assert machine.onex() == f"onex {OLD}"
+    assert machine.leftovers() == []
+
+
+@pytest.mark.parametrize("python", ["the same", "another"])
+@pytest.mark.parametrize("key", ["esc", "ctrl+c"])
+def test_ac228_a_real_update_is_stopped_while_uv_puts_it_together(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, key: str, python: str
+) -> None:
+    """R1 to R4, with the list of files: all is loaded, and uv is at work."""
+    _installed_with(
+        machine, machine.another_python() if python == "another" else _python(PYTHON)
+    )
+    _publish_many_files(machine, monkeypatch)
+    log = machine.home / ".onex/install.log"
+    person = Person(machine)
+    try:
+        person.terminal.press("/update\r")
+        person.chooses("Update now")
+        seen: list[str] = []
+
+        def puts_together() -> bool:
+            seen[:] = [one for one in _uv_at_work(person) if "--find-links" in one]
+            return bool(seen)
+
+        assert _until(puts_together), log.read_text() if log.exists() else "no log"
+        person.terminal.press("\x1b" if key == "esc" else "\x03")
+        shown = person.terminal.wait(f"onex {OLD} is still installed.")
+        assert "The update was stopped." in shown
+        assert _uv_at_work(person) == [], "uv goes on"
+        assert "Installed " not in log.read_text(), "uv had done all its work"
+        assert person.terminal._run.poll() is None, f"{key} ended onex"
+        assert machine.onex() == f"onex {OLD}"
+        _leaves(person)
+    finally:
+        person.terminal.close()
+    assert not [one for one in machine.index.asked if one.startswith("/simple")]
     assert machine.onex() == f"onex {OLD}"
     assert machine.leftovers() == []
 
@@ -127,6 +228,10 @@ class _Installation:
             return self._line.end(), self._line.said()
         said, _ = self.run.communicate(timeout=90)
         return self.run.returncode, " ".join(str(said).split())
+
+    def words(self) -> str:
+        """What it has said, for a test that fails."""
+        return self._line.said() if self._line else "" if self.runs() else self.end()[1]
 
     def close(self) -> None:
         if self._line:
@@ -162,15 +267,18 @@ def _asked_all_the_time(machine: Machine) -> tuple[list[str], Callable[[], None]
 def test_ac228_a_second_installation_really_starts_meanwhile(
     machine: Machine, first: str, second: str
 ) -> None:
-    """R5 to R7, and nothing is left behind (R3)."""
+    """R5 to R7, and nothing is left behind (R3). Both use the list of files."""
     machine.env.pop("UV_DEFAULT_INDEX")  # with it the installer would not use the list
     _publish(machine.index, NEW)
-    machine.index.rate = _SLOW
+    machine.index.rate = _SLOW // 2  # both have work for some time
     started: list[_Installation] = []
     answers, no_more = _asked_all_the_time(machine)
     try:
         started.append(_Installation(machine, first))
-        assert _until(lambda: started[0].runs() and _in_the_middle(machine))
+        assert _until(lambda: _in_the_middle(machine) or not started[0].runs()), (
+            started[0].words()
+        )
+        assert started[0].runs(), started[0].words()
         before = len(machine.index.asked)
         started.append(_Installation(machine, second))
         assert _until(
@@ -178,6 +286,8 @@ def test_ac228_a_second_installation_really_starts_meanwhile(
                 all(one.runs() for one in started) and len(machine.index.asked) > before
             )
         ), "the second one asked the index for nothing"
+        time.sleep(1.5)
+        assert all(one.runs() for one in started), [one.words() for one in started]
         assert _in_the_middle(machine), "the first one had loaded everything already"
         assert machine.onex() == f"onex {OLD}"
         machine.index.rate = None
@@ -192,6 +302,7 @@ def test_ac228_a_second_installation_really_starts_meanwhile(
     changed = answers.index(f"onex {NEW}")
     assert set(answers[:changed]) == {f"onex {OLD}"}, answers
     assert set(answers[changed:]) == {f"onex {NEW}"}, answers
+    assert not [one for one in machine.index.asked if one.startswith("/simple")]
     assert machine.onex() == f"onex {NEW}"
     assert f"omninode-onex v{NEW}\n- onex\n" in machine.uv("tool", "list")
     assert machine.leftovers() == []
