@@ -172,3 +172,24 @@ async def test_the_last_reason_uses_the_same_words_as_the_cloud(
     assert f"{FIRST}: it refused this request" in reason
     assert f"{SECOND}: not offered to this key" in reason
     assert f"{THIRD}: the task is too long for it" in reason
+
+
+@pytest.mark.parametrize(
+    ("statuses", "models"),
+    [
+        ([400], (FIRST,)),
+        ([400, 400], (FIRST, SECOND)),
+        ([404, 400], (FIRST, SECOND)),
+    ],
+    ids=["the only model", "two models", "after one not offered"],
+)
+async def test_a_refused_request_is_sent_once_to_the_last_model_too(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    statuses: list[int],
+    models: tuple[str, ...],
+) -> None:
+    response, provider = await _run(monkeypatch, tmp_path, statuses, models)
+
+    assert response.status == "failed"
+    assert _on_the_key(provider) == list(models)

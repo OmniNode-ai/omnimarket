@@ -38,17 +38,15 @@ class HandlerLocalTransportCause:
         fallback (INV-068). A house route names a timeout and a rate limit, and
         moves on any other retryable class once its retry budget of zero is spent.
         A task that is too long for a model is not sent to it again (OMN-26620 AC208).
-        Nor is it sent again to a model that is not offered to the customer's key or
-        that refused the request, when the next model they chose for that key was
-        not asked yet: that one is asked, with the repeats still unspent (OMN-28736).
+        Nor is it sent again to a customer's model that refused the request, or that is
+        not offered to their key while the next model they chose was not asked yet:
+        the repeats stay unspent (OMN-28736).
         """
-        if (
-            customer_route
-            and next_chosen_model_untried
-            and chosen_model_failure
-            in (
-                EnumChosenModelFailure.NOT_OFFERED,
-                EnumChosenModelFailure.REQUEST_REFUSED,
+        if customer_route and (
+            chosen_model_failure is EnumChosenModelFailure.REQUEST_REFUSED
+            or (
+                chosen_model_failure is EnumChosenModelFailure.NOT_OFFERED
+                and next_chosen_model_untried
             )
         ):
             return EnumEscalationCause.RETRY_BUDGET_SPENT

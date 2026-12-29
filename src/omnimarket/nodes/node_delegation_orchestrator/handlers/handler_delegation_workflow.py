@@ -1013,6 +1013,8 @@ def _inference_error_failure_class(
 
     OMN-20612: ``typed`` is the class the effect put on the inference response;
     when present it is the answer. The message is not searched for a billing class.
+    OMN-28736: nor for a refused key. A number or a word in the provider's text can
+    stand there by chance; only a status that leads an untyped message names one.
     """
     if typed is not None:
         return EnumDelegationFailureClass(typed.value)
@@ -1078,7 +1080,7 @@ def _inference_error_failure_class(
         return EnumDelegationFailureClass.TIMEOUT
     if "rate limit" in normalized or _HTTP_429_TOKEN_PATTERN.search(normalized):
         return EnumDelegationFailureClass.RATE_LIMITED
-    if "401" in normalized or "unauthorized" in normalized:
+    if normalized.startswith(("401 ", "unauthorized")):
         return EnumDelegationFailureClass.PROVIDER_AUTH_FAILED
     if "unavailable" in normalized or "connection" in normalized or "503" in normalized:
         return EnumDelegationFailureClass.MODEL_UNAVAILABLE

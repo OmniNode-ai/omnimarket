@@ -8,7 +8,8 @@ busy (HTTP 503), the second is listed by Google but not offered to this key
 (HTTP 404), and the 404 ended the run (first run f34b2dcd).
 
 Each case drives the real workflow with a provider that answers per model, and
-reads which models were called, in order.
+reads which models were called, in order. An answer given as a status and a body
+goes through the real call step first.
 """
 
 from __future__ import annotations
@@ -17,8 +18,10 @@ import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import MagicMock, patch
 from uuid import NAMESPACE_DNS, uuid4, uuid5
 
+import httpx
 import pytest
 from omnibase_core.models.delegation.wire import ModelInferenceIntent
 
@@ -40,12 +43,18 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_resul
 from omnimarket.nodes.node_delegation_orchestrator.models.model_inference_response_data import (
     ModelInferenceResponseData,
 )
+from omnimarket.nodes.node_delegation_orchestrator.models.model_routing_intent import (
+    ModelRoutingIntent,
+)
 from omnimarket.nodes.node_delegation_orchestrator.state_codec import decode, encode
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
     TENANT_OVERLAY_TIER_NAME,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
+    handler_inference_intent as call_step,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("stub_provider_quota_reader")]
@@ -80,6 +89,34 @@ BAD_GATEWAY = (
 CUT_ANSWER = TRUNCATED_RESPONSE_ERROR_MESSAGE
 ANSWER = ""
 
+#: A status and a body, as the provider writes them.
+Answered = tuple[int, str]
+GOOGLE_BAD_KEY: Answered = (
+    400,
+    '[{"error": {"code": 400, "message": "API key not valid. Please pass a valid API '
+    'key.", "status": "INVALID_ARGUMENT"}}]',
+)
+OPENAI_BAD_KEY: Answered = (
+    400,
+    '{"error": {"message": "Incorrect API key provided: test."}}',
+)
+
+
+def _through_the_call_step(
+    call: ModelInferenceIntent, answered: Answered
+) -> ModelInferenceResponseData:
+    """What the real call step sends on when the provider answers this."""
+    status, body = answered
+    client = MagicMock()
+    client.return_value.__enter__.return_value.post.return_value = httpx.Response(
+        status, text=body, request=httpx.Request("POST", call.base_url)
+    )
+    with (
+        patch.object(call_step.httpx, "Client", client),
+        patch.object(call_step, "_resolve_api_key", return_value="not-a-real-key"),
+    ):
+        return call_step.HandlerInferenceIntent().handle(call)
+
 
 class _Run:
     """One cloud task on one key, and the models it called."""
@@ -87,7 +124,7 @@ class _Run:
     def __init__(
         self,
         models: tuple[str, ...],
-        says: Callable[[str, int], str],
+        says: Callable[[str, int], str | Answered],
         *,
         stored: Callable[[dict[str, Any], int], None] | None = None,
         knows_the_list: bool = True,
@@ -95,6 +132,7 @@ class _Run:
         self.called: list[str] = []
         self.answered_by: str | None = None
         self.ended: ModelDelegationResult | None = None
+        self.asked_for_another_route = False
         self.handler = HandlerDelegationWorkflow()
         self.id = uuid4()
         self.handler.handle_delegation_request(
@@ -128,7 +166,9 @@ class _Run:
                 self.handler.workflows[self.id] = decode(json.dumps(row))
             events = list(
                 self.handler.handle_inference_response(
-                    ModelInferenceResponseData(
+                    _through_the_call_step(call, error)
+                    if isinstance(error, tuple)
+                    else ModelInferenceResponseData(
                         correlation_id=self.id,
                         content="",
                         model_used=call.model,
@@ -141,6 +181,9 @@ class _Run:
                         ),
                     )
                 )
+            )
+            self.asked_for_another_route |= any(
+                isinstance(e, ModelRoutingIntent) for e in events
             )
         self.ended = next(
             (e for e in events if isinstance(e, ModelDelegationResult)), None
@@ -172,7 +215,7 @@ class _Run:
         ]
 
 
-def _always(**by_model: str) -> Callable[[str, int], str]:
+def _always(**by_model: str | Answered) -> Callable[[str, int], str | Answered]:
     return lambda model, _nth: by_model[model]
 
 
@@ -411,4 +454,69 @@ def test_a_run_from_before_model_lists_ends_on_a_model_not_offered() -> None:
     run = _Run(("a",), _always(a=NOT_OFFERED), knows_the_list=False)
 
     assert run.called == ["a"]
+    assert run.ended is not None
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        GOOGLE_BAD_KEY,
+        OPENAI_BAD_KEY,
+        (401, "Unauthorized"),
+        (403, "Your API key was reported as leaked. Please use another API key."),
+    ],
+    ids=["google 400", "openai 400", "401", "403 leaked"],
+)
+def test_a_refused_key_is_known_by_what_the_provider_answered(
+    refusal: Answered,
+) -> None:
+    run = _Run(("a", "b", "c"), _always(a=refusal, b=ANSWER, c=ANSWER))
+
+    assert run.called == ["a"]
+    assert run.ended is not None
+    assert run.ended.terminal_failure_reason == "provider_key_rejected"
+    assert refusal[1] not in run.ended.failure_reason
+
+
+@pytest.mark.parametrize(
+    "outage",
+    [
+        (502, "bad gateway, ray 8f401abc"),
+        (500, "upstream said unauthorized"),
+        (503, "overloaded, request 401-unauthorized-7"),
+        f"All connection attempts failed for {URL}:44011",
+    ],
+    ids=["502", "500", "503", "no connection"],
+)
+def test_an_outage_that_mentions_401_is_not_a_refused_key(
+    outage: str | Answered,
+) -> None:
+    run = _Run(("a",), lambda _model, nth: ANSWER if nth else outage)
+
+    assert run.called == ["a", "a"]
+    assert run.answered_by == "a"
+
+
+def test_a_refused_request_that_mentions_401_is_not_a_refused_key() -> None:
+    refused = (400, "max_tokens must be under 4010")
+    run = _Run(("a", "b"), _always(a=refused, b=ANSWER))
+    alone = _Run(("a",), _always(a=refused))
+
+    assert (run.called, run.answered_by) == (["a", "b"], "b")
+    assert alone.called == ["a"]
+    assert alone.ended is not None
+    assert alone.ended.terminal_failure_reason != "provider_key_rejected"
+
+
+@pytest.mark.usefixtures("frontier_unconfigured_bifrost")
+@pytest.mark.parametrize(
+    "failure",
+    [BUSY, NOT_OFFERED, REQUEST_REFUSED, KEY_REFUSED, ACCOUNT_REFUSED, NO_BALANCE],
+    ids=["busy", "not offered", "refused request", "key", "account", "balance"],
+)
+def test_no_failure_sends_the_task_to_a_house_model(failure: str) -> None:
+    """With house models that could answer, the task still ends on the customer's key."""
+    run = _Run(("a", "b"), _always(a=failure, b=failure))
+
+    assert not run.asked_for_another_route
     assert run.ended is not None

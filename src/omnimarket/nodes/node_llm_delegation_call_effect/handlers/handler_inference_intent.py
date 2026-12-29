@@ -273,13 +273,40 @@ class ProviderRefusalError(RuntimeError):
         )
 
 
+class ProviderStatusError(RuntimeError):
+    """The provider answered an error status, and this is what it means (OMN-28736).
+
+    The class comes from the status. A number or a word in the provider's own text
+    never makes an outage a refused key, and a key refused with HTTP 400 is one.
+    """
+
+    def __init__(self, failure_class: EnumDelegationFailureClass, message: str) -> None:
+        self.failure_class = failure_class
+        super().__init__(message)
+
+
+def _class_of_status(
+    status_code: int, refusal: EnumDelegationFailureClass | None
+) -> EnumDelegationFailureClass:
+    """``refusal`` when the status names one, else an outage, or no known class."""
+    if refusal is not None:
+        return refusal
+    if status_code in (408, 504):
+        return EnumDelegationFailureClass.TIMEOUT
+    if status_code >= 500:
+        return EnumDelegationFailureClass.MODEL_UNAVAILABLE
+    return EnumDelegationFailureClass.UNKNOWN
+
+
 def _wire_failure_class(exc: Exception) -> CoreDelegationFailureClass | None:
-    """The typed class of a provider refusal, as the inference response carries it.
+    """The typed class of a provider's answer, as the inference response carries it.
 
     OMN-20612. ``None`` for any other failure, and for a class the core enum does
     not declare; the orchestrator then reads the message.
     """
-    if not isinstance(exc, ProviderRefusalError):
+    if not isinstance(
+        exc, ProviderRefusalError | ProviderStatusError | ProviderThrottledError
+    ):
         return None
     try:
         return CoreDelegationFailureClass(exc.failure_class.value)
@@ -289,6 +316,8 @@ def _wire_failure_class(exc: Exception) -> CoreDelegationFailureClass | None:
 
 class ProviderThrottledError(RuntimeError):
     """The provider answered HTTP 429, keeping its existing error text (OMN-20555)."""
+
+    failure_class = EnumDelegationFailureClass.RATE_LIMITED
 
 
 class UnexpectedToolFormatError(RuntimeError):
@@ -752,9 +781,8 @@ def _re_aim_intent(
 
     OMN-20157. Raises :class:`ProviderRefusalError` when no model can be
     resolved: the provider refused the key's billing, lists no other preferred
-    model, or could not be read. A key the provider rejects outright raises the
-    same class with ``PROVIDER_AUTH_FAILED``'s wording, which the orchestrator
-    already classifies as an auth failure.
+    model, or could not be read. A key the provider rejects outright raises
+    :class:`ProviderStatusError` with ``PROVIDER_AUTH_FAILED``.
     """
     discovery = discover_byok_model_sync(
         byok, api_key, exclude=exclude, exclude_families_of=exclude_families_of
@@ -781,8 +809,10 @@ def _re_aim_intent(
             reason or "provider_account_refused",
         )
     if discovery.outcome == "rejected":
-        # Worded so the orchestrator's text classifier reads an auth failure.
-        raise RuntimeError(reason or "provider_auth_failed: 401 unauthorized")
+        raise ProviderStatusError(
+            EnumDelegationFailureClass.PROVIDER_AUTH_FAILED,
+            reason or "provider_auth_failed: 401 unauthorized",
+        )
     if discovery.outcome == "no_match" and reason is not None:
         raise ProviderRefusalError(
             EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND, reason
@@ -1380,8 +1410,9 @@ class HandlerInferenceIntent:
                         )
                     ),
                 ) from exc
-            raise RuntimeError(
-                keep(_provider_http_error_message(exc, sent_keys))
+            raise ProviderStatusError(
+                _class_of_status(exc.response.status_code, refusal),
+                keep(_provider_http_error_message(exc, sent_keys)),
             ) from exc
         data: dict[str, Any] = response.json()
 
