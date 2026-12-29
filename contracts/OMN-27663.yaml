@@ -99,3 +99,11 @@ dod_evidence:
   - check_type: command
     check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/handler_queue_ticket_refusals.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def _assignee_refusals(" > /dev/null'
     cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn27663-intake-assignee:
+    - label: AC9
+      criterion_hash: 0da1c7d57aa32e8cc21f36c4b423010a8378a90065cff9aa3ff445525ce07546
+      proposed_by: lane=q-notourticket27663-0125
+      accepted_by: lane=q-rd9555-0245
+      accepted_at: '2026-12-29T08:53:27Z'
