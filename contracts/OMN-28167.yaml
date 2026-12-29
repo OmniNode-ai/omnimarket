@@ -16,6 +16,8 @@ context:
       - label: AC124
         criterion_hash: 'sha256:58e0eec9955f332f0113f274671b2372593e30c3ddd86f598936d6360e3789ed'
         proposed_by: 'lane=q-fix9524b-2210'
+        accepted_by: 'lane=q-rd9524-0305'
+        accepted_at: '2026-12-29T03:42:39Z'
     dod-omn28167-budget-from-the-settings-record:
       - label: AC119
         criterion_hash: 'sha256:f5cb05a76975e4fe8a25313002736979d637de11b096258d4f5315af0975d7cd'
