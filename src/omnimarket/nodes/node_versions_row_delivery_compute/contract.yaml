@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# Written by write_node_documents.py from documents_request.json and the generated frame.
+name: node_versions_row_delivery_compute
+contract_name: node_versions_row_delivery_compute
+node_name: node_versions_row_delivery_compute
+lifecycle: experimental
+node_type: COMPUTE_GENERIC
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version:
+  major: 1
+  minor: 0
+  patch: 0
+description: 'Pure decision: whether the versions row of one scheduled run reached the work record, from the facts of the run.'
+input_model:
+  name: ModelVersionsRowDeliveryComputeRequest
+  module: omnimarket.models.model_versions_row_delivery
+  description: The facts of one scheduled run.
+output_model:
+  name: ModelVersionsRowDeliveryComputeResult
+  module: omnimarket.models.model_versions_row_delivery
+  description: 'The delivery: a closed state, a reason and whether it counts as delivered.'
+handler:
+  module: omnimarket.nodes.node_versions_row_delivery_compute.handlers.handler_versions_row_delivery_compute
+  class: HandlerVersionsRowDeliveryCompute
+  input_model: omnimarket.models.model_versions_row_delivery.ModelVersionsRowDeliveryComputeRequest
+  output_model: omnimarket.models.model_versions_row_delivery.ModelVersionsRowDeliveryComputeResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_versions_row_delivery_compute.handlers.handler_versions_row_delivery_compute:HandlerVersionsRowDeliveryCompute
+  handlers:
+    - operation: handle
+      handler:
+        name: HandlerVersionsRowDeliveryCompute
+        module: omnimarket.nodes.node_versions_row_delivery_compute.handlers.handler_versions_row_delivery_compute
+      input_model: omnimarket.models.model_versions_row_delivery.ModelVersionsRowDeliveryComputeRequest
+      output_model: omnimarket.models.model_versions_row_delivery.ModelVersionsRowDeliveryComputeResult
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  runtime_profiles:
+    - main
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.versions-row-delivery-requested.v1
+  on_demand:
+    command: uv run onex node node_versions_row_delivery_compute --input <request.json>
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.versions-row-delivery-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.versions-row-delivery-decided.v1
+terminal_event: onex.evt.omnimarket.versions-row-delivery-decided.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.versions-row-delivery-decided.v1
+caller_owed:
+  ticket: OMN-28363
+  criterion: AC1
+broker_acl_grants:
+  - principal: ${ONEX_ACL_RUNTIME_PRINCIPAL}
+    grants:
+      - resource_type: TOPIC
+        pattern: LITERAL
+        name: onex.cmd.omnimarket.versions-row-delivery-requested.v1
+        operation: READ
+      - resource_type: TOPIC
+        pattern: LITERAL
+        name: onex.cmd.omnimarket.versions-row-delivery-requested.v1
+        operation: DESCRIBE
+      - resource_type: TOPIC
+        pattern: LITERAL
+        name: onex.evt.omnimarket.versions-row-delivery-decided.v1
+        operation: WRITE
+      - resource_type: TOPIC
+        pattern: LITERAL
+        name: onex.evt.omnimarket.versions-row-delivery-decided.v1
+        operation: DESCRIBE
+replay:
+  deterministic: true
+metadata:
+  description: One delivery decision for the versions row of a scheduled run.
+  author: OmniNode Team
+  license: MIT
+  created: '2026-12-28'
+  transport_type: kafka
+  tags:
+    - compute
+    - pure

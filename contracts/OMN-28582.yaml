@@ -1,0 +1,137 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28582
+title: "The RSD version report closes the claim that a closing row names, never another one of the same ticket"
+summary: >-
+  The arm outcomes report decides once which start a closing row ends, and the job reduction and the ticket reduction both
+  use the answer. A named row ends only the start it names. A row that names none takes the newest open start of its lane
+  and ticket. A row that ends none gives nothing and is counted by reason and listed. The daily run ends as failed, and
+  records why, when the work record does not accept its version row. AC3 and AC5 stay open.
+delivers: [AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28582-named-claim-only:
+    - label: AC1
+      criterion_hash: 41a043e24fd1c127c1a8fba617a847a5d681af88e7de15689c98fc7873c27693
+      proposed_by: lane=q-rsd-armjoins-0825
+      accepted_by: lane=q-rsd-armreader2-1305
+      accepted_at: '2026-12-27T13:58:24Z'
+    dod-omn28582-exact-or-unstamped:
+    - label: AC2
+      criterion_hash: c29f1e141fc9646c0b3008dc4a1b9321877c008b58aa424619207185b8caa554
+      proposed_by: lane=q-rsd-armjoins-0825
+      accepted_by: lane=q-rsd-armreader2-1305
+      accepted_at: '2026-12-27T13:58:24Z'
+    dod-omn28582-bare-closes-cell:
+    - label: AC1
+      criterion_hash: 41a043e24fd1c127c1a8fba617a847a5d681af88e7de15689c98fc7873c27693
+      proposed_by: lane=q-rsd-armfix-1130
+      accepted_by: lane=q-rsd-armreader2-1305
+      accepted_at: '2026-12-27T13:58:24Z'
+    - label: AC2
+      criterion_hash: c29f1e141fc9646c0b3008dc4a1b9321877c008b58aa424619207185b8caa554
+      proposed_by: lane=q-rsd-armfix-1130
+      accepted_by: lane=q-rsd-armreader2-1305
+      accepted_at: '2026-12-27T13:58:24Z'
+    dod-omn28582-row-delivery:
+    - label: AC4
+      criterion_hash: 41ee53275e3f614cc84af0a997d3ac6d945a997177ed372c02bcf1fd56f824d5
+      proposed_by: lane=q-rsd-rowbuild2-2010
+      accepted_by: lane=q-rsd-rowreader-2325
+      accepted_at: '2026-12-29T02:33:00Z'
+requirements:
+  - id: req-omn28582-claim-binding
+    statement: A closing row is credited to the start it belongs to, once.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a closing row that names a claim closes that claim and no other; a name that is stale, ambiguous, unknown or of another ticket closes nothing and is counted by reason"
+      - id: AC2
+        statement: "AC2: a closing row that names the older of two open claims closes the older one, and only a closing row without a name takes the newest open claim of its lane and ticket"
+  - id: req-omn28582-row-delivery
+    statement: A scheduled run whose version row is not accepted ends as failed and says why.
+    acceptance:
+      - id: AC4
+        statement: "AC4: a scheduled run whose version row is not accepted by the work record ends as failed and says why: the report file is still written, last-run.json holds a typed delivery (accepted, duplicate, refused, unknown outcome, no command, no version lines, no host name, not attempted) with its reason, and only accepted and duplicate end with exit code 0"
+evidence_requirements:
+  - kind: tests
+    description: Run the node's tests.
+    command: uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28582-named-claim-only
+    description: A stale, unknown or wrong-ticket name closes nothing in either reduction and is counted by reason.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py --no-cov -n 0 -p no:randomly -k 'stale_reference or unknown_reference or wrong_ticket'
+        cwd: .
+  - id: dod-omn28582-exact-or-unstamped
+    description: A name closes the older open start; only a row without a name takes the newest one of its lane and ticket.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py --no-cov -n 0 -p no:randomly -k 'exact_claim or unstamped'
+        cwd: .
+  - id: dod-omn28582-bare-closes-cell
+    description: A bare closes= cell names its start, so it closes the older open start and a repeat of it closes nothing.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_version_lines.py tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_arm_outcomes.py --no-cov -n 0 -p no:randomly -k 'bare_closes_cell'
+        cwd: .
+  - id: dod-omn28582-row-delivery
+    description: A run whose version row is not accepted ends with the declared exit code and a typed delivery with its reason.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q tests/nodes/node_rsd_arm_outcomes_compute/test_rsd_versions_row_delivery.py --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28582-row-delivery-deploy-head
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      delivery decision. It binds no criterion.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_versions_row_delivery_compute/handlers/handler_versions_row_delivery_compute.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def delivery_of(' > /dev/null"
+        cwd: .
+  - id: dod-omn28582-row-delivery-integration-proof
+    description: Run the tick and decision tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28582 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute tests/nodes/node_versions_row_delivery_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28582-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      binding decision. It binds no criterion.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_rsd_arm_outcomes_compute/handlers/closing_rows.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def decide_closing_row(' > /dev/null"
+        cwd: .
+  - id: dod-omn28582-integration-proof
+    description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28582 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .

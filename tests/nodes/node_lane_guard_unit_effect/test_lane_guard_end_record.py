@@ -270,10 +270,11 @@ def test_end_record_the_start_operation_passes_the_overlay_settings(
         "run_id": "run-1",
         "command": ("true",),
     }
-    HandlerLaneGuardUnit().handle(
-        ModelLaneGuardUnitRequest(**base, end_record=settings)
+    handler = HandlerLaneGuardUnit(
+        cap_reader=lambda _host: sys.maxsize, lock_path=tmp_path / "admission.lock"
     )
-    HandlerLaneGuardUnit().handle(ModelLaneGuardUnitRequest(**base))
+    handler.handle(ModelLaneGuardUnitRequest(**base, end_record=settings))
+    handler.handle(ModelLaneGuardUnitRequest(**base))
     with_record, without = seen
     assert with_record[with_record.index("--record-dir") + 1] == settings.record_dir
     assert with_record.index("--max-trees") < with_record.index("--")

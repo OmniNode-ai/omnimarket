@@ -39,7 +39,10 @@ node_version: "0.1.0"
 description: >
   Runs one heavy command (test suite, build, lint, lab-model code draft) at one exact
   pushed commit on the pool host it is addressed to, and returns a receipt
-  with the exit code, the log path on that host and a bounded output tail.
+  with the exit code, the log path on that host and a bounded output tail; a
+  request that names a byte count gets that much of the end of the output, with
+  counts of what was left out; a count the producer's record cannot carry is
+  lowered and named in the receipt.
   Each hosting process also advertises its host's capacity on a fixed cadence
   for placement.
 input_model:
@@ -133,15 +136,32 @@ published_events:
   - event_type: ModelHostCapacityAdvertisement
     topic: onex.evt.omnimarket.lab-host-capacity-advertised.v1
     description: "This host's cores, load1, available memory, tools and running units."
-# Test runs get a private TMPDIR with pytest retention off, and a file-entry
-# budget read from the settings store (no budget number is declared here).
+# Test runs get a private TMPDIR, and a file-entry budget read from the settings
+# store (no budget number is declared here). pytest removes a passed test's folder
+# during the run. The count stays above 0: with 0 pytest puts no lock on its base
+# folder, and a pytest started by a test inside the suite removes it.
 test_run:
-  pytest_addopts: "-o tmp_path_retention_policy=none -o tmp_path_retention_count=0"
+  # All unit kinds use this path relative to the host account's home, even with a temporary HOME.
+  uv_python_install_dir: ".local/share/uv/python"
+  pytest_addopts: "-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1"
   file_entry_budget_setting:
     folder: "/shared/lab_work/"
     key: LAB_TEST_RUN_FILE_ENTRY_BUDGET
   budget_poll_seconds: 2
   budget_exceeded_reason: file-entry-budget-exceeded
+# Which volume past its disk mark refuses which unit (OMN-28167). A host past its page mark used to refuse every unit,
+# whichever volume was marked. The serve process now reads, per beat, whether any marked volume holds a folder a unit
+# writes: its work root and these subfolders of it, these folders under HOME, these fixed folders, and the folders these
+# variables of the unit environment name. When none does, the host says so and placement takes the unit. spare_excludes
+# names the needs and kinds that stay refused: they write through a service or an account outside those folders (the
+# container store, the agent transcripts). Folders compare by the device they sit on; an unreadable one refuses, and so
+# does a serve process started without --work-root.
+disk_mark:
+  unit_work_folders: [repos, runs, logs, tmp, state, requests]
+  unit_home_folders: [".", .cache, .local/share]
+  unit_fixed_folders: [/tmp, /var/tmp]
+  unit_folder_variables: [XDG_CACHE_HOME, XDG_DATA_HOME, XDG_STATE_HOME, UV_CACHE_DIR, UV_PYTHON_INSTALL_DIR, PRE_COMMIT_HOME]
+  spare_excludes: [docker, claude, claude-login, code_draft]
 metadata:
   transport_type: kafka
   description: "Lab work unit effect, hosted by a serve process on each pool host and reached over the bus"

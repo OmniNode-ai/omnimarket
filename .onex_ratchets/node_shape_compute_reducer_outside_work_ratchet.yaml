@@ -3325,9 +3325,6 @@ entries:
   - path: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/runtime_rsd_arm_outcomes_tick.py
     rule: filesystem_write
     text: path.parent.mkdir(...)
-  - path: src/omnimarket/nodes/node_rsd_arm_outcomes_compute/runtime_rsd_arm_outcomes_tick.py
-    rule: import_network
-    text: import of socket
   - path: 
       src/omnimarket/nodes/node_runner_pool_canary_compute/handlers/handler_runner_pool_canary.py
     rule: file_read

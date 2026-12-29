@@ -77,7 +77,6 @@ pytestmark = pytest.mark.unit
 
 _CONFIG = PrLandingOrchestratorConfig(
     github_mode=EnumPrLandingGithubMode.ENFORCE,
-    companion_exempt_repos=frozenset({REPO}),
 )
 
 

@@ -4,11 +4,11 @@
 
 The shipped ``stack/compose.yaml`` is copied under a project name of its own
 (``onex-e2e-<random>``) with free ports and its two named volumes renamed after that project;
-``cli_stack.COMPOSE_FILE`` is pointed at the copy, so ``onex stack`` runs unchanged against it.
-The default ``onex-self-hosted`` project is never named. A second compose project with its own
-volume proves reset removes only the stack's volumes. Everything the test created is removed in
-``finally``. ``ONEX_E2E_COMPOSE_SOURCE`` points the copy at another compose file (the red run
-uses one with the volume lines removed).
+``cli_stack.COMPOSE_FILE`` is pointed at the copy, so ``onex stack`` runs unchanged against
+it. The default ``onex-self-hosted`` project is never named, also when the shell names it. A
+second compose project with its own volume proves reset removes only the stack's volumes.
+Everything the test created is removed in ``finally``. ``ONEX_E2E_COMPOSE_SOURCE`` points the
+copy at another compose file (the red run uses one with the volume lines removed).
 """
 
 from __future__ import annotations
@@ -109,6 +109,8 @@ def _wait_for_postgres(compose: Path, project: str) -> None:
 def test_stop_keeps_the_data_and_reset_removes_only_the_stacks_volumes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # It would win over the name in the compose files, and `onex stack` gives no other.
+    monkeypatch.delenv("COMPOSE_PROJECT_NAME", raising=False)
     suffix = secrets.token_hex(4)
     project = f"onex-e2e-{suffix}"
     other = f"onex-e2e-other-{suffix}"

@@ -93,10 +93,12 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_del
     _is_zero,
     _judge_verdict_projection_row,
     _measure_actual_cost,
-    _preserve_run_attribution,
     _preserve_terminal_failure,
+    _settle_first_write,
+    _settle_stored_write,
     _stamp_accepting_attempt,
     _stamp_declared_failure_cause,
+    _stamp_gate_verdict,
     _stamp_not_routed,
     _stamp_routing_tier,
     _stamp_skill_terminal_turn_count,
@@ -117,7 +119,6 @@ from omnimarket.nodes.node_projection_delegation.models.model_attempt_reduction 
     reduce_delegation_attempts,
 )
 from omnimarket.nodes.node_projection_delegation.models.model_terminal_precedence import (
-    apply_terminal_precedence,
     canonical_terminal_data_source,
     fold_terminal_ownership,
     rung_verdict_fill,
@@ -1555,7 +1556,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         )
         if not existing_rows:
             # OMN-19448: same first-write reconcile as the sync writer.
-            apply_terminal_precedence({}, row)
+            _settle_first_write(row)
             return False
         existing = existing_rows[0]
         stored_ran_inference = _inherit_timing_and_turn_count(row, existing)
@@ -1574,9 +1575,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                 row[key] = existing[key]
         # OMN-13596: a confirmed PASS row's response_text must never be
         # overwritten by a later FAILED/timeout terminal's error string.
-        if bool(existing.get("quality_gate_passed")) and not bool(
-            row.get("quality_gate_passed")
-        ):
+        if existing.get("quality_gate_passed") and not row.get("quality_gate_passed"):
             existing_response = existing.get("response_text")
             if not _is_blank(existing_response):
                 row["response_text"] = existing_response
@@ -1627,9 +1626,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         ):
             row["compliance_attempts"] = existing["compliance_attempts"]
         _preserve_terminal_failure(existing, row)
-        # OMN-19448: after precedence, so a model inherited from the stored row
-        # never makes an unevidenced handler failure read as evidenced.
-        _preserve_run_attribution(existing, row)
+        _settle_stored_write(existing, row)
         return stored_ran_inference
 
     async def _materialize_budget_state_async(
@@ -2000,7 +1997,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # "refused after N escalations" is provable from the durable row.
         reduction = reduce_delegation_attempts(
             declared_status=event.status,
-            declared_quality_gate_passed=event.quality_gate_passed,
+            declared_quality_gate_passed=event.quality_gate_passed is not False,
             error_message=event.error_message,
             attempts=event.attempts,
             # OMN-19448: the terminal's own cause wins over the ladder's guess.
@@ -2077,9 +2074,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                 lineage.lineage_refusal,
             )
         row.update(lineage.row_columns())
-        if not reduction.terminal_ok:
-            # A ladder-proven failure must not project as a passing delegation.
-            row["quality_gate_passed"] = False
+        _stamp_gate_verdict(row, reduction.terminal_ok, event)
         # Same declared-tenant boundary as the canonical terminal path.
         require_tenant_id(row_model.tenant_id, table=self._table_delegation)
         resolved_tenant_uuid = await self._resolve_write_tenant_uuid(
@@ -2117,15 +2112,11 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             )
             return True
 
-        session_id = data.get("session_id") or data.get("sessionId") or None
-        timestamp = safe_parse_date(data.get("timestamp"))
+        session_id = data.get("session_id") or data.get("sessionId")
         divergence_detected = bool(
             data.get("divergence_detected")
             if data.get("divergence_detected") is not None
-            else data.get("divergenceDetected") or False
-        )
-        divergence_score = _safe_numeric_str(
-            data.get("divergence_score") or data.get("divergenceScore")
+            else data.get("divergenceDetected")
         )
         primary_latency_ms = _safe_int_or_none(
             data.get("primary_latency_ms") or data.get("primaryLatencyMs")
@@ -2139,16 +2130,16 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         shadow_cost_usd = _safe_numeric_str(
             data.get("shadow_cost_usd") or data.get("shadowCostUsd")
         )
-        divergence_reason = (
-            data.get("divergence_reason") or data.get("divergenceReason") or None
+        divergence_reason = data.get("divergence_reason") or data.get(
+            "divergenceReason"
         )
 
         # OMN-18693 restores the tenant-scoped relation. The explicit UUID
         # value is both the persisted identity and the adapter's RLS GUC, so
         # the policy accepts the write and future replay has attribution.
-        shadow_tenant = str(
-            house_tenant_write_stamp(table=self._table_shadow)["tenant_id"]
-        )
+        shadow_tenant = await self._resolve_write_tenant_uuid(
+            envelope_tenant_identity(data)
+        ) or str(house_tenant_write_stamp(table=self._table_shadow)["tenant_id"])
         await self.db_for(self._table_shadow, operation="write").execute(
             f"""
             INSERT INTO {self._table_shadow} (
@@ -2166,12 +2157,14 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             """,
             correlation_id,
             str(session_id) if session_id else None,
-            timestamp,
+            safe_parse_date(data.get("timestamp")),
             str(task_type),
             str(primary_agent),
             str(shadow_agent),
             divergence_detected,
-            divergence_score,
+            _safe_numeric_str(
+                data.get("divergence_score") or data.get("divergenceScore")
+            ),
             primary_latency_ms,
             shadow_latency_ms,
             primary_cost_usd,
