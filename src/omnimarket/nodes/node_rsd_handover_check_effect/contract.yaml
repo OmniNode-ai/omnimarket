@@ -100,6 +100,7 @@ metadata:
 #   repositories         per public repository, the hooks of the stage no commit runs, the checks CI runs as
 #                        commands, and the tests run for every change. Listed are the ones that
 #                        named a fault in the changes returned after a hand-over.
+#                        A command may use {changed_files} and {commit_subjects}, and {changed_files} is empty on the base run.
 handover_check:
   time_limit_s: 540
   overlay_id: node_rsd_handover_check_effect
@@ -148,6 +149,98 @@ handover_check:
       hook_stage: manual
       hooks:
         - onex-validate-patterns
+        - check-node-boundary-imports
+      commands:
+        contract-sync-gate:
+          - "VALIDATE_PR_FILES={changed_files}"
+          - "VALIDATE_PR_COMMIT_MESSAGES={commit_subjects}"
+          - bash
+          - scripts/validate-pr-contract-sync.sh
+          - --from-env
+        # The blocking steps of omnibase_infra's CI job ONEX Validators, one command each, so every
+        # failed step is named. SYNC with that job in omnibase_infra's ci.yml; its two report-only
+        # ratchet steps (continue-on-error) are left out.
+        validators-architecture-layers:
+          - "{python}"
+          - "scripts/validate.py"
+          - "architecture_layers"
+          - "--verbose"
+        validators-unused-exemptions:
+          - "{python}"
+          - "scripts/validate.py"
+          - "unused_exemptions"
+          - "--verbose"
+        validators-all:
+          - "{python}"
+          - "scripts/validate.py"
+          - "all"
+          - "--verbose"
+        validators-io-purity:
+          - "{python}"
+          - "-m"
+          - "pytest"
+          - "tests/audit/test_io_violations.py::TestCIGateIOPurity"
+          - "-q"
+          - "--no-cov"
+        validators-incident-replay:
+          - "{python}"
+          - "scripts/ci/check_incident_replay_coverage.py"
+        validators-orchestrator-reducer-state:
+          - "{python}"
+          - "scripts/validate.py"
+          - "orchestrator_reducer_state"
+          - "--verbose"
+        validators-markdown-links:
+          - "{python}"
+          - "scripts/validate.py"
+          - "markdown_links"
+          - "--verbose"
+        validators-db-quality-gate:
+          - "{python}"
+          - "scripts/validate.py"
+          - "db_quality_gate"
+          - "--verbose"
+        validators-no-consul:
+          - "bash"
+          - "-c"
+          - "! grep -rn CONSUL_HOST src/"
+        validators-published-events:
+          - "{python}"
+          - "scripts/validation/check_published_events_consistency.py"
+        validators-contract-batch:
+          - "{python}"
+          - "scripts/batch_validate_node_contracts.py"
+          - "--verbose"
+        validators-lab-proof-profiles:
+          - "{python}"
+          - "scripts/ci/validate_lab_proof_profiles.py"
+        validators-lab-proof-profiles-self-test:
+          - "{python}"
+          - "scripts/ci/validate_lab_proof_profiles.py"
+          - "--self-test"
+        validators-credential-in-log:
+          - "{python}"
+          - "scripts/ci/check_no_credential_in_log.py"
+          - "--root"
+          - "src/omnibase_infra"
+        validators-credential-in-log-self-test:
+          - "{python}"
+          - "scripts/ci/check_no_credential_in_log.py"
+          - "--mode=self-test"
+          - "--fixture"
+          - "scripts/ci/tests/fixtures/credential_in_log_fixture.py"
+          - "--expected"
+          - "9"
+        validators-spdx-headers:
+          - "ONEX_CLI_SHOW_ALL_COMMANDS=1"
+          - "{python}"
+          - "-m"
+          - "omnibase_core.cli.cli_commands"
+          - "spdx"
+          - "validate"
+          - "src"
+          - "tests"
+          - "scripts"
       tests:
         - tests/ci/test_config_value_audit_omn26732.py
       pytest_args:

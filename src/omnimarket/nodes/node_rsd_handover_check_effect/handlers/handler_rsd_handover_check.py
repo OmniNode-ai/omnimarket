@@ -20,7 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -195,7 +195,16 @@ class HandlerRsdHandoverCheck:
             settings = request.model_dump_json(
                 exclude={"correlation_id", "time_limit_s", "workers"}
             )
-            passed = _PassedParts(runner, base, settings)
+            passed = _PassedParts(
+                runner,
+                base,
+                settings,
+                always={
+                    name
+                    for name, argv in request.checks.commands.items()
+                    if any("{commit_subjects}" in token for token in argv)
+                },
+            )
             try:
                 parts.prepare()
                 self._run_parts(
@@ -235,8 +244,25 @@ class HandlerRsdHandoverCheck:
         )
         if plan.left:
             notes.append(f"test files left to CI: {len(plan.left)}")
+        # A command may read the change. On the base run the changed files are empty, so a
+        # check that reads them judges no change there and hides none of this one's findings.
+        fill = partial(
+            str.format,
+            python=parts.python,
+            base=base,
+            commit_subjects=runner.git("log", "--format=%s", f"{base}..HEAD"),
+        )
+        new_paths = runner.git("diff", "--name-only", "-M", base, "HEAD")
         found: list[Part] = [
-            (name, partial(parts.command, name, argv))
+            (
+                name,
+                partial(
+                    parts.command,
+                    name,
+                    [fill(a, changed_files=new_paths) for a in argv],
+                    [fill(a, changed_files="") for a in argv],
+                ),
+            )
             for name, argv in checks.commands.items()
         ]
         # The tests every change runs hold the slowest files, so they take two processes.
@@ -858,7 +884,15 @@ class _PassedParts:
     message) takes them over; any change of the tree, the base or a setting starts from nothing.
     """
 
-    def __init__(self, runner: BoundedCommands, base: str, settings: str) -> None:
+    def __init__(
+        self,
+        runner: BoundedCommands,
+        base: str,
+        settings: str,
+        *,
+        always: Collection[str] = (),
+    ) -> None:
+        self._always = set(always)
         self._key = f"{runner.git('rev-parse', 'HEAD^{tree}')} {base} {settings}"
         name = runner.git("rev-parse", "--git-path", "rsd-handover-passed.json")
         self._path = runner.root / name
@@ -872,7 +906,8 @@ class _PassedParts:
         return name in self._names
 
     def add(self, name: str) -> None:
-        self._names.add(name)
+        if name not in self._always:
+            self._names.add(name)
 
     def write(self) -> None:
         self._path.write_text(

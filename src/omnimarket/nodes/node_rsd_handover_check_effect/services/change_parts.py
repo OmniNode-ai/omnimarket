@@ -276,7 +276,7 @@ class ChangeParts:
                 f"hook {hook_id} did not run: {self.runner.tail(output)}"
             )
         with self._lock:
-            base_code, _ = self._run_hook(hook_id, self._base_tree, "--all-files")
+            base_code, _ = self._run_hook(hook_id, self._base_tree)
         return self._own(hook_id, output, red_on_base=base_code != 0)
 
     def _run_hook(self, hook_id: str, tree: Path, *extra: str) -> tuple[int, str]:
@@ -295,20 +295,21 @@ class ChangeParts:
             ],
             f"hook {hook_id}",
             cwd=tree,
-            env=self._env,
+            env={**self._env, "PRE_COMMIT_NO_CACHE": "1"},
         )
 
-    def command(self, name: str, argv: Sequence[str]) -> list[Red]:
-        """One check CI runs as a command of its own; ``{python}`` and ``{base}`` are filled in."""
-        filled = [a.format(python=self.python, base=self.base) for a in argv]
-        code, output = self.runner.run(filled, name, env=self._env)
+    def command(
+        self, name: str, argv: Sequence[str], on_base_argv: Sequence[str]
+    ) -> list[Red]:
+        """One check CI runs as a command of its own, as filled in for the change and the base."""
+        code, output = self.runner.run(argv, name, env=self._env)
         if code == 0:
             return []
         if code != 1:
             raise CannotCheckError(f"{name} exited {code}: {self.runner.tail(output)}")
         with self._lock:
             base_code, on_base = self.runner.run(
-                filled, name, cwd=self._base_tree, env=self._env
+                on_base_argv, name, cwd=self._base_tree, env=self._env
             )
         # Such a check prints its whole reading of the tree; what the base does not print is new.
         known = set(on_base.splitlines())
