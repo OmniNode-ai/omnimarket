@@ -8,11 +8,11 @@ the overlay source at ``REF`` from the clone into a fresh directory, runs the ov
 The apply script renders credential files into its tree and its work directory, so it never runs in the clone itself
 (a clone it ran in is left dirty and stops following its branch). It runs with the deploy kubeconfig in ``KUBECONFIG``,
 which the port sets. The exit is the apply script's own; an archive that fails exits 2 and applies nothing.
+A word the node contract does not name exits 2 before anything runs; ``--dry-run`` anywhere prints and runs nothing.
 """
 
 from __future__ import annotations
 
-import argparse
 import shutil
 import subprocess
 import sys
@@ -21,6 +21,10 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from omnimarket.handlers.host_store_environment import host_store_environment
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_apply_words import (
+    HandlerApplyWords,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import ModelApplyWords
 
 EXIT_ARCHIVE_FAILED = 2
 
@@ -88,26 +92,23 @@ def apply(
 
 
 def main(argv: list[str] | None = None, *, run: Run = _run) -> int:
-    parser = argparse.ArgumentParser(
-        prog="omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_lab_rollout_apply",
-        description=__doc__,
+    handler = HandlerApplyWords()
+    words = handler.handle(
+        ModelApplyWords(words=tuple(sys.argv[1:] if argv is None else argv))
     )
-    parser.add_argument("--overlay-clone", required=True, type=Path)
-    parser.add_argument("--ref", required=True)
-    parser.add_argument("--script", required=True)
-    parser.add_argument("--namespace", required=True)
-    parser.add_argument("--tier", default="shared")
-    parser.add_argument("--scratch-root", type=Path)
-    args, image_args = parser.parse_known_args(argv)
+    if words.exit_code is not None:
+        sys.stdout.write(words.output)
+        sys.stderr.write(words.error)
+        return words.exit_code
     return apply(
-        overlay_clone=args.overlay_clone,
-        ref=args.ref,
-        script=args.script,
-        namespace=args.namespace,
-        image_args=image_args,
-        tier=args.tier,
+        overlay_clone=Path(words.overlay_clone),
+        ref=words.ref,
+        script=words.script,
+        namespace=words.namespace,
+        image_args=words.passed,
+        tier=words.tier,
         environ=host_store_environment(),
-        scratch_root=args.scratch_root,
+        scratch_root=Path(words.scratch_root) if words.scratch_root else None,
         run=run,
     )
 
