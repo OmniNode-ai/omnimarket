@@ -559,8 +559,11 @@ def test_next_pass_keeps_what_passed_and_a_spent_budget_asks_nothing(
     _next(loop, token_budget=1)
 
     assert not loop.calls(SECOND), "a model was called with the budget used up"
-    items = {t.item for t in loop.tests(SECOND)}
-    assert {"double", "inc"} <= items, "the kept functions were not tested"
+    # A test of a planted wrong body names the function too, so look for the body.
+    for body in (DOUBLE, INC):
+        assert any(f"    {body}\n" in t.module_source for t in loop.tests(SECOND)), (
+            "the kept functions were not tested"
+        )
     end = _ended(loop, SECOND)
     assert end.outcome is not EnumRunOutcome.TESTS_PASSED
     assert _names(end, "double", "inc"), "the end names no kept functions"
