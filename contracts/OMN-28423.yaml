@@ -32,6 +32,12 @@ context:
   # Read at 638096ee04078559036fb8481f1d7251c5f642fb: AC3 and AC16 are accepted below. Follow-ups, not refusals:
   # no test fails when the frame check skips a builtin name that only the contract's imports bind, or when the digest
   # guard of a passing close is removed.
+  # Read at 513821123ba47fc6c68a5c072807d65b6f5ea942: AC18, AC19 and AC20 are accepted below. Follow-ups, not refusals:
+  # the whole-part test never gets the missing-import repair; a type a rule names that is reached only through an
+  # imported non-signature class is not added; a run stored under the earlier digest cannot be continued; a call
+  # with unknown usage adds nothing to the spent budget; a pass that ended before retesting loses the carried bodies;
+  # two continuations of one run each get the whole remaining budget; no test fails when a repaired function stays
+  # listed as kept.
   ac_binding_provenance:
     dod-omn28423-refusals-close:
       - label: AC3
@@ -165,6 +171,30 @@ context:
         proposed_by: "lane=q-rsd-loopready-0230"
         accepted_by: "lane=q-rsd-loopreader6-1250"
         accepted_at: "2026-12-27T14:16:31Z"
+    dod-omn28423-contract-digest:
+      - label: AC18
+        criterion_hash: "b7c038fd859c72c06459a0793a3bdf8b9196ccb6f40b43588e1f72d50302c5d3"
+        proposed_by: "lane=q-rsd-loopthreebuild-0430"
+        accepted_by: "lane=q-rsd-loopthreereader-0900"
+        accepted_at: "2026-12-29T12:03:57Z"
+    dod-omn28423-declared-import:
+      - label: AC19
+        criterion_hash: "a7f56a5d733b678a17f9af4abe1d1289333f4e7b7ca66034851d75e237df49c4"
+        proposed_by: "lane=q-rsd-loopthreebuild-0430"
+        accepted_by: "lane=q-rsd-loopthreereader-0900"
+        accepted_at: "2026-12-29T12:03:57Z"
+    dod-omn28423-next-pass:
+      - label: AC20
+        criterion_hash: "bec9053c3dcac317d3b2040fbdcc1d17ed8eac8464a76104cd3316d76aed6de3"
+        proposed_by: "lane=q-rsd-loopthreebuild-0430"
+        accepted_by: "lane=q-rsd-loopthreereader-0900"
+        accepted_at: "2026-12-29T12:03:57Z"
+    dod-omn28423-continuation-replay:
+      - label: AC20
+        criterion_hash: "bec9053c3dcac317d3b2040fbdcc1d17ed8eac8464a76104cd3316d76aed6de3"
+        proposed_by: "lane=q-rsd-loopthreebuild-0430"
+        accepted_by: "lane=q-rsd-loopthreereader-0900"
+        accepted_at: "2026-12-29T12:03:57Z"
 delivers: [AC18, AC19, AC20]
 is_seam_ticket: false
 interface_change: true
