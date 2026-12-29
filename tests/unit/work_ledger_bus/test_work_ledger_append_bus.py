@@ -555,3 +555,30 @@ def test_writer_topic_names_come_from_contract_and_validate_principals() -> None
             WorkLedgerAppendCaller(_Bus(), principal=principal)
         with pytest.raises(ValueError, match="invalid writer principal"):
             WorkLedgerAppendHost(_Bus(), _Handler(), writer_principals=[principal])
+
+
+def test_an_append_is_published_under_the_key_of_its_ledger(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def scenario() -> None:
+        bus = _Bus()
+        await bus.start()
+        publish = bus.publish
+        keys: list[bytes | None] = []
+
+        async def recording(topic: str, key: bytes | None, value: bytes) -> None:
+            keys.append(key)
+            await publish(topic, key, value)
+
+        monkeypatch.setattr(bus, "publish", recording)
+        caller = WorkLedgerAppendCaller(bus, principal="developer")
+        request = _request()
+        try:
+            with pytest.raises(TimeoutError):
+                await caller.append(request, timeout_s=0.01)
+            assert keys == [request.ledger_id.encode()]
+        finally:
+            await caller.stop()
+            await bus.close()
+
+    asyncio.run(scenario())

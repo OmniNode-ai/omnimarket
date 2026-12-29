@@ -9,6 +9,7 @@ naming the command's envelope as the runtime's result applier does.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import contextlib
 import importlib
 import json
@@ -55,7 +56,8 @@ class _Runtime:
         self.answer = answer
         self.payloads: list[dict[str, Any]] = []
         self.keys: list[bytes] = []
-        self.opened: list[tuple[str, str]] = []
+        self.opened: list[tuple[str, str, Path | None]] = []
+        self.late: list[asyncio.Task[None]] = []
         self._subscribers: dict[str, Callable[[Any], Awaitable[None]]] = {}
 
     async def subscribe(self, *args: Any, **kwargs: Any) -> Any:
@@ -81,7 +83,7 @@ class _Runtime:
         if self.answer == "silent":
             return
         payload: dict[str, object] = {"error_message": "synthetic handler crash"}
-        if self.answer == "node":
+        if self.answer in ("node", "late"):
             model = importlib.import_module("omnimarket.models.floor_fill_queue_rows")
             request = model.ModelFloorFillQueueRowsRequest.model_validate(
                 command["payload"]
@@ -95,9 +97,19 @@ class _Runtime:
             parent_envelope_id=uuid.UUID(command["envelope_id"]),
             event_type="reply",
         )
-        await self._subscribers[failed if self.answer == "crash" else completed](
-            SimpleNamespace(value=json.dumps(reply.model_dump(mode="json")).encode())
+        deliver = self._subscribers[failed if self.answer == "crash" else completed]
+        message = SimpleNamespace(
+            value=json.dumps(reply.model_dump(mode="json")).encode()
         )
+        if self.answer != "late":
+            await deliver(message)
+            return
+
+        async def after_the_time_limit() -> None:
+            await asyncio.sleep(0.3)
+            await deliver(message)
+
+        self.late.append(asyncio.get_running_loop().create_task(after_the_time_limit()))
 
 
 class _SettingsStore:
@@ -141,6 +153,7 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     )
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(root))
     monkeypatch.setenv("ONEX_UMBRELLA_TICKETS", "OMN-17427")
+    monkeypatch.setenv("OMNIBASE_PATH", str(tmp_path))
     monkeypatch.setenv(_DSN_ENV, _MARKER)
     store = InMemoryFloorStateStore()
     runtime = _Runtime()
@@ -150,7 +163,7 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def opened(
         bus: str, lane: str, kafka_bootstrap: None, root: Path | None
     ) -> AsyncIterator[_Runtime]:
-        runtime.opened.append((bus, lane))
+        runtime.opened.append((bus, lane, root))
         yield runtime
 
     def build(live: Any, *, dsn: str) -> InMemoryFloorStateStore:
@@ -221,7 +234,8 @@ def test_a_line_loaded_with_no_store_address_is_stored_over_the_bus(
     assert "parent: synthetic-parent" in stored
     assert _queue(host.store).is_p0("q-bus")
     assert host.built[0] == ("floor_fill_state", _MARKER)
-    assert set(host.runtime.opened) == {("kafka", "dev")}
+    assert set(host.runtime.opened) == {("kafka", "dev", host.tmp)}
+    assert host.runtime._subscribers == {}
     assert all(key == b"" or uuid.UUID(key.decode()) for key in host.runtime.keys)
 
 
@@ -243,6 +257,7 @@ def test_a_write_on_a_stale_version_is_answered_false_and_writes_nothing(
     ("answer", "refusal"),
     [
         ("silent", "queue-rows-no-answer: no reply within 0.05s"),
+        ("late", "queue-rows-no-answer: no reply within 0.05s"),
         ("crash", "queue-rows-node-failed"),
     ],
 )
@@ -260,7 +275,7 @@ def test_a_row_with_no_completed_answer_is_never_counted_stored(
     printed = capsys.readouterr()
     assert printed.out == ""
     assert refusal in printed.err
-    if answer == "silent":
+    if answer != "crash":
         assert "re-send the line" in printed.err
     assert host.store.load("workqueue:index").payload is None
 
@@ -297,10 +312,16 @@ def test_a_bus_that_cannot_be_reached_says_send_again(
     assert "re-send the line" in error
 
 
+@pytest.mark.parametrize("record", [None, {}, {"answer_timeout_seconds": 0}])
 def test_a_host_with_no_time_limit_in_its_settings_sends_nothing(
-    host: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+    host: SimpleNamespace,
+    capsys: pytest.CaptureFixture[str],
+    record: dict[str, int] | None,
 ) -> None:
-    del host.settings.records[_NODE]
+    if record is None:
+        del host.settings.records[_NODE]
+    else:
+        host.settings.records[_NODE] = record
 
     assert _load(host.tmp) == fill.EXIT_INPUT_UNAVAILABLE
 
