@@ -15,7 +15,6 @@ from omnimarket.nodes.node_cloud_provider_sync_effect.models.enum_cloud_sync imp
 )
 
 __all__ = [
-    "ModelCloudEnvironment",
     "ModelCloudKeyYes",
     "ModelCloudProvider",
     "ModelCloudProviderKeySaveRequest",
@@ -31,7 +30,8 @@ _NODE = "node_cloud_provider_sync_effect"
 
 
 class _Frozen(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    # hide_input_in_errors: the error of a wrong request would show the key in it.
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
 
 class ModelCloudRoute(_Frozen):
@@ -60,15 +60,9 @@ class ModelCloudProviderSyncSettings(_Frozen):
         return lay_contract_section_under(_NODE, "config", {"routes": routes, **given})
 
 
-class ModelCloudEnvironment(_Frozen):
-    """The environment this onex uses now: dev, staging or prod."""
-
-    name: str = Field(min_length=1)
-    gateway: str = Field(min_length=1)
-
-
 class ModelCloudProviderListRequest(_Frozen):
-    environment: ModelCloudEnvironment
+    #: The name only, dev, staging or prod: the node knows the address.
+    environment: str = Field(min_length=1)
     #: The providers set up on this computer, in the order onex shows them.
     here: tuple[str, ...] = ()
 
@@ -94,21 +88,27 @@ class ModelCloudProviderListResult(_Frozen):
     providers: tuple[ModelCloudProvider, ...]
     #: Why the cloud's half is missing; None when it was read.
     why: EnumCloudSyncWhy | None = None
-    #: False on a server that lists the providers without their models.
-    models_there: bool = True
+    #: False on a server that lists the providers without their models; None when not known,
+    #: because the list was not read or has no key in it.
+    models_there: bool | None = None
 
 
 class ModelCloudKeyYes(_Frozen):
-    """The person's yes: to this provider's key, for this team, in this environment."""
+    """The person's yes: to this key, for this team, in this environment.
+
+    No output shows the key, so a yes that was written down cannot be read back: the answer to
+    a new key is asked for again.
+    """
 
     provider: str
     environment: str
     #: The team the question named, from the list result.
     team: str
+    key: SecretStr = Field(exclude=True, repr=False)
 
 
 class ModelCloudProviderKeySaveRequest(_Frozen):
-    environment: ModelCloudEnvironment
+    environment: str = Field(min_length=1)
     provider: str
     models: tuple[str, ...] = ()
     key: SecretStr = Field(exclude=True, repr=False)
@@ -118,7 +118,7 @@ class ModelCloudProviderKeySaveRequest(_Frozen):
 class ModelCloudProviderModelsChangeRequest(_Frozen):
     """The whole new list, and the version the old one was read at."""
 
-    environment: ModelCloudEnvironment
+    environment: str = Field(min_length=1)
     provider: str
     api_key_ref: str = Field(min_length=1)
     models: tuple[str, ...] = Field(min_length=1)

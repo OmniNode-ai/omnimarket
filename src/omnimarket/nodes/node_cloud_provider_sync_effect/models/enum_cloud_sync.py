@@ -24,9 +24,12 @@ class EnumCloudSyncWhy(StrEnum):
     TURNED_OFF = "turned_off"
     #: The person's rule: every task stays on models they run.
     KEPT_HERE = "kept_here"
+    #: Not a name in onex_environments.yaml, or that file cannot be read.
+    UNKNOWN_ENVIRONMENT = "unknown_environment"
     SIGNED_OUT = "signed_out"
     NO_CLOUD_KEY = "no_cloud_key"
     OTHER_ENVIRONMENT = "other_environment"
+    #: No yes, or a yes to another key, provider, team or environment.
     NO_YES = "no_yes"
     NO_KEY = "no_key"
     #: The cloud cannot reach an address on this computer.

@@ -11,7 +11,7 @@ requirements:
     statement: One node reads, saves and changes the providers of the cloud environment in use, and sends nothing that the person did not agree to.
     acceptance:
       - id: AC2
-        statement: "AC2: after a hosted provider's key passes its test and the person says yes, the key goes once to the cloud of the environment in use and to no other -- falsifier: uv run pytest tests -q -k provider_sync_key_one_environment, with three stand-in clouds"
+        statement: "AC2: given a key that passed its test, when the person says yes, then the key goes once to the environment in use and to no other, and the web page of that environment shows the provider connected -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect -q -k test_a_key_goes_once_to_the_environment_in_use_and_to_no_other, with three stand-in clouds; it covers the sending only, and the web page stays open"
 evidence_requirements:
   - kind: tests
     description: The three handlers against three HTTP servers on this computer that stand in for dev, staging and prod.
@@ -22,7 +22,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn28737-cloud-provider-node
-    description: "The node's tests: the list with each provider's place and its models in order; a key sent once, to the environment in use only; nothing sent without a yes to that key there, signed out, without a cloud key, with one of another environment, or on the person's own models only; the key in no log, result, header, command or second request; a stale version refused; a write without an answer looked up and never sent again; a server without the model routes; one case for each of the ten providers. The node does not exist at the merge base. It names AC2 only because the hook requires a listed label and delivers stays empty."
+    description: "The node's tests: the list with each provider's place and its models in order; a key sent once, to the route onex-api serves, at the address of the environment in use only; nothing sent without a yes to that very key there, signed out, without a cloud key, with one of another environment, or on the person's own models only; the key in no log, result, header, command or second request; a stale version refused; a write without an answer looked up, never sent again, and not told as done for someone else's key; a server without the model routes; one case for each of the ten providers. The node does not exist at the merge base. It names AC2 only because the hook requires a listed label and delivers stays empty."
     source: manual
     binds_ac: [AC2]
     checks:

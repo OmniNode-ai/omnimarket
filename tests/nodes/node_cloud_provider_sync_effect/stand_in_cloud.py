@@ -1,15 +1,17 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""One environment's cloud on this computer: a real HTTP server with the three provider key routes.
+"""One environment's cloud on this computer: a real HTTP server with onex-api's provider key routes.
 
-A save is judged by the hosted intake's own request model, so a body the cloud would refuse is
-refused here. The list and change answers follow onex-api's inference-credentials routes.
+Written from the code of onex-api's inference credentials router as it was on 2026-12-29 and, for
+the old server, on 8 December; not from the node. The bodies and answers of a save are the request
+and response models that router imports. A path it does not serve answers 404 here too.
 """
 
 from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,9 +23,12 @@ from pydantic import ValidationError
 from omnimarket.models.model_inference_credential_create_request import (
     ModelInferenceCredentialCreateRequest,
 )
+from omnimarket.models.model_inference_credential_response import (
+    ModelInferenceCredentialResponse,
+)
 
-LIST_PATH = "/v1/tenants/me/inference-credentials"
-SAVE_PATH = "/v1/workflows/tenant-keys"
+#: The router's prefix: GET lists, POST saves, PATCH {ref}/models changes.
+KEYS_PATH = "/v1/tenants/me/inference-credentials"
 _START = datetime(2026, 12, 1, tzinfo=UTC)
 
 
@@ -48,6 +53,10 @@ class StandInCloud:
     drop_after_write: bool = False
     #: Close the connection without an answer and write nothing.
     drop_before_write: bool = False
+    #: Happens as a write arrives, before it is judged: someone else in the account.
+    meanwhile: Callable[[], object] | None = None
+    #: Answer every write with a 307 to this address.
+    redirect_writes_to: str | None = None
     #: Answer this status and body to every write.
     refuse_write: tuple[int, dict[str, Any]] | None = None
     #: Answer this status and text to every list read.
@@ -95,7 +104,8 @@ class StandInCloud:
         """Newest first, revoked ones too."""
         if self._pending:
             if self._reads_left == 0:
-                self.rows += self._pending
+                for row in self._pending:
+                    self._replace_with(row)
                 self._pending = []
             self._reads_left -= 1
         rows = sorted(self.rows, key=lambda r: str(r["created_at"]), reverse=True)
@@ -105,19 +115,38 @@ class StandInCloud:
             {k: v for k, v in r.items() if k not in ("models", "version")} for r in rows
         ]
 
+    def _replace_with(self, row: dict[str, Any]) -> None:
+        """One active key for each provider: a save retires the account's earlier one."""
+        for earlier in self.active(row["provider"]):
+            earlier["revoked_at"] = row["created_at"]
+        self.rows.append(row)
+
     def save(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         try:
             asked = ModelInferenceCredentialCreateRequest.model_validate(body)
         except ValidationError as exc:
-            said = "; ".join(e["msg"] for e in exc.errors(include_input=False))
-            return 422, {"detail": said}
+            # The server's own check: a list, without what was sent.
+            return 422, {
+                "detail": [
+                    {"type": e["type"], "loc": ["body", *e["loc"]], "msg": e["msg"]}
+                    for e in exc.errors(include_input=False)
+                ]
+            }
         row = self.add(asked.provider, asked.models)
+        self.rows.remove(row)
         if self.lag:
-            self.rows.remove(row)
             self._pending.append(row)
             self._reads_left = self.lag
-        shown = ("api_key_ref", "provider", "models")
-        return 201, {"plan": None, "tenant": "tenant"} | {k: row[k] for k in shown}
+        else:
+            self._replace_with(row)
+        stored = ModelInferenceCredentialResponse(
+            api_key_ref=row["api_key_ref"],
+            name=asked.name,
+            provider=asked.provider,
+            models=asked.models or [],
+            created_at=row["created_at"],
+        )
+        return 201, stored.model_dump(mode="json")
 
     def change(self, ref: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         row = next(
@@ -139,14 +168,18 @@ class StandInCloud:
 
     def answer(self, method: str, path: str, body: str) -> tuple[int, str] | None:
         """The status and text for one request; None closes the connection."""
-        if method == "GET" and path == LIST_PATH:
+        if method == "GET" and path == KEYS_PATH:
             return self.list_answer or (200, json.dumps(self.listed()))
-        writes = {("POST", SAVE_PATH)}
-        ref = path.removeprefix(f"{LIST_PATH}/").removesuffix("/models")
+        writes = {("POST", KEYS_PATH)}
+        ref = path.removeprefix(f"{KEYS_PATH}/").removesuffix("/models")
         if not self.old:
-            writes.add(("PATCH", f"{LIST_PATH}/{ref}/models"))
+            writes.add(("PATCH", f"{KEYS_PATH}/{ref}/models"))
         if (method, path) not in writes:
             return 404, json.dumps({"detail": "Not Found"})
+        if self.meanwhile is not None:
+            self.meanwhile()
+        if self.redirect_writes_to is not None:
+            return 307, ""
         if self.drop_before_write:
             return None
         if self.refuse_write is not None:
@@ -180,6 +213,10 @@ class StandInCloud:
                 raw = reply[1].encode()
                 self.send_response(reply[0])
                 self.send_header("content-length", str(len(raw)))
+                if reply[0] == 307:
+                    self.send_header(
+                        "location", f"{cloud.redirect_writes_to}{self.path}"
+                    )
                 self.end_headers()
                 self.wfile.write(raw)
 

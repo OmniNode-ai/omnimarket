@@ -17,7 +17,7 @@ runtime_profiles: []
 
 description: >
   Reads the provider list of the cloud environment this onex uses, saves one provider key there after the person's yes
-  to that key, and changes the models of a saved key from the version they were read at. Nothing is sent signed out,
+  to that very key, and changes the models of a saved key from the version they were read at. Nothing is sent signed out,
   without a cloud key of that environment, or when every task stays on the person's own models. A write without an
   answer is looked up in the list and never sent again.
 
@@ -58,16 +58,17 @@ output_model:
   module: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync
   description: Each provider, where it is, and its cloud models in order. Never a key.
 
-# The requests the handlers make, all to the gateway of the environment in use, with its saved cloud key.
+# The requests the handlers make, with the saved cloud key of the environment in use. Its address is the gateway that
+# node_onex_sign_in_effect/onex_environments.yaml gives that name. onex-api serves the routes.
 endpoints:
   list_keys:
     path: /v1/tenants/me/inference-credentials
     method: GET
     description: "The account's stored keys: provider, models in order and version, never the key."
   save_key:
-    path: /v1/workflows/tenant-keys
+    path: /v1/tenants/me/inference-credentials
     method: POST
-    description: "Stores one provider key; sent by handlers/routing/gateway_tenant_key_client.py, as onex secret register-tenant-key does."
+    description: "Stores one provider key and retires the account's earlier key of that provider. Sent: name, provider, key_value and models."
   change_models:
     path: /v1/tenants/me/inference-credentials/{api_key_ref}/models
     method: PATCH
@@ -98,7 +99,8 @@ descriptor:
   purity: effectful
   runtime_profiles: []
   idempotent: false
-  timeout_ms: 420000
+  # Longer than one list, one save and every look, each 60 seconds to connect and 60 to answer, with the waits: 850 s.
+  timeout_ms: 900000
 
 metadata:
   transport_type: http
