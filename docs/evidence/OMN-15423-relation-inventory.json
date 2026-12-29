@@ -9767,6 +9767,7 @@
         "node_landing_ready_limit_effect",
         "node_landing_temporal_workflow",
         "node_lane_fill_tick_effect",
+        "node_lane_mirror_refresh_scheduled_effect",
         "node_lane_result_sweep_scheduled_effect",
         "node_ledger_outbox_drain_scheduled_effect",
         "node_llm_delegation_call_effect",
