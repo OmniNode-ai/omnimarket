@@ -370,6 +370,7 @@ def test_ac7_a_refused_command_leaves_every_saved_key_as_it_was(
 
     for name in ("deepseek", "hopscotch", "cline-pass"):
         for args in (
+            (secret_group, "set", f"llm.{name}.api_key"),  # not: pass --force
             (secret_group, "set", f"llm.{name}.api_key", "--force"),
             (secret_group, "register-tenant-key", name, "--tenant", "acme"),
             (models_group, "default-model", name),

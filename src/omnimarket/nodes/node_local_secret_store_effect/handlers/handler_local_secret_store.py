@@ -102,7 +102,7 @@ def outside_provider(secret_ref: str) -> str | None:
     OMN-26688 AC7. Read from ``llm.<provider>.<field>`` and from the name of a route's
     copy of a key, in any capitals and with any spaces. A name onex does not know is ``None``: the platform
     keeps keys under names of its own, and a person's own server has the name they gave.
-    A tenant's name may itself hold a provider's, so a copy is its longest known ending.
+    A tenant's name may itself hold a provider's, so only the end of a copy's name counts.
     """
     known = {*all_providers(), *RETIRED_PROVIDERS, *removed_providers()}
     ref = "".join(secret_ref.split()).lower()
@@ -110,8 +110,7 @@ def outside_provider(secret_ref: str) -> str | None:
     if (key := _MODEL_KEY.fullmatch(ref)) is not None:
         named = key[1]
     elif (copy := _ROUTE_COPY.fullmatch(ref)) is not None:
-        endings = (one for one in known if copy[1].endswith(f"_{one}"))
-        named = max(endings, key=len, default=None)
+        named = next((one for one in known if copy[1].endswith(f"_{one}")), None)
     return named if named in known.difference(ADDABLE_PROVIDERS) else None
 
 
