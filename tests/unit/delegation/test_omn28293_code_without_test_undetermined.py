@@ -36,6 +36,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
 from omnimarket.models.delegation.wire.model_named_test_run import ModelNamedTestRun
 from omnimarket.models.delegation.wire.model_quality_gate import ModelQualityGateInput
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
+    _caller_reply,
     _response_from_result,
 )
 from omnimarket.nodes.node_delegation_answer_gate_compute.handlers.handler_delegation_answer_gate import (
@@ -44,6 +45,9 @@ from omnimarket.nodes.node_delegation_answer_gate_compute.handlers.handler_deleg
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate import (
     delta,
+)
+from omnimarket.nodes.node_delegation_receipt_verdict_compute.models.model_client_terminal import (
+    ModelClientTerminal,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
     resolve_task_class_dod_checks,
@@ -322,3 +326,75 @@ def test_a_store_the_omniclaude_adapter_created_takes_an_undetermined_row(
         ).fetchone() == (0,)
     finally:
         conn.close()
+
+
+def _reply(
+    run: ModelNamedTestRun | None, tenant_id: str = PROJECTION_TENANT_SLUG
+) -> dict[str, Any]:
+    """What the caller is sent: the terminal variant the handler returns."""
+    return _caller_reply(
+        _response_from_result(
+            ModelDelegateSkillRequest(
+                prompt=_PROMPT,
+                task_type="refactor",
+                source="claude-code",
+                correlation_id=_RUN,
+            ),
+            _gate_terminal(_RUN, "refactor", _ANSWER, run),
+            tenant_id=tenant_id,
+            queue_wait_ms=None,
+            execution_duration_ms=10,
+            budget_evidence=None,
+        )
+    ).model_dump(mode="json")
+
+
+def test_the_reply_states_what_the_row_stores() -> None:
+    reply = _reply(None)
+
+    assert reply["status"] == "completed"
+    assert reply["quality_gate_passed"] is None
+    assert reply["quality_score"] is None
+    assert "score_vs_required_bar" not in reply
+    assert "def dups(a):" in reply["response"]
+
+
+def test_the_reply_of_a_passed_named_test_still_says_passed() -> None:
+    run = ModelNamedTestRun(test_ids=("test_dups",), exit_code=0, failed_test_ids=())
+
+    reply = _reply(run)
+
+    assert reply["quality_gate_passed"] is True
+    assert reply["quality_score"] is not None
+
+
+def test_the_reply_is_stored_as_it_reads(tmp_path: Path) -> None:
+    db_path = tmp_path / "delegation.db"
+    HandlerProjectionDelegation().project_delegate_skill_terminal(
+        ModelDelegateSkillTerminalProjection.from_payload(_reply(None, "omninode")),
+        SqliteDatabaseAdapter(db_path),
+    )
+    columns = _runner_insert(_reply(None))
+
+    row = _row(db_path, _RUN)
+    for stored in (row, columns):
+        assert stored.get("quality_gate_passed") is None
+        assert stored.get("actual_score") is None
+        assert stored["content_verdict"] == "undetermined"
+    assert row["terminal_ok"] == 1
+    assert "def dups(a):" in row["response_text"]
+
+
+def test_a_waiting_client_still_accepts_the_reply() -> None:
+    terminal = ModelClientTerminal.model_validate(
+        {
+            **_reply(None),
+            "admitted": True,
+            "effective_mode": "required",
+            "client_call_key": "a" * 64,
+            "request_fingerprint": "b" * 64,
+        }
+    )
+
+    assert terminal.status == "completed"
+    assert terminal.quality_gate_passed is None

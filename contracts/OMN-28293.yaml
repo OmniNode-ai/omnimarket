@@ -6,7 +6,8 @@ title: "A code answer with no named test is stored as undetermined, never as pas
 summary: >-
   The gate records an untested code answer, but the delegate-skill terminal dropped that record and the stored row read
   passed with score 1.000. The terminal now carries the rule evaluations and the projection stores such a row with no
-  pass flag, no score and an undetermined content verdict. The answer stays accepted.
+  pass flag, no score and an undetermined content verdict. The reply to the caller carries no pass flag and no score
+  either. The answer stays accepted.
 delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
@@ -41,6 +42,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation/test_omn28293_code_without_test_undetermined.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28293-reply-states-stored"
+    description: >-
+      The reply to the caller for the replayed run carries no pass flag and no score,
+      the answer stays accepted, and a passed named test still reads passed.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_omn28293_code_without_test_undetermined.py -q --no-cov -p no:randomly -k reply"
         cwd: "."
   - id: "dod-omn28293-integration-proof"
     description: >-
