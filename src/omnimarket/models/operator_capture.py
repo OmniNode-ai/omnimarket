@@ -293,6 +293,24 @@ class ModelCaptureProcessRequest(BaseModel):
     )
 
 
+class ModelAppendBatchesRequest(BaseModel):
+    """One prompt's rows, to be grouped into appends of a bounded size (OMN-28116)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    rows: tuple[str, ...]
+    max_bytes: int = Field(ge=400, description="the most bytes one append carries")
+    row_overhead_bytes: int = Field(
+        ge=0, description="the bytes an append adds to each row, its newline included"
+    )
+
+
+class ModelAppendBatches(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    batches: tuple[tuple[str, ...], ...] = ()
+
+
 class ModelCaptureProcessResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 

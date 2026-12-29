@@ -10,9 +10,10 @@
 # started with --operator-capture (ONEX_WORK_LEDGER_OPERATOR_CAPTURE): the
 # ledger is a file there, that process already holds the bus and the ledger's
 # own append runner, and no second daemon is installed. Shared runtimes must
-# NEVER attach it, so the contract declares runtime_dispatch and neither an
-# event_bus block nor handler_routing (runtime auto-wiring attaches only
-# contracts that declare both). One consumer group for every host, so one host
+# NEVER attach it, so the contract declares runtime_dispatch and no event_bus
+# block (runtime auto-wiring attaches only contracts that declare an event_bus
+# block beside handler_routing). handler_routing names the inbox worker, called
+# in process. One consumer group for every host, so one host
 # takes each prompt and no row is doubled; a new group starts at offset latest,
 # so starting it never replays history.
 #
@@ -50,6 +51,13 @@ handler:
   module: "omnimarket.nodes.node_operator_capture_effect.handlers.handler_operator_capture_effect"
   class: "HandlerOperatorCaptureEffect"
   input_model: "omnimarket.models.operator_capture.ModelOperatorPromptRecord"
+handler_routing:
+  routing_strategy: "operation_match"
+  handlers:
+    - operation: "process_inbox"
+      handler:
+        name: "HandlerCaptureProcess"
+        module: "omnimarket.nodes.node_operator_capture_effect.handlers.handler_capture_process"
 descriptor:
   node_archetype: effect
   purity: effectful

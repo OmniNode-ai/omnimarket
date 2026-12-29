@@ -16,6 +16,7 @@
 #   build_raw_rows       one prompt -> raw ledger rows, part=n/m over the row cap (OMN-27481)
 #   read_captures_since  ledger rows + a time -> every operator capture since, verbatim
 #   detect_ruling_drift  a decision -> the earlier rulings it re-rules
+#   batch_append_rows    one prompt's rows -> the appends that carry them, a row too long in parts
 #   fold_open_asks       ledger rows -> open asks and the digest
 #   promote_operator_words  items + the reply they answered -> one RULING,
 #                        OPERATOR-CONSENT or orchestrator inbox MSG (OMN-19513)
@@ -77,6 +78,10 @@ handler_routing:
       handler:
         name: "HandlerOpenAsks"
         module: "omnimarket.nodes.node_operator_capture_compute.handlers.handler_open_asks"
+    - operation: "batch_append_rows"
+      handler:
+        name: "HandlerAppendBatches"
+        module: "omnimarket.nodes.node_operator_capture_compute.handlers.handler_append_batches"
     - operation: "promote_operator_words"
       handler:
         name: "HandlerWordsPromotion"
