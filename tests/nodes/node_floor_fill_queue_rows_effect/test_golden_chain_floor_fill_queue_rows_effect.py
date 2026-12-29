@@ -14,6 +14,8 @@ import yaml
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.models.floor_fill_queue_rows import (
     ModelFloorFillQueueRowsRequest,
+    ModelFloorFillQueueRowsSendSettings,
+    ModelFloorFillStoreSection,
     ModelQueueRowWrite,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
@@ -145,3 +147,75 @@ def test_settings_that_do_not_load_refuse_the_request_by_name(
 
     assert answer.error.startswith("store-settings-unreadable:")
     assert answer.rows == ()
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        {},
+        {"read_keys": ()},
+        {
+            "read_keys": ("workqueue:index",),
+            "write": ModelQueueRowWrite(
+                key="workqueue:index", expected_version=0, new_version=1, payload="x"
+            ),
+        },
+    ],
+    ids=["neither", "no-keys", "both"],
+)
+def test_a_request_names_keys_to_read_or_one_row_to_write(
+    named: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError, match="name keys to read or one row to write"):
+        ModelFloorFillQueueRowsRequest(request_id=uuid.uuid4(), **named)
+
+
+@pytest.mark.parametrize(("expected", "new"), [(-1, 1), (0, 0)])
+def test_a_version_out_of_range_is_refused(expected: int, new: int) -> None:
+    with pytest.raises(ValueError, match="greater than or equal to"):
+        ModelQueueRowWrite(
+            key="workqueue:index",
+            expected_version=expected,
+            new_version=new,
+            payload="x",
+        )
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "store_dsn_env",
+        "store_schema_name",
+        "store_table_name",
+        "store_connect_timeout_seconds",
+    ],
+)
+def test_an_empty_store_field_is_refused(field: str) -> None:
+    section: dict[str, object] = {
+        "store_dsn_env": _DSN_ENV,
+        "store_schema_name": "s",
+        "store_table_name": "t",
+        "store_connect_timeout_seconds": 1,
+    }
+    assert ModelFloorFillStoreSection.model_validate(section)
+    section[field] = 0 if field == "store_connect_timeout_seconds" else ""
+
+    with pytest.raises(ValueError, match=field):
+        ModelFloorFillStoreSection.model_validate(section)
+
+
+def test_a_time_limit_of_zero_is_refused() -> None:
+    with pytest.raises(ValueError, match="greater than 0"):
+        ModelFloorFillQueueRowsSendSettings(answer_timeout_seconds=0)
+
+
+def test_a_blank_store_address_is_no_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    store = InMemoryFloorStateStore()
+    node = _node(monkeypatch, store)
+    monkeypatch.setenv(_DSN_ENV, "   ")
+
+    answer = node.handle(_write("workqueue:index", 0, '["a"]'))
+
+    assert answer.error == f"store-dsn-unset:{_DSN_ENV}"
+    assert answer.written == 0
+    assert store.load("workqueue:index").payload is None

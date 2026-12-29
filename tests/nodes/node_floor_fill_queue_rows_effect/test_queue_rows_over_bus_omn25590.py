@@ -3,7 +3,8 @@
 """OMN-25590: a host with no store address loads the queue over the bus, and the runtime's node writes the rows.
 
 The bus is faked at the opener. Its command topic is answered by the queue rows node's own handler, with the reply
-naming the command's envelope as the runtime's result applier does.
+naming the command's envelope as the runtime's result applier does. A crash is answered as the runtime's boundary
+answers it: on the failure topic, naming the correlation and no envelope.
 """
 
 from __future__ import annotations
@@ -23,7 +24,9 @@ from typing import Any
 import pytest
 import yaml
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_infra.errors import InfraConnectionError
 
+from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
 from omnimarket.handlers.overlay_store import bus_opener, declared_source
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
@@ -61,7 +64,7 @@ class _Runtime:
         self.keys: list[bytes] = []
         self.opened: list[tuple[str, str, Path | None]] = []
         self.late: list[asyncio.Task[None]] = []
-        self._subscribers: dict[str, Callable[[Any], Awaitable[None]]] = {}
+        self._subscribers: dict[str, list[Callable[[Any], Awaitable[None]]]] = {}
 
     async def subscribe(self, *args: Any, **kwargs: Any) -> Any:
         raise AssertionError("a caller of this bus joins no consumer group")
@@ -69,10 +72,12 @@ class _Runtime:
     async def subscribe_ungrouped(
         self, topic: str, callback: Callable[[Any], Awaitable[None]]
     ) -> Callable[[], Awaitable[None]]:
-        self._subscribers[topic] = callback
+        self._subscribers.setdefault(topic, []).append(callback)
 
         async def unsubscribe() -> None:
-            self._subscribers.pop(topic, None)
+            self._subscribers[topic].remove(callback)
+            if not self._subscribers[topic]:
+                del self._subscribers[topic]
 
         return unsubscribe
 
@@ -83,7 +88,9 @@ class _Runtime:
         self.keys.append(key or b"")
         if self.answer == "silent":
             return
-        payload: dict[str, object] = {"error_message": "synthetic handler crash"}
+        parent: uuid.UUID | None = uuid.UUID(command["envelope_id"])
+        correlation = uuid.UUID(command["correlation_id"])
+        payload: dict[str, object] = {}
         if self.answer in ("node", "late"):
             model = importlib.import_module("omnimarket.models.floor_fill_queue_rows")
             request = model.ModelFloorFillQueueRowsRequest.model_validate(
@@ -92,13 +99,34 @@ class _Runtime:
             node = _handlers("handler_floor_fill_queue_rows")
             result = node.HandlerFloorFillQueueRows().handle(request)
             payload = result.model_dump(mode="json")
+        if self.answer in ("crash", "another-command-crash", "another-topic-crash"):
+            parent = None
+            if self.answer == "another-command-crash":
+                correlation = uuid.uuid4()
+            origin = "onex.cmd.synthetic.other.v1"
+            payload = {
+                "correlation_id": str(correlation),
+                "status": "failed",
+                "failure_class": "RuntimeError",
+                "failure_reason": "synthetic handler crash",
+                "retryable": True,
+                "origin_topic": origin
+                if self.answer == "another-topic-crash"
+                else _COMMAND,
+            }
         reply = ModelEventEnvelope[dict[str, object]](
             payload=payload,
-            correlation_id=uuid.UUID(command["correlation_id"]),
-            parent_envelope_id=uuid.UUID(command["envelope_id"]),
+            correlation_id=correlation,
+            parent_envelope_id=parent,
             event_type="reply",
         )
-        deliver = self._subscribers[_FAILED if self.answer == "crash" else _COMPLETED]
+        topic_of_reply = _FAILED if payload.get("status") == "failed" else _COMPLETED
+        readers = tuple(self._subscribers[topic_of_reply])
+
+        async def deliver(message: SimpleNamespace) -> None:
+            for reader in readers:
+                await reader(message)
+
         message = SimpleNamespace(
             value=json.dumps(reply.model_dump(mode="json")).encode()
         )
@@ -259,6 +287,8 @@ def test_a_write_on_a_stale_version_is_answered_false_and_writes_nothing(
     [
         ("silent", "queue-rows-no-answer: no reply within 0.05s"),
         ("late", "queue-rows-no-answer: no reply within 0.05s"),
+        ("another-command-crash", "queue-rows-no-answer: no reply within 0.05s"),
+        ("another-topic-crash", "queue-rows-no-answer: no reply within 0.05s"),
         ("crash", "queue-rows-node-failed"),
     ],
 )
@@ -278,6 +308,8 @@ def test_a_row_with_no_completed_answer_is_never_counted_stored(
     assert refusal in printed.err
     if answer != "crash":
         assert "re-send the line" in printed.err
+    else:
+        assert "synthetic handler crash" in printed.err
     assert host.store.load("workqueue:index").payload is None
 
 
@@ -296,20 +328,24 @@ def test_the_nodes_refusal_reaches_the_caller_by_name(
     assert host.built == []
 
 
+@pytest.mark.parametrize(
+    "failure", [OSError, InfraConnectionError, LabRunBusError], ids=lambda e: e.__name__
+)
 def test_a_bus_that_cannot_be_reached_says_send_again(
     host: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    failure: type[Exception],
 ) -> None:
     def unreachable(bus: str, lane: str, kafka_bootstrap: None, root: None) -> Any:
-        raise OSError("synthetic: no route")
+        raise failure("synthetic: no route")
 
     monkeypatch.setattr(bus_opener, "open_lab_run_bus", unreachable)
 
     assert _load(host.tmp) == fill.EXIT_INPUT_UNAVAILABLE
 
     error = capsys.readouterr().err
-    assert "queue-rows-bus-unavailable:OSError" in error
+    assert f"queue-rows-bus-unavailable:{failure.__name__}" in error
     assert "re-send the line" in error
 
 
@@ -349,3 +385,58 @@ def test_every_other_verb_still_refuses_on_a_host_with_no_store_address(
         fill.run_verb(args, environ={})
 
     assert host.runtime.payloads == []
+
+
+def test_a_row_answered_for_another_key_is_not_taken_for_the_one_asked(
+    host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = importlib.import_module("omnimarket.models.floor_fill_queue_rows")
+    client = _handlers("handler_floor_fill_queue_rows_send")
+
+    def other_row(self: object, request: Any) -> Any:
+        return model.ModelFloorFillQueueRowsResult(
+            request_id=request.request_id,
+            rows=(model.ModelQueueRow(key="workqueue:other", payload="x", version=3),),
+        )
+
+    monkeypatch.setattr(client.HandlerFloorFillQueueRowsSend, "handle", other_row)
+
+    found = client.HandlerFloorFillQueueRowsSend().load("workqueue:index")
+
+    assert (found.payload, found.version) == (None, 0)
+
+
+_REQUEST = uuid.UUID("0f4b7f0e-5a0e-4a53-9b53-5d7f6a0b1c2d")
+
+
+def _failure_reply(**changed: object) -> bytes:
+    payload = {
+        "correlation_id": str(_REQUEST),
+        "status": "failed",
+        "failure_class": "RuntimeError",
+        "failure_reason": "synthetic handler crash",
+        "retryable": True,
+        "origin_topic": _COMMAND,
+    }
+    return json.dumps({"payload": {**payload, **changed}}).encode()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        b"not json",
+        b"\xff",
+        b"[]",
+        b"{}",
+        b'{"payload": {"error_message": "another shape"}}',
+        _failure_reply(status="completed"),
+        _failure_reply(correlation_id=str(uuid.uuid4())),
+        _failure_reply(origin_topic="onex.cmd.synthetic.other.v1"),
+    ],
+)
+def test_only_the_runtimes_reply_to_this_command_is_a_crash(value: bytes) -> None:
+    client = _handlers("handler_floor_fill_queue_rows_send")
+    sender = client.HandlerFloorFillQueueRowsSend
+
+    assert sender._crash_reply(value, _REQUEST, _COMMAND) is None
+    assert sender._crash_reply(_failure_reply(), _REQUEST, _COMMAND) is not None

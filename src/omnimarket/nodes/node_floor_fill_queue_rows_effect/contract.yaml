@@ -35,11 +35,6 @@ handler_routing:
       handler:
         name: "HandlerFloorFillQueueRows"
         module: "omnimarket.nodes.node_floor_fill_queue_rows_effect.handlers.handler_floor_fill_queue_rows"
-    # Not dispatched by the runtime: the queue load calls it on a host with no store address.
-    - operation: "floor_fill_queue_rows_send"
-      handler:
-        name: "HandlerFloorFillQueueRowsSend"
-        module: "omnimarket.nodes.node_floor_fill_queue_rows_effect.handlers.handler_floor_fill_queue_rows_send"
 descriptor:
   node_archetype: effect
   purity: effectful
@@ -48,7 +43,12 @@ descriptor:
 # The settings store record whose floor_fill_live section names the store's table and the variable holding its address.
 store_settings_overlay: node_floor_fill_orchestrator
 # How a host sends a row. How long it waits for the answer is this node's own settings record, answer_timeout_seconds.
+# The sending side is HandlerFloorFillQueueRowsSend. It is not under handler_routing: the runtime dispatches every
+# handler listed there, and a sender dispatched by the runtime would send each command again.
 sender:
+  handler:
+    module: "omnimarket.nodes.node_floor_fill_queue_rows_effect.handlers.handler_floor_fill_queue_rows_send"
+    class: "HandlerFloorFillQueueRowsSend"
   bus_lane: dev
 # Who sends the command: the queue load, on a host with no store address.
 runtime_dispatch:
@@ -64,6 +64,10 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-fill-queue-rows-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-fill-queue-rows-failed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-fill-queue-rows-failed.v1, operation: DESCRIBE}
+# A handler crash is answered on the failure topic.
+terminal_events:
+  success: onex.evt.omnimarket.floor-fill-queue-rows-completed.v1
+  failure: onex.evt.omnimarket.floor-fill-queue-rows-failed.v1
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.floor-fill-queue-rows.v1

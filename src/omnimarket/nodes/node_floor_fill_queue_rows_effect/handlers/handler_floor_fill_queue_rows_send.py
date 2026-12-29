@@ -3,19 +3,27 @@
 """The fill's conditional store for a host that holds no store address: each row goes over the bus (OMN-25590).
 
 ``node_floor_fill_queue_rows_effect`` on the runtime reads and writes the rows. The request and its answer travel
-through ``WorkLedgerAppendCaller``, on the topics this node's contract declares. A row with no answer within the
-settings' time limit, or with a refusal, is an unreadable store: never an absent row and never a stored one.
+through ``WorkLedgerAppendCaller``, on the topics this node's contract declares. A node that crashes is answered by
+the runtime on the failure topic, naming the command's correlation and no envelope, so this handler reads that reply
+itself. A row with no answer within the settings' time limit, or with a refusal, is an unreadable store: never an
+absent row and never a stored one.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import uuid
 from collections.abc import Mapping
 
 from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 from omnibase_infra.errors import InfraConnectionError
+from omnibase_infra.runtime.boundary_failure_terminal import (
+    ModelBoundaryFailureTerminal,
+)
 from pydantic import ValidationError
 
+from omnimarket.delegated_test_loop.lab_run_bus import ProtocolBusMessage
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
@@ -114,13 +122,46 @@ class HandlerFloorFillQueueRowsSend:
             root=workspace_root(environ),
         ) as bus:
             caller = WorkLedgerAppendCaller(bus, topics=topics, principal=NODE)
+            crashed: asyncio.Future[dict[str, object]] = (
+                asyncio.get_running_loop().create_future()
+            )
+
+            async def on_failure(message: ProtocolBusMessage) -> None:
+                reply = self._crash_reply(message.value, request.request_id, command)
+                if reply is not None and not crashed.done():
+                    crashed.set_result(reply)
+
+            unsubscribe = await bus.subscribe_ungrouped(failed, on_failure)
+            answered = asyncio.ensure_future(
+                caller.exchange(request, str(request.request_id), timeout_seconds)
+            )
             try:
-                topic, envelope = await caller.exchange(
-                    request, str(request.request_id), timeout_seconds
+                await asyncio.wait(
+                    (answered, crashed), return_when=asyncio.FIRST_COMPLETED
+                )
+                topic, envelope = (
+                    (failed, crashed.result()) if crashed.done() else answered.result()
                 )
             finally:
+                answered.cancel()
+                await asyncio.gather(answered, return_exceptions=True)
+                await unsubscribe()
                 await caller.stop()
         return topic, envelope, completed
+
+    @staticmethod
+    def _crash_reply(
+        value: bytes, request_id: uuid.UUID, command: str
+    ) -> dict[str, object] | None:
+        """The envelope when it is the runtime's failure reply to this request's command."""
+        try:
+            envelope = json.loads(value)
+            failure = ModelBoundaryFailureTerminal.model_validate(envelope["payload"])
+        except (ValueError, KeyError, TypeError):
+            return None
+        if failure.correlation_id != request_id or failure.origin_topic != command:
+            return None
+        return dict(envelope)
 
     @staticmethod
     def _refused(
