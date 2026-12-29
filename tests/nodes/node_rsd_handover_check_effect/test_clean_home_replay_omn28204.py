@@ -9,9 +9,13 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
     HandlerRsdHandoverCheck,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.models import (
+    model_rsd_handover_check as models,
 )
 from tests.nodes.node_rsd_handover_check_effect.test_handover_check import (
     PYTEST,
@@ -195,3 +199,56 @@ def test_the_replay_command_gets_only_the_listed_and_added_variables(
         "OMNI_HOME",
         "PATH",
     ]
+
+
+def test_a_checkout_named_by_a_folder_inside_it_is_linked_past_odd_items(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job_workspace = tmp_path / "job-workspace"
+    (job_workspace / "omnibase_fixture").mkdir(parents=True)
+    monkeypatch.setenv("OMNI_HOME", str(job_workspace))
+    contract = """dod_evidence:
+  - "a note, not an item"
+  - id: "dod-no-checks"
+  - id: "dod-sibling"
+    checks:
+      - cwd: "${OMNI_HOME}/omnibase_fixture/inner"
+"""
+
+    argv = HandlerRsdHandoverCheck().replayed(
+        ["true"],
+        tree=tmp_path,
+        scratch=tmp_path,
+        repository="omnimarket",
+        contract=contract,
+        env={},
+    )
+    given = dict(part.split("=", 1) for part in argv[2:-1])
+
+    assert (Path(given["OMNI_HOME"]) / "omnibase_fixture").is_symlink()
+
+
+def test_the_control_on_the_base_imports_from_the_base_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Passes on the base only where the base tree is on the import path.
+    given = (
+        "VALUE == 2 or "
+        "Path(os.environ.get('PYTHONPATH', '').split(os.pathsep)[-1]) == Path.cwd()"
+    )
+    result = _run(tmp_path, monkeypatch, given)
+
+    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value", result
+    assert "passes on the merge base" in result.tail
+
+
+def test_a_misspelled_replay_setting_is_refused() -> None:
+    with pytest.raises(ValidationError, match="keep_envs"):
+        models.ModelRsdEvidenceReplayPolicy.model_validate(
+            {
+                "keep_env": [],
+                "set_env": {},
+                "workspace_env": "OMNI_HOME",
+                "keep_envs": [],
+            }
+        )

@@ -160,6 +160,33 @@ class ModelHourlyTickResult(BaseModel):
     readbacks: dict[str, str | None]
 
 
+class ModelTickUnreadReading(BaseModel):
+    """One reading the tick could not take, with the refusal as its cause."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    name: str = Field(min_length=1)
+    cause: str = Field(min_length=1)
+
+
+class ModelTickUnreadRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    now: Timestamp = Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+    readings: tuple[ModelTickUnreadReading, ...] = Field(min_length=1)
+    #: The ledger rows read for this tick; an open repair lane is found in them.
+    ledger_rows: tuple[str, ...] = ()
+    #: The registry root the queue's load reads its settings under.
+    registry_root: Path
+    #: Where the sent request's runtime evidence is kept.
+    state_root: Path
+
+
+class ModelTickUnreadResult(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    outcome: Literal["stored", "already-open", "refused"]
+    lane: str = ""
+    refusal: str = ""
+
+
 class ModelPreparedTick(BaseModel):
     """Node-owned state, checked at the record boundary before any effects."""
 

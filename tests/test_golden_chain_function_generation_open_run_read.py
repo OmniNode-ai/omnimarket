@@ -125,9 +125,33 @@ def test_the_request_and_the_answer_travel_on_their_declared_topics() -> None:
         asked["GenerationPageDue"]
         == "onex.evt.omnimarket.function-generation-page-due.v1"
     )
-    assert _CONTRACT["event_bus"]["subscribe_topics"] == [asked["GenerationPageDue"]]
+    assert (
+        asked["GenerationEarlierRunDue"]
+        == "onex.evt.omnimarket.function-generation-earlier-run-due.v1"
+    )
+    assert _CONTRACT["event_bus"]["subscribe_topics"] == [
+        asked["GenerationPageDue"],
+        asked["GenerationEarlierRunDue"],
+    ]
     assert (
         said["GenerationOpenRunsFound"]
         == "onex.evt.omnimarket.function-generation-open-runs-found.v1"
     )
     assert said["GenerationOpenRunsFound"] in _REDUCER["event_bus"]["subscribe_topics"]
+    assert (
+        said["GenerationEarlierRunFound"]
+        == "onex.evt.omnimarket.function-generation-earlier-run-found.v1"
+    )
+    assert _CONTRACT["event_bus"]["publish_topics"] == [
+        said["GenerationOpenRunsFound"],
+        said["GenerationEarlierRunFound"],
+    ]
+    orchestrator = yaml.safe_load(
+        (_NODES / "node_function_generation_orchestrator" / "contract.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert (
+        said["GenerationEarlierRunFound"]
+        in orchestrator["event_bus"]["subscribe_topics"]
+    )

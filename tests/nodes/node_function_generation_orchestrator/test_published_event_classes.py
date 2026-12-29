@@ -41,6 +41,8 @@ from omnimarket.models.function_generation import (
     ModelGenerationAnswered,
     ModelGenerationCallSent,
     ModelGenerationCheckDue,
+    ModelGenerationEarlierRunDue,
+    ModelGenerationEarlierRunFound,
     ModelGenerationEnded,
     ModelGenerationOpenRunsFound,
     ModelGenerationPageDue,
@@ -89,6 +91,7 @@ _EFFECT = "node_function_generation_test_effect"
 _REDUCER_EVENTS = (
     ModelGenerationStateReduced,
     ModelGenerationCheckDue,
+    ModelGenerationEarlierRunDue,
     ModelGenerationPageDue,
 )
 _ORCHESTRATOR_EVENTS = (
@@ -108,6 +111,12 @@ _OWN_TOPICS: dict[type[BaseModel], str] = {
             "evt",
             "omnimarket",
             "function-generation-state-reduced",
+        ),
+        (
+            ModelGenerationEarlierRunDue,
+            "evt",
+            "omnimarket",
+            "function-generation-earlier-run-due",
         ),
         (ModelGenerationCheckDue, "evt", "omnimarket", "function-generation-check-due"),
         (ModelGenerationPageDue, "evt", "omnimarket", "function-generation-page-due"),
@@ -577,3 +586,80 @@ def test_the_orchestrator_class_holds_every_field_of_the_shared_one() -> None:
             if getattr(event, name) is not getattr(source, name)
         ]
         assert lost == [], f"{type(source).__name__} lost {lost}"
+
+
+async def test_open_run_membership_changes_keep_the_search_position(
+    stand: tuple[_Table, _Bus],
+) -> None:
+    table, bus = stand
+    reducer = _Reducer(table, bus)
+    await reducer.hear(
+        "ModelGenerationOpenRunsFound",
+        ModelGenerationOpenRunsFound(next_after="cursor"),
+    )
+    run_id = uuid4()
+    for is_open in (True, False):
+        await reducer.hear(
+            "ModelGenerationStateReduced",
+            ModelGenerationStateReduced(run_id=run_id, open=is_open),
+        )
+        index = reducer.row(OPEN_RUNS_KEY)
+        assert index["open_runs"] == ([str(run_id)] if is_open else [])
+        assert index["page_after"] == "cursor"
+
+
+async def test_failed_delegation_keeps_its_arrival_time(
+    stand: tuple[_Table, _Bus],
+) -> None:
+    from omnimarket.models.function_generation import ModelGenerationUnanswered
+
+    _, bus = stand
+    failed = ModelGenerationUnanswered.model_validate(
+        {
+            **answer(uuid4(), "").model_dump(),
+            "quality_passed": False,
+            "failure_reason": "unserved",
+        }
+    )
+    await _orchestrate(failed, bus)
+    (arrived,) = bus.take(_topic(_ORCHESTRATOR, ModelGenerationReplyArrived))
+    heard = _read_as(_REDUCER, "ModelGenerationReplyArrived", arrived)
+    assert heard.arrived_at == AT + timedelta(seconds=1)
+    assert heard.unanswered == failed
+
+
+async def test_earlier_run_read_survives_the_state_outbox(
+    stand: tuple[_Table, _Bus],
+) -> None:
+    from omnimarket.models.function_generation import job_key_of
+
+    table, bus = stand
+    previous = uuid4()
+    request = run_request().model_copy(update={"continues_run_id": previous})
+    (admitted,) = await _orchestrate(request, bus)
+    reducer = _Reducer(table, bus)
+    await reducer.hear("ModelGenerationRunAdmitted", admitted)
+    (event,) = bus.take(_topic(_REDUCER, ModelGenerationEarlierRunDue))
+    _assert_own_class(event, _REDUCER, ModelGenerationEarlierRunDue)
+    due = _read_as(_READER, "ModelGenerationEarlierRunDue", event)
+    assert due.earlier_run_id == previous
+    assert (
+        str(due.correlation_id)
+        in reducer.row(job_key_of(request.correlation_id))["run"]["pending"]
+    )
+    reader = HandlerFunctionGenerationOpenRunRead(settings=lambda: None)
+    refused = await reader.handle(due)
+    assert refused.unread
+    assert type(refused).__name__ == "GenerationEarlierRunFound"
+    assert isinstance(refused, ModelGenerationEarlierRunFound)
+    assert resolve_published_topic(
+        load_published_events_map(_path(_READER)), refused
+    ) == _topic(_READER, ModelGenerationEarlierRunFound)
+    reply = _read_as(_ORCHESTRATOR, "ModelGenerationEarlierRunFound", refused)
+    (arrived,) = await _orchestrate(reply, bus)
+    await reducer.hear("ModelGenerationReplyArrived", arrived)
+    outputs = bus.take(_topic(_REDUCER, ModelGenerationStateReduced))
+    assert [s.open for s in outputs] == [True, False]
+    assert str(previous) in outputs[-1].emissions[0].error
+    await reducer.hear("ModelGenerationReplyArrived", arrived)
+    assert not bus.take(_topic(_REDUCER, ModelGenerationStateReduced))
