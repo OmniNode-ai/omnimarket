@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from tests.nodes.node_placer_row_reducer.placer_row_builders import (
+    FACTS,
     assignment,
     decide,
     event,
@@ -53,6 +54,7 @@ def _exit_reopen_mark(attempt: int) -> dict[str, Any]:
             lease_number=line["lease_number"],
             grant_id="grant-6",
             assignment_digest="digest-6",
+            facts=FACTS,
         ),
     )
 
@@ -68,6 +70,7 @@ def test_placer_start_once_reopen_after_audited_exit_takes_a_new_attempt(
         assignment_digest="digest-6",
         send_number=2,
         lease_number=line["lease_number"],
+        facts=FACTS,
     )
     old = decide(
         line,

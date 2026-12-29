@@ -78,12 +78,13 @@ def _name_field(
 ) -> tuple[Reason, AssignmentField | None]:
     """The reason of the answer and, when a field of the assignment is why, that field.
 
-    A mark whose facts leave a part out is refused before its function (see
-    ``_decide``). For an event that reports a run, the numbers are compared
-    first, then a missing part, then a different one (``field_answer``).
+    A mark that carries no assignment facts, or whose facts leave a part out, is
+    refused before its function (see ``_decide``). For an event that reports a
+    run, the numbers are compared first, then a missing part, then a different one
+    (``field_answer``).
     """
     if event.kind is EventKind.MARKED:
-        if reason is Reason.INVALID_EVENT and event.facts is not None:
+        if reason is Reason.INVALID_EVENT:
             return reason, first_missing_field(event.facts)
         return reason, None
     a = row.assignment
@@ -134,10 +135,7 @@ def _decide(row: PlacerRow, event: PlacerRowEvent) -> PlacerStep:
                 or event.lease_number is None
                 or event.grant_id is None
                 or event.assignment_digest is None
-                or (
-                    event.facts is not None
-                    and first_missing_field(event.facts) is not None
-                )
+                or first_missing_field(event.facts) is not None
             ):
                 return PlacerStep(row=row, reason=Reason.INVALID_EVENT)
             step = on_marked(

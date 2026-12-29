@@ -11,11 +11,13 @@ import pytest
 import yaml
 
 from tests.nodes.node_placer_row_reducer.placer_row_builders import (
+    FACTS,
     assignment,
     decide,
     event,
     granted,
     marked,
+    row,
     run,
 )
 
@@ -162,3 +164,36 @@ def test_placer_start_once_the_contract_names_the_operation_and_the_command_topi
     topic = "onex.cmd.omnimarket.placer-row-decision-requested.v1"
     assert contract["event_bus"]["subscribe_topics"] == [topic]
     assert contract["runtime_dispatch"]["command_topic"] == topic
+
+
+def test_placer_start_once_a_consume_without_a_holder_is_an_invalid_event() -> None:
+    line = marked()
+    got = decide(line, event("consume_asked", lease="live", run=run()))
+    assert (got["reason"], got["row"]) == ("invalid_event", line)
+
+
+def _mark_event(**change: Any) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "holder": "placer-one",
+        "lease_number": 3,
+        "grant_id": "grant-5",
+        "assignment_digest": "digest-5",
+        "facts": FACTS,
+    }
+    return event("marked", **(fields | change))
+
+
+def test_placer_start_once_a_mark_without_an_assignment_digest_is_answered() -> None:
+    change = _mark_event()
+    del change["assignment_digest"]
+    got = decide(row(), change)
+    assert (got["reason"], got["row"], got["intents"]) == ("invalid_event", row(), [])
+
+
+def test_placer_start_once_the_write_intent_of_a_mark_names_the_send_number_before_it() -> (
+    None
+):
+    got = decide(row(send_number=4), _mark_event())
+    assert got["row"]["send_number"] == 5
+    write = next(i for i in got["intents"] if i["kind"] == "write_row")
+    assert write["send_number"] == 4

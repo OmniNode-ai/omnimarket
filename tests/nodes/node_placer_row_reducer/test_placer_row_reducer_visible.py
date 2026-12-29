@@ -7,6 +7,8 @@ import os
 
 import pytest
 
+from tests.nodes.node_placer_row_reducer.placer_row_builders import FACTS
+
 PACKAGE = os.environ.get(
     "PLACER_ROW_NODE_PACKAGE", "omnimarket.nodes.node_placer_row_reducer"
 )
@@ -149,14 +151,26 @@ CASES = {
     "lapse_without_grant": (_marked(), _ev("lease_lapsed", **OWN), {}, "no_change", ()),
     "mark": (
         _row(),
-        _ev("marked", **OWN, grant_id="grant-5", assignment_digest="digest-5"),
-        {"send_number": 1, "assignment": _marked()["assignment"]},
+        _ev(
+            "marked",
+            **OWN,
+            grant_id="grant-5",
+            assignment_digest="digest-5",
+            facts=FACTS,
+        ),
+        {"send_number": 1, "assignment": _marked()["assignment"] | {"facts": FACTS}},
         "applied",
         (WRITE,),
     ),
     "mark_twice": (
         _marked(),
-        _ev("marked", **OWN, grant_id="grant-6", assignment_digest="digest-6"),
+        _ev(
+            "marked",
+            **OWN,
+            grant_id="grant-6",
+            assignment_digest="digest-6",
+            facts=FACTS,
+        ),
         {},
         "already_marked",
         (),

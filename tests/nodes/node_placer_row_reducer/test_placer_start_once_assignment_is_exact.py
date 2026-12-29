@@ -159,3 +159,113 @@ def test_placer_start_once_assignment_is_exact_an_empty_field_is_missing(
     field: str, empty: str | list[str]
 ) -> None:
     _refused(row(), _mark(FACTS | {field: empty}), "invalid_event", field)
+
+
+def test_placer_start_once_assignment_is_exact_a_mark_without_any_facts_is_refused() -> (
+    None
+):
+    _refused(row(), _mark(None), "invalid_event", "repository")
+
+
+def test_placer_start_once_assignment_is_exact_a_mark_without_facts_starts_nothing() -> (
+    None
+):
+    """Neither the consume nor the start report that names another commit is applied after such a mark."""
+    other = run(facts=FACTS | {"commit": "b" * 40})
+    line = decide(row(), _mark(None))["row"]
+    for report in (
+        event("consume_asked", holder="placer-one", lease="live", run=other),
+        event("seen_running", provenance="target_reading", run=other),
+    ):
+        got = decide(line, report)
+        assert got["reason"] == "no_mark", report["kind"]
+        line = got["row"]
+    assert line == row()
+
+
+def test_placer_start_once_assignment_is_exact_a_changed_fact_is_named_when_the_digest_changed_too() -> (
+    None
+):
+    change = _consume(FACTS | {"commit": "b" * 40}, assignment_digest="digest-9")
+    _refused(_marked_with_facts(), change, "wrong_identity", "commit")
+
+
+def _report_of_a_run(kind: str, facts: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """An event of ``kind`` that reports the marked run, and the phase of the line it fits."""
+    reported = run(facts=facts)
+    if kind == "review_lease_asked":
+        change = event(
+            kind,
+            provenance="target_receipt",
+            holder="placer-two",
+            lease="ended",
+            run=reported,
+            outcome="ok",
+            slot="taken",
+        )
+        return change, "in_review"
+    if kind == "audited_exit":
+        change = event(
+            kind,
+            provenance="target_reading",
+            run=reported,
+            slot="taken",
+            no_process=True,
+        )
+        return change, "leased"
+    return event(kind, provenance="target_reading", run=reported), "leased"
+
+
+@pytest.mark.parametrize(
+    ("kind", "answered"),
+    [
+        ("review_lease_asked", "applied"),
+        ("seen_running", "applied"),
+        ("slot_revoked", "no_change"),
+        ("audited_exit", "applied"),
+    ],
+)
+def test_placer_start_once_assignment_is_exact_every_report_of_a_run_compares_the_facts(
+    kind: str, answered: str
+) -> None:
+    change, phase = _report_of_a_run(kind, FACTS)
+    line = granted(phase=phase, assignment=assignment(facts=FACTS))
+    assert decide(line, change)["reason"] == answered
+    other, _ = _report_of_a_run(kind, FACTS | {"commit": "b" * 40})
+    _refused(line, other, "wrong_identity", "commit")
+
+
+def test_placer_start_once_assignment_is_exact_the_attempt_is_named_only_when_it_differs() -> (
+    None
+):
+    _refused(_marked_with_facts(), _consume(FACTS, lease_number=2), "stale", None)
+
+
+@pytest.mark.parametrize("answer", ["no_change", "lease_ended"])
+def test_placer_start_once_assignment_is_exact_the_field_outranks_a_quiet_answer(
+    answer: str,
+) -> None:
+    """A report that would change nothing, or comes after the lease's end, still names the field."""
+    other = FACTS | {"commit": "b" * 40}
+    if answer == "no_change":
+        line = granted(
+            assignment=assignment(facts=FACTS),
+            start_seen={
+                "seen_at": "2030-01-01T00:01:00Z",
+                "provenance": "target_reading",
+            },
+        )
+        same = event("seen_running", provenance="target_reading", run=run(facts=FACTS))
+        changed = event(
+            "seen_running", provenance="target_reading", run=run(facts=other)
+        )
+    else:
+        line = _marked_with_facts()
+        same = event(
+            "consume_asked", holder="placer-one", lease="ended", run=run(facts=FACTS)
+        )
+        changed = event(
+            "consume_asked", holder="placer-one", lease="ended", run=run(facts=other)
+        )
+    assert decide(line, same)["reason"] == answer
+    _refused(line, changed, "wrong_identity", "commit")

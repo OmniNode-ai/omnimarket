@@ -9,8 +9,9 @@ summary: >-
   design case with two attempts per line with a planted version for the retry path, a planted version for a consume
   after the lease's end, and runs the repairs case at a bound that ends. A case with the audited exit, deaths and
   verdicts together holds at most one start: a reopen after an audited exit takes a new attempt number. Model only: no code of the placer, the queue
-  or the runner changes. AC2 to AC8 stay open.
-delivers: [AC1]
+  or the runner changes. The queue row reducer, a draft that nothing calls, refuses a mark without assignment
+  facts and publishes its decision. This change delivers AC2; AC3 to AC8 stay open.
+delivers: [AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -34,6 +35,11 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: a checked model of assignment, guarded mark, send, physical start, claim, receipt and settlement shows at most one physical start per assignment and attempt, that a late answer never settles a newer generation and that a lost answer stays unresolved until it is reconciled, and each broken version named in the model gives its counterexample"
+  - id: req-omn28588-row-refuses
+    statement: A mark, a consume or a report that does not match the assignment starts nothing.
+    acceptance:
+      - id: AC2
+        statement: "AC2: the start request carries repository, commit, brief digest, ticket, arm, delivered criteria, host and attempt of the assignment, and a changed brief, another commit, an expired assignment or a missing field starts nothing and names the field"
 evidence_requirements:
   - kind: tests
     description: Run the tests that bind the recorded model runs.
@@ -72,4 +78,32 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28588 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/formal -q --no-cov -n 0 -p no:randomly -k placer_start_once'
+        cwd: .
+  - id: dod-omn28588-assignment-exact
+    description: >-
+      The row reducer refuses a mark without assignment facts, and a mark, consume or report that leaves a field out or
+      names another value, and names the field. The start request itself is not part of this node.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/nodes -k 'placer_start_once and assignment_is_exact'
+        cwd: .
+  - id: dod-omn28588-row-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      reducer's published-events declaration. It binds no criterion.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_placer_row_reducer/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'event_type: PlacerRowDecision' > /dev/null"
+        cwd: .
+  - id: dod-omn28588-row-integration-proof
+    description: Run the row reducer's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28588-row --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_placer_row_reducer -q --no-cov -n 0 -p no:randomly'
         cwd: .

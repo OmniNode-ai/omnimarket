@@ -16,6 +16,7 @@ from omnimarket.nodes.node_placer_row_reducer.models.model_placer_row import (
     ModelPlacerRowDecision,
     ModelPlacerRowRequest,
 )
+from tests.nodes.node_placer_row_reducer.placer_row_builders import FACTS
 
 NODE_DIR = Path(inspect.getfile(HandlerPlacerRowReducer)).parents[1]
 
@@ -214,7 +215,13 @@ REFUSALS: dict[str, tuple[dict[str, object], dict[str, object], str]] = {
     ),
     "mark_on_review_line": (
         _row(phase="in_review"),
-        _ev("marked", **OWN, grant_id="grant-6", assignment_digest="digest-6"),
+        _ev(
+            "marked",
+            **OWN,
+            grant_id="grant-6",
+            assignment_digest="digest-6",
+            facts=FACTS,
+        ),
         "wrong_phase",
     ),
     "mark_with_old_lease": (
@@ -225,6 +232,7 @@ REFUSALS: dict[str, tuple[dict[str, object], dict[str, object], str]] = {
             lease_number=2,
             grant_id="grant-6",
             assignment_digest="digest-6",
+            facts=FACTS,
         ),
         "stale",
     ),
