@@ -10,7 +10,8 @@ AC167 (a): over the customer command modules, a command that shows the name caug
 
 AC170: a failure sentence written as a literal in a command module fails this test unless it was
 already there when the one-way-to-fail helper landed (``config/cli_failure_literals_omn26620.json``,
-which may only shrink). A new or changed sentence goes in ``tui_design.yaml`` and is said with
+which may only shrink; it grew once, on 2026-12-28, when this
+test began to read ``_fail`` and the error output, by 16 sentences that were already there). A new or changed sentence goes in ``tui_design.yaml`` and is said with
 ``cli_failure.say`` / ``fail``. Every name those calls use must exist under ``words:``, and the
 words an amendment 25 worker added must not say "the app", carry raw exception markers, or hold
 an emoji.
@@ -183,15 +184,29 @@ def leaks(source: str) -> list[str]:
     return finder.hits
 
 
+def _to_the_error_output(node: ast.Call) -> bool:
+    return any(
+        k.arg == "err" and isinstance(k.value, ast.Constant) and k.value.value is True
+        for k in node.keywords
+    )
+
+
 def literal_sentences(source: str) -> set[str]:
-    """Failure sentences written as literals in ``source`` (ClickException, BadParameter ...)."""
+    """Failure sentences written as literals in ``source``: ClickException, BadParameter ...,
+    a module's own ``_fail``, and what goes to the error output."""
     found: set[str] = set()
     for node in ast.walk(ast.parse(source)):
-        if not (isinstance(node, ast.Call) and _call_name(node) in _SHOWN - {"print"}):
+        if not isinstance(node, ast.Call):
             continue
-        if _call_name(node) in {"echo", "secho", "exit", "SystemExit"}:
+        name = _call_name(node)
+        if name in {"echo", "secho"}:
+            if not _to_the_error_output(node):
+                continue
+        elif name not in _SHOWN - {"print", "exit", "SystemExit"} | {"_fail"}:
             continue
         for arg in node.args[:1]:
+            if isinstance(arg, ast.Call) and _call_name(arg) == "say":
+                continue
             text = ast.unparse(arg)
             if any(
                 isinstance(part, ast.Constant)
@@ -274,7 +289,10 @@ def _all_literals() -> dict[str, list[str]]:
 def test_a_planted_literal_sentence_is_found() -> None:
     planted = "raise click.ClickException('onex could not do that. Try again.')\n"
     assert literal_sentences(planted)
+    assert literal_sentences("raise _fail('onex could not do that.')\n")
+    assert literal_sentences("click.echo('onex could not do that.', err=True)\n")
     assert literal_sentences("raise click.ClickException(say('word'))\n") == set()
+    assert literal_sentences("raise _fail(say('a_name_of_words', path=p))\n") == set()
 
 
 def test_no_new_failure_sentence_is_written_in_code() -> None:

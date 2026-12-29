@@ -80,6 +80,7 @@ class ModelHostUnitsReport(BaseModel):
     reported_only: tuple[str, ...] = ()
     unread: tuple[str, ...] = ()
     unread_reason: str = ""
+    missing: tuple[str, ...] = ()
 
     @property
     def needs_report(self) -> bool:

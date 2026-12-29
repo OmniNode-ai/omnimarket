@@ -13,6 +13,9 @@ from omnimarket.nodes.node_projection_freshness_alert_effect.models.model_freshn
 from omnimarket.nodes.node_projection_freshness_alert_effect.models.model_freshness_verdict import (
     ModelFreshnessVerdict,
 )
+from omnimarket.nodes.node_projection_freshness_alert_effect.models.model_table_silence import (
+    ModelTableSilenceVerdict,
+)
 
 
 class ModelFreshnessEvaluation(BaseModel):
@@ -24,3 +27,4 @@ class ModelFreshnessEvaluation(BaseModel):
     verdicts: tuple[ModelFreshnessVerdict, ...]
     deliveries: tuple[ModelFreshnessDelivery, ...]
     coverage_verdicts: tuple[ModelCoverageVerdict, ...] = ()
+    table_verdicts: tuple[ModelTableSilenceVerdict, ...] = ()

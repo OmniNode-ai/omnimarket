@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# Written by write_node_documents.py from documents_request.json and the generated frame.
+name: node_versions_row_delivery_compute
+version: 0.1.0
+description: Whether the versions row of one scheduled run reached the work record
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_versions_row_delivery_compute: omnimarket.nodes.node_versions_row_delivery_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies: []
+authors:
+  - OmniNode Platform Team
+license: MIT
+tags:
+  - compute
+  - pure
+pack: operator_tooling
+display_name: Versions Row Delivery Compute
+node_role: compute
