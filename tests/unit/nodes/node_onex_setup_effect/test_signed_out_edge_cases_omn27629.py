@@ -454,8 +454,9 @@ def _waiting(app: OnexTui) -> bool:
     return CHANGED_ELSEWHERE in " ".join(sup.screen_text(app).split())
 
 
-def _reads_status(app: OnexTui) -> bool:
-    return any(w.group == "status" and not w.is_finished for w in app.workers)
+def _runs(app: OnexTui, group: str) -> bool:
+    """Whether a read of the status or of the Settings page is still under way."""
+    return any(w.group == group and not w.is_finished for w in app.workers)
 
 
 async def _open_settings(pilot: Pilot[int], app: OnexTui) -> None:
@@ -983,7 +984,7 @@ async def test_signed_out_edge_cases_other_window_settings_no_line(
     async with app.run_test(size=size) as pilot:
         await _ready(pilot, app)
         # No look and no status read from here on: the header stays where it is.
-        await _until(pilot, lambda: app._status_read and not _reads_status(app))
+        await _until(pilot, lambda: app._status_read and not _runs(app, "status"))
         monkeypatch.setattr(app, "refresh_status_soon", lambda *_a, **_k: None)
         if why == "no_task":
             world.store.choose_environment("staging")
@@ -994,6 +995,7 @@ async def test_signed_out_edge_cases_other_window_settings_no_line(
                 world.sign_in("dev", name="other")
             await _open_settings(pilot, app)
             await _until(pilot, lambda: bool(app.screen.query("#env-staging")))
+            await _until(pilot, lambda: not _runs(app, "settings"))  # drawn and done
             if why == "own_switch":
                 app.screen.query_one("#env-staging", Button).press()
             elif why == "unreadable":
