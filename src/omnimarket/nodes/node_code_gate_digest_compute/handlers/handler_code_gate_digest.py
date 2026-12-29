@@ -43,12 +43,14 @@ from omnimarket.nodes.node_code_gate_digest_compute.models.model_code_gate_diges
     MAX_DIGEST_CHARS,
     MAX_FINDING_MESSAGE_CHARS,
     MAX_FINDINGS,
+    MAX_GATE_OUTPUT_CHARS,
     TOOL_GATES,
     EnumCodeGate,
     ModelCodeGateDigest,
     ModelCodeGateDigestRequest,
     ModelGateFinding,
     ModelGateToolOutput,
+    ModelWholeGateFinding,
 )
 
 #: ``path:line:col: CODE [*] message`` (``ruff check --output-format=concise``).
@@ -147,6 +149,18 @@ def _tail(text: str) -> str:
     return text[-_TAIL_CHARS:]
 
 
+def _whole(
+    gate: EnumCodeGate, line: int, code: str, message: str
+) -> ModelWholeGateFinding:
+    return ModelWholeGateFinding(
+        gate=gate,
+        line=line,
+        code=code,
+        message=message,
+        message_length=len(message),
+    )
+
+
 def _finding(
     gate: EnumCodeGate, line: int, code: str, message: str
 ) -> ModelGateFinding:
@@ -160,35 +174,37 @@ def _finding(
 
 def _tool_findings(
     output: ModelGateToolOutput, path: str
-) -> tuple[list[ModelGateFinding], str | None]:
-    """The tool's findings on ``path``, or an infra fault description."""
+) -> tuple[
+    list[tuple[ModelGateFinding, ModelWholeGateFinding]], tuple[str, str] | None
+]:
+    """The tool's findings on ``path``, or an infra fault; each as cut and whole."""
+    gate = output.gate
+
+    def pair(
+        line: int, code: str, message: str, whole: str
+    ) -> tuple[ModelGateFinding, ModelWholeGateFinding]:
+        return _finding(gate, line, code, message), _whole(gate, line, code, whole)
+
     if output.exit_code == _EXIT_CLEAN:
         return [], None
     if output.exit_code != _EXIT_FINDINGS:
-        return (
-            [],
-            f"{output.gate.value} exited {output.exit_code}: {_tail(output.output)}",
-        )
-    gate = output.gate
+        head = f"{gate.value} exited {output.exit_code}: "
+        return [], (head + _tail(output.output), head + output.output.strip())
     if gate is EnumCodeGate.RUFF_FORMAT:
-        return [
-            _finding(
-                gate,
-                0,
-                "format",
-                "ruff format would reformat this file (run `ruff format` on it; "
-                "lines over the repository's line length are the usual cause)",
-            )
-        ], None
+        message = (
+            "ruff format would reformat this file (run `ruff format` on it; "
+            "lines over the repository's line length are the usual cause)"
+        )
+        return [pair(0, "format", message, message)], None
     parsed = (
         parse_ruff_concise(output.output)
         if gate is EnumCodeGate.RUFF_CHECK
         else parse_mypy(output.output)
     )
     if not parsed:
-        return [_finding(gate, 0, "unparsed", _tail(output.output))], None
+        return [pair(0, "unparsed", _tail(output.output), output.output.strip())], None
     return [
-        _finding(gate, line, code, message)
+        pair(line, code, message, message)
         for reported, line, code, message in parsed
         if _same_file(reported, path)
     ], None
@@ -218,24 +234,48 @@ def _render(
     return "\n".join(lines)[:MAX_DIGEST_CHARS]
 
 
+def _render_whole(
+    path: str, findings: list[ModelWholeGateFinding], faults: list[str]
+) -> str:
+    lines = [f"{path}: [infra] {fault}" for fault in faults]
+    lines += [
+        f"{path}:{f.line}: [{f.gate.value}] {f.code} {f.message}" for f in findings
+    ]
+    return "\n".join(lines)
+
+
 def digest_code_gates(request: ModelCodeGateDigestRequest) -> ModelCodeGateDigest:
-    findings: list[ModelGateFinding] = []
+    pairs: list[tuple[ModelGateFinding, ModelWholeGateFinding]] = []
     faults: list[str] = []
+    whole_faults: list[str] = []
     by_gate = {output.gate: output for output in request.outputs}
     for gate in TOOL_GATES:
         output = by_gate.get(gate)
         if output is None:
             faults.append(f"{gate.value} did not run")
+            whole_faults.append(f"{gate.value} did not run")
             continue
-        tool_findings, fault = _tool_findings(output, request.path)
-        findings.extend(tool_findings)
+        tool_pairs, fault = _tool_findings(output, request.path)
+        pairs.extend(tool_pairs)
         if fault:
-            faults.append(fault)
-    findings.extend(
-        _finding(EnumCodeGate.ANY_TYPES, line, _ANY_CODE, _ANY_MESSAGE)
+            faults.append(fault[0])
+            whole_faults.append(fault[1])
+    pairs.extend(
+        (
+            _finding(EnumCodeGate.ANY_TYPES, line, _ANY_CODE, _ANY_MESSAGE),
+            _whole(EnumCodeGate.ANY_TYPES, line, _ANY_CODE, _ANY_MESSAGE),
+        )
         for line in find_any_usages(request.source)
     )
-    findings.sort(key=lambda f: (f.line, f.gate.value, f.code, f.message))
+    pairs.sort(key=lambda p: (p[0].line, p[0].gate.value, p[0].code, p[0].message))
+    findings = [cut for cut, _ in pairs]
+    at_limit = any(len(o.output) >= MAX_GATE_OUTPUT_CHARS for o in request.outputs)
+    whole_findings = None if at_limit else tuple(whole for _, whole in pairs)
+    whole_text = (
+        None
+        if whole_findings is None
+        else _render_whole(request.path, list(whole_findings), whole_faults)
+    )
     shown = findings[:MAX_FINDINGS]
     clean = not findings and not faults
     fingerprint = ""
@@ -253,6 +293,10 @@ def digest_code_gates(request: ModelCodeGateDigestRequest) -> ModelCodeGateDiges
         gates_run=(*(g for g in TOOL_GATES if g in by_gate), EnumCodeGate.ANY_TYPES),
         digest_text=_render(request.path, shown, len(findings), faults),
         fingerprint=fingerprint,
+        whole_findings=whole_findings,
+        whole_digest_text=whole_text,
+        whole_digest_length=None if whole_text is None else len(whole_text),
+        input_at_limit=at_limit,
     )
 
 

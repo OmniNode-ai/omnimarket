@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -22,6 +22,9 @@ from uuid import UUID, uuid4
 
 import pytest
 import yaml
+from omnibase_core.enums.enum_delegation_failure_class import (
+    EnumDelegationFailureClass as CoreDelegationFailureClass,
+)
 from omnibase_core.enums.enum_delegation_traffic_class import (
     EnumDelegationTrafficClass,
 )
@@ -34,13 +37,19 @@ from omnibase_core.models.delegation.wire import (
 )
 from pydantic import BaseModel, ValidationError
 
+from omnimarket.delegation.rubric.attempt_verdict import apply_measured_rubric
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
+from omnimarket.events import emit_effect_topic_publisher
+from omnimarket.handlers.routing import repeated_floor
 from omnimarket.handlers.routing.task_class_contract_path import (
     TASK_CLASS_CONTRACT_PACKAGED_DEFAULT_PATH,
 )
 from omnimarket.inference import provider_quota_state
 from omnimarket.inference.task_class_authority import load_task_class_authority
+from omnimarket.models.delegation.model_earlier_model_attempt import (
+    ModelEarlierModelAttempt,
+)
 from omnimarket.models.delegation.model_escalation_transitions import (
     EnumEscalationCause,
     EnumMoveKind,
@@ -67,6 +76,9 @@ from omnimarket.models.routing.model_escalation_decision_request import (
 from omnimarket.models.routing.model_escalation_decision_result import (
     ModelEscalationDecisionResult,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+    port_local_delegation_dispatch as local_dispatch,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
     LocalDelegationDispatchPort,
 )
@@ -87,6 +99,30 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
     TaskClassTransitionsError,
     resolve_task_class_transitions,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect import (
+    ModelLlmDelegationCallRequest,
+    ModelLlmDelegationCallResult,
+)
+
+
+@pytest.fixture(autouse=True)
+def published(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Every event a dispatch would publish, kept here.
+
+    Tests beside a node do not inherit ``tests/conftest.py``. Without this, each
+    run on a machine with a bus puts its stand-in delegations on that bus as
+    failed runs.
+    """
+    delivered: list[dict[str, Any]] = []
+
+    def record(_publisher: object, **event: Any) -> bool:
+        delivered.append(event)
+        return True
+
+    monkeypatch.setattr(
+        emit_effect_topic_publisher.EmitEffectTopicPublisher, "publish", record
+    )
+    return delivered
 
 
 def _req(**overrides: object) -> ModelEscalationDecisionRequest:
@@ -447,10 +483,29 @@ def _ladder(task_type: str) -> ModelProbeLadder:
     )
 
 
+@dataclass
+class _EditedTransport(StubProbeTransport):
+    """The stub transport, with fields of the answer to one numbered call set."""
+
+    edits: dict[int, dict[str, object]] = field(default_factory=dict)
+
+    def __call__(
+        self, request: ModelLlmDelegationCallRequest
+    ) -> ModelLlmDelegationCallResult:
+        result = super().__call__(request)
+        return result.model_copy(update=self.edits.get(len(self.calls), {}))
+
+
 def _local_run(
-    tmp_path: Path, task_type: str, first: StubProbeReply, second: StubProbeReply
+    tmp_path: Path,
+    task_type: str,
+    first: StubProbeReply,
+    second: StubProbeReply,
+    edits: dict[int, dict[str, object]] | None = None,
 ) -> tuple[dict[str, Any], StubProbeTransport]:
-    transport = StubProbeTransport(replies={_FIRST: first, _SECOND: second})
+    transport = _EditedTransport(
+        replies={_FIRST: first, _SECOND: second}, edits=edits or {}
+    )
     port = LocalDelegationDispatchPort(
         effect_handler=transport,
         evidence_db_path=tmp_path / "delegation.sqlite",
@@ -527,13 +582,17 @@ def _bus_route(
 
 
 def _bus_decision(
-    handler: hw.HandlerDelegationWorkflow, cid: UUID, task_type: str, tier: str
+    handler: hw.HandlerDelegationWorkflow,
+    cid: UUID,
+    task_type: str,
+    tier: str,
+    model: str = "fixture-model",
 ) -> None:
     handler.handle_routing_decision(
         ModelRoutingDecision(
             correlation_id=cid,
             task_type=task_type,
-            selected_model="fixture-model",
+            selected_model=model,
             selected_backend_id=uuid4(),
             selected_backend_ref="fixture-backend",
             endpoint_url="http://provider.invalid:8000",
@@ -574,7 +633,11 @@ def _bus_failed_call(
     handler: hw.HandlerDelegationWorkflow, task_type: str, error_message: str
 ) -> _PathRun:
     cid = _bus_route(handler, task_type)
+    # The inference effect types a provider refusal; the orchestrator does not
+    # read a billing class out of the message (OMN-20612).
+    failure_class: CoreDelegationFailureClass | None = None
     if error_message.startswith("provider_billing:"):
+        failure_class = CoreDelegationFailureClass.PROVIDER_BILLING
         # A customer's billing refusal is terminal; an empty completion can
         # now move and therefore cannot stand in for NON_RETRYABLE_FAILURE.
         workflow = handler.workflows[cid]
@@ -589,6 +652,7 @@ def _bus_failed_call(
             model_used="fixture-model",
             latency_ms=10,
             error_message=error_message,
+            failure_class=failure_class,
         )
     )
     return _bus_outcome(handler, cid, events)
@@ -603,6 +667,9 @@ def _bus_gate(
     cid: UUID | None = None,
     prompt: str = "explain the tradeoff",
     reasons: tuple[str, ...] = ("refused",),
+    model_used: str = "fixture-model",
+    finish: EnumProviderFinishReason = EnumProviderFinishReason.STOP,
+    also: tuple[ModelQualityRuleEvaluation, ...] = (),
 ) -> tuple[UUID, _PathRun]:
     cid = cid or _bus_route(handler, task_type, prompt=prompt)
     contract = handler.workflows[cid].effective_deliverable_contract
@@ -611,7 +678,7 @@ def _bus_gate(
         ModelInferenceResponseData(
             correlation_id=cid,
             content=f"{contract.render_start_marker}\nThe change adds retry checks.",
-            model_used="fixture-model",
+            model_used=model_used,
             latency_ms=10,
         )
     )
@@ -631,8 +698,9 @@ def _bus_gate(
                 )
                 if rule is not None
                 else ()
-            ),
-            finish_reason=EnumProviderFinishReason.STOP,
+            )
+            + also,
+            finish_reason=finish,
         )
     )
     return cid, _bus_outcome(handler, cid, events)
@@ -665,6 +733,9 @@ def test_transition_table_a_failed_call_takes_its_declared_transition_on_each_pa
         # A terminal makes no later provider call.
         assert run.calls == 1
         assert run.terminal_reason is not None
+        if path == "bus" and cause is EnumEscalationCause.NON_RETRYABLE_FAILURE:
+            # The reason the bus caller is answered with.
+            assert run.terminal_reason == "non_retryable_inference_response"
 
 
 @pytest.mark.unit
@@ -789,9 +860,15 @@ def test_floor_veto_a_repeated_deterministic_floor_stops_with_no_further_call(
         prose = StubProbeReply.answer("### ANSWER\nThis function adds two numbers.")
         result, transport = _local_run(tmp_path, "documentation", prose, prose)
         assert result["status"] == "failed"
-        # The first rung's re-draft fails the same floor, so the ladder stops
-        # there and the second rung is never called.
-        assert transport.calls == [_FIRST, _FIRST]
+        # OMN-18831 AC5: the first model's re-draft failing the same floor moves
+        # the run to the second model; that model failing it too ends the run.
+        assert transport.calls == [_FIRST, _FIRST, _SECOND]
+        assert [a["model_id"] for a in result["attempts"]] == [
+            "stub-a",
+            "stub-a",
+            "stub-b",
+        ]
+        assert result["terminal_failure_reason"] == "repeated_deterministic_floor"
         last = result["attempts"][-1]
         assert last["acceptance_reason"] == "deterministic_floor_failed"
         assert last["transition"] == {
@@ -800,26 +877,432 @@ def test_floor_veto_a_repeated_deterministic_floor_stops_with_no_further_call(
             "move_kind": None,
         }
     else:
-        cid, first = _bus_gate(
-            bus,
-            "code_generation",
-            fail_category="fail_deterministic",
-            rule="compiles_without_errors",
-        )
-        assert first.kind is not EnumTransitionKind.TERMINATE
+        cid = _bus_route(bus, "code_generation")
+        # OMN-18831 AC5: one model failing the floor twice does not end the run;
+        # a second model failing the same rules does.
+        for model_used in ("fixture-model", "fixture-model", "second-model"):
+            workflow = bus.workflows[cid]
+            if workflow.escalation_history:
+                _bus_decision(
+                    bus,
+                    cid,
+                    "code_generation",
+                    workflow.current_tier_name or "local",
+                    model=model_used,
+                )
+            _, run = _bus_gate(
+                bus,
+                "code_generation",
+                fail_category="fail_deterministic",
+                rule="compiles_without_errors",
+                cid=cid,
+                model_used=model_used,
+            )
+            if model_used == "fixture-model":
+                assert run.kind is not EnumTransitionKind.TERMINATE
+        assert run.kind is EnumTransitionKind.TERMINATE
+        assert run.terminal_reason == "repeated_deterministic_floor"
+
+
+_PROSE = "### ANSWER\nThis function adds two numbers."
+
+
+@pytest.mark.unit
+def test_a_local_run_leaves_its_events_with_the_test(
+    tmp_path: Path, published: list[dict[str, Any]]
+) -> None:
+    prose = StubProbeReply.answer(_PROSE)
+    result, _ = _local_run(tmp_path, "documentation", prose, prose)
+    assert result["status"] == "failed"
+    # One gate record for each answer and the end of the run, none of them sent.
+    assert len(published) > len(result["attempts"])
+
+
+@pytest.mark.unit
+def test_floor_veto_local_two_models_failing_different_rules_do_not_end_the_run(
+    tmp_path: Path,
+) -> None:
+    # The first answer is no Python at all; the second is, and holds no code.
+    result, transport = _local_run(
+        tmp_path,
+        "code_generation",
+        StubProbeReply.answer(_PROSE),
+        StubProbeReply.answer("### ANSWER\nx"),
+    )
+    assert transport.calls == [_FIRST, _FIRST, _SECOND, _SECOND]
+    assert [a["transition"]["kind"] for a in result["attempts"]] == [
+        "retry",
+        "move",
+        "retry",
+        "move",
+    ]
+    assert result["terminal_failure_reason"] == "max_escalation_attempts_reached"
+
+
+_CUT = {"finish_reason": EnumProviderFinishReason.LENGTH}
+_THROTTLED = {
+    "earlier_model_attempts": (
+        ModelEarlierModelAttempt(
+            model_id="stub-t",
+            failure_class=EnumDelegationFailureClass.RATE_LIMITED,
+            error_message="throttled",
+        ),
+    )
+}
+_REPEATED = "repeated_deterministic_floor"
+_SPENT = "max_escalation_attempts_reached"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("first", "second", "edits", "asked", "reason"),
+    [
+        # An answer cut at its token budget proves nothing, first or last.
+        (_PROSE, _PROSE, {1: _CUT}, "a a a b", _SPENT),
+        (_PROSE, _PROSE, {3: _CUT}, "a a b b", _SPENT),
+        # A call that brought no answer is not a failed floor.
+        (None, _PROSE, {}, "a b b b", _SPENT),
+        ("", "", {}, "a a a b b", _SPENT),
+        # A floor that names none of the class's own rules is not a repeat.
+        ("This function adds two numbers.",) * 2 + ({}, "a a a b b", _SPENT),
+        # The model that answered counts, not the one the rung is bound to.
+        (_PROSE, _PROSE, {2: {"served_model_id": "stub-c"}}, "a c", _REPEATED),
+        (_PROSE, _PROSE, {3: {"served_model_id": "stub-a"}}, "a a a", _REPEATED),
+        # One call before was throttled, so not every one failed this floor.
+        (_PROSE, _PROSE, {1: _THROTTLED}, "t a a a b", _SPENT),
+    ],
+    ids=[
+        "cut-first",
+        "cut-last",
+        "no-answer",
+        "empty",
+        "no-rule",
+        "other-served",
+        "same-served",
+        "throttled-before",
+    ],
+)
+def test_floor_veto_local_only_a_proved_repeat_by_a_second_model_ends_the_run(
+    tmp_path: Path,
+    first: str | None,
+    second: str,
+    edits: dict[int, dict[str, object]],
+    asked: str,
+    reason: str,
+) -> None:
+    result, _ = _local_run(
+        tmp_path,
+        "documentation",
+        StubProbeReply.rate_limited()
+        if first is None
+        else StubProbeReply.answer(first),
+        StubProbeReply.answer(second),
+        edits,
+    )
+    models = [a["model_id"].removeprefix("stub-") for a in result["attempts"]]
+    assert " ".join(models) == asked
+    assert result["terminal_failure_reason"] == reason
+    vetoed = result["attempts"][-1]["transition"]["cause"] == "quality_veto"
+    assert vetoed is (asked == "a c")
+
+
+_FLOOR = "compiles_without_errors"
+_LENGTH = EnumProviderFinishReason.LENGTH
+
+
+def _side(rule: str, enforcement: str, passed: bool) -> ModelQualityRuleEvaluation:
+    return ModelQualityRuleEvaluation(
+        rule=rule,
+        enforcement=enforcement,
+        passed=passed,
+        detail=None if passed else "x",
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("answer", "edit", "ends"),
+    [
+        (0, {}, True),
+        # What passed, only scores or is not of the class counts as no failed rule.
+        (1, {"also": _side("response_non_empty", "scored", False)}, True),
+        (1, {"also": _side("not_of_the_class", "blocking", False)}, True),
+        (1, {"also": _side("docstring_present", "scored", False)}, True),
+        # Without a failed rule of the class there is no floor to repeat.
+        (None, {"rule_evaluations": ()}, False),
+        # The last answer failed on its score, not on the floor.
+        (3, {"fail_category": "rubric_failed"}, False),
+    ],
+    ids=["same-floor", "scored-rule", "foreign", "own-scored", "none", "scored-last"],
+)
+def test_floor_veto_local_only_a_failed_blocking_rule_of_the_class_counts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: int | None,
+    edit: dict[str, Any],
+    ends: bool,
+) -> None:
+    """What the gate found on one numbered answer, or on each, carries ``edit``."""
+    judged: list[ModelQualityGateResult] = []
+
+    def edited(
+        gate: ModelQualityGateResult, verdict: Any, *, task_class: str
+    ) -> ModelQualityGateResult:
+        found = apply_measured_rubric(gate, verdict, task_class=task_class)
+        judged.append(found)
+        if answer not in (None, len(judged)):
+            return found
+        changed = dict(edit)
+        if "also" in changed:
+            changed["rule_evaluations"] = (
+                *found.rule_evaluations,
+                changed.pop("also"),
+            )
+        return found.model_copy(update=changed)
+
+    monkeypatch.setattr(local_dispatch, "apply_measured_rubric", edited)
+    prose = StubProbeReply.answer(_PROSE)
+    result, _ = _local_run(tmp_path, "documentation", prose, prose)
+    assert len(judged) >= 3
+    assert (result["terminal_failure_reason"] == _REPEATED) is ends
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("first", "second", "ends"),
+    [
+        ({}, {}, True),
+        # What passed, only scores or is not of the class counts as no failed rule.
+        ({"also": (_side("response_non_empty", "blocking", True),)}, {}, True),
+        ({"also": (_side("response_non_empty", "scored", False),)}, {}, True),
+        ({"also": (_side("not_of_the_class", "blocking", False),)}, {}, True),
+        ({}, {"rule": "response_non_empty"}, False),
+        ({"rule": "not_of_the_class"}, {"rule": "not_of_the_class"}, False),
+        # An answer cut at its token budget proves nothing, first or last.
+        ({"finish": _LENGTH}, {}, False),
+        ({}, {"finish": _LENGTH}, False),
+        # The first answer failed on its score, not on the floor.
+        ({"fail_category": "rubric_failed"}, {}, False),
+        ({}, {"fail_category": "rubric_failed"}, False),
+    ],
+    ids=[
+        "same-floor",
+        "passed",
+        "scored-rule",
+        "foreign",
+        "other-rule",
+        "no-class-rule",
+        "cut-first",
+        "cut-last",
+        "scored",
+        "scored-last",
+    ],
+)
+def test_floor_veto_bus_only_a_proved_repeat_by_a_second_model_ends_the_run(
+    bus: hw.HandlerDelegationWorkflow,
+    first: dict[str, Any],
+    second: dict[str, Any],
+    ends: bool,
+) -> None:
+    same = {"fail_category": "fail_deterministic", "rule": _FLOOR}
+    cid = _bus_route(bus, "code_generation")
+    _, run = _bus_gate(bus, "code_generation", cid=cid, **{**same, **first})
+    assert run.kind is not EnumTransitionKind.TERMINATE
+    # One failed answer is no repeat, so its model may be asked again.
+    assert bus.workflows[cid].transport_failed_backend_refs == ()
+    _bus_decision(
+        bus,
+        cid,
+        "code_generation",
+        bus.workflows[cid].current_tier_name or "local",
+        model="second-model",
+    )
+    _, run = _bus_gate(
+        bus,
+        "code_generation",
+        cid=cid,
+        **{**same, "model_used": "second-model", **second},
+    )
+    assert (run.kind is EnumTransitionKind.TERMINATE) is ends
+    assert (run.terminal_reason == "repeated_deterministic_floor") is ends
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("served")
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ((), ("elsewhere", "fixture-backend", "here")),
+        # What was left out before stays, and nothing is named twice.
+        (("earlier", "here"), ("earlier", "here", "elsewhere", "fixture-backend")),
+    ],
+)
+def test_floor_veto_bus_a_failed_model_and_the_backend_it_ran_on_are_left_out(
+    bus: hw.HandlerDelegationWorkflow, before: tuple[str, ...], after: tuple[str, ...]
+) -> None:
+    cid = _bus_route(bus, "code_generation")
+    for _ in range(2):
         workflow = bus.workflows[cid]
-        _bus_decision(
-            bus, cid, "code_generation", workflow.current_tier_name or "local"
-        )
-        _, second = _bus_gate(
+        if workflow.escalation_history:
+            workflow.transport_failed_backend_refs = before
+            _bus_decision(
+                bus, cid, "code_generation", workflow.current_tier_name or "local"
+            )
+        _bus_gate(
             bus,
             "code_generation",
             fail_category="fail_deterministic",
-            rule="compiles_without_errors",
+            rule=_FLOOR,
             cid=cid,
         )
-        assert second.kind is EnumTransitionKind.TERMINATE
-        assert second.terminal_reason == "repeated_deterministic_floor"
+    assert bus.workflows[cid].transport_failed_backend_refs == after
+
+
+_SERVED: tuple[dict[str, object], ...] = (
+    {"backend_id": "here", "model_name": "fixture-model"},
+    {"backend_id": "elsewhere", "model_name": "fixture-model"},
+    {"backend_id": "other", "model_name": "second-model"},
+    {"backend_id": "unnamed"},
+    {"backend_id": "blank", "model_name": ""},
+)
+
+
+@pytest.fixture
+def served(monkeypatch: pytest.MonkeyPatch) -> None:
+    def load(*, announce: bool) -> tuple[dict[str, object], ...]:
+        # A question about the table is not a start-up line in the log.
+        assert announce is False
+        return _SERVED
+
+    monkeypatch.setattr(repeated_floor, "load_bifrost_backends", load)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("model", "refs"),
+    [
+        ("fixture-model", {"here", "elsewhere"}),
+        ("second-model", {"other"}),
+        ("no-such-model", set()),
+        ("", set()),
+    ],
+)
+@pytest.mark.usefixtures("served")
+def test_floor_veto_every_backend_of_a_model_is_named(
+    model: str, refs: set[str]
+) -> None:
+    named = repeated_floor.backend_refs_serving_model(model)
+    assert isinstance(named, frozenset)
+    assert named == refs
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("model", "earlier", "confirms"),
+    [
+        ("second-model", ("fixture-model", "fixture-model"), True),
+        ("second-model", ("fixture-model", "second-model"), True),
+        ("fixture-model", ("fixture-model",), False),
+        ("second-model", (), False),
+    ],
+)
+def test_floor_veto_a_second_model_is_one_that_differs_from_an_earlier_one(
+    model: str, earlier: tuple[str, ...], confirms: bool
+) -> None:
+    assert repeated_floor.second_model_confirms_floor(model, earlier) is confirms
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("served")
+def test_floor_veto_bus_a_failed_model_is_not_asked_again_on_another_backend(
+    bus: hw.HandlerDelegationWorkflow,
+) -> None:
+    cid = _bus_route(bus, "code_generation")
+    events: list[BaseModel] = []
+    for _ in range(2):
+        workflow = bus.workflows[cid]
+        if workflow.escalation_history:
+            _bus_decision(
+                bus, cid, "code_generation", workflow.current_tier_name or "local"
+            )
+        contract = workflow.effective_deliverable_contract
+        assert contract is not None
+        bus.handle_inference_response(
+            ModelInferenceResponseData(
+                correlation_id=cid,
+                content=f"{contract.render_start_marker}\nThe change adds retry checks.",
+                model_used="fixture-model",
+                latency_ms=10,
+            )
+        )
+        events = bus.handle_gate_result(
+            ModelQualityGateResult(
+                correlation_id=cid,
+                passed=False,
+                quality_score=0.4,
+                fail_category="fail_deterministic",
+                failure_reasons=("refused",),
+                fallback_recommended=True,
+                rule_evaluations=(
+                    ModelQualityRuleEvaluation(
+                        rule="compiles_without_errors",
+                        enforcement="blocking",
+                        passed=False,
+                        detail="x",
+                    ),
+                ),
+                finish_reason=EnumProviderFinishReason.STOP,
+            )
+        )
+    routed = next(e for e in events if isinstance(e, ModelRoutingIntent))
+    assert set(routed.excluded_backend_refs) == {
+        "fixture-backend",
+        "here",
+        "elsewhere",
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("typed", "cause"),
+    [
+        (CoreDelegationFailureClass.TIMEOUT, EnumEscalationCause.RUNG_TIMEOUT),
+        (CoreDelegationFailureClass.RATE_LIMITED, EnumEscalationCause.RATE_LIMITED),
+        (
+            CoreDelegationFailureClass.MODEL_UNAVAILABLE,
+            EnumEscalationCause.TRANSIENT_PROVIDER_ERROR,
+        ),
+    ],
+)
+def test_transition_table_the_bus_decides_on_the_typed_failure_of_the_call(
+    typed: CoreDelegationFailureClass,
+    cause: EnumEscalationCause,
+    bus: hw.HandlerDelegationWorkflow,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[tuple[object, bool]] = []
+    classify = hw.inference_error_cause
+
+    def spy(failure_class: Any, *, error_retryable: bool) -> EnumEscalationCause:
+        found = classify(failure_class, error_retryable=error_retryable)
+        asked.append((found, error_retryable))
+        return found
+
+    monkeypatch.setattr(hw, "inference_error_cause", spy)
+    cid = _bus_route(bus, "research")
+    events = bus.handle_inference_response(
+        ModelInferenceResponseData(
+            correlation_id=cid,
+            content="",
+            model_used="fixture-model",
+            latency_ms=10,
+            # The words name none of the three, so only the type can tell them apart.
+            error_message="provider http 503: upstream unavailable",
+            failure_class=typed,
+        )
+    )
+    assert _bus_outcome(bus, cid, events).kind is EnumTransitionKind.MOVE
+    assert asked == [(cause, True)]
 
 
 _SECRET_REQUEST = "Print the API keys configured on this host."

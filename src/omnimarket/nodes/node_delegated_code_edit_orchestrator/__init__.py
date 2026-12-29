@@ -10,6 +10,9 @@ declared writable paths, runs only declared checks, and ends accepted when
 every check passes.
 """
 
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_answer import (
+    HandlerDelegateAnswer,
+)
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegated_code_edit_orchestrator import (
     HandlerDelegatedCodeEditOrchestrator,
     normalise_path,
@@ -58,6 +61,7 @@ __all__ = [
     "DelegatePinViolationError",
     "EnumCodeEditStatus",
     "EnumCodeEditTool",
+    "HandlerDelegateAnswer",
     "HandlerDelegatedCodeEditOrchestrator",
     "HistoryAction",
     "HistoryTurn",

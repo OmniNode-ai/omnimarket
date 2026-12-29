@@ -93,6 +93,15 @@ above the default. This chain asks for 4096, so the request bytes carry 4096.
 payload; ``prompt_hash`` is unchanged (the prompt text did not move) and the
 RESPONSE bytes are untouched.
 
+OMN-18925 re-recorded the REQUEST side a sixth time: the lab code models' system
+prompt gained the one-fenced-code-block suffix, so the request bytes changed. The
+fixture was written by ``record_fixture`` from the request this live path
+constructs; with the suffix removed from that request, its hash equals the
+previously recorded one. The RESPONSE bytes are carried over unchanged, so they
+were not produced by a model that saw the suffix: no lab server served the pinned
+model when this was recorded. ``routing_contract_hash`` is recomputed by the
+recorder from the reference contract as it stands.
+
 Neither half weakens the harness: the wrong-model and tier-name-as-model proofs
 below still fail closed, and they are what make a green replay here probative.
 """

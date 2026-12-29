@@ -172,7 +172,7 @@ def test_process_halt_triggers_recovered_does_not_set_halt_reason(
     result = handler.handle(
         ModelOvernightCommand(
             correlation_id="test-f2-recovered",
-            dry_run=True,
+            dry_run=False,
             overnight_contract=contract,
         )
     )
@@ -234,7 +234,7 @@ def test_process_halt_triggers_recovered_skips_legacy_halt_on_failure_gate(
     result = handler.handle(
         ModelOvernightCommand(
             correlation_id="test-f2-legacy-gate",
-            dry_run=True,
+            dry_run=False,
             overnight_contract=contract,
         )
     )
@@ -345,7 +345,7 @@ def test_process_halt_triggers_halt_wins_when_mixed_with_recovery(
     result = handler.handle(
         ModelOvernightCommand(
             correlation_id="test-f2-mixed",
-            dry_run=True,
+            dry_run=False,
             overnight_contract=contract,
         )
     )

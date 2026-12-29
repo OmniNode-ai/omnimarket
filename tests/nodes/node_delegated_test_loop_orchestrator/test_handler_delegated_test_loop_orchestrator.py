@@ -37,6 +37,7 @@ from omnimarket.nodes.node_delegated_test_loop_orchestrator.models.model_delegat
 from omnimarket.nodes.node_delegated_test_loop_orchestrator.protocols.protocol_delegated_test_loop_ports import (
     LoopReceiptExistsError,
     ModelPrompt,
+    ModelQuestionBound,
     ModelRunReceipt,
     ProtocolDelegatedTestLoopPorts,
 )
@@ -80,6 +81,9 @@ class FakePorts:
         self.written: dict[str, dict[str, object]] = {}
         self.claimed: set[str] = set()
         self.last_seen: list[ModelRunDigest | None] = []
+
+    def question_bound(self) -> ModelQuestionBound:
+        return ModelQuestionBound()
 
     def read_target(self, repo: str, ref: str, path: str) -> str:
         return "class KafkaSnapshotDeltaPublisher: ...\n"

@@ -15,6 +15,10 @@ dependencies:
   - "omnibase_core>=0.39.0"
   - "pyyaml>=6.0"
   - "pydantic>=2.0"
+  - "omnibase-infra>=0.38.3"
+  - "aiokafka"
+  - "confluent-kafka"
+  - "omnibase-spi>=0.23.15,<0.24.0"
   # The shared read-only Postgres boundary owns the sync driver import.
   - "psycopg2-binary>=2.9"
 tags: [effect, observability, alerting, freshness]

@@ -9,7 +9,7 @@ its output written to ``<work_root>/logs/<work_unit_id>.log``, and remove the
 worktree. The log stays, so the receipt's ``log_path`` can be read afterwards.
 
 Each unit gets its own temp folder under ``<work_root>/tmp``, removed at its end
-however it ends, with pytest told to keep no temp folders (contract ``test_run``).
+however it ends, with the pytest retention options of the contract's ``test_run``.
 A test run with a stored file-entry budget is ended once that folder passes it.
 
 A private repository is fetched through ``gh auth git-credential``; a host with
@@ -51,8 +51,11 @@ from omnimarket.models.model_delegated_code_edit import (
     ModelCodeEditResult,
     ModelDelegatedCodeEditRequest,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output import (
+    ModelLabWorkReceiptOutputRequest,
+    ModelProducerCeiling,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
-    MAX_TAIL_CHARS,
     EnumLabWorkUnitStatus,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
@@ -113,17 +116,6 @@ def _env() -> dict[str, str]:
     return env
 
 
-def _tail(path: Path) -> str:
-    try:
-        size = path.stat().st_size
-        with path.open("rb") as handle:
-            handle.seek(max(0, size - MAX_TAIL_CHARS * 2))
-            text = handle.read().decode("utf-8", errors="replace")
-    except OSError:
-        return ""
-    return text[-MAX_TAIL_CHARS:]
-
-
 def draft_correlation_id(work_unit_id: str) -> uuid.UUID:
     """The loop's correlation id for one unit: the same on every read of it."""
     return uuid.uuid5(uuid.NAMESPACE_URL, f"lab-work-unit:{work_unit_id}")
@@ -138,7 +130,9 @@ class LocalShellLabWorkExecutor:
         url_base: str = service_endpoint_url(
             "github.web_url"
         ),  # tests pass a file:// base
+        ceiling: ModelProducerCeiling | None = None,  # None: never read
     ) -> None:
+        self._ceiling = ceiling
         self._root = work_root or Path.home() / "lab-run"
         self._url_base = url_base.rstrip("/")
 
@@ -437,6 +431,7 @@ class LocalShellLabWorkExecutor:
         log.parent.mkdir(parents=True, exist_ok=True)
         tree.parent.mkdir(parents=True, exist_ok=True)
         canonical_tags_failure = ""
+        process: subprocess.Popen[bytes] | None = None  # set once it has started
 
         def receipt(
             status: EnumLabWorkUnitStatus,
@@ -457,7 +452,12 @@ class LocalShellLabWorkExecutor:
                     tuple(seed.path for seed in request.code_draft.seed_files),
                 )
                 loop_result = self._loop_result(state_dir, request.work_unit_id)
-            return ModelLabWorkUnitReceipt(
+            # Imported here: the handler's package imports this module.
+            from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect import (
+                HandlerLabWorkUnitEffect,
+            )
+
+            built = ModelLabWorkUnitReceipt(
                 diff=diff,
                 diff_truncated=truncated,
                 code_edit_result=loop_result,
@@ -470,12 +470,19 @@ class LocalShellLabWorkExecutor:
                 kind=request.kind,
                 status=status,
                 exit_code=exit_code,
-                log_path=str(log) if log.exists() else "",
-                output_tail=_tail(log),
                 duration_seconds=round(duration, 1),
                 detail="; ".join(
                     part for part in (detail, canonical_tags_failure) if part
                 )[:2000],
+            )
+            return HandlerLabWorkUnitEffect.build_output(
+                ModelLabWorkReceiptOutputRequest(
+                    receipt=built,
+                    log=log,
+                    started=process is not None,
+                    requested_bytes=request.receipt_output_bytes,
+                    ceiling=self._ceiling,
+                )
             )
 
         try:
