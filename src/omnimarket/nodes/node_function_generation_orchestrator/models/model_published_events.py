@@ -8,8 +8,13 @@ and keeps the shared class."""
 
 from __future__ import annotations
 
+from pydantic import Field
+
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
+)
+from omnimarket.models.delegation.wire.model_token_limits import (
+    DELEGATION_DEFAULT_MAX_TOKENS,
 )
 from omnimarket.models.function_generation import (
     ModelGenerationCallSent,
@@ -34,7 +39,18 @@ class GenerationRunAdmitted(ModelGenerationRunAdmitted):
 
 
 class DelegationRequest(ModelDelegationRequest):
-    """One function asked of a model."""
+    """One function asked of a model.
+
+    Function generation names no output limit, so the shared record's default is
+    left off the wire and the route's limit applies (OMN-18925). A limit other
+    than the default is sent.
+    """
+
+    max_tokens: int = Field(
+        default=DELEGATION_DEFAULT_MAX_TOKENS,
+        gt=0,
+        exclude_if=lambda value: value == DELEGATION_DEFAULT_MAX_TOKENS,
+    )
 
 
 class TestRunRequest(ModelTestRunRequest):
