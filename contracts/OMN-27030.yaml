@@ -1,7 +1,7 @@
 schema_version: "1.0.0"
 ticket_id: OMN-27030
 title: "The landing controller counts a worker refused by placement for a full disk as a worker that ended with nothing"
-summary: The landing placement wait node reads a worker's log and answers not_placed with its cause (each runner refusal before an engine starts, no clone of the repository among them, or placement refused) for a worker that could not be run, and its gate records hold the pull request while that cause stands. The controller that journals worker endings does not call this node yet.
+summary: The landing placement wait node reads a worker's log and answers not_placed with its cause (each runner refusal before an engine starts, no clone of the repository among them, or placement refused) for a worker that could not be run, and its gate records hold the pull request while that cause stands. The worker lease node, the workflow's port of the controller's worker start, answers not_placed with cause no-clone and starts nothing when the request shows its target without a clone of the repository. The controller script that journals worker endings calls neither node here.
 delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
@@ -12,6 +12,14 @@ context:
       - label: AC4
         criterion_hash: 'sha256:052006a2357d4c53b34a86e55839966bad3b53b2cd35d751578c8139378e0b01'
         proposed_by: lane=q-workernotplaced27030-0736
+        accepted_by: lane=q-rd9494-1835
+        accepted_at: '2026-12-28T18:47:46Z'
+    dod-omn27030-no-clone-not-sent:
+      - label: AC4
+        criterion_hash: 'sha256:052006a2357d4c53b34a86e55839966bad3b53b2cd35d751578c8139378e0b01'
+        proposed_by: lane=q-noclonecaller27030-0800
+        accepted_by: lane=q-rd9494-1835
+        accepted_at: '2026-12-28T18:47:46Z'
 requirements:
   - id: req-omn27030-not-placed
     statement: A worker that could not be run is named as not placed with its cause.
@@ -34,6 +42,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_landing_placement_wait_effect/test_not_placed_no_clone.py -q -n 0 --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn27030-no-clone-not-sent
+    description: A pull request or cause worker is not started on a target the request shows without a clone, and is answered not_placed with cause no-clone. The cases fail at the merge base.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_landing_placement_wait_effect/test_not_placed_no_clone.py -q -n 0 --no-cov -p no:randomly
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn27030-integration-proof
     description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.

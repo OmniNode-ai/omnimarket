@@ -369,6 +369,7 @@ def _registered_byok_route(
         # OMN-21263: a generic OpenAI-compatible key's endpoint is its registered URL.
         endpoint_ref=registered_endpoint_url(byok, db_path=db_path),
         tier=tier,
+        inference_protocol=byok.inference_protocol,
         # The catalogue's budgets are the customer's, not the house rung's.
         max_tokens=max_tokens,
         timeout_ms=timeout_ms,
@@ -472,7 +473,7 @@ def substitute_any_registered_byok_route(
     """
     if house_provider_slug(backend.secret_ref) is None:
         return backend
-    registered = set(registered_local_byok_providers(db_path=db_path))
+    registered = registered_local_byok_providers(db_path=db_path)
     unchosen: ModelResolvedDelegationBackend | None = None
     for provider in customer_provider_catalogue():
         if provider not in registered:
@@ -977,7 +978,7 @@ def next_registered_byok_route(
     Never a house key: only a provider the customer holds a key for is named,
     and every key already tried in this dispatch is skipped, so the walk ends.
     """
-    registered = set(registered_local_byok_providers(db_path=db_path))
+    registered = registered_local_byok_providers(db_path=db_path)
     for provider in customer_provider_catalogue():
         if provider not in registered:
             continue
