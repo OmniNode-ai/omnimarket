@@ -315,7 +315,7 @@ class World:
             linear, self.state_dir, node=node, approved=(TICKET,)
         )
         built.dod = cast(Any, dod or Dod(self.sha))
-        built.integration_rows = lambda: ()
+        built.integration_rows = lambda _window_s: ()
         # No bus here: a test that reads lab readings declares its own source.
         built.criterion_readings = None
         closeout = getattr(built, "closeout", None)
@@ -329,7 +329,6 @@ class World:
 
     def run(self, linear: Linear, *, dod: Dod | None = None) -> ModelTicketOutcome:
         plan = ModelSprintCloserPlan(
-            project_id="p",
             owner_assignees=(closer_seam.OWNER,),
             actor="test (none)",
             dry_run=False,

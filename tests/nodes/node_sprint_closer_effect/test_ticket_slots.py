@@ -69,8 +69,13 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
 )
+from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    ModelTicketListRead,
+    ModelTicketListReadRequest,
+)
 from tests.helpers.operating_limits import limits
 from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
+from tests.nodes.node_sprint_closer_effect.listed_seam import ListedRead, listed
 from tests.nodes.node_sprint_closer_effect.test_exclusions_from_host_copy_omn28320 import (
     _host_root,
     _write_keep_list,
@@ -95,9 +100,6 @@ def _ids(count: int) -> list[str]:
 class FakeLinear:
     def __init__(self, ids: list[str]) -> None:
         self.ids = ids
-
-    def open_issue_ids(self, project_id: str) -> list[str]:
-        return list(self.ids)
 
     def comment(self, ticket_id: str, body: str) -> None:
         """A live run comments on a ticket with a missing answer."""
@@ -150,8 +152,9 @@ def _sources(
     sources = LiveSprintCloserSources(
         linear=cast(Any, FakeLinear(ids)),
         dod=cast(Any, dod),
+        **listed(ids),
         read_order=TicketReadOrder(state_dir),
-        limits_reader=lambda: limits(batch_width=width, run_budget_s=budget),
+        limits_reader=lambda _own: limits(batch_width=width, run_budget_s=budget),
     )
     _beats(sources, timeout=600, interval=0.2)
     return sources
@@ -163,7 +166,6 @@ def _beats(sources: LiveSprintCloserSources, timeout: int, interval: float) -> N
 
 def _plan(**kw: object) -> str:
     base: dict[str, object] = {
-        "project_id": "p",
         "owner_assignees": ("Owner",),
         "actor": "test (none)",
         "retry_initial_seconds": 1,
@@ -544,18 +546,18 @@ async def test_cut_read_starts_again_or_the_run_is_refused_before_any_read(
         )
 
     sources.ticket_read_limits = unstored
-    listed: list[str] = []
+    reads: list[str] = []
 
-    class CountedListing(FakeLinear):
-        def open_issue_ids(self, project_id: str) -> list[str]:
-            listed.append(project_id)
-            return super().open_issue_ids(project_id)
+    class CountedListing(ListedRead):
+        def handle(self, request: ModelTicketListReadRequest) -> ModelTicketListRead:
+            reads.append(request.folder)
+            return super().handle(request)
 
-    sources.linear = cast(Any, CountedListing(_ids(3)))
+    sources.ticket_list = CountedListing(_ids(3))
     with pytest.raises(WorkflowFailureError) as failed:
         await _run(env, sources, _plan())
     assert "activity_heartbeat_timeout_seconds" in str(failed.value.cause.cause)
-    assert listed == [], "the tickets were listed for a run that cannot read them"
+    assert reads == [], "the tickets were listed for a run that cannot read them"
     assert dod.calls == Counter()
 
 
@@ -583,16 +585,16 @@ async def test_slow_ticket_holds_one_place_and_the_run_time_counts_from_its_star
     ids = _ids(5)
     loop = asyncio.get_running_loop()
 
-    class SlowListing(FakeLinear):
-        def open_issue_ids(self, project_id: str) -> list[str]:
+    class SlowListing(ListedRead):
+        def handle(self, request: ModelTicketListReadRequest) -> ModelTicketListRead:
             asyncio.run_coroutine_threadsafe(
                 env.sleep(timedelta(seconds=601)), loop
             ).result(timeout=30)
-            return super().open_issue_ids(project_id)
+            return super().handle(request)
 
     dod = FakeDod()
     sources = _sources(dod, ids, tmp_path)
-    sources.linear = cast(Any, SlowListing(ids))
+    sources.ticket_list = SlowListing(ids)
     sources.ticket_read_limits = stored_limits()
     with pytest.raises(WorkflowFailureError) as failed:
         await _run(env, sources, _plan())

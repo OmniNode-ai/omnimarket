@@ -227,6 +227,37 @@ profiles:
       chat_template_kwargs:
         enable_thinking: false
 
+  # OMN-18925: the lab code models are given the form of a code answer. Of 4
+  # refused code answers read from their receipts none carried a code fence, and
+  # one was two sound class methods under one comment line. A system suffix that
+  # yields to another requested format: the code-edit loop asks for a JSON object
+  # and an edit task for SEARCH/REPLACE blocks. The text-output marker line stays
+  # allowed, since the deliverable extractor removes it before the gate reads the
+  # answer. `vendor/model` ids are OpenRouter's and are not lab models.
+  # Muse-Glimmer is matched too: the lab dev lane serves it for code calls,
+  # although the packaged routing tiers do not declare it.
+  - profile_id: lab-code-one-fence
+    enabled: true
+    model_name_patterns:
+      - "*qwen*"
+      - "*muse-glimmer*"
+    exclude_model_name_patterns:
+      - "*/*"
+    task_types:
+      - "code_generation"
+      - "refactor"
+      - "test"
+      - "validator_generation"
+    directive:
+      placement: system_suffix
+      separator: "\n\n"
+      apply_once: true
+      text: >-
+        Unless these instructions or the request ask for another answer format,
+        put the code in one fenced code block tagged with its language, with no
+        explanation before or after it. A required answer marker line still comes
+        first.
+
   # OMN-11833: ADR segmentation and decision extraction require a JSON artifact.
   # Local Qwen otherwise spends the fixed completion budget in hidden reasoning
   # and can return no parseable JSON. ADR handlers select this profile through

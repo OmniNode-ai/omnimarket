@@ -110,6 +110,19 @@ def test_ac208_a_file_goes_along_with_a_task_in_quotes(
     assert _files_with("quokkaberry", tmp_path) == []
 
 
+def test_ac208_the_dash_may_stand_before_a_task_that_starts_with_one(
+    machine: _Machine, model: _Model
+) -> None:
+    """T1: ``onex - "--task" < file`` (OMN-26620 AC252)."""
+    run = _run(machine, "-", f"--{TASK}", piped=TEXT.encode())
+
+    assert run.returncode == 0, run.stderr[-2000:]
+    said = _said(model)
+    assert TEXT in said
+    assert f"--{TASK}" in said
+    assert "The 3 piped lines go along." in run.stderr.decode()
+
+
 def test_ac208_a_long_text_goes_whole_and_the_json_stays_one_object(
     machine: _Machine, model: _Model
 ) -> None:

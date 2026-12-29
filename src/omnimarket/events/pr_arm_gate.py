@@ -49,13 +49,6 @@ class ModelArmCandidate(BaseModel):
             "falls back to status_checks, never treats absence as green."
         ),
     )
-    occ_companion_verified: bool | None = Field(
-        default=None,
-        description=(
-            "EFFECT-computed fact (live read-back) proving a verified OCC "
-            "evidence companion is attached to this PR. Never re-derived here."
-        ),
-    )
     priority_hint: int = Field(
         default=0,
         description=(

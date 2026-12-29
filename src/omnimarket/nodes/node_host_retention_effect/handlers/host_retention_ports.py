@@ -28,6 +28,10 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from omnimarket.handlers.ledger_row_grammar import parse_row
+from omnimarket.nodes.node_host_retention_effect.models.model_docker_container_query import (
+    CONTAINER_INSPECT_ARGV,
+    CONTAINER_LIST_ARGV,
+)
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelDiskReading,
     ModelLedgerLoader,
@@ -1003,7 +1007,9 @@ class DockerContainerMounts:
 
     def mount_sources(self) -> set[str] | None:
         try:
-            listing = _run(["docker", "ps", self.LIST_FLAGS], timeout_s=self.timeout_s)
+            listing = _run(
+                [*CONTAINER_LIST_ARGV, self.LIST_FLAGS], timeout_s=self.timeout_s
+            )
         except OSError:
             return None
         if listing.returncode != 0:
@@ -1014,9 +1020,7 @@ class DockerContainerMounts:
         try:
             inspected = _run(
                 [
-                    "docker",
-                    "inspect",
-                    "--format",
+                    *CONTAINER_INSPECT_ARGV,
                     "{{range .Mounts}}{{.Source}}{{println}}{{end}}",
                     *ids,
                 ],

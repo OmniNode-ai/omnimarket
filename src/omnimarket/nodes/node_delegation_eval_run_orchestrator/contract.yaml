@@ -37,6 +37,8 @@ terminal_event: onex.evt.omnimarket.delegation-eval-run-completed.v1
 # OMN-20577: the handler binds one tenant-scoped labelled-item reader per command, from the
 # node overlay delegation_eval_sources (field read_dsn_env), unless a source is injected.
 runtime_dispatch:
+  callers:
+    - path: src/omnimarket/handlers/handler_harness_eval.py
   command_topic: onex.cmd.omnimarket.delegation-eval-run.v1
   terminal_events:
     success: onex.evt.omnimarket.delegation-eval-run-completed.v1

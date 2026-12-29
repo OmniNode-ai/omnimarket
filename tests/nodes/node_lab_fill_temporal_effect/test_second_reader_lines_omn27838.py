@@ -18,6 +18,7 @@ import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    END_MARK,
     HandlerFloorFillWorkQueue,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
@@ -38,6 +39,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader i
     ModelSecondReaderLimits,
     ModelSecondReaderRequest,
     ModelSecondReaderRow,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_fill_lane_plan import (
+    declares_test_run,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
     SettingValueInvalidError,
@@ -592,3 +596,5 @@ def test_the_built_line_names_the_criteria_it_reads() -> None:
         lambda _pr, _ticket, _head: False,
     )
     assert "proves: AC1, AC2" in result.lines[0].raw
+    # A reader runs the bound checks, so its line waits for a test place (OMN-28167).
+    assert declares_test_run(result.lines[0].raw, END_MARK)
