@@ -25,8 +25,8 @@ class EnumCriteriaDriftKind(StrEnum):
     #: A retirement withdraws an independently accepted binding of a criterion the
     #: live ticket still carries; only a deleted criterion's binding retires so.
     RETIRED_LIVE = "retired_live"
-    #: An acceptance statement the change adds or edits, under a label the live
-    #: ticket carries, that does not hold the ticket's text for it.
+    #: A judged acceptance statement, under a label the live ticket carries, that
+    #: does not hold the ticket's text for it.
     RESTATED = "restated"
 
 

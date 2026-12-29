@@ -2539,6 +2539,8 @@ class EvidenceCollector:
         # one with no ticket reader injected, left their comparison with the live
         # ticket to the trusted pre-merge check.
         self._criteria_delegated = False
+        # OMN-28633: True on a local Done gate run.
+        self._judge_statements = False
         # OMN-20858: what the criteria-drift check established for the last
         # ticket-contract collect(). None when the contract records no criteria
         # (nothing to drift from) or no contract was loaded, so "not measured"
@@ -3139,6 +3141,10 @@ class EvidenceCollector:
         self._criteria_pins = None
         self._criteria_read_before = None
         self._criteria_delegated = False
+        # OMN-28633: the local Done gate judges the words of every statement.
+        self._judge_statements = (
+            execution_audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE
+        )
         self._last_contract = None
         # OMN-28340: without its three stored bounds the local Done gate runs no check.
         if execution_audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
@@ -4771,7 +4777,15 @@ class EvidenceCollector:
         if pins is None or before is None:
             return None
         after = self._criteria_reader().read(before.ticket_id)
-        self.criteria_check = evaluate_criteria(pins, before.ticket_id, before, after)
+        # OMN-28633: the local Done gate closes a merged contract, which has no
+        # base to differ from, so no statement counts as already written.
+        self.criteria_check = evaluate_criteria(
+            pins,
+            before.ticket_id,
+            before,
+            after,
+            base_statements=() if self._judge_statements else None,
+        )
         return self.criteria_check
 
     def _criteria_reader(self) -> ProtocolDodTicketCriteriaReader:
