@@ -255,7 +255,7 @@ drawing:
   # Ends a text that was cut.
   ellipsis: "…"
   # Between the parts of the status bar and of the line under an answer.
-  wide_separator: "  ·  "
+  wide_separator: &wide_separator "  ·  "
   # A long value folds after one of these.
   fold_after: ".:/·,"
 
@@ -765,6 +765,7 @@ words:
   update_another_runs: "Another installation is running on this computer, so onex {now} stays. Wait until it has ended, then run onex update again."
   update_stopped: "The update was stopped. onex {now} is still installed."
   update_stopped_late: "onex {now} was already in place when you stopped the update."
+  update_beside_separator: *wide_separator
   update_step_reading: "Reading the package list"
   update_step_downloading: "Downloading"
   update_step_downloading_large: "Downloading, {done} of {count} large files"

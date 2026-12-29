@@ -36,9 +36,6 @@ from omnimarket.models.onex_update import (
     ModelOnexUpdateRequest,
     ModelOnexUpdateStep,
 )
-from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-    tui_design,
-)
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     DOCS_URL,
     LOG_NAME,
@@ -100,7 +97,7 @@ def _beside(step: ModelOnexUpdateStep) -> Iterator[str]:
             if step.left is not None:
                 known.append(time_left(step.left))
         while known:
-            yield tui_design().drawing.wide_separator.join(known)
+            yield say("update_beside_separator").join(known)
             known.pop()
     else:
         yield step.line
