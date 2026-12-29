@@ -617,3 +617,168 @@ def test_a_blocked_folder_is_counted_with_why(tmp_path: Path) -> None:
         "has_protected_name": 1,
     }
     assert [f["scope"] for f in line["unused"]] == ["blocked"]
+
+
+# --- the list through the scheduled entry: two folders, their sizes, and listings that fail ------------------------
+
+
+def _two_unused(tmp_path: Path) -> tuple[Path, dict[str, Any]]:
+    """The tree of ``_tree`` with a second folder of another size beside the first."""
+    root, fields = _tree(tmp_path)
+    (root / "older").mkdir()
+    (root / "older" / "g").write_bytes(b"y" * 9000)
+    return root, fields
+
+
+def _scheduled_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    fields: dict[str, Any],
+) -> dict[str, Any]:
+    _no_host_readings(monkeypatch)
+    _quiet_pass(monkeypatch, [])
+    _setting(tmp_path, monkeypatch, "stored", fields)
+    code = runtime_host_retention_tick.main([], publisher=_Publisher())
+    assert code == 0, "the scheduled entry ends well"
+    return _folder_read(_events(capsys))
+
+
+def _allocated(folder: Path) -> int:
+    """The blocks the folder and everything below it take on the disk."""
+    return sum(p.lstat().st_blocks * 512 for p in (folder, *folder.rglob("*")))
+
+
+class _FailsAfterOne:
+    """A folder listing that hands over one entry and then fails."""
+
+    def __init__(self, listing: Any) -> None:
+        self._listing = listing
+        self._given = False
+
+    def __enter__(self) -> _FailsAfterOne:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._listing.close()
+
+    def __iter__(self) -> _FailsAfterOne:
+        return self
+
+    def __next__(self) -> Any:
+        if self._given:
+            raise OSError("the listing failed part way")
+        self._given = True
+        return next(self._listing)
+
+
+def _fail_listing_of(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[int]:
+    """Every listing of an open handle on ``folder`` fails part way; the returned list records each one."""
+    real = os.scandir
+    wanted = (folder.lstat().st_dev, folder.lstat().st_ino)
+    failed: list[int] = []
+
+    def scandir(target: Any = ".") -> Any:
+        if isinstance(target, int):
+            info = os.fstat(target)
+            if (info.st_dev, info.st_ino) == wanted:
+                failed.append(target)
+                return _FailsAfterOne(real(target))
+        return real(target)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    return failed
+
+
+def test_every_unused_folder_is_listed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, fields = _two_unused(tmp_path)
+
+    answer = _scheduled_read(tmp_path, monkeypatch, capsys, fields)
+
+    assert sorted(f["path"] for f in answer["unused"]) == [
+        str(root / "old"),
+        str(root / "older"),
+    ], "both unused folders are listed"
+    assert answer["counts"]["unused"] == 2, "the count matches the list"
+
+
+def test_each_unused_folder_has_its_apparent_size_and_the_bytes_that_come_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, fields = _two_unused(tmp_path)
+
+    answer = _scheduled_read(tmp_path, monkeypatch, capsys, fields)
+
+    sizes = {
+        f["path"]: (f["bytes_apparent"], f["bytes_would_come_back"])
+        for f in answer["unused"]
+    }
+    expected = {
+        str(root / "old"): (100, _allocated(root / "old")),
+        str(root / "older"): (9000, _allocated(root / "older")),
+    }
+    assert all(a != b for a, b in expected.values()), (
+        "the two sizes differ on this disk"
+    )
+    assert sizes == expected, "apparent size and bytes that come back, per folder"
+
+
+def test_a_folder_holding_an_entry_whose_size_cannot_be_read_is_not_seen(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, fields = _two_unused(tmp_path)
+    closed = root / "old" / "closed"
+    closed.mkdir()
+    (closed / "held").write_bytes(b"z")
+    closed.chmod(0o400)  # its names can be listed, and no entry in it can be looked at
+
+    try:
+        answer = _scheduled_read(tmp_path, monkeypatch, capsys, fields)
+    finally:
+        closed.chmod(0o700)
+
+    assert [f["path"] for f in answer["unused"]] == [str(root / "older")], (
+        "a folder with an unreadable size is not unused"
+    )
+    assert answer["not_seen_reasons"] == {"unreadable": 1}, "it is named as not seen"
+
+
+def test_a_folder_whose_listing_fails_part_way_is_not_seen(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, fields = _two_unused(tmp_path)
+    failed = _fail_listing_of(monkeypatch, root / "old")
+
+    answer = _scheduled_read(tmp_path, monkeypatch, capsys, fields)
+
+    assert failed, "the failing listing was asked"
+    assert [f["path"] for f in answer["unused"]] == [str(root / "older")], (
+        "a folder listed only in part is not unused"
+    )
+    assert answer["not_seen_reasons"] == {"unreadable": 1}, "it is named as not seen"
+
+
+def test_a_parent_listing_that_fails_part_way_is_reported_incomplete(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, fields = _two_unused(tmp_path)
+    failed = _fail_listing_of(monkeypatch, root)
+
+    answer = _scheduled_read(tmp_path, monkeypatch, capsys, fields)
+
+    assert failed, "the failing listing was asked"
+    assert answer["parents"] == [
+        {"path": str(root), "listing": "incomplete", "reason": "unreadable"}
+    ], "a parent listed only in part is not reported complete"
