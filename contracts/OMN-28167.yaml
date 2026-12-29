@@ -189,6 +189,11 @@ requirements:
     acceptance:
       - id: "AC138"
         statement: "AC138: isolated: the installer, the serve and the disk watermark judge the free space of a volume against one floor per host read from the settings store, with no percent bar or default in code and a refusal by name when the value is missing -- falsifier: uv run pytest tests/unit/handlers/test_work_root_volume_bar.py -q -k free_space_floor fails at the merge base and passes on the change"
+  - id: "req-omn28167-system-volume-grows"
+    statement: "A host's system volume grows to its stated size by a declared step, and never shrinks."
+    acceptance:
+      - id: "AC131"
+        statement: "AC131: isolated: the host installer node grows a host's system volume to the size its settings row states, reads it back, and refuses when the volume group has too little free room, when the host name is not the stated one, when the size would shrink or when the filesystem does not grow online; a dry run prints both numbers; never a shrink, another volume or a restart -- falsifier: uv run pytest tests/nodes/node_host_installer_serve_units/test_grow_system_volume_omn28167.py -q fails at the merge base, where no step grows a volume, and passes on the change with a planted wrong host and a planted smaller size refused"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -489,4 +494,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/handlers/test_work_root_volume_bar.py -q --no-cov -p no:randomly -k free_space_floor"
+        cwd: "."
+  - id: "dod-omn28167-system-volume-grows"
+    description: >-
+      A modelled volume group and root volume behind a recording runner: a grow and its read-back, a dry run with both
+      numbers, a planted wrong host, a planted smaller size, too little free room, a filesystem that does not grow online
+      and a failed command. No volume of a machine is read. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC131"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_serve_units/test_grow_system_volume_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
