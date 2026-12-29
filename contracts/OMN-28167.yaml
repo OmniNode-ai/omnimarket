@@ -49,7 +49,7 @@ requirements:
     statement: "A lab worker may hold no more than the limit its host declares."
     acceptance:
       - id: "AC135"
-        statement: "AC135: isolated: a lab worker unit has a declared size limit on what it may write, a write past it is refused by the system and named in the worker end record -- falsifier: a test of the lane guard node that writes past the declared limit fails at the merge base, where the write succeeds, and passes on the change"
+        statement: "AC135: isolated: a lab worker whose own folders pass the size limit the settings store declares is stopped by the guard with one named reason and its report kept, and with no limit declared runs as before -- falsifier: uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_size_limit_omn28167.py -q --no-cov fails at the merge base, where a worker over the limit runs on, and passes on the change"
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
     acceptance:
@@ -170,7 +170,7 @@ dod_evidence:
     binds_ac: ["AC135"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_limit_omn28167.py -q --no-cov -p no:randomly"
+        check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_write_size_limit_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-cap-node-stored-limit"
     description: >-
