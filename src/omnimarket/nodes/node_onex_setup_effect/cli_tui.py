@@ -979,7 +979,7 @@ class OnexTui(OnexApp):
         self._render_status()
         self._render_guide()
         self._render_next_step()
-        self.sync_gate()
+        self.sync_gate(glance=True)
         for screen in self.screen_stack:
             if isinstance(screen, DelegationScreen):
                 screen.show_state(status.delegation, status.hooks)
@@ -1328,7 +1328,12 @@ class OnexTui(OnexApp):
             self._main().query_one("#activity", Static).display = False
             self._main().query_one("#output", OutputPane).unchecked("")
             self.fit_log()
-            self._task_over()
+            self._active_task = None
+            if self.is_running:
+                # What another window changed meanwhile shows at once, the person
+                # together with the environment (OMN-27629 AC13).
+                self.sync_gate(glance=True)
+                self._recheck_cloud()
             self._render_status()
             if self.kept_task is not None:
                 self.call_after_refresh(self._run_kept_task)
@@ -1348,20 +1353,18 @@ class OnexTui(OnexApp):
         return self._gate() is not None
 
     def _watch_gate(self) -> None:
-        """Look again before showing the sign-in: a file being saved reads as none."""
-        if signed_in_account() is None and not self.gated():
-            self.set_timer(0.5, partial(self.sync_gate, again=True))
-        else:
-            self.sync_gate()
+        """The timed look: one that finds nobody decides nothing."""
+        self.sync_gate(glance=True)
 
     #: What the last look at the stored sign-in found; None before the first.
     _seen: ModelSetupAccountSeen | None = None
 
-    def sync_gate(self, *, again: bool = False) -> None:
+    def sync_gate(self, *, again: bool = False, glance: bool = False) -> None:
         """Show the sign-in screen while nobody is signed in, and close it after.
 
         The stored sign-in decides, not the status: a kept status may be old. What
-        another window changed is shown too (OMN-27629 AC13).
+        another window changed is shown too (OMN-27629 AC13). A ``glance`` that finds
+        nobody is not enough to open the screen: a second look decides.
         """
         if not self.screen_stack:
             return
@@ -1376,6 +1379,7 @@ class OnexTui(OnexApp):
                 status_read=self._status_read,
                 busy=self.busy(),
                 again=again,
+                glance=glance,
             )
         )
         self._seen = step.seen
@@ -1387,12 +1391,14 @@ class OnexTui(OnexApp):
             self._render_status()
             self._render_next_step()
         self._draw_who()
-        if step.tell_settings and step.seen:
+        if step.tell_settings:
             for screen in self.screen_stack:
                 if isinstance(screen, SettingsScreen):
-                    screen.follow((step.seen.environment, account))
+                    screen.follow(step.tell_settings)
         if account is None:
-            if sign_in_required() and not self.gated():
+            if step.look_again:
+                self.set_timer(0.5, partial(self.sync_gate, again=True))
+            elif sign_in_required() and not self.gated():
                 self.push_screen(SignInScreen())
         elif isinstance(self.screen, SignInScreen) and not self.screen.again:
             self.screen.dismiss()
@@ -1491,12 +1497,10 @@ class OnexTui(OnexApp):
 
     def _recheck_cloud(self) -> None:
         """Cloud stays on only while it can run (OMN-27629 E6, E11, E14): after a
-        status read, an environment switch or a cloud task, Local comes back with
-        one line saying why."""
+        status read, an environment switch or a task, Local comes back with one line
+        saying why. A task that runs finishes first (E14)."""
         self._environment = run_environment()
-        if not self._cloud:
-            return
-        why = cloud_blocker()
+        why = cloud_blocker() if self._cloud and not self.busy() else None
         if why is None:
             return
         self._cloud = False
@@ -2658,16 +2662,9 @@ class OnexTui(OnexApp):
         ) as error:  # the failed task is already said; this is a convenience
             _LOG.warning("the failed model could not be marked: %r", error)
 
-    async def _cloud_delegate(self, task: str) -> None:
+    async def _cloud_delegate(self, typed: str) -> None:
         """OMN-27629 C3/C5: send the task with `onex cloud delegate --json`; show the
-        answer, one receipt line and the dashboard link, or one plain line. A task
-        already sent finishes; Cloud is checked again when it ends (E14)."""
-        try:
-            await self._cloud_delegate_once(task)
-        finally:
-            self._recheck_cloud()
-
-    async def _cloud_delegate_once(self, typed: str) -> None:
+        answer, one receipt line and the dashboard link, or one plain line."""
         self._write(task_echo_renderable(typed), kind="user")
         sending = await self._goes_along(typed, cloud=True)
         if sending is None:

@@ -44,6 +44,9 @@ class ModelSetupAccountLook(BaseModel):
     #: The second look in a row that may find nobody signed in: a file that is being
     #: saved reads as nobody too, so one look is not enough to say so.
     again: bool = False
+    #: The timed look, or one at the end of a task or a status read: each can fall in
+    #: the moment another window changes its sign-in.
+    glance: bool = False
 
 
 class ModelSetupAccountStep(BaseModel):
@@ -56,5 +59,8 @@ class ModelSetupAccountStep(BaseModel):
     #: Draw the status line, the open page's tab row and the next step again.
     draw: bool = False
     recheck_cloud: bool = False
-    #: An open Settings page is told what this look found.
-    tell_settings: bool = False
+    #: The environment and account an open Settings page is told; None: nothing new.
+    tell_settings: tuple[str, str | None] | None = None
+    #: Nobody was found while the TUI names somebody: look once more before the sign-in
+    #: screen opens.
+    look_again: bool = False

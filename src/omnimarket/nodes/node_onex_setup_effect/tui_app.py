@@ -1358,13 +1358,6 @@ class OnexApp(ToastApp):
     def busy(self) -> bool:
         return self._active_task is not None
 
-    def _task_over(self) -> None:
-        """No task runs now: show at once what another window changed meanwhile, the
-        person together with the environment (OMN-27629 AC13)."""
-        self._active_task = None
-        if self.is_running:
-            self.sync_gate()
-
     def _esc_cancels(self) -> bool:
         """Whether Esc is for the task that runs, with no page or menu to close first."""
         main = self._main()

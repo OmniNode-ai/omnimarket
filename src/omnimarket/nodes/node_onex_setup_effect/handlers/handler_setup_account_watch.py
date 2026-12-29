@@ -27,21 +27,43 @@ class HandlerSetupAccountWatch:
         """The next step of the TUI, and what the next look is compared with."""
         last = look.seen
         signed_out = look.status_read and self._signed_out(look)
+        look_again = bool(
+            look.glance and look.account is None and look.status.signed_in
+        )
         agrees = look.status_read and look.account == look.status.account
-        agreed = agrees or (last is not None and last.agreed)
+        # So does a sign-in or a switch seen while the first status read is under way: that
+        # read may still name who was signed in before.
+        news = last is not None and (look.environment, look.account) != (
+            last.environment,
+            last.account,
+        )
+        agreed = (
+            agrees
+            or (last is not None and last.agreed)
+            or (news and not look.status_read)
+        )
         # A status read that landed late, or during a task, can leave the TUI on another
         # environment or person than the stored one, with nothing new since the last look.
         moved = last is not None and (
             look.environment != last.environment
             or (agreed and look.environment != look.shown_environment)
         )
+        if look_again and not moved:  # as if nobody had looked
+            return ModelSetupAccountStep(seen=last, look_again=True)
         if last is not None and moved and look.busy:
             # A task keeps the environment it was sent to: a switch waits for its end. A
-            # sign-out from the environment shown does not.
+            # sign-out from the environment shown does not, nor does its person where a
+            # status read has moved the TUI there already.
+            other_there = (
+                look.account is not None
+                and look.environment == look.shown_environment
+                and not agrees
+            )
             return ModelSetupAccountStep(
                 seen=last,
-                show_account=signed_out or not look.status_read,
+                show_account=signed_out or other_there or not look.status_read,
                 draw=signed_out,
+                look_again=look_again,
             )
         other_person = look.account is not None and (
             (last is not None and look.account != last.account)
@@ -63,7 +85,8 @@ class HandlerSetupAccountWatch:
             show_account=changed or not look.status_read,
             draw=changed or recheck,
             recheck_cloud=recheck,
-            tell_settings=True,
+            tell_settings=(look.environment, look.account),
+            look_again=look_again,
         )
 
     @staticmethod

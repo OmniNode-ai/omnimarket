@@ -15,6 +15,8 @@ Failures these catch, one test each:
   first_look        the header names nobody until the first, slow status read ends
   first_read_late   that read ends after a sign-in elsewhere and says nobody; the next
                     change elsewhere is not followed either
+  first_read_meanwhile  the same sign-in, or a switch, with no change after it: the
+                    header goes back to nobody, or the earlier person, and stays there
   settings          Settings > Account still names the person after a sign-out
   dashboard         the Dashboard tab still names the person after a sign-out
   next_start        onex starts at the prompt, or takes a task, with nobody signed in
@@ -56,6 +58,13 @@ Failures these catch, one test each:
                     native call (Security.framework) would not be seen here
   expires_mid_task  a sign-in the server ends during a cloud task loses the answer,
                     turns Cloud off before the task is done, or lets the next task go
+  read_mid_task     a status read after the sign-in went turns Cloud off under a cloud
+                    task that still runs
+  no_saved_name     a switch during a task, seen by a status read under way, names the
+                    earlier person beside the new badge when the new one has no saved name
+  task_end_bad_look  a task ends in the moment one look finds nobody, and the sign-in
+                    screen opens over a signed-in person
+  status_read_bad_look  the same when a status read lands in that moment
   environment       after a switch the other environment's person is still named, Cloud
                     stays on, or that person's sign-in is dropped
 
@@ -1175,6 +1184,207 @@ async def test_signed_out_edge_cases_expires_mid_task(
         await _enter(pilot, app, "the next task")
         assert len(world.onex.sent("cloud", "delegate")) == 1, world.onex.calls
         assert len(world.onex.sent("delegate")) == 1, world.onex.calls
+
+
+@pytest.mark.parametrize("change", ["signs_in", "switches"])
+@at_both_sizes
+async def test_signed_out_edge_cases_first_read_meanwhile(
+    size: tuple[int, int], change: str, world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The change elsewhere is seen while the very first read is under way. That read
+    still says what was before; this window keeps what it showed."""
+    monkeypatch.setattr(cli_tui, "_GATE_SECONDS", 0.2)
+    world.work_locally()
+    world.sign_in("staging", name="somebody")
+    if change == "switches":
+        world.sign_in("dev")
+    may_end, began = asyncio.Event(), asyncio.Event()
+
+    async def slow_status() -> ModelTuiStatus:
+        status = await cli_tui.load_status()
+        began.set()
+        await may_end.wait()
+        return status
+
+    app = OnexTui(root=cli, runner=world.onex, load_status=slow_status)
+    async with app.run_test(size=size) as pilot:
+        await _until(pilot, began.is_set)
+        if change == "switches":
+            await _until(pilot, lambda: _who(app).split() == ["DEV", NAME])
+            world.store.choose_environment("staging")
+            account = "somebody@example.test"
+            await _until(pilot, lambda: app._status.account == account)
+        else:
+            world.sign_in("dev")
+            account = EMAIL
+            await _until(pilot, lambda: _who(app).split() == ["DEV", NAME])
+        may_end.set()
+        await _ready(pilot, app)
+        await pilot.pause(1)  # many looks
+        world.shoot(app, f"first_read_meanwhile_{change}")
+        shown = ["STAGING", "somebody"] if change == "switches" else ["DEV", NAME]
+        assert _who(app).split() == shown, _who(app)
+        assert app._status.account == account  # what /login goes by
+
+
+@at_both_sizes
+async def test_signed_out_edge_cases_read_mid_task(
+    size: tuple[int, int], world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sign-in goes during a cloud task and a status read lands: the task that was
+    sent is still a cloud task, and Cloud goes off when it ends."""
+    monkeypatch.setattr(cli_tui, "_GATE_SECONDS", 0.2)
+    world.work_locally()
+    world.save_cloud_key()
+    world.sign_in()
+    world.onex.cloud_may_end.clear()
+    app = world.app()
+    async with app.run_test(size=size) as pilot:
+        await _ready(pilot, app)
+        await pilot.press("shift+tab")
+        await _type(pilot, "a long task")
+        await pilot.press("enter")
+        await _until(pilot, world.onex.cloud_started.is_set)
+        world.sign_out_elsewhere()
+        await _until(pilot, lambda: NOT_SIGNED_IN in _who(app))
+        reads = app._status_reads
+        app.refresh_status_soon()
+        await _until(pilot, lambda: app._status_reads > reads)
+        await app.workers.wait_for_complete(
+            [w for w in app.workers if w.group == "status"]
+        )
+        await pilot.pause(0.5)
+        world.shoot(app, "read_mid_task")
+        assert app.busy()
+        assert app._cloud
+        world.onex.cloud_may_end.set()
+        await _until(pilot, lambda: not app.busy())
+        await _until(pilot, lambda: _mode(app).startswith("Local"))
+        assert CLOUD_ANSWER in " ".join(sup.screen_text(app).split())
+
+
+@at_both_sizes
+async def test_signed_out_edge_cases_read_mid_local_task(
+    size: tuple[int, int], world: _World
+) -> None:
+    """The cloud key goes during a task that is no cloud task, and a status read lands:
+    no sign-in changed, and Cloud still goes off when that task ends."""
+    world.work_locally()
+    world.save_cloud_key()
+    world.sign_in()
+    app = world.app()
+    may_end = asyncio.Event()
+
+    async def other_task() -> None:
+        await may_end.wait()
+
+    async with app.run_test(size=size) as pilot:
+        await _ready(pilot, app)
+        await pilot.press("shift+tab")
+        assert app._cloud
+        app._start_task(other_task, verb="Working")
+        (world.home / ".onex" / "credentials.json").unlink()
+        world.sign_in()
+        app._show_status(app._status)  # as a status read does when it lands
+        may_end.set()
+        await _until(pilot, lambda: not app.busy())
+        await _until(pilot, lambda: _mode(app).startswith("Local"))
+
+
+@at_both_sizes
+async def test_signed_out_edge_cases_no_saved_name(
+    size: tuple[int, int], world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A status read under way during a task sees the old person and the new
+    environment, whose person has no saved name: the email's first part is shown."""
+    monkeypatch.setattr(cli_tui, "_GATE_SECONDS", 0.2)
+    world.work_locally()
+    world.sign_in("dev")
+    world.sign_in("staging", name="somebody")
+    nameless = world.store.load("staging")
+    assert nameless is not None
+    world.store.save(nameless.model_copy(update={"name": None}))
+    may_end, began, task_may_end = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    may_end.set()
+
+    async def slow_status() -> ModelTuiStatus:
+        status = await cli_tui.load_status()
+        began.set()
+        await may_end.wait()
+        return status
+
+    async def other_task() -> None:
+        await task_may_end.wait()
+
+    app = OnexTui(root=cli, runner=world.onex, load_status=slow_status)
+    async with app.run_test(size=size) as pilot:
+        await _ready(pilot, app)
+        assert _who(app).split() == ["DEV", NAME], _who(app)
+        app._start_task(other_task, verb="Working")
+        may_end.clear()
+        began.clear()
+        app.refresh_status_soon()
+        await _until(pilot, began.is_set)
+        world.store.choose_environment("staging")
+        may_end.set()
+        await _until(pilot, lambda: "STAGING" in _who(app))
+        await pilot.pause(0.5)
+        world.shoot(app, "no_saved_name")
+        assert app.busy()
+        assert _who(app).split() == ["STAGING", "somebody"], _who(app)
+        task_may_end.set()
+        await _until(pilot, lambda: not app.busy())
+
+
+@at_both_sizes
+async def test_signed_out_edge_cases_status_read_bad_look(
+    size: tuple[int, int], world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same when a status read that names the person lands in that moment."""
+    world.sign_in()
+    app = world.app()
+    async with app.run_test(size=size) as pilot:
+        await _ready(pilot, app)
+        with monkeypatch.context() as saving:
+            saving.setattr(cli_tui, "signed_in_account", lambda: None)
+            app._show_status(app._status)
+            await pilot.pause()
+            assert not isinstance(app.screen, SignInScreen)
+        await pilot.pause(1)
+        assert not isinstance(app.screen, SignInScreen)
+        assert _who(app).split() == ["DEV", NAME], _who(app)
+
+
+@pytest.mark.parametrize("then", ["back", "gone"])
+@at_both_sizes
+async def test_signed_out_edge_cases_task_end_bad_look(
+    size: tuple[int, int], then: str, world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One look that finds nobody at a task's end opens nothing; a second one does."""
+    world.sign_in()
+    app = world.app()
+    may_end = asyncio.Event()
+
+    async def other_task() -> None:
+        await may_end.wait()
+
+    async with app.run_test(size=size) as pilot:
+        await _ready(pilot, app)
+        app._start_task(other_task, verb="Working")
+        await pilot.pause()
+        with monkeypatch.context() as saving:
+            saving.setattr(cli_tui, "signed_in_account", lambda: None)
+            may_end.set()
+            await _until(pilot, lambda: not app.busy())
+            assert not isinstance(app.screen, SignInScreen)
+        if then == "gone":
+            world.sign_out_elsewhere()
+            await _until(pilot, lambda: isinstance(app.screen, SignInScreen))
+        else:
+            await pilot.pause(1)
+            assert not isinstance(app.screen, SignInScreen)
+            assert _who(app).split() == ["DEV", NAME], _who(app)
+        world.shoot(app, f"task_end_bad_look_{then}")
 
 
 @at_both_sizes
