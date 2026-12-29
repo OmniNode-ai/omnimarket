@@ -86,6 +86,8 @@ write_fence:
     - /dev/shm
   temp_env_names: [TMPDIR, TMP, TEMP, CLAUDE_CODE_TMPDIR]
   max_named: 200
+  # the links one look-up follows before the name counts as a circle, as in the kernel (MAXSYMLINKS)
+  max_links: 40
   # the first Landlock ABI that can refuse a truncate; an older kernel starts nothing
   min_landlock_abi: 3
   poll_ms: 100

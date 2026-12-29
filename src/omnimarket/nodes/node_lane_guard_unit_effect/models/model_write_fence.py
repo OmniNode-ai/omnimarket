@@ -18,6 +18,7 @@ class ModelWriteFenceDeclaration(BaseModel):
     unit_env: str = Field(min_length=1)
     temp_env_names: tuple[str, ...] = Field(min_length=1)
     max_named: int = Field(ge=1)
+    max_links: int = Field(ge=1)
     min_landlock_abi: int = Field(ge=1)
     poll_ms: int = Field(ge=1)
     own_paths: tuple[str, ...] = Field(min_length=1)

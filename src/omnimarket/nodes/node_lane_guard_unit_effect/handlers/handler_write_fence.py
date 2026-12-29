@@ -32,6 +32,7 @@ import stat
 import struct
 import sys
 import tempfile
+from collections import deque
 from collections.abc import Mapping, Sequence
 from importlib.resources import files
 from typing import Any
@@ -73,7 +74,7 @@ _NOTIF_FORMAT, _RESPONSE_FORMAT = "<QIIiIQ6Q", "<QqiI"
 _NOTIF_BYTES = struct.calcsize(_NOTIF_FORMAT)
 _AT_FDCWD = -100
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC
-_DESCRIPTOR = re.compile(r"/proc/\d+(/task/\d+)?/fd/\d+")
+_DESCRIPTOR = re.compile(r"/proc/\d+(/task/\d+)?/fd/-?\d+")
 
 # syscall number -> (the argument that holds open flags, ((dirfd argument, path argument, what it does), ...))
 _Target = tuple[int | None, int, str]
@@ -201,49 +202,50 @@ def _memory(pid: int, address: int, size: int) -> bytes:
         os.close(fd)
 
 
-def _real(path: str) -> str:
-    """``realpath``, asked of the kernel in one look-up: a walk of each component costs the lane on every write."""
-    try:
-        fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
-    except OSError:  # the name does not exist yet, or a link leads nowhere
-        return os.path.realpath(path)
-    try:
-        return os.readlink(f"/proc/self/fd/{fd}")
-    finally:
-        os.close(fd)
+def _resolved(pid: int, dirfd: int, path: str, *, follow: bool, max_links: int) -> str:
+    """The file the kernel would judge for this caller, or "" when there is none: a call that fails by itself, or a
+    descriptor that holds no file of the file system (a pipe, a socket, an unnamed memory file).
 
-
-def _as_caller(pid: int, path: str) -> str:
-    """``path`` with "self" meaning the caller. /dev/fd leads to /proc/self/fd, so a look-up made here ends in this
-    process's own folder, which stands for the caller's."""
-    for alias in ("/proc/self", "/proc/thread-self", f"/proc/{os.getpid()}"):
-        if path == alias or path.startswith(alias + "/"):
-            return f"/proc/{pid}" + path[len(alias) :]
-    return path
-
-
-def _resolved(pid: int, dirfd: int, path: str, *, follow: bool) -> str:
-    """The path the kernel would judge, as the calling process reads it (its /proc/self, its cwd, its dirfd). A
-    descriptor is followed to the file it holds."""
-    path = _as_caller(pid, path)
+    The one place a name is resolved. It goes one name at a time, as the kernel does, so "self" and every descriptor
+    are the caller's wherever they stand: written out, behind a link, or in the middle of the path."""
     if not path.startswith("/"):
         at = ctypes.c_int(dirfd & 0xFFFFFFFF).value
-        base = f"/proc/{pid}/cwd" if at == _AT_FDCWD else f"/proc/{pid}/fd/{at}"
-        path = os.path.join(os.readlink(base), path)
-    followed: set[str] = set()
-    while True:
-        path = _as_caller(pid, path)
-        head, tail = os.path.split(path.rstrip("/") or "/")
-        named = os.path.join(_as_caller(pid, _real(head)), tail)
-        if not follow:
-            break
-        if _DESCRIPTOR.fullmatch(named):  # the kernel's own link: it names the file
-            return _real(named)
-        if named in followed or not os.path.islink(named):  # a loop of links ends
-            break
-        followed.add(named)
-        path = os.path.join(os.path.dirname(named), os.readlink(named))
-    return named
+        base = "cwd" if at == _AT_FDCWD else f"fd/{at}"
+        path = f"/proc/{pid}/{base}/{path}"
+    names = deque(path.split("/"))
+    done, links = "/", 0
+    while names:
+        name = names.popleft()
+        if name in ("", "."):
+            continue
+        if name == "..":  # of where the walk has got to, not of the text before it
+            done = os.path.dirname(done)
+            continue
+        step = os.path.join(done, name)
+        if step in ("/proc/self", "/proc/thread-self"):  # here they would mean us
+            done = f"/proc/{pid}"
+            continue
+        if not names and not follow:
+            return step
+        try:
+            target = os.readlink(step)
+        except OSError:  # not a link, or nothing there yet
+            if _DESCRIPTOR.fullmatch(step):  # a descriptor that is not open
+                return ""
+            done = step
+            continue
+        if _DESCRIPTOR.fullmatch(step):  # the kernel's own link: it names what is held
+            if not target.startswith("/") or target.startswith("/memfd:"):
+                return ""
+            done = target
+            continue
+        links += 1
+        if links > max_links:
+            return ""
+        if target.startswith("/"):
+            done = "/"
+        names.extendleft(reversed(target.split("/")))
+    return done
 
 
 def _under(path: str, roots: Sequence[str]) -> bool:
@@ -269,7 +271,7 @@ def _would_refuse(action: str, flags: int, path: str) -> bool:
 
 
 def _judge(
-    pid: int, number: int, args: Sequence[int], roots: Sequence[str]
+    pid: int, number: int, args: Sequence[int], roots: Sequence[str], max_links: int
 ) -> list[str]:
     """The paths of one watched call that lie outside ``roots`` and would be refused."""
     flags_at, targets = _WATCHED[number]
@@ -280,16 +282,10 @@ def _judge(
             continue
         dirfd = _AT_FDCWD if dirfd_at is None else args[dirfd_at]
         follow = action in ("open", "open2", "change")
-        path = _resolved(pid, dirfd, os.fsdecode(raw), follow=follow)
-        # a pipe, a socket or an unnamed file a descriptor holds is no path of the file system
-        if (
-            not path.startswith("/")
-            or path.startswith("/memfd:")
-            or _under(path, roots)
-        ):
-            continue
-        # a descriptor that is not open: the call fails by itself, so it is not a refused write
-        if _DESCRIPTOR.fullmatch(path) and not os.path.lexists(path):
+        path = _resolved(
+            pid, dirfd, os.fsdecode(raw), follow=follow, max_links=max_links
+        )
+        if not path or _under(path, roots):
             continue
         flags = 0
         if action == "open2":
@@ -316,6 +312,7 @@ def _answer_one(
     refused: dict[str, None],
     report_path: str | None,
     max_named: int,
+    max_links: int,
 ) -> None:
     """Take one waiting call, name it when the fence will refuse it, and let it continue."""
     notice = bytearray(_NOTIF_BYTES)
@@ -325,7 +322,9 @@ def _answer_one(
         return
     ident, pid, _flags, number, _arch, _ip, *args = struct.unpack(_NOTIF_FORMAT, notice)
     try:
-        new = [p for p in _judge(pid, number, args, roots) if p not in refused]
+        new = [
+            p for p in _judge(pid, number, args, roots, max_links) if p not in refused
+        ]
         if new and len(refused) < max_named:
             refused.update(dict.fromkeys(new))
             if report_path:
@@ -439,7 +438,14 @@ class HandlerWriteFence:
         while status is None:
             for _fd, events in poller.poll(self._declared.poll_ms):
                 if events & select.POLLIN:
-                    _answer_one(listener, roots, refused, report_path, limit)
+                    _answer_one(
+                        listener,
+                        roots,
+                        refused,
+                        report_path,
+                        limit,
+                        self._declared.max_links,
+                    )
                 else:
                     poller.unregister(listener)
             with contextlib.suppress(ChildProcessError):

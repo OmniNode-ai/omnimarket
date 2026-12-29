@@ -253,6 +253,119 @@ def test_a_refused_write_through_a_descriptor_names_the_file_it_holds(
     assert record.refused_writes == (str(lab.outside / "kept"),)
 
 
+# The family of names that go through a descriptor, one case each. ``allowed`` lands in the lane's own folder: the file
+# it names must hold the word and nothing may be named. ``refused`` lands outside: the record names the real file.
+# Descriptor 9 is opened on the folder by the script itself.
+ALLOWED = {
+    "file-descriptor": "exec 4> got; echo word > /dev/fd/4",
+    "file-descriptor-proc-self": "exec 4> got; echo word > /proc/self/fd/4",
+    "directory-descriptor": "exec 9< .; echo word > /dev/fd/9/got",
+    "directory-descriptor-proc-self": "exec 9< .; echo word > /proc/self/fd/9/got",
+    "directory-descriptor-thread-self": "exec 9< .; echo word > /proc/thread-self/fd/9/got",
+    "directory-descriptor-own-pid": "exec 9< .; echo word > /proc/$$/fd/9/got",
+    "directory-descriptor-below": "exec 9< .; mkdir /dev/fd/9/sub; echo word > /dev/fd/9/sub/../got",
+    "directory-descriptor-moved": "exec 9< .; echo word > old; mv /dev/fd/9/old /dev/fd/9/got",
+    "directory-descriptor-removed": "exec 9< .; echo x > gone; rm /dev/fd/9/gone; echo word > got",
+    "directory-descriptor-relative-call": (
+        'exec 9< .; "$PYTHON" -c \'import os; '
+        'os.write(os.open("got", os.O_WRONLY | os.O_CREAT, dir_fd=9), b"word\\n")\''
+    ),
+    "process-substitution": "echo word > >(cat > got); wait $!",
+    "tee": "echo word | tee /dev/fd/1 > got",
+    "tee-process-substitution": "tee >(cat > got) <<< word > /dev/null; wait $!",
+    "symlink-to-the-descriptor-folder": "exec 9< .; ln -s /dev/fd folder; echo word > folder/9/got",
+    "symlink-to-a-directory-descriptor": "exec 9< .; ln -s /dev/fd/9 link; echo word > link/got",
+    "symlink-relative-to-a-symlink": "ln -s . here; ln -s here/got link; echo word > link",
+    "symlink-removed": 'ln -s "$OUT/kept" link; rm link; echo word > got',
+}
+REFUSED = {
+    "file-descriptor": 'exec 3< "$OUT/kept"; echo x > /dev/fd/3',
+    "directory-descriptor": 'exec 9< "$OUT"; echo x > /dev/fd/9/kept',
+    "directory-descriptor-new-file": 'exec 9< "$OUT"; echo x > /proc/self/fd/9/kept',
+    "directory-descriptor-removed": 'exec 9< "$OUT"; rm -f /dev/fd/9/kept',
+    "directory-descriptor-relative-call": (
+        'exec 9< "$OUT"; "$PYTHON" -c \'import os; os.open("kept", os.O_WRONLY, dir_fd=9)\''
+    ),
+    "process-substitution": 'echo x > >(cat > "$OUT/kept"); wait $!',
+    "tee": 'echo x | tee "$OUT/kept" > /dev/null',
+    "tee-directory-descriptor": 'exec 9< "$OUT"; echo x | tee /dev/fd/9/kept > /dev/null',
+    "symlink": 'ln -s "$OUT/kept" link; echo x > link',
+    "symlink-to-a-directory-descriptor": 'exec 9< "$OUT"; ln -s /dev/fd/9 link; echo x > link/kept',
+    "symlink-then-parent": 'ln -s "$SHARED" link; echo x > link/../outside/kept',
+    "dot-and-doubled-slash": 'echo x > "$OUT/.//kept"',
+    "directory-descriptor-thread-self": 'exec 9< "$OUT"; echo x > /proc/thread-self/fd/9/kept',
+}
+# Calls that fail by themselves, fence or not: none of them is a refused write.
+FAILS_BY_ITSELF = {
+    "descriptor-not-open": "echo x > /dev/fd/9",
+    "directory-descriptor-not-open": "echo x > /dev/fd/9/got",
+    "relative-to-a-descriptor-not-open": (
+        '"$PYTHON" -c \'import os; os.open("got", os.O_WRONLY | os.O_CREAT, dir_fd=9)\''
+    ),
+    "below-a-pipe": "echo x | { echo y > /dev/fd/0/got; }",
+    "links-in-a-circle": "ln -s b a; ln -s a b; echo x > a",
+    "a-negative-descriptor": (
+        '"$PYTHON" -c \'import os; os.open("got", os.O_WRONLY | os.O_CREAT, dir_fd=-5)\''
+    ),
+}
+
+
+def _bash(lab: Lab, script: str) -> str:
+    """The script in a file, run by bash: the cases need its process substitution."""
+    (lab.run / "case.sh").write_text(f"PYTHON={sys.executable}\n{script}\n")
+    return "exec bash -eu case.sh"
+
+
+@pytest.mark.parametrize("case", ALLOWED)
+def test_an_allowed_write_through_any_descriptor_name_is_not_named(
+    lab: Lab, case: str
+) -> None:
+    lab.fenced_host()
+    done, record = lab.guard(_bash(lab, ALLOWED[case]))
+
+    assert done.returncode == 0, done.stderr
+    assert (lab.run / "got").read_text() == "word\n", done.stderr
+    assert record is None, record
+
+
+@pytest.mark.parametrize("case", REFUSED)
+def test_a_refused_write_through_any_descriptor_name_names_the_real_file(
+    lab: Lab, case: str
+) -> None:
+    lab.fenced_host()
+    _done, record = lab.guard(_bash(lab, REFUSED[case]))
+
+    assert (lab.outside / "kept").read_text() == "kept\n"
+    assert record is not None
+    assert record.refused_writes == (str(lab.outside / "kept"),)
+
+
+@pytest.mark.parametrize("case", FAILS_BY_ITSELF)
+def test_a_call_that_fails_by_itself_is_not_named(lab: Lab, case: str) -> None:
+    lab.fenced_host()
+    done, record = lab.guard(_bash(lab, FAILS_BY_ITSELF[case]))
+
+    assert done.returncode != 0, done.stderr
+    assert "a call was not named" not in done.stderr
+    assert record is not None, (
+        done.stderr
+    )  # the command failed, so the guard wrote its record
+    assert record.cause is EnumLaneGuardEndCause.EXIT_CODE, record
+    assert record.refused_writes == ()
+
+
+def test_a_write_to_an_unnamed_memory_file_is_not_named(lab: Lab) -> None:
+    lab.fenced_host()
+    script = (
+        '"$PYTHON" -c \'import os; fd = os.memfd_create("m"); '
+        'os.write(os.open(f"/proc/self/fd/{fd}", os.O_WRONLY | os.O_CREAT), b"x")\''
+    )
+    done, record = lab.guard(_bash(lab, script))
+
+    assert done.returncode == 0, done.stderr
+    assert record is None, record
+
+
 async def test_the_settings_command_stores_the_row_the_guard_fences_with(
     lab: Lab,
 ) -> None:
