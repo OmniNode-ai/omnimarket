@@ -64,6 +64,25 @@ class ModelFloorFillQueueRowsResult(BaseModel):
     error: str = ""
 
 
+class ModelFloorFillStoreSection(BaseModel):
+    """The keys of the fill's ``floor_fill_live`` section that name its store. The section's other keys are the fill's."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    store_dsn_env: str = Field(min_length=1)
+    store_schema_name: str = Field(min_length=1)
+    store_table_name: str = Field(min_length=1)
+    store_connect_timeout_seconds: int = Field(gt=0)
+
+
+class ModelFloorFillStoreRecord(BaseModel):
+    """The fill's settings record, read for its store alone."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    floor_fill_live: ModelFloorFillStoreSection
+
+
 class ModelFloorFillQueueRowsSendSettings(BaseModel):
     """The settings record of a host that sends its queue rows over the bus."""
 
@@ -78,6 +97,8 @@ __all__: list[str] = [
     "ModelFloorFillQueueRowsRequest",
     "ModelFloorFillQueueRowsResult",
     "ModelFloorFillQueueRowsSendSettings",
+    "ModelFloorFillStoreRecord",
+    "ModelFloorFillStoreSection",
     "ModelQueueRow",
     "ModelQueueRowWrite",
 ]

@@ -16,13 +16,11 @@ from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.floor_fill_queue_rows import (
     ModelFloorFillQueueRowsRequest,
     ModelFloorFillQueueRowsResult,
+    ModelFloorFillStoreRecord,
     ModelQueueRow,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.container.container_live import (
     build_live_store,
-)
-from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_overlay_document import (
-    ModelFloorFillOverlayDocument,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     FloorFillUnreadableError,
@@ -47,7 +45,7 @@ class HandlerFloorFillQueueRows:
             )
             live = load_store_setting(
                 overlay_id,
-                ModelFloorFillOverlayDocument,
+                ModelFloorFillStoreRecord,
                 environ,
                 store=settings_store,
             ).floor_fill_live

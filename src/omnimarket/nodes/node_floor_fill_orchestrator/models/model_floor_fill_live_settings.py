@@ -15,7 +15,6 @@ from collections.abc import Mapping
 from typing import Any, Self
 
 from pydantic import (
-    BaseModel,
     ConfigDict,
     Field,
     ValidationError,
@@ -23,6 +22,7 @@ from pydantic import (
     model_validator,
 )
 
+from omnimarket.models.floor_fill_queue_rows import ModelFloorFillStoreSection
 from omnimarket.models.stop_gate import EnumStopMode, ModelStopPolicy
 from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_config import (
     FloorFillConfigError,
@@ -57,7 +57,7 @@ SEAM_KEYS: tuple[str, ...] = (
 )
 
 
-class ModelFloorFillLiveSettings(BaseModel):
+class ModelFloorFillLiveSettings(ModelFloorFillStoreSection):
     """The live bindings' overlay keys. Every one is required except the six ``SEAM_KEYS`` and the three policy keys.
 
     The policy keys (``brake_min_admitting_hosts``, ``stop_modes``, ``stop_enforce_citations``) are choices, not deployment
@@ -75,10 +75,6 @@ class ModelFloorFillLiveSettings(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    store_dsn_env: str = Field(min_length=1)
-    store_schema_name: str = Field(min_length=1)
-    store_table_name: str = Field(min_length=1)
-    store_connect_timeout_seconds: int = Field(gt=0)
     floor_fetch_timeout_seconds: float = Field(gt=0)
     plan_file_pattern: str = Field(min_length=1)
     ledger_path: str = Field(min_length=1)

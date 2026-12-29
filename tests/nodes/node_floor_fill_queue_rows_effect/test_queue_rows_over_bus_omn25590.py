@@ -34,7 +34,6 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
 from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
-from omnimarket.work_ledger_bus.bus import node_contract
 
 pytestmark = pytest.mark.unit
 
@@ -43,6 +42,10 @@ _NODE = "node_floor_fill_queue_rows_effect"
 _DSN_ENV = "EXAMPLE_FLOOR_FILL_DSN"
 # A marker, not a connection string.
 _MARKER = "synthetic-store-marker"
+# The wire as a deployed runtime serves it.
+_COMMAND = "onex.cmd.omnimarket.floor-fill-queue-rows.v1"
+_COMPLETED = "onex.evt.omnimarket.floor-fill-queue-rows-completed.v1"
+_FAILED = "onex.evt.omnimarket.floor-fill-queue-rows-failed.v1"
 
 
 def _handlers(name: str) -> Any:
@@ -74,9 +77,7 @@ class _Runtime:
         return unsubscribe
 
     async def publish(self, topic: str, key: bytes | None, value: bytes) -> None:
-        contract = node_contract(_NODE)["event_bus"]
-        assert topic == contract["subscribe_topics"][0]
-        completed, failed = contract["publish_topics"]
+        assert topic == _COMMAND
         command = json.loads(value)
         self.payloads.append(command["payload"])
         self.keys.append(key or b"")
@@ -97,7 +98,7 @@ class _Runtime:
             parent_envelope_id=uuid.UUID(command["envelope_id"]),
             event_type="reply",
         )
-        deliver = self._subscribers[failed if self.answer == "crash" else completed]
+        deliver = self._subscribers[_FAILED if self.answer == "crash" else _COMPLETED]
         message = SimpleNamespace(
             value=json.dumps(reply.model_dump(mode="json")).encode()
         )

@@ -29,6 +29,7 @@ from omnibase_spi.protocols.lane import (
 )
 from pydantic import SecretStr
 
+from omnimarket.models.floor_fill_queue_rows import ModelFloorFillStoreSection
 from omnimarket.nodes.node_floor_fill_candidates_compute.handlers.handler_floor_fill_candidates import (
     HandlerFloorFillCandidates,
 )
@@ -150,7 +151,7 @@ def _linear_ticket_store(
 
 
 def build_live_store(
-    settings: ModelFloorFillLiveSettings, *, dsn: str
+    settings: ModelFloorFillStoreSection, *, dsn: str
 ) -> ProtocolFloorStateStore:
     """The table-backed state store of the live profile; the fill and the alarm check read the same rows through it."""
     from omnimarket.handlers.floor_fill_state_store_postgres import (
