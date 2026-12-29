@@ -459,6 +459,24 @@ def _runs(app: OnexTui, group: str) -> bool:
     return any(w.group == group and not w.is_finished for w in app.workers)
 
 
+def _one_bad_look(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """From now on a first look finds nobody, as while the file is being saved; a second
+    one reads the file. Returns, for each first look, whether the sign-in screen was up
+    right after it: no wait lies between, so a busy computer changes nothing."""
+    look, opened = OnexTui.sync_gate, []
+
+    def misread(app: OnexTui, *, again: bool = False, glance: bool = False) -> None:
+        with monkeypatch.context() as saving:
+            if glance:
+                saving.setattr(cli_tui, "signed_in_account", lambda: None)
+            look(app, again=again, glance=glance)
+        if glance:
+            opened.append(app.gated())
+
+    monkeypatch.setattr(OnexTui, "sync_gate", misread)
+    return opened
+
+
 async def _open_settings(pilot: Pilot[int], app: OnexTui) -> None:
     app.open_section("settings")
     await _until(pilot, lambda: bool(app.screen.query("#saccount")))
@@ -1527,11 +1545,9 @@ async def test_signed_out_edge_cases_status_read_bad_look(
     app = world.app()
     async with app.run_test(size=size) as pilot:
         await _ready(pilot, app)
-        with monkeypatch.context() as saving:
-            saving.setattr(cli_tui, "signed_in_account", lambda: None)
-            app._show_status(app._status)
-            await pilot.pause()
-            assert not isinstance(app.screen, SignInScreen)
+        opened = _one_bad_look(monkeypatch)
+        app._show_status(app._status)
+        assert opened == [False]
         await pilot.pause(1)
         assert not isinstance(app.screen, SignInScreen)
         assert _who(app).split() == ["DEV", NAME], _who(app)
@@ -1554,13 +1570,13 @@ async def test_signed_out_edge_cases_task_end_bad_look(
         await _ready(pilot, app)
         app._start_task(other_task, verb="Working")
         await pilot.pause()
-        with monkeypatch.context() as saving:
-            saving.setattr(cli_tui, "signed_in_account", lambda: None)
-            may_end.set()
-            await _until(pilot, lambda: not app.busy())
-            assert not isinstance(app.screen, SignInScreen)
         if then == "gone":
             world.sign_out_elsewhere()
+        opened = _one_bad_look(monkeypatch)
+        may_end.set()
+        await _until(pilot, lambda: bool(opened))
+        assert opened[0] is False
+        if then == "gone":
             await _until(pilot, lambda: isinstance(app.screen, SignInScreen))
         else:
             await pilot.pause(1)
