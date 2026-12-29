@@ -25,6 +25,12 @@ context:
         proposed_by: "lane=q-rsd-filldry-0435"
         accepted_by: "lane=q-rsd-filldryreader-0625"
         accepted_at: "2026-12-27T07:15:44Z"
+    dod-omn28589-ac3-lab-dry-pass:
+      - label: "AC3"
+        criterion_hash: "e1ace0d46da9236fc5508bc1757ef11f66f4f56edd1ca5ffb9f7052f92f531fc"
+        proposed_by: "lane=q-rsd-filldrylab-0800"
+        accepted_by: "lane=q-rd9354-1050"
+        accepted_at: "2026-12-29T00:54:47Z"
 requirements:
   - id: req-omn28589-refused-dry-pass
     statement: A refused dry pass writes nothing.
