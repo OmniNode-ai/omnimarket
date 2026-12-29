@@ -27,6 +27,7 @@ from omnimarket.handlers.routing.backend_placement import (
     spread_groups,
     spread_weights,
 )
+from omnimarket.handlers.routing.endpoint_load_reader import skipping_silent
 from omnimarket.handlers.routing.input_exclusion import bounded_members
 from omnimarket.handlers.routing.routing_tiers_path import delegation_routing_block
 from omnimarket.handlers.routing.spread_load_snapshot import read_spread_load_snapshot
@@ -36,9 +37,15 @@ from omnimarket.handlers.tenant_runtime_models import (
 from omnimarket.inference.delegation_config_provenance import (
     resolve_bifrost_path_binding,
 )
+from omnimarket.models.delegation.model_endpoint_load_snapshot import (
+    ModelEndpointLoadSnapshot,
+)
 from omnimarket.models.model_tenant_machine_model import (
     OWN_MACHINE_AWAY_MARKER,
     ModelTenantMachineModel,
+)
+from omnimarket.models.model_tenant_routing_overlay_backend import (
+    TENANT_OVERLAY_TIER_NAME,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
@@ -72,6 +79,48 @@ class _Rung:
     models: tuple[ModelTierModel, ...]
 
 
+@skipping_silent
+def _pick_member(
+    tier_models: tuple[ModelTierModel, ...],
+    task_type: str,
+    estimated_tokens: int,
+    exclude_backend_refs: frozenset[str],
+    spread_peers: dict[str, tuple[str, ...]],
+    member_weights: dict[str, float],
+    spread_key: str,
+    load_state: ModelEndpointLoadSnapshot | None,
+) -> ModelTierModel | None:
+    """The first member that can take the run, shared as the ladder shares a rung.
+
+    ``skipping_silent`` is the ladder's own rule: a server that gives no answer is
+    not taken by order while another member can be read.
+    """
+    first = next(
+        (
+            member
+            for member in tier_models
+            if member.backend_ref not in exclude_backend_refs
+            and task_type in member.use_for
+            and estimated_tokens <= member.max_context_tokens
+        ),
+        None,
+    )
+    if first is None:
+        return None
+    return pick_spread_member(
+        first,
+        tier_models,
+        task_type,
+        estimated_tokens,
+        exclude_backend_refs,
+        spread_peers,
+        member_weights,
+        spread_key,
+        routable=lambda _ref: True,
+        load=load_state,
+    )
+
+
 def member_for_named_rung(
     named: str,
     task_type: str,
@@ -86,7 +135,8 @@ def member_for_named_rung(
     The name is returned unchanged when the contract does not share it, the run
     has no spread key, the name is excluded, or no spread peer or stand-in serves
     its model. A peer that needs a credential or takes only a run that pins it is
-    never picked. Load is read only when there is a server to pick.
+    never picked. Load is read only when there is a server to pick. A server that
+    gives no answer is left as an unnamed run leaves it.
     """
     if (
         spread_key is None
@@ -113,6 +163,7 @@ def member_for_named_rung(
         and backend.model_name == served.model_name
         and backend.endpoint_url
         and not backend.api_key_ref
+        and not backend.explicit_pin_only
     ]
     if not peers:
         return named
@@ -143,10 +194,7 @@ def member_for_named_rung(
             for ref, b in backends.items()
         },
     )
-    if selected not in fitting:
-        return named
-    return pick_spread_member(
-        selected,
+    picked = _pick_member(
         fitting,
         task_type,
         len(prompt) // 4,
@@ -154,9 +202,9 @@ def member_for_named_rung(
         spread_groups(placed),
         spread_weights(placed),
         spread_key,
-        routable=lambda _ref: True,
-        load=read_spread_load_snapshot(tenant_id=tenant_id),
-    ).backend_ref
+        load_state=read_spread_load_snapshot(tenant_id=tenant_id),
+    )
+    return named if picked is None else picked.backend_ref
 
 
 class HandlerRoutingIntent(RoutingIntentDecider):
@@ -225,6 +273,10 @@ class HandlerRoutingIntent(RoutingIntentDecider):
             intent.model_copy(update={"payload": payload}),
             tenant_machine=tenant_machine,
         )
+        # A tenant's own overlay backend outranks a named one, so the pick is
+        # reported only when it took the run.
+        if decision.tier_name == TENANT_OVERLAY_TIER_NAME:
+            return decision
         said = (
             f" Caller-named: backend_ref='{named}', taken by '{picked}', serving the "
             "same model."

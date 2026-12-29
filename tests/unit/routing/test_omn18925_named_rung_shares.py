@@ -11,13 +11,18 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from pathlib import Path
 
 import pytest
 from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.delegation.wire import ModelRoutingIntent
 
+from omnimarket.models.delegation.model_endpoint_load import ModelEndpointLoad
 from omnimarket.models.delegation.model_endpoint_load_snapshot import (
     ModelEndpointLoadSnapshot,
+)
+from omnimarket.models.model_tenant_routing_overlay_backend import (
+    ModelTenantRoutingOverlayBackend,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as port,
@@ -27,11 +32,15 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_routing_intent as pick,
 )
 from tests.unit.routing.test_load_aware_local_pick_omn26534 import (
+    _AS_OF,
     _KEYS,
     _PEER,
+    _PEER_URL,
     _RUNG,
+    _bifrost_yaml,
     _bound,
     _request,
+    _reset,
     _snapshot,
 )
 
@@ -160,3 +169,107 @@ def test_the_in_process_caller_shares_a_named_rung_by_load(
     finally:
         port._ACTIVE_PROMPT.reset(armed)
     assert picks == {_PEER: len(_KEYS)}
+
+
+def _rebind(tmp_path: Path, old: str, new: str) -> None:
+    """The bound contract with one line of the peer's declaration changed."""
+    text = _bifrost_yaml()
+    assert old in text
+    (tmp_path / "bifrost_delegation.yaml").write_text(text.replace(old, new))
+    _reset()
+
+
+_PEER_ENDPOINT = f'endpoint_url: "{_PEER_URL}"'
+
+
+@pytest.mark.usefixtures("_bound", "stub_provider_quota_reader")
+def test_a_peer_serving_another_model_never_takes_a_named_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    model = f"{_PEER_ENDPOINT}\n    model_name: "
+    _rebind(tmp_path, model, f"{model}other-")
+    _share(monkeypatch, _RUNG)
+    reads = _reads(monkeypatch, _snapshot(rung=16, peer=0))
+    assert _deployed(_RUNG)[0] == {_RUNG: len(_KEYS)}
+    assert reads == []
+
+
+@pytest.mark.parametrize(
+    "line", ["explicit_pin_only: true", "api_key_ref: llm.test.api_key"]
+)
+@pytest.mark.usefixtures("_bound", "stub_provider_quota_reader")
+def test_a_pin_only_or_credentialed_peer_never_takes_a_named_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, line: str
+) -> None:
+    _rebind(tmp_path, _PEER_ENDPOINT, f"{_PEER_ENDPOINT}\n    {line}")
+    _share(monkeypatch, _RUNG)
+    reads = _reads(monkeypatch, _snapshot(rung=16, peer=0))
+    assert _deployed(_RUNG)[0] == {_RUNG: len(_KEYS)}
+    assert reads == []
+
+
+@pytest.mark.usefixtures("_bound", "stub_provider_quota_reader")
+def test_a_named_run_leaves_a_silent_server_for_its_stand_in(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _rebind(tmp_path, "mode: spread", "mode: fallback")
+    _share(monkeypatch, _RUNG)
+    silent = ModelEndpointLoadSnapshot(
+        as_of=_AS_OF,
+        loads=(
+            ModelEndpointLoad(backend_ref=_RUNG, answering=False, reason="timeout"),
+            ModelEndpointLoad(backend_ref=_PEER, waiting=0),
+        ),
+    )
+    _reads(monkeypatch, silent)
+    assert _deployed(_RUNG)[0] == {_PEER: len(_KEYS)}
+    _reads(monkeypatch, _snapshot(rung=0, peer=0))
+    assert _deployed(_RUNG)[0] == {_RUNG: len(_KEYS)}
+
+
+@pytest.mark.parametrize("own", ["tenant-own", _PEER])
+@pytest.mark.usefixtures("_bound", "stub_provider_quota_reader")
+def test_a_tenant_overlay_run_names_no_server_that_did_not_take_it(
+    monkeypatch: pytest.MonkeyPatch, own: str
+) -> None:
+    _share(monkeypatch, _RUNG)
+    _reads(monkeypatch, _snapshot(rung=16, peer=0))
+    monkeypatch.setattr(
+        routing_intent_decider,
+        "resolve_tenant_overlay",
+        lambda _db, *, tenant_id, task_type, **_k: ModelTenantRoutingOverlayBackend(
+            tenant_id=tenant_id,
+            task_type=task_type,
+            backend_id=own,
+            model_name="tenant-model",
+            endpoint_url="https://tenant.test/v1/chat/completions",
+            secret_ref="tenant-ref",
+            provider="openai",
+            max_tokens=1024,
+        ),
+    )
+    handler = pick.HandlerRoutingIntent(ModelONEXContainer())
+    payload = _request(_KEYS[0]).model_copy(
+        update={"backend_id": _RUNG, "tenant_id": "tenant-a"}
+    )
+    decision = asyncio.run(handler.handle(ModelRoutingIntent(payload=payload)))
+    assert decision.selected_backend_ref == own
+    assert "taken by" not in decision.rationale
+
+
+@pytest.mark.usefixtures("_bound")
+def test_an_excluded_peer_does_not_take_a_named_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _share(monkeypatch, _RUNG)
+    _reads(monkeypatch, _snapshot(rung=16, peer=0))
+    assert (
+        pick.member_for_named_rung(
+            _RUNG,
+            "document",
+            str(_KEYS[0]),
+            "Summarize: ok.",
+            excluded_backend_refs=frozenset({_PEER}),
+        )
+        == _RUNG
+    )
