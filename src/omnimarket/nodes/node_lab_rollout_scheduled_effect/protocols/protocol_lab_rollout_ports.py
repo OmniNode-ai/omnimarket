@@ -27,6 +27,8 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelProvenBuild,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
+    ModelSchemaBackupRequest,
+    ModelSchemaBackupResult,
 )
 
 if TYPE_CHECKING:
@@ -161,6 +163,10 @@ class ProtocolFailedRollAlarm(Protocol):
     ) -> ModelFailedRollAlarmResult: ...
 
 
+class ProtocolSchemaBackupGate(Protocol):
+    def handle(self, request: ModelSchemaBackupRequest) -> ModelSchemaBackupResult: ...
+
+
 @dataclass(frozen=True)
 class LabRolloutPorts:
     """The five ports one run uses, and what a host that starts a fresh process per run keeps between them.
@@ -187,6 +193,8 @@ class LabRolloutPorts:
     lag_alarm: ProtocolPinAlarmHold | None = None
     runtime_lag_alarm: ProtocolPinAlarmHold | None = None
     wait: ProtocolRollWait | None = None
+    backup_gate: ProtocolSchemaBackupGate | None = None
+    backup_alarm: ProtocolPinAlarmHold | None = None
 
 
 __all__: list[str] = [
@@ -205,6 +213,7 @@ __all__: list[str] = [
     "ProtocolRollWait",
     "ProtocolRolloutApplier",
     "ProtocolRolloutCheck",
+    "ProtocolSchemaBackupGate",
     "ProtocolStatusWriter",
     "ProtocolWorkloadReader",
 ]

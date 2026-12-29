@@ -168,16 +168,18 @@ def run_once(
     _write(state_dir, SCHEDULED_MARK_FILE, {"marked_at": now.isoformat()})
     followed = environ.get(FOLLOWS_ENV, "").strip()
     alert_library, alert_timeout_s = load_lab_alarm_channel_settings()
+    inherited = {k: v for k, v in environ.items() if k not in set(keys.values())}
     handler = create_handler(
         reader=StoreSettingsReader(values),
         runner=SubprocessCommandPort(
             command_timeout_s,
-            {k: v for k, v in environ.items() if k not in set(keys.values())},
+            inherited,
         ),
         clock=lambda: datetime.now(UTC),
         hold=FileRollHold(state_dir / "held-roll.json"),
         pin=FileBranchPin(state_dir / BRANCH_PIN_FILE),
         wait=FileRollWait(state_dir / ROLL_WAIT_FILE),
+        backup_alarm=FilePinAlarm(state_dir / "backup-wait-alarm.json"),
         pin_alarm=FilePinAlarm(state_dir / "pin-alarm.json"),
         proven=FileProvenBuild(state_dir / PROVEN_BUILD_FILE),
         registry_root=registry_root,
@@ -185,7 +187,7 @@ def run_once(
         runtime_lag_alarm=FilePinAlarm(state_dir / "runtime-lag-alarm.json"),
         alarm_state=FileFailedRollAlarm(state_dir / "failed-roll-alarm.json"),
         alarm_send=AlertChannelSender(
-            {k: v for k, v in environ.items() if k not in set(keys.values())},
+            inherited,
             registry_root=registry_root,
             log=state_dir / "alert-delivery-failures.log",
             library=alert_library,

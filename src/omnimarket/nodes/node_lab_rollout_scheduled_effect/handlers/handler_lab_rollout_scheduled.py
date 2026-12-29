@@ -33,6 +33,10 @@ A recorded roll hold names the commit the namespace waits for, its owner and its
 nothing and the runtime row still counts every missing change and names the hold. The run removes the hold once the newest
 build holds the commit or the hold expires, and rolls as usual. A record that does not load applies nothing and is a
 failed run (OMN-27589).
+
+A roll that brings new schema steps applies only after every database of the namespace has a backup completed that day
+whose restore was read back. Until then the run applies nothing and writes one held row per cause and day naming what
+is missing; a backup that cannot be read makes it a failed run (OMN-27589).
 """
 
 from __future__ import annotations
@@ -75,6 +79,8 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelPinAlarm,
     ModelProvenBuild,
     ModelRolloutStatusRow,
+    ModelSchemaBackupRequest,
+    ModelSchemaBackupResult,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_rollout_ports import (
     LabRolloutPorts,
@@ -107,6 +113,7 @@ class HandlerLabRolloutScheduled:
         self._pin_alarm: ModelPinAlarm | None = None
         self._lag_alarm: ModelPinAlarm | None = None
         self._runtime_lag_alarm: ModelPinAlarm | None = None
+        self._backup_alarm: ModelPinAlarm | None = None
         self._run_row: ModelRolloutStatusRow | None = None
         self._wait_note = ""
 
@@ -627,6 +634,9 @@ class HandlerLabRolloutScheduled:
             if not self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail):
                 detail += "; the STATUS row was not written"
             return self._event(request, "failed", detail)
+        waits = self._wait_for_backup(request, ports, overlay, roll, now)
+        if waits is not None:
+            return waits
         factory_image, factory_note = self._factory_image(ports, overlay.namespace)
         try:
             if factory_image is None:
@@ -712,6 +722,78 @@ class HandlerLabRolloutScheduled:
                 f"{detail}; the STATUS row was not written: {type(exc).__name__}",
             )
         return self._event(request, "completed", detail)
+
+    def _wait_for_backup(
+        self,
+        request: ModelRuntimeTick,
+        ports: LabRolloutPorts,
+        overlay: ModelLabRolloutSettings,
+        roll: ModelRoll,
+        now: datetime,
+    ) -> ModelScheduleRunEvent | None:
+        """``None`` when the roll may apply; else the run event of a roll that waits for a restored backup."""
+        if ports.backup_gate is None:
+            return None
+        try:
+            result = ports.backup_gate.handle(
+                ModelSchemaBackupRequest(
+                    namespace=overlay.namespace,
+                    from_tag=roll.from_tag,
+                    to_tag=roll.to_tag,
+                    at=now,
+                )
+            )
+        except Exception as exc:
+            result = ModelSchemaBackupResult(
+                missing=(f"the backup check could not run ({type(exc).__name__})",),
+                unreadable=True,
+            )
+        if not result.missing:
+            self._keep_backup_alarm(ports, None)
+            return None
+        detail = (
+            f"the roll to {roll.to_tag} waits for a restored database backup:"
+            f" missing {'; '.join(result.missing)};"
+            f" new schema steps: {'; '.join(result.new_steps) or 'unknown'};"
+            " nothing was changed"
+        ).replace("|", "/")
+        self._wait_note = "; the roll waits for a restored database backup"
+        failed = result.unreadable
+        cause = (now.date().isoformat(), *result.missing)
+        last = self._last_backup_alarm(ports)
+        if last is None or last.pins != cause:
+            try:
+                ports.status.write(
+                    self._row(overlay, roll, EnumRolloutVerdict.HELD, detail)
+                )
+            except Exception as exc:
+                failed = True
+                detail += f"; the STATUS row was not written: {type(exc).__name__}"
+            else:
+                self._keep_backup_alarm(ports, ModelPinAlarm(pins=cause, raised_at=now))
+        return self._event(request, "failed" if failed else "completed", detail)
+
+    def _last_backup_alarm(self, ports: LabRolloutPorts) -> ModelPinAlarm | None:
+        if ports.backup_alarm is None:
+            return self._backup_alarm
+        try:
+            return ports.backup_alarm.read()
+        except Exception:
+            return None
+
+    def _keep_backup_alarm(
+        self, ports: LabRolloutPorts, alarm: ModelPinAlarm | None
+    ) -> None:
+        if ports.backup_alarm is None:
+            self._backup_alarm = alarm
+            return
+        try:
+            ports.backup_alarm.write(alarm)
+        except Exception:
+            logging.getLogger(__name__).error(
+                "%s: the backup wait could not be kept; the next run may write its row again",
+                NODE_NAME,
+            )
 
     @staticmethod
     def _admissible(

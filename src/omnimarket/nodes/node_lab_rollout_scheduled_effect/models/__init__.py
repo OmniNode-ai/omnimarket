@@ -30,6 +30,13 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_rollout
     ModelRolloutCheck,
     ModelRolloutStatusRow,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_schema_backup import (
+    ModelBackupRequirement,
+    ModelLabSchemaBackupSettings,
+    ModelSchemaBackupRequest,
+    ModelSchemaBackupResult,
+    ModelSchemaSource,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_proven_build import (
     ModelProvenBuild,
 )
@@ -41,6 +48,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_record_prov
 __all__: list[str] = [
     "EnumBranchDeployVerdict",
     "EnumRolloutVerdict",
+    "ModelBackupRequirement",
     "ModelCronJobPin",
     "ModelDeploymentReadiness",
     "ModelFailedRollAlarm",
@@ -51,6 +59,7 @@ __all__: list[str] = [
     "ModelLabBranchWorkload",
     "ModelLabRollWait",
     "ModelLabRolloutSettings",
+    "ModelLabSchemaBackupSettings",
     "ModelMergedChange",
     "ModelPinAlarm",
     "ModelProvenBuild",
@@ -58,4 +67,7 @@ __all__: list[str] = [
     "ModelRecordProvenBuildResult",
     "ModelRolloutCheck",
     "ModelRolloutStatusRow",
+    "ModelSchemaBackupRequest",
+    "ModelSchemaBackupResult",
+    "ModelSchemaSource",
 ]
