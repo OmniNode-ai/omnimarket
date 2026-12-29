@@ -4,10 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC32: a host on battery stops itself by its own declared charge and runtime limits, read from the
-  settings store, and not by the low-battery flag of its UPS. It also delivers AC34: the net unit installer takes a GPU
-  power limit from the settings store over any number the units file carries.
-delivers: ["AC76"]
+  This change delivers AC131: the host installer node grows a host's system volume to the size its settings row states,
+  online, and reads it back. It refuses a volume group with too little free room, a machine that is not the stated host,
+  a smaller size and a filesystem that does not grow online, and a dry run prints both numbers.
+delivers: ["AC131"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -151,6 +151,11 @@ requirements:
     acceptance:
       - id: "AC76"
         statement: "AC76: isolated: a trim class on a root the archive consent names runs, and a class on that root that removes an entry without archiving is still refused -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_consent_omn28167.py -q --no-cov -p no:randomly in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-system-volume-grows"
+    statement: "A host's system volume grows to its stated size by a declared step, and never shrinks."
+    acceptance:
+      - id: "AC131"
+        statement: "AC131: isolated: the host installer node grows a host's system volume to the size its settings row states, reads it back, and refuses when the volume group has too little free room, when the host name is not the stated one, when the size would shrink or when the filesystem does not grow online; a dry run prints both numbers; never a shrink, another volume or a restart -- falsifier: uv run pytest tests/nodes/node_host_installer_serve_units/test_grow_system_volume_omn28167.py -q fails at the merge base, where no step grows a volume, and passes on the change with a planted wrong host and a planted smaller size refused"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -407,4 +412,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_consent_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-system-volume-grows"
+    description: >-
+      A modelled volume group and root volume behind a recording runner: a grow and its read-back, a dry run with both
+      numbers, a planted wrong host, a planted smaller size, too little free room, a filesystem that does not grow online
+      and a failed command. No volume of a machine is read. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC131"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_serve_units/test_grow_system_volume_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."

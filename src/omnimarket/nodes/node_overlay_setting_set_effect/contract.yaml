@@ -1675,6 +1675,12 @@ settable_settings:
     key: hosts.{name}.lab_cache_root
     path: hosts/[name={name}]/lab_cache_root
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28167: the size in GiB a lab host's system volume is wanted at. The host installer's system-volume step reads it from the host
+  # row and grows the volume to it; it never shrinks one, so a smaller size than the volume has is refused there.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.system_volume_gib
+    path: hosts/[name={name}]/system_volume_gib
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-28145: the Claude client version of every lab host, one value for the whole table. The host installer's lane-account
   # unit moves each host's client to it, so a new model release is one set and no edit on any host.
   - overlay_id: lab_hosts
