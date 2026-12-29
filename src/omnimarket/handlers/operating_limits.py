@@ -33,18 +33,26 @@ class LimitsUnreadError(RuntimeError):
         super().__init__(f"LIMITS_UNREAD: record={record} keys={','.join(keys)}: {why}")
 
 
-def _process_store() -> ProtocolOverlayStore | None:
-    store, _inputs = resolve_process_overlay_store()
+def _process_store(*, own_reader: bool = False) -> ProtocolOverlayStore | None:
+    store, _inputs = resolve_process_overlay_store(own_reader=own_reader)
     return store
 
 
 def read_limits[ModelT: BaseModel](
-    record: str, model: type[ModelT], store: ProtocolOverlayStore | None = None
+    record: str,
+    model: type[ModelT],
+    store: ProtocolOverlayStore | None = None,
+    *,
+    own_reader: bool = False,
 ) -> ModelT:
-    """The stored ``record`` as ``model``, read now."""
+    """The stored ``record`` as ``model``; ``own_reader`` reads it now and not from the process's earlier read."""
     every = tuple(model.model_fields)
     try:
-        chosen = _process_store() if store is None else store
+        chosen: ProtocolOverlayStore | None
+        if store is not None:
+            chosen = store
+        else:
+            chosen = _process_store(own_reader=True) if own_reader else _process_store()
         if chosen is None:
             raise LimitsUnreadError(record, every, "no settings store is declared")
         document = document_from_store(chosen, record)
