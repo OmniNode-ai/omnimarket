@@ -31,15 +31,18 @@ class HandlerSetupSameCloud:
         host: str | None,
         store_choice: str,
         expected: tuple[str, str] | None,
+        tenant: str | None = None,
     ) -> tuple[str, SecretStr, Any] | None:
         """The signed-in gateway that gets the key, as ``read`` finds it; None for the
         bus, which ``--host`` and ``--store central`` keep to.
 
-        With ``expected``, a gateway address and a team, any other one is refused. The
-        team is read together with the cloud key that is about to be used, so a change
-        between the two reads is refused too."""
+        With ``expected``, a gateway address and a team, any other one is refused. So is
+        a ``tenant`` that is not the signed-in one: the gateway is not told the name and
+        would store the key for the signed-in team. The team is read together with the
+        cloud key that is about to be used, so a change between the two reads is refused
+        too."""
         signed_in = read() if host is None and store_choice == "local" else None
-        if expected is None:
+        if expected is None and (tenant is None or signed_in is None):
             return signed_in
         try:
             stored = StoreGatewayCredential(
@@ -50,10 +53,15 @@ class HandlerSetupSameCloud:
         if (
             signed_in is None
             or not isinstance(stored, ModelGatewayApiKeyCredential)
-            or (stored.base_url, stored.tenant_slug) != expected
             or (stored.base_url, stored.api_key) != signed_in[:2]
+            or expected not in (None, (stored.base_url, stored.tenant_slug))
         ):
             raise click.ClickException(
                 "the cloud set up on this computer has changed; nothing was sent."
+            )
+        if tenant not in (None, stored.tenant_slug):
+            raise click.ClickException(
+                f"--tenant names another tenant, {tenant!r}: this computer is signed in "
+                f"for {stored.tenant_slug!r}. Nothing was sent."
             )
         return signed_in

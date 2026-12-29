@@ -132,6 +132,9 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_key_answer import (
+    HandlerSetupKeyAnswer,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_same_cloud import (
     HandlerSetupSameCloud,
 )
@@ -243,7 +246,7 @@ def _central_secret_handler(environment: str | None = None) -> HandlerSecretStor
 
 
 _signed_in_gateway = signed_in_gateway
-_gateway_for_key = HandlerSetupSameCloud().handle
+_key_cloud = HandlerSetupSameCloud().handle
 
 
 def _tenant_key_event_bus() -> ProtocolCredentialEventBus | None:
@@ -449,14 +452,13 @@ def register_tenant_key(
         raise click.ClickException("--tenant must not be empty; nothing was stored.")
     check_secret_environment(secret_environment, store_choice, "stored")
     expires_at = parse_expires(expires)
-    signed_in = _gateway_for_key(_signed_in_gateway, host, store_choice, expect_cloud)
+    signed_in = _key_cloud(_signed_in_gateway, host, store_choice, expect_cloud, tenant)
     if signed_in is None and tenant is None:
         raise click.ClickException(
             "--tenant is required unless this machine is signed in to a gateway "
             "(run 'onex cloud login'); nothing was stored."
         )
     bound_host = _resolve_bound_host(host)
-    central = store_choice == "central"
     value = _read_value(f"llm.{provider}.api_key")
     if not value:
         raise click.ClickException("no value was read from stdin; nothing was stored.")
@@ -466,10 +468,10 @@ def register_tenant_key(
                 register_signed_in(
                     signed_in,
                     value,
+                    HandlerSetupKeyAnswer().handle,
                     provider=provider,
                     name=name,
                     model_option=key_models(provider, plan, model_option, _ask_model),
-                    tenant=tenant,
                     plan=plan,
                     expected_version=expected_version,
                     expires_at=expires_at,
@@ -479,8 +481,7 @@ def register_tenant_key(
                 )
             )
         return
-    if tenant is None:  # unreachable: refused above when not signed in
-        raise click.ClickException("--tenant is required; nothing was stored.")
+    assert tenant is not None  # refused above when not signed in
     with refusals_as_click_messages():
         request = ModelInferenceCredentialCreateRequest(
             name=name if name is not None else provider,
@@ -497,7 +498,7 @@ def register_tenant_key(
         )
         secret_store = (
             CentralTenantKeyStore(_central_secret_handler(secret_environment))
-            if central
+            if store_choice == "central"
             else _tenant_key_store()
         )
         response = asyncio.run(
@@ -512,7 +513,7 @@ def register_tenant_key(
                 lane=_lab_host_bus_lane(bound_host),
             )
         )
-    if not central:
+    if store_choice != "central":
         _fold_registered_tenant_key(response, tenant)
     click.echo(json.dumps(registered_credential_view(response, tenant)))
 

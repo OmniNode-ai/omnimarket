@@ -283,6 +283,11 @@ metadata:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_same_cloud"
         class: "HandlerSetupSameCloud"
       description: "OMN-27629 AC16: refuses to send a provider key to another cloud or team than the one asked for."
+    - operation: "tui_key_answer"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_key_answer"
+        class: "HandlerSetupKeyAnswer"
+      description: "OMN-27629 AC16: reads the cloud's answer to a provider key, and says a refusal in the server's words without the key."
 
 # OMN-23413: the HTTP this node makes. Every URL comes from the user's setup
 # choice or a loopback service setup started; none is written here.

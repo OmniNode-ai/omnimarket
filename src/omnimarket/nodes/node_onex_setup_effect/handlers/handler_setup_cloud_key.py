@@ -6,6 +6,7 @@ with `onex secret register-tenant-key` (OMN-27629 AC16)."""
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from typing import Final, Protocol
 
@@ -38,6 +39,8 @@ _KEY_REFUSED: Final = "the gateway refused the key: "
 #: How the command says that the key would go to another cloud or team now.
 _ANOTHER_CLOUD: Final = "the cloud set up on this computer has changed"
 _NOTHING_STORED: Final = ". Nothing was stored."
+#: The code in front of a provider's refusal, as in "PROVIDER_BILLING (HTTP 402): ".
+_CODE: Final = re.compile(r"^[A-Z][A-Z_]+ \([^)]*\): ")
 #: The longest reason that leaves room for its sentence on the page at 80 columns.
 _REASON_CHARS: Final = 60
 
@@ -185,4 +188,5 @@ def _refusal(said: str, where: str) -> str:
     reason = reason.partition(_NOTHING_STORED)[0]
     if not found or reason.startswith("HTTP "):  # a status says nothing to a person
         return say("in_cloud_problem")
+    reason = _CODE.sub("", reason)
     return plain_reason(reason, _REASON_CHARS).rstrip(".") or say("in_cloud_problem")

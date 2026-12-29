@@ -30,6 +30,8 @@ against a gateway on this machine. Failure modes, written before the code:
   K21 the same between the yes and the moment the command reads where to send
   K22 the sign-in screen, opened by a sign-out in another window, lies over the box:
       a key pressed there answers the box, or the box is lost after the next sign-in
+  K23 the server gives its reason as an object or a list, or starts it with a code, and
+      the page shows no reason, or half of one
 """
 
 from __future__ import annotations
@@ -54,6 +56,10 @@ from textual.widget import Widget
 from textual.widgets import OptionList
 
 from omnimarket.cli import cli_secret
+from omnimarket.handlers.routing.byok_model_discovery import (
+    ModelByokModelDiscovery,
+    describe_discovery_refusal,
+)
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ModelTuiSetupChoice,
@@ -68,6 +74,7 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers import sign_in_environme
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
     StoreSignInSession,
 )
+from tests.unit.cli.onex_api_stand_in import KEYS_PATH
 from tests.unit.nodes.node_onex_setup_effect import dplus_support as sup
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import offline
 from tests.unit.nodes.node_onex_setup_effect.test_tui_cloud_sign_in_omn27629 import (
@@ -86,6 +93,16 @@ KEY = "sk-canary-" + "z9" * 16
 MODELS = (sup.AION2, sup.AION3, "vendor/model-a", "vendor/model-b")
 ASK = "Also use this key in the cloud?"
 LOGIN = "Sign in with /login to use this key in the cloud too."
+#: What onex-api answers when the provider refuses the key.
+WRONG_KEY = {
+    "code": "BYOK_KEY_REFUSED",
+    "outcome": "rejected",
+    "message": describe_discovery_refusal(
+        ModelByokModelDiscovery(
+            provider="openrouter", plan="default", outcome="rejected", http_status=401
+        )
+    ),
+}
 
 
 @pytest.fixture(autouse=True)
@@ -106,8 +123,10 @@ class _Gateway:
             def do_POST(self) -> None:
                 size = int(self.headers["content-length"])
                 outer.bodies.append(json.loads(self.rfile.read(size)))
-                body = json.dumps(outer.answer).encode()
-                self.send_response(outer.status)
+                known = self.path == KEYS_PATH  # onex-api has no other for a key
+                answer = outer.answer if known else {"detail": "Not Found"}
+                body = json.dumps(answer).encode()
+                self.send_response(outer.status if known else 404)
                 self.send_header("content-type", "application/json")
                 self.send_header("content-length", str(len(body)))
                 self.end_headers()
@@ -366,12 +385,18 @@ async def test_k6_k9_k10_says_what_is_missing_and_sends_nothing(
         (500, None, "it had a problem"),
         (401, "unknown key", "DEV refused your cloud key"),
         (0, None, "it did not answer"),
+        (422, WRONG_KEY, "openrouter refused that key when asked which models it can…"),
+        (422, {"message": f"{KEY} is not a key"}, "[key] is not a key"),
+        (422, [{"loc": ["body", "models"], "msg": "Too many"}], "Too many"),
     ],
-    ids=["echoes_the_key", "long", "broken", "cloud_key_rejected", "no_answer"],
+    ids=[
+        *("echoes_the_key", "long", "broken", "cloud_key_rejected", "no_answer"),
+        *("wrong_key", "message_echoes_the_key", "wrong_field"),
+    ],
 )
-async def test_k7_k8_k12_k13_a_refusal_is_said_and_the_key_still_works_here(
+async def test_k7_k8_k12_k13_k23_a_refusal_is_said_and_the_key_still_works_here(
     status: int,
-    detail: str | None,
+    detail: object,
     reason: str,
     gateway: _Gateway,
     tmp_path: Path,
@@ -401,8 +426,8 @@ async def test_k7_k8_k12_k13_a_refusal_is_said_and_the_key_still_works_here(
         assert "onex cloud login" not in seen  # a page names pages, not commands
         assert app.setup_passed
     assert KEY not in caplog.text
-    if status == 422:  # the gateway's words are in the log, without the key
-        assert "OpenRouter refused [key]" in caplog.text
+    if KEY in str(detail):  # the gateway's words are in the log, without the key
+        assert reason in caplog.text
 
 
 async def test_k15_a_sign_out_while_the_box_is_open_sends_nothing(
