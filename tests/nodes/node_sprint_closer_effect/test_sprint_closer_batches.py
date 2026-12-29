@@ -44,6 +44,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
 )
 from tests.helpers.operating_limits import LimitsStore, limits
 from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
+from tests.nodes.node_sprint_closer_effect.listed_seam import listed
 
 pytestmark = pytest.mark.unit
 
@@ -55,9 +56,6 @@ IDS = [f"OMN-{n}" for n in range(1, 7)]
 
 
 class FakeLinear:
-    def open_issue_ids(self, project_id: str) -> list[str]:
-        return list(IDS)
-
     def comment(self, ticket_id: str, body: str) -> None:
         """A live run comments on a ticket with a missing answer."""
 
@@ -118,6 +116,7 @@ def _sources(
 
     sources = LiveSprintCloserSources(
         linear=cast(Any, FakeLinear()),
+        **listed(IDS),
         dod=cast(Any, dod),
         read_order=TicketReadOrder(state_dir),
         limits_reader=lambda _own: limits(batch_width=width, run_budget_s=budget),
@@ -128,7 +127,6 @@ def _sources(
 
 def _plan(**kw: object) -> str:
     base: dict[str, object] = {
-        "project_id": "p",
         "owner_assignees": ("Owner",),
         "actor": "test (none)",
         "retry_initial_seconds": 1,

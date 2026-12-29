@@ -2,9 +2,24 @@ schema_version: 1.0.0
 ticket_id: OMN-24054
 title: Host retention node for a lab host root disk
 summary: A lab host's root disk filled to three quarters with a 99 GiB uv cache, about 120 GiB of CI runner work and cache folders and 40 GiB of lane scratch, and nothing aged any of it out. This adds node_host_retention_effect, one node with an overlay value per path class (lane scratch, lane results, runner work, uv cache), a dry run that lists each entry it would remove with its bytes, and a real run. It never removes an entry a live process, live lane, running container mount or installed unit file names, never a runner folder while its job runs, and removes nothing when a guard cannot be read. The uv cache is touched only by uv cache prune.
+delivers: [AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24054-ac7:
+      - label: AC7
+        criterion_hash: "0b9ac7377891e2695f44715e5cbd399c15c70728bfb9d73dfd6fa89af76ddc48"
+        proposed_by: lane=q-rsd-hostlisttests-0045
+        accepted_by: lane=q-rsd-hostlistpoint-0300
+        accepted_at: "2026-12-29T03:58:41Z"
+    dod-omn24054-ac7-scheduled:
+      - label: AC7
+        criterion_hash: "0b9ac7377891e2695f44715e5cbd399c15c70728bfb9d73dfd6fa89af76ddc48"
+        proposed_by: lane=q-rsd-hostlisttests-0045
+        accepted_by: lane=q-rsd-hostlistpoint-0300
+        accepted_at: "2026-12-29T03:58:41Z"
 requirements:
 - id: req-omn24054-host-retention-node
   statement: The node lists and removes aged entries per path class from overlay values, guarded by live processes, lanes, container mounts, unit files and runner state.
@@ -17,6 +32,8 @@ requirements:
     statement: "AC3: every path class takes its keep window or size from the overlay, the overlay stays inside the contract bounds, and the uv cache is touched only by uv cache prune -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_seams.py tests/nodes/node_host_retention_effect/test_host_retention.py -k 'overlay_seam or uv_adapter' -q fails at the merge base"
   - id: AC4
     statement: "AC4: integrated: on h053 a dry run list is read and one real run lowers the root disk used share, with df before and after in the receipt, and h051 answers a dry run -- falsifier: the receipt names the h053 root used percent before and after and shows after below before"
+  - id: AC7
+    statement: "AC7: isolated: with the parent folders of a host stored and no stored permission to remove, the scheduled per host cleanup lists each unused folder with its sizes and removes nothing, a failed or cut off reading counts as not seen, and a host without stored parent folders is named as having none and lists nothing (the paths of a host are stored settings and never stand in the contract, so AC6 as written cannot be met) -- falsifier: `uv run pytest tests/nodes/node_host_retention_effect -q -k unused_folder_list_only` fails at the merge base"
 evidence_requirements:
 - kind: tests
   description: The node tests pass at the pushed head.
@@ -61,6 +78,31 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_retention_effect -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn24054-ac7
+  description: >-
+    AC7: the list-only read lists the folders under the stored parents with their sizes, removes nothing, and reports a
+    failed or cut off reading as not seen. A host with no stored parent folders is named as having none.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_retention_effect -q -k unused_folder_list_only -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn24054-ac7-scheduled
+  description: >-
+    AC7: the scheduled entry asks the list-only read once after its pass, prints every unused folder with both sizes and
+    removes nothing with the answer; an entry, a folder listing or a parent listing that cannot be read is not reported
+    as unused or complete.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_unused_folder_list_only_scheduled.py -q -p no:randomly --no-cov
     cwd: .
 - id: dod-omn24054-integration-proof
   description: the node tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check

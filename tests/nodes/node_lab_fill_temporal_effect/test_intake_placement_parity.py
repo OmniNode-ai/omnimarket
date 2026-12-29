@@ -489,9 +489,7 @@ def test_intake_placement_parity_owed_path_settles_no_unknown_line(
     )()
     result = type("Result", (), {"lines": (line,), "nothing_owed": (), "unread": ()})()
     monkeypatch.setattr(fill, "merged_deliveries", lambda *_a, **_k: ())
-    monkeypatch.setattr(
-        fill, "command_ticket_reader", lambda *_a, **_k: lambda _ticket: None
-    )
+    monkeypatch.setattr(fill, "_ticket_reader", lambda *_a, **_k: lambda _ticket: None)
     monkeypatch.setattr(fill, "owed_criteria_lines", lambda *_a, **_k: result)
     fill.queue_owed_criteria(
         door.config,
