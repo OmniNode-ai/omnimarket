@@ -18,8 +18,6 @@ requirements:
     statement: "AC3: every path class takes its keep window or size from the overlay, the overlay stays inside the contract bounds, and the uv cache is touched only by uv cache prune -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_seams.py tests/nodes/node_host_retention_effect/test_host_retention.py -k 'overlay_seam or uv_adapter' -q fails at the merge base"
   - id: AC4
     statement: "AC4: integrated: on h053 a dry run list is read and one real run lowers the root disk used share, with df before and after in the receipt, and h051 answers a dry run -- falsifier: the receipt names the h053 root used percent before and after and shows after below before"
-  - id: AC6
-    statement: "AC6: isolated: with no stored setting the scheduled per host cleanup lists unused folders with their sizes and removes nothing, and a failed or cut off reading counts as not seen -- falsifier: uv run pytest tests/nodes/node_host_retention_effect -q -k unused_folder_list_only"
   - id: AC7
     statement: "AC7: isolated: with the parent folders of a host stored and no stored permission to remove, the scheduled per host cleanup lists each unused folder with its sizes and removes nothing, a failed or cut off reading counts as not seen, and a host without stored parent folders is named as having none and lists nothing (the paths of a host are stored settings and never stand in the contract, so AC6 as written cannot be met) -- falsifier: `uv run pytest tests/nodes/node_host_retention_effect -q -k unused_folder_list_only` fails at the merge base"
 evidence_requirements:
