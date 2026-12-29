@@ -10,12 +10,12 @@ Failure modes, listed before the tests:
   R1  ``secret set`` reads, sends or stores a key for DeepSeek (the list that is
       switched off), Hopscotch (retired), ClinePass or DevPass (removed), with or
       without ``--force``, from a pipe or at a terminal
-  R2  capitals, or the ``cred_...`` name of a route's copy of the key, also one of
-      another tenant, get past the refusal
+  R2  capitals, spaces, a name without a field, or the ``cred_...`` name of a route's
+      copy of the key, also one of another tenant, get past the refusal
   R3  ``default-model`` reads the key of a provider outside the ten
   R5  the refusal goes too far: one of the ten, a name the platform keeps keys under, a
       name of a person's own server, or a secret that is no model key is refused
-  R7  ``default-model`` with ``local`` or ``ollama`` reads a key or answers with a model
+  R7  ``default-model`` answers differently for ``local`` or for a name that is no provider
   R8  ``register-tenant-key`` reads the key of a provider outside the ten
   S1  a refused command changes or deletes a saved key, or its route
   S2  a saved DeepSeek key can no longer be listed, tested, used or removed
@@ -187,6 +187,9 @@ def test_ac7_secret_set_opens_no_hidden_prompt_for_one_at_a_terminal(
         ("LLM.deepseek.API_KEY", "deepseek"),
         ("llm.Cline-Pass.api_key", "cline-pass"),
         ("llm.deepseek.key.of.mine", "deepseek"),
+        ("llm.deepseek", "deepseek"),
+        ("llm.deepseek .api_key", "deepseek"),
+        ("llm. cline-pass.api_key", "cline-pass"),
         (f"cred_localinstall_deepseek_{_HEX}", "deepseek"),
         (f"cred_acme_team_hopscotch_{_HEX}", "hopscotch"),
         (f"cred_acme-corp_cline-pass_{_HEX}", "cline-pass"),
@@ -262,17 +265,24 @@ def test_ac7_default_model_still_reads_the_list_of_one_of_the_ten(
     assert len(lists.calls) == 1
 
 
-@pytest.mark.parametrize("name", ["local", "ollama"])
-def test_ac7_default_model_reads_no_key_for_a_server_of_your_own(
-    name: str, lists: _Lists
+@pytest.mark.parametrize(
+    ("name", "code", "answer"),
+    [
+        ("local", 1, "Local Provider has no model list to read a default from"),
+        ("ollama", 2, "'ollama' is not a provider onex offers. Use one of "),
+        (" ", 2, "' ' is not a provider onex offers. Use one of "),
+    ],
+    ids=["local", "ollama", "blank"],
+)
+def test_ac7_default_model_answers_as_before_for_a_name_that_is_no_provider(
+    name: str, code: int, answer: str, lists: _Lists
 ) -> None:
-    """R7."""
+    """R7: the answers of the version before this change."""
     stdin = _KeyInput(f"{_TYPED_KEY}\n")
     done = _asked(models_group, stdin, "default-model", name)
-    assert done.exit_code != 0
+    assert done.exit_code == code
+    assert answer in _said(done)
     assert (stdin.asked, lists.calls) == (0, [])
-    if name == "local":
-        assert "Local Provider has no model list to read a default from" in _said(done)
 
 
 # --------------------------------------------- onex secret register-tenant-key
@@ -284,6 +294,8 @@ def test_ac7_default_model_reads_no_key_for_a_server_of_your_own(
     [
         ("deepseek", "deepseek"),
         ("DeepSeek", "deepseek"),
+        ("deepseek ", "deepseek"),
+        ("\tdeepseek", "deepseek"),
         ("hopscotch", "hopscotch"),
         ("cline-pass", "cline-pass"),
         ("llmgateway", "llmgateway"),

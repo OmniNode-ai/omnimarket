@@ -30,7 +30,10 @@ from omnimarket.nodes.node_metering_summary_compute.models.model_metering_summar
 
 #: What the delegation projection stores for a run that reached no provider.
 _NOT_ROUTED = "not routed"
-_NOTICE = "Older runs show their provider after the next onex delegate."
+_NOTICE = (
+    "This saved summary names no provider yet. The next onex delegate adds them for "
+    "the baseline in use."
+)
 
 
 @lru_cache(maxsize=1024)
@@ -93,15 +96,38 @@ def _usd(value: Decimal | None) -> str:
     return "unknown" if value is None else shown_money(value)
 
 
+def with_provider_names(printed: Mapping[str, Any]) -> dict[str, Any]:
+    """A stored row as ``--json`` prints it, with the name of each provider added.
+
+    Reads the stored keys only: a row of a later version is printed, not judged.
+    """
+    named = [
+        {
+            **entry,
+            "name": shown_name(
+                ModelMeteringProvider(
+                    provider=entry["provider"], backend_id=entry["backend_id"]
+                )
+            ),
+        }
+        for entry in printed.get("by_provider", ())
+    ]
+    return {**printed, "by_provider": named}
+
+
+def unnamed_notice(printed: Mapping[str, Any]) -> str:
+    """Why no provider is named, for a stored summary of runs that names none."""
+    return _NOTICE if printed["runs_total"] and not printed["by_provider"] else ""
+
+
 def metering_tables(
     summary: ModelMeteringSummary, top: int | None = None
 ) -> ModelMeteringTables:
     """The two tables of ``onex metering``: by provider and model, and by model."""
     named = [(shown_name(row), row) for row in summary.by_provider]
-    notice = _NOTICE if summary.runs_total and not named else ""
     lines: list[str] = []
-    if notice:
-        lines += ["", notice]
+    if summary.runs_total and not named:
+        lines += ["", _NOTICE]
     if named[:top]:
         lines += [
             "",
@@ -127,13 +153,7 @@ def metering_tables(
             f"{row.tokens_in + row.tokens_out:>12,} "
             f"{_usd(row.savings_usd):>14}"
         )
-    return ModelMeteringTables(
-        lines=tuple(lines),
-        by_provider=tuple(
-            {**row.model_dump(mode="json"), "name": name} for name, row in named
-        ),
-        notice=notice,
-    )
+    return ModelMeteringTables(lines=tuple(lines))
 
 
 class HandlerMeteringProviderLines:
@@ -148,5 +168,7 @@ __all__ = [
     "metering_tables",
     "record_with_provider",
     "shown_name",
+    "unnamed_notice",
     "unnamed_rows_reason",
+    "with_provider_names",
 ]

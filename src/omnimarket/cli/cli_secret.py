@@ -138,9 +138,6 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
 )
-from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_setup import (
-    of_the_ten,
-)
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
 )
@@ -992,7 +989,7 @@ def list_models(as_json: bool, verbose: bool) -> None:
 
 
 @models_group.command("default-model")
-@click.argument("provider")
+@click.argument("provider", type=local_keys.OfferedProviderChoice())
 def default_model(provider: str) -> None:
     """Print the model onboarding registers for PROVIDER. Nothing is stored.
 
@@ -1005,16 +1002,17 @@ def default_model(provider: str) -> None:
 
         onex models add openrouter --model MODEL_ID
     """
-    (name,) = of_the_ten((provider,))
-    if name not in OVERLAY_DEFAULT_PROVIDERS:
+    if provider not in OVERLAY_DEFAULT_PROVIDERS:
         # A23 fixer f17, item 1: one plain line and no "Error:" prefix, as models add.
         try:
-            click.echo(listed_default_model(name, lambda: _read_model_key(name)))
+            click.echo(
+                listed_default_model(provider, lambda: _read_model_key(provider))
+            )
         except model_keys.ModelKeyRefusedError as refusal:
             click.echo(str(refusal), err=True)
             sys.exit(1)
         return
-    request = ModelModelSetupRequest(operation="default_model", provider=name)
+    request = ModelModelSetupRequest(operation="default_model", provider=provider)
     try:
         click.echo(_model_handler().handle(request).models[0])
     except ModelSetupRefusedError as refusal:

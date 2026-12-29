@@ -33,10 +33,17 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import cache
 
+import click
+
 from omnimarket.handlers import cli_failure
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.container.container_overlay_dependencies import (
     packaged_contract_value,
+)
+from omnimarket.handlers.model_provider_labels import (
+    ADDABLE_PROVIDERS,
+    SHOWN_ADDABLE,
+    ModelProviderChoice,
 )
 from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
@@ -60,9 +67,6 @@ from omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_r
 from omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_result import (
     ModelLocalSecretResult,
 )
-from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
-    setup_provider_traits,
-)
 from omnimarket.nodes.node_secret_store_effect.handlers.delegation_key_store import (
     machine_store_declared,
     node_reference_for,
@@ -73,7 +77,7 @@ from omnimarket.projection.credential_publisher import (
 )
 
 _PACKAGE = "omnimarket.nodes.node_local_secret_store_effect"
-_MODEL_KEY = re.compile(r"llm\.([^.]+)\..+")
+_MODEL_KEY = re.compile(r"llm\.([^.]+)(\..*)?")
 #: ``cred_<tenant>_<provider>_<32 hex>``: the name of the copy a route reads.
 _ROUTE_COPY = re.compile(r"cred(_.+)_[0-9a-f]{32}")
 
@@ -96,26 +100,23 @@ def outside_provider(secret_ref: str) -> str | None:
     """The provider ``secret_ref`` names, if onex knows it and does not offer it.
 
     OMN-26688 AC7. Read from ``llm.<provider>.<field>`` and from the name of a route's
-    copy of a key, in any capitals. A name onex does not know is ``None``: the platform
+    copy of a key, in any capitals and with any spaces. A name onex does not know is ``None``: the platform
     keeps keys under names of its own, and a person's own server has the name they gave.
     A tenant's name may itself hold a provider's, so a copy is its longest known ending.
     """
-    offered = {one.provider for one in setup_provider_traits().offered()}
     known = {*all_providers(), *RETIRED_PROVIDERS, *removed_providers()}
-    ref = secret_ref.strip().lower()
+    ref = "".join(secret_ref.split()).lower()
     named: str | None = None
     if (key := _MODEL_KEY.fullmatch(ref)) is not None:
         named = key[1]
     elif (copy := _ROUTE_COPY.fullmatch(ref)) is not None:
         endings = (one for one in known if copy[1].endswith(f"_{one}"))
         named = max(endings, key=len, default=None)
-    return named if named in known - offered else None
+    return named if named in known.difference(ADDABLE_PROVIDERS) else None
 
 
 def _refusal(provider: str) -> dict[str, str]:
     """What the refusal's sentence is filled with."""
-    from omnimarket.handlers.model_provider_labels import SHOWN_ADDABLE
-
     return {"provider": provider, "providers": ", ".join(SHOWN_ADDABLE)}
 
 
@@ -134,6 +135,17 @@ def refuse_outside(secret_ref: str) -> None:
         cli_failure.fail(
             "setup_provider_outside", command="onex secret", **_refusal(provider)
         )
+
+
+class OfferedProviderChoice(ModelProviderChoice):
+    """The PROVIDER of a command that reads a key and stores nothing: one that onex
+    knows and does not offer is refused before the key is read."""
+
+    def convert(
+        self, value: object, param: click.Parameter | None, ctx: click.Context | None
+    ) -> str:
+        refuse_outside(f"llm.{value}.api_key")
+        return super().convert(value, param, ctx)
 
 
 def already_stored(secret_ref: str) -> LocalSecretStoreRefusedError:
@@ -348,6 +360,7 @@ class HandlerLocalSecretStore:
 __all__ = [
     "HandlerLocalSecretStore",
     "LocalSecretStoreRefusedError",
+    "OfferedProviderChoice",
     "already_stored",
     "fingerprint_prefix",
     "no_value",

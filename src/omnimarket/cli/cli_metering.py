@@ -46,6 +46,8 @@ from omnimarket.models.model_metering_row_refusal import (
 )
 from omnimarket.nodes.node_metering_summary_compute.handlers.handler_metering_provider_lines import (
     metering_tables,
+    unnamed_notice,
+    with_provider_names,
 )
 from omnimarket.nodes.node_metering_summary_compute.models.model_metering_summary import (
     EnumBaselineState,
@@ -412,7 +414,6 @@ def metering_command(
     if refusal is not None:
         _refusal(refusal, as_json=as_json)
     assert row is not None  # check_row_current refuses an absent row
-    summary = ModelMeteringSummary.model_validate(row["summary_json"])
     if as_json:
         if row["baseline_state"] == EnumBaselineState.UNRESOLVED.value:
             click.echo(
@@ -420,12 +421,12 @@ def metering_command(
                 "manifest; savings_usd and counterfactual_usd are null, not 0.",
                 err=True,
             )
-        shown = metering_tables(summary)
-        if shown.notice:
-            click.echo(shown.notice, err=True)
-        payload = {**row_payload(row), "by_provider": shown.by_provider}
+        payload = with_provider_names(row_payload(row))
+        if notice := unnamed_notice(payload):
+            click.echo(notice, err=True)
         click.echo(json.dumps(payload, sort_keys=True))
         return
+    summary = ModelMeteringSummary.model_validate(row["summary_json"])
     click.echo(render_text(summary, resolved_db, top))
     click.echo(f"  row as of          {shown_time(row['as_of'])}")
 

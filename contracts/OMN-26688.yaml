@@ -28,7 +28,7 @@ requirements:
   - id: AC5
     statement: 'AC5: the OMN-17353 parity check (the customer catalogue equals the handler-backed set) still holds. Falsifier: tests/test_omn17353_provider_catalogue.py'
   - id: AC7
-    statement: 'AC7: a provider outside the ten is refused before a key is read, by onex models add and by onex setup. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac7_a_provider_outside_the_ten_is_refused_before_its_key_is_read, test_ac7_setup_that_asks_for_the_provider_refuses_one_outside_the_ten and test_ac7_a_setup_plan_with_a_provider_outside_the_ten_is_refused, and tests/unit/cli/test_omn26688_key_refusal.py'
+    statement: 'AC7: a provider outside the ten is refused before a key is read, by onex models add and by onex setup. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac7_a_provider_outside_the_ten_is_refused_before_its_key_is_read, test_ac7_setup_that_asks_for_the_provider_refuses_one_outside_the_ten and test_ac7_a_setup_plan_with_a_provider_outside_the_ten_is_refused, tests/unit/cli/test_omn26688_key_refusal.py and tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py'
 evidence_requirements:
 - kind: tests
   description: The OMN-26688 provider, metering, key and key-window tests and the OMN-17353 parity suite pass.

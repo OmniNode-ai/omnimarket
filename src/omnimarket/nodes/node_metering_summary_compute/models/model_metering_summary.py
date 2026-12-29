@@ -502,9 +502,3 @@ class ModelMeteringTables(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     lines: tuple[str, ...]
-    by_provider: tuple[dict[str, object], ...] = Field(
-        description="Every stored entry, uncut, with the provider's name added."
-    )
-    notice: str = Field(
-        default="", description="Why no provider is named, when the row has none."
-    )

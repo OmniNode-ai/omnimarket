@@ -13,6 +13,7 @@ Failure modes, listed before the tests:
   M7  a store without the ``backend_id`` column can no longer be read
   M8  a row of the shared store changes in any way
   M9  ``by_model`` or a total changes, or a row stored before can no longer be read
+  M10 ``--json`` no longer prints a row that a later version stored, as it did before
 
 The runs are real local dispatches with only the provider's answer made here, and the
 command is the real ``onex metering`` on the store they were written to.
@@ -40,11 +41,15 @@ from omnimarket.nodes.node_metering_summary_compute import (
     METERING_COLUMNS,
     METERING_SHARED_STORE_COLUMNS,
     ModelCounterfactualBaseline,
+    ModelMeteringSummary,
     metering_record_from_row,
 )
 from omnimarket.nodes.node_projection_metering_summary import (
     HandlerProjectionMeteringSummary,
     ModelMeteringSummaryFoldRequest,
+)
+from omnimarket.nodes.node_projection_metering_summary.metering_incremental_fold import (
+    merge_summaries,
 )
 from omnimarket.projection import sqlite_metering_summary
 from omnimarket.projection.sqlite_metering_reader import read_metering_records
@@ -144,6 +149,8 @@ def test_ac3_metering_names_the_provider_of_a_run_on_each_of_the_ten(
     for label in named.values():
         assert [line for line in block if line.startswith(f"  {label} ")], label
     assert len(_provider_block(_metering(state, "--top", "2").stdout)) == 2
+    cut = json.loads(_metering(state, "--top", "2", "--json").stdout)
+    assert len(cut["by_provider"]) == 10  # --top never cuts the JSON
 
 
 def test_ac3_one_model_through_two_providers_keeps_each_its_own_spend(
@@ -269,6 +276,23 @@ def test_ac3_a_store_without_the_backend_column_is_still_read(
     assert _json(state)["runs_total"] == 1
 
 
+def test_ac3_json_prints_a_row_that_a_later_version_stored(
+    lists: _Lists, local_server: str, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M10: --json prints the stored row as it is, also one with a key this version
+    does not know, and still names the providers."""
+    _add_all_ten(local_server)
+    _run(_route("openai").backend_id, state, monkeypatch)
+    with _records(state) as conn:
+        conn.execute(
+            "UPDATE metering_summary SET summary_json = "
+            "json_set(summary_json, '$.of_a_later_version', 7)"
+        )
+    stored = _json(state)
+    assert stored["of_a_later_version"] == 7
+    assert [entry["name"] for entry in stored["by_provider"]] == ["OpenAI"]
+
+
 #: What the version before this change makes of the row below, byte for byte.
 _SHARED_RECORD = (
     '{"correlation_id":"r1","occurred_at":"2026-12-01T10:00:00Z","model":"m1",'
@@ -334,3 +358,8 @@ def test_ac3_a_row_of_the_shared_store_stays_the_same_byte_for_byte() -> None:
     assert _SHARED_RECORD in request.model_dump_json()
     rows = HandlerProjectionMeteringSummary().handle(request).rows
     assert rows[0].summary_json == _SHARED_SUMMARY
+    # The shared refresh adds new runs to a stored summary instead of folding all again.
+    stored = ModelMeteringSummary.model_validate_json(_SHARED_SUMMARY)
+    both = merge_summaries(stored, stored, window=stored.window)
+    assert both.runs_total == 2
+    assert "by_provider" not in both.model_dump(mode="json")
