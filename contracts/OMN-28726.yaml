@@ -8,6 +8,7 @@ summary: >-
   fit the message limit. An aggregate snapshot that stays unpublished longer than the bound in the settings store is named
   by the runtime health entry for dropped deltas while the writer keeps retrying it. With no stored bound, every failed
   publish counts.
+# This contract lists what the change delivers. The ticket's integrated criterion stays open on the ticket.
 delivers: [AC1]
 is_seam_ticket: false
 interface_change: true
@@ -18,8 +19,6 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: isolated: the weekly quality snapshot is published in parts of one record per key, or only what changed, under the message limit, and the health page names a snapshot not published for longer than its stored bound -- falsifier: uv run pytest tests -q --no-cov -k planted_oversize_quality_snapshot fails at the merge base and passes on the change"
-      - id: AC2
-        statement: "AC2: integrated: on a lab host the running delegation writer publishes the snapshot and its health page is read back -- falsifier: read back the running lab host health page and topic: one publish failure over the size limit refutes it"
 evidence_requirements:
   - kind: tests
     description: The weekly snapshot goes out in parts, and an unpublished snapshot is named on the health entry.
