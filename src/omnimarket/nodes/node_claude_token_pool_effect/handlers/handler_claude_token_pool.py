@@ -91,6 +91,7 @@ MARK_VERBS = frozenset(
         "clear_revokes",
         "apply_limit_rechecks",
         "apply_revoke_rechecks",
+        "retire",
     }
 )
 #: Why a mark changed, by the operation that changed it; ``mark_limited`` and ``mark_revoked`` name theirs from the request.
@@ -100,6 +101,7 @@ _MARK_CAUSES = {
     "clear_revokes": "stale_revoke_rule",
     "apply_limit_rechecks": "limit_recheck_probe",
     "apply_revoke_rechecks": "revoke_recheck_probe",
+    "retire": "operator_retire",
 }
 
 
@@ -224,6 +226,8 @@ class HandlerClaudeTokenPool:
                 alert = self._revoke(pool, request)
             elif request.operation == "reorder":
                 self._reorder(pool, request)
+            elif request.operation == "retire":
+                self._retire(pool, request)
             elif request.operation == "record_use":
                 self._record_use(pool, request)
             elif request.operation == "pin":
@@ -274,6 +278,7 @@ class HandlerClaudeTokenPool:
                                 "label": e.label,
                                 "until": e.until,
                                 "revoked": e.revoked,
+                                "retired": e.retired,
                                 "fingerprint": e.fingerprint,
                                 "revoked_at": e.revoked_at,
                                 "limited_at": e.limited_at,
@@ -305,6 +310,7 @@ class HandlerClaudeTokenPool:
                 "revoke_cause": (t.get("revoke_cause") or "revoked")
                 if t.get("revoked_at")
                 else None,
+                "retired_at": t.get("retired_at"),
             }
             for t in pool["tokens"]
         }
@@ -491,6 +497,10 @@ class HandlerClaudeTokenPool:
         entry = next((t for t in pool["tokens"] if t["label"] == label), None)
         if entry is None:
             raise ClaudeTokenPoolRefusedError(f"{label} is not in this host's pool")
+        if entry.get("retired_at"):
+            raise ClaudeTokenPoolRefusedError(
+                f"{label} is retired; take the mark off with retire --off"
+            )
         if entry.get("revoked_at"):
             raise ClaudeTokenPoolRefusedError(
                 f"{label} is revoked; re-add it with --force"
@@ -502,6 +512,33 @@ class HandlerClaudeTokenPool:
         pool["pinned"] = label
         pool["pinned_by"] = request.pinned_by
         self._pinned_first(pool)
+
+    def _retire(
+        self, pool: dict[str, Any], request: ModelClaudeTokenPoolRequest
+    ) -> None:
+        """Set or take off the retired mark of ``label``; no other mark of the label changes.
+
+        A mark set on this host is ``retired_here``: the sync keeps it until the marks source holds the mark
+        itself. A mark taken off on a host that copied it from the source returns on the next sync.
+        """
+        label = self._label(request)
+        entry = next((t for t in pool["tokens"] if t["label"] == label), None)
+        if entry is None:
+            raise ClaudeTokenPoolRefusedError(f"{label} is not in this host's pool")
+        if not request.retired:
+            entry.pop("retired_at", None)
+            entry.pop("retired_here", None)
+            return
+        if not entry.get("retired_at"):
+            entry["retired_at"] = _stamp(self._now())
+            entry["retired_here"] = True
+        self._unpin(pool, label)
+
+    @staticmethod
+    def _unpin(pool: dict[str, Any], label: str) -> None:
+        if pool.get("pinned") == label:
+            pool.pop("pinned", None)
+            pool.pop("pinned_by", None)
 
     @staticmethod
     def _pinned_first(pool: dict[str, Any]) -> None:
@@ -576,7 +613,15 @@ class HandlerClaudeTokenPool:
                 and not self._source_saw_later(mark, entry)
             )
             revoked = mark.revoked or local_revoke_kept
-            if until != was_until or revoked != was_revoked:
+            was_retired = bool(entry.get("retired_at"))
+            if mark.retired:
+                entry["retired_at"] = entry.get("retired_at") or observed
+                entry.pop("retired_here", None)
+                self._unpin(pool, mark.label)
+            elif not entry.get("retired_here"):
+                entry.pop("retired_at", None)
+            retired = bool(entry.get("retired_at"))
+            if until != was_until or revoked != was_revoked or retired != was_retired:
                 changed.append(mark.label)
             entry["until"] = until
             if until is not None and until != was_until:
@@ -805,7 +850,9 @@ class HandlerClaudeTokenPool:
         usable = [
             entry
             for entry in pool["tokens"]
-            if not entry.get("revoked_at") and (entry.get("until") or "") <= now
+            if not entry.get("revoked_at")
+            and not entry.get("retired_at")
+            and (entry.get("until") or "") <= now
         ]
         if not usable:
             # Nothing usable is the answer it always was (an empty pool, or every token limited or
@@ -892,6 +939,7 @@ class HandlerClaudeTokenPool:
                 until=t.get("until") if (t.get("until") or "") > now else None,
                 limited=(t.get("until") or "") > now and not t.get("revoked_at"),
                 revoked=bool(t.get("revoked_at")),
+                retired=bool(t.get("retired_at")),
                 uses=t.get("uses", 0),
                 last_used_at=t.get("last_used_at"),
                 revoked_at=t.get("revoked_at"),
@@ -909,6 +957,7 @@ class HandlerClaudeTokenPool:
         challenged = tuple(
             e.label for e in entries if e.revoked and e.revoke_cause == "challenged"
         )
+        retired = tuple(e.label for e in entries if e.retired)
         return ModelClaudeTokenPoolResult(
             operation=operation,
             host=self._host,
@@ -919,6 +968,7 @@ class HandlerClaudeTokenPool:
             token=token,
             revoked=revoked,
             challenged=challenged,
+            retired=retired,
             synced=synced,
             cleared=cleared,
             alert=alert,
@@ -933,6 +983,7 @@ class HandlerClaudeTokenPool:
                     if e.revoked and e.revoke_cause == "revoked"
                 ),
                 challenged=challenged,
+                retired=retired,
             ),
         )
 
@@ -944,6 +995,7 @@ def pool_summary(
     *,
     revoked: Sequence[str] = (),
     challenged: Sequence[str] = (),
+    retired: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Tokens, limits at ``now``, the next reset and the status line, including out-of-rotation labels.
 
@@ -952,7 +1004,7 @@ def pool_summary(
     A challenged one (a 403 challenge page) is out the same way until the recheck clears it: it is named in
     ``challenged``, after ``revoked``, and is excluded from the limited counts and the ``next_reset`` alike.
     """
-    gone = frozenset(revoked) | frozenset(challenged)
+    gone = frozenset(revoked) | frozenset(challenged) | frozenset(retired)
     untils = sorted(u for label, u in tokens if u and u > now and label not in gone)
     total, limited = len(tokens), len(untils)
     every = total > 0 and all((u or "") > now or label in gone for label, u in tokens)
@@ -964,9 +1016,12 @@ def pool_summary(
         line += f" revoked={','.join(revoked)}"
     if challenged:
         line += f" challenged={','.join(challenged)}"
+    if retired:
+        line += f" retired={','.join(retired)}"
     if every:
         # a challenged label is out of rotation exactly like a revoked one
         tail = " or revoked" if revoked or challenged else ""
+        tail += " or retired" if retired else ""
         line = f"ALARM {line} every token limited{tail}"
     return {
         "limited": limited,

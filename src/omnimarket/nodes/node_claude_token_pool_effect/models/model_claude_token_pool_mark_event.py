@@ -26,13 +26,15 @@ PoolMarkVerb = Literal[
     "apply_limit_rechecks",
     "apply_revoke_rechecks",
     "add",
+    "retire",
 ]
 
 #: What a change did to one mark. A limit is set (``limited``), replaced by a
 #: newer reset (``limit_replaced``) or cleared (``limit_cleared``); a
 #: revocation is set (``revoked``, or ``challenged`` when the mark names a 403
 #: challenge page), confirmed (a challenge upgraded to a real revoke while its
-#: stamp stays: ``revoke_confirmed``) or cleared (``revoke_cleared``).
+#: stamp stays: ``revoke_confirmed``) or cleared (``revoke_cleared``). A retired
+#: mark is set (``retired``) or taken off (``retire_cleared``).
 PoolMarkChange = Literal[
     "limited",
     "limit_replaced",
@@ -41,6 +43,8 @@ PoolMarkChange = Literal[
     "challenged",
     "revoke_cleared",
     "revoke_confirmed",
+    "retired",
+    "retire_cleared",
 ]
 
 

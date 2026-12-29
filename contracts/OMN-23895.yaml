@@ -20,6 +20,8 @@ requirements:
     statement: 'AC4: integrated: run from the branch on a lab host against a copy of a pool file holding a stale limited mark and a real one, with a fake probe, the stale mark clears, the real one stays and the live pool file hash is unchanged -- falsifier: the copy still shows the stale mark after the tick, or the live pool file hash changed'
   - id: AC5
     statement: 'AC5: a Claude CLI answer saying it cannot use the Claude subscription because the plan has ended or a payment is past due is read as a login refusal: the pool label the lane drew leaves rotation, the host is not marked while another label answers, and one alarm names the label -- falsifier: uv run pytest tests/nodes/node_lane_placement_recovery_effect/test_subscription_refused_omn23895.py -q fails at the merge base and passes on the change'
+  - id: AC6
+    statement: 'AC6: a pool label marked retired by the declared pool verb is never drawn and never probed by the rotation tick, the mark survives the mark sync, and the same verb takes the mark off -- falsifier: uv run pytest tests/nodes/node_claude_token_pool_effect -q -k retired, red at the merge base where a revoked label is probed on every tick'
 evidence_requirements:
 - kind: tests
   description: The recheck, attribution, adopt and pool tests pass at the pushed head.
@@ -29,7 +31,7 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 delivers:
-- AC5
+- AC6
 dod_evidence:
 - id: dod-omn23895-ac5-label-stays-out
   description: The label a host marked out leaves rotation and stays out through a newer source snapshot with no evidence about it, is cleared by later source evidence or the host's own re-test, and its alert names the subscription and payment. Red at the merge base. The reading of the CLI answer itself lives in the lane runner plugin, not here.
@@ -47,6 +49,23 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23895-revoke --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_local_revoke_kept_omn23895.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23895-ac6-retired-label
+  description: A label the retire verb marked is not drawn and not probed by the tick, the mark is kept and carried by the mark sync, and the same verb takes it off. Red at the merge base, where the verb does not exist.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect -q --no-cov -n 0 -p no:randomly -k retired
+    cwd: .
+- id: dod-omn23895-integration-proof-retired
+  description: From the branch on a lab host, the retired-label tests drive the pool handler, the command line and the tick over real pool files with fake tokens and a fake probe. Hosted CI cannot reach the lab host, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23895-retired --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_retired_label_omn23895.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23895-ac1
   description: The compute node's rule tests probe only a due label, clear only on ok, replace with an earlier newer reset, and keep on limited-without-newer-reset and on error; the control shows no non-ok answer clears.

@@ -67,6 +67,7 @@ STATUS_ROW_KEYS = {
     "limited_at",
     "probed_at",
     "revoke_cause",
+    "retired",
 }
 
 

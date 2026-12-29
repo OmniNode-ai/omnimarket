@@ -212,6 +212,16 @@ def _parser() -> argparse.ArgumentParser:
             "whether the mark is a real revoke or a 403 challenge page"
         ),
     )
+    retire = verbs.add_parser(
+        "retire",
+        help=(
+            "stop using --label (a canceled login): never drawn and never probed until --off; "
+            "run it on the marks-source host so every host follows"
+        ),
+    )
+    retire.add_argument("--label", required=True)
+    retire.add_argument("--actor", default=None, help=_ACTOR_HELP)
+    retire.add_argument("--off", action="store_true", help="take the retired mark off")
     order = verbs.add_parser(
         "reorder", help="draw --labels first, in order, then every other token"
     )
@@ -796,6 +806,7 @@ def main(
             operation=operation,
             label=getattr(args, "label", None),
             cause=cause,
+            retired=not getattr(args, "off", False),
             setup_token_output=SecretStr(_pasted()) if args.verb == "add" else None,
             labels=tuple(filter(None, getattr(args, "labels", "").split(","))),
             seconds=getattr(args, "seconds", None),
@@ -810,7 +821,12 @@ def main(
         if handler is None and args.verb == "resolve":
             cap, cap_read = read_lane_cap()
             handler = HandlerClaudeTokenPool(lane_cap=cap, lane_cap_read=cap_read)
-        if handler is None and args.verb in ("add", "mark-limited", "mark-revoked"):
+        if handler is None and args.verb in (
+            "add",
+            "mark-limited",
+            "mark-revoked",
+            "retire",
+        ):
             mark_sink, mark_actor = mark_event_wiring(read_overlay())
             handler = HandlerClaudeTokenPool(
                 mark_event_sink=mark_sink, default_actor=mark_actor

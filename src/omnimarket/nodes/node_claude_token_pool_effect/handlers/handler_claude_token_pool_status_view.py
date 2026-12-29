@@ -205,7 +205,9 @@ class HandlerClaudeTokenPoolStatusView:
         states: list[ModelPoolLabelState] = []
         for entry in pooled.tokens:
             state = (
-                (entry.revoke_cause or "revoked")
+                "retired"
+                if entry.retired
+                else (entry.revoke_cause or "revoked")
                 if entry.revoked
                 else "limited"
                 if entry.limited
