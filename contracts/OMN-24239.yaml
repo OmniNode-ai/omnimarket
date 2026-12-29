@@ -9,6 +9,12 @@ interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn24239-ledger-caller-share:
+    - label: AC53
+      criterion_hash: 20b8a5bf0ad0ef47d53f2a3992a8e65012cdf177d08ef7dd12cf80e57f42dc2e
+      proposed_by: lane=q-fix9389-1506
+      accepted_by: lane=q-rd9389-0803
+      accepted_at: '2026-12-29T08:47:00Z'
     dod-omn24239-watcher-venv-damage:
     - label: AC50
       criterion_hash: a9c3ad5a85e57e407f16b9511d4c4f83434f4fb263e49698a0267ed148cada6c
