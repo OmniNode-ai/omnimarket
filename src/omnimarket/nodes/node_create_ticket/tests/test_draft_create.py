@@ -39,6 +39,9 @@ from omnimarket.models.model_ticket_contract_render import (
 from omnimarket.models.model_ticket_io import ModelCreateTicketRequest
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_create_ticket import HandlerCreateTicket
+from omnimarket.nodes.node_create_ticket.handlers.core_ticket_draft import (
+    _normalize_description,
+)
 from omnimarket.nodes.node_create_ticket.handlers.core_ticket_guard import (
     CoreTicketGuard,
 )
@@ -49,6 +52,9 @@ from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
 )
 from omnimarket.nodes.node_linear_ticket_write_effect.handlers import (
     HandlerLinearTicketWriteEffect,
+)
+from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ticket_write import (
+    _graphql_codes,
 )
 from omnimarket.nodes.node_ticket_contract_render_compute import (
     NodeTicketContractRenderCompute,
@@ -706,7 +712,7 @@ async def test_draft_create_refused_unknown_id_logs_error_codes_only(
     (failed,) = bus.payloads(_FAILED)
     assert failed["reason"] == "id_unreadable"
     assert failed["finding_codes"] == ["linear:CONFLICT"]
-    assert "CONFLICT" in caplog.text
+    assert "linear ticket write: linear graphql codes CONFLICT" in caplog.messages
     assert "duplicate id" not in caplog.text
 
 
@@ -742,3 +748,106 @@ def test_draft_create_plain_yaml_block_outside_contract_heading_is_not_the_block
         )
     )
     assert parsed.contract is None
+
+
+async def test_draft_create_failed_team_read_names_and_logs_error_codes_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class Forbidding(AssumedLinear):
+        def _answer(self, query: str, variables: dict[str, object]) -> Any:
+            if "query GetTeamByName(" in query:
+                error = {
+                    "message": "header text that stays private",
+                    "extensions": {"code": "FORBIDDEN"},
+                }
+                return {"errors": [error], "data": None}
+            return super()._answer(query, variables)
+
+    bus = DraftBus(Forbidding())
+    await bus.submit()
+    assert await bus.runtime.drain() == 1
+    (failed,) = bus.payloads(_FAILED)
+    assert failed["reason"] == "linear_error"
+    assert failed["finding_codes"] == [
+        "exception:_LinearGraphQLError",
+        "linear:FORBIDDEN",
+    ]
+    assert "linear ticket write: linear graphql codes FORBIDDEN" in caplog.messages
+    assert "header text" not in caplog.text
+
+
+@pytest.mark.parametrize("edit_after_write", [True, False])
+async def test_draft_create_refusal_without_linear_codes_logs_no_code_line(
+    edit_after_write: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    class NoTeam(AssumedLinear):
+        def _answer(self, query: str, variables: dict[str, object]) -> Any:
+            if "query GetTeamByName(" in query and not self.edit_after_write:
+                return {"data": {"teams": {"nodes": []}}}
+            return super()._answer(query, variables)
+
+    linear = NoTeam()
+    linear.edit_after_write = edit_after_write
+    bus = DraftBus(linear)
+    await bus.submit()
+    assert await bus.runtime.drain() == 1
+    (failed,) = bus.payloads(_FAILED)
+    assert failed["reason"] == ("hand_edited" if edit_after_write else "linear_error")
+    assert not [code for code in failed["finding_codes"] if code.startswith("linear:")]
+    assert "graphql codes" not in caplog.text
+
+
+def test_linear_error_keeps_only_code_shaped_codes_once() -> None:
+    errors = [
+        "not an entry",
+        {"message": "no extensions"},
+        {"extensions": "CONFLICT"},
+        {"extensions": {"code": 5}},
+        {"extensions": {"code": "Bearer private value"}},
+        {"extensions": {"code": "A" * 65}},
+        {"extensions": {"code": "RATELIMITED"}},
+        {"extensions": {"code": "RATELIMITED"}},
+        {"extensions": {"code": "INPUT_ERROR_2"}},
+    ]
+    assert _LinearGraphQLError(errors).graphql_codes == [
+        "RATELIMITED",
+        "INPUT_ERROR_2",
+    ]
+    assert _LinearGraphQLError(7).graphql_codes == []
+
+
+def test_linear_codes_are_read_along_cause_and_context_once() -> None:
+    linear_error = _LinearGraphQLError([{"extensions": {"code": "CONFLICT"}}])
+    by_cause, by_context = RuntimeError("outer"), RuntimeError("outer")
+    by_cause.__cause__ = linear_error
+    by_context.__context__ = linear_error
+    first, second = RuntimeError("first"), RuntimeError("second")
+    first.__cause__, second.__cause__ = second, first
+    assert _graphql_codes(by_cause) == ["CONFLICT"]
+    assert _graphql_codes(by_context) == ["CONFLICT"]
+    assert _graphql_codes(first) == []
+
+
+@pytest.mark.parametrize(
+    ("stored", "written"),
+    [
+        ("```yaml\nx\n", "```yaml onex-ticket-contract\nx"),
+        ("```yaml onex-ticket-contract\r\nx", "```yaml onex-ticket-contract\nx"),
+        ("a\r\nb\r\n", "a\nb"),
+    ],
+)
+def test_draft_compare_forgives_what_linear_changes(stored: str, written: str) -> None:
+    assert _normalize_description(stored) == _normalize_description(written)
+
+
+@pytest.mark.parametrize(
+    ("stored", "written"),
+    [
+        ("a\rb", "ab"),
+        ("see onex-ticket-contract\nx", "see\nx"),
+        ("```yaml onex-ticket-contract and more", "```yaml and more"),
+        ("a\n\nb", "a\nb"),
+    ],
+)
+def test_draft_compare_keeps_every_other_difference(stored: str, written: str) -> None:
+    assert _normalize_description(stored) != _normalize_description(written)

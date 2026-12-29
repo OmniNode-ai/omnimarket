@@ -3,7 +3,7 @@ ticket_id: OMN-23767
 title: A typed-draft create of a new ticket succeeds against Linear
 summary: Linear answers a lookup of an unknown issue id with an error and stores the contract fence with its language word
   alone, so every typed-draft create of a new ticket was refused. The create now reads that one answer as absent and
-  accepts the stored fence, and a refused write names the Linear error codes. AC1 and AC2 belong to the merged change in
+  accepts the stored fence for a standard-form contract only, and a refused write names the Linear error codes. AC1 and AC2 belong to the merged change in
   the plugin repository; AC3 stays open until a deployed create is made by the operator-ruling skill.
 is_seam_ticket: false
 interface_change: false
