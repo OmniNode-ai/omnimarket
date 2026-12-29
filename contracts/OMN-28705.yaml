@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28705
+title: "The cut-history test fixture no longer starts itself without limit"
+summary: >-
+  A test-only change in tests/test_host_reconcile_cut_history.py. The second process that the fixture plants passes its
+  upload-pack as a fetch option, so its own fetch does not run the planted script again. The planted script claims
+  itself before it acts, and each case asserts that it was not entered a second time.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28705-second-process-bounded:
+      - label: AC1
+        criterion_hash: "sha256:fb16180229ce4b650a197309545266767d959c81fbdf129bb1e06e6b80e24e57"
+        proposed_by: lane=q-crit9550-0130
+        accepted_by: lane=q-rd9550-0325
+        accepted_at: "2026-12-29T04:22:37Z"
+requirements:
+  - id: req-omn28705-second-process-bounded
+    statement: The second process that the cut-history fixture plants does not start itself again.
+    acceptance:
+      - id: AC1
+        statement: "AC1: isolated: the second process that the cut-history test fixture plants does not start itself again when its own fetch runs, so one test run of it ends with a bounded number of processes -- falsifier: uv run pytest tests/test_host_reconcile_cut_history.py -q -k while_another_process_writes"
+evidence_requirements:
+  - kind: tests
+    description: Run the cases in which another process writes while the repair fetches.
+    command: uv run pytest tests/test_host_reconcile_cut_history.py -q --no-cov -n 0 -p no:randomly -k while_another_process_writes
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28705-second-process-bounded
+    description: >-
+      In every case where another process writes while the repair fetches, the planted script is entered once. A second
+      entry from the second process's own fetch is recorded, stopped and fails the case. The diff is test-only, so the
+      same tests are the whole change and there is no earlier product behaviour to run them against.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_host_reconcile_cut_history.py -q --no-cov -n 0 -p no:randomly -k while_another_process_writes
+        cwd: .

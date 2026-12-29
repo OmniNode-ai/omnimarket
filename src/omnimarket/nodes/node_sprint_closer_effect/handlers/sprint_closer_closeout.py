@@ -20,11 +20,9 @@ import os
 import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from importlib import resources
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
-
-import yaml
 
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     declared_store_from_inputs,
@@ -69,6 +67,10 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_rules i
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
     GitCloneMergeSubjects,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_live_approval import (
+    read_stored,
+    store_snapshot_root,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_repository_merges import (
     RepositoryMergeReader,
@@ -120,43 +122,21 @@ def write_state(path: Path, data: Mapping[str, object]) -> None:
     os.replace(tmp, path)
 
 
-def _store_snapshot_root() -> str:
-    """The folder of the host's store copies, as this node's contract declares it."""
-    text = (
-        resources.files("omnimarket.nodes.node_sprint_closer_effect")
-        .joinpath("contract.yaml")
-        .read_text(encoding="utf-8")
-    )
-    return str(yaml.safe_load(text)["sprint_closer"]["store_snapshot_root"])
-
-
 def read_exclusions(
     store: ProtocolOverlayStore | None,
     *,
     now: datetime | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> tuple[str, ...] | None:
-    """The exclusion list, or None when it cannot be read.
-
-    The store handed in, else the one the process declares, is the only source when there is one: a store that does
-    not answer or holds no record is unread. With no store, the host's copy, refreshed within its keep-list bound.
-    """
-    try:
-        chosen = store
-        if chosen is None:
-            chosen = declared_store_from_inputs(EXCLUSION_SETTING_ID, environ)
-        if chosen is not None:
-            return load_store_setting(
-                EXCLUSION_SETTING_ID, ModelSprintCloserExclusions, store=chosen
-            ).excluded_ticket_ids
-        held = read_fresh_snapshot_overlay(
-            EXCLUSION_SETTING_ID,
-            ModelSprintCloserExclusions,
-            _store_snapshot_root(),
-            now=datetime.now(UTC) if now is None else now,
-        )
-    except (NodeOverlayError, StoreSnapshotUnusableError):
-        return None
+    """The exclusion list, or None when it cannot be read (:func:`read_stored`)."""
+    held = read_stored(
+        EXCLUSION_SETTING_ID,
+        ModelSprintCloserExclusions,
+        partial(load_store_setting, EXCLUSION_SETTING_ID, ModelSprintCloserExclusions),
+        store,
+        now=now,
+        environ=environ,
+    )
     return None if held is None else held.excluded_ticket_ids
 
 
@@ -182,7 +162,7 @@ def read_ticket_read_limits(
         held = read_fresh_snapshot_overlay(
             LIMITS_SETTING_ID,
             ModelSprintCloserLimits,
-            _store_snapshot_root(),
+            store_snapshot_root(),
             now=datetime.now(UTC) if now is None else now,
         )
     except (NodeOverlayError, StoreSnapshotUnusableError) as exc:

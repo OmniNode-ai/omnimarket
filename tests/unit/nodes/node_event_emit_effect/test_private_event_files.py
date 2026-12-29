@@ -77,6 +77,13 @@ def folder(
     """The folder onex chooses itself, in each of its two places. Not made yet."""
     monkeypatch.setattr(EmitEffectTopicPublisher, "publish", _REAL_PUBLISH)
     monkeypatch.delenv("ONEX_EMIT_EFFECT_SPOOL_DIR", raising=False)
+    # These cases are about the default folder, which is inside ``tmp_path`` here,
+    # so the handler's refusal of it under pytest (OMN-28158) is set aside.
+    monkeypatch.setattr(
+        handler_event_emit_effect,
+        "_runs_under_pytest_with_no_spool_folder",
+        lambda: False,
+    )
     if request.param == "run folder":
         monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
         return tmp_path / "onex" / "event-emit-effect-spool"
