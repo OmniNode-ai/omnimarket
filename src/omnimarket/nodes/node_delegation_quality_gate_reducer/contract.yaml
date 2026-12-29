@@ -118,9 +118,14 @@ handler_routing:
         name: "HandlerQualityGateIntent"
         module: "omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate_intent"
       description: "Unwrap ModelQualityGateIntent from the orchestrator and publish ModelQualityGateResult to quality-gate-result.v1 (OMN-12294 — Kafka-native quality-gate-intent consumer for the pure-bus delegation chain)."
-# Built in process by container/container_numbers_grounded.py. The gate calls it for
-# the check numeric_grounding names. It subscribes to nothing, so it is declared here and not in handler_routing.
+# Built in process by container/container_numbers_grounded.py and container/container_accurate.py. The gate
+# calls the first for the check numeric_grounding names and the second for accurate and accurate_summary. They
+# subscribe to nothing, so they are declared here and not in handler_routing.
 in_process_handlers:
+  accurate:
+    handler:
+      module: "omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_accurate"
+      class: "HandlerAccurate"
   numbers_grounded:
     handler:
       module: "omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_numbers_grounded"
