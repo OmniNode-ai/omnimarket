@@ -1,0 +1,76 @@
+schema_version: 1.0.0
+ticket_id: OMN-28736
+title: A task goes on with the customer's next chosen model when the provider does not offer one to their key
+summary: A model that the provider answered "not found" for ended a customer's task, so the models after it on the same key were never
+  tried. Now the task passes that model by and goes on with the next chosen one, in the cloud and on the user's own computer. In the
+  cloud, a model that was only busy is asked again once the list is used up, within the same retry limit. The final reason names every
+  model tried. A refused key, a refused account and an empty balance still end the task. AC5 is a change of the cloud API. AC6 needs the change
+  on cloud dev.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
+requirements:
+- id: req-omn28736-whole-model-list
+  statement: A task uses the customer's whole model list on their own key, and never a model outside it.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: when the provider answers "model not found" for a chosen model, the cloud task goes on with the customer''s next
+      chosen model on the same key, and the receipt names both the refused model and the one that answered -- falsifier: a pytest test
+      with a key of three models, where the first two answer 404, fails at the merge base and passes on the change'
+  - id: AC2
+    statement: 'AC2: when the list is used up, a model that was only busy is asked again within its retry limit; if it still does not
+      answer, the task ends and the receipt gives the reason of every model tried; a model that answered 404 is never asked twice, and
+      no house model or other customer''s key is used -- falsifier: a pytest test with a first model that answers 503 once and then
+      works, and others that answer 404, fails at the merge base; a second case where all answer 404 fails if any model is called twice
+      or one outside the list is called'
+  - id: AC3
+    statement: 'AC3: a refused key, a refused account and an empty balance still end the task at once -- falsifier: a pytest test with
+      one case for each fails if a second model is called'
+  - id: AC4
+    statement: 'AC4: onex on the user''s own computer does the same as AC1 to AC3 -- falsifier: the same cases run through the local
+      path in a pytest test'
+evidence_requirements:
+- kind: tests
+  description: The real cloud workflow and the real local run, with only the provider's answers prepared.
+  command: uv run pytest tests/unit/delegation/test_customer_model_list_omn28736.py tests/unit/delegation/test_customer_model_list_local_omn28736.py -q
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28736-cloud-model-list
+  description: The cloud workflow is driven with a provider that answers per model, and the models it called are read in order. The
+    cases for a model not offered, for a busy model asked again and for the final reason fail at the merge base. The cases for a
+    refused key, account and balance hold what was already so.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_customer_model_list_omn28736.py -q
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28736-local-model-list
+  description: A real local run on a stored key, on a ladder that has house models after the key. The two cases for a model not
+    offered fail at the merge base, and every case fails if the run leaves the customer's key.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_customer_model_list_local_omn28736.py -q
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28736-integration-proof
+  description: Run both test files at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28736 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_customer_model_list_omn28736.py tests/unit/delegation/test_customer_model_list_local_omn28736.py -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .

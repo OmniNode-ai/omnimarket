@@ -265,6 +265,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_named_te
 from omnimarket.nodes.node_delegation_escalation_decision_compute.handlers.handler_escalation_decision import (
     HandlerEscalationDecision,
 )
+from omnimarket.nodes.node_delegation_orchestrator.container.container_customer_model_list import (
+    CUSTOMER_MODEL_LIST,
+)
 from omnimarket.nodes.node_delegation_orchestrator.enums import (
     EnumDelegationState,
 )
@@ -3122,6 +3125,10 @@ class DelegationWorkflowState:
     # same-tier retries above it NEVER increments ``escalation_count`` and emits
     # no escalation event — retrying one responder is not climbing a ladder.
     customer_route_retry_count: int = 0
+    # OMN-28736: why each of the customer's chosen models last gave no answer.
+    customer_model_failures: dict[str, EnumDelegationFailureClass] = field(
+        default_factory=dict
+    )
     # OMN-26566: True once a call under the caller's output cut ended
     # ``finish_reason=length`` and the run re-asked with the route's ceiling.
     output_budget_lifted: bool = False
@@ -4601,6 +4608,8 @@ class HandlerDelegationWorkflow:
             # prepaid credits empty, a 404 model-not-found the effect could not
             # re-resolve past). Re-asking the same backend cannot change it, so
             # neither the customer-route re-issue nor a same-tier sibling runs.
+            # OMN-28736: a model not offered to this key is about that model only,
+            # so the customer's next chosen model on the same key is still asked.
             # On a customer's own route there is no house fallback (INV-068), so
             # it terminalises with the provider's message; on a house route it
             # may still escalate to the next responder (INV-063).
@@ -4621,19 +4630,31 @@ class HandlerDelegationWorkflow:
                     is not None
                 )
                 error_retryable = error_retryable and not customer_route
+            next_model_may_answer = (
+                not own_machine
+                and failure_class is EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND
+            ) or (error_retryable and not typed_account_or_model_refusal)
+            if (
+                workflow.current_tier_name == TENANT_OVERLAY_TIER_NAME
+                and not _is_house_overlay_route(workflow)
+            ):
+                workflow.customer_model_failures[
+                    workflow.routing_decision.selected_model
+                ] = failure_class
 
             # OMN-18265: a customer-credentialed route has no lawful successor
             # tier, so its recovery is a bounded re-issue to the same responder.
             # Checked BEFORE the sibling probe so the customer's own backend is
             # never recorded as transport-failed and excluded from the very
             # re-route that is meant to reach it.
-            if error_retryable and not typed_account_or_model_refusal:
+            if next_model_may_answer:
                 customer_retry_intents = self._maybe_retry_customer_route(
                     workflow,
                     attempt_cost_usd,
                     prompt_tokens=response.prompt_tokens,
                     completion_tokens=response.completion_tokens,
                     provider_said_do_not_retry=provider_said_do_not_retry,
+                    key_refused=key_refused,
                 )
                 if customer_retry_intents is not None:
                     return customer_retry_intents
@@ -4793,8 +4814,11 @@ class HandlerDelegationWorkflow:
                 completion_tokens=workflow.inference_completion_tokens,
                 total_tokens=workflow.inference_total_tokens,
                 fallback_to_claude=False,
-                failure_reason=_naming_the_request_limit(
-                    recorded_error, failure_class, workflow.request
+                failure_reason=CUSTOMER_MODEL_LIST.name_the_models_tried(
+                    _naming_the_request_limit(
+                        recorded_error, failure_class, workflow.request
+                    ),
+                    workflow.customer_model_failures,
                 ),
                 tokens_to_compliance=workflow.accumulated_tokens,
                 compliance_attempts=workflow.compliance_attempts or 1,
@@ -6053,8 +6077,9 @@ class HandlerDelegationWorkflow:
         prompt_tokens: int,
         completion_tokens: int,
         provider_said_do_not_retry: bool = False,
+        key_refused: bool = False,
     ) -> list[BaseModel] | None:
-        """Advance the captured customer model list, then bounded same-model retry."""
+        """Advance the captured customer model list, then ask the busy ones again."""
 
         def is_blocked(model: str) -> bool:
             if self._quota_reader is None:
@@ -6082,6 +6107,12 @@ class HandlerDelegationWorkflow:
             max_retries_for=byok_backend_max_retries,
             is_blocked=is_blocked,
             provider_said_do_not_retry=provider_said_do_not_retry,
+            key_refused=key_refused,
+            refused_models={
+                model
+                for model, cause in workflow.customer_model_failures.items()
+                if cause is EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND
+            },
         )
         if retry is None:
             return None

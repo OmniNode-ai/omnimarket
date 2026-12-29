@@ -410,6 +410,14 @@ state_machine:
       from_state: INFERENCE_COMPLETED
       to_state: FAILED
       trigger: gate_boundary_terminalized
+# OMN-28736: the customer-route retry asks it which chosen model comes next. It subscribes to nothing, so it is
+# declared here and not in handler_routing.
+in_process_handlers:
+  customer_model_list:
+    handler:
+      module: "omnimarket.nodes.node_delegation_orchestrator.handlers.handler_customer_model_list"
+      class: "HandlerCustomerModelList"
+
 handler_routing:
   routing_strategy: "payload_type_match"
   # OMN-14771 (S8 PR3, PR2<->PR3 seam): each entry now carries an explicit

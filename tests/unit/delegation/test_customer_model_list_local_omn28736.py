@@ -1,0 +1,149 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""OMN-28736: a task on the user's own computer uses their whole model list.
+
+The local half of ``test_customer_model_list_omn28736``: a real local run on a
+real stored key, with only the provider's HTTP answers prepared. The ladder has
+house rungs after the customer's key, so a run that leaves the key is seen.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from omnimarket.inference import local_byok_credential_adapter as credentials
+from omnimarket.inference.secret_store_resolver import (
+    resolve_api_key_with_source_loop_safe,
+)
+from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    ModelDelegateSkillResponse,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
+    handler_llm_delegation_call as effect,
+)
+from tests.chains.local.harness import (
+    house_openrouter_rung,
+    run_local_delegation,
+    use_local_store,
+)
+from tests.chains.local.test_chain_l6_typed_credential_refusals_omn18698 import (
+    _ladder_with_every_successor,
+)
+from tests.test_omn20157_byok_model_discovery_and_typed_refusals import (
+    KEY,
+    SUCCESSOR_URL,
+    FakeProvider,
+    _bind_effect,
+    _row,
+)
+
+pytestmark = pytest.mark.unit
+
+FIRST, SECOND, THIRD = "vendor/first", "vendor/second", "vendor/third"
+
+
+async def _no_wait(_seconds: float) -> None:
+    """The provider row waits 20 s before it asks a busy model again."""
+
+
+async def _run(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    statuses: list[int],
+    models: tuple[str, ...] = (FIRST, SECOND, THIRD),
+) -> tuple[ModelDelegateSkillResponse, FakeProvider]:
+    provider, _ = _bind_effect(monkeypatch, statuses)
+    db_path = use_local_store(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        effect,
+        "resolve_api_key_with_source_loop_safe",
+        resolve_api_key_with_source_loop_safe,
+    )
+    credentials.register_local_byok_credential(
+        "openrouter", KEY, models=models, model_chosen_by="customer", db_path=db_path
+    )
+    _ladder_with_every_successor(
+        monkeypatch,
+        first_rung=house_openrouter_rung(monkeypatch),
+        next_rung_url=SUCCESSOR_URL,
+    )
+    response = await run_local_delegation(
+        prompt="write a function that parses a semver string",
+        db_path=db_path,
+        correlation_id=uuid4(),
+        # No pin: a pinned run never moves, on any failure.
+        backend_id=None,
+        sleep=_no_wait,
+    )
+    return response, provider
+
+
+def _on_the_key(provider: FakeProvider) -> list[str]:
+    url = _row("openrouter").endpoint_url
+    assert all(called == url for called, _ in provider.calls), (
+        "the task left the customer's own key"
+    )
+    return [model for _, model in provider.calls]
+
+
+async def test_two_models_not_offered_then_the_third_is_asked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    response, provider = await _run(monkeypatch, tmp_path, [404, 404, 200, 200, 200])
+
+    assert _on_the_key(provider)[:3] == [FIRST, SECOND, THIRD]
+    attempts = response.attempts
+    assert [a.model_id for a in attempts][:3] == [FIRST, SECOND, THIRD]
+    assert [a.failure_class for a in attempts[:2]] == ["provider_model_not_found"] * 2
+
+
+async def test_every_model_not_offered_calls_each_one_once_and_nothing_else(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    response, provider = await _run(monkeypatch, tmp_path, [404, 404, 404])
+
+    assert response.status == "failed"
+    assert _on_the_key(provider) == [FIRST, SECOND, THIRD]
+    reason = response.error_message or ""
+    for model in (FIRST, SECOND, THIRD):
+        assert f"{model}: not offered to this key" in reason
+
+
+async def test_a_busy_first_model_keeps_its_retries_and_the_404_after_it_is_asked_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    budget = _row("openrouter").max_retries
+    response, provider = await _run(
+        monkeypatch, tmp_path, [503] * (budget + 1) + [404], models=(FIRST, SECOND)
+    )
+
+    assert response.status == "failed"
+    assert _on_the_key(provider) == [FIRST] * (budget + 1) + [SECOND]
+
+
+async def test_the_last_reason_names_a_refused_and_a_busy_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    budget = _row("openrouter").max_retries
+    response, provider = await _run(
+        monkeypatch, tmp_path, [404] + [503] * (budget + 1), models=(FIRST, SECOND)
+    )
+
+    assert response.status == "failed"
+    assert _on_the_key(provider) == [FIRST] + [SECOND] * (budget + 1)
+    reason = response.error_message or ""
+    assert f"{FIRST}: not offered to this key" in reason
+    assert f"{SECOND}: busy" in reason
+
+
+@pytest.mark.parametrize("status", [401, 402], ids=["key", "balance"])
+async def test_a_refused_key_or_an_empty_balance_calls_no_second_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: int
+) -> None:
+    response, provider = await _run(monkeypatch, tmp_path, [status])
+
+    assert response.status == "failed"
+    assert _on_the_key(provider) == [FIRST]
