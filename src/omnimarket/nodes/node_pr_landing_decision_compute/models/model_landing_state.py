@@ -26,6 +26,7 @@ from pydantic import (
 
 from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing import (
     EnumLandingBriefClass,
+    EnumLandingDraftStep,
     EnumLandingEngine,
     EnumLandingExternalBlockerKind,
     EnumLandingOutcome,
@@ -163,6 +164,21 @@ class ModelLandingPrRecord(BaseModel):
             "Base heads this PR was already updated onto because its reds read green "
             "there: one update per base head, whatever the PR head is."
         ),
+    )
+    draft_step: EnumLandingDraftStep | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The draft step planned last (OMN-27838); it counts as running until done or waited out.",
+    )
+    draft_step_head: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The head draft_step was planned at.",
+    )
+    draft_step_at: datetime | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="When draft_step was planned.",
     )
     conflict_head: str | None = Field(
         default=None, description="The head whose DIRTY reading conflict_since dates."

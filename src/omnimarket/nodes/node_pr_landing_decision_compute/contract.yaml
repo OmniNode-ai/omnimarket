@@ -58,6 +58,12 @@
 # <root>/node_pr_landing_decision_compute/overlay.yaml (kind and name), then
 # the exhaustion_owner declared below. The pure tick reads no overlay.
 #
+# 0.6.0 (OMN-27838) plans the next step of a draft a second lane accepted at its head and nobody holds: the join of
+# the base, then the whole test run, then the Lab line, one at a time, as draft_steps. A clean behind head is joined
+# by the update_branch action; a conflicting head's join is the heal node's, the test run and Lab line the lab
+# prover node's. Never the ready mark, never the merge. An unread fact plans nothing but a conflict's join.
+# A planned step counts as running for the policy's lease time while no read shows it done.
+#
 # The landing controller calls it in process, so it has no event_bus; it is
 # addressable through runtime_dispatch like the other directly-invoked compute
 # nodes. Experimental until the controller runs it (observe-only first).
@@ -68,11 +74,11 @@ lifecycle: experimental
 node_type: "COMPUTE_GENERIC"
 contract_version:
   major: 0
-  minor: 5
+  minor: 6
   patch: 0
 node_version:
   major: 0
-  minor: 5
+  minor: 6
   patch: 0
 description: >
   Pure definition-B decision of one landing-controller tick. Reads one
@@ -83,7 +89,7 @@ description: >
   dispatch of a fixed worker brief or of one cause brief per shared red cause,
   kill, discard, observe-only, operator escalation of a parked cause), the
   outcomes recorded, DEGRADED reasons with named exhausted-subject owners,
-  violations, the named gate of every
+  violations, the one next step of every accepted draft, the named gate of every
   gated PR, the named reason every green, CLEAN PR was not merged, and the
   next state to write ahead of acting. Deterministic in any input order.
   Fail-closed on its own coverage invariant: a tick that would leave an open,

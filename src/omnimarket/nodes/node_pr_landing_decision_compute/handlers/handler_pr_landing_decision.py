@@ -131,6 +131,7 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing impor
     EnumLandingCi,
     EnumLandingCompanionVerdict,
     EnumLandingDegradedReason,
+    EnumLandingDraftStep,
     EnumLandingEngine,
     EnumLandingLandSkipReason,
     EnumLandingMemberEligibility,
@@ -145,6 +146,7 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing impor
     EnumLandingRefUpdateKind,
     EnumLandingResultKind,
     EnumLandingSuspension,
+    EnumLandingWholeTestsState,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_decision import (
     BRIEF_INSTRUCTIONS,
@@ -161,6 +163,9 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_deci
     ModelLandingRequiredUnread,
     ModelLandingViolation,
     ModelLandingWorkerBrief,
+)
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_draft_step import (
+    ModelLandingDraftStep,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_exhaustion_owner import (
     ModelLandingExhaustionOwner,
@@ -314,6 +319,7 @@ class _Tick:
     non_required_red: tuple[ModelLandingNonRequiredRed, ...] = ()
     required_unread: tuple[ModelLandingRequiredUnread, ...] = ()
     blocked_holds: list[ModelLandingBlockedHold] = field(default_factory=list)
+    draft_steps: list[ModelLandingDraftStep] = field(default_factory=list)
 
     def lifted(self, lease: ModelLandingLease) -> ModelLandingLease:
         """The lease payload with its deadline, revoked flag and recorded result read from the lease table.
@@ -2393,6 +2399,97 @@ def _unworked_past_bound(t: _Tick, p: ModelLandingPrFacts) -> bool:
     )
 
 
+def _next_draft_step(p: ModelLandingPrFacts) -> EnumLandingDraftStep | None:
+    """The one step a draft's present head still owes, or None: done, running, red or not read."""
+    tests = p.whole_tests
+    if tests is not None and tests.state is EnumLandingWholeTestsState.RUNNING:
+        return None
+    if p.merge_state is EnumLandingMergeState.CONFLICTING:
+        return EnumLandingDraftStep.JOIN_BASE
+    if p.lab_line is None or p.lab_line.named_head == p.head_sha or tests is None:
+        return None
+    state = (
+        tests.state
+        if tests.head_sha == p.head_sha
+        else EnumLandingWholeTestsState.NOT_RUN
+    )
+    if state is EnumLandingWholeTestsState.PASSED:
+        return EnumLandingDraftStep.LAB_LINE
+    if state is EnumLandingWholeTestsState.FAILED:
+        return None
+    if p.lacks_base_head or p.merge_state is EnumLandingMergeState.BEHIND:
+        return EnumLandingDraftStep.JOIN_BASE
+    return EnumLandingDraftStep.WHOLE_TESTS
+
+
+def _draft_step_done(p: ModelLandingPrFacts, step: EnumLandingDraftStep) -> bool:
+    """Whether this head's reads show ``step`` done. A join is done only by a new head."""
+    if step is EnumLandingDraftStep.WHOLE_TESTS:
+        tests = p.whole_tests
+        return (
+            tests is not None
+            and tests.head_sha == p.head_sha
+            and tests.state
+            in (EnumLandingWholeTestsState.PASSED, EnumLandingWholeTestsState.FAILED)
+        )
+    if step is EnumLandingDraftStep.LAB_LINE:
+        return p.lab_line is not None and p.lab_line.named_head == p.head_sha
+    return False
+
+
+def _plan_draft_step(
+    t: _Tick,
+    p: ModelLandingPrFacts,
+    suspensions: tuple[EnumLandingSuspension, ...],
+) -> None:
+    """OMN-27838: one next step for a draft a second lane accepted at this head.
+
+    The draft itself is the only suspension allowed: a hold, do-not-land, a
+    lane's claim or a gate plans nothing, as do a lease, a fixer HOLD, a
+    collaborator, an open parent and a repository that drains. A planned step
+    counts as running until the reads show it done or a lease's time ends, so
+    no second step is planned beside it. Nothing here marks ready or merges.
+    """
+    repo = repo_of(p.pr)
+    if (
+        suspensions != (EnumLandingSuspension.DRAFT,)
+        or p.collaborator
+        or p.open_parents
+        or p.pr in t.leases
+        or t.held(repo, p.pr)
+        or repo in t.draining
+        or repo in t.observe
+        or p.reading_accepted_head != p.head_sha
+    ):
+        return
+    step = _next_draft_step(p)
+    if step is None:
+        return
+    rec = t.record_of(p.pr)
+    if (
+        rec.draft_step is not None
+        and rec.draft_step_at is not None
+        and rec.draft_step_head == p.head_sha
+        and not _draft_step_done(p, rec.draft_step)
+        and t.now < rec.draft_step_at + timedelta(seconds=t.facts.policy.lease_seconds)
+    ):
+        return
+    t.put_record(p.pr, draft_step=step, draft_step_head=p.head_sha, draft_step_at=t.now)
+    t.draft_steps.append(ModelLandingDraftStep(pr=p.pr, head_sha=p.head_sha, step=step))
+    # A conflicting head takes no branch update: its join is the heal node's.
+    if (
+        step is EnumLandingDraftStep.JOIN_BASE
+        and p.merge_state is not EnumLandingMergeState.CONFLICTING
+    ):
+        t.emit(
+            ModelLandingAction(
+                kind=EnumLandingActionKind.UPDATE_BRANCH,
+                subject=p.pr,
+                head_sha=p.head_sha,
+            )
+        )
+
+
 def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
     if p.state is not EnumLandingPrState.OPEN:
         return
@@ -2411,6 +2508,7 @@ def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
     ):
         _update_behind(t, p, t.record_of(p.pr))
     if suspensions or p.collaborator:
+        _plan_draft_step(t, p, suspensions)
         t.skips[p.pr] = _held_reason(suspensions)
         return
     pr = p.pr
@@ -2826,6 +2924,7 @@ def _decision(
         non_required_red=t.non_required_red,
         required_contexts_unread=t.required_unread,
         blocked_holds=tuple(t.blocked_holds),
+        draft_steps=tuple(sorted(t.draft_steps, key=lambda s: s.pr)),
         next_state=next_state,
     )
 

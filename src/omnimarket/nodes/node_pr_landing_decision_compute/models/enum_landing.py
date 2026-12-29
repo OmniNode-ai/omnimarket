@@ -358,6 +358,26 @@ class EnumLandingActionKind(StrEnum):
     FILE_CAUSE_TICKET = "file_cause_ticket"
 
 
+class EnumLandingDraftStep(StrEnum):
+    """The next step of a draft a second lane accepted at its head (OMN-27838).
+
+    Never the ready mark and never the merge: neither is a member.
+    """
+
+    JOIN_BASE = "join_base"
+    WHOLE_TESTS = "whole_tests"
+    LAB_LINE = "lab_line"
+
+
+class EnumLandingWholeTestsState(StrEnum):
+    """The whole test run of one head, as the collector read it."""
+
+    NOT_RUN = "not_run"
+    RUNNING = "running"
+    PASSED = "passed"
+    FAILED = "failed"
+
+
 class EnumLandingRebuildStatus(StrEnum):
     """A rebuild request's record (R2). ``exhausted`` is ``rebuild_exhausted``."""
 
@@ -426,6 +446,7 @@ __all__: list[str] = [
     "EnumLandingCi",
     "EnumLandingCompanionVerdict",
     "EnumLandingDegradedReason",
+    "EnumLandingDraftStep",
     "EnumLandingEngine",
     "EnumLandingExternalBlockerKind",
     "EnumLandingGateReason",
@@ -442,4 +463,5 @@ __all__: list[str] = [
     "EnumLandingRefUpdateKind",
     "EnumLandingResultKind",
     "EnumLandingSuspension",
+    "EnumLandingWholeTestsState",
 ]
