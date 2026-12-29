@@ -66,6 +66,9 @@ BACKEND = "byok-gemini"
 URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 KEY_REF = "cred_test_gemini_omn28736"
 TENANT = "a0ea038d-8538-494c-b004-4ceaf9677fac"
+#: The made-up key of every call. Its form is no provider's, so only the exact value
+#: tells that it is a key.
+KEY = "acme.customer.41f7c2d9e0"
 
 NOT_OFFERED = (
     "provider_model_not_found: This model is no longer available to new users."
@@ -120,7 +123,7 @@ def _through_the_call_step(
         )
     with (
         patch.object(call_step.httpx, "Client", client),
-        patch.object(call_step, "_resolve_api_key", return_value="not-a-real-key"),
+        patch.object(call_step, "_resolve_api_key", return_value=KEY),
     ):
         return call_step.HandlerInferenceIntent().handle(call)
 
@@ -568,8 +571,19 @@ def test_a_word_in_an_error_inside_a_200_does_not_make_a_refused_key(
         _in_a_200("Incorrect API key provided: test."),
         _in_a_200("User not found.", metadata={"error_type": "authentication"}),
         _in_a_200("invalid x-api-key", type="authentication_error"),
+        # Only the type says it. "rate" stands in the first sentence by chance.
+        _in_a_200("Failed to generate a session", type="authentication_error"),
+        _in_a_200("Denied.", type="invalid_api_key"),
     ],
-    ids=["401", "google", "openai", "openrouter type", "anthropic type"],
+    ids=[
+        "401",
+        "google",
+        "openai",
+        "openrouter type",
+        "anthropic type",
+        "only the type",
+        "only openai's type",
+    ],
 )
 def test_a_refused_key_inside_a_200_ends_after_one_call(error: Answered) -> None:
     run = _Run(("a", "b"), _always(a=error, b=ANSWER))
@@ -672,6 +686,7 @@ _ZAI = (
     _error(401, "Authentication Failed", code="1000"),
     _error(429, "The service may be temporarily overloaded", code="1305"),
     _error(429, "Your current subscription plan does not yet include", code="1311"),
+    _error(400, "Unknown Model, please check the model code.", code="1211"),
 )
 _ANTHROPIC = (
     _error(401, "invalid x-api-key", type="authentication_error"),
@@ -730,6 +745,95 @@ def test_every_provider_is_treated_the_same(backend: str) -> None:
         assert run.called == ["a", "b"]
         assert run.ended is not None
         assert "a: not offered to this key; b: not" in run.ended.failure_reason
+
+
+#: What a LiteLLM server says when a good key may not use one model (its v1.115.1, file
+#: litellm/proxy/auth/model_access_denied.py, read 2026-12-30). It is a common server
+#: behind OpenAI-Compatible. "API key" and "invalid" stand in it, but not about the key.
+LITELLM_DENIES = (
+    "The requested model 'a' is not available for this API key, or the model name is "
+    "invalid. Check the models available to you and try again."
+)
+
+
+@pytest.mark.parametrize(
+    "answered",
+    [
+        _error(403, LITELLM_DENIES, type="key_model_access_denied", code="403"),
+        _error(
+            401,
+            "key not allowed to access model. This key can only access models=['b']",
+            type="key_model_access_denied",
+            code="401",
+        ),
+        _error(403, LITELLM_DENIES, type="auth_error", code="403"),
+        _in_a_200(LITELLM_DENIES, type="key_model_access_denied", code="403"),
+        *(
+            _error(403, "Not in the allowed models.", type=f"{who}_model_access_denied")
+            for who in ("team", "user", "customer", "org", "project", "agent")
+        ),
+    ],
+    ids=[
+        "403",
+        "401",
+        "only the sentence",
+        "inside a 200",
+        "team",
+        "user",
+        "customer",
+        "org",
+        "project",
+        "agent",
+    ],
+)
+def test_a_good_key_goes_on_when_litellm_denies_one_model(answered: Answered) -> None:
+    compatible = "byok-openai-compatible"
+    run = _Run(("a", "b"), _always(a=answered, b=ANSWER), backend=compatible)
+    none = _Run(("a", "b"), _always(a=answered, b=answered), backend=compatible)
+
+    assert (run.called, run.answered_by) == (["a", "b"], "b")
+    assert none.called == ["a", "b"]
+    assert none.ended is not None
+    assert "a: not offered to this key; b: not" in none.ended.failure_reason
+
+
+@pytest.mark.parametrize(
+    "answered",
+    [
+        _in_a_200(f"Unknown key {KEY}", code=400),
+        _in_a_200(f"Unknown key {KEY}"),
+        _in_a_200(f"Unknown key {KEY}", code=401),
+        _error(400, f"Unknown key {KEY}"),
+    ],
+    ids=["400 inside a 200", "no code", "401 inside a 200", "400"],
+)
+def test_the_key_that_was_sent_is_never_shown(
+    answered: Answered, caplog: pytest.LogCaptureFixture
+) -> None:
+    run = _Run(("a", "b"), _always(a=answered, b=answered))
+
+    assert run.ended is not None
+    assert KEY not in run.ended.model_dump_json()
+    assert "HandlerInferenceIntent failed" in caplog.text
+    assert KEY not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "answered",
+    [
+        _error(403, "You are out of credits", code="model_not_found"),
+        _error(429, "Insufficient balance or no resource package. Please recharge."),
+    ],
+    ids=["with the code of a model", "only z.ai's sentence"],
+)
+def test_an_empty_balance_ends_the_task_whatever_stands_beside_it(
+    answered: Answered,
+) -> None:
+    run = _Run(("a", "b"), _always(a=answered, b=ANSWER), backend="byok-glm-general")
+
+    assert run.called == ["a"]
+    assert run.ended is not None
+    assert "not offered" not in run.ended.failure_reason
 
 
 def test_a_403_that_names_no_model_still_ends_after_one_call() -> None:

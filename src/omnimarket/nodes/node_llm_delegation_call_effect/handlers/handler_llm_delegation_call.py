@@ -1653,6 +1653,11 @@ class HandlerLlmDelegationCall:
         # conflated (live: correlation c1838c39, 2026-09-12T19:11:59Z).
         provider_error = provider_error_from_body(response_json)
         if provider_error is not None:
+            # OMN-28736: a server can repeat the key, whatever form it has.
+            error_text = scrub_secrets(
+                provider_error.as_error_message(),
+                secrets_from_headers(outbound_headers),
+            )
             # OMN-20154: an aggregator's in-body refusal is a provider call
             # like any other; a rate-limit class inside a 200 is classified
             # as the 429 it is.
@@ -1661,7 +1666,7 @@ class HandlerLlmDelegationCall:
                 endpoint_url,
                 succeeded=False,
                 latency_ms=latency_ms,
-                error_message=provider_error.as_error_message(),
+                error_message=error_text,
                 http_status=(
                     429
                     if provider_error.failure_class
@@ -1673,7 +1678,7 @@ class HandlerLlmDelegationCall:
             return self._failure_result(
                 request,
                 provider_error.failure_class,
-                provider_error.as_error_message(),
+                error_text,
                 quota_observation=observation,
                 secret_source=secret_source,
             )

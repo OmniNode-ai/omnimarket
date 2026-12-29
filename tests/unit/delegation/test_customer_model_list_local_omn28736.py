@@ -24,6 +24,9 @@ from omnimarket.inference.secret_store_resolver import (
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
     ModelDelegateSkillResponse,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+    port_local_delegation_dispatch as port,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     handler_llm_delegation_call as effect,
 )
@@ -85,6 +88,7 @@ async def _run(
     statuses: list[Any],
     models: tuple[str, ...] = (FIRST, SECOND, THIRD),
     provider_name: str = "openrouter",
+    key: str = KEY,
 ) -> tuple[ModelDelegateSkillResponse, FakeProvider]:
     _bind_effect(monkeypatch, [])
     provider = _Provider(statuses)
@@ -97,7 +101,7 @@ async def _run(
     )
     credentials.register_local_byok_credential(
         provider_name,
-        KEY,
+        key,
         models=models,
         model_chosen_by="customer",
         db_path=db_path,
@@ -242,7 +246,25 @@ def _error(message: str, **error: object) -> dict[str, Any]:
         ("openai", (403, _error("Project p may not use it", code="model_not_found"))),
         ("openrouter", (403, _error("This model is not available in your region."))),
         ("glm", (429, _error("Your plan does not yet include it", code="1311"))),
+        ("glm", (400, _error("Unknown Model", code="1211"))),
+        # A LiteLLM server and a good key. "API key" and "invalid" are not about the key.
+        (
+            "openrouter",
+            (
+                403,
+                _error(
+                    "The requested model 'a' is not available for this API key, or the "
+                    "model name is invalid.",
+                    type="key_model_access_denied",
+                ),
+            ),
+        ),
+        (
+            "openrouter",
+            (401, _error("key not allowed", type="key_model_access_denied")),
+        ),
     ],
+    ids=["openai", "openrouter", "z.ai plan", "z.ai", "litellm 403", "litellm 401"],
 )
 async def test_a_model_this_key_may_not_use_is_passed_by(
     monkeypatch: pytest.MonkeyPatch,
@@ -282,3 +304,41 @@ async def test_a_word_in_an_error_inside_a_200_does_not_make_a_refused_key(
     _, provider = await _run(monkeypatch, tmp_path, [busy, 200, 200, 200], (FIRST,))
 
     assert _on_the_key(provider)[:2] == [FIRST, FIRST]
+
+
+#: A made-up key whose form is no provider's, so only the exact value tells it.
+UNKNOWN_FORM = "acme.customer.41f7c2d9e0"
+
+
+@pytest.mark.parametrize(
+    "answered",
+    [
+        (200, _error(f"Unknown key {UNKNOWN_FORM}", code=400)),
+        (200, _error(f"Unknown key {UNKNOWN_FORM}")),
+        (200, _error(f"Unknown key {UNKNOWN_FORM}", code=401)),
+        (400, _error(f"Unknown key {UNKNOWN_FORM}")),
+    ],
+    ids=["400 inside a 200", "no code", "401 inside a 200", "400"],
+)
+async def test_the_key_that_was_sent_is_never_shown(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    answered: Answered,
+) -> None:
+    recorded: list[str] = []
+    monkeypatch.setattr(
+        port.EmitEffectQuotaObservationSink,
+        "emit",
+        lambda _self, seen: recorded.append(seen.model_dump_json()),
+    )
+    response, provider = await _run(
+        monkeypatch, tmp_path, [answered] * 9, (FIRST,), key=UNKNOWN_FORM
+    )
+
+    assert response.status == "failed"
+    assert set(_on_the_key(provider)) == {FIRST}
+    assert UNKNOWN_FORM not in response.model_dump_json()
+    assert UNKNOWN_FORM not in caplog.text
+    assert recorded
+    assert UNKNOWN_FORM not in "".join(recorded)

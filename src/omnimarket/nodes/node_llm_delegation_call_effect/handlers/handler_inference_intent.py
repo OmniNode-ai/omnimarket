@@ -1462,7 +1462,10 @@ class HandlerInferenceIntent:
         provider_error = provider_error_from_body(data)
         if provider_error is not None:
             raise InferenceUsageError(
-                provider_error.as_error_message(),
+                # OMN-28736: a server can repeat the key, whatever form it has.
+                scrub_secrets(
+                    provider_error.as_error_message(), secrets_from_headers(headers)
+                ),
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,

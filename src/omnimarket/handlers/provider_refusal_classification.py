@@ -136,6 +136,23 @@ _MODEL_NOT_OFFERED_CODES: frozenset[str] = frozenset(
 _MODEL_NOT_OFFERED_TEXT: re.Pattern[str] = re.compile(
     r"this model is not available in your region", re.IGNORECASE
 )
+#: How a LiteLLM server says it, with a 403 and in older releases with a 401 (its
+#: v1.115.1, litellm/proxy/_types.py and auth/model_access_denied.py, read 2026-12-30).
+#: Its sentence also has "API key" and "invalid" in it, but the key is good.
+_LITELLM_MODEL_DENIED_TYPES: frozenset[str] = frozenset(
+    {
+        "key_model_access_denied",
+        "team_model_access_denied",
+        "user_model_access_denied",
+        "customer_model_access_denied",
+        "org_model_access_denied",
+        "project_model_access_denied",
+        "agent_model_access_denied",
+    }
+)
+_LITELLM_MODEL_DENIED_TEXT: re.Pattern[str] = re.compile(
+    r"is not available for this api key, or the model name is invalid", re.IGNORECASE
+)
 #: How an error inside a 200 says that the key itself is refused, read in its type and
 #: its message: the type of OpenRouter, of Anthropic and Reflection, or of OpenAI, or one
 #: of the sentences above. A word such as "key" is not enough (OMN-28736).
@@ -155,6 +172,12 @@ _KIND_RULES: tuple[
         frozenset({400, 403, 429}),
         _MODEL_NOT_OFFERED_CODES,
         _MODEL_NOT_OFFERED_TEXT,
+    ),
+    (
+        "not_offered",
+        frozenset({401, 403}),
+        _LITELLM_MODEL_DENIED_TYPES,
+        _LITELLM_MODEL_DENIED_TEXT,
     ),
     ("suspended", frozenset({403}), _SUSPENDED_CODES, None),
     ("subscription", frozenset({403}), _SUBSCRIPTION_CODES, _SUBSCRIPTION_TEXT),
