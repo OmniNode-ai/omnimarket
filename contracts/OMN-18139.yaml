@@ -7,9 +7,9 @@ title: "The delegation writer stores a shadow comparison under the tenant its en
 summary: >-
   The shadow-comparison write resolved no tenant and always stamped the house tenant. It now resolves the envelope tenant
   through the registry, stamps the house tenant only when the envelope records none, and refuses a tenant the registry does
-  not know. AC1, AC4, AC7 and AC8 were delivered by earlier pull requests and are bound here to their tests. AC3 is a ruling,
-  AC5 a staging readback and AC6 pull request wording, so none of the three is listed.
-delivers: [AC1, AC2, AC4, AC7, AC8]
+  not know. Only AC2 is delivered here. AC1, AC4, AC7 and AC8 were delivered by earlier pull requests, so their tests also
+  pass without this change and cannot prove it. AC3 is a ruling, AC5 a staging readback and AC6 pull request wording.
+delivers: [AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,19 +17,8 @@ requirements:
   - id: req-omn18139-tenant-uuid-never-slug
     statement: The delegation writer passes a canonical tenant UUID to the adapter, never a slug.
     acceptance:
-      - id: AC1
-        statement: "AC1: the real handler through the real adapter writes under FORCE ROW LEVEL SECURITY with a UUID tenant -- falsifier: uv run pytest tests/test_omn18139_real_postgres_tenant_guc_representation.py -q"
       - id: AC2
         statement: "AC2: the shadow comparison is stored under the registered envelope tenant, under the house tenant when there is none, and an unknown tenant raises and writes nothing -- falsifier: uv run pytest tests/test_omn18693_delegation_shadow_migration_real_postgres.py -q"
-      - id: AC4
-        statement: "AC4: no adapter call without a tenant reads a relation whose policy casts the tenant setting -- falsifier: uv run pytest tests/test_omn18139_tenant_guc_call_site_ratchet.py -q"
-  - id: req-omn18139-tenant-partition
-    statement: No path stamps a tenant nobody recorded, and the tenant partition reaches the snapshot.
-    acceptance:
-      - id: AC7
-        statement: "AC7: a quality verdict with no recorded tenant is refused to the dead-letter topic and never stamped with the house tenant -- falsifier: uv run pytest tests/test_omn18139_verdict_tenant_and_snapshot_partition.py -q"
-      - id: AC8
-        statement: "AC8: the tenant joins the grain in the declared aggregate key and stamps the snapshot header -- falsifier: uv run pytest tests/test_omn18139_verdict_tenant_and_snapshot_partition.py -q"
 evidence_requirements:
   - kind: tests
     description: The shadow-comparison cases pass on real PostgreSQL 16 at the pushed head.
@@ -39,14 +28,6 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: dod-omn18139-ac1-tenant-guc-representation
-    description: "AC1: the real handler and adapter against a provisioned Postgres with row security forced."
-    source: manual
-    binds_ac: [AC1]
-    checks:
-      - check_type: test_passes
-        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_omn18139_real_postgres_tenant_guc_representation.py -q --no-cov -p no:randomly
-        cwd: .
   - id: dod-omn18139-ac2-shadow-tenant
     description: "AC2: registered, absent and unknown tenants on the shadow write, on a native PostgreSQL 16 cluster. The registered and unknown cases fail at the merge base."
     source: manual
@@ -54,22 +35,6 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_omn18693_delegation_shadow_migration_real_postgres.py -q --no-cov -p no:randomly
-        cwd: .
-  - id: dod-omn18139-ac4-untenanted-call-ratchet
-    description: "AC4: the call-site ratchet over every adapter call."
-    source: manual
-    binds_ac: [AC4]
-    checks:
-      - check_type: test_passes
-        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_omn18139_tenant_guc_call_site_ratchet.py -q --no-cov -p no:randomly
-        cwd: .
-  - id: dod-omn18139-ac7-ac8-verdict-and-snapshot
-    description: "AC7 and AC8: the verdict refusal and the per-tenant snapshot key."
-    source: manual
-    binds_ac: [AC7, AC8]
-    checks:
-      - check_type: test_passes
-        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_omn18139_verdict_tenant_and_snapshot_partition.py -q --no-cov -p no:randomly
         cwd: .
   - id: dod-omn18139-integration-proof
     description: "On a lab host at the pushed sha, the shadow cases run through the lab work unit. It binds no criterion."
