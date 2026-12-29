@@ -21,15 +21,16 @@ lifecycle: experimental
 node_type: "EFFECT_GENERIC"
 contract_version:
   major: 0
-  minor: 1
+  minor: 2
   patch: 0
 node_version:
   major: 0
-  minor: 1
+  minor: 2
   patch: 0
 description: >
   Starts, probes and reaps the per-repository lab prover of the landing pass over
-  an injected port, and records each prover's result in the lab state it returns.
+  an injected port, and records each prover's result in the lab state it returns. An accepted draft's planned
+  whole test run or Lab line step joins its repository's prover job, naming the step (OMN-27838).
 input_model:
   name: "ModelLandingLabProverRequest"
   module: "omnimarket.nodes.node_pr_landing_lab_prover_effect.models.model_landing_lab_prover"

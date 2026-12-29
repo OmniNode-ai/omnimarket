@@ -33,6 +33,11 @@ class ModelLandingDraftStep(BaseModel):
     pr: str = Field(..., pattern=PR_KEY_PATTERN)
     head_sha: str = Field(..., pattern=SHA_PATTERN)
     step: EnumLandingDraftStep
+    base_conflict: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+        description="The head conflicts with its base: the join is a merge the heal node makes, not a branch update.",
+    )
 
 
 __all__ = ["ModelLandingDraftStep", "ModelLandingWholeTestsFact"]

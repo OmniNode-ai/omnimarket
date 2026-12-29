@@ -20,6 +20,10 @@ from typing import Any, Protocol, runtime_checkable
 
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 
+from omnimarket.models.landing_decision import (
+    EnumLandingDraftStep,
+    ModelLandingDraftStep,
+)
 from omnimarket.nodes.node_pr_landing_lab_prover_effect.models.model_landing_lab_prover import (
     ModelLabOutcome,
     ModelLandingLabProverRequest,
@@ -133,6 +137,42 @@ def candidates(
             }
         )
     out.sort(key=lambda c: (c["created_at"], c["pr"]))
+    return out
+
+
+def draft_candidates(
+    steps: Iterable[ModelLandingDraftStep],
+    repo: str,
+    st: Mapping[str, Any],
+    passed: Mapping[str, Collection[str]] | None = None,
+) -> list[dict[str, Any]]:
+    """The accepted drafts of ``repo`` owed a whole test run or a Lab line (OMN-27838).
+
+    A recorded FAIL or a live backoff holds either step; a recorded PASS holds the test run only, since the Lab
+    line is what follows it. A conflicting join is the heal node's and is never a candidate here."""
+    out: list[dict[str, Any]] = []
+    for s in steps:
+        short = s.pr.partition("/")[2]
+        if short.partition("#")[0] != repo or s.step is EnumLandingDraftStep.JOIN_BASE:
+            continue
+        k = key_of(short, s.head_sha)
+        if k in st["fails"] or k in st["backoff"]:
+            continue
+        if s.step is EnumLandingDraftStep.WHOLE_TESTS and (
+            k in st.get("passes", {})
+            or any(s.head_sha.startswith(x) for x in (passed or {}).get(short, ()))
+        ):
+            continue
+        out.append(
+            {
+                "pr": int(short.partition("#")[2]),
+                "short": short,
+                "head": s.head_sha,
+                "created_at": "",
+                "step": s.step.value,
+            }
+        )
+    out.sort(key=lambda c: c["pr"])
     return out
 
 
@@ -265,7 +305,10 @@ class HandlerPrLandingLabProver:
         for repo in request.lab_repos:
             if repo in st["leases"] or repo in skip:
                 continue
-            cands = candidates(prs, repo, st, pending, queued, passed)
+            cands = [
+                *candidates(prs, repo, st, pending, queued, passed),
+                *draft_candidates(request.draft_steps, repo, st, passed),
+            ]
             if not cands:
                 continue
             for c in cands:  # the planner proves a risky or lab:solo PR alone

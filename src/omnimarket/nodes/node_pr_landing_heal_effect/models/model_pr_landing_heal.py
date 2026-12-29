@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.landing_decision import ModelLandingDraftStep
+
 
 class ModelHealSettings(BaseModel):
     """The heal knobs, resolved by the caller from the settings store (never from the process environment)."""
@@ -82,6 +84,13 @@ class ModelPrLandingHealRequest(BaseModel):
     )
     leased: tuple[str, ...] = Field(
         default=(), description="Subjects a landing worker holds a lease on."
+    )
+    draft_steps: tuple[ModelLandingDraftStep, ...] = Field(
+        default=(),
+        description=(
+            "The decision's planned draft steps (OMN-27838). A join of a conflicting head is a target too; "
+            "head_refs and bases name it as for any target."
+        ),
     )
     settings: ModelHealSettings = Field(default_factory=ModelHealSettings)
     state: ModelHealState = Field(

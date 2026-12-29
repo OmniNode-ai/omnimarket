@@ -12,6 +12,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.landing_decision import ModelLandingDraftStep
+
 
 class ModelLandingLabProverRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -28,6 +30,13 @@ class ModelLandingLabProverRequest(BaseModel):
     passed: dict[str, list[str]] = Field(default_factory=dict)
     labels: dict[str, list[str]] = Field(default_factory=dict)
     skip_repos: list[str] = Field(default_factory=list)
+    draft_steps: tuple[ModelLandingDraftStep, ...] = Field(
+        default=(),
+        description=(
+            "The decision's planned draft steps (OMN-27838). The whole test run and Lab line steps join their "
+            "repository's prover job, each naming its step."
+        ),
+    )
 
 
 class ModelLabOutcome(BaseModel):

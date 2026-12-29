@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 name: node_pr_landing_heal_effect
-version: 1.0.0
+version: 1.1.0
 description: Heal conflicted product PRs whose only conflicts are their ticket contracts, over the ticket contract merge.
 pack: pr_lifecycle
 node_role: effect

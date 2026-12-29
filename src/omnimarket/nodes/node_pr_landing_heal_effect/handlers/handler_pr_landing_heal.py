@@ -22,6 +22,7 @@ from typing import Any, Protocol
 
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 
+from omnimarket.models.landing_decision import EnumLandingDraftStep
 from omnimarket.models.model_contract_heal_conflict import (
     HOOKS_KILLED,
     ConflictedFile,
@@ -85,6 +86,15 @@ class HandlerPrLandingHeal:
     def handle(self, request: ModelPrLandingHealRequest) -> ModelPrLandingHealResult:
         if request.operation != "contract_heal":
             raise ValueError(f"unsupported landing heal operation: {request.operation}")
+        joins = {
+            s.pr.partition("/")[2]: s.head_sha
+            for s in request.draft_steps
+            if s.step is EnumLandingDraftStep.JOIN_BASE and s.base_conflict
+        }
+        if joins:
+            request = request.model_copy(
+                update={"targets": {**request.targets, **joins}}
+            )
         state = request.state.model_copy(deep=True)
         settings = request.settings
         state.memo = {s: e for s, e in state.memo.items() if s in request.targets}

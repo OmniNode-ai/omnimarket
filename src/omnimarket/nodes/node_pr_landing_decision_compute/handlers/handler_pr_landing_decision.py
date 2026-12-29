@@ -2475,12 +2475,14 @@ def _plan_draft_step(
     ):
         return
     t.put_record(p.pr, draft_step=step, draft_step_head=p.head_sha, draft_step_at=t.now)
-    t.draft_steps.append(ModelLandingDraftStep(pr=p.pr, head_sha=p.head_sha, step=step))
+    conflict = p.merge_state is EnumLandingMergeState.CONFLICTING
+    t.draft_steps.append(
+        ModelLandingDraftStep(
+            pr=p.pr, head_sha=p.head_sha, step=step, base_conflict=conflict
+        )
+    )
     # A conflicting head takes no branch update: its join is the heal node's.
-    if (
-        step is EnumLandingDraftStep.JOIN_BASE
-        and p.merge_state is not EnumLandingMergeState.CONFLICTING
-    ):
+    if step is EnumLandingDraftStep.JOIN_BASE and not conflict:
         t.emit(
             ModelLandingAction(
                 kind=EnumLandingActionKind.UPDATE_BRANCH,

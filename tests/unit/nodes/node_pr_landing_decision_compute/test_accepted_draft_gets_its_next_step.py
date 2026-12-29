@@ -250,3 +250,99 @@ def test_a_new_head_is_not_held_by_the_old_head_step() -> None:
         reading_accepted_head=OLD_HEAD,
     )
     assert _steps(moved) == [(PR, OLD_HEAD, "whole_tests")]
+
+
+@pytest.mark.parametrize(
+    "over",
+    [{}, {"whole_tests": {"head_sha": HEAD, "state": "passed"}}],
+)
+def test_only_the_join_step_updates_the_branch(over: dict[str, Any]) -> None:
+    decision = _decide(**over)
+    assert decision.draft_steps
+    assert not decision.actions
+
+
+def test_a_planned_join_is_not_done_until_the_head_moves() -> None:
+    first = _decide(lacks_base_head=True)
+    again = _again(first, after=timedelta(minutes=5), lacks_base_head=True)
+    assert not again.draft_steps
+    assert not again.actions
+
+
+def test_an_old_heads_passed_run_does_not_finish_the_planned_run() -> None:
+    first = _decide()
+    again = _again(
+        first,
+        after=timedelta(minutes=5),
+        whole_tests={"head_sha": OLD_HEAD, "state": "passed"},
+    )
+    assert not again.draft_steps
+
+
+def test_a_failed_run_ends_the_run_step_and_lets_the_conflict_join_follow() -> None:
+    first = _decide()
+    then = _again(
+        first,
+        after=timedelta(minutes=5),
+        whole_tests={"head_sha": HEAD, "state": "failed"},
+        merge_state="conflicting",
+    )
+    assert _steps(then) == [(PR, HEAD, "join_base")]
+
+
+def test_a_posted_lab_line_ends_the_line_step_and_lets_the_conflict_join_follow() -> (
+    None
+):
+    passed = {"head_sha": HEAD, "state": "passed"}
+    first = _decide(whole_tests=passed)
+    then = _again(
+        first,
+        after=timedelta(minutes=5),
+        whole_tests=passed,
+        lab_line={"named_head": HEAD},
+        merge_state="conflicting",
+    )
+    assert _steps(then) == [(PR, HEAD, "join_base")]
+
+
+def test_a_change_under_a_live_lease_gets_no_step() -> None:
+    lease = {
+        "pr": PR,
+        "lease_id": 1,
+        "brief_class": "real_red",
+        "engine": "codex_high",
+        "dispatched_at": "2026-12-29T06:59:00Z",
+        "deadline_at": "2026-12-29T09:00:00Z",
+        "dispatch_head": HEAD,
+        "seen_heads": [HEAD],
+        "last_seen_head": HEAD,
+    }
+    assert not _decide(
+        state={"last_tick": 4, "records": [], "leases": [lease], "next_lease_id": 2}
+    ).draft_steps
+
+
+def test_a_repository_draining_beside_a_live_lease_gets_no_step() -> None:
+    lease = {
+        "pr": f"{REPO}#7002",
+        "lease_id": 1,
+        "brief_class": "real_red",
+        "engine": "codex_high",
+        "dispatched_at": "2026-12-29T06:59:00Z",
+        "deadline_at": "2026-12-29T09:00:00Z",
+        "dispatch_head": HEAD,
+        "seen_heads": [HEAD],
+        "last_seen_head": HEAD,
+    }
+    decision = _decide(
+        state={"last_tick": 4, "records": [], "leases": [lease], "next_lease_id": 2},
+        facts={"drain_requested": [REPO]},
+    )
+    assert not decision.draft_steps
+
+
+def test_an_observe_only_repository_gets_no_step() -> None:
+    decision = _decide(
+        state={"last_tick": 4, "records": [], "observe_only_repos": [REPO]}
+    )
+    assert not decision.draft_steps

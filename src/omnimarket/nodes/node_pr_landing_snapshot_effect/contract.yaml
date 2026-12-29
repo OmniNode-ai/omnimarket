@@ -14,11 +14,11 @@ lifecycle: experimental
 node_type: "EFFECT_GENERIC"
 contract_version:
   major: 0
-  minor: 1
+  minor: 2
   patch: 0
 node_version:
   major: 0
-  minor: 1
+  minor: 2
   patch: 0
 description: >
   Landing snapshot step. Reads one tick's facts from the declared facts source,
@@ -35,7 +35,10 @@ description: >
   OMN-22921); a controller tick still open or stale, or a sidecar unread, records nothing. The record is published
   first and journaled only once the broker accepted it: a refused publish ends in the typed failed event
   publish_failed and leaves no journal row, and a record over the overlay's record_max_bytes ends in record_too_large
-  without being offered to the broker. An unread, mismatched or already
+  without being offered to the broker. For each open draft it also fills the
+  accepted head, when the ticket contract at the head in the local clone carries a second lane's acceptance of
+  every delivered label, and the whole test run as the lab prover's state records it (OMN-27838); a read not made
+  leaves the fact unread. An unread, mismatched or already
   recorded tick ends in the typed failed event and replaces no earlier record.
 runtime_profiles:
   - effects
