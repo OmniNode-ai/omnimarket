@@ -19,6 +19,7 @@ import pytest
 from pydantic import ValidationError
 
 from omnimarket.handlers.ticket_read_copies import TicketReadCopies
+from omnimarket.models.ticket_rate_limit import TicketRateLimitedError
 from omnimarket.models.ticket_write_io import (
     ModelTicketWriteCompleted,
     ModelTicketWriteFailed,
@@ -28,6 +29,7 @@ from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
     HandlerCreateTicket,
     ModelCreateTicketRequest,
     ModelTicketGuardDecision,
+    checked_data,
 )
 from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ticket_write import (
     HandlerLinearTicketWriteEffect,
@@ -45,6 +47,7 @@ from tests.nodes.node_create_ticket.linear_ticket_system_fake import (
     edit,
     foreign_issue,
     lost,
+    rate_limited,
 )
 
 pytestmark = [pytest.mark.unit]
@@ -52,7 +55,7 @@ pytestmark = [pytest.mark.unit]
 EXPECTED = {"issue_id": ISSUE_ID, "state_id": "st-review", "assignee_id": OWNER_ID}
 
 # The adapter's own question inside its update that is about no issue: its answer
-# names a state, so there is no issue id to compare.
+# names a state, so another issue cannot stand in it. It has its own cases below.
 ADAPTER_CALLS = frozenset({"GetWorkflowState"})
 
 
@@ -137,16 +140,14 @@ def test_the_judged_ticket_is_written_and_reads_done(system: TicketSystem) -> No
     assert system.gate_runs == 1
     before_write = system.calls[: system.calls.index("UpdateIssue")]
     own = [c for c in before_write if c not in ADAPTER_CALLS]
-    assert own[-1] == "GetTicketSnapshot", "the last read before the write is fresh"
+    assert own[-1] == "GetGuardedLastRead", "the last read before the write is fresh"
 
 
-@pytest.mark.parametrize("at_call", [1, 2])
+@pytest.mark.parametrize("at_call", ["GetTicketSnapshot", "GetGuardedLastRead"])
 def test_a_reassignment_before_a_judged_read_is_refused(
-    system: TicketSystem, at_call: int
+    system: TicketSystem, at_call: str
 ) -> None:
-    system.before[("GetTicketSnapshot", at_call)] = lambda: system.reassign(
-        ("user-other", OWNER_NAME)
-    )
+    system.before[(at_call, 1)] = lambda: system.reassign(("user-other", OWNER_NAME))
     not_written(system, "done_expected_changed")
 
 
@@ -156,7 +157,7 @@ def test_a_move_to_paused_is_refused(system: TicketSystem) -> None:
 
 
 def test_an_assignee_missing_from_the_answer_is_unread(system: TicketSystem) -> None:
-    system.spoil[("GetTicketSnapshot", 2)] = edit(
+    system.spoil[("GetGuardedLastRead", 1)] = edit(
         lambda body: body["data"]["issue"].pop("assignee")
     )
     not_written(system, "done_expected_unread")
@@ -166,11 +167,13 @@ def test_an_assignee_missing_from_the_answer_is_unread(system: TicketSystem) -> 
 def answer_text(**issue: Any) -> str:
     record: dict[str, Any] = {
         "id": ISSUE_ID,
+        "identifier": TICKET,
+        "description": "body",
         "state": {"id": "st-review"},
         "assignee": {"id": OWNER_ID},
     }
     record.update(issue)
-    return json.dumps({"data": {"issue": record}})
+    return json.dumps({"data": {"viewer": {"id": WRITER_ID}, "issue": record}})
 
 
 def verdict(system: TicketSystem, answer: str, **expected: Any) -> str:
@@ -447,7 +450,7 @@ GUARDED_SEQUENCE = [
     "GetWorkflowState",
     "GetIssue",
     "gate",
-    "GetTicketSnapshot",
+    "GetGuardedLastRead",
     "UpdateIssue",
     "GetGuardedStateHistory",
     "GetTicketSnapshot",
@@ -577,7 +580,7 @@ def test_the_one_new_move_by_somebody_else_is_unresolved(system: TicketSystem) -
 def test_a_read_after_the_write_that_no_longer_matches_is_unresolved(
     system: TicketSystem,
 ) -> None:
-    system.before[("GetTicketSnapshot", 3)] = lambda: system.reassign(
+    system.before[("GetTicketSnapshot", 2)] = lambda: system.reassign(
         ("user-other", OWNER_NAME)
     )
     unresolved(system)
@@ -661,7 +664,7 @@ async def test_the_closer_request_with_expected_is_not_written_to_a_paused_ticke
     [
         ("GetWorkflowState", 1, "done_write_not_sent"),
         ("GetIssue", 1, "done_write_not_sent"),
-        ("GetTicketSnapshot", 2, "done_expected_unread"),
+        ("GetGuardedLastRead", 1, "done_expected_unread"),
     ],
     ids=["state-of-the-target", "adapters-own-read", "read-before-the-write"],
 )
@@ -670,3 +673,437 @@ def test_a_lost_answer_before_the_call_is_a_named_refusal(
 ) -> None:
     system.spoil[(call, nth)] = lost
     not_written(system, refusal)
+
+
+# -- every answer is checked against what was asked --------------------------------
+def cut_state(body: Any) -> None:
+    state = body["data"]["workflowState"]
+    del state["name"], state["type"]
+
+
+def another_state(body: Any) -> None:
+    body["data"]["workflowState"] = {
+        "id": "st-paused",
+        "name": "Paused",
+        "type": "started",
+    }
+
+
+@pytest.mark.parametrize("spoilt", [cut_state, another_state], ids=["cut", "other"])
+def test_the_adapters_state_answer_must_be_whole_and_about_the_target(
+    system: TicketSystem, spoilt: Callable[[Any], None]
+) -> None:
+    system.spoil[("GetWorkflowState", 1)] = edit(spoilt)
+    not_written(system, "done_target_unread")
+    assert system.gate_runs == 0
+
+
+@pytest.mark.parametrize("changes", [{"type": "started"}, {"name": "Shipped"}])
+def test_a_state_answer_that_is_not_done_never_passes_the_receipt_gate_by(
+    system: TicketSystem, changes: dict[str, str]
+) -> None:
+    system.spoil[("GetWorkflowState", 1)] = edit(
+        lambda body: body["data"]["workflowState"].update(changes)
+    )
+    not_written(system, "done_target_refused")
+    assert system.gate_runs == 0
+
+
+# -- the target state is read again with the ticket ---------------------------------
+def renamed(system: TicketSystem) -> None:
+    system.states["st-done"]["name"] = "Shipped"
+
+
+def retyped(system: TicketSystem) -> None:
+    system.states["st-done"]["type"] = "started"
+
+
+def second_done(system: TicketSystem) -> None:
+    system.states["st-done-2"] = {
+        "id": "st-done-2",
+        "name": "Done",
+        "type": "completed",
+    }
+
+
+def replaced(system: TicketSystem) -> None:
+    del system.states["st-done"]
+    system.states["st-done-2"] = {
+        "id": "st-done-2",
+        "name": "Done",
+        "type": "completed",
+    }
+
+
+@pytest.mark.parametrize("change", [renamed, retyped, second_done, replaced])
+def test_a_target_state_changed_during_the_gate_is_not_written(
+    system: TicketSystem, change: Callable[[TicketSystem], None]
+) -> None:
+    system.during_gate = lambda: change(system)
+    not_written(system, "done_target_refused")
+    assert system.gate_runs == 1
+
+
+# -- a rate limit at the last read keeps its retry time ----------------------------
+def test_a_rate_limit_at_the_last_read_keeps_its_retry_time(
+    system: TicketSystem,
+) -> None:
+    def limit_the_next_request() -> None:
+        system.next_spoil = rate_limited
+
+    system.during_gate = limit_the_next_request
+    with pytest.raises(TicketRateLimitedError) as caught:
+        writer().handle(request())
+    assert caught.value.retry_at is not None
+    assert system.mutations == []
+    assert system.comments == []
+
+
+# -- the one rule for answers ------------------------------------------------------
+RECORD: dict[str, Any] = {
+    "id": ISSUE_ID,
+    "identifier": TICKET,
+    "title": "t",
+    "description": "b",
+    "state": {"id": "st-review", "name": "In Review", "type": "started"},
+    "assignee": {"id": OWNER_ID},
+}
+MOVED: dict[str, Any] = {
+    **RECORD,
+    "state": {"id": "st-done", "name": "Done", "type": "completed"},
+}
+DONE_STATE = {"id": "st-done", "name": "Done", "type": "completed"}
+WHOLE_ANSWERS: dict[str, tuple[dict[str, object], dict[str, Any]]] = {
+    "query GetTicketSnapshot": (
+        {"id": TICKET},
+        {"viewer": {"id": WRITER_ID}, "issue": RECORD},
+    ),
+    "query GetGuardedLastRead": (
+        {"id": TICKET, "name": "Done"},
+        {"viewer": {"id": WRITER_ID}, "issue": RECORD},
+    ),
+    "query GetIssue": ({"id": ISSUE_ID}, {"issue": RECORD}),
+    "query GetGuardedTargetState": ({}, {"issue": {"id": ISSUE_ID}}),
+    "query GetGuardedStateHistory": ({}, {"issue": {"id": ISSUE_ID}}),
+    "query GetWorkflowState": ({"id": "st-done"}, {"workflowState": DONE_STATE}),
+    "mutation UpdateIssue": (
+        {"id": ISSUE_ID},
+        {"issueUpdate": {"success": True, "issue": MOVED}},
+    ),
+}
+
+
+def rule(query: str, variables: dict[str, object], body: str | None) -> Any:
+    return checked_data(query, variables, body, issue_id=ISSUE_ID, ticket_id=TICKET)
+
+
+@pytest.mark.parametrize("query", list(WHOLE_ANSWERS))
+def test_a_whole_answer_to_what_was_asked_is_used(query: str) -> None:
+    variables, data = WHOLE_ANSWERS[query]
+    assert rule(query + " { x }", variables, json.dumps({"data": data})) == data
+
+
+@pytest.mark.parametrize(
+    "body",
+    [None, "", "[]", "{", '{"data": null}', '{"data": []}'],
+)
+@pytest.mark.parametrize("query", list(WHOLE_ANSWERS))
+def test_an_answer_with_no_data_is_not_used(query: str, body: str | None) -> None:
+    assert rule(query + " { x }", WHOLE_ANSWERS[query][0], body) is None
+
+
+@pytest.mark.parametrize("query", list(WHOLE_ANSWERS))
+def test_an_answer_with_errors_is_not_used(query: str) -> None:
+    variables, data = WHOLE_ANSWERS[query]
+    body = json.dumps({"data": data, "errors": [{"message": "no"}]})
+    assert rule(query + " { x }", variables, body) is None
+
+
+def test_a_query_with_no_rule_is_refused() -> None:
+    body = json.dumps({"data": {"issue": RECORD}})
+    assert rule("query GetSomethingNew { x }", {"id": ISSUE_ID}, body) is None
+
+
+def issue_with(**changes: Any) -> dict[str, Any]:
+    record = {**RECORD, **changes}
+    return {k: v for k, v in record.items() if v != "absent"}
+
+
+@pytest.mark.parametrize(
+    "query", ["query GetTicketSnapshot", "query GetGuardedLastRead", "query GetIssue"]
+)
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"id": "uuid-issue-2"},
+        {"id": "absent"},
+        {"identifier": "OMN-1"},
+        {"identifier": "absent"},
+    ],
+)
+def test_an_issue_that_is_not_the_one_asked_for_is_not_used(
+    query: str, changes: dict[str, Any]
+) -> None:
+    data = {"viewer": {"id": WRITER_ID}, "issue": issue_with(**changes)}
+    variables = WHOLE_ANSWERS[query][0]
+    assert rule(query + " { x }", variables, json.dumps({"data": data})) is None
+
+
+@pytest.mark.parametrize(
+    ("query", "changes"),
+    [
+        ("query GetTicketSnapshot", {"state": {"name": "In Review"}}),
+        ("query GetTicketSnapshot", {"state": {"id": " "}}),
+        ("query GetTicketSnapshot", {"assignee": "absent"}),
+        ("query GetTicketSnapshot", {"assignee": {}}),
+        ("query GetTicketSnapshot", {"description": "absent"}),
+        ("query GetGuardedLastRead", {"state": None}),
+        ("query GetGuardedLastRead", {"assignee": "absent"}),
+        ("query GetIssue", {"title": "absent"}),
+        ("query GetIssue", {"description": "absent"}),
+        ("query GetIssue", {"description": 1}),
+    ],
+)
+def test_a_cut_issue_is_not_used(query: str, changes: dict[str, Any]) -> None:
+    data = {"viewer": {"id": WRITER_ID}, "issue": issue_with(**changes)}
+    variables = WHOLE_ANSWERS[query][0]
+    assert rule(query + " { x }", variables, json.dumps({"data": data})) is None
+
+
+@pytest.mark.parametrize(
+    "query", ["query GetTicketSnapshot", "query GetGuardedLastRead"]
+)
+def test_a_read_that_does_not_say_who_reads_is_not_used(query: str) -> None:
+    body = json.dumps({"data": {"issue": RECORD}})
+    assert rule(query + " { x }", WHOLE_ANSWERS[query][0], body) is None
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"id": "st-paused"},
+        {"name": ""},
+        {"name": "absent"},
+        {"type": "absent"},
+    ],
+)
+def test_a_workflow_state_that_is_not_whole_or_asked_is_not_used(
+    changes: dict[str, str],
+) -> None:
+    state = {k: v for k, v in {**DONE_STATE, **changes}.items() if v != "absent"}
+    body = json.dumps({"data": {"workflowState": state}})
+    assert rule("query GetWorkflowState { x }", {"id": "st-done"}, body) is None
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"success": False},
+        {"success": "true"},
+        {"issue": issue_with(id="uuid-issue-2")},
+        {"issue": issue_with(identifier="OMN-1")},
+        {"issue": RECORD},
+        {"issue": [MOVED, MOVED]},
+        {"issue": {**MOVED, "state": {**DONE_STATE, "name": "Shipped"}}},
+    ],
+)
+def test_a_move_answer_that_does_not_show_the_move_is_not_used(
+    changes: dict[str, Any],
+) -> None:
+    update = {"success": True, "issue": MOVED, **changes}
+    body = json.dumps({"data": {"issueUpdate": update}})
+    assert rule("mutation UpdateIssue { x }", {"id": ISSUE_ID}, body) is None
+
+
+@pytest.mark.parametrize(
+    ("query", "changes"),
+    [
+        ("query GetTicketSnapshot", {"assignee": None}),
+        ("query GetTicketSnapshot", {"description": None}),
+        ("query GetGuardedLastRead", {"assignee": None}),
+        ("query GetGuardedLastRead", {"title": "absent", "description": "absent"}),
+        ("query GetIssue", {"state": {"name": "In Review"}, "assignee": None}),
+        ("query GetIssue", {"description": None}),
+        ("query GetIssue", {"identifier": TICKET.lower()}),
+    ],
+)
+def test_what_a_real_answer_may_leave_empty_is_still_whole(
+    query: str, changes: dict[str, Any]
+) -> None:
+    data = {"viewer": {"id": WRITER_ID}, "issue": issue_with(**changes)}
+    variables = WHOLE_ANSWERS[query][0]
+    assert rule(query + " { x }", variables, json.dumps({"data": data})) == data
+
+
+# -- every remote call against every way its answer can go wrong -------------------
+def nothing(body: Any) -> None:
+    body["data"] = {}
+
+
+def two_of(key: str) -> Callable[[Any], None]:
+    def _change(body: Any) -> None:
+        holder = body["data"].get("issueUpdate", body["data"])
+        holder[key] = [holder[key], holder[key]]
+
+    return _change
+
+
+def twice_in_list(path: str) -> Callable[[Any], None]:
+    """The same entry of one list of the issue a second time."""
+
+    def _change(body: Any) -> None:
+        found = body["data"]["issue"]
+        for part in path.split("."):
+            found = found[part]
+        found.append(dict(found[0]))
+
+    return _change
+
+
+def drop(*path: str) -> Callable[[Any], None]:
+    def _change(body: Any) -> None:
+        found = body["data"]
+        for part in path[:-1]:
+            found = found[part]
+        del found[path[-1]]
+
+    return _change
+
+
+def more_states(body: Any) -> None:
+    body["data"]["issue"]["team"]["states"]["pageInfo"] = {"hasNextPage": True}
+
+
+def more_history(body: Any) -> None:
+    body["data"]["issue"]["history"]["pageInfo"] = {"hasNextPage": True}
+
+
+def foreign_state(body: Any) -> None:
+    body["data"]["workflowState"]["id"] = "st-other"
+
+
+RATE = "raises the rate limit with its retry time"
+UNRESOLVED = "done_unresolved"
+FAULTS = ("missing", "cut", "foreign", "doubled", "late", "rate limited")
+
+# call, which of that name, the four ways to spoil its body, then the six results in
+# the order of FAULTS.
+BEFORE_THE_WRITE: list[tuple[str, int, tuple[Any, ...], tuple[str, ...]]] = [
+    (
+        "GetTicketSnapshot",
+        1,
+        (nothing, drop("issue", "state"), foreign_issue, two_of("issue")),
+        ("done_expected_unread",) * 5 + (RATE,),
+    ),
+    (
+        "GetGuardedTargetState",
+        1,
+        (nothing, more_states, foreign_issue, twice_in_list("team.states.nodes")),
+        (
+            "done_target_unread",
+            "done_target_unread",
+            "done_target_unread",
+            "done_target_refused",
+            "done_target_unread",
+            RATE,
+        ),
+    ),
+    (
+        "GetGuardedStateHistory",
+        1,
+        (nothing, more_history, foreign_issue, twice_in_list("history.nodes")),
+        ("done_history_unread",) * 5 + (RATE,),
+    ),
+    (
+        "GetWorkflowState",
+        1,
+        (
+            nothing,
+            drop("workflowState", "type"),
+            foreign_state,
+            two_of("workflowState"),
+        ),
+        ("done_target_unread",) * 4 + ("done_write_not_sent", RATE),
+    ),
+    (
+        "GetIssue",
+        1,
+        (nothing, drop("issue", "description"), foreign_issue, two_of("issue")),
+        ("done_expected_unread",) * 4 + ("done_write_not_sent", RATE),
+    ),
+    (
+        "GetGuardedLastRead",
+        1,
+        (nothing, more_states, foreign_issue, twice_in_list("team.states.nodes")),
+        (
+            "done_expected_unread",
+            "done_target_unread",
+            "done_expected_unread",
+            "done_target_refused",
+            "done_expected_unread",
+            RATE,
+        ),
+    ),
+]
+AFTER_THE_WRITE: list[tuple[str, int, tuple[Any, ...]]] = [
+    (
+        "UpdateIssue",
+        1,
+        (
+            nothing,
+            drop("issueUpdate", "issue", "state"),
+            foreign_issue,
+            two_of("issue"),
+        ),
+    ),
+    (
+        "GetGuardedStateHistory",
+        2,
+        (nothing, more_history, foreign_issue, twice_in_list("history.nodes")),
+    ),
+    (
+        "GetTicketSnapshot",
+        2,
+        (nothing, drop("issue", "assignee"), foreign_issue, two_of("issue")),
+    ),
+]
+
+
+def cells() -> list[Any]:
+    rows = [(*row[:3], row[3], 0) for row in BEFORE_THE_WRITE]
+    rows += [(*row, (UNRESOLVED,) * 6, 1) for row in AFTER_THE_WRITE]
+    out = []
+    for name, nth, bodies, results, writes in rows:
+        spoils = [*(edit(b) for b in bodies), lost, rate_limited]
+        for fault, spoil, result in zip(FAULTS, spoils, results, strict=True):
+            label = f"{name}-{nth}-{fault}"
+            out.append(pytest.param(name, nth, spoil, result, writes, id=label))
+    return out
+
+
+@pytest.mark.parametrize(("name", "nth", "spoil", "result", "writes"), cells())
+def test_the_table_of_answers(
+    system: TicketSystem,
+    name: str,
+    nth: int,
+    spoil: Any,
+    result: str,
+    writes: int,
+) -> None:
+    system.spoil[(name, nth)] = spoil
+    if result == RATE:
+        with pytest.raises(TicketRateLimitedError) as caught:
+            writer().handle(request())
+        assert caught.value.retry_at is not None, "the retry time is kept"
+    else:
+        word = "unresolved" if writes else "not_written"
+        assert run() == (word, result)
+    assert system.calls.count(name) >= nth, "the spoilt call was made"
+    assert len(system.mutations) == writes
+    assert system.comments == []
+
+
+def test_a_history_entry_listed_on_two_pages_is_unread(system: TicketSystem) -> None:
+    system.history_page_size = 1
+    system.history.append(dict(system.history[0]))
+    not_written(system, "done_history_unread")

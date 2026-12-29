@@ -49,6 +49,7 @@ class TicketSystem(Linear):
         self.state_id = "st-review"
         self.owner: tuple[str, str] | None = (OWNER_ID, OWNER_NAME)
         self.states = copy.deepcopy(STATES)
+        self._entry = 0
         self.history: list[dict[str, Any]] = [
             self.move("st-paused", "st-review", OWNER_ID, "2026-12-01T00:00:00Z")
         ]
@@ -57,6 +58,8 @@ class TicketSystem(Linear):
         self.commits = True
         self.before: dict[tuple[str, int], Callable[[], None]] = {}
         self.spoil: dict[tuple[str, int], Spoil] = {}
+        # Spoils the next request, whatever its name.
+        self.next_spoil: Spoil | None = None
         self.gate_runs = 0
         self.during_gate: Callable[[], None] | None = None
         self.gate_refusal: Exception | None = None
@@ -78,7 +81,9 @@ class TicketSystem(Linear):
 
     # -- the record ----------------------------------------------------------
     def move(self, source: str, target: str, actor: str, at: str) -> dict[str, Any]:
+        self._entry += 1
         return {
+            "id": f"h-{self._entry}",
             "createdAt": at,
             "actor": {"id": actor},
             "fromState": dict(self.states[source]),
@@ -143,7 +148,8 @@ class TicketSystem(Linear):
         variables = payload.get("variables") or {}
         assert isinstance(variables, dict)
         answer: Answer = (200, {}, {"data": self.data_of(name, variables)})
-        spoil = self.spoil.get((name, nth))
+        spoil = self.next_spoil or self.spoil.get((name, nth))
+        self.next_spoil = None
         return spoil(answer) if spoil is not None else answer
 
     def data_of(self, name: str, variables: dict[str, Any]) -> dict[str, Any]:
@@ -160,6 +166,15 @@ class TicketSystem(Linear):
             ]
             states = {"pageInfo": {"hasNextPage": False}, "nodes": nodes}
             return {"issue": {"id": ISSUE_ID, "team": {"states": states}}}
+        if name == "GetGuardedLastRead":
+            wanted = str(variables["name"]).casefold()
+            nodes = [
+                dict(s) for s in self.states.values() if s["name"].casefold() == wanted
+            ]
+            record["team"] = {
+                "states": {"pageInfo": {"hasNextPage": False}, "nodes": nodes}
+            }
+            return {"viewer": {"id": WRITER_ID}, "issue": record}
         if name == "GetWorkflowState":
             return {"workflowState": dict(self.states[variables["id"]])}
         if name == "UpdateIssue":

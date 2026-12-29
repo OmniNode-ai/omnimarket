@@ -71,7 +71,7 @@ query GetGuardedStateHistory($identifier: String!, $after: String) {
     id
     history(first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
-      nodes { createdAt actor { id } fromState { id } toState { id } }
+      nodes { id createdAt actor { id } fromState { id } toState { id } }
     }
   }
 }
@@ -83,6 +83,24 @@ query GetGuardedTargetState($identifier: String!, $name: String!) {
     id
     team {
       states(filter: { name: { eq: $name } }) {
+        pageInfo { hasNextPage }
+        nodes { id name type }
+      }
+    }
+  }
+}
+"""
+
+# The last read before a guarded write: the ticket and the target state in one request.
+GUARDED_LAST_QUERY = """
+query GetGuardedLastRead($id: String!, $name: String!) {
+  viewer { id }
+  issue(id: $id) {
+    id identifier
+    state { id name type }
+    assignee { id name }
+    team {
+      states(filter: { name: { eqIgnoreCase: $name } }) {
         pageInfo { hasNextPage }
         nodes { id name type }
       }

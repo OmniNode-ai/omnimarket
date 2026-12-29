@@ -77,6 +77,7 @@ from omnimarket.handlers.handler_lane_write_identity import (
 )
 from omnimarket.handlers.ticket.ticket_snapshot_query import (
     GUARDED_HISTORY_QUERY,
+    GUARDED_LAST_QUERY,
     GUARDED_TARGET_QUERY,
     HISTORY_PAGE_QUERY,
     SNAPSHOT_QUERY,
@@ -628,16 +629,175 @@ def _added_lines(before: str, after: str) -> list[str]:
     return added
 
 
+# The one rule for the answers of a guarded Done (OMN-28608): an answer is used only
+# when it is whole and is the one that was asked for. An operation with no rule here is
+# refused, so a query added later is refused until it has one.
+_ANSWER_OPERATION = re.compile(r"\b(?:query|mutation)\s+(\w+)")
+
+
+def _text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _text_or_null(record: Mapping[str, object], key: str) -> bool:
+    return key in record and (record[key] is None or isinstance(record[key], str))
+
+
+def _asked_issue(issue: object, issue_id: str) -> dict[str, Any] | None:
+    return issue if isinstance(issue, dict) and issue.get("id") == issue_id else None
+
+
+def _named_issue(issue: object, issue_id: str, ticket_id: str) -> dict[str, Any] | None:
+    found = _asked_issue(issue, issue_id)
+    if found is None:
+        return None
+    identifier = found.get("identifier")
+    if not isinstance(identifier, str) or identifier.casefold() != ticket_id.casefold():
+        return None
+    return found
+
+
+def _judged_issue(data: Mapping[str, Any], issue_id: str, ticket_id: str) -> bool:
+    """The issue of a read that is judged: who reads, its state id and its assignee."""
+    viewer = data.get("viewer")
+    issue = _named_issue(data.get("issue"), issue_id, ticket_id)
+    if issue is None or not isinstance(viewer, dict) or not _text(viewer.get("id")):
+        return False
+    state = issue.get("state")
+    if not isinstance(state, dict) or not _text(state.get("id")):
+        return False
+    if "assignee" not in issue:
+        return False
+    owner = issue["assignee"]
+    return owner is None or (isinstance(owner, dict) and _text(owner.get("id")))
+
+
+def _first_read(
+    data: Mapping[str, Any], _asked: object, issue_id: str, ticket_id: str
+) -> bool:
+    return _judged_issue(data, issue_id, ticket_id) and _text_or_null(
+        data["issue"], "description"
+    )
+
+
+def _last_read(
+    data: Mapping[str, Any], _asked: object, issue_id: str, ticket_id: str
+) -> bool:
+    return _judged_issue(data, issue_id, ticket_id)
+
+
+def _gate_read(
+    data: Mapping[str, Any], _asked: object, issue_id: str, ticket_id: str
+) -> bool:
+    issue = _named_issue(data.get("issue"), issue_id, ticket_id)
+    return (
+        issue is not None
+        and isinstance(issue.get("title"), str)
+        and _text_or_null(issue, "description")
+    )
+
+
+def _issue_list(
+    data: Mapping[str, Any], _asked: object, issue_id: str, _ticket_id: str
+) -> bool:
+    return _asked_issue(data.get("issue"), issue_id) is not None
+
+
+def _workflow_state(
+    data: Mapping[str, Any], asked: object, _issue_id: str, _ticket_id: str
+) -> bool:
+    state = data.get("workflowState")
+    return (
+        isinstance(state, dict)
+        and state.get("id") == asked
+        and _text(state.get("name"))
+        and _text(state.get("type"))
+    )
+
+
+def _move(
+    data: Mapping[str, Any], _asked: object, issue_id: str, ticket_id: str
+) -> bool:
+    update = data.get("issueUpdate")
+    if not isinstance(update, dict) or update.get("success") is not True:
+        return False
+    issue = _named_issue(update.get("issue"), issue_id, ticket_id)
+    state = None if issue is None else issue.get("state")
+    if not isinstance(state, dict):
+        return False
+    name = state.get("name")
+    return (
+        isinstance(name, str)
+        and name.casefold() == "done"
+        and state.get("type") == "completed"
+    )
+
+
+_ANSWER_RULES: dict[str, Callable[[Mapping[str, Any], object, str, str], bool]] = {
+    "GetTicketSnapshot": _first_read,
+    "GetGuardedTargetState": _issue_list,
+    "GetGuardedStateHistory": _issue_list,
+    "GetWorkflowState": _workflow_state,
+    "GetIssue": _gate_read,
+    "GetGuardedLastRead": _last_read,
+    "UpdateIssue": _move,
+}
+
+
+def checked_data(
+    query: str,
+    variables: Mapping[str, object],
+    body: str | None,
+    *,
+    issue_id: str,
+    ticket_id: str,
+) -> dict[str, Any] | None:
+    """The ``data`` of an answer that is whole and is the one asked for, else None."""
+    found = _ANSWER_OPERATION.search(query)
+    rule = _ANSWER_RULES.get(found.group(1)) if found else None
+    if rule is None:
+        return None
+    try:
+        answer = json.loads(body or "")
+    except ValueError:
+        return None
+    if not isinstance(answer, dict) or answer.get("errors"):
+        return None
+    data = answer.get("data")
+    if not isinstance(data, dict):
+        return None
+    return data if rule(data, variables.get("id"), issue_id, ticket_id) else None
+
+
 class _WriteNotSentError(RuntimeError):
     """A guarded Done stopped before its mutation left; the message is the refusal."""
 
 
-class _JudgedDoneTracker(AdapterLinearGraphQLProjectTracker):
-    """The adapter that writes a guarded Done, with its requests checked as they leave.
+def _done_target(issue: dict[str, Any]) -> tuple[str, str]:
+    """``(target state id, "")`` or ``("", refusal)``, from the team states of an answer."""
+    try:
+        states = issue["team"]["states"]
+        if states["pageInfo"]["hasNextPage"] is not False:
+            return "", "done_target_unread"
+        nodes = list(states["nodes"])
+        if len(nodes) != 1:
+            return "", "done_target_refused"
+        node = nodes[0]
+        if node["type"] != "completed" or node["name"].casefold() != "done":
+            return "", "done_target_refused"
+        if not isinstance(node["id"], str) or not node["id"].strip():
+            return "", "done_target_unread"
+        return node["id"], ""
+    except (KeyError, TypeError, AttributeError):
+        return "", "done_target_unread"
 
-    Its update reads the issue and runs the receipt gate by itself. An answer to its
-    question about the named issue is used only when it names that issue, and the
-    mutation leaves only after ``last_read`` returns no refusal, with no wait between.
+
+class _JudgedDoneTracker(AdapterLinearGraphQLProjectTracker):
+    """The adapter that writes a guarded Done, with every answer checked (OMN-28608).
+
+    Its update reads and runs the receipt gate by itself. Each answer passes the one rule
+    of ``checked_data`` before the adapter sees it, and the mutation leaves only after
+    ``last_read`` returns no refusal, with no wait between.
     """
 
     def __init__(
@@ -645,37 +805,69 @@ class _JudgedDoneTracker(AdapterLinearGraphQLProjectTracker):
         *,
         api_key: str,
         issue_id: str,
-        own_issue: Callable[[str | None, str], dict[str, Any] | None],
+        ticket_id: str,
+        read_body: Callable[[Any, bool], str | None],
         last_read: Callable[[_JudgedDoneTracker], Awaitable[str]],
     ) -> None:
         super().__init__(api_key)
         self._issue_id = issue_id
-        self._own_issue = own_issue
+        self._ticket_id = ticket_id
+        self._read_body = read_body
         self._last_read = last_read
         self.refusal = ""
         self.sent = False
+        self.move_shown = False
+
+    def _checked(
+        self, query: str, variables: dict[str, object], response: Any, *, written: bool
+    ) -> dict[str, Any] | None:
+        return checked_data(
+            query,
+            variables,
+            self._read_body(response, written),
+            issue_id=self._issue_id,
+            ticket_id=self._ticket_id,
+        )
 
     async def post_graphql(
         self, query: str, variables: dict[str, object] | None = None
     ) -> Any:
+        asked = variables or {}
         if query.lstrip().startswith("mutation"):
             refusal = await self._last_read(self)
             if refusal:
                 self.refusal = refusal
                 raise _WriteNotSentError(refusal)
             self.sent = True
-            return await super().post_graphql(query, variables)
+            response = await super().post_graphql(query, variables)
+            self.move_shown = (
+                self._checked(query, asked, response, written=True) is not None
+            )
+            return response
         response = await super().post_graphql(query, variables)
-        if (variables or {}).get("id") == self._issue_id:
-            body = str(response.text) if response.status_code == 200 else None
-            if self._own_issue(body, self._issue_id) is None:
-                self.refusal = "done_expected_unread"
-                raise _WriteNotSentError(self.refusal)
+        data = self._checked(query, asked, response, written=False)
+        state = None if data is None else data.get("workflowState")
+        if data is None:
+            self.refusal = (
+                "done_target_unread"
+                if "GetWorkflowState" in query
+                else "done_expected_unread"
+            )
+        elif state is not None and (
+            state["name"].casefold() != "done" or state["type"] != "completed"
+        ):
+            # Anything else would let the adapter pass the receipt gate by.
+            self.refusal = "done_target_refused"
+        if self.refusal:
+            raise _WriteNotSentError(self.refusal)
         return response
 
-    async def read_past_checks(self, query: str, variables: dict[str, object]) -> Any:
-        """One request the writer asks itself, whose answer it judges itself."""
-        return await super().post_graphql(query, variables)
+    async def read_checked(
+        self, query: str, variables: dict[str, object]
+    ) -> dict[str, Any] | None:
+        """One request the writer asks itself, under the same rule."""
+        response = await super().post_graphql(query, variables)
+        return self._checked(query, variables, response, written=False)
 
 
 def _run_coroutine[T](factory: Callable[[], Awaitable[T]]) -> T:
@@ -1575,12 +1767,19 @@ class HandlerCreateTicket:
             return None
 
     def _guarded_answer_body(
-        self, query: str, variables: dict[str, object], *, written: bool
+        self,
+        query: str,
+        variables: dict[str, object],
+        *,
+        issue_id: str,
+        ticket_id: str,
+        written: bool,
     ) -> str | None:
-        """One fresh tracker answer as its body text, or None when it was not read.
+        """One fresh tracker answer as its body text, or None when it may not be used.
 
         It asks past the kept copies and joins no read in flight. A rate limit before the
         write raises, as for any request; after the write it is only an unread answer.
+        An answer that does not pass ``checked_data`` is never handed on.
         """
         tracker = self._get_tracker()
         if not isinstance(tracker, ProtocolLinearPoster):
@@ -1593,12 +1792,16 @@ class HandlerCreateTicket:
                 await cast(TicketTrackerProtocol, tracker).close()
 
         try:
-            return self._body_of(_run_coroutine(_send), written=written)
+            body = self._body_of(_run_coroutine(_send), written=written)
         except TicketRateLimitedError:
             raise
         except Exception as exc:
             _LOG.warning("guarded done read raised (%s)", type(exc).__name__)
             return None
+        data = checked_data(
+            query, variables, body, issue_id=issue_id, ticket_id=ticket_id
+        )
+        return None if data is None else body
 
     def _body_of(self, response: Any, *, written: bool) -> str | None:
         """The body of one tracker answer, or None when it was not read."""
@@ -1613,21 +1816,6 @@ class HandlerCreateTicket:
                 raise TicketRateLimitedError(retry_at)
             return None
         return body if status == 200 else None
-
-    @staticmethod
-    def _own_issue(body: str | None, issue_id: str) -> dict[str, Any] | None:
-        """The answer's issue only when it is whole and names ``issue_id``.
-
-        Every remote answer of a guarded Done passes through here.
-        """
-        try:
-            answer = json.loads(body or "")
-            issue = cast("dict[str, Any]", answer["data"]["issue"])
-            if answer.get("errors") or issue["id"] != issue_id:
-                return None
-            return issue
-        except (ValueError, KeyError, TypeError, AttributeError):
-            return None
 
     @staticmethod
     def _read_judged_fields(answer: str) -> ModelJudgedTicketSeen:
@@ -1779,60 +1967,40 @@ class HandlerCreateTicket:
     def _judged_read(
         self, ticket_id: str, expected: ModelExpectedTicket, *, written: bool = False
     ) -> tuple[EnumExpectedMatch, dict[str, Any] | None, str]:
-        """``(verdict, the issue when it is the named one, the writer's own id)``."""
+        """``(verdict, the issue of a usable answer, the writer's own id)``."""
         body = self._guarded_answer_body(
-            SNAPSHOT_QUERY, {"id": ticket_id}, written=written
+            SNAPSHOT_QUERY,
+            {"id": ticket_id},
+            issue_id=expected.issue_id,
+            ticket_id=ticket_id,
+            written=written,
         )
-        return self._judge(body, expected)
-
-    def _judge(
-        self, body: str | None, expected: ModelExpectedTicket
-    ) -> tuple[EnumExpectedMatch, dict[str, Any] | None, str]:
-        """``_judged_read``'s reading of one answer's body."""
         if body is None:
             return EnumExpectedMatch.UNREAD, None, ""
+        data = cast("dict[str, Any]", json.loads(body)["data"])
         verdict = self._expected_matches(expected, self._read_judged_fields(body))
-        issue = self._own_issue(body, expected.issue_id)
-        if issue is None and verdict is EnumExpectedMatch.MATCH:
-            verdict = EnumExpectedMatch.UNREAD
-        writer = ""
-        if issue is not None:
-            if self._injectable_principal_resolver is not None:
-                writer = self._writer_id()
-            else:
-                writer = str(
-                    (json.loads(body)["data"].get("viewer") or {}).get("id") or ""
-                )
-        return verdict, issue, writer
+        return verdict, data["issue"], self._writer_of(data)
+
+    def _writer_of(self, data: dict[str, Any]) -> str:
+        """Who a checked read says is asking, or the injected principal."""
+        if self._injectable_principal_resolver is not None:
+            return self._writer_id()
+        return str(data["viewer"]["id"])
 
     def _guarded_target(
         self, ticket_id: str, state: str, issue_id: str
     ) -> tuple[str, str]:
         """``(target state id, "")`` or ``("", refusal)``, from one team-state answer."""
-        issue = self._own_issue(
-            self._guarded_answer_body(
-                GUARDED_TARGET_QUERY,
-                {"identifier": ticket_id, "name": state},
-                written=False,
-            ),
-            issue_id,
+        body = self._guarded_answer_body(
+            GUARDED_TARGET_QUERY,
+            {"identifier": ticket_id, "name": state},
+            issue_id=issue_id,
+            ticket_id=ticket_id,
+            written=False,
         )
-        try:
-            states = cast("dict[str, Any]", issue)["team"]["states"]
-            whole = states["pageInfo"]["hasNextPage"] is False
-            nodes = list(states["nodes"])
-            if not whole:
-                return "", "done_target_unread"
-            if len(nodes) != 1:
-                return "", "done_target_refused"
-            node = nodes[0]
-            if node["type"] != "completed" or node["name"].casefold() != "done":
-                return "", "done_target_refused"
-            if not isinstance(node["id"], str) or not node["id"].strip():
-                return "", "done_target_unread"
-            return node["id"], ""
-        except (KeyError, TypeError, AttributeError):
+        if body is None:
             return "", "done_target_unread"
+        return _done_target(json.loads(body)["data"]["issue"])
 
     def _guarded_history(
         self, ticket_id: str, issue_id: str, *, written: bool = False
@@ -1841,18 +2009,22 @@ class HandlerCreateTicket:
         moves: list[tuple[datetime, str, str, str]] = []
         after: str | None = None
         cursors: set[str] = set()
+        entries: set[str] = set()
         while True:
-            issue = self._own_issue(
-                self._guarded_answer_body(
-                    GUARDED_HISTORY_QUERY,
-                    {"identifier": ticket_id, "after": after},
-                    written=written,
-                ),
-                issue_id,
+            body = self._guarded_answer_body(
+                GUARDED_HISTORY_QUERY,
+                {"identifier": ticket_id, "after": after},
+                issue_id=issue_id,
+                ticket_id=ticket_id,
+                written=written,
             )
             try:
-                history = cast("dict[str, Any]", issue)["history"]
+                history = json.loads(body or "")["data"]["issue"]["history"]
                 for node in history["nodes"]:
+                    entry = node["id"]
+                    if not isinstance(entry, str) or not entry or entry in entries:
+                        return None
+                    entries.add(entry)
                     before, moved_to = node["fromState"], node["toState"]
                     if before is None and moved_to is None:
                         continue
@@ -1952,28 +2124,41 @@ class HandlerCreateTicket:
         async def last_read(tracker: _JudgedDoneTracker) -> str:
             nonlocal writer
             try:
-                response = await tracker.read_past_checks(
-                    SNAPSHOT_QUERY, {"id": ticket_id}
+                data = await tracker.read_checked(
+                    GUARDED_LAST_QUERY, {"id": ticket_id, "name": state}
                 )
+            except TicketRateLimitedError:
+                raise
             except Exception as exc:
                 _LOG.warning("guarded done last read raised (%s)", type(exc).__name__)
-                return unjudged(EnumExpectedMatch.UNREAD)
-            body = self._body_of(response, written=False)
-            verdict, seen, writer = self._judge(body, expected)
-            if verdict is not EnumExpectedMatch.MATCH or seen is None:
+                return "done_expected_unread"
+            if data is None:
+                return "done_expected_unread"
+            seen = self._read_judged_fields(json.dumps({"data": data}))
+            verdict = self._expected_matches(expected, seen)
+            if verdict is not EnumExpectedMatch.MATCH:
                 return unjudged(verdict)
+            found_id, found_refusal = _done_target(data["issue"])
+            if found_refusal:
+                return found_refusal
+            if found_id != target_id:
+                return "done_target_refused"
+            writer = self._writer_of(data)
             return ""
 
         tracker = _JudgedDoneTracker(
             api_key=self._linear_api_key(),
             issue_id=expected.issue_id,
-            own_issue=self._own_issue,
+            ticket_id=ticket_id,
+            read_body=lambda response, written: self._body_of(
+                response, written=written
+            ),
             last_read=last_read,
         )
         unresolved = answer(EnumGuardedAnswer.UNRESOLVED, "done_unresolved")
         try:
-            written = self._move_issue(expected.issue_id, target_id, tracker=tracker)
-            if str(written.id) != expected.issue_id:
+            self._move_issue(expected.issue_id, target_id, tracker=tracker)
+            if not tracker.move_shown:
                 return unresolved
             moves = before
             for attempt in range(request.readback_attempts):
