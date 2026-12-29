@@ -59,6 +59,7 @@ from omnimarket.handlers.provider_no_retry_marker import (
 )
 from omnimarket.handlers.provider_refusal_classification import (
     CLASS_OF_REFUSAL,
+    REFUSED_KEY_IN_A_200,
     describe_provider_refusal,
     provider_refusal_kind,
     says_too_long,
@@ -71,8 +72,6 @@ from omnimarket.handlers.provider_secret_scrubbing import (
 
 #: Tokens in the vendor's ``code`` / ``error_type`` that name a throttle.
 _RATE_LIMIT_TOKENS: frozenset[str] = frozenset({"rate", "throttl", "quota"})
-#: Tokens that name a credential problem rather than an availability one.
-_AUTH_TOKENS: frozenset[str] = frozenset({"auth", "unauthorized", "forbidden", "key"})
 
 
 #: How every 200-delivered provider error message opens (see ``as_error_message``).
@@ -121,23 +120,24 @@ class ModelProviderResponseError(BaseModel):
         bucket as a parse failure and lose that.
         """
         haystack = f"{self.error_type or ''} {self.message}".lower()
-        by_status = failure_class_for_status(self.code)
+        by_status = failure_class_for_status(self.code, self.message)
         if by_status is not None:
             return by_status
         if says_too_long(self.message):
             return EnumDelegationFailureClass.CONTEXT_TOO_LARGE
         # An upstream server failure remains retryable even when the vendor's
-        # sentence mentions its key, authorization or quota service (OMN-18265).
-        if self.code is not None and 500 <= self.code < 600:
+        # sentence mentions its key, authorization or quota service (OMN-18265). So does
+        # a refused request: with a status, no word beside it says more (OMN-28736).
+        if self.code is not None and 400 <= self.code < 600:
             return EnumDelegationFailureClass.MODEL_UNAVAILABLE
         # The provider can declare an upstream outage without a numeric code.
         # Its error type outranks incidental key/quota words in the message.
         if self.error_type == "provider_unavailable":
             return EnumDelegationFailureClass.MODEL_UNAVAILABLE
+        if REFUSED_KEY_IN_A_200.search(haystack):
+            return EnumDelegationFailureClass.PROVIDER_AUTH_FAILED
         if any(token in haystack for token in _RATE_LIMIT_TOKENS):
             return EnumDelegationFailureClass.RATE_LIMITED
-        if any(token in haystack for token in _AUTH_TOKENS):
-            return EnumDelegationFailureClass.PROVIDER_AUTH_FAILED
         return EnumDelegationFailureClass.MODEL_UNAVAILABLE
 
 
@@ -188,8 +188,8 @@ def failure_class_for_status(
       for billing words: Google's free-tier daily cap says "check your plan and
       billing details" on a 429, and that is a throttle with a reset, owned by
       the quota policy (OMN-16891).
-    * 404: ``PROVIDER_MODEL_NOT_FOUND``. Google answers a model a key may not
-      use ("no longer available to new users") with 404 NOT_FOUND.
+    * 404, or a 400, 403 or 429 that says this key may not use this model
+      (OMN-28736): ``PROVIDER_MODEL_NOT_FOUND``. Google sends 404 NOT_FOUND.
     * 400 whose text says the API key is not valid: ``PROVIDER_AUTH_FAILED``.
       Google answers a bad key with 400 INVALID_ARGUMENT, not 401.
     * 413, or a refusal that says the task is longer than the model takes:

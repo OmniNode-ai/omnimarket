@@ -19,7 +19,10 @@ from omnimarket.enums.enum_delegation_failure_class import (
 from omnimarket.inference.provider_finish_reason import (
     TRUNCATED_RESPONSE_FAILURE_MARKER,
 )
-from omnimarket.inference.provider_response_error import failure_class_for_status
+from omnimarket.inference.provider_response_error import (
+    IN_BODY_ERROR_MESSAGE_PREFIX,
+    failure_class_for_status,
+)
 
 #: Asking the same model again can help only after one of these.
 _TEMPORARY: frozenset[EnumChosenModelFailure] = frozenset(
@@ -52,8 +55,14 @@ _FAILURES: Mapping[EnumDelegationFailureClass, EnumChosenModelFailure] = {
 
 #: How the two call steps write the status that the provider answered, then its text.
 _ANSWERED_STATUS = re.compile(
-    r"(?:provider HTTP |(?:Client|Server) error ')(\d{3})\b"
-    r"(?:.*?(?:response_body=|provider response: )(.*))?",
+    r"(?:provider HTTP |(?:Client|Server) error ')(?P<status>\d{3})\b"
+    r"(?:.*?(?:response_body=|provider response: )(?P<text>.*))?",
+    re.DOTALL,
+)
+#: How they write an error that came inside a 200, with the status that it names.
+_STATUS_IN_A_200 = re.compile(
+    rf"^{re.escape(IN_BODY_ERROR_MESSAGE_PREFIX)}: "
+    r"(?P<text>.*) \(provider code (?P<status>[45]\d\d)\b[^()]*\)$",
     re.DOTALL,
 )
 _NO_ANSWER_IN_TIME_STATUSES = frozenset({408, 504})
@@ -130,10 +139,12 @@ class HandlerCustomerModelList:
             return EnumChosenModelFailure.ANSWER_CUT
         if failure_class is not None and failure_class in _REFUSALS:
             return _REFUSALS[failure_class]
-        answered = _ANSWERED_STATUS.search(error_message)
+        answered = _STATUS_IN_A_200.search(error_message) or _ANSWERED_STATUS.search(
+            error_message
+        )
         if answered is not None:
-            status = int(answered[1])
-            by_status = failure_class_for_status(status, answered[2])
+            status = int(answered["status"])
+            by_status = failure_class_for_status(status, answered["text"])
             if by_status is not None:
                 return _FAILURES[by_status]
             if status in _NO_ANSWER_IN_TIME_STATUSES:

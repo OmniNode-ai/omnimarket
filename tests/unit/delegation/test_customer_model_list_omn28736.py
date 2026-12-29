@@ -26,7 +26,10 @@ import pytest
 from omnibase_core.models.delegation.wire import ModelInferenceIntent
 
 from omnimarket.handlers.provider_no_retry_marker import NO_RETRY_MARKER
-from omnimarket.handlers.routing.byok_provider_backends import byok_backend_max_retries
+from omnimarket.handlers.routing.byok_provider_backends import (
+    byok_backend_max_retries,
+    resolve_byok_backend_by_id,
+)
 from omnimarket.inference import provider_quota_state
 from omnimarket.inference.provider_finish_reason import (
     TRUNCATED_RESPONSE_ERROR_MESSAGE,
@@ -89,8 +92,8 @@ BAD_GATEWAY = (
 CUT_ANSWER = TRUNCATED_RESPONSE_ERROR_MESSAGE
 ANSWER = ""
 
-#: A status and a body, as the provider writes them.
-Answered = tuple[int, str]
+#: A status and a body, as the provider writes them, or a call that got no answer.
+Answered = tuple[int, str] | httpx.TransportError
 GOOGLE_BAD_KEY: Answered = (
     400,
     '[{"error": {"code": 400, "message": "API key not valid. Please pass a valid API '
@@ -106,11 +109,15 @@ def _through_the_call_step(
     call: ModelInferenceIntent, answered: Answered
 ) -> ModelInferenceResponseData:
     """What the real call step sends on when the provider answers this."""
-    status, body = answered
     client = MagicMock()
-    client.return_value.__enter__.return_value.post.return_value = httpx.Response(
-        status, text=body, request=httpx.Request("POST", call.base_url)
-    )
+    post = client.return_value.__enter__.return_value.post
+    if isinstance(answered, httpx.TransportError):
+        post.side_effect = answered
+    else:
+        status, body = answered
+        post.return_value = httpx.Response(
+            status, text=body, request=httpx.Request("POST", call.base_url)
+        )
     with (
         patch.object(call_step.httpx, "Client", client),
         patch.object(call_step, "_resolve_api_key", return_value="not-a-real-key"),
@@ -128,7 +135,12 @@ class _Run:
         *,
         stored: Callable[[dict[str, Any], int], None] | None = None,
         knows_the_list: bool = True,
+        backend: str = BACKEND,
     ) -> None:
+        self.backend = backend
+        row = resolve_byok_backend_by_id(backend)
+        assert row is not None
+        self.url = row.endpoint_url
         self.called: list[str] = []
         self.answered_by: str | None = None
         self.ended: ModelDelegationResult | None = None
@@ -153,7 +165,7 @@ class _Run:
             if not calls:
                 break
             (call,) = calls
-            assert (call.api_key_ref, call.base_url) == (KEY_REF, URL)
+            assert (call.api_key_ref, call.base_url) == (KEY_REF, self.url)
             error = says(call.model, self.called.count(call.model))
             self.called.append(call.model)
             if not error:
@@ -167,7 +179,7 @@ class _Run:
             events = list(
                 self.handler.handle_inference_response(
                     _through_the_call_step(call, error)
-                    if isinstance(error, tuple)
+                    if not isinstance(error, str)
                     else ModelInferenceResponseData(
                         correlation_id=self.id,
                         content="",
@@ -195,9 +207,11 @@ class _Run:
             task_type="summarization",
             selected_model=models[0],
             model_candidates=models,
-            selected_backend_id=uuid5(NAMESPACE_DNS, f"omninode.ai/backends/{BACKEND}"),
-            selected_backend_ref=BACKEND,
-            endpoint_url=URL,
+            selected_backend_id=uuid5(
+                NAMESPACE_DNS, f"omninode.ai/backends/{self.backend}"
+            ),
+            selected_backend_ref=self.backend,
+            endpoint_url=self.url,
             api_key_ref=KEY_REF,
             cost_tier="tenant_byok",
             tier_name=TENANT_OVERLAY_TIER_NAME,
@@ -520,3 +534,206 @@ def test_no_failure_sends_the_task_to_a_house_model(failure: str) -> None:
 
     assert not run.asked_for_another_route
     assert run.ended is not None
+
+
+def _in_a_200(message: str, **error: object) -> Answered:
+    """An error that the provider puts inside a 200 answer."""
+    return 200, json.dumps({"error": {"message": message, **error}})
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _in_a_200("Invalid schema: extra keys not allowed", code=400),
+        _in_a_200("Unsupported keyword 'minLength' in response schema", code=400),
+        _in_a_200("model monkey-7b is loading", code=409),
+        _in_a_200("too many keys in flight, try again"),
+        _in_a_200("author service busy", type="authentication_unavailable"),
+    ],
+    ids=["keys", "keyword", "monkey", "no code", "type of an outage"],
+)
+def test_a_word_in_an_error_inside_a_200_does_not_make_a_refused_key(
+    error: Answered,
+) -> None:
+    run = _Run(("a", "b"), _always(a=error, b=ANSWER))
+
+    assert (run.called, run.answered_by) == (["a", "b"], "b")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _in_a_200("No auth credentials found", code=401),
+        _in_a_200("API key not valid. Please pass a valid API key.", code=400),
+        _in_a_200("Incorrect API key provided: test."),
+        _in_a_200("User not found.", metadata={"error_type": "authentication"}),
+        _in_a_200("invalid x-api-key", type="authentication_error"),
+    ],
+    ids=["401", "google", "openai", "openrouter type", "anthropic type"],
+)
+def test_a_refused_key_inside_a_200_ends_after_one_call(error: Answered) -> None:
+    run = _Run(("a", "b"), _always(a=error, b=ANSWER))
+
+    assert run.called == ["a"]
+    assert run.ended is not None
+    assert run.ended.terminal_failure_reason == "provider_key_rejected"
+
+
+@pytest.mark.parametrize(
+    "message", ["Failed to generate: unknown parameter", "This parameter is not known"]
+)
+def test_a_refused_request_inside_a_200_ends_like_one_with_that_status(
+    message: str,
+) -> None:
+    inside = _in_a_200(message, code=400)
+    as_status = (400, json.dumps({"error": {"message": message, "code": 400}}))
+    one, one_by_status = (_Run(("a",), _always(a=e)) for e in (inside, as_status))
+    two = _Run(("a", "b"), _always(a=inside, b=inside))
+
+    assert (one.called, two.called) == (["a"], ["a", "b"])
+    assert one.ended is not None
+    assert one_by_status.ended is not None
+    assert two.ended is not None
+    assert one.ended.operational_outcome == one_by_status.ended.operational_outcome
+    reason = two.ended.failure_reason
+    assert "a: it refused this request; b: it refused this request" in reason
+
+
+def test_a_task_too_long_inside_a_200_says_so() -> None:
+    error = _in_a_200("maximum context length is 8192 tokens", code=400)
+    run = _Run(("a", "b"), _always(a=error, b=(400, "not known")))
+
+    assert run.called == ["a", "b"]
+    assert run.ended is not None
+    assert "a: the task is too long for it" in run.ended.failure_reason
+
+
+def test_a_proxy_that_answers_401_is_not_a_refused_key() -> None:
+    """The proxy refused; the provider never saw the key."""
+    refused = httpx.ProxyError("401 Unauthorized")
+    run = _Run(("a", "b"), _always(a=refused, b=ANSWER))
+
+    assert (run.called, run.answered_by) == (["a", "b"], "b")
+
+
+@pytest.mark.parametrize(
+    ("answered", "outcome"),
+    [
+        ((500, "broken"), "provider_unavailable"),
+        ((502, "broken"), "provider_unavailable"),
+        ((504, "broken"), "timeout"),
+        ((429, "slow down"), "provider_quota"),
+        (httpx.ReadTimeout("too slow"), "timeout"),
+    ],
+    ids=["500", "502", "504", "429", "no answer in time"],
+)
+def test_a_failure_that_can_pass_is_asked_again_and_named(
+    answered: Answered, outcome: str
+) -> None:
+    passes = _Run(("a",), lambda _model, nth: ANSWER if nth else answered)
+    stays = _Run(("a",), _always(a=answered))
+
+    assert (passes.called, passes.answered_by) == (["a", "a"], "a")
+    assert stays.called == ["a"] * (1 + _budget())
+    assert stays.ended is not None
+    assert stays.ended.operational_outcome == outcome
+
+
+@pytest.mark.parametrize(
+    ("answered", "word"),
+    [
+        ((408, "x"), "no answer in time"),
+        ((504, "x"), "no answer in time"),
+        ((409, "x"), "busy"),
+        ((425, "x"), "busy"),
+        ((200, '{"choices": []}'), "no usable answer"),
+        ((200, '{"choices": [{"message": {"content": ""}}]}'), "no usable answer"),
+    ],
+    ids=["408", "504", "409", "425", "no choices", "empty answer"],
+)
+def test_each_of_these_is_asked_again_and_has_its_own_reason(
+    answered: Answered, word: str
+) -> None:
+    passes = _Run(("a",), lambda _model, nth: ANSWER if nth else answered)
+    stays = _Run(("a", "b"), _always(a=answered, b=NOT_OFFERED))
+
+    assert (passes.called, passes.answered_by) == (["a", "a"], "a")
+    assert stays.ended is not None
+    assert f"a: {word}" in stays.ended.failure_reason
+
+
+def _error(answered: int, message: str, **error: object) -> Answered:
+    return answered, json.dumps({"error": {"message": message, **error}})
+
+
+#: What each provider's own documents say, read on 2026-12-29: a refused key, a busy
+#: model and a model that this key may not use. OpenCode names no text for the last.
+_ZAI = (
+    _error(401, "Authentication Failed", code="1000"),
+    _error(429, "The service may be temporarily overloaded", code="1305"),
+    _error(429, "Your current subscription plan does not yet include", code="1311"),
+)
+_ANTHROPIC = (
+    _error(401, "invalid x-api-key", type="authentication_error"),
+    _error(529, "Overloaded", type="overloaded_error"),
+    _error(404, "model: a", type="not_found_error"),
+)
+_OPENCODE = (_error(401, "Invalid key"), _error(503, "Provider outage"))
+_BY_PROVIDER: dict[str, tuple[Answered, ...]] = {
+    "byok-gemini": (
+        GOOGLE_BAD_KEY,
+        _error(503, "The model is overloaded.", status="UNAVAILABLE"),
+        _error(404, "The specified model was not found.", code="model_not_found"),
+    ),
+    "byok-openai": (
+        _error(401, "Incorrect API key provided", code="invalid_api_key"),
+        _error(503, "The engine is currently overloaded"),
+        _error(403, "Project p may not use model a", code="model_not_found"),
+    ),
+    "byok-openrouter": (
+        _error(401, "User not found.", code=401),
+        _in_a_200("Upstream error", code=502),
+        _error(403, "This model is not available in your region.", code=403),
+    ),
+    "byok-reflection": (
+        _error(401, "bad", type="authentication_error", code="invalid_api_key"),
+        _error(503, "overloaded", code="overloaded"),
+        _error(404, "not available to you", code="model_not_found"),
+    ),
+    "byok-anthropic": _ANTHROPIC,
+    "byok-anthropic-native": _ANTHROPIC,
+    "byok-glm-general": _ZAI,
+    "byok-opencode": _OPENCODE,
+    "byok-opencode-go": _OPENCODE,
+    "byok-openai-compatible": (
+        _error(401, "Unauthorized"),
+        _error(503, "Loading model"),
+        _error(404, "The model a does not exist", code="model_not_found"),
+    ),
+}
+
+
+@pytest.mark.parametrize("backend", list(_BY_PROVIDER))
+def test_every_provider_is_treated_the_same(backend: str) -> None:
+    refused_key, busy, *not_offered = _BY_PROVIDER[backend]
+
+    ended = _Run(("a", "b"), _always(a=refused_key, b=ANSWER), backend=backend)
+    assert ended.called == ["a"]
+    assert ended.ended is not None
+    assert ended.ended.terminal_failure_reason == "provider_key_rejected"
+
+    again = _Run(("a",), lambda _m, nth: ANSWER if nth else busy, backend=backend)
+    assert (again.called, again.answered_by) == (["a", "a"], "a")
+
+    for answered in not_offered:
+        run = _Run(("a", "b"), _always(a=answered, b=answered), backend=backend)
+        assert run.called == ["a", "b"]
+        assert run.ended is not None
+        assert "a: not offered to this key; b: not" in run.ended.failure_reason
+
+
+def test_a_403_that_names_no_model_still_ends_after_one_call() -> None:
+    refused = _error(403, "Your project has been denied access.")
+    run = _Run(("a", "b"), _always(a=refused, b=ANSWER))
+
+    assert run.called == ["a"]

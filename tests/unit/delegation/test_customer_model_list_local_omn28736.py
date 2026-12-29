@@ -9,9 +9,12 @@ house rungs after the customer's key, so a run that leaves the key is seen.
 
 from __future__ import annotations
 
+from itertools import chain
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from omnimarket.inference import local_byok_credential_adapter as credentials
@@ -23,6 +26,9 @@ from omnimarket.models.delegation.wire.model_delegate_skill_response import (
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     handler_llm_delegation_call as effect,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
+    transport,
 )
 from tests.chains.local.harness import (
     house_openrouter_rung,
@@ -45,6 +51,30 @@ pytestmark = pytest.mark.unit
 FIRST, SECOND, THIRD = "vendor/first", "vendor/second", "vendor/third"
 
 
+#: A status, or a status and the body that the provider writes with it.
+Answered = int | tuple[int, dict[str, Any]]
+
+
+class _Provider(FakeProvider):
+    """The fake provider, which can also answer with a body of its own."""
+
+    def response(
+        self, url: str, payload: dict[str, Any], headers: dict[str, str]
+    ) -> httpx.Response:
+        if url == SUCCESSOR_URL:
+            return super().response(url, payload, headers)
+        said: Answered | None = next(self.statuses, None)
+        if said is None:
+            self.calls.append((url, payload["model"]))
+            raise AssertionError("one call more than the test prepared")
+        if isinstance(said, int):
+            self.statuses = chain([said], self.statuses)
+            return super().response(url, payload, headers)
+        self.calls.append((url, payload["model"]))
+        status, body = said
+        return httpx.Response(status, request=httpx.Request("POST", url), json=body)
+
+
 async def _no_wait(_seconds: float) -> None:
     """The provider row waits 20 s before it asks a busy model again."""
 
@@ -52,10 +82,13 @@ async def _no_wait(_seconds: float) -> None:
 async def _run(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    statuses: list[int],
+    statuses: list[Any],
     models: tuple[str, ...] = (FIRST, SECOND, THIRD),
+    provider_name: str = "openrouter",
 ) -> tuple[ModelDelegateSkillResponse, FakeProvider]:
-    provider, _ = _bind_effect(monkeypatch, statuses)
+    _bind_effect(monkeypatch, [])
+    provider = _Provider(statuses)
+    monkeypatch.setattr(transport, "post_chat_completion", provider.post)
     db_path = use_local_store(monkeypatch, tmp_path)
     monkeypatch.setattr(
         effect,
@@ -63,7 +96,11 @@ async def _run(
         resolve_api_key_with_source_loop_safe,
     )
     credentials.register_local_byok_credential(
-        "openrouter", KEY, models=models, model_chosen_by="customer", db_path=db_path
+        provider_name,
+        KEY,
+        models=models,
+        model_chosen_by="customer",
+        db_path=db_path,
     )
     _ladder_with_every_successor(
         monkeypatch,
@@ -81,8 +118,8 @@ async def _run(
     return response, provider
 
 
-def _on_the_key(provider: FakeProvider) -> list[str]:
-    url = _row("openrouter").endpoint_url
+def _on_the_key(provider: FakeProvider, provider_name: str = "openrouter") -> list[str]:
+    url = _row(provider_name).endpoint_url
     assert all(called == url for called, _ in provider.calls), (
         "the task left the customer's own key"
     )
@@ -193,3 +230,55 @@ async def test_a_refused_request_is_sent_once_to_the_last_model_too(
 
     assert response.status == "failed"
     assert _on_the_key(provider) == list(models)
+
+
+def _error(message: str, **error: object) -> dict[str, Any]:
+    return {"error": {"message": message, **error}}
+
+
+@pytest.mark.parametrize(
+    ("provider_name", "refused"),
+    [
+        ("openai", (403, _error("Project p may not use it", code="model_not_found"))),
+        ("openrouter", (403, _error("This model is not available in your region."))),
+        ("glm", (429, _error("Your plan does not yet include it", code="1311"))),
+    ],
+)
+async def test_a_model_this_key_may_not_use_is_passed_by(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    provider_name: str,
+    refused: Answered,
+) -> None:
+    response, provider = await _run(
+        monkeypatch, tmp_path, [refused, refused], (FIRST, SECOND), provider_name
+    )
+
+    assert response.status == "failed"
+    assert _on_the_key(provider, provider_name) == [FIRST, SECOND]
+    assert f"{FIRST}: not offered to this key" in (response.error_message or "")
+
+
+@pytest.mark.parametrize("models", [(FIRST,), (FIRST, SECOND)], ids=["one", "two"])
+async def test_a_refused_request_inside_a_200_is_sent_once_to_each_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, models: tuple[str, ...]
+) -> None:
+    refused = (200, _error("This parameter is not known", code=400))
+    response, provider = await _run(
+        monkeypatch, tmp_path, [refused] * len(models), models
+    )
+
+    assert response.status == "failed"
+    assert _on_the_key(provider) == list(models)
+    if len(models) == 2:
+        reason = response.error_message or ""
+        assert f"{FIRST}: it refused this request" in reason
+
+
+async def test_a_word_in_an_error_inside_a_200_does_not_make_a_refused_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    busy = (200, _error("too many keys in flight, try again"))
+    _, provider = await _run(monkeypatch, tmp_path, [busy, 200, 200, 200], (FIRST,))
+
+    assert _on_the_key(provider)[:2] == [FIRST, FIRST]

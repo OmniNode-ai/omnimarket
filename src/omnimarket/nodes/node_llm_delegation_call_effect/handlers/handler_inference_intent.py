@@ -83,6 +83,7 @@ from omnimarket.inference.provider_finish_reason import (
 )
 from omnimarket.inference.provider_response_error import (
     IN_BODY_ERROR_MESSAGE_PREFIX,
+    ModelProviderResponseError,
     describe_provider_refusal,
     failure_class_for_status,
     mark_do_not_retry,
@@ -298,14 +299,35 @@ def _class_of_status(
     return EnumDelegationFailureClass.UNKNOWN
 
 
+def _class_of_error_in_a_200(
+    error: ModelProviderResponseError,
+) -> EnumDelegationFailureClass:
+    """The class of the same error sent as an HTTP status (OMN-28736)."""
+    found = error.failure_class
+    if (
+        found is EnumDelegationFailureClass.MODEL_UNAVAILABLE
+        and error.code is not None
+        and 400 <= error.code < 600
+    ):
+        return _class_of_status(error.code, None)
+    return found
+
+
 def _wire_failure_class(exc: Exception) -> CoreDelegationFailureClass | None:
     """The typed class of a provider's answer, as the inference response carries it.
 
     OMN-20612. ``None`` for any other failure, and for a class the core enum does
     not declare; the orchestrator then reads the message.
     """
-    if not isinstance(
-        exc, ProviderRefusalError | ProviderStatusError | ProviderThrottledError
+    if (
+        not isinstance(
+            exc,
+            ProviderRefusalError
+            | ProviderStatusError
+            | ProviderThrottledError
+            | InferenceUsageError,
+        )
+        or exc.failure_class is None
     ):
         return None
     try:
@@ -409,6 +431,8 @@ class InferenceUsageError(RuntimeError):
 
     A transport failure / non-2xx response (raised before any ``response.json()``)
     carries no usage and remains a plain exception with zero-token fallback.
+
+    ``failure_class`` is what an error inside a 200 means, when that is the failure.
     """
 
     def __init__(
@@ -418,8 +442,10 @@ class InferenceUsageError(RuntimeError):
         prompt_tokens: int,
         completion_tokens: int,
         total_tokens: int,
+        failure_class: EnumDelegationFailureClass | None = None,
     ) -> None:
         super().__init__(message)
+        self.failure_class = failure_class
         self.prompt_tokens = prompt_tokens
         self.completion_tokens = completion_tokens
         self.total_tokens = total_tokens
@@ -1440,6 +1466,7 @@ class HandlerInferenceIntent:
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
+                failure_class=_class_of_error_in_a_200(provider_error),
             )
 
         choices = data.get("choices") or []
