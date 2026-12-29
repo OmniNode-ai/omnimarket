@@ -18,7 +18,7 @@ requirements:
     statement: The weekly delegation-quality exposure serves the third figure, the runs stored returned_to_caller, by week, task type and model, and a week with no runs serves no rate.
     acceptance:
       - id: AC3
-        statement: "AC3: the weekly delegation-quality exposure serves an ended-with-Claude count per week, task type and model, equal to the number of delegation_events rows with terminal_failure_cause returned_to_caller in that bucket -- falsifier: tests/projection/test_omn26690_ended_with_claude_weekly.py fails on dev 85df70c766 because the served cell has no ended_with_claude field."
+        statement: 'AC3: the OMN-26623 "ended with Claude" figure counts the returned_to_caller rows -- falsifier: the OMN-26623 weekly-quality pytest with a recorded hand-back row fails unless figure 3 counts it.'
 evidence_requirements:
   - kind: tests
     description: The local port stores returned_to_caller for a hand-back and quality_gate_refused for the controls.
@@ -32,7 +32,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn26690-ac1-hand-back-stored
-    description: "A ladder where no rung passes is stored returned_to_caller; at the merge base the same row reads quality_gate_refused."
+    description: "A run sent through the local port's dispatch, whose two rungs the real gate refuses, is stored returned_to_caller, and so is a finished ladder no rung passed. With the hand-back rule switched off in the port, both rows read quality_gate_refused."
     binds_ac: [AC1]
     source: manual
     checks:
@@ -40,12 +40,12 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/test_omn26690_hand_back_stored_as_returned_to_caller.py -q --no-cov -n 0 -p no:randomly -k ac1
         cwd: .
   - id: dod-omn26690-ac2-control-keeps-refusal
-    description: "The shared hand-back rule names a hand-back only for a failed run whose rungs all failed the gate; a ladder with a passing rung, no ladder, or a passed run is not one, so those refusals keep quality_gate_refused. The rule is new in this change, so at the merge base the test cannot run. The stored-row controls (ac2_control tests) pass before and after."
+    description: "Two failed runs that are not hand-backs, one with a rung that passed its gate and one with no ladder, are read back from the store as quality_gate_refused, and the shared rule names a hand-back only for a failed run whose rungs all failed the gate. A run sent through the port's dispatch that times out keeps the cause timeout. With the local port changed to store every refusal as returned_to_caller, all three stored-row cases fail; the earlier filter, ac2_rule, left the stored rows out and still passed."
     binds_ac: [AC2]
     source: manual
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/test_omn26690_hand_back_stored_as_returned_to_caller.py -q --no-cov -n 0 -p no:randomly -k ac2_rule
+        check_value: uv run --frozen pytest tests/test_omn26690_hand_back_stored_as_returned_to_caller.py -q --no-cov -n 0 -p no:randomly -k ac2
         cwd: .
   - id: dod-omn26690-ac3-ended-with-claude-counted
     description: "One hand-back, one gate refusal and one success written by the real local port serve ended_with_claude 1 over 3 runs; a week of refusals serves 0 over real runs; a week with no runs serves no rate; the served count equals a direct count of the recorded rows. At dev 85df70c766 all three tests fail with a missing ended_with_claude field."
