@@ -167,14 +167,19 @@ def test_push_channel_is_the_alert_command_field() -> None:
     ports.push("hello")  # runs `echo pushed hello`; a non-zero exit would raise
 
 
-def test_push_failure_is_reported_and_the_cause_is_retried_next_fire() -> None:
+def test_push_failure_is_reported_and_the_post_is_retried_next_fire() -> None:
     ports = FakePorts([*base_rows(), REFUSED_TERMINAL], push_error=OSError("down"))
-    result = _fire(ports)
-    assert result.alarms == ()
+    router = HandlerFailureAlarmRouter(ports=ports)
+    request = ModelFailureAlarmRequest(now=NOW)
+    result = router.handle(request)
+    assert result.alarms[0].delivered_to == ("orchestrator-inbox",)
     assert result.failures
-    assert ports.appends == []
+    assert len(ports.appends) == 1
     ports._push_error = None
-    assert len(_fire(ports).alarms) == 1
+    assert router.handle(request).alarms == ()
+    router.handle(request)
+    assert len(ports.pushed) == 1
+    assert len(ports.appends) == 1
 
 
 def test_lookback_ignores_a_refusal_older_than_the_window() -> None:

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -152,3 +153,103 @@ def test_controller_refusal_drill_alarm_within_fifteen_minutes_of_first_refused_
             alarm_at = at
     assert alarm_at is not None
     assert (alarm_at - first).total_seconds() <= 15 * 60
+
+
+_WRITER = """#!{python}
+import pathlib, sys
+log = pathlib.Path({log!r})
+if pathlib.Path({refuse!r}).exists():
+    sys.stderr.write("the ledger host refused the row: no workspace root")
+    sys.exit(1)
+with log.open("a", encoding="utf-8") as sink:
+    sink.write(sys.stdin.read() + "\\n")
+"""
+
+
+class _Host:
+    """The real command ports over a fake declared writer, with rows, ticks and the push channel in memory."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.written = tmp_path / "written.rows"
+        self.refuse = tmp_path / "refuse"
+        writer = tmp_path / "writer"
+        writer.write_text(
+            _WRITER.format(
+                python=sys.executable, log=str(self.written), refuse=str(self.refuse)
+            ),
+            encoding="utf-8",
+        )
+        writer.chmod(0o755)
+        monkeypatch.setenv("ONEX_LEDGER_BUS_APPEND_COMMAND", str(writer))
+        self.ticks = tmp_path / "ticks.jsonl"
+        self.rows = tmp_path / "ledger.md"
+        self.pushes = tmp_path / "pushes"
+        push = tmp_path / "push"
+        push.write_text(
+            f'#!/bin/sh\nprintf "%s\\n" "$1" >> "{self.pushes}"\n', encoding="utf-8"
+        )
+        push.chmod(0o755)
+        self.router = HandlerFailureAlarmRouter()
+        # The overlay's own writer command is one the ledger host refuses.
+        self.request = ModelFailureAlarmRequest(
+            ledger_rows_file=str(self.rows),
+            controller_ticks_path=str(self.ticks),
+            alert_command=str(push),
+            ledger_append_command="false",
+            job_runs_command="true",
+        )
+
+    def fire(self, n: int):
+        stamp = f"2026-11-22T{17 + (48 + 5 * n) // 60}:{(48 + 5 * n) % 60:02d}:00Z"
+        with self.ticks.open("a", encoding="utf-8") as sink:
+            sink.write(tick(stamp, n, refusal=REFUSAL) + "\n")
+        self.rows.write_text(
+            "\n".join([*base_rows(), *self.lines(self.written)]) + "\n",
+            encoding="utf-8",
+        )
+        now = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        return self.router.handle(self.request.model_copy(update={"now": now}))
+
+    @staticmethod
+    def lines(path: Path) -> list[str]:
+        if not path.exists():
+            return []
+        return [x for x in path.read_text(encoding="utf-8").splitlines() if x]
+
+
+def test_controller_refusal_alarm_row_goes_through_declared_bus_command_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = _Host(tmp_path, monkeypatch)
+    for n in range(4):
+        host.fire(n)
+    written = host.lines(host.written)
+    assert len([r for r in written if " | STATUS | " in r]) == 1
+    assert len([r for r in written if " | MSG | " in r]) == 1
+    assert all(" | req=" in r for r in written)
+    pushes = host.lines(host.pushes)
+    assert len(pushes) == 1
+    assert "inbox message sent to" in pushes[0]
+
+
+def test_controller_refusal_alarm_refused_write_is_posted_once_and_never_as_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = _Host(tmp_path, monkeypatch)
+    host.refuse.touch()
+    results = [host.fire(n) for n in range(5)]
+    pushes = host.lines(host.pushes)
+    assert len(pushes) == 1
+    assert "inbox message sent" not in pushes[0]
+    assert "no workspace root" in pushes[0]
+    assert host.lines(host.written) == []
+    assert all(r.alarms == () for r in results)
+    assert "no workspace root" in results[-1].failures[0]
+    # The writer recovers: the next fire writes the one row and MSG and then says sent.
+    host.refuse.unlink()
+    for n in (5, 6):
+        host.fire(n)
+    written = host.lines(host.written)
+    assert len(written) == 2
+    assert len(host.lines(host.pushes)) == 2
+    assert "inbox message sent to" in host.lines(host.pushes)[-1]
