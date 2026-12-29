@@ -312,8 +312,9 @@ def _memory_with(*rows: str) -> InMemoryBusLedgerStore:
 def test_one_open_claim_per_lane_residual_memory_names_an_impossible_date() -> None:
     lane = new_lane()
     store = _memory_with(_bad_record_row(lane))
-    with pytest.raises(_record_error()) as caught:
+    with pytest.raises(ValueError, match=r".*") as caught:
         store.lane_history((lane,))
+    assert isinstance(caught.value, _record_error()), "not the typed record error"
     assert type(caught.value.__cause__) is ValueError
 
 
@@ -330,8 +331,9 @@ def test_one_open_claim_per_lane_residual_database_names_a_malformed_record(
         "_read",
         lambda *_args: [{"text": None, "ledger_seq": 1, "db_time": "never"}],
     )
-    with pytest.raises(_record_error()) as caught:
+    with pytest.raises(ValueError, match=r".*") as caught:
         store.lane_history(("a",))
+    assert isinstance(caught.value, _record_error()), "not the typed record error"
     assert type(caught.value.__cause__).__name__ == "ValidationError"
 
 
@@ -488,7 +490,11 @@ def test_one_open_claim_per_lane_residual_a_repeat_keeps_its_answer_over_a_bad_h
 
     _accepted(send())
     replace_history_reads(monkeypatch, store, _raising(_record_error()("bad")))
-    assert send().status == "duplicate"
+    try:
+        status = send().status
+    except ValueError as error:
+        status = f"raised {type(error).__name__}"
+    assert status == "duplicate", "a repeated request must keep its first answer"
 
 
 # --- R6: what the step does with each answer -----------------------------------------------------
@@ -924,3 +930,10 @@ def test_one_open_claim_per_lane_residual_body_completion_never_accepts_a_fault(
 ) -> None:
     got = complete([outcome(), outcome(state, (), lane="b")], 2)
     assert got["action"] == expected, "the full count was accepted over a fault"
+
+
+def test_one_open_claim_per_lane_residual_body_completion_waits_for_every_check() -> (
+    None
+):
+    got = complete([outcome()], 2)
+    assert got["action"] == "read-next", "accepted before the second check was read"
