@@ -40,7 +40,7 @@ HOST = "fencehost"
 PREFIX = [
     sys.executable,
     "-m",
-    "omnimarket.nodes.node_lane_guard_unit_effect.handlers.handler_write_fence",
+    "omnimarket.nodes.node_lane_guard_unit_effect.runtime_lane_write_fence",
     "--",
 ]
 

@@ -63,7 +63,7 @@ handler_routing:
       output_model: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_write_fence.ModelWriteFenceResult"
 # OMN-28167: the write fence of a lane. It is switched on for a host by the lane environment variable
 # ONEX_LANE_WRITE_FENCE, a JSON word list the guard program puts before the lane's command (python -m
-# ...handlers.handler_write_fence --), and by the host's row of the settings record lane_write_fence, which
+# ...runtime_lane_write_fence --), and by the host's row of the settings record lane_write_fence, which
 # holds the shared folders and the temp root. A host with no row runs unfenced and says so.
 write_fence:
   settings_overlay_id: lane_write_fence

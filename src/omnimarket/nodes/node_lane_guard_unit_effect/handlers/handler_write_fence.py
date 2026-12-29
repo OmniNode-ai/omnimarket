@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The write fence of a lab lane: the kernel refuses a write outside the declared paths (OMN-28167).
 
-``python -m omnimarket.nodes.node_lane_guard_unit_effect.handlers.handler_write_fence -- <command>`` is the word
+``python -m omnimarket.nodes.node_lane_guard_unit_effect.runtime_lane_write_fence -- <command>`` is the word
 list a host's lane environment names in ``ONEX_LANE_WRITE_FENCE``; the guard program puts it before the lane's
 command. It forks: the child takes a Landlock ruleset (the refusal, inherited by every process it starts and never
 widened again) and then runs the command; the parent stays outside and only names what was refused. A Landlock
@@ -500,7 +500,9 @@ def lane_of(unit: str) -> str:
     return unit.removeprefix("onexlane-").rsplit("-", 1)[0] or "lane"
 
 
-def build_container(declared: ModelWriteFenceDeclaration) -> ModelONEXContainer:
+def build_container(
+    declared: ModelWriteFenceDeclaration, handler_class: type[HandlerWriteFence]
+) -> ModelONEXContainer:
     """The container one fenced run is made from: the declaration and the handler."""
     container = ModelONEXContainer()
     registry = container.service_registry
@@ -511,7 +513,7 @@ def build_container(declared: ModelWriteFenceDeclaration) -> ModelONEXContainer:
     )
     run_coro_sync(
         registry.register_instance(
-            interface=HandlerWriteFence, instance=HandlerWriteFence(container)
+            interface=handler_class, instance=handler_class(container)
         )
     )
     return container
@@ -527,7 +529,11 @@ def _end_as(code: int) -> int:
     return code
 
 
-def run(argv: Sequence[str], environ: Mapping[str, str]) -> int:
+def run(
+    argv: Sequence[str],
+    environ: Mapping[str, str],
+    handler_class: type[HandlerWriteFence],
+) -> int:
     """The call the guard program makes before a lane's command: ``-- <command>``."""
     words = list(argv)
     command = words[words.index("--") + 1 :] if "--" in words else words
@@ -564,7 +570,7 @@ def run(argv: Sequence[str], environ: Mapping[str, str]) -> int:
         return EXIT_REFUSED
     said.update(fenced=True, writable=[*writable, temp_dir])
     sys.stderr.write(f"LANE-GUARD-FENCE {json.dumps(said, sort_keys=True)}\n")
-    handler = build_container(declared).get_service(HandlerWriteFence)
+    handler = build_container(declared, handler_class).get_service(handler_class)
     try:
         result = handler.handle(
             ModelWriteFenceRequest(
@@ -584,7 +590,3 @@ def run(argv: Sequence[str], environ: Mapping[str, str]) -> int:
             f"lane write fence: refused a write outside the lane's paths: {path}\n"
         )
     return _end_as(result.exit_code)
-
-
-if __name__ == "__main__":
-    raise SystemExit(run(sys.argv[1:], process_environment()))

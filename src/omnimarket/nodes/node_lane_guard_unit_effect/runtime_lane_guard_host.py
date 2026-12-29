@@ -58,7 +58,7 @@ UNIT_PREFIX = "onexlane-"
 TAG_ENV = "ONEX_LANE_GUARD"
 DEADLINE_ENV = "ONEX_LANE_GUARD_DEADLINE"
 # OMN-28167: a JSON word list the host's lane environment puts before a lane's command (the write fence, the
-# node's handler_write_fence), and the file that program writes the names of the refused writes to.
+# node's runtime_lane_write_fence), and the file that program writes the names of the refused writes to.
 FENCE_ENV = "ONEX_LANE_WRITE_FENCE"
 FENCE_REPORT_ENV = "ONEX_LANE_WRITE_FENCE_REPORT"
 HARD_CAP_S = 3 * 3600
