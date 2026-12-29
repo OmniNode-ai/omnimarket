@@ -9,6 +9,14 @@ summary: >-
   entry with the real placement, scripted capacity advertisements and a clock the test moves. No second worker has checked
   the criteria.
 delivers: [AC1, AC2]
+context:
+  ac_binding_provenance:
+    dod-omn28708-changes-nothing-else:
+    - label: AC2
+      criterion_hash: "sha256:889ddcd963a0be500ed5d50af695a0eeb7ecfaa03b990b1cf4b523a26467ccce"
+      proposed_by: lane=q-rsd-testwaitchecks-0315
+      accepted_by: lane=q-rsd-testwaitreader-0900
+      accepted_at: '2026-12-29T09:59:00Z'
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
