@@ -12,10 +12,27 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.models.model_lab_unit_wait import EnumLabUnitWaitStep
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.models.model_lab_pool_place import (
+    EnumPlacementDecision,
+    EnumRefusalReason,
+    ModelPlacement,
+)
+from omnimarket.models.model_lab_unit_wait import (
+    EnumLabUnitWaitExit,
+    EnumLabUnitWaitStep,
+    ModelLabUnitHostReason,
+    ModelLabUnitWaitVerdict,
+)
+from omnimarket.models.model_lab_unit_wait_setting import ModelLabUnitPlaceOutcome
 from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_unit_wait import (
     effective_wait,
+    exit_word,
     next_step,
+    reasons,
+)
+from omnimarket.nodes.node_lab_work_unit_effect.handlers import (
+    handler_lab_unit_wait_effect,
 )
 from tests.unit.lab_work.waiting_pool import FREE, FULL, SETTING, Pool
 
@@ -92,3 +109,101 @@ def test_lab_unit_waits_for_a_place_and_only_one_word_of_the_rule_sends(
         newer_reading=True,
     )
     assert verdict.step is word
+
+
+def test_lab_unit_waits_for_a_place_not_when_a_failed_read_says_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read that failed with an empty error text is still a failed read."""
+
+    def _silent_failure(*_a: object, **_k: object) -> object:
+        raise NodeOverlayError("")
+
+    monkeypatch.setattr(
+        handler_lab_unit_wait_effect, "load_store_setting", _silent_failure
+    )
+    pool = Pool(monkeypatch, tmp_path)
+    pool.opening("worker-a", FULL)
+    done = pool.run()
+    assert pool.sent == [], done.result.output
+    assert done.code == 75, done.result.output
+    assert "lab-work: not waiting: \n" in done.result.stderr, done.result.stderr
+    assert "stored None" not in done.result.stderr, done.result.stderr
+
+
+@pytest.mark.parametrize(
+    ("step", "refusal", "unjudged", "word"),
+    [
+        ("shown", "", False, "shown"),
+        ("give_up", "over_capacity", False, "gave_up"),
+        ("give_up", "could_not_check", True, "gave_up"),
+        ("end", "could_not_check", True, "nothing_judged"),
+        ("end", "over_capacity", False, "refused"),
+        ("end", "", True, "refused"),
+        ("not_waiting", "over_capacity", False, "refused"),
+    ],
+)
+def test_lab_unit_waits_for_a_place_and_names_one_way_to_end(
+    step: str, refusal: str, unjudged: bool, word: str
+) -> None:
+    verdict = ModelLabUnitWaitVerdict(step=EnumLabUnitWaitStep(step))
+    assert exit_word(verdict, refusal, unjudged) is EnumLabUnitWaitExit(word)
+
+
+def test_lab_unit_wait_changes_nothing_else_in_the_reasons_but_the_needed_words() -> (
+    None
+):
+    said = reasons(
+        host_reasons=(
+            ModelLabUnitHostReason(
+                host_name="'alpha'", reason="missing tools ['alpha', 'beta']"
+            ),
+            ModelLabUnitHostReason(host_name="worker-b", reason="alpha is busy"),
+        ),
+        need_tools=("alpha",),
+    )
+    assert said == (
+        "'alpha': missing tools ['<needed>', 'beta']; worker-b: alpha is busy"
+    )
+    assert reasons(host_reasons=(), need_tools=("alpha",)) == ""
+
+
+@pytest.mark.parametrize("step", list(EnumLabUnitWaitStep))
+@pytest.mark.parametrize(
+    ("word", "code"),
+    [
+        (EnumLabUnitWaitExit.SHOWN, 0),
+        (EnumLabUnitWaitExit.GAVE_UP, 75),
+        (EnumLabUnitWaitExit.NOTHING_JUDGED, 69),
+        (EnumLabUnitWaitExit.REFUSED, 75),
+    ],
+)
+def test_lab_unit_wait_changes_nothing_else_the_caller_maps_the_word_alone(
+    step: EnumLabUnitWaitStep, word: EnumLabUnitWaitExit, code: int
+) -> None:
+    """Neither the step nor the placement changes the code a word gives."""
+    said: list[str] = []
+    for refusal in (EnumRefusalReason.COULD_NOT_CHECK, EnumRefusalReason.HOST_TABLE):
+        outcome = ModelLabUnitPlaceOutcome(
+            placement=ModelPlacement(
+                decision=EnumPlacementDecision.REFUSED, refusal=refusal, verdicts=[]
+            ),
+            step=step,
+            exit_word=word,
+        )
+        assert (
+            handler_lab_unit_wait_effect.unsent_exit(outcome, said.append, 75, 69)
+            == code
+        )
+    assert len(said) == (0 if word is EnumLabUnitWaitExit.SHOWN else 2)
+
+
+def test_lab_unit_wait_changes_nothing_else_no_unknown_word_can_be_built() -> None:
+    with pytest.raises(ValueError, match="exit_word"):
+        ModelLabUnitPlaceOutcome(
+            placement=ModelPlacement(
+                decision=EnumPlacementDecision.REFUSED, verdicts=[]
+            ),
+            step=EnumLabUnitWaitStep.END,
+            exit_word="another",
+        )

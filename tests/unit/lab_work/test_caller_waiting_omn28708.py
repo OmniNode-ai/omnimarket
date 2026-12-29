@@ -358,6 +358,34 @@ def test_lab_unit_waits_for_a_place_only_on_a_newer_reading(pool: Pool) -> None:
     assert len(pool.judged) == 1, pool.judged
 
 
+@pytest.mark.parametrize(
+    ("asking_takes", "code"),
+    [
+        pytest.param(1.0, 69, id="before_the_deadline"),
+        pytest.param(120.0, 75, id="after_the_deadline"),
+    ],
+)
+def test_lab_unit_waits_for_a_place_and_exits_by_when_the_same_unjudged_asking_ends(
+    pool: Pool, asking_takes: float, code: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One unreadable second asking: 69 while the wait is on, 75 once it is over."""
+    _opening_full(pool, "worker-a", "worker-b")
+    pool.every("worker-a", FULL, start=31)
+    pool.ask_takes = {2: asking_takes}
+    pool.actions.append(
+        (
+            25,
+            lambda: monkeypatch.setattr(
+                "omnimarket.handlers.admit_bars_overlay._snapshot_document", _unread
+            ),
+        )
+    )
+    done = pool.run()
+    assert pool.sent == [], done.result.output
+    assert len(pool.judged) == 2, pool.judged
+    assert (done.code, done.ended_at) == (code, 31 + asking_takes), done.result.output
+
+
 def test_lab_unit_waits_for_a_place_without_naming_the_needed_tool_again(
     pool: Pool,
 ) -> None:

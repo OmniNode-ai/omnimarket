@@ -34,6 +34,24 @@ class EnumLabUnitWaitSay(StrEnum):
     PLACEMENT = "placement"
 
 
+class EnumLabUnitWaitExit(StrEnum):
+    """One closed set of the protocol."""
+
+    SHOWN = "shown"
+    GAVE_UP = "gave_up"
+    NOTHING_JUDGED = "nothing_judged"
+    REFUSED = "refused"
+
+
+class ModelLabUnitHostReason(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    host_name: str
+    reason: str
+
+
 class ModelLabUnitReading(BaseModel):
     """A record of the protocol."""
 
@@ -83,9 +101,11 @@ class ModelNodeLabUnitWaitRequest(BaseModel):
     ceiling_read: bool
     previous_deadline: float | None
     now: float
-    reasons: str
+    host_reasons: tuple[ModelLabUnitHostReason, ...]
+    need_tools: tuple[str, ...]
     held_reason: str
     ceiling_unread: bool
+    hosts_unjudged: bool
 
 
 class ModelNodeLabUnitWaitResult(BaseModel):
@@ -94,3 +114,4 @@ class ModelNodeLabUnitWaitResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     answer: ModelLabUnitWaitAnswer
+    exit_word: EnumLabUnitWaitExit

@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 from omnimarket.models.model_lab_unit_wait import (
+    EnumLabUnitWaitExit,
     EnumLabUnitWaitSay,
     EnumLabUnitWaitStep,
+    ModelLabUnitHostReason,
     ModelLabUnitReading,
     ModelLabUnitWaitAnswer,
     ModelLabUnitWaitVerdict,
@@ -51,9 +53,13 @@ class HandlerNodeLabUnitWait:
             seen=request.seen,
             heard=request.heard,
         )
+        reasons_value = reasons(
+            host_reasons=request.host_reasons,
+            need_tools=request.need_tools,
+        )
         told_reason_value = told_reason(
             placed=request.placed,
-            reasons=request.reasons,
+            reasons=reasons_value,
             held_reason=request.held_reason,
         )
         waited_seconds_value = waited_seconds(
@@ -74,8 +80,14 @@ class HandlerNodeLabUnitWait:
             waited_seconds=waited_seconds_value,
             said=said_value,
         )
+        exit_word_value = exit_word(
+            next_step=next_step_value,
+            refusal=request.refusal,
+            hosts_unjudged=request.hosts_unjudged,
+        )
         return ModelNodeLabUnitWaitResult(
             answer=answer_value,
+            exit_word=exit_word_value,
         )
 
 
@@ -171,6 +183,20 @@ def seen_after(
     return seen
 
 
+def reasons(
+    host_reasons: tuple[ModelLabUnitHostReason, ...],
+    need_tools: tuple[str, ...],
+) -> str:
+    """What each host last said, as it is shown. For each entry of host_reasons, in order, the text is the entry's host_name, then ': ', then the entry's reason in which, for each word of need_tools in order, every occurrence of repr(word) is replaced by the text '<needed>' with its single quotes. The host_name is never changed. The entries are joined with '; '. The empty string when host_reasons is empty."""
+    parts: list[str] = []
+    for entry in host_reasons:
+        reason = entry.reason
+        for word in need_tools:
+            reason = reason.replace(repr(word), "'<needed>'")
+        parts.append(entry.host_name + ": " + reason)
+    return "; ".join(parts)
+
+
 def told_reason(
     placed: bool,
     reasons: str,
@@ -244,3 +270,18 @@ def answer(
         waited_seconds=waited_seconds,
         said=said,
     )
+
+
+def exit_word(
+    next_step: ModelLabUnitWaitVerdict,
+    refusal: str,
+    hosts_unjudged: bool,
+) -> EnumLabUnitWaitExit:
+    """Which way the command ends when the unit is not sent, one word of the closed list, decided in this order: shown when the verdict's step is shown; gave_up when the verdict's step is give_up, whatever the last placement was; nothing_judged when the last placement was refused (refusal is not the empty string) and no host could be judged (hosts_unjudged); otherwise refused."""
+    if next_step.step is EnumLabUnitWaitStep.SHOWN:
+        return EnumLabUnitWaitExit.SHOWN
+    if next_step.step is EnumLabUnitWaitStep.GIVE_UP:
+        return EnumLabUnitWaitExit.GAVE_UP
+    if refusal != "" and hosts_unjudged:
+        return EnumLabUnitWaitExit.NOTHING_JUDGED
+    return EnumLabUnitWaitExit.REFUSED

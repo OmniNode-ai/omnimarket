@@ -22,8 +22,10 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.model_lab_pool_place import ModelPlacement
 from omnimarket.models.model_lab_unit_wait import (
+    EnumLabUnitWaitExit,
     EnumLabUnitWaitSay,
     EnumLabUnitWaitStep,
+    ModelLabUnitHostReason,
     ModelLabUnitReading,
     ModelNodeLabUnitWaitRequest,
     ModelNodeLabUnitWaitResult,
@@ -123,10 +125,11 @@ class HandlerLabUnitWaitEffect:
         reason = ""
         ceiling: int | None = None
         ceiling_read = False
+        read_succeeded = True
         unread = ""
         deadline: float | None = None
         while True:
-            answer = rule(
+            result = rule(
                 ModelNodeLabUnitWaitRequest(
                     wait_asked=request.wait_asked,
                     ceiling=ceiling,
@@ -138,11 +141,18 @@ class HandlerLabUnitWaitEffect:
                     ceiling_read=ceiling_read,
                     previous_deadline=deadline,
                     now=time.monotonic(),
-                    reasons=_last_reasons(placement, request.need_tools),
+                    host_reasons=tuple(
+                        ModelLabUnitHostReason(host_name=v.host_name, reason=v.reason)
+                        for v in placement.verdicts
+                    ),
+                    need_tools=request.need_tools,
                     held_reason=reason,
-                    ceiling_unread=bool(unread),
+                    ceiling_unread=not read_succeeded,
+                    hosts_unjudged=placement.refusal is not None
+                    and placement.refusal.hosts_unjudged,
                 )
-            ).answer
+            )
+            answer = result.answer
             seen, reason, deadline = answer.seen, answer.told_reason, answer.deadline
             for said in answer.said:
                 echo(
@@ -156,9 +166,11 @@ class HandlerLabUnitWaitEffect:
                     )
                 )
             if answer.ends:
-                return ModelLabUnitPlaceOutcome(placement=placement, step=answer.step)
+                return ModelLabUnitPlaceOutcome(
+                    placement=placement, step=answer.step, exit_word=result.exit_word
+                )
             if answer.step is EnumLabUnitWaitStep.READ_CEILING:
-                ceiling, unread = _read_ceiling()
+                ceiling, read_succeeded, unread = _read_ceiling()
                 ceiling_read = True
             elif answer.step is EnumLabUnitWaitStep.ASK_AGAIN:
                 placement = place()
@@ -176,14 +188,16 @@ def unsent_exit(
     no_host: int,
     no_advertisement: int,
 ) -> int:
-    """Give the command's exit code for an outcome that is not ``send``, saying why nothing is run."""
-    if outcome.step is EnumLabUnitWaitStep.SHOWN:
-        return 0
-    err("lab-work: no pool host can take this unit; not running it anywhere")
-    refusal = outcome.placement.refusal
-    if outcome.step is not EnumLabUnitWaitStep.GIVE_UP and refusal:
-        return no_advertisement if refusal.hosts_unjudged else no_host
-    return no_host
+    """Give the command's exit code for the rule's word on a unit that is not sent."""
+    codes = {
+        EnumLabUnitWaitExit.SHOWN: 0,
+        EnumLabUnitWaitExit.GAVE_UP: no_host,
+        EnumLabUnitWaitExit.NOTHING_JUDGED: no_advertisement,
+        EnumLabUnitWaitExit.REFUSED: no_host,
+    }
+    if outcome.exit_word is not EnumLabUnitWaitExit.SHOWN:
+        err("lab-work: no pool host can take this unit; not running it anywhere")
+    return codes[outcome.exit_word]
 
 
 def report_receipt(
@@ -211,24 +225,13 @@ def _readings(caller: LabWorkCaller) -> tuple[ModelLabUnitReading, ...]:
     )
 
 
-def _read_ceiling() -> tuple[int | None, str]:
-    """The stored ceiling, or None and why it could not be read."""
+def _read_ceiling() -> tuple[int | None, bool, str]:
+    """The stored ceiling, whether the read succeeded, and why it did not."""
     try:
         store, _ = declared_source.resolve_declared_or_lane_store(WAIT_SETTING_RECORD)
         setting = load_store_setting(
             WAIT_SETTING_RECORD, ModelLabUnitWaitSetting, store=store
         )
     except NodeOverlayError as exc:
-        return None, str(exc)
-    return setting.lab_unit_longest_wait_seconds, ""
-
-
-def _last_reasons(placement: ModelPlacement, need_tools: tuple[str, ...]) -> str:
-    """Each host's last reason, without the words the caller gave as needs."""
-    reasons = []
-    for verdict in placement.verdicts:
-        reason = verdict.reason
-        for word in need_tools:
-            reason = reason.replace(repr(word), "'<needed>'")
-        reasons.append(f"{verdict.host_name}: {reason}")
-    return "; ".join(reasons)
+        return None, False, str(exc)
+    return setting.lab_unit_longest_wait_seconds, True, ""
