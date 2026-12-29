@@ -94,12 +94,12 @@ class StandInCloud:
         revoked: bool = False,
         name: str | None = None,
     ) -> dict[str, Any]:
-        """A key saved on the web page, which sends the provider as its name."""
+        """A key saved on the web page. It retires what every save retires."""
         row = self._new_row(provider, models, name or provider)
         if revoked:
             row["revoked_at"] = row["created_at"]
+        self._retire_before(row)
         self.rows.append(row)
-        self._recorded[provider] = row["api_key_ref"]
         return row
 
     def _new_row(

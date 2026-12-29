@@ -71,7 +71,7 @@ class ModelStoredKey(BaseModel):
     """One row of the cloud's key list. It never carries the key."""
 
     api_key_ref: str
-    #: What the save called it; the web page sends the provider.
+    #: What the save called it; the web page sends a name of its own.
     name: str | None = None
     provider: str
     created_at: datetime
