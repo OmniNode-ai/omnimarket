@@ -141,7 +141,6 @@ def test_asks_decision_node_fills_the_facts_again_on_each_read(world: World) -> 
     linear = Linear(children=(("OMN-2", "started"),))
     closer = world.sources(linear)
     plan = ModelSprintCloserPlan(
-        project_id="p",
         owner_assignees=(closer_seam.OWNER,),
         actor="test (none)",
         dry_run=False,

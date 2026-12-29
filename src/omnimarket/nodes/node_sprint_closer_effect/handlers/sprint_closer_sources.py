@@ -132,8 +132,13 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelMergedChange,
     ModelSprintCloserLimits,
     ModelSprintCloserPlan,
+    ModelTicketChoice,
+    ModelTicketChoiceRequest,
     ModelTicketEvidence,
+    ModelTicketListRead,
+    ModelTicketListReadRequest,
     ModelTicketOutcome,
+    ModelTicketSelection,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.lab_pass_receipts import (
     build_runtime_receipts,
@@ -372,13 +377,25 @@ def read_closer_limits(*, own_reader: bool = False) -> ModelSprintCloserRunLimit
     return read_limits(LIMITS_RECORD, ModelSprintCloserRunLimits, own_reader=own_reader)
 
 
+class ProtocolTicketListRead(Protocol):
+    """The handler that reads the hourly ticket list."""
+
+    def handle(self, request: ModelTicketListReadRequest) -> ModelTicketListRead: ...
+
+
+class ProtocolTicketChoice(Protocol):
+    """The handler that chooses a run's tickets from the list."""
+
+    def handle(self, request: ModelTicketChoiceRequest) -> ModelTicketChoice: ...
+
+
 class ProtocolSprintCloserSources(Protocol):
     publish_max_attempts: int
 
     def ticket_read_limits(self) -> ModelSprintCloserLimits: ...
     def start_run(self, *, own_reader: bool = False) -> ModelSprintCloserRunLimits: ...
 
-    def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]: ...
+    def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection: ...
 
     def run_ticket(
         self, plan: ModelSprintCloserPlan, ticket_id: str
@@ -418,10 +435,12 @@ class TicketReadOrder:
             return {}
         return cast(dict[str, int], json.loads(path.read_text(encoding="utf-8")))
 
-    def order(self, ticket_ids: list[str]) -> list[str]:
+    def numbers(self) -> dict[str, int]:
+        """The number to sort each ticket by: an unread one below zero, so it precedes a ticket with no number (zero)."""
         numbers = self._numbers()
         unread = self._unread()
-        return sorted(ticket_ids, key=lambda i: (i not in unread, numbers.get(i, 0)))
+        above = max(numbers.values(), default=0) + 1
+        return numbers | {i: numbers.get(i, 0) - above for i in unread}
 
     def _unread(self) -> dict[str, int]:
         """Each unread ticket and the number its refused read took."""
@@ -634,16 +653,6 @@ class LinearTicketNode:
             return {}
         return cast(dict[str, str], json.loads(path.read_text(encoding="utf-8")))
 
-    def open_issue_ids(self, project_id: str) -> list[str]:
-        out = self.run(
-            {
-                "operation": "list_open",
-                "project": project_id,
-                "idempotency_key": f"{project_id}:list_open",
-            }
-        )
-        return sorted(str(i) for i in cast(list[object], out["candidate_ids"]))
-
     def read_issue(self, ticket_id: str) -> LinearIssue:
         out = self._request("read", ticket_id)
         last = self._comments().get(ticket_id)
@@ -789,7 +798,11 @@ class LiveSprintCloserSources:
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
     pr_state: Callable[[], Mapping[str, object] | None] | None = None
     overlay: ModelCloseoutScopeOverlay | None = None
-    # None: tickets are read in the order Linear lists them.
+    # The hourly ticket list: its folder and the two handlers that read and choose from it. Unwired, no ticket is read.
+    ticket_list_dir: str | None = None
+    ticket_list: ProtocolTicketListRead | None = None
+    ticket_choice: ProtocolTicketChoice | None = None
+    # None: tickets are read in the order of their ids.
     read_order: TicketReadOrder | None = None
     # Asked before any Done; None: nothing answers, so no ticket is set Done.
     closeout: ProtocolCloseoutDecision | None = None
@@ -976,13 +989,35 @@ class LiveSprintCloserSources:
             raise RuntimeError("no publisher of the owed readings list is declared")
         self.readings_owed_publisher(owed)
 
-    def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
-        # A plan with no limits reads the process's earlier answer: it is not a run's start.
-        mine = self._for_activity(plan.limits or self.limits_reader(False))
+    def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection:
+        # A plan with no limits reads the process's earlier answer: it is not a run's start, and unread limits refuse here.
+        if plan.limits is None:
+            self.limits_reader(False)
         if plan.ticket_ids:
-            return list(plan.ticket_ids)
-        ids = mine.linear.open_issue_ids(plan.project_id)
-        return self.read_order.order(ids) if self.read_order else ids
+            return ModelTicketSelection(ticket_ids=plan.ticket_ids)
+        if (
+            self.ticket_list is None
+            or self.ticket_choice is None
+            or self.ticket_list_dir is None
+        ):
+            return ModelTicketSelection(list_unread="no ticket list is wired")
+        read = self.ticket_list.handle(
+            ModelTicketListReadRequest(folder=self.ticket_list_dir)
+        )
+        if read.snapshot is None:
+            return ModelTicketSelection(list_unread=read.unread)
+        choice = self.ticket_choice.handle(
+            ModelTicketChoiceRequest(
+                snapshot=read.snapshot,
+                read_numbers=self.read_order.numbers() if self.read_order else {},
+            )
+        )
+        return ModelTicketSelection(
+            ticket_ids=choice.ticket_ids,
+            listed=choice.listed,
+            left_out=choice.left_out,
+            list_read_at=read.written_at,
+        )
 
     def _read_checks(
         self, plan: ModelSprintCloserPlan, ticket_id: str, started: float
@@ -1367,6 +1402,8 @@ def live_sources_from_env(
     closeout_node: ProtocolCloseoutNode | None = None,
     verifier_receipt: VerifierReceipt | None = None,
     running: tuple[Any, ...] | None = None,
+    ticket_list: ProtocolTicketListRead | None = None,
+    ticket_choice: ProtocolTicketChoice | None = None,
 ) -> LiveSprintCloserSources:
     def setting(name: str) -> str:
         return os.environ.get(name, "").strip() or _contract_default(name)
@@ -1478,6 +1515,11 @@ def live_sources_from_env(
         criterion_readings=read_readings,
         pr_state=read_pr_state,
         overlay=overlay,
+        ticket_list_dir=str(
+            home_root / str(_declared_closer_setting("ticket_list_dir"))
+        ),
+        ticket_list=ticket_list,
+        ticket_choice=ticket_choice,
         read_order=TicketReadOrder(state_dir),
         closeout=closeout,
     )

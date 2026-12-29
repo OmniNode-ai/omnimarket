@@ -42,6 +42,9 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelSprintCloserPlan,
     ModelTicketOutcome,
 )
+from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    ModelTicketSelection,
+)
 from tests.nodes.node_sprint_closer_effect import closeout_seam, closer_seam
 from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
@@ -502,7 +505,6 @@ SITUATIONS = sorted((*UNREAD_RECORD, *UNREAD_ADDRESS))
 
 def _plan() -> ModelSprintCloserPlan:
     return ModelSprintCloserPlan(
-        project_id="p",
         owner_assignees=(closer_seam.OWNER,),
         actor="test (none)",
         dry_run=False,
@@ -531,7 +533,7 @@ def _decide(
         activities = SprintCloserActivities(sources, object())
         raw = activities.run_ticket(_plan().model_dump_json(), ticket)
         return ModelTicketOutcome.model_validate_json(raw), linear
-    sources.list_ticket_ids = lambda _plan: [ticket]
+    sources.list_tickets = lambda _plan: ModelTicketSelection(ticket_ids=(ticket,))
     sources.publish_readings_owed = lambda _owed: None
     monkeypatch.setattr(runtime_sprint_closer, "live_sources", lambda _home: sources)
     monkeypatch.setenv(
