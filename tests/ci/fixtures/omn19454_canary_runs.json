@@ -1,0 +1,149 @@
+{
+ "_source": "gh run view of install-canary-nightly.yml, read 2026-12-29T02:20Z, cut to the fields the checks read",
+ "planted": {
+  "conclusion": "failure",
+  "databaseId": 52427713968,
+  "event": "workflow_dispatch",
+  "headBranch": "dev",
+  "jobs": [
+   {
+    "conclusion": "failure",
+    "name": "canary (ubuntu-latest)",
+    "steps": [
+     {
+      "conclusion": "failure",
+      "name": "Run install canary"
+     }
+    ]
+   },
+   {
+    "conclusion": "failure",
+    "name": "canary (macos-latest)",
+    "steps": [
+     {
+      "conclusion": "failure",
+      "name": "Run install canary"
+     }
+    ]
+   },
+   {
+    "conclusion": "success",
+    "name": "planted-bad-pin-selftest",
+    "steps": []
+   }
+  ],
+  "workflowName": "Install Canary Nightly"
+ },
+ "manual": {
+  "conclusion": "success",
+  "databaseId": 52427732274,
+  "event": "workflow_dispatch",
+  "headBranch": "dev",
+  "jobs": [
+   {
+    "conclusion": "success",
+    "name": "planted-bad-pin-selftest",
+    "steps": []
+   },
+   {
+    "conclusion": "success",
+    "name": "canary (ubuntu-latest)",
+    "steps": [
+     {
+      "conclusion": "success",
+      "name": "Run install canary"
+     }
+    ]
+   },
+   {
+    "conclusion": "success",
+    "name": "canary (macos-latest)",
+    "steps": [
+     {
+      "conclusion": "success",
+      "name": "Run install canary"
+     }
+    ]
+   }
+  ],
+  "workflowName": "Install Canary Nightly"
+ },
+ "nightly": {
+  "conclusion": "success",
+  "databaseId": 52231946193,
+  "event": "schedule",
+  "headBranch": "dev",
+  "jobs": [
+   {
+    "conclusion": "success",
+    "name": "planted-bad-pin-selftest",
+    "steps": []
+   },
+   {
+    "conclusion": "success",
+    "name": "canary (macos-latest)",
+    "steps": [
+     {
+      "conclusion": "success",
+      "name": "Run install canary"
+     }
+    ]
+   },
+   {
+    "conclusion": "success",
+    "name": "canary (ubuntu-latest)",
+    "steps": [
+     {
+      "conclusion": "success",
+      "name": "Run install canary"
+     }
+    ]
+   }
+  ],
+  "workflowName": "Install Canary Nightly"
+ },
+ "old_line": {
+  "conclusion": "failure",
+  "databaseId": 48480390982,
+  "event": "schedule",
+  "headBranch": "dev",
+  "jobs": [
+   {
+    "conclusion": "success",
+    "name": "planted-bad-pin-selftest",
+    "steps": []
+   },
+   {
+    "conclusion": "failure",
+    "name": "canary (ubuntu-latest)",
+    "steps": [
+     {
+      "conclusion": "failure",
+      "name": "Run install canary"
+     }
+    ]
+   },
+   {
+    "conclusion": "failure",
+    "name": "canary (macos-15-intel)",
+    "steps": [
+     {
+      "conclusion": "failure",
+      "name": "Run install canary"
+     }
+    ]
+   },
+   {
+    "conclusion": "failure",
+    "name": "canary (macos-latest)",
+    "steps": [
+     {
+      "conclusion": "failure",
+      "name": "Run install canary"
+     }
+    ]
+   }
+  ],
+  "workflowName": "Install Canary Nightly"
+ }
+}

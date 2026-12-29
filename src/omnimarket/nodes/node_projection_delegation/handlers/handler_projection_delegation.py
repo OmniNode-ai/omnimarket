@@ -1149,7 +1149,7 @@ class HandlerProjectionDelegation:
         # "refused after N escalations" is provable from the durable row.
         reduction = reduce_delegation_attempts(
             declared_status=event.status,
-            declared_quality_gate_passed=event.quality_gate_passed,
+            declared_quality_gate_passed=event.quality_gate_passed is not False,
             error_message=event.error_message,
             attempts=event.attempts,
             # OMN-19448: the terminal's own cause wins over the ladder's guess.
@@ -2347,7 +2347,9 @@ def _stamp_gate_verdict(
     if not terminal_ok:
         # A ladder-proven failure must not project as a passing delegation.
         row["quality_gate_passed"] = False
-    elif event.quality_gate_passed and ran_untested(event.rule_evaluations):
+    elif event.quality_gate_passed is not False and ran_untested(
+        event.rule_evaluations
+    ):
         # OMN-28293: the preserve step stores this as undetermined.
         row["content_verdict"] = "undetermined"
 

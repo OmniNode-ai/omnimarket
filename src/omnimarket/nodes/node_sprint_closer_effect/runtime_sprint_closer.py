@@ -396,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     sources = live_sources(_home_root(ap, args.home_root))
     try:
-        plan = plan.model_copy(update={"limits": sources.start_run()})
+        plan = plan.model_copy(update={"limits": sources.start_run(own_reader=True)})
     except LimitsUnreadError as exc:
         # No ticket has been read, commented on or changed.
         sys.stderr.write(f"{exc}\n")

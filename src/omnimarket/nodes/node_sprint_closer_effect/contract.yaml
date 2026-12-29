@@ -194,8 +194,9 @@ env_dependencies:
     required: false
     default: ""
     description: >-
-      Names the settings store, with that kind's own inputs. The greatest age of the ticket list is read the same way,
-      from the sprint_closer_ticket_list record (ticket_list_max_age_s); unread, the run reads no ticket. The
+      Names the settings store, with that kind's own inputs. The greatest age of the ticket list
+      (sprint_closer_ticket_list record, ticket_list_max_age_s) is read anew at each run, as the sprint_closer_limits
+      record is: from the declared store, else the lane's snapshot of it; unread, the run reads no ticket. The
       exclusion list is the store's
       sprint_closer_exclusions record (excluded_ticket_ids, required, may be empty). A declared store is read directly,
       and no record or no answer is unread. The greatest age of a recorded run of a lab check (recorded_run_max_age_s,

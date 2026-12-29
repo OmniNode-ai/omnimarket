@@ -147,6 +147,17 @@ requirements:
       tests/test_omn27474_savings_view_free_routes_real_postgres.py, 2 red at the merge base; each over-broad change
       (any cost, any model, no tokens, a missing cost or any model in the views, any cost source or any model in the
       usage call) turns at least one of them red.'
+- id: req-omn27474-ac60-saving-amount
+  statement: A completed local run saves its tokens at the baseline price, and a failed or returned local run is
+    measured with a saving of $0.
+  acceptance:
+  - id: AC60
+    statement: 'AC60 (in part, replaces AC56, approved 2026-12-29): a completed local run with tokens recorded saves
+      exactly its tokens at the baseline price; a failed local run with tokens recorded is measured with spend $0 and
+      a saving of $0, with a stored cost of zero and with none; a local run with no stored cost that ended
+      returned_to_caller is measured with spend $0 and a saving of $0, with no tokens and with estimated usage --
+      falsifier: tests/unit/nodes/node_projection_delegation/test_free_and_local_runs_measured_zero_omn27474.py
+      finds another amount, a saving on a failed run, or a returned run among the unknown ones.'
 evidence_requirements:
 - kind: tests
   description: The AC2, AC4 and AC7 pytests pass at the pushed head.
@@ -354,4 +365,17 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -q -p no:randomly tests/unit/nodes/node_projection_delegation/test_free_and_local_runs_measured_zero_omn27474.py tests/projection/test_omn27474_run_savings_own_key.py tests/unit/projection/test_catalogue_free_price_not_a_free_route_omn27474.py tests/unit/projection/test_free_runs_three_counts_agree_omn27474.py tests/unit/projection/test_free_tiers_match_registry_omn27474.py tests/unit/delegation/test_omn27474_cloud_usage_by_model.py
+    cwd: .
+- id: dod-omn27474-ac60-saving-amount
+  description: 'AC60: a completed local run saves exactly its tokens at the baseline price; a failed local run with
+    tokens is measured with spend $0 and saving $0; a run that ended returned_to_caller is measured with saving $0,
+    with no tokens and with estimated usage. Tests only: the new cases pass at the merge base too, and each was shown
+    to fail on a deliberate break. The earlier cases of this file hold more of AC60; its full row comes in the
+    omnidash contract.'
+  source: manual
+  binds_ac:
+  - AC60
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q -p no:randomly tests/unit/nodes/node_projection_delegation/test_free_and_local_runs_measured_zero_omn27474.py
     cwd: .

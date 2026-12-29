@@ -26,6 +26,7 @@ from pathlib import Path
 
 import yaml
 
+from omnimarket.handlers.work_ledger_query_topics import work_ledger_query_max_window
 from omnimarket.nodes.node_work_ledger_reader_effect.handlers.closed_read_probe import (
     is_closed_read,
     judge_closed_read,
@@ -74,12 +75,15 @@ def _join_slices(slices: list[ModelPointAnswer]) -> ModelPointAnswer:
         lines.extend(line for line in part.lines if line not in seen)
         seen.update(part.lines)
     marks = [part.watermark for part in slices if part.watermark is not None]
+    # A slice of the years before the ledger's first row holds no row and no projection, and it was still read
+    # (OMN-26609). A slice with rows and no watermark leaves the whole window without one.
+    unmarked = any(part.lines and part.watermark is None for part in slices)
     return ModelPointAnswer(
         lines=tuple(lines),
         matched=len(lines),
         # Each slice reports the newest projection inside it, so the newest of them is the window's: the older
         # part of a long range carries projections of weeks ago and read as a stale store (OMN-28005).
-        watermark=max(marks) if len(marks) == len(slices) else None,
+        watermark=max(marks) if marks and not unmarked else None,
     )
 
 
@@ -103,6 +107,8 @@ def _token(text: str) -> str:
 _OVER_ROWS = re.compile(r"the read would take over \d+ rows")
 MIN_SLICE = timedelta(hours=1)
 MAX_SLICE_READS = 64
+# The query node's window refusal (OMN-26609): it names the longest window one read may cover (max_window_days).
+_OVER_WINDOW = re.compile(r"one read covers at most ([1-9]\d*) days")
 
 
 def _stamp(instant: datetime) -> str:
@@ -245,29 +251,61 @@ class HandlerWorkLedgerReader:
         MIN_SLICE, or the MAX_SLICE_READS-th read, ends as a typed refusal naming the window.
         """
         since, until = self._range(request, now)
-        if (
-            request.in_parts
-            and since is not None
-            and now - since > timedelta(hours=self._overlay.rows_part_hours)
-        ):
-            return self._read_parts(request, now, since)
-        return self._read_slice(request, now, since, until, [0])
+        if request.query is not EnumReaderQuery.ROWS or since is None:
+            return self._read_slice(request, now, since, until, [0])
+        longest = work_ledger_query_max_window()
+        while True:
+            answer = self._read_window(request, now, since, until, longest)
+            named = _OVER_WINDOW.search(answer.error or "")
+            # The node's settings may declare a shorter maximum than its contract: read again at the one it names.
+            if named is None or timedelta(days=int(named[1])) >= longest:
+                return answer
+            longest = timedelta(days=int(named[1]))
+
+    def _read_window(
+        self,
+        request: ModelReaderRequest,
+        now: datetime,
+        since: datetime,
+        until: datetime | None,
+        longest: timedelta,
+    ) -> ModelPointAnswer:
+        """A rows window as one read, or in parts when it is over ``longest`` or is to be taken in parts."""
+        end = until or now
+        part = timedelta(hours=self._overlay.rows_part_hours)
+        in_parts = request.in_parts and now - since > part
+        # The node answers a read with no end up to its own, later, now: one within MIN_SLICE of the maximum
+        # names its end too, or the node would find it over.
+        over = end - since > (longest if until is not None else longest - MIN_SLICE)
+        if not over and not in_parts:
+            return self._read_slice(request, now, since, until, [0])
+        if over:
+            part = min(part, longest) if in_parts else longest
+        count = -((since - end) // part)
+        edges = [since + part * i for i in range(count)]
+        last = until
+        if until is None and now - edges[-1] > longest - MIN_SLICE:
+            last = now
+        return self._read_parts(
+            request, now, list(zip(edges, [*edges[1:], last], strict=True))
+        )
 
     def _read_parts(
-        self, request: ModelReaderRequest, now: datetime, since: datetime
+        self,
+        request: ModelReaderRequest,
+        now: datetime,
+        bounds: list[tuple[datetime, datetime | None]],
     ) -> ModelPointAnswer:
-        """A rows window of the last window_hours as consecutive parts, so no one read carries the whole
-        window against the route's bound (OMN-24239). A part not read is asked again; one still not read
-        is the answer, so a window is never answered short."""
-        part = timedelta(hours=self._overlay.rows_part_hours)
+        """A rows window as consecutive parts, so no one read is longer than the node's maximum window
+        (OMN-26609) or carries a long window against the route's bound (OMN-24239). A part not read is asked
+        again; one still not read is the answer, so a window is never answered short."""
         attempts = self._overlay.rows_part_attempts
-        count = -((since - now) // part)
-        edges: list[datetime | None] = [since + part * i for i in range(count)]
         answers: list[ModelPointAnswer] = []
-        for lower, upper in zip(edges, [*edges[1:], None], strict=True):
+        for lower, upper in bounds:
             answer = self._read_slice(request, now, lower, upper, [0])
             for _ in range(attempts - 1):
-                if answer.error is None:
+                # A window refusal is the same on every attempt; the caller cuts the parts again.
+                if answer.error is None or _OVER_WINDOW.search(answer.error):
                     break
                 answer = self._read_slice(request, now, lower, upper, [0])
             if answer.error is not None:

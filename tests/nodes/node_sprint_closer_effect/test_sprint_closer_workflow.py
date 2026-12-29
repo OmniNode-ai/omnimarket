@@ -224,7 +224,7 @@ async def test_repeatedly_failing_ticket_resumes_without_rerunning_finished(
         linear=cast(Any, linear),
         **listed(sorted(linear.tickets)),
         dod=cast(Any, dod),
-        limits_reader=lambda: limits(batch_width=1),
+        limits_reader=lambda _own: limits(batch_width=1),
         closeout=AllowingCloseout(),
     )
     wf_id = f"closer-{uuid.uuid4()}"
@@ -324,9 +324,9 @@ def _spy_on_the_listing(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     real_start = LiveSprintCloserSources.start_run
     real_list = LiveSprintCloserSources.list_tickets
 
-    def start_run(self: LiveSprintCloserSources) -> Any:
+    def start_run(self: LiveSprintCloserSources, *, own_reader: bool = False) -> Any:
         calls.append("limits")
-        return real_start(self)
+        return real_start(self, own_reader=own_reader)
 
     def list_tickets(self: LiveSprintCloserSources, plan: ModelSprintCloserPlan) -> Any:
         calls.append("list")

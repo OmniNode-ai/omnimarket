@@ -14,19 +14,32 @@ Failure modes this catches:
       drawing.
   R6  copying the line gives less than copying the card.
 
-Amended 2026-12-24 (OMN-26620 AC218): the line always says where the text went, so the
-tokens are left out at 80 columns.
+Amended 2026-12-24 (OMN-26620 AC218): the line always says where the text went.
+
+Amended 2026-12-29 (OMN-26620 AC251): the tokens stay at 80 columns.
+  R7  the tokens are left out while the saving still stands there, or before a long model
+      name is shortened; or the place is cut to keep them.
+  R8  a zero that the answer marks as not measured is drawn as $0.0000.
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import screen_text, until
+from tests.unit.nodes.node_onex_setup_effect.test_conversation_omn26620_a30 import (
+    _app,
+    _Models,
+    models,
+)
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _Runner
+
+__all__ = ["models", "pytestmark"]
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
@@ -42,7 +55,7 @@ _RUN: dict[str, object] = {
 }
 _COPIED = "house-model:8b\nrun 83ce12bd"
 #: What is left out where there is no room, the last first.
-_MORE = ("saved $0.0006", "285 tokens", "run 83ce12bd")
+_MORE = ("285 tokens", "saved $0.0006", "run 83ce12bd")
 
 
 async def _finished(
@@ -68,7 +81,7 @@ def _rows(app: Any, block: cli_tui.OutputBlock) -> list[str]:
     return lines[block.region.y : block.region.bottom]
 
 
-async def test_ac199_a_small_window_shows_one_line() -> None:
+async def test_ac199_a_small_window_shows_one_line_with_the_tokens() -> None:
     """R1, R2."""
     app = sup.app(_Runner([]))
     async with app.run_test(size=SMALL) as pilot:
@@ -78,6 +91,7 @@ async def test_ac199_a_small_window_shows_one_line() -> None:
         (line,) = _rows(app, block)
         for fact in (*always, *_MORE[:1]):
             assert fact in line, (fact, line)
+        assert "saved" not in line, line
         assert not set("╭╮╰╯│─") & set(line), line
         await pilot.resize_terminal(110, 24)
         await sup.settle(pilot)
@@ -98,7 +112,7 @@ async def test_ac199_an_unmeasured_cost_claims_nothing_on_the_line() -> None:
         assert "saved" not in line, line
 
 
-async def test_ac199_a_long_model_name_keeps_the_time_and_the_cost() -> None:
+async def test_ac199_a_long_model_name_keeps_the_tokens_the_time_and_the_cost() -> None:
     """R4."""
     app = sup.app(_Runner([]))
     async with app.run_test(size=SMALL) as pilot:
@@ -108,8 +122,64 @@ async def test_ac199_a_long_model_name_keeps_the_time_and_the_cost() -> None:
         )
         (line,) = _rows(app, block)
         # Amended 2026-12-24 (OMN-26620 AC218): cut in its middle, it keeps both ends.
-        for fact in ("✓ Done · a-provider/", "…", "8bit · 12.4 s", "$0.0000"):
+        # Amended 2026-12-29 (OMN-26620 AC251): it is cut further, so the tokens stay.
+        for fact in ("✓ Done · a-provid", "…", "8bit · 285 tokens · 12.4 s", "$0.0000"):
             assert fact in line, (fact, line)
+        assert line.rstrip().endswith("· on this computer"), line
+
+
+async def test_ac199_the_place_stays_whole_where_the_tokens_have_no_room() -> None:
+    """R7: with the shortest name there is still no room for both, so the tokens go and
+    the name gets their room back."""
+    app = sup.app(_Runner([]))
+    async with app.run_test(size=SMALL) as pilot:
+        await sup.settle(pilot)
+        where = "sent to OpenAI and OpenRouter"
+        block = await _finished(pilot, app, where=where, total_tokens=19_276)
+        (line,) = _rows(app, block)
+        assert line.rstrip().endswith(f"$0.0000 · {where}"), line
+        assert "✓ Done · house-model:8b · 12.4 s" in line, line
+
+
+class _Unmeasured(_Models):
+    """onex whose answer says that nobody measured its cost."""
+
+    async def capture(
+        self, argv: tuple[str, ...], stdin: object = None
+    ) -> tuple[int, str, str]:
+        code, out, err = await super().capture(argv, stdin)
+        if argv[:1] == ("delegate",):
+            document = json.loads(out)
+            document["result"]["metrics"] = {
+                "total_tokens": 285,
+                "cost_usd": 0.0,
+                "cost_measured": False,
+                "cost_savings_usd": 0.0006,
+            }
+            out = json.dumps(document)
+        return code, out, err
+
+
+@pytest.mark.usefixtures("models")
+@pytest.mark.parametrize(
+    ("size", "words"), [(SMALL, "cost not measured"), (LARGE, "not measured")]
+)
+async def test_ac199_a_zero_that_nobody_measured_is_no_amount(
+    size: tuple[int, int], words: str
+) -> None:
+    """R8: from the answer of a run to the screen, as a line and as a card."""
+    app = _app(_Unmeasured())
+    async with app.run_test(size=size) as pilot:
+        await sup.settle(pilot)
+        await pilot.press(*"hello", "enter")
+        assert await until(pilot, lambda: "✓ Done" in screen_text(app)), screen_text(
+            app
+        )
+        (block,) = (b for b in app.query(cli_tui.OutputBlock) if "285" in b.plain)
+        drawn = "\n".join(_rows(app, block))
+        assert "✓ Done" in drawn, drawn
+        assert words in drawn, drawn
+        assert "$" not in drawn, drawn
 
 
 async def test_ac199_the_drawing_follows_the_window() -> None:

@@ -699,7 +699,8 @@ class ModelDelegateSkillResponse(BaseModel):
             {key: value for key, value in data.items() if key != "response_reasoning"}
         ).retain_response_reasoning(reasoning)
 
-    quality_gate_passed: bool = Field(default=False)
+    # OMN-28293: None is a completed code answer that no test ran.
+    quality_gate_passed: bool | None = Field(default=False)
     # None means the terminal was never scored. A terminal whose construction
     # failed carries None on purpose: a graded zero would read as a measured
     # failing score (OMN-19013).
@@ -1821,7 +1822,7 @@ def _authoritative_attempt_ladder_verdict(
     return any(attempt.quality_gate_passed for attempt in response.attempts)
 
 
-def _evidence_indicates_success(response: ModelDelegateSkillResponse) -> bool:
+def _evidence_indicates_success(response: ModelDelegateSkillResponse) -> bool | None:
     """Status-independent success evidence for validating failed terminals."""
     if (
         response.operational_outcome
