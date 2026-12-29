@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC142: the automatic fill leaves stored, with a named reason, a queue line that declares its task
-  is a test run while no pool host admits a test unit.
-delivers: ["AC142"]
+  This change delivers AC127: a declared data volume of a lab host that is not mounted or cannot be read raises a lab
+  alarm that names the host and the volume.
+delivers: ["AC127"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -53,6 +53,10 @@ context:
       - label: AC128
         criterion_hash: "sha256:f4fcbf949a7486393bb6fd2e238c12fbbf3e5c529c84cb48209b30325b2900af"
         proposed_by: "lane=q-uvpython28167-0336"
+    dod-omn28167-volume-unmounted:
+      - label: AC127
+        criterion_hash: "sha256:a9b03466bbeb8df48ac0a137709d1ef3b758f8fb3c2c268d916fdb5e043302b7"
+        proposed_by: "lane=q-volume28167-0322"
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
@@ -170,6 +174,11 @@ requirements:
     acceptance:
       - id: "AC128"
         statement: "AC128: isolated: every lab work unit sets UV_PYTHON_INSTALL_DIR to the host's real uv Python folder, so a command that runs under a temporary HOME cannot rewrite the Python version links -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect/test_uv_python_install_dir_omn28167.py -q fails at the merge base, where the unit sets no such variable, and passes on the change"
+  - id: "req-omn28167-volume-unmounted"
+    statement: "A declared data volume that is not mounted or cannot be read raises a lab alarm."
+    acceptance:
+      - id: "AC127"
+        statement: "AC127: isolated: a declared data volume of a lab host that is not mounted or cannot be read raises a lab alarm that names the host and the volume -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_volume_unmounted_omn28167.py -q fails at the merge base, where no alarm is raised, and passes on the change"
   - id: "req-omn28167-system-volume-grows"
     statement: "A host's system volume grows to its stated size by a declared step, and never shrinks."
     acceptance:
@@ -459,6 +468,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_work_unit_effect/test_uv_python_install_dir_omn28167.py -q"
+        cwd: "."
+  - id: "dod-omn28167-volume-unmounted"
+    description: >-
+      A declared volume that the host mount table or the host installer declares and that is not mounted, or that cannot
+      be listed, appends one alarm row naming the host and the volume. At the merge base the unmounted one raises nothing.
+    source: "manual"
+    binds_ac: ["AC127"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_volume_unmounted_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-system-volume-grows"
     description: >-

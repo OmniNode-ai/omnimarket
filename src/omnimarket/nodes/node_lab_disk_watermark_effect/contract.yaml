@@ -21,6 +21,13 @@ description: >-
   volume's used bytes past the overlay tolerance, or a refused publish). A class with no declared root is an unread
   class in the event, never read from a default path. The reading file is written first and keeps its shape; the
   projection node_projection_host_disk keeps the newest reading per host and class.
+  A declared or mounted data volume that is read-only or cannot be listed also alarms before any volume is read, and so
+  does a data volume that is not mounted although /etc/fstab or the host installer declares it (OMN-28167): a dead disk
+  keeps its mount and its cached free space, and an unmounted one leaves a folder on the system disk, so the used share
+  reads as healthy. The installer's volumes are read from its own two declaration files, `data-volumes.yaml` and the `disk`
+  mounts of `ram-filesystem.yaml`, in the `node_host_installer_effect` folder of the workspace config root
+  (`ONEX_WORKSPACE_CONFIG_ROOT`), so a volume whose install never ran is seen; a declaration that cannot be read
+  alarms.
 
   OMN-28171: a host row may declare `sudden_drop` (free_gb, window_minutes): a volume whose free space fell that much
   inside the window appends one disk alarm row naming the folder class that grew. It may also declare roots for the

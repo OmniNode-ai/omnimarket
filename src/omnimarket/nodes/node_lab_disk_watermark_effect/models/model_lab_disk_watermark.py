@@ -21,6 +21,52 @@ class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+class _InstallerDocument(BaseModel):
+    """The part of a host installer declaration the disk watermark reads; its other fields are the installer's."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+
+class ModelInstallerDataVolume(_InstallerDocument):
+    mount_path: NonEmptyStr
+
+
+class ModelInstallerDataVolumesHost(_InstallerDocument):
+    volumes: tuple[ModelInstallerDataVolume, ...]
+
+
+class ModelInstallerDataVolumes(_InstallerDocument):
+    """``data-volumes.yaml``: each volume is a mount table line the installer writes."""
+
+    schema_version: Literal["data_volumes.v1"] = Field(alias="schema")
+    hosts: dict[str, ModelInstallerDataVolumesHost]
+
+    def mount_points(self, host_name: str) -> tuple[str, ...]:
+        host = self.hosts.get(host_name)
+        return tuple(v.mount_path for v in host.volumes) if host else ()
+
+
+class ModelInstallerMount(_InstallerDocument):
+    path: NonEmptyStr
+    #: ``ram`` is a tmpfs; ``disk`` binds a drive's directory at ``path``.
+    backing: Literal["ram", "disk"] = "ram"
+
+
+class ModelInstallerRamHost(_InstallerDocument):
+    mounts: tuple[ModelInstallerMount, ...] = ()
+
+
+class ModelInstallerRamFilesystem(_InstallerDocument):
+    """``ram-filesystem.yaml``: its ``disk`` mounts are the data a host keeps on another drive."""
+
+    schema_version: Literal["ram_filesystem.v1"] = Field(alias="schema")
+    hosts: dict[str, ModelInstallerRamHost]
+
+    def mount_points(self, host_name: str) -> tuple[str, ...]:
+        host = self.hosts.get(host_name)
+        return tuple(m.path for m in host.mounts if m.backing == "disk") if host else ()
+
+
 class ModelWatermarkVolume(_Frozen):
     path: NonEmptyStr
     warn_percent: int = Field(gt=0, le=100)
