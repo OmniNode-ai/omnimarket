@@ -45,13 +45,10 @@ name: node_pr_landing_github_effect
 #
 # 1.7.0 (OMN-20866): the final check uses the orchestrator contract's
 # landing_gate_facts and state_io blocks, including on recovered commands.
-# 1.9.0 (OMN-28609): the grant is the part `grant` of the landing_window document,
-# named by the document's revision, which the command carries as grant_revision.
-# The number is claimed together with the open row. No grant rows are read.
-#
-# 1.8.0 (OMN-28609): an arm may carry window_number and dispatch_id; the stored
-# setting landing_window closes every other write.
-contract_version: {major: 1, minor: 9, patch: 0}
+# 1.8.0 (OMN-28609): an arm may carry window_number, dispatch_id and grant_revision;
+# the stored setting landing_window closes every other write. The grant is its part
+# `grant`, named by the document's revision. No grant rows are read.
+contract_version: {major: 1, minor: 8, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 
