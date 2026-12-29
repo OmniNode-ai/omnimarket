@@ -115,3 +115,23 @@ async def test_first_write_of_an_untested_terminal_is_undetermined() -> None:
     assert row["quality_gate_passed"] is None
     assert row["actual_score"] is None
     assert row["content_verdict"] == "undetermined"
+
+
+@pytest.mark.integration
+async def test_the_reply_that_states_no_pass_flag_is_stored_undetermined() -> None:
+    cid = str(uuid4())
+    reply = _skill_terminal(cid, tested=False)
+    reply.update(quality_gate_passed=None, quality_score=None)
+    del reply["required_quality_bar"], reply["score_vs_required_bar"]
+    async with _provisioned_runner(_base_dsn()) as (runner, admin_conn, _schema):
+        assert await runner.project_event(
+            runner._topic_delegate_skill_completed,
+            reply,
+            MessageMeta(partition=0, offset=0, fallback_id=cid),
+        )
+        row = await admin_conn.fetchrow(_SELECT, cid)
+    assert row is not None
+    assert row["terminal_ok"] is True
+    assert row["quality_gate_passed"] is None
+    assert row["actual_score"] is None
+    assert row["content_verdict"] == "undetermined"

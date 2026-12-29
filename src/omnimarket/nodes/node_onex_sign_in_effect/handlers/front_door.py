@@ -76,8 +76,8 @@ def _split(args: Sequence[str], group: click.Group) -> tuple[list[str], list[str
     own = {"--all"}
     for option in group.get_params(_context(group)):
         own.update(option.opts)
-    count = next((i for i, word in enumerate(args) if word not in own), len(args))
-    return list(args[:count]), list(args[count:])
+    flags = list(takewhile(own.__contains__, args))
+    return flags, list(args[len(flags) :])
 
 
 def _known(word: str, group: click.Group) -> bool:
@@ -152,9 +152,13 @@ def meant(args: Sequence[str], group: click.Group) -> list[str]:
     line = [*flags, "delegate", *rest, "--", first]
     if len(first.split()) > 1:
         return line if _command_in_quotes(first, group) is None else list(args)
-    if _known(first, group) or without_dash(line, group) is None:
-        return list(args)
-    return line
+    if not _known(first, group) and without_dash(line, group):
+        return line
+    if first == "-" and rest and rest[0].startswith("-") and rest[0].split()[1:]:
+        # Several words that start with a dash too are the task (AC252): read them as if
+        # the ``-`` stood behind them.
+        return meant([*flags, rest[0], first, *rest[1:]], group)
+    return list(args)
 
 
 def without_dash(args: Sequence[str], group: click.Group) -> list[str] | None:
@@ -165,7 +169,8 @@ def without_dash(args: Sequence[str], group: click.Group) -> list[str] | None:
     depth = next((len(one) for one in _TASKS if tuple(words[: len(one)]) == one), 0)
     if not depth or "-" not in words:
         return None
-    ctx, command = _context(group), group.get_command(_context(group), words[0])
+    ctx = _context(group)
+    command = group.get_command(ctx, words[0])
     if depth > 1 and isinstance(command, click.Group):
         command = command.get_command(ctx, words[1])
     if command is None:
@@ -189,7 +194,8 @@ def without_dash(args: Sequence[str], group: click.Group) -> list[str] | None:
         for i, word in enumerate(rest)
         if word == "-" and _MARK in said([*rest[:i], _MARK, *rest[i + 1 :]])
     )
-    return [*flags, *words[:depth], *rest[:place], *rest[place + 1 :]]
+    del words[depth + place]
+    return flags + words
 
 
 def refuse_unknown_word(args: Sequence[str], group: click.Group) -> None:
@@ -208,7 +214,7 @@ def refuse_unknown_word(args: Sequence[str], group: click.Group) -> None:
 
 def _what_to_type(words: Sequence[str], group: click.Group) -> str:
     first = words[0]
-    if len(first.split()) > 1 and (line := _command_in_quotes(first, group)):
+    if line := _command_in_quotes(first, group):
         return (
             f"'{first}' looks like a command. Run it without the quotes: {line}\n"
             f"To send it as a task: onex delegate {shlex.quote(first)}"

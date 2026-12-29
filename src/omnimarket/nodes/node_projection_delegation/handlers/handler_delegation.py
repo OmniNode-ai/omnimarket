@@ -1575,9 +1575,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                 row[key] = existing[key]
         # OMN-13596: a confirmed PASS row's response_text must never be
         # overwritten by a later FAILED/timeout terminal's error string.
-        if bool(existing.get("quality_gate_passed")) and not bool(
-            row.get("quality_gate_passed")
-        ):
+        if existing.get("quality_gate_passed") and not row.get("quality_gate_passed"):
             existing_response = existing.get("response_text")
             if not _is_blank(existing_response):
                 row["response_text"] = existing_response
@@ -1999,7 +1997,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # "refused after N escalations" is provable from the durable row.
         reduction = reduce_delegation_attempts(
             declared_status=event.status,
-            declared_quality_gate_passed=event.quality_gate_passed,
+            declared_quality_gate_passed=event.quality_gate_passed is not False,
             error_message=event.error_message,
             attempts=event.attempts,
             # OMN-19448: the terminal's own cause wins over the ladder's guess.
