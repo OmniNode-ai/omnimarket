@@ -174,23 +174,29 @@ requirements:
     statement: A part is written one function at a time and repeated until its tests pass.
     acceptance:
       - id: AC1
-        statement: "AC1: one delegation command per function, and an answer that arrives twice or late changes nothing"
+        statement: >-
+          AC1: from one request that holds the signatures, the rule of each function and the tests, the reducer returns one delegation command per function, and an answer that arrives twice or late changes nothing
       - id: AC2
         statement: >-
           AC2: after each test verdict the reducer keeps an answer only when more required tests pass than before, or when as many pass, the test it was asked to repair is among them and this set of passing tests was not seen before in the run, asks again for one function with the failing test and its error, and closes the run as tests_passed only when every required test passes -- falsifier: `uv run pytest tests/nodes/node_function_generation_reducer/test_function_loop.py -q -k keeps_only_progress` fails at the merge base
       - id: AC3
-        statement: "AC3: the try limit is read from the settings store, an unread value refuses the run, and a stuck run names the function and the test"
+        statement: >-
+          AC3: the largest number of tries without progress is read from the settings store, an unread value refuses the run, and a run that reaches it closes as stuck and names the function and the test
       - id: AC4
-        statement: "AC4: the orchestrator only passes events to the reducer and sends its commands, one event per task, verdict and end"
+        statement: >-
+          AC4: the orchestrator only passes events to the reducer and sends the commands it returns, publishes one event per task, verdict and end, and starts the next part of the request after the one before it ended
       - id: AC6
         statement: >-
           AC6: nothing moves up a level before its own tests pass: a function is joined only after its own tests pass, the joined part is tested before it goes into its workflow, and the workflow is tested as a whole before it goes to a runtime. On an attributable failure above function level, return one named item with a reproducing check proven against a wrong body. Without attribution, record unassigned with level, check and evidence. Change no item on that basis. Continue only with an independently justified, budgeted step or stop with a named outcome
       - id: AC7
-        statement: "AC7: the whole job is one typed contract that every step reads, and a gap in it refuses the run"
+        statement: >-
+          AC7: the whole job is one typed contract that every step reads: per function its name, typed inputs, typed result, declared errors, rule, the functions it calls and a definition of done, and per level above it its own definition of done; a function or level with no check, a requirement no check names, or an untyped value refuses the run before any model call
       - id: AC8
-        statement: "AC8: each check states the calls a right body makes, a stated call without a value refuses the run before any model call, and an unstated call is a wrong try that names it"
+        statement: >-
+          AC8: each check of a function that calls another function of the contract states the calls a right body makes (function, typed input), a stated call without a value in the called function's own checks refuses the run before any model call and names it, and a call the check does not state is a wrong try that names the call, never the end of the run
       - id: AC9
-        statement: "AC9: a parameter, result or value may be an imported record type, checked by that type before any model call, and a result of another type fails"
+        statement: >-
+          AC9: a parameter, a result and a value may be a record type that the contract imports by name, a value is checked by that type itself before any model call, and a result of another type than the declared one fails its check even when it compares equal
       - id: AC10
         statement: >-
           AC10: a check counts as proven only when a correct body passes it and a wrong body fails at the assertion of that same check, or with the declared error it expects; a crash, a missing name or a timeout proves nothing, and a run with an unproven check never ends as tests_passed
