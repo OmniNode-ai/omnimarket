@@ -352,9 +352,7 @@ class HandlerFloorFillWorkQueue:
             state == STATE_RELEASED and "started_at" not in (row or {})
         )
         if hold is not None and (fresh or new or queued):
-            # A delay the row already waits out stays: the end of the hold does not end it.
-            gate = {k: row[k] for k in ("not_before",) if row and k in row}
-            return {**_carried(row), **gate, **hold}
+            return {**_history(row), **hold}
         if fresh:
             return {**kept, "state": STATE_RELEASED} if kept else {}
         return row or {}
@@ -478,7 +476,7 @@ class HandlerFloorFillWorkQueue:
     def activate(self, items: Iterable[str] | None = None) -> int:
         """Make held keys placeable, all of them when ``items`` is None; a key named here is also taken back from refused.
 
-        A refused key resent with its document unchanged keeps its attempts and restarts; an edited one starts fresh.
+        A held key is given back with the delay and the counts of tries its row kept through the hold. A refused key resent with its document unchanged keeps its attempts and restarts; an edited one starts fresh.
         A key refused as ``ended-*`` with its base text unchanged stays refused. Answers how many changed."""
         wanted = None if items is None else set(items)
         closed = {STATE_HELD} if wanted is None else {STATE_HELD, STATE_REFUSED}
@@ -494,7 +492,10 @@ class HandlerFloorFillWorkQueue:
                     and str(row.get("reason", "")).startswith(_ENDED_PREFIX)
                 ):
                     continue
-                kept = _carried(row) if same and "document" in row else {}
+                if row.get("state") == STATE_HELD:
+                    kept = _history(row)
+                else:
+                    kept = _carried(row) if same and "document" in row else {}
                 changed += self._write(item, version, {**kept, "state": STATE_RELEASED})
         return changed
 
@@ -705,6 +706,12 @@ def _digest_of(text: str | None) -> str:
 
 def _carried(row: Mapping[str, Any] | None) -> dict[str, Any]:
     return {key: row[key] for key in _CARRIED if row and key in row}
+
+
+def _history(row: Mapping[str, Any] | None) -> dict[str, Any]:
+    """What a hold keeps of the job under it and ``activate`` gives back: the delay it waits out and its tries."""
+    delay = {"not_before": row["not_before"]} if row and "not_before" in row else {}
+    return {**_carried(row), **delay}
 
 
 def lease_next(

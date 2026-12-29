@@ -943,3 +943,289 @@ def _race_writers(first: Any, second: Any) -> None:
     assert (json.loads(own.payload), own.version) == ({"v": 1}, 1)
     for key in ("z-1", "z-2"):
         assert first.load(key).version == 2
+
+
+def _activate(door: _Door, *lanes: str) -> int:
+    """``queue-activate`` of the named lines; answers how many it changed."""
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="verb", required=True)
+    for name in fill.VERBS:
+        fill.add_arguments(sub.add_parser(name), name)
+    argv = ["queue-activate", "--registry-root", str(door.root)]
+    for lane in lanes:
+        argv += ["--lane", lane]
+    env = {"ONEX_PR_WATCHER_STATE": str(door.state)}
+    assert fill.run_verb(parser.parse_args(argv), store=door.store, environ=env) == 0
+    return int(json.loads(door.capsys.readouterr().out)["activated"])
+
+
+DELAY_END = "2999-06-01T00:00:00+00:00"
+TRIES = ("attempts", "restarts", "host_state_ends")
+
+
+def _facts(door: _Door) -> tuple[Any, ...]:
+    """The row as a job's state, the delay it waits out and its three counts of tries."""
+    row = door.queue.row(LANE) or {}
+    return (
+        row.get("state"),
+        row.get("not_before"),
+        *(row.get(key, 0) for key in TRIES),
+    )
+
+
+def _released_row(**facts: Any) -> Callable[[_Door], None]:
+    return lambda door: _seed(door, ROW_KEY, {"state": "released", **facts})
+
+
+def test_delivers_corrected_one_write_hold_over_a_released_job_keeps_delay_and_tries(
+    doors: Doors,
+) -> None:
+    door = _stored_job(doors)
+    _delay(door)
+    before = _facts(door)
+    assert (before[1] is not None, before[2]) == (True, 1), before
+    assert _load(door, "AC1", HELD)[0] == 0
+    assert _facts(door) == ("held", *before[1:])
+    assert _activate(door, LANE) == 1
+    assert _facts(door) == before, "activation lost the delay or the count of tries"
+    assert not door.queue.lease(LANE, "run-2"), "the delayed job was leased at once"
+
+
+def _none(_door: _Door) -> None:
+    return None
+
+
+# A stored AC1 job in one state; then, hand-worked, its row after a held load and after queue-activate of it.
+# A row is (state, delay end, attempts, restarts, host_state_ends); SAME is the row as it stood before the load.
+NOTHING = (None, None, 0, 0, 0)
+HELD_NEW = ("held", None, 0, 0, 0)
+BACK_NEW = ("released", None, 0, 0, 0)
+SAME = "same"
+KEEPS_WORK = object()
+HOLD_CELLS: dict[str, tuple[Callable[[_Door], None], Any, Any]] = {
+    "queued": (_none, HELD_NEW, BACK_NEW),
+    "unlisted": (_unlisted, HELD_NEW, BACK_NEW),
+    "held": (
+        lambda door: _other_load(
+            "AC1", ("--held", "--reason", "old", "--until", "2999-01-01T00:00:00Z")
+        )(door),
+        HELD_NEW,
+        BACK_NEW,
+    ),
+    "released": (
+        _give_back,
+        ("held", SAME, 1, 0, 0),
+        ("released", SAME, 1, 0, 0),
+    ),
+    "delayed": (
+        _released_row(not_before=DELAY_END, attempts=3, reason="later"),
+        ("held", DELAY_END, 3, 0, 0),
+        ("released", DELAY_END, 3, 0, 0),
+    ),
+    "delay-never-tried": (
+        _released_row(not_before=DELAY_END),
+        ("held", DELAY_END, 0, 0, 0),
+        ("released", DELAY_END, 0, 0, 0),
+    ),
+    "every-count": (
+        _released_row(attempts=2, restarts=1, host_state_ends=4),
+        ("held", None, 2, 1, 4),
+        ("released", None, 2, 1, 4),
+    ),
+    "left-by-a-loader": (_left_by_a_loader, HELD_NEW, BACK_NEW),
+    "left-by-a-loader-delayed": (
+        lambda door: _seed(
+            door, ROW_KEY, {**LOADER, "not_before": DELAY_END, "attempts": 2}
+        ),
+        ("held", DELAY_END, 2, 0, 0),
+        ("released", DELAY_END, 2, 0, 0),
+    ),
+    "leased": (_lease, KEEPS_WORK, ("leased", None, 0, 0, 0)),
+    "lease-ended": (_lapsed(_lease), ("leased", None, 0, 0, 0), SAME),
+    "started": (_lapsed(_start), ("leased", None, 0, 0, 0), SAME),
+    "reopened": (_reopened, ("released", None, 0, 1, 0), SAME),
+    "done": (
+        lambda door: _take(door, finish=True),
+        ("done", None, 0, 0, 0),
+        SAME,
+    ),
+    # queue-activate has always taken a named refused line back, with its counts when its work is unchanged.
+    "refused": (_close, ("refused", None, 0, 0, 0), BACK_NEW),
+}
+# The states queue-activate changes after a held load.
+ACTIVATES = (
+    "queued",
+    "unlisted",
+    "held",
+    "released",
+    "delayed",
+    "delay-never-tried",
+    "every-count",
+    "left-by-a-loader",
+    "left-by-a-loader-delayed",
+    "refused",
+)
+
+
+def _filled(expected: Any, before: tuple[Any, ...]) -> tuple[Any, ...]:
+    if expected == SAME:
+        return before
+    return tuple(
+        before[index] if cell == SAME else cell for index, cell in enumerate(expected)
+    )
+
+
+@pytest.mark.parametrize("holds", [1, 2], ids=["held-once", "held-twice"])
+@pytest.mark.parametrize("state", HOLD_CELLS)
+def test_delivers_corrected_one_write_hold_then_activate_table(
+    state: str, holds: int, doors: Doors
+) -> None:
+    prepare, held, activated = HOLD_CELLS[state]
+    door = _stored_job(doors)
+    prepare(door)
+    before = _facts(door)
+    text, listed = door.queue.document(LANE), _listed(door)
+    for _ in range(holds):
+        code, answer = _load(door, "AC1", HELD)
+        assert (code == 0) is (held is not KEEPS_WORK), answer
+    kept = before if held is KEEPS_WORK else _filled(held, before)
+    assert _facts(door) == kept, "after the hold"
+    assert (door.queue.document(LANE), _listed(door)) == (text, listed or AC1)
+    assert _activate(door, LANE) == (1 if state in ACTIVATES else 0)
+    after = _filled(activated, before)
+    assert _facts(door) == after, "after queue-activate"
+    assert _activate(door, LANE) == 0, "a second activation changed the job"
+    assert _facts(door) == after, "after the second queue-activate"
+    assert (door.queue.document(LANE), _listed(door)) == (text, listed or AC1)
+
+
+@pytest.mark.parametrize("state", ["released", "delayed", "every-count"])
+def test_delivers_corrected_one_write_hold_with_other_work_keeps_history_and_cycles(
+    state: str, doors: Doors
+) -> None:
+    """The hold takes another text and list; the history is the job's, through two rounds of hold and activate."""
+    door = _stored_job(doors)
+    HOLD_CELLS[state][0](door)
+    before = _facts(door)
+    for label in ("AC2", "AC3"):
+        assert _load(door, label, HELD)[0] == 0
+        assert _facts(door) == ("held", *before[1:])
+        assert _activate(door) == 1, "activation of every held line"
+        assert _facts(door) == before
+        assert _listed(door) == (label,) == delivers_of(door.brief())
+
+
+def test_delivers_corrected_one_write_hold_that_ran_out_is_still_given_back_whole(
+    doors: Doors,
+) -> None:
+    door = _stored_job(doors)
+    HOLD_CELLS["delayed"][0](door)
+    before = _facts(door)
+    assert _load(door, "AC1", HELD)[0] == 0
+    read = door.store.load(ROW_KEY)
+    row = {**json.loads(read.payload or "{}"), "held_until": PAST}
+    assert door.store.compare_and_set(
+        ROW_KEY, read.version, read.version + 1, json.dumps(row)
+    )
+    assert not door.queue.lease(LANE, "run-2"), "the ran-out hold ended the delay"
+    assert _activate(door, LANE) == 1
+    assert _facts(door) == before
+
+
+ENDED_LEASE = {"state": "leased", "holder": "run-1", "expires_at": PAST}
+AGAIN = "; load it again later"
+WITHOUT_HELD = "; to replace its work, load it without --held"
+
+
+def test_delivers_corrected_one_write_held_load_stores_missing_work_over_an_ended_lease(
+    doors: Doors,
+) -> None:
+    """Work that is missing is stored as new, so a held load holds it, whatever unclaimed row is left."""
+    door = doors()
+    _rows(door, ENDED_LEASE, text=None, listed=None)
+    code, answer = _load(door, "AC2", HELD)
+    assert (code, answer["stored_names"]) == (0, [LANE]), answer
+    assert _whole(door) == _job(AC2, HOLD)
+
+
+def test_delivers_corrected_one_write_held_load_compares_the_stored_list_too(
+    doors: Doors,
+) -> None:
+    """The stored text is the given one and the stored list is not: that is other work, and this job cannot be held."""
+    door = doors()
+    _rows(door, ENDED_LEASE, text=_line("AC2").rstrip("\n"), listed='["AC1"]')
+    code, answer = _load(door, "AC2", HELD)
+    assert (code != 0, answer["not_loaded"]) == (True, [LANE]), (
+        "a held load named a job stored that it did not hold"
+    )
+    assert (_listed(door), door.queue.row(LANE)) == (AC1, ENDED_LEASE)
+
+
+@pytest.mark.parametrize(
+    ("state", "word"), [("done", "done"), ("live-lease", "leased")]
+)
+def test_delivers_corrected_one_write_missing_work_refusal_names_the_state(
+    state: str, word: str, doors: Doors
+) -> None:
+    row = (
+        {"state": "done", "holder": "run-1"}
+        if state == "done"
+        else {"state": "leased", "holder": "run-1", "expires_at": FUTURE}
+    )
+    door = doors()
+    _rows(door, row, text=None, listed=None)
+    _code, answer = _load(door, "AC2")
+    reason = answer["refused"][0]["reason"]
+    assert f"(state {word})" in reason, reason
+
+
+def test_delivers_corrected_one_write_claimed_meanwhile_refusal_names_the_state(
+    doors: Doors,
+) -> None:
+    door = _stored_job(doors)
+    _before_write(door, lambda: _take(door, finish=True))
+    _code, answer = _load(door, "AC1")
+    _unhook(door.store)
+    reason = answer["refused"][0]["reason"]
+    assert "was claimed while this load ran (state done)" in reason, reason
+
+
+@pytest.mark.parametrize(
+    ("prepare", "held", "fix"),
+    [(_lapsed(_lease), HELD, WITHOUT_HELD), (_lease, (), AGAIN)],
+    ids=["cannot-be-held", "held-by-another"],
+)
+def test_delivers_corrected_one_write_not_loaded_names_what_to_do(
+    prepare: Callable[[_Door], None],
+    held: tuple[str, ...],
+    fix: str,
+    doors: Doors,
+) -> None:
+    door = _stored_job(doors)
+    prepare(door)
+    _code, answer = _load(door, "AC2", held)
+    reason = answer["refused"][0]["reason"]
+    assert reason.endswith(fix), reason
+
+
+def test_delivers_corrected_one_write_activation_leaves_nothing_of_the_hold(
+    doors: Doors,
+) -> None:
+    door = _stored_job(doors)
+    _released_row(attempts=1, reason="gave back")(door)
+    assert _load(door, "AC1", HELD)[0] == 0
+    assert _activate(door, LANE) == 1
+    assert door.queue.row(LANE) == {"state": "released", "attempts": 1}
+
+
+def test_delivers_corrected_one_write_refused_job_with_new_work_still_starts_fresh(
+    doors: Doors,
+) -> None:
+    """A refused row is not a held one: activation keeps its counts only for unchanged work."""
+    door = _stored_job(doors)
+    _give_back(door)
+    _close(door)
+    assert _load(door, "AC2", HELD)[0] == 0
+    assert (door.queue.row(LANE) or {}).get("state") == "refused"
+    assert _activate(door, LANE) == 1
+    assert door.queue.row(LANE) == {"state": "released"}
