@@ -16,6 +16,8 @@ context:
       - label: AC119
         criterion_hash: 'sha256:f5cb05a76975e4fe8a25313002736979d637de11b096258d4f5315af0975d7cd'
         proposed_by: 'lane=q-budgetrecord28167-1345'
+        accepted_by: 'lane=q-rd9512-1535'
+        accepted_at: '2026-12-29T06:57:08Z'
     dod-omn28167-stall-alert-logs-once:
       - label: AC42
         criterion_hash: 'sha256:889b23ac797a1c49842c138052fd94b4cd4d26b98f30e117ef5c3a9f61226fdb'
