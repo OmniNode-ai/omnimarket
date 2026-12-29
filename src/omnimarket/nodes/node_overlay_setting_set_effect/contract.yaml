@@ -218,6 +218,25 @@ settable_settings:
     key: "{service}.max_connections"
     path: "{service}/max_connections"
     document_model: "omnimarket.models.overlay_documents.model_database_connection_limits_overlay:ModelDatabaseConnectionLimitsOverlay"
+  # OMN-19513: the limits the projection freshness alert grades declared tables against. The node holds no default, so the
+  # first record is set as the whole ``document`` with both limits; after that one limit is set on its own.
+  - overlay_id: projection_declared_table_silence
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_projection_freshness_alert_effect.models.model_table_silence:ModelTableSilenceSettings"
+    first_document: {}
+    whole_document: true
+  - overlay_id: projection_declared_table_silence
+    loader_asserted: false
+    key: max_silence_seconds
+    path: max_silence_seconds
+    document_model: "omnimarket.nodes.node_projection_freshness_alert_effect.models.model_table_silence:ModelTableSilenceSettings"
+  - overlay_id: projection_declared_table_silence
+    loader_asserted: false
+    key: read_timeout_seconds
+    path: read_timeout_seconds
+    document_model: "omnimarket.nodes.node_projection_freshness_alert_effect.models.model_table_silence:ModelTableSilenceSettings"
   # OMN-26566: the scheduled workflow each delegation check is read from, held by three board readers. The overlay files may not
   # be edited for a setting, and none of these documents is loader listed, so the store holds no record until the first
   # ``document`` set creates it; after that one repository is set on its own, by check, probe, reading or scenario id.

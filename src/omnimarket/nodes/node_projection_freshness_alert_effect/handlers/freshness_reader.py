@@ -163,3 +163,56 @@ class PostgresFreshnessReader:
         except Exception:
             self.close()
             raise
+
+    def read_last_write(
+        self,
+        *,
+        schema_name: str,
+        table_name: str,
+        written_at_column: str | None,
+        timeout_seconds: int,
+    ) -> datetime | None:
+        """Newest write time of a table; None only when the table visibly has no row.
+
+        The column is the contract's, else every ``timestamptz`` column the database
+        itself stamps with the current time. A table with neither, or one whose row
+        security hides rows from this reader, raises.
+        """
+        relation = validate_identifier(f"{schema_name}.{table_name}")
+        try:
+            connection = self._connect()
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config('statement_timeout', %s, false)",
+                    (f"{timeout_seconds}s",),
+                )
+                cursor.execute("SELECT row_security_active(%s)", (relation,))
+                if cursor.fetchone()[0]:
+                    raise FreshnessPolicyError(
+                        f"row security hides rows of {relation} from this reader"
+                    )
+                if written_at_column:
+                    columns = [written_at_column]
+                else:
+                    cursor.execute(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = %s AND table_name = %s "
+                        "AND data_type = 'timestamp with time zone' "
+                        "AND (column_default ILIKE 'now()%%' "
+                        "OR column_default ILIKE 'CURRENT_TIMESTAMP%%')",
+                        (schema_name, table_name),
+                    )
+                    columns = [row[0] for row in cursor.fetchall()]
+                if not columns:
+                    raise FreshnessPolicyError(
+                        f"no column of {relation} records a write time"
+                    )
+                maxima = ", ".join(f"max({validate_identifier(c)})" for c in columns)
+                cursor.execute(f"SELECT {maxima} FROM {relation}")
+                found = [value for value in cursor.fetchone() if value is not None]
+                # The other checks share this connection; leave no limit on it.
+                cursor.execute("RESET statement_timeout")
+            return max(found) if found else None
+        except Exception:
+            self.close()
+            raise

@@ -48,6 +48,11 @@ context:
         criterion_hash: 'sha256:8f5cc481c3018633026032c2ec3820fcc7e7a4f7e2881a8c6dc7d67a22c6ea8f'
         accepted_by: 'lane=q-rd9514-2032'
         accepted_at: '2026-12-28T21:43:20Z'
+    dod-omn28167-trim-consent:
+      - label: AC76
+        criterion_hash: 'sha256:120dc458213f86053f2bfd56790f9fa316e1b9f7d571e400d4a63d182756d692'
+        accepted_by: 'lane=q-fwreada9306-0741'
+        accepted_at: '2026-12-28T03:08:28Z'
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
@@ -160,6 +165,11 @@ requirements:
     acceptance:
       - id: "AC124"
         statement: "AC124: isolated: on the lab hosts that declare a RAM mount the test temp folders and package environments of a lab lane are written to a size-limited tmpfs that the declared host RAM unit mounts, a lane over its share falls back to disk with a word in its receipt, and no folder that holds the only copy of the work of a lane lies on tmpfs -- falsifier: uv run pytest tests/nodes/test_lab_host_ram_lane_work_omn28167.py -q"
+  - id: "req-omn28167-trim-consent"
+    statement: "A trim class on a consented root is not refused as a plain delete."
+    acceptance:
+      - id: "AC76"
+        statement: "AC76: isolated: a trim class on a root the archive consent names runs, and a class on that root that removes an entry without archiving is still refused -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_consent_omn28167.py -q --no-cov -p no:randomly in omnimarket fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -430,4 +440,12 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/test_lab_host_ram_lane_work_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-trim-consent"
+    description: "A trim class on a consented root is not refused as a plain delete."
+    source: "manual"
+    binds_ac: ["AC76"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_consent_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."

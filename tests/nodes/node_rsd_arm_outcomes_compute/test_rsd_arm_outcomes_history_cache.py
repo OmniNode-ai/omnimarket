@@ -223,6 +223,7 @@ def test_history_cache_the_daily_tick_keeps_the_days_in_its_state_directory(
     tick.main(
         ["--omni-home", str(tmp_path / "omni"), "--state-dir", str(tmp_path / "state")],
         stdout=io.StringIO(),
+        environ={},
     )
     (argv,) = asked
     assert argv[argv.index("--history-cache") + 1] == str(
