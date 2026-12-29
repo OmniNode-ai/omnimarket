@@ -3,6 +3,7 @@
 """Runtime dispatch entrypoint for the delegation projection."""
 
 import logging
+from collections.abc import Callable
 from contextvars import ContextVar
 from typing import Any
 
@@ -149,6 +150,16 @@ def unavailable_request_noop() -> ModelRequestNoopFields:
     return ModelRequestNoopFields(reason=None)
 
 
+def ask_request_noop(
+    ask: Callable[[], ModelRequestNoopFields],
+) -> tuple[ModelRequestNoopFields, str | None]:
+    """Ask once and return the fields to publish and any exception type name."""
+    try:
+        return ask(), None
+    except Exception as exc:
+        return unavailable_request_noop(), type(exc).__name__
+
+
 class DelegationProjectionWriter(RuntimeProjectionWriter):
     """Apply the existing delegation writer once for each runtime delivery."""
 
@@ -181,21 +192,22 @@ class DelegationProjectionWriter(RuntimeProjectionWriter):
         self, result: dict[str, Any], facts: ModelRequestNoopFacts
     ) -> dict[str, Any]:
         """Publish what the decision service answers, or the fallback without one."""
-        try:
+
+        def ask() -> ModelRequestNoopFields:
             service: ProtocolProjectionRequestNoop = self._container.get_service(
                 _DECISION
             )
-            fields = service.handle(
+            return service.handle(
                 ModelProjectionRequestNoopComputeRequest(facts=facts)
             ).request_noop
-        except Exception as err:
-            # Only the type: an error's text can carry the request.
+
+        fields, error_name = ask_request_noop(ask)
+        if error_name is not None:
             _LOG.warning(
                 "no reason added to a zero-row delivery: no answer from "
                 "ProtocolProjectionRequestNoop (%s)",
-                type(err).__name__,
+                error_name,
             )
-            fields = unavailable_request_noop()
         result.update(fields.model_dump(exclude_none=True, mode="json", by_alias=True))
         return result
 

@@ -87,6 +87,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_projection_request_noop_compute/test_request_noop_runtime_entry_builder.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn28681-request-boundary
+    description: >-
+      The writer asks once, reports only an exception's type and keeps separate captures when a request is redelivered.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_projection_delegation/test_delegation_runtime_writer.py -q --no-cov -n 0 -p no:randomly -k TestRequestNoopBoundary
+        cwd: .
   - id: dod-omn28681-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the

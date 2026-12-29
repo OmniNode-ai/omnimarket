@@ -24,6 +24,7 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -34,10 +35,22 @@ from omnibase_core.models.container.model_onex_container import ModelONEXContain
 from omnibase_core.models.delegation.wire.model_delegation_wire_request import (
     ModelDelegationRequest,
 )
+from omnibase_infra.runtime.auto_wiring import handler_wiring
+from omnibase_infra.runtime.auto_wiring.discovery import discover_contracts_from_paths
+from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
+from omnibase_infra.topology import load_topology_profile
 
 from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
+from omnimarket.enums.enum_projection_noop_reason import EnumProjectionNoopReason
 from omnimarket.models.model_projection_delivery_context_error import (
     ProjectionDeliveryContextMissingError,
+)
+from omnimarket.models.model_projection_request_noop import ModelRequestNoopFields
+from omnimarket.nodes.node_projection_delegation.handlers import (
+    handler_runtime_writer as writer_module,
+)
+from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
+    CLOUD_RUN_PROMPTS,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
     DelegationProjectionRunner,
@@ -46,7 +59,13 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
     DelegationProjectionWriter,
     HandlerCloudRunPrompt,
 )
+from omnimarket.nodes.node_projection_request_noop_compute.handlers import (
+    HandlerProjectionRequestNoopCompute,
+)
 from omnimarket.projection.runner import BaseProjectionRunner
+from omnimarket.protocols.protocol_projection_request_noop import (
+    ProtocolProjectionRequestNoop,
+)
 from tests.test_omn15359_ac3_replay_real_postgres import (
     local_postgres as _native_cluster,
 )
@@ -73,7 +92,126 @@ def _contract() -> dict[str, Any]:
     return loaded
 
 
+@pytest.mark.unit
+class TestRequestNoopBoundary:
+    def test_connection_loss_during_tenant_lookup_captures_once_per_delivery(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tenant, run = uuid4(), uuid4()
+        command = ModelDelegationRequest(
+            prompt="Summarise the report.",
+            task_type="document",
+            correlation_id=run,
+            tenant_id=str(tenant),
+            emitted_at=datetime.now(UTC),
+        ).model_dump(mode="json", exclude_none=True)
+        delivery = command | {
+            "_topic": "onex.cmd.omnibase-infra.delegation-request.v1",
+            "_partition": 0,
+            "_offset": 1,
+        }
+        lookup = AsyncMock(side_effect=[asyncpg.ConnectionDoesNotExistError(), tenant])
+        monkeypatch.setattr(
+            BaseProjectionRunner, "_connect_standalone_databases", AsyncMock()
+        )
+        monkeypatch.setattr(AsyncpgAdapter, "fetchval", lookup)
+        container = ModelONEXContainer(enable_service_registry=True)
+        asyncio.run(
+            container.service_registry.register_instance(
+                ProtocolProjectionRequestNoop, HandlerProjectionRequestNoopCompute()
+            )
+        )
+        writer = DelegationProjectionWriter(container)
+        expected = {"projected": False, "projection_noop_reason": "skipped"}
+        try:
+            with patch.object(
+                writer_module,
+                "capture_request_prompt",
+                wraps=writer_module.capture_request_prompt,
+            ) as capture:
+                # The first lookup loses its connection. The writer holds the
+                # prompt under the supplied tenant and finishes this delivery.
+                assert writer.handle(delivery) == expected
+                lookup.assert_awaited_once()
+                capture.assert_called_once()
+                assert CLOUD_RUN_PROMPTS.get(str(tenant), str(run)) == command["prompt"]
+                # Redelivering the same offset starts another handle call.
+                assert writer.handle(delivery) == expected
+                assert lookup.await_count == capture.call_count == 2
+        finally:
+            writer.close()
+            CLOUD_RUN_PROMPTS.discard(str(tenant), str(run))
+
+    def test_returns_the_answer_unchanged_and_asks_once(self) -> None:
+        answer = ModelRequestNoopFields(reason=EnumProjectionNoopReason.SKIPPED)
+        ask = Mock(return_value=answer)
+
+        fields, error_name = writer_module.ask_request_noop(ask)
+
+        ask.assert_called_once_with()
+        assert fields is answer
+        assert error_name is None
+
+    @pytest.mark.parametrize("error", [LookupError, ValueError, RuntimeError])
+    def test_failure_returns_only_the_type_and_no_reason(
+        self, error: type[Exception]
+    ) -> None:
+        ask = Mock(side_effect=error("private request text"))
+
+        fields, error_name = writer_module.ask_request_noop(ask)
+
+        ask.assert_called_once_with()
+        assert error_name == error.__name__
+        assert fields.reason is None
+
+    @pytest.mark.parametrize(
+        "signal", [KeyboardInterrupt, SystemExit, asyncio.CancelledError]
+    )
+    def test_control_flow_escapes(self, signal: type[BaseException]) -> None:
+        ask = Mock(side_effect=signal())
+
+        with pytest.raises(signal):
+            writer_module.ask_request_noop(ask)
+        ask.assert_called_once_with()
+
+
 class TestTheContractRoutesTheInProcessWriter:
+    async def test_auto_wiring_injects_the_runtime_container(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("ONEX_ACTIVE_RUNTIME_PACKAGES", raising=False)
+        manifest = discover_contracts_from_paths([_CONTRACT])
+        assert not manifest.errors
+        topology = load_topology_profile("local")
+        # Boot validates the bindings. No subscriber starts or opens a database.
+        for database in topology.databases.values():
+            for binding in database.bindings.values():
+                if binding.dsn_env:
+                    monkeypatch.setenv(binding.dsn_env, "postgresql:///unused")
+
+        container = ModelONEXContainer(enable_service_registry=True)
+        # Observe the real instances passed to the runtime's projection callbacks.
+        with patch.object(
+            handler_wiring,
+            "_make_projection_dispatch_callback",
+            wraps=handler_wiring._make_projection_dispatch_callback,
+        ) as callbacks:
+            report = await handler_wiring.wire_from_manifest(
+                manifest,
+                MessageDispatchEngine(),
+                container=container,
+                topology=topology,
+                environment="local",
+                subscribe_immediately=False,
+            )
+        assert report.total_wired == 1, report.results
+        assert not report.quarantined_handlers
+        assert callbacks.call_count == len(_contract()["handler_routing"]["handlers"])
+        for call in callbacks.call_args_list:
+            writer = call.args[0]
+            assert isinstance(writer, DelegationProjectionWriter)
+            assert writer._container is container
+
     def test_the_writer_declares_in_process_dispatch(self) -> None:
         assert DelegationProjectionWriter.onex_runtime_inprocess_dispatch is True
         # OMN-27474 AC5: the writer composes the cloud-run prompt runner, the
