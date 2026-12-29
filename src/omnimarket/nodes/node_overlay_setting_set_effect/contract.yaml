@@ -404,7 +404,7 @@ settable_settings:
     path: "repositories/{repository}/ready"
     document_model: "omnimarket.models.landing_priority:ModelLandingPriority"
   # OMN-27841: the longest one run of the placement check at queue-load may take. The store holds the only value; with no
-  # record every queue load stops.
+  # record the check is not run and the load says so.
   - overlay_id: lane_queue_placement_check
     loader_asserted: false
     key: time_limit_seconds

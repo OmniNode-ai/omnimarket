@@ -151,9 +151,12 @@ lane_queue:
   # over a pass process of about 200.
   limits_overlay: lane_queue_limits
   # The placement door's own brief and fix-site check (OMN-27841), run at queue-load from the installed plugin above the
-  # settings row's runner. It exits 0 clear, 2 refused, 3 unknown; anything else stops the whole load with exit 69.
-  # limit_overlay names the settings store record that alone holds its time limit: key time_limit_seconds, integer of 1
-  # or more, in seconds. No value is written here, and a load that cannot read the record stops.
+  # settings row's runner. It exits 0 clear, 2 refused, 3 unknown. Only a refusal keeps a line out: an unknown answer,
+  # or no usable answer at all, stores the line and the load names it with the fact missed. limit_overlay names the
+  # settings store record that alone holds its time limit: key time_limit_seconds, integer of 1 or more, in seconds. No
+  # value is written here; while the record is absent or unreadable nothing is asked and the load says the look is off.
+  # The load's answer carries placement_look. The share of unknown lines is measured only from captured answers of the
+  # queue-load command: the loads the queue fill makes itself drop their answer and are not measured.
   placement_check:
     module: omni.nodes.node_dispatch_brief_shape_compute.handlers.handler_dispatch_brief_shape
     limit_overlay: lane_queue_placement_check

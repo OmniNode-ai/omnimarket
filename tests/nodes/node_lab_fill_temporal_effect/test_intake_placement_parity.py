@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: MIT
 """``queue-load`` stores and refuses what the placement check answers for the same brief (OMN-27841 AC9).
 
+A line the check refuses is refused. A line it cannot judge is stored, and the load's answer names it and the fact it
+missed. No trouble of the check stops a load.
+
 ``recorded_placement_checks.json`` holds, for each line, the request the queue sent, the exit code and the answer of the
 installed program over the made-up git world built here. The program in these tests replays a recorded answer only for the
 recorded request (folders, commit ids and clock times set aside), and exits 64 for any other.
@@ -35,9 +38,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_check import (
     HandlerPlacementCheck,
-    PlacementCheckError,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_placement_check import (
+    ModelPlacementCheckLine,
     ModelPlacementCheckRequest,
 )
 
@@ -308,9 +311,17 @@ def _reason(recorded: dict[str, Any]) -> str:
     if recorded["exit"] == 2:
         return "; ".join(each["message"] for each in answer["refusals"])
     return "; ".join(
-        f"PLACEMENT-UNKNOWN {each['check']}: {each['missing']}"
+        f"placement-unknown {each['check']}: {each['missing']}"
         for each in answer["unknowns"]
     )
+
+
+def _look(answer: dict[str, Any]) -> dict[str, Any]:
+    return dict(answer["placement_look"])
+
+
+def _unknown_reasons(answer: dict[str, Any]) -> dict[str, str]:
+    return {each["lane"]: each["reason"] for each in _look(answer)["unknown"]}
 
 
 @pytest.mark.parametrize("name", list(CASES))
@@ -319,14 +330,19 @@ def test_intake_placement_parity_stores_and_refuses_as_recorded(
 ) -> None:
     recorded = _recorded()[name]
     answer, refused = door.load(name)
-    if recorded["exit"] == 0:
-        assert door.stored(name)
-        assert (refused, door.rows) == ((), [])
+    assert _look(answer)["looked"] == 1
+    if recorded["exit"] != 2:
+        assert door.stored(name), "a line the check did not refuse is stored"
+        assert (refused, door.rows) == ((), []), "only a refusal writes a row"
+        expected = {f"q-{name}": _reason(recorded)} if recorded["exit"] == 3 else {}
+        assert _unknown_reasons(answer) == expected, "an unknown line is named"
+        assert "clear" not in json.dumps(_look(answer))
         return
-    assert not door.stored(name)
+    assert not door.stored(name), "a refused line is not stored"
     assert [each.reason for each in refused] == [_reason(recorded)]
     assert answer["refused_names"] == [f"q-{name}"]
-    assert door.rows == ([f"q-{name}"] if recorded["exit"] == 2 else [])
+    assert door.rows == [f"q-{name}"]
+    assert _unknown_reasons(answer) == {}
 
 
 def test_intake_placement_parity_record_covers_each_placement_rule() -> None:
@@ -343,21 +359,21 @@ def test_intake_placement_parity_record_covers_each_placement_rule() -> None:
 
 def test_intake_placement_parity_one_file_keeps_the_clear_line(door: _Door) -> None:
     answer, refused = door.load("baselined", "clean", "draft-holder-unread")
-    assert answer["stored_names"] == ["q-clean"]
-    assert {each.lane for each in refused} == {
-        "q-baselined",
-        "q-draft-holder-unread",
-    }
-    assert answer["unknown_names"] == ["q-draft-holder-unread"]
+    assert answer["stored_names"] == ["q-clean", "q-draft-holder-unread"]
+    assert [each.lane for each in refused] == ["q-baselined"]
+    assert list(_unknown_reasons(answer)) == ["q-draft-holder-unread"]
+    assert _look(answer)["looked"] == 3, "refused lines are in the count of looked"
 
 
-def test_intake_placement_parity_verb_exits_65(
-    door: _Door, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def _run_load(
+    door: _Door,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *names: str,
+) -> tuple[int, Any]:
     queue_file = door.tmp_path / "lines.tsv"
-    queue_file.write_text(
-        _line("baselined", datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
-    )
+    read_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    queue_file.write_text("".join(_line(name, read_at) for name in names))
     real = fill.load_queue_config
 
     def config(root: str) -> dict[str, Any]:
@@ -375,63 +391,70 @@ def test_intake_placement_parity_verb_exits_65(
         store=store, now=lambda: datetime.now(UTC), lease_ttl_seconds=600
     ).put_document(fill.SETTINGS_KEY, door.queue.document(fill.SETTINGS_KEY) or "")
     code = fill.run_verb(args, store=store, environ=door.env, limits_store=door.limits)
+    return code, capsys.readouterr()
+
+
+def test_intake_placement_parity_verb_exits_65(
+    door: _Door, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, output = _run_load(door, monkeypatch, capsys, "baselined")
     assert code == fill.EXIT_LINE_REFUSED
-    assert _recorded()["baselined"]["answer"]["refusals"][0]["message"] in (
-        capsys.readouterr().err
+    assert _recorded()["baselined"]["answer"]["refusals"][0]["message"] in output.err
+
+
+def _stored_unknown(door: _Door, fact: str) -> None:
+    """The line is stored, named with the fact, and no row is written."""
+    answer, refused = door.load("clean")
+    assert door.stored("clean"), "a line the check could not judge is stored"
+    assert (refused, door.rows) == ((), [])
+    assert fact in _unknown_reasons(answer)["q-clean"]
+    assert _unknown_reasons(answer)["q-clean"].startswith("placement-unknown ")
+    assert sum(_look(answer)["unknown_by_missing"].values()) == 1
+
+
+def test_intake_placement_parity_unbound_handler_answers_unknown() -> None:
+    line = ModelPlacementCheckLine(
+        lane="q-a", ticket="OMN-1", repo=REPO, pr="-", brief="x"
     )
+    result = HandlerPlacementCheck().handle(ModelPlacementCheckRequest(lines=(line,)))
+    assert result.refused == {}
+    assert "no program is bound" in result.unknown["q-a"][0].missing
 
 
-def _nothing_happened(door: _Door) -> None:
-    assert (door.stored("clean"), door.rows) == (False, [])
-
-
-def _stops(door: _Door, match: str) -> None:
-    with pytest.raises(fill.PlacementCheckError, match=match):
-        door.load("clean")
-    _nothing_happened(door)
-
-
-def test_intake_placement_parity_stops_when_the_runtime_built_the_handler() -> None:
-    with pytest.raises(PlacementCheckError, match="no program is bound"):
-        HandlerPlacementCheck().handle(ModelPlacementCheckRequest(lines=()))
-
-
-def test_intake_placement_parity_stops_with_no_settings_row(door: _Door) -> None:
+def test_intake_placement_parity_stores_with_no_settings_row(door: _Door) -> None:
     door.queue = HandlerFloorFillWorkQueue(
         store=InMemoryFloorStateStore(),
         now=lambda: datetime.now(UTC),
         lease_ttl_seconds=600,
     )
-    with pytest.raises(fill.LaneQueueInputError, match="placement-settings"):
-        door.load("clean")
-    _nothing_happened(door)
+    _stored_unknown(door, "placement-settings")
 
 
-def test_intake_placement_parity_stops_with_no_program_above_the_runner(
+def test_intake_placement_parity_stores_with_no_program_above_the_runner(
     door: _Door,
 ) -> None:
     door.settings(str(door.tmp_path / "elsewhere" / "runner.py"))
-    _stops(door, "no program above the runner")
+    _stored_unknown(door, "no program above the runner")
 
 
-def test_intake_placement_parity_stops_when_the_program_cannot_start(
+def test_intake_placement_parity_stores_when_the_program_cannot_start(
     door: _Door,
 ) -> None:
     door.config["runner_python"] = str(door.tmp_path / "no-python")
-    _stops(door, "cannot start")
+    _stored_unknown(door, "cannot start")
+
+
+_CLEAR = json.dumps({"verdict": "clear", "refusals": [], "unknowns": []})
 
 
 @pytest.mark.parametrize(
-    ("body", "match"),
+    ("body", "fact"),
     [
         ("raise SystemExit(64)\n", "exit 64"),
-        ("raise SystemExit(1)\n", "exit 1"),
+        ("import not_on_the_path\n", "exit 1"),
+        (f"print({_CLEAR!r})\nraise SystemExit(1)\n", "exit 1"),
         ("print('not json')\n", "unreadable answer"),
-        (
-            'print(\'{"verdict": "clear", "refusals": [], "unknowns": []}\')\n'
-            "raise SystemExit(2)\n",
-            "disagree",
-        ),
+        (f"print({_CLEAR!r})\nraise SystemExit(2)\n", "disagree"),
         (
             'print(\'{"verdict": "clear", "refusals": [{"check": "c", "message": "m"}], "unknowns": []}\')\n',
             "disagree",
@@ -439,40 +462,195 @@ def test_intake_placement_parity_stops_when_the_program_cannot_start(
         ("import time\ntime.sleep(30)\n", "time limit"),
     ],
 )
-def test_intake_placement_parity_stops_on_an_answer_that_is_not_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, match: str
+def test_intake_placement_parity_stores_on_an_answer_that_is_not_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, fact: str
 ) -> None:
     door = _Door(tmp_path, monkeypatch, body)
     door.limits.document = {"time_limit_seconds": 2}
-    _stops(door, match)
+    _stored_unknown(door, fact)
 
 
-def test_intake_placement_parity_stops_on_an_unreadable_watcher_state(
+def test_intake_placement_parity_one_timeout_stops_no_other_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = (
+        "import json, sys, time\n"
+        "if json.load(sys.stdin)['ticket'] == 'OMN-101':\n"
+        "    time.sleep(30)\n"
+        f"print({_CLEAR!r})\n"
+    )
+    door = _Door(tmp_path, monkeypatch, body)
+    door.limits.document = {"time_limit_seconds": 3}
+    answer, refused = door.load("baselined", "clean")
+    assert (door.stored("baselined"), door.stored("clean"), refused) == (
+        True,
+        True,
+        (),
+    )
+    assert list(_unknown_reasons(answer)) == ["q-baselined"], "one line's trouble"
+
+
+def test_intake_placement_parity_stores_on_an_unreadable_watcher_state(
     door: _Door,
 ) -> None:
     door.state.write_text("not json")
-    _stops(door, "watcher state")
+    # The load's own intake also reads this state; only the check's answer is under test.
+    door.env["ONEX_PR_WATCHER_STATE"] = str(door.state)
+    _stored_unknown(door, "watcher state unreadable")
 
 
-@pytest.mark.parametrize("document", [None, {"time_limit_seconds": 0}])
-def test_intake_placement_parity_stops_with_no_time_limit_record(
-    door: _Door, document: dict[str, Any] | None
+def test_intake_placement_parity_stores_on_one_odd_pull_request_record(
+    door: _Door,
 ) -> None:
-    door.limits.document = document
-    with pytest.raises(fill.NodeOverlayError, match="lane_queue_placement_check"):
-        door.load("clean")
-    _nothing_happened(door)
+    state = json.loads(door.state.read_text())
+    state["prs"][f"{REPO}#7"] = {"queued": False}
+    door.state.write_text(json.dumps(state))
+    _stored_unknown(door, "watcher state unreadable")
 
 
-def test_intake_placement_parity_stops_when_the_store_is_silent(door: _Door) -> None:
-    door.limits.silent = True
-    with pytest.raises(fill.NodeOverlayError, match="did not answer"):
-        door.load("clean")
-    _nothing_happened(door)
+@pytest.mark.parametrize(
+    ("document", "said"),
+    [
+        (None, "placement look off: no record"),
+        ({"time_limit_seconds": 0}, "placement look off: "),
+        ({"time_limit_seconds": -5}, "placement look off: "),
+        ({}, "placement look off: "),
+        ("silent", "placement look off: "),
+    ],
+)
+def test_intake_placement_parity_look_is_off_without_a_readable_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, document: Any, said: str
+) -> None:
+    log = tmp_path / "asked.jsonl"
+    door = _Door(tmp_path, monkeypatch, _logging_program(log, _CLEAR, 0))
+    if document == "silent":
+        door.limits.silent = True
+    else:
+        door.limits.document = document
+    answer, refused = door.load("baselined", "clean")
+    assert (door.stored("baselined"), door.stored("clean")) == (True, True)
+    assert (refused, door.rows) == ((), [])
+    assert not log.exists(), "no program runs without a stored limit"
+    look = _look(answer)
+    assert look["off"].startswith(said)
+    assert (look["looked"], look["unknown"], look["unknown_by_missing"]) == (0, [], {})
+    if document is not None:
+        assert look["off"] != "placement look off: no record"
+
+
+def test_intake_placement_parity_counts_each_unknown_line_by_missing_fact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unread = json.dumps(
+        {
+            "verdict": "unknown",
+            "refusals": [],
+            "unknowns": [{"check": "open-pr", "missing": "the holders of widgets#9"}],
+        }
+    )
+    door = _Door(tmp_path, monkeypatch, _logging_program(tmp_path / "log", unread, 3))
+    answer, _refused = door.load("clean", "draft-holder-unread")
+    assert list(_unknown_reasons(answer)) == ["q-clean", "q-draft-holder-unread"]
+    assert _look(answer)["unknown_by_missing"] == {"the holders of widgets#9": 2}
+    assert _look(answer)["looked"] == 2
+    assert _look(answer)["off"] == ""
+
+
+def test_intake_placement_parity_verb_keeps_note_and_refusal_of_mixed_lines(
+    door: _Door, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, output = _run_load(
+        door, monkeypatch, capsys, "baselined", "draft-holder-unread"
+    )
+    assert code == fill.EXIT_LINE_REFUSED
+    answer = json.loads(output.out.splitlines()[-1])
+    assert list(_unknown_reasons(answer)) == ["q-draft-holder-unread"]
+    assert answer["stored_names"] == ["q-draft-holder-unread"]
+    assert _look(answer)["looked"] == 2
+    assert _recorded()["baselined"]["answer"]["refusals"][0]["message"] in output.err
+
+
+def test_intake_placement_parity_verb_exits_0_on_an_unknown_line(
+    door: _Door, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, output = _run_load(door, monkeypatch, capsys, "draft-holder-unread")
+    assert code == 0
+    answer = json.loads(output.out.splitlines()[-1])
+    assert list(_unknown_reasons(answer)) == ["q-draft-holder-unread"]
+
+
+@pytest.mark.parametrize(
+    ("site", "revisions"),
+    [
+        ("creates: widgets@release:a/b.py", ["release"]),
+        ("fix-site: `widgets@release:a/b.py`", ["release"]),
+        ("- fix-site: widgets@release:a/b.py (the reader)", ["release"]),
+        ("```text\nfix-site: widgets@release:a/b.py\n```", ["<commit>"]),
+    ],
+)
+def test_intake_placement_parity_judges_the_declared_base(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    site: str,
+    revisions: list[str],
+) -> None:
+    log = tmp_path / "asked.jsonl"
+    door = _Door(tmp_path, monkeypatch, _logging_program(log, _CLEAR, 0))
+    brief = f"Repair the reader.\n{site}"
+    handler = fill.create_handler_placement_check(
+        argv=(sys.executable, "-B", "-m", door.config["placement_check"]["module"]),
+        child_env={"PYTHONPATH": str(tmp_path / "install" / "src")},
+        watcher_state=door.state,
+        clone_root=door.registry,
+        git_timeout_seconds=30,
+        time_limit_seconds=30,
+        umbrella=lambda _ticket: False,
+        now=lambda: datetime.now(UTC),
+    )
+    handler.handle(
+        ModelPlacementCheckRequest(
+            lines=(
+                ModelPlacementCheckLine(
+                    lane="q-a", ticket="OMN-105", repo=REPO, pr="-", brief=brief
+                ),
+            )
+        )
+    )
+    assert [
+        "<commit>" if len(each["revision"]) == 40 else each["revision"]
+        for each in _asked(log)
+    ] == revisions
+
+
+def test_intake_placement_parity_is_not_asked_of_a_changed_claimed_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "asked.jsonl"
+    door = _Door(tmp_path, monkeypatch, _logging_program(log, _CLEAR, 0))
+    door.load("clean")
+    log.unlink()
+    monkeypatch.setattr(fill, "_has_claimed", lambda *_a, **_k: True)
+    monkeypatch.setattr(fill, "_row_claimed", lambda *_a, **_k: True)
+    monkeypatch.setattr(fill, "ended_appender", lambda *_: lambda *_a: None)
+    read_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    changed = _line("clean", read_at).replace(
+        "proves: AC1", "> - [ ] AC2: b -- falsifier: a unit test\\nproves: AC1, AC2"
+    )
+    answer, refused = fill.load_text(
+        door.config,
+        door.queue,
+        door.env,
+        lambda: datetime.now(UTC),
+        changed,
+        limits_store=door.limits,
+    )
+    assert not log.exists(), "dev's own needs-split refusal comes first"
+    assert [each.reason.split(":")[0] for each in refused] == [fill.NEEDS_SPLIT]
+    assert _look(answer)["looked"] == 0
 
 
 @pytest.mark.parametrize("name", ["baselined", "draft-holder-unread"])
-def test_intake_placement_parity_owed_path_settles_no_unknown_line(
+def test_intake_placement_parity_owed_path_settles_stored_and_refused_lines(
     door: _Door, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     ticket = CASES[name][0]
@@ -500,7 +678,7 @@ def test_intake_placement_parity_owed_path_settles_no_unknown_line(
     )
     assert ticket
     settled = door.queue.document(fill.OWED_PREFIX + f"{REPO}#1") is not None
-    assert settled == (name == "baselined")
+    assert settled, "a stored line and a refused line both answer the merge"
 
 
 def test_intake_placement_parity_umbrella_and_continued_pr_reach_the_request(
@@ -546,9 +724,6 @@ def _logging_program(log: Path, answer: str, exit_code: int) -> str:
     )
 
 
-_CLEAR = json.dumps({"verdict": "clear", "refusals": [], "unknowns": []})
-
-
 def _asked(log: Path) -> list[dict[str, Any]]:
     return [json.loads(each) for each in log.read_text().splitlines()]
 
@@ -571,6 +746,7 @@ def test_intake_placement_parity_is_not_asked_of_a_line_the_queue_refused(
     assert [each["ticket"] for each in _asked(log)] == ["OMN-105"]
     assert answer["stored_names"] == ["q-clean"]
     assert [each.lane for each in refused] == ["q-baselined"]
+    assert _look(answer)["looked"] == 1, "a line refused earlier is not looked at"
 
 
 def test_intake_placement_parity_reads_the_brief_the_load_corrected(
@@ -590,35 +766,3 @@ def test_intake_placement_parity_reads_the_brief_the_load_corrected(
     door.load("clean")
     assert "Repair the corrected one." in _asked(log)[0]["brief"]
     assert "Repair the corrected one." in (door.queue.document("q-clean") or "")
-
-
-def test_intake_placement_parity_an_unread_line_is_stored_when_it_is_sent_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    unread = json.dumps(
-        {
-            "verdict": "unknown",
-            "refusals": [],
-            "unknowns": [{"check": "open-pr", "missing": "the holders of widgets#9"}],
-        }
-    )
-    door = _Door(
-        tmp_path, monkeypatch, _logging_program(tmp_path / "one.jsonl", unread, 3)
-    )
-    answer, refused = door.load("clean")
-    assert answer["unknown_names"] == ["q-clean"]
-    assert [each.reason for each in refused] == [
-        "PLACEMENT-UNKNOWN open-pr: the holders of widgets#9"
-    ]
-    assert (door.stored("clean"), door.rows) == (False, [])
-
-    door.settings(
-        str(
-            _install(
-                tmp_path / "second",
-                _logging_program(tmp_path / "two.jsonl", _CLEAR, 0),
-            )
-        )
-    )
-    answer, refused = door.load("clean")
-    assert (door.stored("clean"), refused, door.rows) == (True, (), [])

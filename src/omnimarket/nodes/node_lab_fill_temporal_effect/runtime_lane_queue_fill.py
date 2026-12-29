@@ -66,7 +66,10 @@ from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
-from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+)
 from omnimarket.handlers.process_environment import (
     export_to_process_environment,
     process_environment,
@@ -155,6 +158,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_second_reader_
     second_reader_lines,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_check import (
+    HandlerPlacementCheck,
     PlacementCheckError,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
@@ -220,6 +224,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_placement_check
     ModelPlacementCheckLimit,
     ModelPlacementCheckLine,
     ModelPlacementCheckRequest,
+    ModelPlacementCheckResult,
+    ModelPlacementLook,
+    ModelPlacementUnknown,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_ticket_refusals import (
     ModelQueueTicketRefusalsRequest,
@@ -1816,6 +1823,23 @@ def _program_install(runner: str, module: str) -> Path:
     )
 
 
+def _changes_claimed_list(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: datetime,
+    lane: str,
+    raw: str,
+) -> bool:
+    """Whether the store's write will refuse this line for changing the delivers list of a claimed job."""
+    held = _stored_delivers(queue, lane)
+    return (
+        held is not None
+        and held != delivers_of(_brief_in(raw))
+        and _has_claimed(config, queue, lane, env, now)
+    )
+
+
 def _placement_check(
     config: Mapping[str, Any],
     queue: HandlerFloorFillWorkQueue,
@@ -1823,14 +1847,55 @@ def _placement_check(
     now: Callable[[], datetime],
     lines: Mapping[str, str],
     limits_store: ProtocolOverlayStore | None = None,
-) -> tuple[dict[str, str], list[ModelLineRefusal], list[ModelLineRefusal]]:
-    """The lines the placement program answers ``clear``, those it refuses and those it cannot judge (OMN-27841)."""
+) -> tuple[dict[str, str], list[ModelLineRefusal], ModelPlacementLook]:
+    """The lines to store, those the placement program refuses, and what the load says of its look (OMN-27841).
+
+    Only a refusal drops a line. With no stored time limit nothing is asked, and no other limit stands in.
+    """
     if not lines:
-        return {}, [], []
+        return {}, [], ModelPlacementLook()
     route = config["placement_check"]
-    module = str(route["module"])
+    try:
+        limit = read_placement_limit(
+            str(route["limit_overlay"]), env, store=limits_store
+        )
+    except NodeOverlayNotFoundError:
+        return dict(lines), [], ModelPlacementLook(off="placement look off: no record")
+    except Exception as exc:
+        off = f"placement look off: {exc}"
+        return dict(lines), [], ModelPlacementLook(off=off)
+    # A line the write refuses anyway is not asked about, so its claimed job still ends needs-split.
+    asked = {
+        lane: raw
+        for lane, raw in lines.items()
+        if not _changes_claimed_list(config, queue, env, now(), lane, raw)
+    }
+    try:
+        result = _ask_placement(config, queue, env, now, asked, limit)
+    except Exception as exc:
+        missing = str(exc) if isinstance(exc, PlacementCheckError) else ""
+        missing = missing or f"the check failed ({type(exc).__name__}: {exc})"
+        unread = (ModelPlacementUnknown(check="program", missing=missing),)
+        result = ModelPlacementCheckResult(unknown=dict.fromkeys(asked, unread))
+    refused = [
+        ModelLineRefusal(lane=lane, ticket=lines[lane].split("\t")[1], reason=reason)
+        for lane, reason in result.refused.items()
+    ]
+    kept = {lane: raw for lane, raw in lines.items() if lane not in result.refused}
+    return kept, refused, HandlerPlacementCheck.look(len(asked), result)
+
+
+def _ask_placement(
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+    lines: Mapping[str, str],
+    limit: ModelPlacementCheckLimit,
+) -> ModelPlacementCheckResult:
+    """The placement program's answer for the brief each line's runner will be handed."""
+    module = str(config["placement_check"]["module"])
     install = _program_install(placement_settings(queue).runner, module)
-    limit = read_placement_limit(str(route["limit_overlay"]), env, store=limits_store)
     clones = config["pr_state"]
     clone_root = Path(str(clones["clone_root"]))
     timeout = int(clones["git_timeout_seconds"])
@@ -1877,22 +1942,7 @@ def _placement_check(
         ),
         now=now,
     )
-    result = check.handle(ModelPlacementCheckRequest(lines=tuple(checked)))
-
-    def refusals(reasons: Mapping[str, str]) -> list[ModelLineRefusal]:
-        return [
-            ModelLineRefusal(
-                lane=lane, ticket=lines[lane].split("\t")[1], reason=reason
-            )
-            for lane, reason in reasons.items()
-        ]
-
-    kept = {
-        lane: raw
-        for lane, raw in lines.items()
-        if lane not in result.refused and lane not in result.unknown
-    }
-    return kept, refusals(result.refused), refusals(result.unknown)
+    return check.handle(ModelPlacementCheckRequest(lines=tuple(checked)))
 
 
 def ticket_scope(
@@ -2141,7 +2191,7 @@ def load_text(
         *(ModelLineRefusal(**each.model_dump()) for each in checked.refused),
         *patched,
     )
-    lines, unplaceable, unknown = _placement_check(
+    lines, unplaceable, look = _placement_check(
         config, queue, env, now, lines, limits_store
     )
     refused = (*refused, *unplaceable)
@@ -2153,7 +2203,7 @@ def load_text(
     append = refusal_appender(config, env, now)
     for each in refused:
         append(each.lane, each.ticket, each.reason)
-    refused = (*refused, *done.changed, *done.not_loaded, *unknown)
+    refused = (*refused, *done.changed, *done.not_loaded)
     answer: dict[str, Any] = {
         "read": len(lines),
         "added": added,
@@ -2161,6 +2211,7 @@ def load_text(
         "stored_names": [lane for lane in lines if queue.document(lane) is not None],
         "refused_names": [each.lane for each in refused],
         "refused": [each.model_dump() for each in refused],
+        "placement_look": look.model_dump(mode="json"),
     }
     if stored_from_head := {k: v for k, v in corrected.used.items() if k in lines}:
         answer["head_delivers"] = stored_from_head
@@ -2170,8 +2221,6 @@ def load_text(
         answer["scope_unresolved"] = corrected.unresolved
     if said := {k: v for k, v in corrected.notes.items() if k in lines}:
         answer["delivers_corrected"] = said
-    if unknown:
-        answer["unknown_names"] = [each.lane for each in unknown]
     if checked.labels_unread:
         answer["doubled_labels_unread"] = list(checked.labels_unread)
     if checked.assignees_unread:
@@ -2245,12 +2294,9 @@ def queue_owed_criteria(
         for each_refused in refused:
             sys.stderr.write(f"lane-queue OWED-REFUSED {each_refused.reason}\n")
     # A refused line has its own ledger row; it is settled too, so a merge is answered once.
-    # A line that was not loaded, or that the placement check could not judge, stays owed: the next pass loads it.
+    # A line that was not loaded stays owed: the next pass loads it.
     for line in result.lines:
-        if line.lane in (
-            *answer.get("not_loaded", ()),
-            *answer.get("unknown_names", ()),
-        ):
+        if line.lane in answer.get("not_loaded", ()):
             continue
         queue.put_document(
             OWED_PREFIX + line.change, f"{line.lane} {','.join(line.missing)}"
@@ -2333,10 +2379,7 @@ def queue_owed_readings(
     # A refused line has its own ledger row; it is settled too, so a requirement is answered once.
     # A line that was not loaded stays owed: the next pass loads it.
     for line in result.lines:
-        if line.lane not in (
-            *answer.get("not_loaded", ()),
-            *answer.get("unknown_names", ()),
-        ):
+        if line.lane not in answer.get("not_loaded", ()):
             queue.put_document(OWED_READING_PREFIX + line.key, line.lane)
     answer["unread"] = list(result.unread)
     return answer
@@ -2449,7 +2492,7 @@ def queue_second_reader_lines(
             sys.stderr.write(
                 f"lane-queue SECOND-READER-REFUSED {each_refused.reason}\n"
             )
-        left = (*loaded.get("not_loaded", ()), *loaded.get("unknown_names", ()))
+        left = loaded.get("not_loaded", ())
     # A refused line has its own ledger row; it is settled too, so a head is answered once.
     # A line that was not loaded is not settled: the next pass loads it.
     for line in result.lines:
@@ -2575,7 +2618,6 @@ def _answer(
         try:
             queue_owed_criteria(config, queue, env, now, limits_store=limits_store)
         except (
-            PlacementCheckError,
             LaneQueueError,
             NodeOverlayError,
             OSError,
@@ -2590,7 +2632,6 @@ def _answer(
                 ]
             )
         except (
-            PlacementCheckError,
             LaneQueueError,
             NodeOverlayError,
             OSError,
@@ -2616,7 +2657,6 @@ def _answer(
                 limits_store=limits_store,
             )
         except (
-            PlacementCheckError,
             LaneQueueError,
             LaneQueueInputError,
             NodeOverlayError,
@@ -2777,7 +2817,7 @@ def run_verb(
         for each in exc.refused:
             sys.stderr.write(f"lane-queue REFUSED {each.reason}\n")
         return EXIT_LINE_REFUSED
-    except (LaneQueueInputError, NodeOverlayError, PlacementCheckError) as exc:
+    except (LaneQueueInputError, NodeOverlayError) as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
     except LaneQueueError as exc:

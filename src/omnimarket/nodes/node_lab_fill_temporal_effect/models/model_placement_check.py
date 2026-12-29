@@ -75,12 +75,34 @@ class ModelPlacementCheckRequest(BaseModel):
 
 
 class ModelPlacementCheckResult(BaseModel):
-    """Lines the program refused and lines it could not judge, each with its reason; every other line is clear."""
+    """Lines the program refused, and lines it could not judge with the facts it missed; every other line is clear."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     refused: dict[str, str] = Field(default_factory=dict)
-    unknown: dict[str, str] = Field(default_factory=dict)
+    unknown: dict[str, tuple[ModelPlacementUnknown, ...]] = Field(default_factory=dict)
+    #: What more is known of a line's trouble than the missing fact, which stays the same from load to load.
+    detail: dict[str, str] = Field(default_factory=dict)
+
+
+class ModelPlacementLineNote(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane: str
+    reason: str
+
+
+class ModelPlacementLook(BaseModel):
+    """What one load says of its placement look: how many lines it asked about and which it could not judge."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    looked: int = Field(default=0, ge=0)
+    unknown: tuple[ModelPlacementLineNote, ...] = ()
+    #: Lines by missing fact; one line counts once under each fact it missed.
+    unknown_by_missing: dict[str, int] = Field(default_factory=dict)
+    #: Why no line was looked at, else empty.
+    off: str = ""
 
 
 __all__ = [
@@ -89,6 +111,8 @@ __all__ = [
     "ModelPlacementCheckLine",
     "ModelPlacementCheckRequest",
     "ModelPlacementCheckResult",
+    "ModelPlacementLineNote",
+    "ModelPlacementLook",
     "ModelPlacementRefusal",
     "ModelPlacementReply",
     "ModelPlacementUnknown",
