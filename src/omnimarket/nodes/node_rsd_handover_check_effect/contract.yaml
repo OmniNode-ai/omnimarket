@@ -139,6 +139,14 @@ handover_check:
           - "--scan-freestanding"
       tests:
         - tests/unit/scripts/test_application_relation_inventory.py::test_checked_in_inventory_is_source_derived_and_current
+        - tests/ci/test_code_written_limit_list.py
+        - tests/ci/test_repo_evidence_caller_workflow.py
+        - tests/nodes/node_overlay_setting_set_effect/test_unsettable_record_omn28283.py
+        - tests/test_omn24939_state_path_helper_ratchet.py
+        - tests/test_omn21288_projection_writers_in_runtime.py
+        - tests/test_metadata_schema.py
+        - tests/contracts/test_omn24239_deleted_criteria_retired.py
+        - tests/unit/nodes/node_onex_setup_effect/test_a23_lane4_one_name_omn26620.py
       pytest_args:
         - "--no-cov"
         - "-m"
@@ -148,6 +156,11 @@ handover_check:
       hook_stage: manual
       hooks:
         - onex-validate-patterns
+      commands:
+        onex-validators:
+          - "{python}"
+          - scripts/validate.py
+          - all
       tests:
         - tests/ci/test_config_value_audit_omn26732.py
       pytest_args:

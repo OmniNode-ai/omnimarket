@@ -10,10 +10,18 @@ summary: >-
   AC4 is a reading of a version 2 job on a lab host after the launch text calls the command.
   AC6 adds the must-fail control: an added evidence item that passes on the merge base is NOT-READY.
   AC7 runs the criteria-drift judge against the live ticket, so the drift the hand-off refuses is named before the push.
-delivers: ["AC7"]
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28204-repository-wide-checks:
+      - label: AC5
+        criterion_hash: "sha256:b97549e812d0071b6328d1185fb7afe5fb79e33ebb8a30990b7a43fe0891bf6b"
+        proposed_by: lane=q-handoverscans28204-0333c
+        accepted_by: lane=q-rd9464-1948
+        accepted_at: "2026-12-28T21:06:00Z"
 requirements:
   - id: "req-omn28204-handover-check"
     statement: >-
@@ -73,6 +81,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q --no-cov -p no:randomly -k bounded_minutes"
+        cwd: "."
+  - id: "dod-omn28204-repository-wide-checks"
+    description: >-
+      The hand-over check's lists hold the repository-wide tests and validators that CI returns changes on.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_check.py -q --no-cov -p no:randomly -k repository_wide"
         cwd: "."
   - id: "dod-omn28204-passes-at-base"
     description: >-
