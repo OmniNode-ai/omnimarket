@@ -25,7 +25,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -46,6 +46,7 @@ from omnibase_core.models.delegation.wire import (
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
+from omnimarket.handlers import answer_parts
 from omnimarket.handlers.delegation_call_budget_reader import (
     require_call_budget_s,
     require_call_ceiling_s,
@@ -57,6 +58,10 @@ from omnimarket.handlers.delegation_tool_format_control import (
     is_unexpected_tool_format_answer,
     with_no_tools_note,
 )
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -70,6 +75,10 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 )
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     describe_model_name_source,
+)
+from omnimarket.handlers.routing.delegation_limits import output_timeout_ms
+from omnimarket.handlers.routing.measured_correct_ceiling import (
+    CODE_BUDGET_OVERLAY_ID,
 )
 from omnimarket.inference.local_byok_credential_adapter import (
     MODEL_CHOSEN_BY_CATALOGUE,
@@ -99,6 +108,7 @@ from omnimarket.models.model_call_correlation import (
     SELF_HOSTED_CORRELATION_HEADER,
     SELF_HOSTED_CORRELATION_QUERY_PARAM,
 )
+from omnimarket.models.model_delegation_code_budget import ModelCodeBudgetOverlay
 from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
 from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
@@ -177,13 +187,15 @@ _CREDENTIAL_REQUIRED_EXPECTATIONS: frozenset[EnumCredentialSource] = frozenset(
 class _DeadlineByteStream(httpx.SyncByteStream):
     """Enforce the call's absolute deadline while reading response chunks."""
 
-    def __init__(self, stream: httpx.SyncByteStream, *, deadline: float) -> None:
+    def __init__(
+        self, stream: httpx.SyncByteStream, *, deadline: Callable[[], float]
+    ) -> None:
         self._stream = stream
         self._deadline = deadline
 
     def __iter__(self) -> Iterator[bytes]:
         for chunk in self._stream:
-            if time.monotonic() > self._deadline:
+            if time.monotonic() > self._deadline():
                 raise httpx.ReadTimeout("Inference call exceeded its total deadline")
             yield chunk
 
@@ -191,7 +203,9 @@ class _DeadlineByteStream(httpx.SyncByteStream):
         self._stream.close()
 
 
-def _deadline_response_hook(*, deadline: float) -> Callable[[httpx.Response], None]:
+def _deadline_response_hook(
+    *, deadline: Callable[[], float]
+) -> Callable[[httpx.Response], None]:
     def hook(response: httpx.Response) -> None:
         stream = response.stream
         if isinstance(stream, httpx.SyncByteStream):
@@ -891,6 +905,78 @@ def _inference_timeout_error(
     )
 
 
+class CallClock:
+    """When a call read in parts is to be cut (OMN-18925).
+
+    Until the first token, after ``silent_seconds``: a server may queue or read the
+    prompt for long, or send nothing in parts at all. From then on, after
+    ``idle_seconds`` without a token. ``total_seconds``, the limit the call came
+    with, bounds both.
+    """
+
+    def __init__(
+        self,
+        *,
+        started: float,
+        total_seconds: float,
+        silent_seconds: float,
+        idle_seconds: float,
+    ) -> None:
+        self._started = started
+        self._total = total_seconds
+        self._silent = min(silent_seconds, total_seconds)
+        self._idle = idle_seconds
+        self._token_at: float | None = None
+        self._tokens = 0
+
+    def heard(self, so_far: answer_parts.AnswerSoFar) -> None:
+        """Take a report of the parts reader; only more tokens are progress."""
+        if so_far.tokens > self._tokens:
+            self._tokens = so_far.tokens
+            self.token_arrived(time.monotonic())
+
+    def token_arrived(self, now: float) -> None:
+        self._token_at = now
+
+    @property
+    def streamed_nothing(self) -> bool:
+        return self._token_at is None
+
+    def ends_at(self) -> float:
+        if self._token_at is None:
+            return self._started + self._silent
+        return min(self._token_at + self._idle, self._started + self._total)
+
+    def look_again_in(self, now: float) -> float:
+        """How long a watcher may sleep: the first token moves ``ends_at`` earlier."""
+        return max(min(self.ends_at() - now, self._idle / 4), 0.0)
+
+    def limit_seconds(self) -> float:
+        """The length of the limit that ``ends_at`` stands for."""
+        if self._token_at is None:
+            return self._silent
+        if self._token_at + self._idle < self._started + self._total:
+            return self._idle
+        return self._total
+
+    def cut_reason(self, model: str) -> str:
+        if self._token_at is None:
+            return f"{model} streamed nothing"
+        if self._token_at + self._idle < self._started + self._total:
+            return f"no token arrived for {self._idle:g}s from {model}"
+        return f"the time limit passed while tokens still arrived from {model}"
+
+
+def _result_before_the_clock_ends(
+    future: Future[httpx.Response], clock: CallClock
+) -> httpx.Response:
+    """The reply, or ``FutureTimeoutError`` once the clock of the call has run out."""
+    while not wait([future], timeout=clock.look_again_in(time.monotonic())).done:
+        if time.monotonic() >= clock.ends_at():
+            raise FutureTimeoutError
+    return future.result()
+
+
 class HandlerInferenceIntent:
     """Execute ModelInferenceIntent and return ModelInferenceResponseData.
 
@@ -1141,7 +1227,13 @@ class HandlerInferenceIntent:
         hold a call, the first failure stands.
         """
         started = time.monotonic()
-        limit = _resolve_effective_timeout(intent)
+        # With a stored idle bound the call is not held to its class budget.
+        in_parts = self._stream_idle_bound_s() is not None
+        limit = (
+            float(intent.timeout_seconds)
+            if in_parts
+            else _resolve_effective_timeout(intent)
+        )
         try:
             return self._post_llm(
                 intent, call_id, api_key=api_key, credential_source=credential_source
@@ -1154,7 +1246,11 @@ class HandlerInferenceIntent:
                     "timeout_seconds": remaining,
                 }
             )
-            if _resolve_effective_timeout(retry) > remaining:
+            if (
+                (remaining < 1.0)
+                if in_parts
+                else (_resolve_effective_timeout(retry) > remaining)
+            ):
                 raise
             logger.warning(
                 "re-asking the same model without tools after %s: model=%s "
@@ -1170,6 +1266,14 @@ class HandlerInferenceIntent:
             return response.model_copy(
                 update={"latency_ms": int((time.monotonic() - started) * 1000)}
             )
+
+    def _stream_idle_bound_s(self) -> float | None:
+        """The settings store's ``stream_idle_bound_s``, or None when it holds none."""
+        try:
+            overlay = load_store_setting(CODE_BUDGET_OVERLAY_ID, ModelCodeBudgetOverlay)
+        except NodeOverlayNotFoundError:
+            return None
+        return overlay.stream_idle_bound_s
 
     def _post_llm(
         self,
@@ -1268,7 +1372,14 @@ class HandlerInferenceIntent:
         )
 
         ceiling_seconds = _ceiling_seconds_for(intent)
-        timeout = _resolve_effective_timeout(intent)
+        idle_seconds = self._stream_idle_bound_s()
+        # OMN-18925: with a stored idle bound a call that delivers tokens is cut by
+        # silence; its class budget no longer cuts it, the limit it came with does.
+        timeout = (
+            _resolve_effective_timeout(intent)
+            if idle_seconds is None
+            else float(intent.timeout_seconds)
+        )
         logger.info(
             "inference call ceiling task_type=%s ceiling_seconds=%s requested_timeout_seconds=%s resolved_timeout_seconds=%s correlation_id=%s",
             getattr(intent, "task_type", None),
@@ -1286,7 +1397,19 @@ class HandlerInferenceIntent:
         # took 359/502/600/958 s against the 120 s ceiling. Bound headers plus
         # body by the same absolute deadline so the next rung can run.
         deadline = started + timeout
-        hook = _deadline_response_hook(deadline=deadline)
+        clock = (
+            None
+            if idle_seconds is None
+            else CallClock(
+                started=started,
+                total_seconds=timeout,
+                silent_seconds=output_timeout_ms(intent.max_tokens) / 1000,
+                idle_seconds=idle_seconds,
+            )
+        )
+        hook = _deadline_response_hook(
+            deadline=(lambda: deadline) if clock is None else clock.ends_at
+        )
 
         def _post_owning_client() -> httpx.Response:
             with httpx.Client(
@@ -1295,6 +1418,20 @@ class HandlerInferenceIntent:
                 # OMN-12815: intent.base_url carries the COMPLETE endpoint URL
                 # resolved by the routing authority; post it VERBATIM — no path
                 # append, no construction.
+                if clock is not None:
+                    try:
+                        return transport.read_in_parts(
+                            client,
+                            intent.base_url,
+                            payload,
+                            headers=headers,
+                            timeout_seconds=timeout,
+                            hear=clock.heard,
+                        )
+                    except answer_parts.PartsRefusedError:
+                        pass  # asked once more below, for the whole answer
+                    except httpx.HTTPStatusError as exc:
+                        return exc.response  # read by the status handling below
                 return client.post(
                     intent.base_url,
                     json=payload,
@@ -1313,27 +1450,35 @@ class HandlerInferenceIntent:
             max_workers=1, thread_name_prefix="inference-call"
         )
         try:
-            response = executor.submit(_post_owning_client).result(
-                timeout=max(deadline - time.monotonic(), 0.0)
-            )
-        except FutureTimeoutError as exc:
+            future = executor.submit(_post_owning_client)
+            if clock is None:
+                response = future.result(timeout=max(deadline - time.monotonic(), 0.0))
+            else:
+                response = _result_before_the_clock_ends(future, clock)
+        except (FutureTimeoutError, httpx.TimeoutException) as exc:
+            cause: httpx.TimeoutException
+            if clock is not None:
+                cause = httpx.ReadTimeout(clock.cut_reason(intent.model))
+            elif isinstance(exc, httpx.TimeoutException):
+                cause = exc
+            else:
+                cause = httpx.ReadTimeout("Inference call exceeded its total deadline")
             raise _inference_timeout_error(
                 intent,
-                httpx.ReadTimeout("Inference call exceeded its total deadline"),
+                cause,
                 elapsed_seconds=time.monotonic() - started,
-                resolved_timeout=timeout,
-                ceiling_seconds=ceiling_seconds,
-            ) from exc
-        except httpx.TimeoutException as exc:
-            raise _inference_timeout_error(
-                intent,
-                exc,
-                elapsed_seconds=time.monotonic() - started,
-                resolved_timeout=timeout,
+                resolved_timeout=timeout if clock is None else clock.limit_seconds(),
                 ceiling_seconds=ceiling_seconds,
             ) from exc
         finally:
             executor.shutdown(wait=False)
+        if clock is not None and clock.streamed_nothing and response.is_success:
+            logger.warning(
+                "%s streamed nothing: the answer came whole, held to the limit of its "
+                "output budget correlation_id=%s",
+                intent.model,
+                intent.correlation_id,
+            )
         response_contract_evidence = _response_contract_evidence_from_sent_payload(
             intent, payload
         )

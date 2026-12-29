@@ -145,6 +145,9 @@ class ModelCodeBudgetOverlay(BaseModel):
     output_budgets: dict[str, ModelOutputBudgetSetting] | None = None
     # The bus `onex run-node` reads to reach this node (OMN-24265)
     event_bus: ModelNodeEventBus | None = None
+    # OMN-18925: how long a provider call read in parts may deliver no token before it is cut. Absent: the
+    # answer is asked for in one piece and the call is held to a total time, as before.
+    stream_idle_bound_s: float | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def validate_class_sampling(self) -> ModelCodeBudgetOverlay:
