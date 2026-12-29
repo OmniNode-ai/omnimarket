@@ -48,6 +48,48 @@ context:
       proposed_by: lane=q-rsd-grantrow-2055
       accepted_by: lane=q-rsd-approvalreader2-0035
       accepted_at: '2026-12-29T04:58:00Z'
+    dod-omn28562-one-claim-one-request:
+    - label: AC7
+      criterion_hash: 0661bc09153efbb5800989dd8c1a6e97901aaa4806021466463694bf797c63df
+      proposed_by: lane=q-rsd-oneclose-2150
+      accepted_by: lane=q-rsd-statefixreader-1215
+      accepted_at: '2026-12-29T16:11:47Z'
+    dod-omn28562-claim-dispatch:
+    - label: AC7
+      criterion_hash: 0661bc09153efbb5800989dd8c1a6e97901aaa4806021466463694bf797c63df
+      proposed_by: lane=q-rsd-approvalfinish-0245
+      accepted_by: lane=q-rsd-statefixreader-1215
+      accepted_at: '2026-12-29T16:11:47Z'
+    dod-omn28562-one-request-at-the-starter:
+    - label: AC7
+      criterion_hash: 0661bc09153efbb5800989dd8c1a6e97901aaa4806021466463694bf797c63df
+      proposed_by: lane=q-rsd-closerruntime-2255
+      accepted_by: lane=q-rsd-statefixreader-1215
+      accepted_at: '2026-12-29T16:11:47Z'
+    dod-omn28562-claim-ready-and-end:
+    - label: AC7
+      criterion_hash: 0661bc09153efbb5800989dd8c1a6e97901aaa4806021466463694bf797c63df
+      proposed_by: lane=q-rsd-approvaltests-1920
+      accepted_by: lane=q-rsd-statefixreader-1215
+      accepted_at: '2026-12-29T16:11:47Z'
+    dod-omn28562-settle-and-every-order:
+    - label: AC7
+      criterion_hash: 0661bc09153efbb5800989dd8c1a6e97901aaa4806021466463694bf797c63df
+      proposed_by: lane=q-rsd-approvalfix-0035
+      accepted_by: lane=q-rsd-statefixreader-1215
+      accepted_at: '2026-12-29T16:11:47Z'
+    dod-omn28562-state-since-judged:
+    - label: AC7
+      criterion_hash: 0661bc09153efbb5800989dd8c1a6e97901aaa4806021466463694bf797c63df
+      proposed_by: lane=q-rsd-statefix-0700
+      accepted_by: lane=q-rsd-statefixreader-1215
+      accepted_at: '2026-12-29T16:11:47Z'
+    dod-omn28562-list-needs-claim:
+    - label: AC7
+      criterion_hash: 0661bc09153efbb5800989dd8c1a6e97901aaa4806021466463694bf797c63df
+      proposed_by: lane=q-rsd-approvaldev-0835
+      accepted_by: lane=q-rsd-statefixreader-1215
+      accepted_at: '2026-12-29T16:11:47Z'
 requirements:
   - id: req-omn28562-strict-approval
     statement: The permission to write is read strictly and anew.
