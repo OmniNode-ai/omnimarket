@@ -53,6 +53,7 @@ from omnibase_infra.utils.util_dlq_credential_redaction import (
 from omnimarket.handlers.handler_lane_intake import LaneIntakeRefusedError
 from omnimarket.handlers.ticket_read_batch_bound import read_batch_concurrency
 from omnimarket.inference.secret_store_resolver import SecretStoreConfigurationError
+from omnimarket.models.model_guarded_done import EnumGuardedAnswer
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketRequest,
@@ -482,10 +483,10 @@ class HandlerLinearTicketWriteEffect:
         )
         asked = ""
         if done:
+            # A request with expected joins only one equal in its whole identity.
+            compared = request if request.expected else request.ticket_request()
             asked = json.dumps(
-                request.ticket_request().model_dump(
-                    mode="json", exclude={"correlation_id"}
-                ),
+                compared.model_dump(mode="json", exclude={"correlation_id"}),
                 sort_keys=True,
             )
             running = self._joinable.get(ticket)
@@ -552,13 +553,17 @@ class HandlerLinearTicketWriteEffect:
         }
 
         def failed(
-            reason: str, codes: list[str] | None = None, cause: str | None = None
+            reason: str,
+            codes: list[str] | None = None,
+            cause: str | None = None,
+            guarded: EnumGuardedAnswer = EnumGuardedAnswer.NOT_WRITTEN,
         ) -> ModelTicketWriteFailed:
             return ModelTicketWriteFailed(
                 **identity,
                 reason=reason,
                 terminal_failure_cause=cause if cause is not None else reason,
                 finding_codes=codes or [],
+                guarded_answer=guarded if request.expected else None,
             )
 
         # Correlation ids change on retry; the operation and lane/run identity do not.
@@ -644,9 +649,14 @@ class HandlerLinearTicketWriteEffect:
                         f"exception:{type(exc).__name__}",
                         *[f"linear:{code}" for code in codes],
                     ],
+                    guarded=EnumGuardedAnswer.UNRESOLVED,
                 )
             if result.status == "refused":
-                return failed(result.refusal or "refused", result.finding_codes)
+                return failed(
+                    result.refusal or "refused",
+                    result.finding_codes,
+                    guarded=result.guarded_answer or EnumGuardedAnswer.NOT_WRITTEN,
+                )
             if result.status == "error":
                 return failed("invalid_request", result.finding_codes)
             completed = ModelTicketWriteCompleted(**identity, result=result)
