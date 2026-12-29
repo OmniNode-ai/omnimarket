@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28727
+title: A test command that nobody answers no longer uses up a round of a generation run
+summary: >-
+  Regression checks for unanswered tests, deterministic ordering and admission with stored limits.
+  These checks are expected to fail until the reducer and the settings model change. AC4 remains open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28727-test-wait
+    statement: Judge the whole wait for a test separately from the cost of a model round.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a test command that nobody answered is asked again without using a round, until its own stored longest wait `max_test_wait_seconds` counted from its first asking is reached; then the run ends once with the reason that no test runner answered, and a silent model call still uses a round"
+      - id: AC2
+        statement: "AC2: when several calls end or are asked again in one step, an ending call is taken first by the smallest key and nothing is sent, and asking again follows the sorted keys whatever the insertion order"
+      - id: AC3
+        statement: "AC3: a start without the stored value `max_test_wait_seconds` is refused through the real settings loader, and the code holds no number for it"
+evidence_requirements:
+  - kind: tests
+    description: Replay test waits and starts through the function generation loop.
+    command: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_own_deadline_per_call.py tests/nodes/node_function_generation_orchestrator/test_function_loop_flow.py -q --no-cov -n 0 -p no:randomly -k "absent_runner_uses_no_round or ending_call_comes_first or start_needs_the_test_wait"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28727-absent-runner-uses-no-round
+    description: Replay test and model silence across stored rows, receipts and replies.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_own_deadline_per_call.py -q --no-cov -n 0 -p no:randomly -k absent_runner_uses_no_round
+        cwd: .
+  - id: dod-omn28727-ending-call-comes-first
+    description: Check terminal precedence and retry order for both pending key orders.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_own_deadline_per_call.py -q --no-cov -n 0 -p no:randomly -k ending_call_comes_first
+        cwd: .
+  - id: dod-omn28727-start-needs-the-test-wait
+    description: Read the test wait through the settings loader and check the stored admission or refusal.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_function_loop_flow.py -q --no-cov -n 0 -p no:randomly -k start_needs_the_test_wait
+        cwd: .
