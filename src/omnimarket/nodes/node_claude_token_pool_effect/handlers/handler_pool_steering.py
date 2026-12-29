@@ -11,6 +11,11 @@ off (how it ships) this handler answers ``None`` and the draw is what it was. Sw
 * counts the lanes running under each label from the open CLAIM rows of the ledger that name their login
   (a ``login=<label>`` cell) and are no older than the overlay's bound.
 
+The pool's own ``resolve`` also reads the usage notices the workers on its host received (OMN-23607):
+each file under ``steering.notice_stream_globs`` changed within the verdict's reading age, the label from
+the pool status line that opens it and the ``rate_limit_event`` lines the engine printed. The verdict
+node judges them, and ``resolve`` stays off a label judged drain or limited while another is usable.
+
 A verdict that cannot be had (the command fails, times out or prints something else) steers nothing: the
 start goes ahead with an empty drain list and says why. A missing verdict never blocks a lane; the lane cap,
 which the pool holds the counts against, is what refuses one. Labels only pass through here, never a token.
@@ -22,14 +27,16 @@ age bound without a closing row is no longer counted. The cap bounds a pile-up; 
 
 from __future__ import annotations
 
+import glob
 import json
+import os
 import re
 import subprocess
 from collections import Counter
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
 from omnimarket.handlers.ledger_rows_via_node import (
     read_ledger_rows_range_via_node,
@@ -43,6 +50,9 @@ from omnimarket.models.engine_login import (
     LABEL_PATTERN,
     ModelEngineLoginLaneCount,
     ModelEngineLoginSteer,
+    ModelEngineLoginUsageNotice,
+    ModelEngineLoginUsageNoticeQuery,
+    ModelEngineLoginUsageNoticeSet,
 )
 from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation import (
     ModelRotationOverlay,
@@ -52,6 +62,10 @@ from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_ro
 NODE_NAME = "node_claude_token_pool_effect"
 _LABEL = re.compile(LABEL_PATTERN)
 _ROW_TIME = "%Y-%m-%dT%H:%M:%SZ"
+#: The pool's status line a lane start writes at the head of its worker's stream.
+_DRAWN = re.compile(r"^claude-pool .*\slabel=(" + LABEL_PATTERN[1:-1] + r")(?:\s|$)")
+_NOTICE_PREFIX = '{"type":"rate_limit_event"'
+_WINDOWS = ("five_hour", "seven_day")
 
 #: Runs the verdict command: the argv and its deadline in, the exit code and stdout back.
 VerdictRunner = Callable[[Sequence[str], float], tuple[int, str]]
@@ -67,6 +81,90 @@ class ModelPoolDrainAnswer(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore")
 
     drain_labels: tuple[str, ...]
+
+
+class _ModelNoticeWindow(BaseModel):
+    """One window of the engine's ``rate_limit_info``; only the fields read here."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    status: str = ""
+    utilization: float | None = None
+    resets_at: float | None = Field(default=None, alias="resetsAt")
+
+
+class _ModelNoticeInfo(_ModelNoticeWindow):
+    window: str = Field(default="", alias="rateLimitType")
+    windows: dict[str, _ModelNoticeWindow] = Field(
+        default_factory=dict, alias="unifiedWindows"
+    )
+
+
+class _ModelNoticeEvent(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    info: _ModelNoticeInfo = Field(alias="rate_limit_info")
+    written_at: AwareDatetime
+
+
+def _notices_of(label: str, line: str) -> list[ModelEngineLoginUsageNotice]:
+    """The windows one stream line reports; a line that is not a whole notice reports none."""
+    try:
+        event = _ModelNoticeEvent.model_validate_json(line)
+    except ValidationError:
+        return []
+    windows: dict[str, _ModelNoticeWindow] = dict(event.info.windows)
+    windows.setdefault(event.info.window, event.info)
+    found: list[ModelEngineLoginUsageNotice] = []
+    for name in _WINDOWS:
+        reading = windows.get(name)
+        if reading is None:
+            continue
+        # A rejected window is at its limit whether or not the engine printed how much is used.
+        used = 1.0 if reading.status == "rejected" else reading.utilization
+        if used is None:
+            continue
+        try:
+            found.append(
+                ModelEngineLoginUsageNotice(
+                    label=label,
+                    window=name,
+                    utilization=used,
+                    resets_at=None
+                    if reading.resets_at is None
+                    else datetime.fromtimestamp(reading.resets_at, UTC),
+                    written_at=event.written_at,
+                )
+            )
+        except (ValueError, OverflowError, OSError):
+            continue
+    return found
+
+
+def read_usage_notices(
+    stream_globs: Sequence[str], *, changed_since: datetime
+) -> tuple[ModelEngineLoginUsageNotice, ...]:
+    """The notices in the worker streams changed since then. Only the label and the usage numbers are kept."""
+    found: list[ModelEngineLoginUsageNotice] = []
+    for pattern in stream_globs:
+        for path in glob.glob(pattern):
+            try:
+                if os.path.getmtime(path) < changed_since.timestamp():
+                    continue
+                with open(path, encoding="utf-8", errors="replace") as stream:
+                    label = ""
+                    for line in stream:
+                        if not label:
+                            # The status line precedes the first event; none before it, none drawn.
+                            if line.startswith("{"):
+                                break
+                            drawn = _DRAWN.match(line)
+                            label = drawn.group(1) if drawn else ""
+                        elif line.startswith(_NOTICE_PREFIX):
+                            found.extend(_notices_of(label, line))
+            except OSError:
+                continue
+    return tuple(found)
 
 
 def run_verdict_command(argv: Sequence[str], timeout: float) -> tuple[int, str]:
@@ -187,6 +285,61 @@ class HandlerPoolSteering:
         return answer.drain_labels, ""
 
 
+class HandlerPoolUsageNotices:
+    """The usage notices a worker on this host received (OMN-23607).
+
+    It only reads them: the usage verdict node's notice operation judges the notices and names the
+    labels ``resolve`` stays off, and the pool's entry point passes this set to it. Reads nothing
+    unless ``steering.enabled`` is true and names the stream files, and the query names a reading age.
+    """
+
+    def __init__(self, *, steering: ModelRotationSteering | None = None) -> None:
+        self._steering = steering
+
+    def _declared_steering(self) -> ModelRotationSteering | None:
+        if self._steering is not None:
+            return self._steering
+        try:
+            if find_node_overlay(NODE_NAME) is None:
+                return None
+            return load_structured_overlay(NODE_NAME, ModelRotationOverlay).steering
+        except (NodeOverlayError, ValidationError, OSError):
+            return None
+
+    def handle(
+        self, request: ModelEngineLoginUsageNoticeQuery
+    ) -> ModelEngineLoginUsageNoticeSet:
+        steering = self._declared_steering()
+        if (
+            steering is None
+            or not steering.enabled
+            or not steering.notice_stream_globs
+            or request.max_age_seconds is None
+        ):
+            return ModelEngineLoginUsageNoticeSet(now=request.now)
+        notices = read_usage_notices(
+            steering.notice_stream_globs,
+            changed_since=request.now - timedelta(seconds=request.max_age_seconds),
+        )
+        return ModelEngineLoginUsageNoticeSet(now=request.now, notices=notices)
+
+
+def read_lane_cap() -> tuple[int | None, bool]:
+    """The overlay's lanes-per-label cap and whether the overlay holding it was read.
+
+    A host with no readable pool overlay (none under its roots, or one that does not validate) answers
+    ``(None, False)``: ``resolve`` then refuses a caller that passed lane counts to be capped
+    (``lane_cap_unread``), and serves a caller that passed none as it always has. A cap is never guessed.
+    """
+    try:
+        if find_node_overlay(NODE_NAME) is None:
+            return None, False
+        steering = load_structured_overlay(NODE_NAME, ModelRotationOverlay).steering
+    except (NodeOverlayError, ValidationError, OSError):
+        return None, False
+    return (steering.max_lanes_per_label if steering is not None else None), True
+
+
 def lane_start_steer() -> Callable[[], ModelEngineLoginSteer | None]:
     """The steer the lane start asks at its login draw, read from the deployed overlay at each ask.
 
@@ -209,9 +362,12 @@ def lane_start_steer() -> Callable[[], ModelEngineLoginSteer | None]:
 
 __all__ = [
     "HandlerPoolSteering",
+    "HandlerPoolUsageNotices",
     "ModelPoolDrainAnswer",
     "VerdictRunner",
     "count_open_lanes",
     "lane_start_steer",
+    "read_lane_cap",
+    "read_usage_notices",
     "run_verdict_command",
 ]

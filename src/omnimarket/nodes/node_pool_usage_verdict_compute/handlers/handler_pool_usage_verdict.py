@@ -13,6 +13,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from omnimarket.models.engine_login import (
+    ModelEngineLoginStayOff,
+    ModelEngineLoginUsageNotice,
+    ModelEngineLoginUsageNoticeSet,
+)
 from omnimarket.nodes.node_pool_usage_verdict_compute.models import (
     ModelPoolLabelReading,
     ModelPoolLabelUsage,
@@ -162,4 +167,52 @@ class HandlerPoolUsageVerdict:
         )
 
 
-__all__ = ["HandlerPoolUsageVerdict"]
+class HandlerPoolNoticeVerdict:
+    """Judge the usage notices running workers received; name the labels that are drain or limited (OMN-23607).
+
+    Each label's window takes its newest notice within the policy's reading age; an older one is no
+    reading. Every drain or limited label is named, also when no label reads ok (a host often holds
+    notices for one label only): the pool's resolve still draws one of them when nothing else is usable.
+    With no thresholds installed nothing is judged and no label is named.
+    """
+
+    def __init__(self, *, policy: ModelPoolUsagePolicy | None) -> None:
+        self._policy = policy
+
+    def reading_age_seconds(self) -> int | None:
+        policy = self._policy
+        return None if policy is None else policy.max_reading_age_seconds
+
+    def handle(
+        self, request: ModelEngineLoginUsageNoticeSet
+    ) -> ModelEngineLoginStayOff:
+        policy = self._policy
+        if policy is None:
+            return ModelEngineLoginStayOff()
+        newest: dict[tuple[str, str], ModelEngineLoginUsageNotice] = {}
+        for notice in request.notices:
+            age = (request.now - notice.written_at).total_seconds()
+            key = (notice.label, notice.window)
+            if age <= policy.max_reading_age_seconds and (
+                key not in newest or notice.written_at > newest[key].written_at
+            ):
+                newest[key] = notice
+        rows: dict[str, dict[str, object]] = {}
+        # Oldest first, so a label's row ends with the instant of its newest notice.
+        for (label, window), notice in sorted(
+            newest.items(), key=lambda item: item[1].written_at
+        ):
+            row = rows.setdefault(label, {"label": label})
+            row["read_at"] = notice.written_at
+            row[f"{window}_utilization"] = notice.utilization
+            row[f"{window}_resets_at"] = notice.resets_at
+        judged = (
+            _label_usage(ModelPoolLabelReading.model_validate(row), policy, request.now)
+            for _, row in sorted(rows.items())
+        )
+        return ModelEngineLoginStayOff(
+            labels=tuple(u.label for u in judged if u.verdict in ("drain", "limited"))
+        )
+
+
+__all__ = ["HandlerPoolNoticeVerdict", "HandlerPoolUsageVerdict"]

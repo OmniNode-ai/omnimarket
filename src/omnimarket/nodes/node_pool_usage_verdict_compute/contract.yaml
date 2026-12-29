@@ -55,6 +55,9 @@ outputs:
 terminal_event: onex.evt.omnimarket.pool-usage-verdict-evaluated.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.pool-usage-verdict-requested.v1
+  callers:
+    # The token pool's resolve entry runs this node's notice operation in process (OMN-23607).
+    - path: src/omnimarket/nodes/node_claude_token_pool_effect/runtime_claude_token_pool.py
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.pool-usage-verdict-requested.v1
@@ -72,6 +75,15 @@ seams:
     operation: resolve
     field: drain_labels
     status: bound
+  # The token pool's resolve asks this in process about the notices its host's workers received (OMN-23607). It is not a
+  # route of the command topic, which carries the verdict request alone.
+  worker_notices:
+    node: node_claude_token_pool_effect
+    operation: resolve
+    module: omnimarket.nodes.node_pool_usage_verdict_compute.handlers.handler_pool_usage_verdict
+    name: HandlerPoolNoticeVerdict
+    input_model: omnimarket.models.engine_login.ModelEngineLoginUsageNoticeSet
+    output_model: omnimarket.models.engine_login.ModelEngineLoginStayOff
 metadata:
   transport_type: inmemory
   description: Claude token pool usage verdict compute

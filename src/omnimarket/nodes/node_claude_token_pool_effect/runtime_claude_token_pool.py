@@ -80,7 +80,10 @@ from omnimarket.handlers.node_overlay_reader import (
     load_structured_overlay,
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
-from omnimarket.models.engine_login import ModelEngineLoginSteer
+from omnimarket.models.engine_login import (
+    ModelEngineLoginSteer,
+    ModelEngineLoginUsageNoticeQuery,
+)
 from omnimarket.models.model_claude_pool_revoke_cause import ModelRevokeCauseRequest
 from omnimarket.nodes.node_claude_pool_refill_effect.handlers.handler_claude_pool_refill import (
     _lane_overlay_yaml as lane_overlay_yaml,
@@ -113,6 +116,8 @@ from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_claude_toke
 )
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_steering import (
     HandlerPoolSteering,
+    HandlerPoolUsageNotices,
+    read_lane_cap,
 )
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.schedule import (
     NODE_NAME,
@@ -140,6 +145,12 @@ from omnimarket.nodes.node_claude_token_pool_effect.protocols.protocol_pool_mark
 )
 from omnimarket.nodes.node_claude_token_pool_effect.protocols.protocol_rotation_ports import (
     ProtocolLoginBoard,
+)
+from omnimarket.nodes.node_pool_usage_verdict_compute.handlers.floor_account_verdicts import (
+    policy_or_none,
+)
+from omnimarket.nodes.node_pool_usage_verdict_compute.handlers.handler_pool_usage_verdict import (
+    HandlerPoolNoticeVerdict,
 )
 
 EXIT_REFUSED = 2
@@ -458,22 +469,6 @@ def parse_lane_counts(text: str | None) -> tuple[ModelPoolLabelLanes, ...] | Non
             raise ValueError(f"--lanes entry {piece!r} is not <label>=<number>")
         rows.append(ModelPoolLabelLanes(label=label, lanes=int(lanes)))
     return tuple(rows)
-
-
-def read_lane_cap() -> tuple[int | None, bool]:
-    """The overlay's lanes-per-label cap and whether the overlay holding it was read.
-
-    A host with no readable pool overlay (none under its roots, or one that does not validate) answers
-    ``(None, False)``: ``resolve`` then refuses a caller that passed lane counts to be capped
-    (``lane_cap_unread``), and serves a caller that passed none as it always has. A cap is never guessed.
-    """
-    try:
-        if find_node_overlay(NODE_NAME) is None:
-            return None, False
-        steering = load_overlay().steering
-    except (NodeOverlayError, ValidationError, OSError):
-        return None, False
-    return (steering.max_lanes_per_label if steering is not None else None), True
 
 
 def read_challenge_markers() -> tuple[str, ...]:
@@ -810,6 +805,19 @@ def main(
         if handler is None and args.verb == "resolve":
             cap, cap_read = read_lane_cap()
             handler = HandlerClaudeTokenPool(lane_cap=cap, lane_cap_read=cap_read)
+            # The labels this host's workers were warned about join the drain list (OMN-23607).
+            verdict = HandlerPoolNoticeVerdict(policy=policy_or_none())
+            reader = HandlerPoolUsageNotices()
+            stay_off = verdict.handle(
+                reader.handle(
+                    ModelEngineLoginUsageNoticeQuery(
+                        max_age_seconds=verdict.reading_age_seconds()
+                    )
+                )
+            )
+            request = request.model_copy(
+                update={"drain_labels": request.drain_labels + stay_off.labels}
+            )
         if handler is None and args.verb in ("add", "mark-limited", "mark-revoked"):
             mark_sink, mark_actor = mark_event_wiring(read_overlay())
             handler = HandlerClaudeTokenPool(

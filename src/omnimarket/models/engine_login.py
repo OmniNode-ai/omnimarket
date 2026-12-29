@@ -7,9 +7,11 @@ A draw names the pool label and nothing else: no model here has a field that cou
 
 from __future__ import annotations
 
-from typing import Annotated
+from datetime import UTC, datetime
+from functools import partial
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 #: The label grammar of node_claude_token_pool_effect (its LABEL_RE), so a line that is not a label is not one.
 LABEL_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
@@ -42,6 +44,46 @@ class ModelEngineLoginDraw(BaseModel):
     detail: str = ""
     #: The pool's refusal code (for one, ``label_lane_cap``); empty unless ``state`` is ``refused``.
     refusal: str = Field(default="", pattern=r"^[a-z_]*$")
+
+
+class ModelEngineLoginUsageNotice(BaseModel):
+    """One window of a usage notice a running worker received, under the pool label it drew. Never a login value."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    label: str = Field(pattern=LABEL_PATTERN)
+    #: The verdict node names its two windows by these prefixes.
+    window: Literal["five_hour", "seven_day"]
+    utilization: float = Field(ge=0, le=1)
+    resets_at: AwareDatetime | None = None
+    written_at: AwareDatetime
+
+
+class ModelEngineLoginUsageNoticeQuery(BaseModel):
+    """Ask for the usage notices read at this instant, within the reading age."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    now: AwareDatetime = Field(default_factory=partial(datetime.now, UTC))
+    #: How old a stream file may be and still be read; None reads nothing.
+    max_age_seconds: int | None = None
+
+
+class ModelEngineLoginUsageNoticeSet(BaseModel):
+    """The notices to judge, and the instant to judge them at."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    now: AwareDatetime
+    notices: tuple[ModelEngineLoginUsageNotice, ...] = ()
+
+
+class ModelEngineLoginStayOff(BaseModel):
+    """The pool labels a new start stays off while another label is usable."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    labels: tuple[Annotated[str, Field(pattern=LABEL_PATTERN)], ...] = ()
 
 
 class ModelEngineLoginLaneCount(BaseModel):
@@ -81,5 +123,9 @@ __all__ = [
     "ModelEngineLoginDraw",
     "ModelEngineLoginLaneCount",
     "ModelEngineLoginPool",
+    "ModelEngineLoginStayOff",
     "ModelEngineLoginSteer",
+    "ModelEngineLoginUsageNotice",
+    "ModelEngineLoginUsageNoticeQuery",
+    "ModelEngineLoginUsageNoticeSet",
 ]

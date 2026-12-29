@@ -43,6 +43,11 @@ description: >
   label), which it holds against the overlay's steering.max_lanes_per_label; at the cap it answers a
   typed refusal and no token. The lane start passes both only when the overlay's steering.enabled is
   true; off, which is how it ships, a draw is what it was.
+  With steering.enabled true and steering.notice_stream_globs naming this host's worker stream files, resolve itself
+  (OMN-23607) reads the usage notices those workers received (window, share used, reset time, under the label the
+  stream's pool status line names; never a login value), has node_pool_usage_verdict_compute judge the newest ones
+  within its reading age, and treats a label judged drain or limited as one more drain label: skipped while another
+  label is usable, used when nothing else is.
   Inside the tick's mark sync (OMN-23887), when the overlay carries a stale_revoke block, the tick asks the
   node_claude_pool_revoke_staleness_compute node whether each revoked label's revoke is stale (the same fingerprint
   was limited after the revoke stamp plus the margin) and sends the pool one typed clear_revokes command per stale
@@ -122,6 +127,15 @@ handler_routing:
         name: HandlerPoolSteering
         module: omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_steering
       output_model: omnimarket.models.engine_login.ModelEngineLoginSteer
+
+    # Asked by resolve in process (OMN-23607): the handler reads the usage notices this host's workers
+    # received and the usage verdict node's notice operation judges them; it builds from no arguments.
+    - operation: usage_notices
+      handler:
+        name: HandlerPoolUsageNotices
+        module: omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_steering
+      input_model: omnimarket.models.engine_login.ModelEngineLoginUsageNoticeQuery
+      output_model: omnimarket.models.engine_login.ModelEngineLoginUsageNoticeSet
 
 descriptor:
   node_archetype: effect
