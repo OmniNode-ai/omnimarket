@@ -9,6 +9,8 @@ refuses that request by name and not its own start.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
@@ -25,6 +27,10 @@ from omnimarket.nodes.node_floor_fill_orchestrator.container.container_live impo
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     FloorFillUnreadableError,
     ProtocolFloorStateBulkReader,
+    ProtocolFloorStateStore,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
+    InMemoryFloorStateStore,
 )
 from omnimarket.work_ledger_bus.bus import node_contract
 
@@ -34,34 +40,15 @@ NODE = "node_floor_fill_queue_rows_effect"
 class HandlerFloorFillQueueRows:
     """One read of named rows, or one conditional row write, on the runtime's store."""
 
+    def __init__(self) -> None:
+        #: Opens the store for one request. A chain scenario binds an in-memory one.
+        self.open_store: Callable[[], ProtocolFloorStateStore] = self._live_store
+
     def handle(
         self, request: ModelFloorFillQueueRowsRequest
     ) -> ModelFloorFillQueueRowsResult:
-        environ = process_environment()
-        overlay_id = str(node_contract(NODE)["store_settings_overlay"])
         try:
-            settings_store, _ = declared_source.resolve_declared_or_lane_store(
-                overlay_id, environ
-            )
-            live = load_store_setting(
-                overlay_id,
-                ModelFloorFillStoreRecord,
-                environ,
-                store=settings_store,
-            ).floor_fill_live
-        except NodeOverlayError as exc:
-            return ModelFloorFillQueueRowsResult(
-                request_id=request.request_id,
-                error=f"store-settings-unreadable:{exc}",
-            )
-        dsn = environ.get(live.store_dsn_env, "").strip()
-        if not dsn:
-            return ModelFloorFillQueueRowsResult(
-                request_id=request.request_id,
-                error=f"store-dsn-unset:{live.store_dsn_env}",
-            )
-        store = build_live_store(live, dsn=dsn)
-        try:
+            store = self.open_store()
             if (write := request.write) is not None:
                 landed = store.compare_and_set(
                     write.key,
@@ -88,5 +75,47 @@ class HandlerFloorFillQueueRows:
         )
         return ModelFloorFillQueueRowsResult(request_id=request.request_id, rows=rows)
 
+    def _live_store(self) -> ProtocolFloorStateStore:
+        """The store the fill's settings name, or the refusal by name."""
+        environ = process_environment()
+        overlay_id = str(node_contract(NODE)["store_settings_overlay"])
+        try:
+            settings_store, _ = declared_source.resolve_declared_or_lane_store(
+                overlay_id, environ
+            )
+            live = load_store_setting(
+                overlay_id,
+                ModelFloorFillStoreRecord,
+                environ,
+                store=settings_store,
+            ).floor_fill_live
+        except NodeOverlayError as exc:
+            raise FloorFillUnreadableError(f"store-settings-unreadable:{exc}") from exc
+        dsn = environ.get(live.store_dsn_env, "").strip()
+        if not dsn:
+            raise FloorFillUnreadableError(f"store-dsn-unset:{live.store_dsn_env}")
+        return build_live_store(live, dsn=dsn)
 
-__all__: list[str] = ["HandlerFloorFillQueueRows"]
+
+def scenario_store(_context: object) -> Callable[[], ProtocolFloorStateStore]:
+    """The store opener the contract's chain scenarios bind: one empty in-memory store."""
+    store = InMemoryFloorStateStore()
+    return lambda: store
+
+
+def unreachable_scenario_store(
+    _context: object,
+) -> Callable[[], ProtocolFloorStateStore]:
+    """The same opener when the store cannot be reached."""
+
+    def refuse() -> ProtocolFloorStateStore:
+        raise FloorFillUnreadableError("store-unreachable:scenario")
+
+    return refuse
+
+
+__all__: list[str] = [
+    "HandlerFloorFillQueueRows",
+    "scenario_store",
+    "unreachable_scenario_store",
+]

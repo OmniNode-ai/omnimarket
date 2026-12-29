@@ -430,7 +430,7 @@ def _failure_reply(**changed: object) -> bytes:
         b"{}",
         b'{"payload": {"error_message": "another shape"}}',
         _failure_reply(status="completed"),
-        _failure_reply(correlation_id=str(uuid.uuid4())),
+        _failure_reply(correlation_id="7c1e9a52-2b7e-4d9b-8a43-0c6f1f2a9b31"),
         _failure_reply(origin_topic="onex.cmd.synthetic.other.v1"),
     ],
 )

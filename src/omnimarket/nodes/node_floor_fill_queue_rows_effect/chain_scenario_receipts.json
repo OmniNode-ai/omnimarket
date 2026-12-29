@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "node": "node_floor_fill_queue_rows_effect",
+  "receipts": [
+    {
+      "case_name": "golden_first_write_of_a_row_is_stored",
+      "case_hash": "5f4a8f39b10dcd5cbce5040818c55309e1ce396d91018435ac3f7d49ac0a280c",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "golden_first_write_of_a_row_is_stored",
+      "case_hash": "5f4a8f39b10dcd5cbce5040818c55309e1ce396d91018435ac3f7d49ac0a280c",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    },
+    {
+      "case_name": "error_store_unreachable_stores_nothing",
+      "case_hash": "a365c5c0126994372e97e395c080f94967ea7a8583ae17ccb72ba728c5da034c",
+      "injected_break": "DROP_TERMINAL_PUBLISH",
+      "outcome": "red",
+      "failed_assertion": "SILENCE"
+    },
+    {
+      "case_name": "error_store_unreachable_stores_nothing",
+      "case_hash": "a365c5c0126994372e97e395c080f94967ea7a8583ae17ccb72ba728c5da034c",
+      "injected_break": "WRONG_CORRELATION_ID",
+      "outcome": "red",
+      "failed_assertion": "CORRELATION"
+    }
+  ]
+}

@@ -88,6 +88,58 @@ published_events:
   - event_type: ModelFloorFillQueueRowsCommandFailure
     topic: onex.evt.omnimarket.floor-fill-queue-rows-failed.v1
     description: "A handler crash."
+chain_scenarios:
+  schema_version: 1
+  success_topic: onex.evt.omnimarket.floor-fill-queue-rows-completed.v1
+  failures:
+    - name: store_unreadable
+      topic: onex.evt.omnimarket.floor-fill-queue-rows-completed.v1
+      discriminators:
+        error: store-unreachable:scenario
+  bindings:
+    - name: store
+      target: ATTRIBUTE
+      attribute: open_store
+      in_memory_factory: omnimarket.nodes.node_floor_fill_queue_rows_effect.handlers.handler_floor_fill_queue_rows:scenario_store
+      fault_factories:
+        DEPENDENCY_DOWN: omnimarket.nodes.node_floor_fill_queue_rows_effect.handlers.handler_floor_fill_queue_rows:unreachable_scenario_store
+  cases:
+    - case_name: golden_first_write_of_a_row_is_stored
+      kind: GOLDEN
+      input:
+        topic: onex.cmd.omnimarket.floor-fill-queue-rows.v1
+        payload:
+          request_id: "5b0c0e0e-3c52-4a0e-9a4a-2f6d9a1c7e11"
+          write: {key: "workqueue:index", expected_version: 0, new_version: 1, payload: "[]"}
+      expected_events:
+        - topic: onex.evt.omnimarket.floor-fill-queue-rows-completed.v1
+          fields: {written: 1, error: ""}
+      oracle:
+        basis: STATED_BY_PERSON
+        statement: A write on version zero of an empty store is stored, and the answer counts one row.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
+    - case_name: error_store_unreachable_stores_nothing
+      kind: ERROR
+      input:
+        topic: onex.cmd.omnimarket.floor-fill-queue-rows.v1
+        payload:
+          request_id: "9d2f4c1a-7b36-4f0d-8c55-1e0a3b9d6f42"
+          write: {key: "workqueue:index", expected_version: 0, new_version: 1, payload: "[]"}
+      fault:
+        kind: DEPENDENCY_DOWN
+        boundary: store
+      expected_events:
+        - topic: onex.evt.omnimarket.floor-fill-queue-rows-completed.v1
+          fields: {written: 0, error: "store-unreachable:scenario"}
+      failure: store_unreadable
+      ledger_failure_row:
+        row_type: FRICTION
+        subject: floor_fill_queue_rows_effect
+      reading: NOT_WORKING
+      oracle:
+        basis: STATED_BY_PERSON
+        statement: With the store unreachable the answer names the refusal and counts no row stored.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
 metadata:
   transport_type: kafka
   description: "Hosted by the ONEX runtime with its state store named by the fill's settings"

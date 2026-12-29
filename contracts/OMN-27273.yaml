@@ -7,7 +7,7 @@ summary: >-
   The command ledger read source reads the two halves of a window the read node refuses for its answer bound and merges
   them in order without duplicates. A window still refused at the smallest size the source cuts now fails with a typed
   error naming the window, where it used to fail with the bare refusal class.
-delivers: ["AC5"]
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -38,7 +38,21 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: a work ledger reader process whose caller has exited ends within 10 s with exit 69 -- falsifier: uv run pytest tests/nodes/node_work_ledger_reader_effect -q -k reader_ends_with_its_caller fails at the merge base and passes on the fix"
+  - id: "req-omn27273-smallest-window-item-in-bound"
+    statement: >-
+      A failed half ends the read, so the smallest-window Done-gate item runs a bounded number of commands.
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: the Done-gate item dod-omn27273-smallest-window-refusal finishes inside its 300 s bound on a loaded lab host and still runs the same test -- falsifier: uv run --frozen pytest tests/nodes/node_reading_writer_effect/test_command_read_bound_split_omn27086.py -q --no-cov -n 0 -p no:randomly -k ledger_read_smallest_window_refusal"
 evidence_requirements: []
+context:
+  ac_binding_provenance:
+    dod-omn27273-smallest-window-refusal:
+    - label: AC6
+      criterion_hash: 9829ba0c9b2c5c17f17026255704604379bd97268f8add446ee424b32a76e6ce
+      proposed_by: lane=q-fix27273-0032
+      accepted_by: lane=q-rd9446-0150
+      accepted_at: '2026-12-28T13:07:09Z'
 emergency_bypass:
   enabled: false
   justification: ""
@@ -47,8 +61,9 @@ dod_evidence:
   - id: "dod-omn27273-smallest-window-refusal"
     description: >-
       A window refused at the smallest size, or after the split budget, fails with read-window-over-answer-bound naming it.
+      The same command is the AC6 reading: it has to finish inside the item's bound.
     source: "manual"
-    binds_ac: ["AC2"]
+    binds_ac: ["AC2", "AC6"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_reading_writer_effect/test_command_read_bound_split_omn27086.py -q --no-cov -n 0 -p no:randomly -k ledger_read_smallest_window_refusal"

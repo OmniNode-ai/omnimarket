@@ -648,7 +648,7 @@ def test_a_git_checkout_hard_linked_to_the_git_database_is_evicted_but_a_venv_li
     }
 
 
-def test_error_chain_a_cache_without_its_declared_bucket_reports_the_bucket_and_removes_nothing_else(
+def test_a_cache_without_its_declared_bucket_reports_it_absent_and_works_on_the_others(
     tmp_path: Path,
 ) -> None:
     cache = tmp_path / "uv-cache"
@@ -661,8 +661,8 @@ def test_error_chain_a_cache_without_its_declared_bucket_reports_the_bucket_and_
 
     result = _run_uv(tmp_path, spec, ports=_real_archive_ports(uv))
 
-    assert len(result.errors) == 1
-    assert "git-v0/checkouts" in result.errors[0]
+    assert result.errors == ()
+    assert result.absent == (str(cache / "git-v0" / "checkouts"),)
     assert not (cache / "archive-v0" / "wheel-old").exists(), (
         "the bucket that exists is still evicted"
     )
