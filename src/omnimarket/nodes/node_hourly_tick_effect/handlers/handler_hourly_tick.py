@@ -381,11 +381,21 @@ class HandlerHourlyTick:
     ) -> str | None:
         """Send the unread request and store its repair line; the readback names what happened.
 
+        A repair worker already claimed is found in the work ledger, read here over the tick's lookback: the
+        record step reads no ledger rows of its own, and a files prepare reads only back to its checkpoint.
         A repair that cannot be queued is named beside the tick's own result and never replaces it.
         """
         if not readings.unread or request.dry_run:
             return None
         send = self.unread_queue or queue_unread_readings
+        read = self.read_rows or read_ledger_rows_via_node
+        claim_rows: tuple[str, ...] = ()
+        try:
+            claim_rows = tuple(
+                await asyncio.to_thread(read, LEDGER_READER, STORE_LOOKBACK_HOURS)
+            )
+        except Exception as error:  # named with the rest; the repair is still queued
+            readings.note("ledger rows", str(error) or type(error).__name__)
         try:
             queued = await asyncio.to_thread(
                 send,
@@ -395,7 +405,7 @@ class HandlerHourlyTick:
                         ModelTickUnreadReading(name=name, cause=cause)
                         for name, cause in readings.unread.items()
                     ),
-                    ledger_rows=readings.ledger_rows,
+                    ledger_rows=(*readings.ledger_rows, *claim_rows),
                     registry_root=root,
                     state_root=root
                     / ".onex_state/hourly-tick"

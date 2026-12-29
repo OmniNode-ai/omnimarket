@@ -172,7 +172,7 @@ class ModelTickUnreadRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     now: Timestamp = Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
     readings: tuple[ModelTickUnreadReading, ...] = Field(min_length=1)
-    #: The ledger rows the tick did read; an open repair lane is found in them.
+    #: The ledger rows read for this tick; an open repair lane is found in them.
     ledger_rows: tuple[str, ...] = ()
     #: The registry root the queue's load reads its settings under.
     registry_root: Path

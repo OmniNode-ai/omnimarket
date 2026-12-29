@@ -31,8 +31,12 @@ from omnimarket.nodes.node_hourly_tick_effect.handlers import (
     ledger_tick_store,
     unread_queue,
 )
+from omnimarket.nodes.node_hourly_tick_effect.handlers.handler_hourly_tick import (
+    build_record_request,
+)
 from omnimarket.nodes.node_hourly_tick_effect.models.model_hourly_tick import (
     ModelHourlyTickRequest,
+    ModelHourlyTickResult,
     ModelNewComments,
 )
 from omnimarket.nodes.node_hourly_tick_effect.runtime_hourly_tick_cli import dispatch
@@ -246,3 +250,74 @@ def test_unread_reading_named_and_queued_commands_the_queue_accepts(
         with pytest.raises(SystemExit) as stopped:
             main(argv)
         assert stopped.value.code == 0
+
+
+REPAIR_LANE = "q-tickunread-20260916T203000Z"
+REPAIR_CLAIM = f"2026-09-16T21:41:00Z | CLAIM | lane={REPAIR_LANE} | repairing"
+REPAIR_END = f"2026-09-16T21:42:00Z | TERMINAL | lane={REPAIR_LANE} | done"
+
+
+def record_failed_sweep(
+    monkeypatch: pytest.MonkeyPatch, root: Path, store: str, *later: str
+) -> ModelHourlyTickResult:
+    """Prepare a tick that reads all, then record its failed sweep over a ledger holding ``later``."""
+    ledger(monkeypatch, WORK_ROW)
+    prepared = dispatch(tick(files_home(root, NOW), store), root / "state")
+    ledger(monkeypatch, WORK_ROW, *later)
+    request = build_record_request(
+        prepared, '{"failed": true, "error_class": "timeout"}', "fire-1"
+    )
+    return dispatch(
+        request.model_copy(update={"registry_root": root}), root / "state-record"
+    )
+
+
+@pytest.mark.parametrize("store", ["files", "ledger"])
+def test_unread_reading_named_and_queued_no_second_worker_by_the_record_step(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    queue: HandlerFloorFillWorkQueue,
+    store: str,
+) -> None:
+    result = record_failed_sweep(monkeypatch, tmp_path, store, REPAIR_CLAIM)
+
+    assert result.readbacks["repair"].startswith("QUEUE-ALREADY-OPEN")
+    assert queue.documents() == {}
+
+
+@pytest.mark.parametrize("store", ["files", "ledger"])
+def test_unread_reading_named_and_queued_by_the_record_step_once_the_worker_ended(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    queue: HandlerFloorFillWorkQueue,
+    store: str,
+) -> None:
+    record_failed_sweep(monkeypatch, tmp_path, store, REPAIR_CLAIM, REPAIR_END)
+
+    (line,) = queue.documents().values()
+    assert "unread sweep: the sweep failed: error_class=timeout" in line
+
+
+def test_unread_reading_named_and_queued_when_the_record_step_cannot_read_the_ledger(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    queue: HandlerFloorFillWorkQueue,
+) -> None:
+    ledger(monkeypatch, WORK_ROW)
+    prepared = dispatch(tick(files_home(tmp_path, NOW)), tmp_path / "state")
+
+    def refuse(_reader: str, _hours: int) -> Sequence[str]:
+        raise RuntimeError("the ledger reader did not answer")
+
+    monkeypatch.setattr(handler_hourly_tick, "read_ledger_rows_via_node", refuse)
+    request = build_record_request(
+        prepared, '{"failed": true, "error_class": "timeout"}', "fire-1"
+    )
+    dispatch(
+        request.model_copy(update={"registry_root": tmp_path}),
+        tmp_path / "state-record",
+    )
+
+    (line,) = queue.documents().values()
+    assert "unread ledger rows: the ledger reader did not answer" in line
+    assert "unread sweep: " in line
