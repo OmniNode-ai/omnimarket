@@ -212,7 +212,21 @@ QUOTED_PROGRAM = "check_value: \"python3 -c 'def pick(rows):\\n    return rows[:
 SINGLE_QUOTED_PROGRAM = "command: 'python -c ''for r in range(3): print(r)'''\n"
 PYTHON_SHELL_STEP = "jobs:\n  a:\n    steps:\n      - shell: python\n        run: |\n          def pick(rows):\n              return rows[:3]\n          print(pick([1]))\n"
 PROGRAM_WRITTEN_THEN_RUN = "jobs:\n  a:\n    steps:\n      - run: |\n          cat > pick.py <<'PY'\n          def pick(rows):\n              return rows[:3]\n          PY\n          python3 pick.py\n"
+
+
+def _workflow_step(lines: int, keys: str = "") -> str:
+    """A workflow whose one run step holds this many lines of shell."""
+    body = "".join(f"          echo row{n}\n" for n in range(lines))
+    return f"jobs:\n  a:\n    steps:\n      - {keys}run: |\n{body}"
+
+
+LONG_STEP = _workflow_step(21)
+PROGRAM_UNDER_A_KEY = "expression: |\n  def pick(rows):\n      return rows[:3]\n"
+FOLDED_STEP = LONG_STEP.replace("run: |", "run: >")
 BREAKS: dict[str, tuple[str, Callable[[Checkout], None]]] = {
+    "code_in_yaml-program-under-a-contract-key": ("embedded-python", lambda c: c.replace(f"{NODE}/contract.yaml", "takes rows\n", "takes rows\n" + PROGRAM_UNDER_A_KEY)),
+    "code_in_yaml-long-shell-run-step": ("shell-script", _new(".github/workflows/x.yml", LONG_STEP)),
+    "code_in_yaml-long-folded-run-step": ("shell-script", _new(".github/workflows/x.yml", FOLDED_STEP)),
     "file-named-test-in-handlers": ("helper-module", _new(f"{NODE}/handlers/test_helper.py")),
     "file-named-conftest-in-services": ("logic-outside-nodes", _new("src/pkg/services/conftest_rows.py")),
     "fixtures-folder-in-a-node": ("helper-module", _new(f"{NODE}/fixtures/calc.py")),
@@ -332,6 +346,9 @@ class ModelB(BaseModel):
         return value
 """
 ALLOWED: dict[str, Callable[[Checkout], None]] = {
+    "code_in_yaml-prose-and-data-blocks": _new(f"{NODE}/commands.yaml", "notes: |\n  Takes rows for each run.\n  It returns them.\ndata: |\n  name: a\n  size: 3\n"),
+    "code_in_yaml-run-step-at-the-line-limit": _new(".github/workflows/x.yml", _workflow_step(20)),
+    "code_in_yaml-long-list-under-a-run-key-outside-steps": _new(f"{NODE}/commands.yaml", "run: |\n" + "  echo row\n" * 30),
     "new-handler-named-by-class": lambda c: _second_handler(c, HANDLER_B + LOGIC),
     "new-handler-named-by-module-and-class": lambda c: _second_handler(c, HANDLER_B, NAMED_B),
     "handler-that-inherits-its-handle": lambda c: _second_handler(c, INHERITS),
@@ -433,6 +450,21 @@ def test_code_in_yaml_that_the_base_already_holds_may_stay(checkout: Checkout) -
     checkout.git("checkout", "-q", "-b", "edits")
     checkout.replace(f"{NODE}/commands.yaml", "other: 1", "other: 2")
     assert [f.message for f in checkout.judge().findings] == []
+
+
+@pytest.mark.parametrize(
+    ("lines", "refused"), [(30, []), (25, []), (31, ["shell-script"])]
+)
+def test_code_in_yaml_long_run_step_of_the_base_may_only_shrink(
+    checkout: Checkout, lines: int, refused: list[str]
+) -> None:
+    path = ".github/workflows/x.yml"
+    checkout.git("checkout", "-q", "dev")
+    checkout.write(path, "name: a\n" + _workflow_step(30))
+    checkout.commit()
+    checkout.git("checkout", "-q", "-b", "edits")
+    checkout.write(path, "name: b\n" + _workflow_step(lines))
+    assert [f.rule for f in checkout.judge().findings] == refused
 
 
 def test_a_change_cannot_loosen_the_policy_that_judges_it(checkout: Checkout) -> None:

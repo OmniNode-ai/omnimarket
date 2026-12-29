@@ -444,6 +444,21 @@ def python_in_text(text: str) -> list[tuple[int, str]]:
     return results
 
 
+def is_program(source: str) -> bool:
+    """Return whether a text is Python that defines or loops over something, as prose and plain data never do."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return False
+    return any(
+        isinstance(
+            node,
+            (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.For, ast.While),
+        )
+        for node in tree.body
+    )
+
+
 def python_in_yaml_values(text: str) -> list[tuple[int, str]]:
     """Return the Python programs of a yaml file as yaml reads its values, each with its 1-based start line."""
     try:
@@ -488,6 +503,10 @@ def python_in_yaml_values(text: str) -> list[tuple[int, str]]:
             and node.tag == "tag:yaml.org,2002:str"
         ):
             start = node.start_mark.line + 1 + (1 if node.style in ("|", ">") else 0)
+            written = textwrap.dedent(node.value)
+            if is_program(written):
+                results.append((start, written))
+                continue
             results.extend(
                 (start + line - 1, source)
                 for line, source in python_in_text(node.value)
@@ -518,6 +537,80 @@ def embedded_python(text: str) -> list[tuple[int, str]]:
     return sorted(raw + extra, key=lambda item: item[0])
 
 
+def is_shell_code(line: str) -> bool:
+    """Return whether a shell line holds code, not blank space or a comment."""
+    stripped = line.strip()
+    return bool(stripped) and not stripped.startswith("#")
+
+
+def words_and_signs(lines: Sequence[str]) -> int:
+    """Count the words and signs of the shell lines that hold code."""
+    return sum(
+        len(re.findall(r"\w+|[^\w\s]", line)) for line in lines if is_shell_code(line)
+    )
+
+
+def run_step_size(
+    text: str, step: yaml.MappingNode, limit: int
+) -> tuple[str, int, int] | None:
+    """Return the logic entry of a run step that holds more shell lines than the limit allows."""
+    fields = {
+        key.value: value
+        for key, value in step.value
+        if isinstance(key, yaml.ScalarNode)
+    }
+    run, shell = fields.get("run"), fields.get("shell")
+    if not isinstance(run, yaml.ScalarNode) or (
+        isinstance(shell, yaml.ScalarNode) and shell.value.startswith("python")
+    ):
+        return None
+    lines = text[run.start_mark.index : run.end_mark.index].splitlines()
+    if run.style in ("|", ">"):
+        lines = lines[1:]
+    code = [line for line in lines if is_shell_code(line)]
+    if len(code) <= limit:
+        return None
+    return ("run step", run.start_mark.line + 1, words_and_signs(code))
+
+
+def shell_run_steps(text: str, policy: Policy) -> list[tuple[str, int, int]]:
+    """Return the shell run steps of a yaml file that hold more lines than the policy allows."""
+    budget = policy.get("run_step_lines")
+    if not budget:
+        return []
+    limit = int(budget[0])
+    try:
+        documents = list(yaml.compose_all(text, Loader=yaml.SafeLoader))
+    except yaml.YAMLError:
+        return []
+    results: list[tuple[str, int, int]] = []
+    visited: set[int] = set()
+    stack: list[yaml.Node] = [document for document in documents if document]
+    while stack:
+        node = stack.pop()
+        if id(node) in visited:
+            continue
+        visited.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                stack.extend((value, key))
+                if not (
+                    isinstance(key, yaml.ScalarNode)
+                    and key.value == "steps"
+                    and isinstance(value, yaml.SequenceNode)
+                ):
+                    continue
+                for item in value.value:
+                    if not isinstance(item, yaml.MappingNode):
+                        continue
+                    sized = run_step_size(text, item, limit)
+                    if sized is not None:
+                        results.append(sized)
+        elif isinstance(node, yaml.SequenceNode):
+            stack.extend(node.value)
+    return sorted(results, key=lambda entry: entry[1])
+
+
 def logic_sizes(path: str, text: str, policy: Policy) -> list[tuple[str, int, int]]:
     """Return (name, line, size) tuples for every piece of logic in a file."""
     language = file_language(path, text)
@@ -530,14 +623,12 @@ def logic_sizes(path: str, text: str, policy: Policy) -> list[tuple[str, int, in
             )
         ]
     if language == "shell":
-        total = 0
-        first = 0
-        for index, line in enumerate(text.splitlines(), start=1):
-            stripped = line.strip()
-            if stripped and not stripped.startswith("#"):
-                if first == 0:
-                    first = index
-                total += len(re.findall(r"\w+|[^\w\s]", line))
+        lines = text.splitlines()
+        total = words_and_signs(lines)
+        first = next(
+            (index for index, line in enumerate(lines, start=1) if is_shell_code(line)),
+            0,
+        )
         return [] if total == 0 else [("script", first, total)]
     if language == "yaml":
         results: list[tuple[str, int, int]] = []
@@ -561,7 +652,8 @@ def logic_sizes(path: str, text: str, policy: Policy) -> list[tuple[str, int, in
                         sum(code_size(statement) for _, statement in pieces),
                     )
                 )
-        return results
+        results.extend(shell_run_steps(text, policy))
+        return sorted(results, key=lambda entry: entry[1])
     return []
 
 
@@ -802,30 +894,40 @@ def judge_change(
     if not sizes:
         return None
     allowed = base_sizes(change, policy, modules)
-    total = sum(size for _, _, size in sizes)
-    allowance = sum(allowed.values())
-    if total <= allowance:
-        return None
-    culprit = next(
+    judged: list[tuple[list[tuple[str, int, int]], int, str]] = [
         (
-            (name, line, size)
-            for name, line, size in sizes
-            if size > allowed.get(name, 0)
+            [entry for entry in sizes if entry[0] != "run step"],
+            sum(size for name, size in allowed.items() if name != "run step"),
+            rule,
         ),
-        sizes[0],
-    )
-    name, line, _ = culprit
-    return ModelArchitectureFinding.model_validate(
-        {
-            "path": change.path,
-            "line": line,
-            "rule": rule,
-            "name": name,
-            "logic_size": total,
-            "allowed_size": allowance,
-            "message": refusal_text(change.path, line, rule, name, total, allowance),
-        }
-    )
+        (
+            [entry for entry in sizes if entry[0] == "run step"],
+            allowed.get("run step", 0),
+            "shell-script",
+        ),
+    ]
+    for entries, allowance, broken in judged:
+        total = sum(size for _, _, size in entries)
+        if total <= allowance:
+            continue
+        name, line, _ = next(
+            (entry for entry in entries if entry[2] > allowed.get(entry[0], 0)),
+            entries[0],
+        )
+        return ModelArchitectureFinding.model_validate(
+            {
+                "path": change.path,
+                "line": line,
+                "rule": broken,
+                "name": name,
+                "logic_size": total,
+                "allowed_size": allowance,
+                "message": refusal_text(
+                    change.path, line, broken, name, total, allowance
+                ),
+            }
+        )
+    return None
 
 
 def stays_canonical(paths: Sequence[str], policy: Policy) -> bool | None:

@@ -3,14 +3,11 @@
 schema_version: 1.0.0
 ticket_id: OMN-28642
 title: New logic lives only in node handlers and declarations only in contracts, checked against the merge base
-summary: A compute node judges each changed file that can hold code against its merge base and refuses new or grown logic
-  outside a handler; an effect node reads the change from git. omnimarket runs both in a job CI Summary needs and as a check-only
-  hook. The criteria for the other two repositories and the hosted refusal stay open.
+summary: The check judges code written inside a yaml file in the forms the ticket names, which are python in a quoted
+  command, a long shell run step, a step with a python shell, a program written to a file and then run, and a program held
+  under a contract key. What the merge base already holds may stay and may only shrink.
 delivers:
-- AC1
-- AC2
-- AC3
-- AC6
+- AC8
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -44,6 +41,10 @@ context:
     - label: AC6
       criterion_hash: c122521bba009cd32d8c9e7976f511d0ffa21c211798bd409829577bd09ff1b7
       proposed_by: lane=canonratchet-1715
+    dod-omn28642-code-in-yaml:
+    - label: AC8
+      criterion_hash: 8757cf01b7d5b4d67ccbdcdccf4ec5705b72dd726b05aa42beca7c18d05dc0f8
+      proposed_by: lane=q-fix9462-1210
 requirements:
 - id: req-omn28642-canonical-architecture
   statement: New logic outside a node's handlers is refused before it merges.
@@ -61,6 +62,14 @@ requirements:
   - id: AC6
     statement: 'AC6: the same node answers, per week, how many repairs touched a node and how many of them stayed in handlers,
       contracts and models'
+- id: req-omn28642-code-in-yaml
+  statement: Code written inside a yaml file is judged like code anywhere else.
+  acceptance:
+  - id: AC8
+    statement: 'AC8: code written inside a yaml file is judged in every form: python -c in a quoted string, a run step of
+      long shell, a step with shell: python, python written to a file by a heredoc and then run, and code under a contract
+      key; built by RSD through delegation (first by use: 733 yaml files hold python -c and 135 hold a run step over 20 lines
+      in the three repositories on 2026-12-27)'
 - id: req-omn28642-still-open
   statement: 'Not delivered by this change and still open on the ticket: criteria four and five, the same check in the other
     two repositories, and criterion seven, the refusal seen in a hosted run.'
@@ -149,6 +158,17 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute -q --no-cov -n 0 -p no:randomly
       -k repair_share
+    cwd: .
+- id: dod-omn28642-code-in-yaml
+  description: Each form of code inside a yaml file is refused when new, and what the merge base holds may only shrink.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_facts_effect tests/nodes/node_canonical_architecture_check_compute
+      -q --no-cov -n 0 -p no:randomly -k code_in_yaml
     cwd: .
 - id: dod-omn28642-deploy-head-content
   description: 'Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries
