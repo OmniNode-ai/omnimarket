@@ -673,7 +673,7 @@ class HandlerProjectionDelegation:
             TABLE,
             CONFLICT_KEY,
             _stored_row(row),
-            insert_only_columns=_refusal_holds_date(row, insert_only_columns),
+            insert_only_columns=insert_only_columns,
             sql_expression_columns=WRITE_ATTESTATION_COLUMNS,
             returning=tuple(
                 dict.fromkeys(c for e in self._row_exposures for c in e.columns)
@@ -1269,7 +1269,11 @@ class HandlerProjectionDelegation:
         _stamp_unmeasured_latency(row, event.execution_duration_ms)
         apply_modelled_terminal_savings(row, event)
         ok = bool(
-            self._write_delegation_row(db, row, insert_only_columns=tenant_insert_only)
+            self._write_delegation_row(
+                db,
+                row,
+                insert_only_columns=_refusal_holds_date(row, tenant_insert_only),
+            )
         )
         return ModelProjectionResult(rows_upserted=1 if ok else 0)
 

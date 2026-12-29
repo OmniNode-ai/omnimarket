@@ -594,7 +594,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             table=self._table_delegation,
             conflict_key=_DELEGATION_ROW_KEY,
             row=_stored_row(row),
-            insert_only_columns=_refusal_holds_date(row, insert_only_columns),
+            insert_only_columns=insert_only_columns,
             sql_expression_columns=WRITE_ATTESTATION_COLUMNS,
             returning=tuple(
                 dict.fromkeys(
@@ -2042,7 +2042,9 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         _stamp_unmeasured_latency(row, event.execution_duration_ms)
         apply_modelled_terminal_savings(row, event)
         await self._write_delegation_row(
-            row, meta, insert_only_columns=tenant_insert_only
+            row,
+            meta,
+            insert_only_columns=_refusal_holds_date(row, tenant_insert_only),
         )
 
     async def _project_shadow_comparison(

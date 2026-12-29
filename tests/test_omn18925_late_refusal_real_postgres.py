@@ -27,7 +27,9 @@ from omnimarket.projection.runner import MessageMeta
 from tests import test_omn19860_caller_lane_projection_real_postgres as base
 from tests.unit.projection.test_late_refusal_keeps_outcome_omn18925 import (
     ANSWERED_AT,
+    REFUSED_AT,
     _answered,
+    _canonical,
     _refusal,
 )
 
@@ -90,6 +92,47 @@ async def test_sync_writer_keeps_the_answer_and_the_first_date(
             first = await _row(admin, refused)
             handler.handle({**_for(refused, _refusal()), "_db": adapter})
             assert (await _row(admin, refused))["created_at"] == first["created_at"]
+        finally:
+            close = getattr(adapter, "close", None)
+            if callable(close):
+                close()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_canonical_refusals_keep_the_answer_and_the_first_date(
+    postgres: base._Postgres,
+) -> None:
+    """Both writers, over the canonical terminal rather than the skill one."""
+    answer = _canonical(at=ANSWERED_AT, refused=False)
+    early = _canonical(at=ANSWERED_AT, refused=True)
+    late = _canonical(at=REFUSED_AT, refused=True)
+    meta = MessageMeta(partition=0, offset=1, fallback_id="canonical")
+    async with (
+        base._provisioned(postgres) as (admin, schema),
+        base._runner(postgres, schema) as runner,
+    ):
+        adapter = PostgresSyncProjectionAdapter(postgres.dsn(schema))
+        handler = HandlerProjectionDelegation(publisher=base._NullPublisher())
+
+        async def runtime_write(payload: dict[str, Any]) -> None:
+            assert await runner._project_delegation_terminal_result(payload, meta)
+
+        async def sync_write(payload: dict[str, Any]) -> None:
+            handler.handle({**payload, "_db": adapter})
+
+        try:
+            for write in (runtime_write, sync_write):
+                answered, refused = str(uuid4()), str(uuid4())
+                await write(_for(answered, answer))
+                before = await _row(admin, answered)
+                await write(_for(answered, late))
+                assert await _row(admin, answered) == before
+
+                await write(_for(refused, early))
+                first = await _row(admin, refused)
+                await write(_for(refused, late))
+                assert (await _row(admin, refused))["created_at"] == first["created_at"]
         finally:
             close = getattr(adapter, "close", None)
             if callable(close):
