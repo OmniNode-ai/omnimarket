@@ -25,6 +25,8 @@ context:
       - label: AC4
         criterion_hash: "11c1d63362ee34dbd615abc17ac8ac5ec193fa12b68ec237a6a68655e306c465"
         proposed_by: lane=q-doorcheck28304-2000
+        accepted_by: lane=q-rd9536-0812
+        accepted_at: "2026-12-29T08:50:00Z"
 requirements:
   - id: "req-omn28304-refuse-and-hold"
     statement: "queue-place refuses a blocked resend from the ledger store and holds a line it cannot read for"
