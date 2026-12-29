@@ -31,6 +31,9 @@ pytestmark = pytest.mark.unit
 
 PACKAGE = Path(omnimarket.__file__).parent
 INFRA = Path(omnibase_infra.__file__).parent
+# The packages the comparison over the real tree parses.
+SCANNED = (PACKAGE, INFRA)
+ADJACENCY = PACKAGE.parents[1] / "scripts" / "ci" / "test_selection_adjacency.yaml"
 YAML_PATH = Path(__file__).parent / "unsettable_records.yaml"
 
 READERS = frozenset({"load_store_setting", "load_structured_overlay"})
@@ -414,7 +417,7 @@ def test_unsettable_record_problems_over_real_package_is_empty():
     listed_records = data.get("records", [])
     listed_unresolved = data.get("unresolved", [])
     rows = _get_rows()
-    found, unresolved = read_records(PACKAGE, INFRA)
+    found, unresolved = read_records(*SCANNED)
     msgs = problems(found, unresolved, rows, listed_records, listed_unresolved)
     assert msgs == [], "\n".join(msgs)
 
@@ -680,6 +683,15 @@ _DIRECT_READS = {
         "        await store.read_current(cls.overlay_id)\n"
         'class Sub(Base):\n    overlay_id: ClassVar[str] = "planted_record"\n'
     ),
+    "class_attribute_through_self": (
+        'class A:\n    overlay_id = "planted_record"\n'
+        "    async def f(self, store):\n        await store.read_current(self.overlay_id)\n"
+    ),
+    "class_attribute_unset_in_base": (
+        "class Base:\n    overlay_id = None\n    async def f(self, store):\n"
+        "        await store.read_current(self.overlay_id)\n"
+        'class Sub(Base):\n    overlay_id = "planted_record"\n'
+    ),
 }
 
 
@@ -718,8 +730,29 @@ def test_unsettable_record_planted_plumbing_read_is_no_finding(
 
 
 def test_unsettable_record_reads_the_installed_omnibase_infra() -> None:
-    found, _ = read_records(PACKAGE, INFRA)
+    found, _ = read_records(*SCANNED)
     assert (
         "omnibase_infra/handlers/handler_consume_bound.py"
         in found["runtime_consume_concurrency"]
     )
+
+
+def test_unsettable_record_planted_constant_imported_from_omnibase_infra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A root of its own, as the installed package has: not a sibling of the planted package.
+    infra = tmp_path / "installed" / "omnibase_infra"
+    infra.mkdir(parents=True)
+    (infra / "names.py").write_text('NODE = "planted_record"\n', encoding="utf-8")
+    monkeypatch.setitem(globals(), "INFRA", infra)
+    source = (
+        "from omnibase_infra.names import NODE\n"
+        "async def f(store):\n    await store.read_current(NODE)\n"
+    )
+    _assert_one_finding(_plant(tmp_path, source))
+
+
+def test_unsettable_record_file_is_run_on_every_change() -> None:
+    selection = yaml.safe_load(ADJACENCY.read_text(encoding="utf-8"))
+    this_file = Path(__file__).relative_to(PACKAGE.parents[1]).as_posix()
+    assert this_file in selection["always_selected_paths"]

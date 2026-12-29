@@ -14,8 +14,12 @@ from typing import Any
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 import omnimarket
+from omnimarket.models.overlay_documents.model_concord_row_publish_overlay import (
+    ModelConcordRowPublishOverlay,
+)
 from omnimarket.nodes.node_claude_token_pool_effect.runtime_claude_token_pool import (
     load_overlay as load_pool,
 )
@@ -285,3 +289,22 @@ async def test_unsettable_record_concord_row_publish_wrong_document_is_refused(
             _request("node_concord_row_publish_effect", "document", {"bus": "pigeon"})
         )
     assert not bus.published
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"unknown_key": 1},
+        {"store_id": ""},
+        {"store_path": ""},
+        {"position_path": ""},
+        {"bus_lane": ""},
+        {"kafka_bootstrap": ""},
+        {"workspace_root": ""},
+    ],
+)
+def test_unsettable_record_concord_row_publish_model_refuses(
+    document: dict[str, object],
+) -> None:
+    with pytest.raises(ValidationError):
+        ModelConcordRowPublishOverlay.model_validate(document)
