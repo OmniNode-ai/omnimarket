@@ -70,6 +70,8 @@ class StandInCloud:
     rows: list[dict[str, Any]] = field(default_factory=list)
     heard: list[Heard] = field(default_factory=list)
     _pending: list[dict[str, Any]] = field(default_factory=list)
+    #: The key the server of dev recorded last for each provider.
+    _recorded: dict[str, str] = field(default_factory=dict)
     _saves: dict[str, tuple[dict[str, Any], tuple[int, dict[str, Any]]]] = field(
         default_factory=dict
     )
@@ -122,8 +124,7 @@ class StandInCloud:
         """Newest first, revoked ones too."""
         if self._pending:
             if self._reads_left == 0:
-                for row in self._pending:
-                    self._replace_with(row)
+                self.rows += self._pending
                 self._pending = []
             self._reads_left -= 1
         rows = sorted(self.rows, key=lambda r: str(r["created_at"]), reverse=True)
@@ -133,11 +134,15 @@ class StandInCloud:
             {k: v for k, v in r.items() if k not in ("models", "version")} for r in rows
         ]
 
-    def _replace_with(self, row: dict[str, Any]) -> None:
-        """One active key for each provider: a save retires the account's earlier one."""
+    def _retire_before(self, row: dict[str, Any]) -> None:
+        """A save retires what the list shows at that moment, and nothing later on: a key that
+        is not listed yet stays active. The server of 8 December retires every earlier key,
+        that of dev only the one it recorded last, or every one when it has no record."""
+        last = None if self.old else self._recorded.get(row["provider"])
         for earlier in self.active(row["provider"]):
-            earlier["revoked_at"] = row["created_at"]
-        self.rows.append(row)
+            if earlier is not row and last in (None, earlier["api_key_ref"]):
+                earlier["revoked_at"] = row["created_at"]
+        self._recorded[row["provider"]] = row["api_key_ref"]
 
     def save(
         self, body: dict[str, Any], save_id: str | None = None
@@ -157,8 +162,6 @@ class StandInCloud:
             return earlier[1]
         answer = self._store(body)
         if self.takes_back:
-            row = self.rows[-1]
-            row["revoked_at"] = row["created_at"]
             return 503, {"detail": "failed to register inference credential"}
         if answer[0] == 201:
             self._saves[save_id] = (body, answer)
@@ -176,12 +179,14 @@ class StandInCloud:
                 ]
             }
         row = self.add(asked.provider, asked.models, name=asked.name)
-        self.rows.remove(row)
+        if self.takes_back:
+            row["revoked_at"] = row["created_at"]
+        else:
+            self._retire_before(row)
         if self.lag:
+            self.rows.remove(row)
             self._pending.append(row)
             self._reads_left = self.lag
-        else:
-            self._replace_with(row)
         stored = ModelInferenceCredentialResponse(
             api_key_ref=row["api_key_ref"],
             name=asked.name,

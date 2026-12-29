@@ -321,10 +321,11 @@ class HandlerCloudProviderList:
 class HandlerCloudProviderKeySave:
     """The key is sent once, in the body of one request. It goes into no log and no result.
 
-    The server keeps one active key for each provider: a save replaces the account's earlier one.
-
-    A colleague's key that the list does not show yet when it is read before the save is still
-    replaced without a word: the list lags a few seconds, and the server takes no condition.
+    A save should retire the account's earlier key of that provider. When the list does not show
+    that key yet, both stay active, a disconnect of one leaves the other in use, and nobody is
+    told. When the list shows it just after it was read here, it is retired without a word. On a
+    server of 8 December tasks go to both active keys if their names differ. The node cannot
+    prevent this: the list lags a few seconds, and the route takes no condition.
     """
 
     def __init__(self, container: ModelONEXContainer) -> None:
@@ -335,8 +336,11 @@ class HandlerCloudProviderKeySave:
 
         The save has a name of its own, made from the yes, so the list tells this key from
         every other. A yes whose key is in the list sends nothing more. When the list does not
-        show it yet, a second try sends it again: the save id lets the server keep one key; a
-        server of 8 December does not read it and replaces the key with the same one."""
+        show it yet, a second try sends it again: the save id lets the server of dev keep one
+        key; a server of 8 December does not read it and keeps the same key twice, both active.
+
+        Known limit: a server that cannot record a key it stored revokes it and answers 503. When
+        the list shows that key before it shows the revoke, the answer here is done."""
         done, not_done = EnumCloudSyncStatus.DONE, EnumCloudSyncStatus.NOT_DONE
         key = request.key.get_secret_value().strip()
         yes = request.yes

@@ -69,7 +69,14 @@ endpoints:
   save_key:
     path: /v1/tenants/me/inference-credentials
     method: POST
-    description: "Stores one provider key and retires the account's earlier key of that provider. Sent: name, provider, key_value and models, and the id of the yes as Idempotency-Key. The name is the provider and eight characters of that id, such as openai 3f9a12bc."
+    description: >-
+      Stores one provider key and retires the account's earlier key of that provider, if the cloud's list shows it by
+      then. If not, as after two saves close together, both keys stay active, and a disconnect of one leaves the other
+      in use. Sent: name, provider, key_value and models, and the id of the yes as Idempotency-Key. The name is the
+      provider and eight characters of that id, such as openai 3f9a12bc. A server of 8 December does not read
+      Idempotency-Key, so one yes used twice can leave the same key active twice there. That server also uses the newest
+      key of each name, so it splits the tasks between two active keys with different names. The names stay different:
+      nothing else in its list proves that a save without an answer arrived.
   change_models:
     path: /v1/tenants/me/inference-credentials/{api_key_ref}/models
     method: PATCH

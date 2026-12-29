@@ -10,6 +10,7 @@ Failure modes, listed before the code:
   L2  a revoked key, or an older key of the same provider, is shown as the one in the cloud.
   L3  a list that could not be read is shown as "not in the cloud".
   L4  an old server without a key passes for a new one, and the line about its models is missing.
+  L5  one row with models passes for a server that lists the models of every key.
   K1  a key goes to another environment, or twice.
   K2  something is sent without a yes, on a yes to another key, environment or team (changed in
       another window while the question was open), signed out, without a cloud key, with one of another environment, on "only my own models", or when turned off.
@@ -26,6 +27,9 @@ Failure modes, listed before the code:
   K11 one yes stores the key twice, after a double press or a second try.
   K12 the list failed before the save, and the key is sent although nobody knows what it replaces.
   K13 a pasted key keeps its line break, or an empty list of models is sent: the cloud refuses both.
+  K14 a new yes counts as one that was used: nothing is sent, and it is told as saved.
+  K15 two keys stay active after two saves close together, and the next save compares its yes
+      with the older one.
   T1  the node is stopped at its time limit while it still looks for a save.
   M1  a change made from a stale version overwrites the newer one.
   M2  a change without an answer is told as failed although the cloud has it, or as done by a list
@@ -294,6 +298,15 @@ def test_a_cloud_without_a_key_does_not_say_whether_it_lists_models(
     assert (listed.why, listed.models_there) == (None, None)
 
 
+def test_one_key_without_models_is_enough_to_say_so(onex: Onex) -> None:
+    """AC9, L5."""
+    dev = onex.clouds["dev"]
+    dev.add("openai", ["m"])
+    del dev.add("gemini", ["m"])["models"]
+
+    assert onex.list().models_there is False
+
+
 # --- A key ----------------------------------------------------------------
 
 
@@ -522,6 +535,16 @@ def test_a_yes_that_was_used_sends_nothing_more(onex: Onex, old: bool) -> None:
     assert len(dev.heard_of("POST")) == 1
 
 
+def test_a_new_yes_sends_the_new_key(onex: Onex) -> None:
+    """K14: each yes has an id of its own."""
+    dev = onex.clouds["dev"]
+
+    results = [onex.save(), onex.save()]
+
+    assert [r.status for r in results] == [Status.DONE, Status.DONE]
+    assert len(dev.heard_of("POST")) == 2
+
+
 def test_a_yes_whose_key_was_removed_does_not_bring_it_back(onex: Onex) -> None:
     """K11: saved, then disconnected on the web: that needs a new question."""
     dev = onex.clouds["dev"]
@@ -536,13 +559,14 @@ def test_a_yes_whose_key_was_removed_does_not_bring_it_back(onex: Onex) -> None:
 
 
 @pytest.mark.parametrize(
-    ("old", "stored"), [(False, 1), (True, 2)], ids=["dev", "8_december"]
+    ("old", "active"), [(False, 1), (True, 2)], ids=["dev", "8_december"]
 )
 def test_a_second_try_before_the_list_shows_the_first(
-    onex: Onex, old: bool, stored: int
+    onex: Onex, old: bool, active: int
 ) -> None:
     """K11: the list lags, so the node cannot know. The save id makes the server of dev keep
-    one key; the server of 8 December stores the same key again and retires the first."""
+    one key. The server of 8 December keeps the same key twice, both active, and a disconnect
+    of one leaves the other in use."""
     dev = onex.clouds["dev"]
     dev.old = old
     dev.lag = 9
@@ -555,8 +579,33 @@ def test_a_second_try_before_the_list_shows_the_first(
 
     assert [r.status for r in results] == [Status.DONE, Status.DONE]
     assert len({one.body for one in dev.heard_of("POST")}) == 1
-    assert len(dev.rows) == stored
-    assert len(dev.active("openai")) == 1
+    assert len(dev.active("openai")) == active
+    dev.active("openai")[-1]["revoked_at"] = "2026-12-29T00:00:00+00:00"
+    assert onex.list("openai").providers[0].in_cloud is old
+
+
+@pytest.mark.parametrize(
+    ("old", "left"), [(False, 2), (True, 1)], ids=["dev", "8_december"]
+)
+def test_two_saves_close_together_leave_two_keys_in_use(
+    onex: Onex, old: bool, left: int
+) -> None:
+    """K15, a known limit: the list does not show the first key when the second is saved. Both
+    people read done. The next save names the newer key; the server of 8 December then retires
+    both, that of dev only the newer one."""
+    dev = onex.clouds["dev"]
+    dev.old = old
+    dev.lag = 9
+
+    results = [onex.save(yes=_yes("openai")), onex.save(yes=_yes("openai"))]
+    dev.lag = 0
+    while dev.pending:
+        dev.listed()
+
+    assert [r.status for r in results] == [Status.DONE, Status.DONE]
+    assert len({row["name"] for row in dev.active("openai")}) == 2
+    assert onex.save().status is Status.DONE
+    assert len(dev.active("openai")) == left
 
 
 def test_a_request_cannot_bring_an_address(onex: Onex) -> None:
@@ -705,8 +754,11 @@ def test_a_config_that_cannot_be_read_is_no_cloud_key(onex: Onex, damage: str) -
     assert onex.requests() == dict.fromkeys(_NAMES, 0)
 
 
-def test_a_key_that_cannot_be_sent_is_refused_here(onex: Onex) -> None:
-    """K8: a broken character, from a paste that was cut."""
+def test_a_key_that_cannot_be_sent_is_refused_here(
+    onex: Onex, caplog: pytest.LogCaptureFixture
+) -> None:
+    """K3, K8: a broken character, from a paste that was cut."""
+    caplog.set_level(logging.DEBUG)
     key = SecretStr(f"{_PLANTED}\ud800")
     yes = _yes("openai").model_copy(update={"key": key})
 
@@ -714,6 +766,7 @@ def test_a_key_that_cannot_be_sent_is_refused_here(onex: Onex) -> None:
 
     assert (result.status, result.why) == (Status.NOT_DONE, Why.REFUSED)
     assert len(onex.clouds["dev"].heard) == 1, "the list before the save, and no look"
+    assert _PLANTED not in caplog.text
 
 
 @pytest.mark.parametrize("old", [False, True], ids=["dev", "8_december"])
@@ -735,14 +788,15 @@ def test_a_save_without_an_answer_is_looked_up_and_not_sent_again(
 
 
 def test_a_save_that_the_server_took_back_is_not_told_as_done(onex: Onex) -> None:
-    """K4: onex-api stored the key, could not record it, revoked it and answered 503. The list
-    shows the name of this save, and the key is not in use."""
+    """K4, K6: onex-api stored the key, could not record it, revoked it and answered 503. The
+    list shows the name of this save, and the key is not in use."""
     dev = onex.clouds["dev"]
     dev.takes_back = True
 
     result = onex.save()
 
     assert (result.status, result.why) == (Status.NOT_KNOWN, Why.NO_ANSWER)
+    assert result.detail == "", "the server's words are for a refusal only"
     assert len(dev.rows) == 1
     assert dev.active("openai") == []
 

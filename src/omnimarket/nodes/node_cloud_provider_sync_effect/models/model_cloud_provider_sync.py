@@ -112,7 +112,8 @@ class ModelCloudKeyYes(_Frozen):
     #: has to say one or the other.
     replaces: str | None
     key: SecretStr = Field(exclude=True, repr=False)
-    #: Made with the yes. Each save by this yes carries it, so the cloud keeps one key for it.
+    #: Made with the yes. Each save by this yes carries it, so the server of dev keeps one key
+    #: for it. A server of 8 December does not read it and can keep the same key twice.
     id: str = Field(default_factory=lambda: uuid4().hex, pattern=r"^[0-9a-f]{32}$")
 
 
