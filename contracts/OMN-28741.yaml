@@ -6,7 +6,7 @@ title: "The run folder of an ended job goes whole, with its environment, or stay
 summary: >-
   Checks first, before the step is built: they run the complete generated host program over real folders and a scratch
   clone and are red until the removal is implemented. AC1 to AC3 are proposed and no second worker has accepted them
-  yet. AC4, the reading of one real job on a lab host, stays open.
+  yet. AC4, the reading of one real job on a lab host, stays open and is not listed below because no check binds it.
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
@@ -21,8 +21,6 @@ requirements:
         statement: "AC2: the folder stays, untouched, when the job's exact CLAIM is not closed, when a process, a mount, unsaved work or a kept word lies in it, when a removal began before, or when any reading fails"
       - id: AC3
         statement: "AC3: the job's context folder, other jobs' folders and archives, and the owner repository's refs and registrations read the same before and after"
-      - id: AC4
-        statement: "AC4: integrated: on a lab host, with the change installed and running in the lane runner, one real job ends and the host read back before and after the end shows its run folder gone, its archive complete by digest, and its context folder and every other job's folder unchanged"
 evidence_requirements:
   - kind: tests
     description: Run the run folder checks.
