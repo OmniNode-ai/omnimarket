@@ -70,6 +70,10 @@ handler_routing:
       handler:
         name: HandlerStartLookCount
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look_count
+    - operation: second_reader_outcome
+      handler:
+        name: HandlerSecondReaderOutcome
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_reader_outcome
     - operation: place_line
       handler:
         name: HandlerLanePlacement

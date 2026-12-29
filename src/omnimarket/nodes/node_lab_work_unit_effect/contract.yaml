@@ -149,6 +149,12 @@ test_run:
     key: LAB_TEST_RUN_FILE_ENTRY_BUDGET
   budget_poll_seconds: 2
   budget_exceeded_reason: file-entry-budget-exceeded
+# A unit that reaches its time limit or its file-entry budget is told first (SIGTERM, so a lane guard stops its scope and
+# writes its end line), and every process of it still running after the grace is killed, before its folder is removed
+# (OMN-28657). The grace covers the guard's own scope stop (30 seconds).
+time_limit_stop:
+  grace_seconds: 60
+  poll_seconds: 0.2
 # Which volume past its disk mark refuses which unit (OMN-28167). A host past its page mark used to refuse every unit,
 # whichever volume was marked. The serve process now reads, per beat, whether any marked volume holds a folder a unit
 # writes: its work root and these subfolders of it, these folders under HOME, these fixed folders, and the folders these
