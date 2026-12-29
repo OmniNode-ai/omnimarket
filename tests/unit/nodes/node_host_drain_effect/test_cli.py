@@ -13,6 +13,9 @@ import pytest
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
 from omnimarket.nodes.node_host_drain_effect import runtime_host_drain as cli
 from omnimarket.nodes.node_host_drain_effect.adapters.fakes import FixedLaneSource
+from omnimarket.nodes.node_host_drain_effect.handlers.handler_drain_lane_stores import (
+    HandlerDrainLaneStores,
+)
 from omnimarket.nodes.node_host_drain_effect.overlay import ModelHostDrainOverlay
 
 
@@ -44,7 +47,15 @@ def test_cli_without_the_emission_home_is_indeterminate(
         "timeout_seconds": 5,
     }
     loaded = ModelHostDrainOverlay.model_validate(document)
-    assert cli.run(["draining"], overlay=loaded, environ={}) == 3
+    assert (
+        cli.run(
+            lane_stores=HandlerDrainLaneStores(),
+            argv=["draining"],
+            overlay=loaded,
+            environ={},
+        )
+        == 3
+    )
 
 
 def _kafka_overlay(overlay: ModelHostDrainOverlay) -> ModelHostDrainOverlay:
@@ -74,7 +85,15 @@ def test_cli_bus_open_refusal_is_indeterminate(
 
     monkeypatch.setattr(cli, "open_sync_bus", refuse)
     environ = {overlay.emission.home_env: str(tmp_path)}
-    assert cli.run(["draining"], overlay=_kafka_overlay(overlay), environ=environ) == 3
+    assert (
+        cli.run(
+            lane_stores=HandlerDrainLaneStores(),
+            argv=["draining"],
+            overlay=_kafka_overlay(overlay),
+            environ=environ,
+        )
+        == 3
+    )
     assert "INDETERMINATE" in capsys.readouterr().err
 
 

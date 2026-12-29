@@ -38,9 +38,6 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.nodes.node_host_drain_effect.adapters.bus_drain import (
-    AdvertisedLaneSource,
-    BusAdvertisementSource,
-    BusDrainCommandPublisher,
     SyncBus,
 )
 from omnimarket.nodes.node_host_drain_effect.adapters.host_reads import (
@@ -52,14 +49,19 @@ from omnimarket.nodes.node_host_drain_effect.adapters.runner_ports import (
     ProcWorkerProbe,
 )
 from omnimarket.nodes.node_host_drain_effect.adapters.stores import (
-    BusDrainStore,
     InMemoryDrainStore,
+)
+from omnimarket.nodes.node_host_drain_effect.handlers.handler_drain_lane_stores import (
+    HandlerDrainLaneStores,
 )
 from omnimarket.nodes.node_host_drain_effect.handlers.handler_host_drain import (
     HandlerHostDrain,
 )
 from omnimarket.nodes.node_host_drain_effect.handlers.handler_idle_runner_stop import (
     HandlerIdleRunnerStop,
+)
+from omnimarket.nodes.node_host_drain_effect.models.model_drain_lane_stores import (
+    ModelDrainLaneStoresRequest,
 )
 from omnimarket.nodes.node_host_drain_effect.models.model_host_drain import (
     EnumDrainOp,
@@ -72,7 +74,10 @@ from omnimarket.nodes.node_host_drain_effect.overlay import (
     ModelHostDrainOverlay,
     load_overlay,
 )
-from omnimarket.nodes.node_host_drain_effect.protocols import ProtocolDrainStore
+from omnimarket.nodes.node_host_drain_effect.protocols import (
+    ProtocolDrainStore,
+    ProtocolLaneSource,
+)
 
 _REFUSED = {
     EnumDrainOutcome.FAILED,
@@ -115,16 +120,17 @@ def build_store_and_sink(
     overlay: ModelHostDrainOverlay,
     environ: Mapping[str, str],
     *,
+    lane_stores: HandlerDrainLaneStores,
     clock: Callable[[], datetime] | None = None,
     sync_bus: SyncBus | None = None,
 ) -> tuple[
     ProtocolDrainStore,
     ProtocolEmissionSink,
     Literal["in_memory", "real"],
-    BusAdvertisementSource | None,
+    ProtocolLaneSource | None,
 ]:
     """The store and the chain-event sink of the overlay's profile, the backend label the chains carry, and the
-    advertisement source the bus profile reads the hosts from (None for in_memory).
+    lane source the bus profile reads the hosts from (None for in_memory).
 
     The store reads the clock the caller gives (the same one the handler is built with), else the wall clock. The bus profile
     opens the bus unless the caller hands one in.
@@ -132,19 +138,19 @@ def build_store_and_sink(
     now = clock or (lambda: datetime.now(UTC))
     if overlay.profile == "in_memory":
         return InMemoryDrainStore(clock=now), InMemoryEmissionSink(), "in_memory", None
-    settings = overlay.bus
-    if settings is None:
-        raise _MissingFactError("the bus profile declares no bus block")
     home = Path(_require_env(environ, overlay.emission.home_env))
     sink = JsonlEmissionSink(home / overlay.emission.journal_relpath)
     bus = sync_bus if sync_bus is not None else open_sync_bus(overlay, environ)
-    source = BusAdvertisementSource(
-        bus,
-        window_seconds=settings.window_seconds,
-        cache_seconds=settings.cache_seconds,
+    made = lane_stores.handle(
+        ModelDrainLaneStoresRequest(
+            overlay=overlay,
+            environ=environ,
+            bus=bus,
+            open_bus=open_sync_bus,
+            clock=now,
+        )
     )
-    store = BusDrainStore(BusDrainCommandPublisher(bus, source), source, clock=now)
-    return store, sink, "real", source
+    return made.store, sink, "real", made.lanes
 
 
 class _NoLanes:
@@ -163,6 +169,7 @@ def run(
     *,
     overlay: ModelHostDrainOverlay,
     environ: Mapping[str, str],
+    lane_stores: HandlerDrainLaneStores,
     sync_bus: SyncBus | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(prog="node_host_drain_effect")
@@ -187,8 +194,12 @@ def run(
         return datetime.now(UTC)
 
     try:
-        store, sink, backend, source = build_store_and_sink(
-            overlay, environ, clock=clock, sync_bus=sync_bus
+        store, sink, backend, advertised = build_store_and_sink(
+            overlay,
+            environ,
+            lane_stores=lane_stores,
+            clock=clock,
+            sync_bus=sync_bus,
         )
     except _MissingFactError as exc:
         print(f"INDETERMINATE: {exc}", file=sys.stderr)
@@ -225,7 +236,7 @@ def run(
         _print(stopped)
         return 0 if stopped.outcome is EnumRunnerStopOutcome.STOPPED else 1
     # The host's lanes and units are read from its own capacity advertisements, the same ones every launcher reads.
-    lanes = AdvertisedLaneSource(source) if source is not None else _NoLanes()
+    lanes = advertised if advertised is not None else _NoLanes()
     host_reads = tuple(CommandHostRead(r) for r in overlay.host_reads)
     drain = HandlerHostDrain(
         overlay.drain,
@@ -257,10 +268,16 @@ def run(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """The entry of ``onex-host-drain`` and of ``python -m``: both call it with no argument."""
     environ = os.environ
     try:
         overlay = load_overlay(environ)
     except (NodeOverlayError, ValidationError) as exc:
         print(f"INDETERMINATE: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 3
-    return run(sys.argv[1:] if argv is None else argv, overlay=overlay, environ=environ)
+    return run(
+        sys.argv[1:] if argv is None else argv,
+        overlay=overlay,
+        environ=environ,
+        lane_stores=HandlerDrainLaneStores(),
+    )

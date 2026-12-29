@@ -271,7 +271,7 @@ def test_avoid_host_is_not_chosen_when_a_down_named_host_is_replaced(
 ) -> None:
     ran = _run("--host", "worker-a", "--avoid-host", "worker-b")
     assert ran.exit_code == cli.EXIT_NO_HOST, ran.output
-    assert "re-placed: worker-a reads down" in ran.stderr
+    assert "re-placed: worker-a did not take the unit" in ran.stderr
     assert f"worker-b: {LEFT}" in ran.stderr
     assert "lab-work: sent" not in ran.stderr
     assert [r.ran for r in pool.values()] == [[], []]

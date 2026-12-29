@@ -2,14 +2,13 @@
 # SPDX-License-Identifier: MIT
 """Judge delegation health from counts, by the rules the contract declares (OMN-21927)."""
 
+from collections.abc import Mapping
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 
 from omnimarket.handlers.delegation_model_failure_share import describe, over_bound
-from omnimarket.nodes.node_delegation_health_compute.handlers.local_model_match import (
-    serves_ruled_model,
-)
 from omnimarket.nodes.node_delegation_health_compute.models.model_delegation_health import (
     EnumDelegationHealthFindingKind,
     EnumDelegationHealthVerdict,
@@ -54,6 +53,21 @@ class HandlerDelegationHealth:
     def __init__(self, rules: ModelDelegationHealthRules | None = None) -> None:
         self._rules = rules if rules is not None else load_rules()
 
+    @staticmethod
+    def models_url(endpoint_url: str) -> str:
+        """The OpenAI-compatible model list on the host of a complete endpoint URL."""
+        parts = urlsplit(endpoint_url)
+        return f"{parts.scheme}://{parts.netloc}/v1/models"
+
+    @staticmethod
+    def served_model_ids(body: object) -> tuple[str, ...]:
+        """Every id a parsed ``/v1/models`` body lists; empty when there was no answer or it lists none."""
+        data = body.get("data") if isinstance(body, Mapping) else None
+        if not isinstance(data, list):
+            return ()
+        ids = (item.get("id") for item in data if isinstance(item, Mapping))
+        return tuple(i for i in ids if isinstance(i, str) and i)
+
     def handle(
         self, request: ModelDelegationHealthRequest
     ) -> ModelDelegationHealthVerdict:
@@ -73,14 +87,13 @@ class HandlerDelegationHealth:
             )
         by_backend = {c.backend_id: c for c in request.backends}
         not_judged: list[str] = []
-        if not request.required_local_model.strip():
-            not_judged.append("local rung model: the caller passed no ruled model")
+        unread: list[str] = []
         findings = [
             *self._unresolved(request),
             *self._pin_only(request, by_backend),
             *self._harness(by_backend),
             *self._timeouts(request, not_judged),
-            *self._local_model(request),
+            *self._local_model(request, not_judged, unread),
             *self._agent_calls(request, not_judged),
             *self._model_failure_share(request, not_judged),
             *self._expected(request, by_backend, not_judged),
@@ -99,6 +112,7 @@ class HandlerDelegationHealth:
                 findings,
                 not_judged,
                 evidence,
+                unread,
             )
         suffix = f" (not judged: {'; '.join(not_judged)})" if not_judged else ""
         return self._verdict(
@@ -108,6 +122,7 @@ class HandlerDelegationHealth:
             findings,
             not_judged,
             evidence,
+            unread,
         )
 
     def _verdict(
@@ -118,6 +133,7 @@ class HandlerDelegationHealth:
         findings: list[ModelDelegationHealthFinding] | None = None,
         not_judged: list[str] | None = None,
         evidence: list[str] | None = None,
+        unread: list[str] | None = None,
     ) -> ModelDelegationHealthVerdict:
         return ModelDelegationHealthVerdict(
             correlation_id=request.correlation_id,
@@ -126,6 +142,7 @@ class HandlerDelegationHealth:
             findings=tuple(findings or ()),
             not_judged=tuple(not_judged or ()),
             evidence=tuple(evidence or ()),
+            unread_rungs=tuple(unread or ()),
             summary=summary,
         )
 
@@ -242,26 +259,46 @@ class HandlerDelegationHealth:
         ]
 
     def _local_model(
-        self, request: ModelDelegationHealthRequest
+        self,
+        request: ModelDelegationHealthRequest,
+        not_judged: list[str],
+        unread: list[str],
     ) -> list[ModelDelegationHealthFinding]:
-        """A first ordinary rung of the ruled tier that names another model breaks the operator's routing ruling."""
+        """Judge each rung of the local tier against the model its own route declares.
+
+        A route that declares no model is a finding. A rung whose model list the caller did not read is named in
+        ``unread`` and ``not_judged``.
+        """
         tier = self._rules.required_local_tier
-        ruled = request.required_local_model.strip()
-        if not ruled:
-            return []
-        return [
-            self._finding(
-                EnumDelegationHealthFindingKind.LOCAL_RUNG_WRONG_MODEL,
-                f"the {tier} rung {rung.backend_id} serves {rung.model}, not {ruled}",
-                backend_id=rung.backend_id,
-                model=ruled,
+        out = []
+        for rung in request.expected_rungs:
+            if rung.tier != tier:
+                continue
+            declared = rung.model.strip()
+            if not declared:
+                reason = f"the {tier} rung {rung.backend_id} declares no model"
+            elif not rung.served_models:
+                unread.append(rung.backend_id)
+                continue
+            elif declared in rung.served_models:
+                continue
+            else:
+                reason = (
+                    f"the {tier} rung {rung.backend_id} serves "
+                    f"{', '.join(rung.served_models)}, not the {declared} its route declares"
+                )
+            out.append(
+                self._finding(
+                    EnumDelegationHealthFindingKind.LOCAL_RUNG_WRONG_MODEL,
+                    reason,
+                    backend_id=rung.backend_id,
+                )
             )
-            for rung in request.expected_rungs
-            if rung.tier == tier
-            and not serves_ruled_model(
-                rung.model, ruled, self._rules.local_model_variant_separator
+        if unread:
+            not_judged.append(
+                f"local rung model: no model list read for {', '.join(unread)}"
             )
-        ]
+        return out
 
     def _agent_calls(
         self, request: ModelDelegationHealthRequest, not_judged: list[str]
