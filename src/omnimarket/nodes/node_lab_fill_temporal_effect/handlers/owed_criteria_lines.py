@@ -19,9 +19,7 @@ owes nothing. A contract with no ``delivers`` list delivers every criterion, so 
 
 from __future__ import annotations
 
-import json
 import re
-import shlex
 import subprocess
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -63,9 +61,11 @@ _CLOSED_STATES = frozenset({"done", "canceled", "cancelled", "duplicate"})
 class TicketFacts(NamedTuple):
     state: str
     description: str
+    assignee: str = ""
+    assignee_id: str = ""
 
 
-#: The ticket's state and description; None when it could not be read.
+#: The ticket's state, description and assignee; None when it could not be read.
 TicketReader = Callable[[str], TicketFacts | None]
 #: The labels of a ticket that an open queue line already holds.
 HeldLabels = Callable[[str], frozenset[str]]
@@ -166,43 +166,6 @@ def merged_deliveries(
                 if change is not None:
                     found[change.key] = change
     return tuple(found.values())
-
-
-def command_ticket_reader(command: str, *, timeout_seconds: int) -> TicketReader:
-    """The ticket through the ticket read command (``onex ticket read``), which answers its terminal event as the last
-    line of standard output. Any other answer is unread."""
-    argv = shlex.split(command)
-
-    def read(ticket: str) -> TicketFacts | None:
-        if not argv:
-            return None
-        try:
-            done = subprocess.run(
-                [*argv, ticket],
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds,
-                check=False,
-            )
-            result = json.loads(done.stdout.strip().splitlines()[-1])["payload"][
-                "result"
-            ]
-            state = result["ticket_status"]
-            description = result.get("description_body") or ""
-        except (
-            OSError,
-            subprocess.TimeoutExpired,
-            ValueError,
-            LookupError,
-            TypeError,
-            AttributeError,
-        ):
-            return None
-        if done.returncode != 0 or not isinstance(state, str) or not state:
-            return None
-        return TicketFacts(state, str(description))
-
-    return read
 
 
 def owed_labels(

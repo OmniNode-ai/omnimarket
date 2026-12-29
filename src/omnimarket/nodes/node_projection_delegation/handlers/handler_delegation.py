@@ -1575,9 +1575,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                 row[key] = existing[key]
         # OMN-13596: a confirmed PASS row's response_text must never be
         # overwritten by a later FAILED/timeout terminal's error string.
-        if bool(existing.get("quality_gate_passed")) and not bool(
-            row.get("quality_gate_passed")
-        ):
+        if existing.get("quality_gate_passed") and not row.get("quality_gate_passed"):
             existing_response = existing.get("response_text")
             if not _is_blank(existing_response):
                 row["response_text"] = existing_response
@@ -1999,7 +1997,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # "refused after N escalations" is provable from the durable row.
         reduction = reduce_delegation_attempts(
             declared_status=event.status,
-            declared_quality_gate_passed=event.quality_gate_passed,
+            declared_quality_gate_passed=event.quality_gate_passed is not False,
             error_message=event.error_message,
             attempts=event.attempts,
             # OMN-19448: the terminal's own cause wins over the ladder's guess.
@@ -2114,15 +2112,11 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             )
             return True
 
-        session_id = data.get("session_id") or data.get("sessionId") or None
-        timestamp = safe_parse_date(data.get("timestamp"))
+        session_id = data.get("session_id") or data.get("sessionId")
         divergence_detected = bool(
             data.get("divergence_detected")
             if data.get("divergence_detected") is not None
-            else data.get("divergenceDetected") or False
-        )
-        divergence_score = _safe_numeric_str(
-            data.get("divergence_score") or data.get("divergenceScore")
+            else data.get("divergenceDetected")
         )
         primary_latency_ms = _safe_int_or_none(
             data.get("primary_latency_ms") or data.get("primaryLatencyMs")
@@ -2136,16 +2130,16 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         shadow_cost_usd = _safe_numeric_str(
             data.get("shadow_cost_usd") or data.get("shadowCostUsd")
         )
-        divergence_reason = (
-            data.get("divergence_reason") or data.get("divergenceReason") or None
+        divergence_reason = data.get("divergence_reason") or data.get(
+            "divergenceReason"
         )
 
         # OMN-18693 restores the tenant-scoped relation. The explicit UUID
         # value is both the persisted identity and the adapter's RLS GUC, so
         # the policy accepts the write and future replay has attribution.
-        shadow_tenant = str(
-            house_tenant_write_stamp(table=self._table_shadow)["tenant_id"]
-        )
+        shadow_tenant = await self._resolve_write_tenant_uuid(
+            envelope_tenant_identity(data)
+        ) or str(house_tenant_write_stamp(table=self._table_shadow)["tenant_id"])
         await self.db_for(self._table_shadow, operation="write").execute(
             f"""
             INSERT INTO {self._table_shadow} (
@@ -2163,12 +2157,14 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             """,
             correlation_id,
             str(session_id) if session_id else None,
-            timestamp,
+            safe_parse_date(data.get("timestamp")),
             str(task_type),
             str(primary_agent),
             str(shadow_agent),
             divergence_detected,
-            divergence_score,
+            _safe_numeric_str(
+                data.get("divergence_score") or data.get("divergenceScore")
+            ),
             primary_latency_ms,
             shadow_latency_ms,
             primary_cost_usd,

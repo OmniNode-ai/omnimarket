@@ -16,6 +16,15 @@ from rich.text import Text
 
 from omnimarket.handlers.routing.openrouter_routers import FREE_ROUTER
 from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import keys_line
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    tui_design,
+)
+
+_DOT = tui_design().glyphs.dot_on
+_DOT_AND_SPACE = f"{_DOT} "
+#: The ellipsis between a key's start and its last four characters.
+_GAP = tui_design().drawing.ellipsis
+_BETWEEN = tui_design().footer.separator
 
 Say = Callable[..., str]
 Style = Callable[[str], str]
@@ -106,12 +115,12 @@ def why(reason: str | None, hosted: bool, say: Say) -> str | None:
 def model_state(model: GivenModel) -> tuple[str, str, str]:
     """A model's dot, the words key of its status and its colour."""
     if model.status == "ready":
-        return ("\u25cf", "config_ready", "success")
+        return (_DOT, "config_ready", "success")
     if model.status == "failed":
         if _cause(model.reason) == "key":
-            return ("\u25cf", "config_key_refused", "error")
-        return ("\u25cf", "config_not_working", "error")
-    return ("\u25cf", "config_not_tested", "warning")
+            return (_DOT, "config_key_refused", "error")
+        return (_DOT, "config_not_working", "error")
+    return (_DOT, "config_not_tested", "warning")
 
 
 def provider_state(models: Sequence[GivenModel], say: Say) -> tuple[str, str]:
@@ -150,10 +159,6 @@ def id_lines(model_id: str, width: int) -> list[str]:
 _WIDTH = 50
 #: The cells a Details label takes, its value after them.
 _LABEL = 12
-
-
-#: The ellipsis between a key's start and its last four characters.
-_GAP = "\u2026"
 
 
 def key_hint(value: str) -> str:
@@ -274,7 +279,7 @@ def details(
         text.rstrip()
         return text
     word, role = provider_state(models, say)
-    line(("\u25cf ", role), (word, role))
+    line((_DOT_AND_SPACE, role), (word, role))
     names = titles(models)
     failing = [
         (name, model)
@@ -327,7 +332,7 @@ def details(
                 "config_router_free" if model.name == FREE_ROUTER else "config_router"
             )
             if model.answered_by:
-                said += " \u00b7 " + say(
+                said += _BETWEEN + say(
                     "config_router_answered", model=model.answered_by
                 )
             wrapped(said, 2, "muted")

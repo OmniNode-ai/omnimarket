@@ -38,6 +38,12 @@ ANTHROPIC_VERSION = "2023-06-01"
 #: boundary only, never carried on a request.
 API_KEY_HEADER = "x-api-key"
 VERSION_HEADER = "anthropic-version"
+#: What ``response_format`` ``json_object`` becomes (OMN-26688). The API has no JSON
+#: mode without a schema and rejects the OpenAI field, so the model is asked in words:
+#: best effort, nothing enforces it.
+JSON_OBJECT_INSTRUCTION = (
+    "Answer with one JSON object only, with no other text and no code fence."
+)
 #: Request options a local chat server takes and the Messages API rejects with
 #: HTTP 400 ``invalid_request_error``. The class sampling overlay writes them for
 #: every backend, so the one place the native body is built drops them.
@@ -73,14 +79,11 @@ def _native_options(options: Mapping[str, Any]) -> dict[str, Any]:
     return native
 
 
-def _cache_control(block: ModelPromptTextBlock) -> dict[str, Any]:
-    if block.cache_ttl is None:
-        return {}
-    return {"cache_control": {"type": "ephemeral", "ttl": block.cache_ttl}}
-
-
 def _text_block(block: ModelPromptTextBlock) -> dict[str, Any]:
-    return {"type": "text", "text": block.text, **_cache_control(block)}
+    wire: dict[str, Any] = {"type": "text", "text": block.text}
+    if block.cache_ttl is not None:
+        wire["cache_control"] = {"type": "ephemeral", "ttl": block.cache_ttl}
+    return wire
 
 
 def _message(message: ModelPromptMessage) -> dict[str, Any]:
@@ -96,7 +99,9 @@ def build_messages_payload(request: ModelLlmDelegationCallRequest) -> dict[str, 
     Blocks are sent as given, in order; a plain ``prompt`` and ``system_prompt``
     become one user message and one system string. ``provider_request_options``
     are merged last, as on the chat path, minus the keys the Messages API
-    rejects (``UNSUPPORTED_OPTION_KEYS``).
+    rejects (``UNSUPPORTED_OPTION_KEYS``). A ``response_format``, which the request
+    model admits only as ``json_object`` on a plain prompt, ends the system string
+    as ``JSON_OBJECT_INSTRUCTION`` and is not sent itself.
     """
     payload: dict[str, Any] = {
         "model": request.model_id,
@@ -114,24 +119,25 @@ def build_messages_payload(request: ModelLlmDelegationCallRequest) -> dict[str, 
             payload["system"] = [_text_block(b) for b in request.system_blocks]
     else:
         payload["messages"] = [{"role": "user", "content": request.prompt}]
-        if request.system_prompt:
-            payload["system"] = request.system_prompt
+        wish = JSON_OBJECT_INSTRUCTION if request.response_format else None
+        if system := "\n\n".join(filter(None, (request.system_prompt, wish))):
+            payload["system"] = system
     if request.tool_schema is not None:
         payload["tools"] = [request.tool_schema]
     if request.tool_choice is not None:
         payload["tool_choice"] = request.tool_choice
-    if request.provider_request_options:
-        payload.update(_native_options(request.provider_request_options))
-    return payload
+    return payload | _native_options(request.provider_request_options)
 
 
 def native_headers(
     request: ModelLlmDelegationCallRequest, api_key: str | None
 ) -> dict[str, str]:
     """Request headers: the static ones, the non-secret provider ones, the key."""
-    headers = {VERSION_HEADER: ANTHROPIC_VERSION}
-    headers.update(request.extra_headers)
-    headers.update(request.provider_headers)
+    headers = {
+        VERSION_HEADER: ANTHROPIC_VERSION,
+        **request.extra_headers,
+        **request.provider_headers,
+    }
     if api_key is not None:
         headers[API_KEY_HEADER] = api_key
     return headers

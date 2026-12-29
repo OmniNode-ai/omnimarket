@@ -13,6 +13,7 @@ full commit sha instead of the lock tag, because it runs in its caller's CI.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -283,13 +284,23 @@ def _infra_pin_steps() -> list[tuple[str, str, dict[str, Any]]]:
     return found
 
 
+def _pin_step_env(output: Path) -> dict[str, str]:
+    """The environment a pins step is run with: its output file and PATH.
+
+    The step starts ``python3`` by name. Without an exported PATH, an
+    interpreter installed as a symlink (the CI runner image) cannot find its own
+    standard library. A workflow step always has PATH.
+    """
+    return {"GITHUB_OUTPUT": str(output), "PATH": os.environ["PATH"]}
+
+
 def test_infra_checkout_pins_match_lock(tmp_path: Path) -> None:
     for index, (wf, job, pin_step) in enumerate(_infra_pin_steps()):
         output = tmp_path / f"pins-{index}"
         subprocess.run(
             ["bash", "-c", pin_step["run"]],
             cwd=REPO_ROOT,
-            env={"GITHUB_OUTPUT": str(output)},
+            env=_pin_step_env(output),
             capture_output=True,
             text=True,
             check=True,
@@ -335,7 +346,7 @@ def test_every_infra_checkout_resolves_a_new_lock_release(
         done = subprocess.run(
             ["bash", "-c", pin_step["run"]],
             cwd=tmp_path,
-            env={"GITHUB_OUTPUT": str(output)},
+            env=_pin_step_env(output),
             capture_output=True,
             text=True,
         )
@@ -382,7 +393,7 @@ def test_every_infra_checkout_refuses_an_invalid_release_pin(
         done = subprocess.run(
             ["bash", "-c", pin_step["run"]],
             cwd=tmp_path,
-            env={"GITHUB_OUTPUT": str(output)},
+            env=_pin_step_env(output),
             capture_output=True,
             text=True,
         )
@@ -424,7 +435,7 @@ def test_every_infra_checkout_accepts_a_commit_pin(
         done = subprocess.run(
             ["bash", "-c", pin_step["run"]],
             cwd=tmp_path,
-            env={"GITHUB_OUTPUT": str(output)},
+            env=_pin_step_env(output),
             capture_output=True,
             text=True,
         )
@@ -465,7 +476,7 @@ def test_every_infra_checkout_refuses_an_invalid_commit_pin(
         done = subprocess.run(
             ["bash", "-c", pin_step["run"]],
             cwd=tmp_path,
-            env={"GITHUB_OUTPUT": str(output)},
+            env=_pin_step_env(output),
             capture_output=True,
             text=True,
         )

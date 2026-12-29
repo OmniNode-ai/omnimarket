@@ -30,9 +30,7 @@ pytestmark = pytest.mark.unit
 
 _WAIT = "unrun_retry_wait_s"
 _TRIES = "unrun_max_tries"
-PLAN = ModelSprintCloserPlan(
-    project_id="p", owner_assignees=("Owner",), actor="closer", dry_run=False
-)
+PLAN = ModelSprintCloserPlan(owner_assignees=("Owner",), actor="closer", dry_run=False)
 Read = tuple[str | None, str | None, tuple[ModelCheckResult, ...]]
 
 
