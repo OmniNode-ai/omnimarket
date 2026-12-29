@@ -19,6 +19,11 @@ context:
         proposed_by: "lane=q-latchcommit2-1850"
         accepted_by: "lane=q-latchreader-0225"
         accepted_at: "2026-12-29T04:28:50Z"
+      - label: AC5
+        criterion_hash: "sha256:98d319ae3e9ae479edff2342044c05e8db83083549fb40a80fe38cd5af71eca7"
+        proposed_by: "lane=q-latchcommit2-1850"
+        accepted_by: "lane=q-rd9529-1150-r2"
+        accepted_at: "2026-12-29T16:53:20Z"
 requirements:
   - id: req-omn28675-reducer
     statement: One pure reducer keeps the state of one question.
