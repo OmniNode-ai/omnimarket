@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from pydantic import SecretStr
 
 from omnimarket.handlers.routing.byok_model_listing import ModelByokModelListing
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
@@ -50,7 +51,7 @@ _REFUSED = "is not a provider onex can set up"
 
 @pytest.fixture(autouse=True)
 def _count_lists_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A Models page's ``_lists_read`` grows when it has read a list to its end."""
+    """A Models page's ``_lists_read`` grows when a read of its list has ended."""
     find = ProviderModelsScreen._find
 
     async def counted(page: Any) -> None:
@@ -112,7 +113,7 @@ async def _after(way: Any, provider: str) -> tuple[bool, str, list[tuple[str, bo
     entry = model_entry("fixture-model-1", provider=provider, status="untested")
     tui = app(Backend(), chosen=lambda: ModelTuiSelection(entries=(entry,)))
     tui._list_models = listing
-    tui._stored_key = lambda _provider: _SAVED
+    tui._stored_key = lambda _provider: SecretStr(_SAVED)
     async with tui.run_test(size=(140, 60)) as pilot:
         await start(pilot)
         await command(pilot, "config")
@@ -147,7 +148,8 @@ async def test_ac7_no_key_window_opens_for_a_provider_outside_the_ten(
     opened, words, asked = await _after(way, provider)
     assert not opened, words
     assert _REFUSED in " ".join(words.split())
-    assert not [name for name, typed in asked if typed]
+    # A Models page asks for its list once, with the saved key; the Config tab asks for none.
+    assert asked == ([] if way is _config_ctrl_k else [(provider, False)])
 
 
 @_WAYS
