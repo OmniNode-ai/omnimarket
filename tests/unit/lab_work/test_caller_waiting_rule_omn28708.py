@@ -12,8 +12,10 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.models.model_lab_unit_wait import EnumLabUnitWaitStep
 from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_unit_wait import (
     effective_wait,
+    next_step,
 )
 from tests.unit.lab_work.waiting_pool import FREE, FULL, SETTING, Pool
 
@@ -60,3 +62,33 @@ def test_lab_unit_waits_for_a_place_on_an_unheard_host_while_the_others_are_sile
     pool.every("worker-b", FREE, start=31)
     done = pool.run()
     assert [(s.host, s.at) for s in pool.sent] == [("worker-b", 31)], done.result.output
+
+
+@pytest.mark.parametrize(
+    ("dry_run", "placed", "deadline", "word"),
+    [
+        (False, True, None, EnumLabUnitWaitStep.SEND),
+        (False, True, 122.0, EnumLabUnitWaitStep.GIVE_UP),
+        (True, True, None, EnumLabUnitWaitStep.SHOWN),
+        (True, False, None, EnumLabUnitWaitStep.END),
+    ],
+    ids=["placed", "placed_at_the_deadline", "dry_run_placed", "dry_run_refused"],
+)
+def test_lab_unit_waits_for_a_place_and_only_one_word_of_the_rule_sends(
+    dry_run: bool,
+    placed: bool,
+    deadline: float | None,
+    word: EnumLabUnitWaitStep,
+) -> None:
+    verdict = next_step(
+        wait_asked=100,
+        dry_run=dry_run,
+        placed=placed,
+        refusal="" if placed else "over_capacity",
+        ceiling_read=True,
+        effective_wait=100,
+        previous_deadline=deadline,
+        now=122.0,
+        newer_reading=True,
+    )
+    assert verdict.step is word

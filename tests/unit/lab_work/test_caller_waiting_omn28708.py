@@ -179,6 +179,7 @@ def test_lab_unit_waits_for_a_place_past_a_hundred_seconds_when_asked(
         pytest.param({SETTING: 0}, id="zero"),
         pytest.param({SETTING: -5}, id="negative"),
         pytest.param({SETTING: "ten"}, id="text"),
+        pytest.param({SETTING: "600"}, id="digits_as_text"),
         pytest.param({SETTING: 2.5}, id="not_whole"),
         pytest.param({SETTING: None}, id="null"),
         pytest.param(ConnectionError("store down"), id="unread"),
@@ -196,6 +197,70 @@ def test_lab_unit_waits_for_a_place_not_at_all_without_a_stored_ceiling(
     assert done.ended_at == FIRST_PLACEMENT, done.result.output
     added = _added(done, plain)
     assert any("wait" in line.lower() for line in added), done.result.stderr
+
+
+def _asked_at_31(pool: Pool, ends: float) -> None:
+    """A full pool whose second asking, at 31 on a free worker-a, ends at ``ends``."""
+    _full(pool, "worker-b")
+    _opening_full(pool, "worker-a")
+    pool.every("worker-a", FREE, start=31)
+    pool.ask_takes = {2: ends - 31}
+
+
+@pytest.mark.parametrize(
+    ("ends", "waited"),
+    [
+        pytest.param(122.0, 100, id="exactly_on_the_deadline"),
+        pytest.param(150.0, 128, id="after_the_deadline"),
+    ],
+)
+def test_lab_unit_waits_for_a_place_and_sends_nothing_once_the_asking_ends_too_late(
+    pool: Pool, ends: float, waited: int
+) -> None:
+    """Plan point 6: the deadline over ends with 75, the seconds waited and the last refusal."""
+    _asked_at_31(pool, ends)
+    plain = pool.run(wait=None)
+    done = pool.run()
+    assert pool.sent == [], done.result.output
+    assert done.code == 75, done.result.output
+    assert done.ended_at == ends, done.result.output
+    added = _added(done, plain)
+    assert _says_waited(added, waited), done.result.stderr
+    assert _says_of(added, "worker-a", BUSY), done.result.stderr
+    assert not any("eligible" in line for line in added), added
+
+
+def test_lab_unit_waits_for_a_place_and_takes_one_found_just_before_the_deadline(
+    pool: Pool,
+) -> None:
+    """Plan point 5: placed before the deadline, one publication."""
+    _asked_at_31(pool, 121.5)
+    done = pool.run()
+    assert [(s.host, s.at) for s in pool.sent] == [("worker-a", 121.5)], (
+        done.result.output
+    )
+    assert done.code == 3, done.result.output
+
+
+def test_lab_unit_waits_for_a_place_and_gives_up_with_75_on_a_late_other_refusal(
+    pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plan point 6: the deadline over ends with 75, also when the last asking could not be judged."""
+    _opening_full(pool, "worker-a", "worker-b")
+    pool.every("worker-a", FULL, start=31)
+    pool.ask_takes = {2: 120.0}
+    pool.actions.append(
+        (
+            25,
+            lambda: monkeypatch.setattr(
+                "omnimarket.handlers.admit_bars_overlay._snapshot_document", _unread
+            ),
+        )
+    )
+    done = pool.run()
+    assert pool.sent == [], done.result.output
+    assert done.code == 75, done.result.output
+    assert "waited" in done.result.stderr, done.result.stderr
 
 
 def test_lab_unit_waits_for_a_place_and_closes_up_when_interrupted(

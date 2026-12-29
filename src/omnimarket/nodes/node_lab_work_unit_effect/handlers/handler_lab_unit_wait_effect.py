@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """HandlerLabUnitWaitEffect: the caller's wait for a place in a full lab, before anything is sent (OMN-28708).
 
-EFFECT: it reads the clock, the settings store and the advertisements the caller heard, and does what the rule it is
-given says (node_lab_placement_compute, operation ``unit_wait``). It decides nothing itself and sends no unit.
+EFFECT: after each asking it reads the clock, hands the rule it is given the facts (node_lab_placement_compute,
+operation ``unit_wait``) and does what the answer says. It decides nothing itself and sends no unit.
 """
 
 from __future__ import annotations
@@ -22,12 +22,14 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.model_lab_pool_place import ModelPlacement
 from omnimarket.models.model_lab_unit_wait import (
+    EnumLabUnitWaitSay,
     EnumLabUnitWaitStep,
     ModelLabUnitReading,
     ModelNodeLabUnitWaitRequest,
     ModelNodeLabUnitWaitResult,
 )
 from omnimarket.models.model_lab_unit_wait_setting import (
+    ModelLabUnitPlaceOutcome,
     ModelLabUnitPlaceRequest,
     ModelLabUnitWaitSetting,
 )
@@ -40,6 +42,22 @@ if TYPE_CHECKING:
     from omnimarket.lab_work.bus import LabWorkCaller
 
 WAIT_SETTING_RECORD = "lab_unit_wait_limits"
+
+#: The words of each thing the rule says is told.
+_SAID = {
+    EnumLabUnitWaitSay.ASKING_AGAIN: (
+        "lab-work: the pool is full; asking again on newer advertisements"
+    ),
+    EnumLabUnitWaitSay.CAPPED: "lab-work: --wait-seconds cut to the stored ceiling",
+    EnumLabUnitWaitSay.CEILING_UNREAD: "lab-work: not waiting: {unread}",
+    EnumLabUnitWaitSay.CEILING_NOT_USABLE: (
+        "lab-work: not waiting: --wait-seconds {asked}, stored {ceiling}"
+    ),
+    EnumLabUnitWaitSay.WAITED: (
+        "lab-work: waited {waited:.0f}s for a place; last reasons: {reason}"
+    ),
+    EnumLabUnitWaitSay.PLACEMENT: "{placement}",
+}
 
 
 class _HeardBus:
@@ -92,22 +110,23 @@ class HandlerLabUnitWaitEffect:
         self._caller, self._rule, self._echo, self._place = caller, rule, echo, place
         return self
 
-    async def handle(self, request: ModelLabUnitPlaceRequest) -> ModelPlacement:
+    async def handle(
+        self, request: ModelLabUnitPlaceRequest
+    ) -> ModelLabUnitPlaceOutcome:
         caller, bus = self._caller, self._bus
         if caller is None or bus is None or self._rule is None or self._place is None:
             raise RuntimeError("the wait needs its bus and what it serves")
         rule, echo, place = self._rule, self._echo, self._place
-        first = placement = place()
+        placement = place()
         echo(placement.describe())
-        seen = _readings(caller)
+        seen: tuple[ModelLabUnitReading, ...] = ()
+        reason = ""
         ceiling: int | None = None
         ceiling_read = False
         unread = ""
         deadline: float | None = None
-        started = 0.0
         while True:
-            now = time.monotonic()
-            verdict = rule(
+            answer = rule(
                 ModelNodeLabUnitWaitRequest(
                     wait_asked=request.wait_asked,
                     ceiling=ceiling,
@@ -118,53 +137,52 @@ class HandlerLabUnitWaitEffect:
                     refusal=placement.refusal.value if placement.refusal else "",
                     ceiling_read=ceiling_read,
                     previous_deadline=deadline,
-                    now=now,
+                    now=time.monotonic(),
+                    reasons=_last_reasons(placement, request.need_tools),
+                    held_reason=reason,
+                    ceiling_unread=bool(unread),
                 )
-            ).next_step
-            if deadline is None and verdict.deadline is not None:
-                started = now
-                echo("lab-work: the pool is full; asking again on newer advertisements")
-            deadline = verdict.deadline
-            if verdict.capped:
-                echo("lab-work: --wait-seconds cut to the stored ceiling")
-            if verdict.step is EnumLabUnitWaitStep.READ_CEILING:
+            ).answer
+            seen, reason, deadline = answer.seen, answer.told_reason, answer.deadline
+            for said in answer.said:
+                echo(
+                    _SAID[said].format(
+                        unread=unread,
+                        asked=request.wait_asked,
+                        ceiling=ceiling,
+                        waited=answer.waited_seconds,
+                        reason=reason,
+                        placement=placement.describe(),
+                    )
+                )
+            if answer.ends:
+                return ModelLabUnitPlaceOutcome(placement=placement, step=answer.step)
+            if answer.step is EnumLabUnitWaitStep.READ_CEILING:
                 ceiling, unread = _read_ceiling()
                 ceiling_read = True
-            elif (
-                verdict.step is EnumLabUnitWaitStep.KEEP_WAITING
-                and deadline is not None
-            ):
-                bus.heard.clear()
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(bus.heard.wait(), timeout=deadline - now)
-            elif verdict.step is EnumLabUnitWaitStep.ASK_AGAIN:
-                seen = _readings(caller)
+            elif answer.step is EnumLabUnitWaitStep.ASK_AGAIN:
                 placement = place()
             else:
-                break
-        if verdict.step is EnumLabUnitWaitStep.NOT_WAITING:
-            why = unread or f"--wait-seconds {request.wait_asked}, stored {ceiling}"
-            echo(f"lab-work: not waiting: {why}")
-        elif verdict.step is EnumLabUnitWaitStep.GIVE_UP:
-            echo(
-                f"lab-work: waited {time.monotonic() - started:.0f}s for a place; "
-                f"last reasons: {_last_reasons(placement, request.need_tools)}"
-            )
-        elif placement is not first:
-            echo(placement.describe())
-        return placement
+                bus.heard.clear()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(
+                        bus.heard.wait(), timeout=answer.wait_seconds
+                    )
 
 
-def refused_exit(
-    placement: ModelPlacement,
+def unsent_exit(
+    outcome: ModelLabUnitPlaceOutcome,
     err: Callable[[str], None],
     no_host: int,
     no_advertisement: int,
 ) -> int:
-    """Say that nothing is run and give the command's exit code for the refusal."""
+    """Give the command's exit code for an outcome that is not ``send``, saying why nothing is run."""
+    if outcome.step is EnumLabUnitWaitStep.SHOWN:
+        return 0
     err("lab-work: no pool host can take this unit; not running it anywhere")
-    if placement.refusal and placement.refusal.hosts_unjudged:
-        return no_advertisement
+    refusal = outcome.placement.refusal
+    if outcome.step is not EnumLabUnitWaitStep.GIVE_UP and refusal:
+        return no_advertisement if refusal.hosts_unjudged else no_host
     return no_host
 
 

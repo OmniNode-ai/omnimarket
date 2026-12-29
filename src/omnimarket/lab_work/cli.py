@@ -39,6 +39,7 @@ from omnimarket.lab_work.bus import (
     LabWorkCaller,
     LabWorkHost,
 )
+from omnimarket.models.model_lab_unit_wait import EnumLabUnitWaitStep
 from omnimarket.models.model_lab_unit_wait_setting import ModelLabUnitPlaceRequest
 from omnimarket.nodes.node_lab_placement_compute.handlers import newest_per_host
 from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_unit_wait import (
@@ -54,8 +55,8 @@ from omnimarket.nodes.node_lab_work_unit_effect import (
 )
 from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_unit_wait_effect import (
     HandlerLabUnitWaitEffect,
-    refused_exit,
     report_receipt,
+    unsent_exit,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models import WorkKind
 
@@ -363,18 +364,16 @@ def run_command(
                 )
                 waiter.serving(caller, HandlerNodeLabUnitWait().handle, err, place)
                 asked = {"wait_asked": wait_seconds, "dry_run": dry_run}
-                placement = await waiter.handle(
+                outcome = await waiter.handle(
                     ModelLabUnitPlaceRequest(need_tools=need_tools, **asked)
                 )
-                if not placement.placed:
-                    return refused_exit(
-                        placement, err, EXIT_NO_HOST, EXIT_NO_ADVERTISEMENT
+                if outcome.step is not EnumLabUnitWaitStep.SEND:
+                    return unsent_exit(
+                        outcome, err, EXIT_NO_HOST, EXIT_NO_ADVERTISEMENT
                     )
-                if dry_run:
-                    return 0
                 request = ModelLabWorkUnitRequest(
                     work_unit_id=f"lw-{uuid.uuid4().hex[:16]}",
-                    target_host=placement.host_name,
+                    target_host=outcome.placement.host_name,
                     repo=repo,
                     commit_sha=sha,
                     argv=words,

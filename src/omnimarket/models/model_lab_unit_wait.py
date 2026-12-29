@@ -13,13 +13,25 @@ from pydantic import BaseModel, ConfigDict
 class EnumLabUnitWaitStep(StrEnum):
     """One closed set of the protocol."""
 
-    PROCEED = "proceed"
+    SEND = "send"
+    SHOWN = "shown"
     END = "end"
     READ_CEILING = "read_ceiling"
     NOT_WAITING = "not_waiting"
     KEEP_WAITING = "keep_waiting"
     ASK_AGAIN = "ask_again"
     GIVE_UP = "give_up"
+
+
+class EnumLabUnitWaitSay(StrEnum):
+    """One closed set of the protocol."""
+
+    ASKING_AGAIN = "asking_again"
+    CAPPED = "capped"
+    CEILING_UNREAD = "ceiling_unread"
+    CEILING_NOT_USABLE = "ceiling_not_usable"
+    WAITED = "waited"
+    PLACEMENT = "placement"
 
 
 class ModelLabUnitReading(BaseModel):
@@ -41,6 +53,21 @@ class ModelLabUnitWaitVerdict(BaseModel):
     capped: bool = False
 
 
+class ModelLabUnitWaitAnswer(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    step: EnumLabUnitWaitStep
+    ends: bool
+    deadline: float | None
+    wait_seconds: float
+    seen: tuple[ModelLabUnitReading, ...]
+    told_reason: str
+    waited_seconds: float
+    said: tuple[EnumLabUnitWaitSay, ...]
+
+
 class ModelNodeLabUnitWaitRequest(BaseModel):
     """The declared input of the node."""
 
@@ -56,6 +83,9 @@ class ModelNodeLabUnitWaitRequest(BaseModel):
     ceiling_read: bool
     previous_deadline: float | None
     now: float
+    reasons: str
+    held_reason: str
+    ceiling_unread: bool
 
 
 class ModelNodeLabUnitWaitResult(BaseModel):
@@ -63,4 +93,4 @@ class ModelNodeLabUnitWaitResult(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    next_step: ModelLabUnitWaitVerdict
+    answer: ModelLabUnitWaitAnswer

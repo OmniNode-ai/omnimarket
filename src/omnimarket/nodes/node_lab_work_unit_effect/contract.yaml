@@ -70,7 +70,7 @@ handler_routing:
         name: "HandlerLabUnitWaitEffect"
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_unit_wait_effect"
       input_model: "omnimarket.models.model_lab_unit_wait_setting.ModelLabUnitPlaceRequest"
-      output_model: "omnimarket.models.model_lab_pool_place.ModelPlacement"
+      output_model: "omnimarket.models.model_lab_unit_wait_setting.ModelLabUnitPlaceOutcome"
     - operation: "advertise_host_capacity"
       handler:
         name: "HandlerHostCapacityAdvertiseEffect"

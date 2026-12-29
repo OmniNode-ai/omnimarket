@@ -217,6 +217,8 @@ class Pool:
         #: "failure", "silent", "unreadable".
         self.answer: dict[str, Any] | str = {"status": "completed", "exit_code": 3}
         self.answer_after = 0.0
+        #: Seconds the n-th asking of placement takes (1 is the first), on the test's clock.
+        self.ask_takes: dict[int, float] = {}
         #: Other scripted events: (seconds, action).
         self.actions: list[tuple[float, Callable[[], None]]] = []
         #: The bus of the last run.
@@ -259,11 +261,15 @@ class Pool:
                     if held is None or ad.advertised_at > held:
                         newest[ad.host_name] = ad.advertised_at
                 self.judged.append(newest)
+                if len(self.judged) > 1000:
+                    raise AssertionError("placement is asked without end")
             depth.level = level + 1
             try:
                 return real(handler, request)
             finally:
                 depth.level = level
+                if level == 0:
+                    self.clock.now += self.ask_takes.get(len(self.judged), 0.0)
 
         self.monkeypatch.setattr(HandlerLabPoolPlace, "handle", handle)
 

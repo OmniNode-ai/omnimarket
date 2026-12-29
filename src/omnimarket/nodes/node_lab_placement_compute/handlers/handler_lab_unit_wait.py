@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 from omnimarket.models.model_lab_unit_wait import (
+    EnumLabUnitWaitSay,
     EnumLabUnitWaitStep,
     ModelLabUnitReading,
+    ModelLabUnitWaitAnswer,
     ModelLabUnitWaitVerdict,
     ModelNodeLabUnitWaitRequest,
     ModelNodeLabUnitWaitResult,
@@ -39,8 +41,41 @@ class HandlerNodeLabUnitWait:
             now=request.now,
             newer_reading=newer_reading_value,
         )
-        return ModelNodeLabUnitWaitResult(
+        wait_seconds_value = wait_seconds(
             next_step=next_step_value,
+            now=request.now,
+        )
+        seen_after_value = seen_after(
+            next_step=next_step_value,
+            previous_deadline=request.previous_deadline,
+            seen=request.seen,
+            heard=request.heard,
+        )
+        told_reason_value = told_reason(
+            placed=request.placed,
+            reasons=request.reasons,
+            held_reason=request.held_reason,
+        )
+        waited_seconds_value = waited_seconds(
+            effective_wait=effective_wait_value,
+            previous_deadline=request.previous_deadline,
+            now=request.now,
+        )
+        said_value = said(
+            next_step=next_step_value,
+            previous_deadline=request.previous_deadline,
+            ceiling_unread=request.ceiling_unread,
+        )
+        answer_value = answer(
+            next_step=next_step_value,
+            wait_seconds=wait_seconds_value,
+            seen_after=seen_after_value,
+            told_reason=told_reason_value,
+            waited_seconds=waited_seconds_value,
+            said=said_value,
+        )
+        return ModelNodeLabUnitWaitResult(
+            answer=answer_value,
         )
 
 
@@ -82,12 +117,14 @@ def next_step(
     now: float,
     newer_reading: bool,
 ) -> ModelLabUnitWaitVerdict:
-    """The next step, decided in this order: give up when a deadline exists and now has reached it; proceed when placed; end when wait_asked is None, or dry_run, or refusal is not over_capacity; read_ceiling when ceiling_read is False; not_waiting when effective_wait is None; ask_again when previous_deadline exists and newer_reading; otherwise keep_waiting. The verdict's deadline is previous_deadline whenever one exists, unchanged; when none exists it is now plus effective_wait only for a keep_waiting step, else None. capped is True only when this verdict sets the deadline and effective_wait is below wait_asked."""
+    """The next step, decided in this order: give_up when a deadline exists and now has reached it; when dry_run, shown if placed, else end; send when placed; end when wait_asked is None, or refusal is not over_capacity; read_ceiling when ceiling_read is False; not_waiting when effective_wait is None; ask_again when previous_deadline exists and newer_reading; otherwise keep_waiting. The verdict's deadline is previous_deadline whenever one exists, unchanged; when none exists it is now plus effective_wait only for a keep_waiting step, else None. capped is True only when this verdict sets the deadline and effective_wait is below wait_asked."""
     if previous_deadline is not None and now >= previous_deadline:
         step = EnumLabUnitWaitStep.GIVE_UP
+    elif dry_run:
+        step = EnumLabUnitWaitStep.SHOWN if placed else EnumLabUnitWaitStep.END
     elif placed:
-        step = EnumLabUnitWaitStep.PROCEED
-    elif wait_asked is None or dry_run or refusal != "over_capacity":
+        step = EnumLabUnitWaitStep.SEND
+    elif wait_asked is None or refusal != "over_capacity":
         step = EnumLabUnitWaitStep.END
     elif not ceiling_read:
         step = EnumLabUnitWaitStep.READ_CEILING
@@ -97,19 +134,113 @@ def next_step(
         step = EnumLabUnitWaitStep.ASK_AGAIN
     else:
         step = EnumLabUnitWaitStep.KEEP_WAITING
-
     if previous_deadline is not None:
-        return ModelLabUnitWaitVerdict(
-            step=step, deadline=previous_deadline, capped=False
-        )
+        deadline = previous_deadline
+        capped = False
+    elif step is EnumLabUnitWaitStep.KEEP_WAITING and effective_wait is not None:
+        deadline = now + effective_wait
+        capped = wait_asked is not None and effective_wait < wait_asked
+    else:
+        deadline = None
+        capped = False
+    return ModelLabUnitWaitVerdict(step=step, deadline=deadline, capped=capped)
+
+
+def wait_seconds(
+    next_step: ModelLabUnitWaitVerdict,
+    now: float,
+) -> float:
+    """Seconds to wait before looking again. The verdict's deadline minus now when the verdict's step is keep_waiting and it has a deadline, never below 0.0. Otherwise 0.0."""
     if (
-        step is EnumLabUnitWaitStep.KEEP_WAITING
-        and effective_wait is not None
-        and wait_asked is not None
+        next_step.step is EnumLabUnitWaitStep.KEEP_WAITING
+        and next_step.deadline is not None
     ):
-        return ModelLabUnitWaitVerdict(
-            step=step,
-            deadline=now + effective_wait,
-            capped=effective_wait < wait_asked,
-        )
-    return ModelLabUnitWaitVerdict(step=step, deadline=None, capped=False)
+        return max(0.0, next_step.deadline - now)
+    return 0.0
+
+
+def seen_after(
+    next_step: ModelLabUnitWaitVerdict,
+    previous_deadline: float | None,
+    seen: tuple[ModelLabUnitReading, ...],
+    heard: tuple[ModelLabUnitReading, ...],
+) -> tuple[ModelLabUnitReading, ...]:
+    """The readings to hold as seen from now on: heard when previous_deadline is None or the verdict's step is ask_again, otherwise seen, unchanged."""
+    if previous_deadline is None or next_step.step is EnumLabUnitWaitStep.ASK_AGAIN:
+        return heard
+    return seen
+
+
+def told_reason(
+    placed: bool,
+    reasons: str,
+    held_reason: str,
+) -> str:
+    """The last refusal, the reason that is told and held: held_reason when placed, otherwise reasons."""
+    if placed:
+        return held_reason
+    return reasons
+
+
+def waited_seconds(
+    effective_wait: int | None,
+    previous_deadline: float | None,
+    now: float,
+) -> float:
+    """Seconds waited. 0.0 when previous_deadline or effective_wait is None. Otherwise now minus the start of the wait, where the start is previous_deadline minus effective_wait."""
+    if previous_deadline is None or effective_wait is None:
+        return 0.0
+    return now - (previous_deadline - effective_wait)
+
+
+def said(
+    next_step: ModelLabUnitWaitVerdict,
+    previous_deadline: float | None,
+    ceiling_unread: bool,
+) -> tuple[EnumLabUnitWaitSay, ...]:
+    """What is told now, in this order, each only when its condition holds: asking_again when previous_deadline is None and the verdict has a deadline; capped when the verdict's capped is True; ceiling_unread when the step is not_waiting and ceiling_unread; ceiling_not_usable when the step is not_waiting and not ceiling_unread; waited when the step is give_up; placement when previous_deadline is not None and the step is send or end."""
+    result: list[EnumLabUnitWaitSay] = []
+    if previous_deadline is None and next_step.deadline is not None:
+        result.append(EnumLabUnitWaitSay.ASKING_AGAIN)
+    if next_step.capped:
+        result.append(EnumLabUnitWaitSay.CAPPED)
+    if next_step.step is EnumLabUnitWaitStep.NOT_WAITING and ceiling_unread:
+        result.append(EnumLabUnitWaitSay.CEILING_UNREAD)
+    if next_step.step is EnumLabUnitWaitStep.NOT_WAITING and not ceiling_unread:
+        result.append(EnumLabUnitWaitSay.CEILING_NOT_USABLE)
+    if next_step.step is EnumLabUnitWaitStep.GIVE_UP:
+        result.append(EnumLabUnitWaitSay.WAITED)
+    if previous_deadline is not None and next_step.step in (
+        EnumLabUnitWaitStep.SEND,
+        EnumLabUnitWaitStep.END,
+    ):
+        result.append(EnumLabUnitWaitSay.PLACEMENT)
+    return tuple(result)
+
+
+def answer(
+    next_step: ModelLabUnitWaitVerdict,
+    wait_seconds: float,
+    seen_after: tuple[ModelLabUnitReading, ...],
+    told_reason: str,
+    waited_seconds: float,
+    said: tuple[EnumLabUnitWaitSay, ...],
+) -> ModelLabUnitWaitAnswer:
+    """The answer built from the parameters: step and deadline are the verdict's; wait_seconds, told_reason, waited_seconds and said are the parameters of the same name; seen is seen_after. ends is True when the step is send, shown, end, not_waiting or give_up, else False."""
+    return ModelLabUnitWaitAnswer(
+        step=next_step.step,
+        ends=next_step.step
+        in {
+            EnumLabUnitWaitStep.SEND,
+            EnumLabUnitWaitStep.SHOWN,
+            EnumLabUnitWaitStep.END,
+            EnumLabUnitWaitStep.NOT_WAITING,
+            EnumLabUnitWaitStep.GIVE_UP,
+        },
+        deadline=next_step.deadline,
+        wait_seconds=wait_seconds,
+        seen=seen_after,
+        told_reason=told_reason,
+        waited_seconds=waited_seconds,
+        said=said,
+    )

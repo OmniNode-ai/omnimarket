@@ -6,6 +6,9 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.model_lab_pool_place import ModelPlacement
+from omnimarket.models.model_lab_unit_wait import EnumLabUnitWaitStep
+
 
 class ModelLabUnitWaitSetting(BaseModel):
     """The settings store's longest wait, in whole seconds. No default: an unread or absent value means no waiting."""
@@ -25,4 +28,17 @@ class ModelLabUnitPlaceRequest(BaseModel):
     need_tools: tuple[str, ...]
 
 
-__all__ = ["ModelLabUnitPlaceRequest", "ModelLabUnitWaitSetting"]
+class ModelLabUnitPlaceOutcome(BaseModel):
+    """The last placement and the word of the rule on it. Only ``send`` sends the unit."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    placement: ModelPlacement
+    step: EnumLabUnitWaitStep
+
+
+__all__ = [
+    "ModelLabUnitPlaceOutcome",
+    "ModelLabUnitPlaceRequest",
+    "ModelLabUnitWaitSetting",
+]
