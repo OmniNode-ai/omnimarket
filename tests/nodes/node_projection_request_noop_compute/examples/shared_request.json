@@ -1,0 +1,33 @@
+{
+  "models_path": "node_projection_request_noop_compute/models/model_projection_request_noop_compute.py",
+  "handler_path": "node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
+  "dropped_paths": [
+    "node_projection_request_noop_compute/models/__init__.py",
+    "node_projection_request_noop_compute/models/model_projection_request_noop_compute.py"
+  ],
+  "frame_root": "src/omnimarket/nodes",
+  "moves": [
+    {
+      "path": "src/omnimarket/enums/enum_request_noop.py",
+      "docstring": "Whether a delivery that wrote no row did so by design.",
+      "names": ["EnumRequestNoop"]
+    },
+    {
+      "path": "src/omnimarket/models/model_projection_request_noop.py",
+      "docstring": "Facts of one delivery, and the request and result of the no-op decision.",
+      "names": [
+        "ModelRequestNoopFacts",
+        "ModelProjectionRequestNoopComputeRequest",
+        "ModelProjectionRequestNoopComputeResult"
+      ]
+    }
+  ],
+  "service_protocol": {
+    "path": "src/omnimarket/protocols/protocol_projection_request_noop.py",
+    "docstring": "The service a projection writer asks whether a zero-row delivery was designed.",
+    "name": "ProtocolProjectionRequestNoop",
+    "class_docstring": "One method: the handler's ``handle``.",
+    "handler_class": "HandlerProjectionRequestNoopCompute",
+    "method": "handle"
+  }
+}

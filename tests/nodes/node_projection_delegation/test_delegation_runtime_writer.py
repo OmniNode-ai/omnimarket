@@ -29,6 +29,7 @@ from uuid import UUID, uuid4
 import asyncpg
 import pytest
 import yaml
+from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 
 from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
@@ -145,7 +146,7 @@ class TestOneRuntimeDeliveryWritesTheRow:
             "_connect_standalone_databases",
             connect_fixture_database,
         )
-        writer = DelegationProjectionWriter()
+        writer = DelegationProjectionWriter(ModelONEXContainer())
         try:
             correlation_id = str(uuid4())
             request: dict[str, Any] = {
@@ -213,7 +214,7 @@ class TestOneRuntimeDeliveryWritesTheRow:
         monkeypatch.setattr(
             BaseProjectionRunner, "_connect_standalone_databases", count_pool_opens
         )
-        writer = DelegationProjectionWriter()
+        writer = DelegationProjectionWriter(ModelONEXContainer())
         try:
             correlation_id = str(uuid4())
             request: dict[str, Any] = {

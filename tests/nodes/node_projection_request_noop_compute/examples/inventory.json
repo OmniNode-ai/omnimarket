@@ -1,0 +1,200 @@
+{
+  "note": "Programs wrote the structure, a lab model wrote the body of the one decision, and the lines listed under hand_written_lines are by hand.",
+  "run": [
+    "frame program (node_node_frame_compute) on frame_request.json gives frame_output.json",
+    "move_to_shared.py shared_request.json frame_output.json gives shared_output.json",
+    "write_node_documents.py documents_request.json shared_output.json gives documents_output.json",
+    "--apply <root> writes the files; --check <root> names every file that differs",
+    "the body of request_noop is the function in the model's answer, put in place of the frame's open function"
+  ],
+  "generated_files": [
+    {
+      "file": "src/omnimarket/enums/enum_request_noop.py",
+      "program": "frame program, then move_to_shared.py",
+      "request": "frame_request.json, shared_request.json",
+      "sha256": "cb708e6f67798af44bcaf594feee0588092ba679f5b0d4f5f0ae6c0989c1ae06",
+      "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/models/model_projection_request_noop.py",
+      "program": "frame program, then move_to_shared.py",
+      "request": "frame_request.json, shared_request.json",
+      "sha256": "60e3b52a9c190a89533b53f7151512f166229bbfacff2d51387e3bc82bf7b0c2",
+      "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/__init__.py",
+      "program": "frame program, then move_to_shared.py",
+      "request": "frame_request.json, shared_request.json",
+      "sha256": "352e3fe335f59eae4d644137ff64435aa2844c98e361938b8b741cb3c664f5d4",
+      "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/__init__.py",
+      "program": "frame program, then move_to_shared.py",
+      "request": "frame_request.json, shared_request.json",
+      "sha256": "85f7f6c4d7150f97bfae1cc60b3efdc13cc257826933840e9921b08eefb42ecf",
+      "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
+      "program": "frame program, then move_to_shared.py",
+      "request": "frame_request.json, shared_request.json",
+      "sha256": "d9a6db8655ded426473253817279502d760b8404222f131b779149f3624cf4a0",
+      "hand_lines": 0,
+      "frame_sha256": "30b09065a44b07673139607eb2cd37837aea2cbcda15a568c7aeb9809ea0064f",
+      "named_body": "request_noop"
+    },
+    {
+      "file": "src/omnimarket/protocols/protocol_projection_request_noop.py",
+      "program": "frame program, then move_to_shared.py",
+      "request": "frame_request.json, shared_request.json",
+      "sha256": "c60f153a01b6551521e1cfaf93a4c03c405f5e8ed450561f5270a5d1f1cf371b",
+      "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/contract.yaml",
+      "program": "write_node_documents.py",
+      "request": "documents_request.json",
+      "sha256": "531ee8dd3a2b4df59f6c684d350e9d8b2b4bff76e97e24d88a7fbd07672c9b93",
+      "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/metadata.yaml",
+      "program": "write_node_documents.py",
+      "request": "documents_request.json",
+      "sha256": "cd4a718f41ce857c85b1dc9d62d520d8995cb901437cde4e73485fca3afec634",
+      "hand_lines": 0
+    }
+  ],
+  "programs": [
+    {
+      "program": "frame program",
+      "revision": "a1ec7cdf5092a81f17922cdd561354c918534ed4",
+      "request_sha256": "56523e93966664be821fc843ee0181149b7d2db95d501da3f4349560ae0c7f01",
+      "output_sha256": "4305d557d4cec0d839837dc037431c0d217dd4df956cd0e5e7e261b25badb910"
+    },
+    {
+      "program": "move_to_shared.py",
+      "revision": "the commit holding this file",
+      "request_sha256": "09f244d47b8427107b26d35a491d212530a4af4700e8165fd03c3a5706637792",
+      "output_sha256": "79790a9322805078d91a9f5c2bb4a7a1419d84f9294b2b82c7ab68de5db0472c",
+      "program_sha256": "091b6182684504581cdee0fb8268e2d895281df4e2eda300be0f89605dd0c797"
+    },
+    {
+      "program": "write_node_documents.py",
+      "revision": "the commit holding this file",
+      "request_sha256": "5b4f4919b3f0fa26971d1fc728a0390a09149b6453a69cde181ca70ca8ad8f14",
+      "output_sha256": "f487f17e03baa77e77771122378aed22b1008de0579fbb8b36c3a130c5d9cf20",
+      "program_sha256": "6342487c7d9ca4182e66c0832c2d89ab21530c58fac578e27a0cd58d33b295f0"
+    }
+  ],
+  "hand_written": [
+    {
+      "file": "move_to_shared.py",
+      "lines": 239,
+      "why": "a program; holds no value of the node"
+    },
+    {
+      "file": "write_node_documents.py",
+      "lines": 333,
+      "why": "a program; holds no value of the node"
+    },
+    {
+      "file": "shared_request.json",
+      "lines": 33,
+      "why": "destinations, names and docstrings"
+    },
+    {
+      "file": "documents_request.json",
+      "lines": 62,
+      "why": "every contract and metadata value not read from the frame"
+    },
+    {
+      "file": "frame_request.json",
+      "lines": 6,
+      "why": "the Protocol and the written rule, from the earlier change"
+    },
+    {
+      "file": "inventory.json",
+      "lines": "all",
+      "why": "this inventory"
+    },
+    {
+      "file": "the frozen decision and runtime entry tests and their duration entries",
+      "lines": "not structure",
+      "why": "checks written apart from the structure; no program above writes them"
+    }
+  ],
+  "left_out": {
+    "node_contract_serialize_compute": "its document holds a metadata block and advanced_features (retry and breaker numbers) and no input_model, output_model or handler, so nothing of it would survive"
+  },
+  "open": [
+    "the count in the running factory"
+  ],
+  "decision": {
+    "function": "request_noop",
+    "written_by": "a lab model",
+    "tries": 1,
+    "repairs": 0,
+    "question_sha256": "df4c0737d2a43541f02dbdf131b234994098847a51757d50343bf99da62de574",
+    "answer_sha256": "572d07d4c520c39b4714753f90ea1873aa682dbc2530fe2510b5dff5b91ab1de",
+    "tokens_in": 840,
+    "tokens_out": 294,
+    "expected_answer_tokens": 305,
+    "size_limit": "unknown",
+    "lines": "63-72"
+  },
+  "hand_written_lines": [
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/cloud_run_prompt_store.py",
+      "lines": "16,31-34,84-85,90,103,135-138,140,143-156",
+      "why": "the store says whether it kept the prompt; the capture returns the facts it computes; the tenant hold moved out"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "5,9-15,23-26,37-43,48-52,75-90,98-101,112,149-187",
+      "why": "one slot per delivery; the tenant hold moved here from the helper module; the runner leaves the facts in it; the writer takes the container, asks the service and writes the reason"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
+      "lines": "6-8,16-30,74-158",
+      "why": "the provider plugin, which holds no rule, its imports and the lookup key; added after the frame"
+    },
+    {
+      "file": "pyproject.toml",
+      "lines": "1489,2122-2123",
+      "why": "the node's and the plugin's entry points"
+    },
+    {
+      "file": "tests/chains/test_event_chain_gate_projection_write.py",
+      "lines": "183,533",
+      "why": "a real container instead of none"
+    },
+    {
+      "file": "tests/nodes/node_projection_delegation/test_delegation_runtime_writer.py",
+      "lines": "32,149,217",
+      "why": "a real container at construction"
+    },
+    {
+      "file": "tests/unit/nodes/node_projection_delegation/test_boundary_failure_ack_omn27557.py",
+      "lines": "19,109,128,169",
+      "why": "a real container at construction"
+    },
+    {
+      "file": "tests/nodes/node_projection_request_noop_compute/test_request_noop_runtime_entry_builder.py",
+      "lines": "1-451",
+      "why": "more deliveries, written by the builder of the caller"
+    },
+    {
+      "file": "contracts/OMN-28681.yaml",
+      "lines": "8-9,49-59",
+      "why": "summary and one evidence item"
+    },
+    {
+      "file": "tests/ci/test_projection_handlers_runtime_keys.py",
+      "lines": "22,271-274",
+      "why": "a real container at construction of the delegation writer; every assertion unchanged"
+    }
+  ]
+}

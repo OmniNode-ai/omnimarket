@@ -180,6 +180,7 @@ from uuid import uuid4
 
 import psycopg2
 import pytest
+from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 from omnibase_core.models.contracts.subcontracts.model_event_bus_subcontract import (
     ModelEventBusSubcontract,
 )
@@ -529,7 +530,7 @@ async def _run_projection_chain(
                 local_node_names=frozenset({contract.name})
             ),
             event_bus=bus,
-            container=None,
+            container=ModelONEXContainer(),
             # The REAL checked-in topology. A contract that declares db_io is
             # refused outright without one.
             topology=load_topology_profile("local"),
