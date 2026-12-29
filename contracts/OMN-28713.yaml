@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28713
+title: "A whole lab test run takes its default time and memory from its host's end records"
+summary: >-
+  A host writes one end record for each whole test run (its duration, and the memory peak its lane guard printed) and
+  computes the default time and memory of the next one from them, between the floors and ceilings the node contract
+  declares. The other criteria of the ticket are not listed here.
+delivers: [AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28713-default-limits:
+      - label: AC3
+        criterion_hash: "sha256:d9417402b0e0cfde9de4a0005f0a8cd369f56e96a1ae870518c9d222c9dc60bb"
+        proposed_by: "lane=q-limits28713-1600"
+requirements:
+  - id: req-omn28713-default-limits
+    statement: The default time and memory of a whole lab test run come from its host's end records.
+    acceptance:
+      - id: AC3
+        statement: "AC3: isolated: the default time and memory limits of a whole lab test run are computed from the measured end records of its host -- falsifier: uv run pytest tests/nodes/test_lab_test_run_default_limits_omn28713.py -q fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: Run the default limits tests.
+    command: uv run --frozen pytest tests/nodes/test_lab_test_run_default_limits_omn28713.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28713-default-limits
+    description: >-
+      The handler computes time and memory from records between declared floors and ceilings, a stated limit is kept,
+      and the runner writes a record for each whole run and uses them for the next. Fails at the merge base.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/test_lab_test_run_default_limits_omn28713.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28713-limits-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's runner
+      computes the limits of a unit with the default limits handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_work_unit_effect/protocols/local_shell_work_runner.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'HandlerTestRunDefaultLimits().handle' > /dev/null"
+        cwd: .
+  - id: dod-omn28713-limits-integration-proof
+    description: Run the default limits tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28713 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/test_lab_test_run_default_limits_omn28713.py -q -n 0 --no-cov -p no:cacheprovider'
+        cwd: .

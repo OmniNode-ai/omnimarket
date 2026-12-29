@@ -395,9 +395,7 @@ class LabWorkHost:
         self.running += 1
         started = time.monotonic()
         now = self._clock()
-        self._held[index] = ModelLabWorkHeldUnit(
-            request.work_unit_id, now, float(request.timeout_seconds), now
-        )
+        self._held[index] = HandlerLabWorkUnitEffect.held_unit(request, now)
         try:
             receipt = await self._work.handle(request)
         except (
@@ -577,7 +575,7 @@ class LabWorkCaller:
             asyncio.get_running_loop().create_future()
         )
         self._pending[envelope.envelope_id] = future
-        wait = request.timeout_seconds + self._slack
+        wait = HandlerLabWorkUnitEffect.wait_seconds(request) + self._slack
         try:
             await self._bus.publish(
                 self._topics.command,

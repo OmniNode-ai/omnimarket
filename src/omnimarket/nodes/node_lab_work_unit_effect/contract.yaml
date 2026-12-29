@@ -149,6 +149,24 @@ test_run:
     key: LAB_TEST_RUN_FILE_ENTRY_BUDGET
   budget_poll_seconds: 2
   budget_exceeded_reason: file-entry-budget-exceeded
+  # The default time and memory of a whole test run, computed from the end records this host wrote for the whole runs
+  # before it (OMN-28713): the longest and the largest of the newest records_used, plus headroom_percent. The first two
+  # pairs are the floor and the ceiling; with fewer than records_min records the floor stands. A stated limit is kept:
+  # a request or guard word holding exactly the floor is the default, since timeout_seconds and mem_bytes are the
+  # request's and the lane guard's own defaults.
+  default_limits:
+    timeout_seconds: 1800
+    max_timeout_seconds: 3600
+    mem_bytes: 8589934592
+    max_mem_bytes: 17179869184
+    headroom_percent: 25
+    records_min: 5
+    records_used: 20
+    records_folder: test-run-records
+    test_path_root: tests
+    narrowing_options: ["-k", "--lf", "--last-failed"]
+    guard_mem_flag: "--mem-bytes"
+    log_tail_bytes: 65536
 # Which volume past its disk mark refuses which unit (OMN-28167). A host past its page mark used to refuse every unit,
 # whichever volume was marked. The serve process now reads, per beat, whether any marked volume holds a folder a unit
 # writes: its work root and these subfolders of it, these folders under HOME, these fixed folders, and the folders these

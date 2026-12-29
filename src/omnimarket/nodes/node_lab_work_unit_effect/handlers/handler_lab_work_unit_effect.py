@@ -40,18 +40,22 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import pwd
 import socket
+from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
+import yaml
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 
 from omnimarket.handlers.delegation_scenario_settings import (
     ProtocolSettingStore,
     SecretStoreSettingsReader,
 )
+from omnimarket.models.model_lab_work_held_unit import ModelLabWorkHeldUnit
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output import (
     ModelLabWorkOutputCut,
     ModelLabWorkOutputCutRequest,
@@ -66,6 +70,12 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
     split_env_prefix,
+)
+from omnimarket.nodes.node_lab_work_unit_effect.models.model_test_run_limits import (
+    ModelTestRunLimits,
+    ModelTestRunLimitsPolicy,
+    ModelTestRunLimitsRequest,
+    ModelTestRunRecord,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
     LocalShellLabWorkExecutor,
@@ -150,6 +160,7 @@ class HandlerLabWorkUnitEffect:
         allowed_owners: frozenset[str] = DEFAULT_ALLOWED_OWNERS,
         allowed_executables: frozenset[str] = DEFAULT_ALLOWED_EXECUTABLES,
         settings_store: ProtocolSettingStore = _STORE_READER,
+        records_root: Path | None = None,
     ) -> None:
         # The pool name comes from the serve command line (a deployment fact);
         # a bare construction falls back to this machine's short host name.
@@ -158,6 +169,8 @@ class HandlerLabWorkUnitEffect:
         self._owners = allowed_owners
         self._executables = allowed_executables
         self._settings_store = settings_store
+        #: Where this host keeps the end records of its whole test runs; None keeps none.
+        self._records_root = records_root
 
     @classmethod
     def serving(
@@ -176,6 +189,7 @@ class HandlerLabWorkUnitEffect:
             LocalShellLabWorkExecutor(work_root, ceiling=cls.producer_ceiling(bus)),
             allowed_owners=frozenset(allowed_owners),
             allowed_executables=frozenset(allowed_executables),
+            records_root=work_root,
         )
 
     @staticmethod
@@ -224,6 +238,38 @@ class HandlerLabWorkUnitEffect:
             return refusal
         if not self._is_test_run(request):
             return await asyncio.to_thread(self._runner.run, request, self._host)
+        policy = HandlerLabWorkUnitEffect.limits_policy()
+        folder = (
+            None
+            if self._records_root is None
+            else self._records_root / policy.records_folder
+        )
+        limits = self.default_limits(
+            ModelTestRunLimitsRequest(
+                argv=request.argv,
+                timeout_seconds=request.timeout_seconds,
+                records=[] if folder is None else self._read_records(folder),
+                policy=policy,
+            )
+        )
+        asked = request.model_copy(
+            update={"argv": limits.argv, "timeout_seconds": limits.timeout_seconds}
+        )
+        receipt = await self._run_test(asked)
+        if folder is not None and limits.whole_run:
+            self._write_record(folder, receipt, policy)
+        if not limits.records_used:
+            return receipt
+        note = (
+            f"default limits from {limits.records_used} end records: "
+            f"timeout {limits.timeout_seconds}s, memory {limits.mem_bytes} bytes"
+        )
+        detail = "; ".join(part for part in (receipt.detail, note) if part)
+        return receipt.model_copy(update={"detail": self.bounded_detail(detail)})
+
+    async def _run_test(
+        self, request: ModelLabWorkUnitRequest
+    ) -> ModelLabWorkUnitReceipt:
         budget = await self._stored_budget()
         if budget is None:
             receipt = await asyncio.to_thread(self._runner.run, request, self._host)
@@ -236,6 +282,152 @@ class HandlerLabWorkUnitEffect:
         return await asyncio.to_thread(
             self._runner.run, request, self._host, file_entry_budget=budget
         )
+
+    @staticmethod
+    def limits_policy() -> ModelTestRunLimitsPolicy:
+        """The floors, ceilings and rule the node contract declares (OMN-28713)."""
+        contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
+        data = yaml.safe_load(contract.read_text(encoding="utf-8"))
+        return ModelTestRunLimitsPolicy.model_validate(
+            data["test_run"]["default_limits"]
+        )
+
+    @classmethod
+    def default_limits(cls, request: ModelTestRunLimitsRequest) -> ModelTestRunLimits:
+        """The time and memory a unit gets (OMN-28713): a whole test run's defaults
+        come from the longest and largest of its host's newest end records, never
+        below the declared default nor above its ceiling; a stated limit is kept."""
+        policy = request.policy
+        whole = cls.is_whole_run(request.argv, policy)
+        used = list(request.records[-policy.records_used :]) if whole else []
+        if len(used) < policy.records_min:
+            used = []
+        longest = max((r.duration_seconds for r in used), default=0.0)
+        peak = max((r.mem_peak_bytes or 0 for r in used), default=0)
+        share = (100 + policy.headroom_percent) / 100
+        timeout = request.timeout_seconds
+        if used and timeout == policy.timeout_seconds:
+            minutes = math.ceil(longest * share / 60)
+            timeout = min(policy.max_timeout_seconds, max(timeout, minutes * 60))
+        gib = math.ceil(peak * share / 1024**3)
+        mem = min(policy.max_mem_bytes, max(policy.mem_bytes, gib * 1024**3))
+        # Only the guard's own words, before its "--", and only its default.
+        argv = list(request.argv)
+        guard = argv[: argv.index("--")] if "--" in argv else []
+        for index, word in enumerate(guard[:-1]):
+            if word == policy.guard_mem_flag and argv[index + 1] == str(
+                policy.mem_bytes
+            ):
+                argv[index + 1] = str(mem)
+        return ModelTestRunLimits(
+            whole_run=whole,
+            timeout_seconds=timeout,
+            mem_bytes=mem,
+            argv=argv,
+            records_used=len(used),
+        )
+
+    @staticmethod
+    def is_whole_run(argv: list[str], policy: ModelTestRunLimitsPolicy) -> bool:
+        """pytest over whole folders of the test root, with nothing that narrows it."""
+        names = [PurePosixPath(word).name for word in argv]
+        if "pytest" not in names:
+            return False
+        rest = argv[names.index("pytest") + 1 :]
+        root = policy.test_path_root
+        paths = [w for w in rest if w == root or w.startswith(f"{root}/")]
+        if not paths or any(p.endswith(".py") or "::" in p for p in paths):
+            return False
+        return not any(
+            word.startswith(option)
+            for word in rest
+            for option in policy.narrowing_options
+        )
+
+    @classmethod
+    def wait_seconds(cls, request: ModelLabWorkUnitRequest) -> int:
+        """The longest the addressed host may run this unit: what its caller waits."""
+        policy = cls.limits_policy()
+        if request.timeout_seconds == policy.timeout_seconds and cls.is_whole_run(
+            request.argv, policy
+        ):
+            return policy.max_timeout_seconds
+        return request.timeout_seconds
+
+    @classmethod
+    def held_unit(
+        cls, request: ModelLabWorkUnitRequest, now: float
+    ) -> ModelLabWorkHeldUnit:
+        """The unit a serve process holds, with the time its host may give it."""
+        return ModelLabWorkHeldUnit(
+            request.work_unit_id, now, float(cls.wait_seconds(request)), now
+        )
+
+    @staticmethod
+    def mem_peak_from_log(text: str) -> int | None:
+        """The memory peak on the lane guard's last end line."""
+        for line in reversed(text.splitlines()):
+            if line.startswith("LANE-GUARD-END "):
+                try:
+                    peak = json.loads(line.split(" ", 1)[1])["mem_peak_bytes"]
+                except (ValueError, KeyError, TypeError):
+                    return None
+                return peak if isinstance(peak, int) else None
+        return None
+
+    @staticmethod
+    def _by_age(folder: Path) -> list[Path]:
+        """The record files, oldest first; one another unit just removed sorts first."""
+
+        def age(path: Path) -> tuple[float, str]:
+            try:
+                return path.stat().st_mtime, path.name
+            except OSError:
+                return 0.0, path.name
+
+        return sorted(folder.glob("*.json"), key=age)
+
+    @classmethod
+    def _read_records(cls, folder: Path) -> list[ModelTestRunRecord]:
+        records = []
+        for path in cls._by_age(folder):
+            try:
+                records.append(
+                    ModelTestRunRecord.model_validate_json(path.read_bytes())
+                )
+            except (OSError, ValueError):
+                continue
+        return records
+
+    @classmethod
+    def _write_record(
+        cls,
+        folder: Path,
+        receipt: ModelLabWorkUnitReceipt,
+        policy: ModelTestRunLimitsPolicy,
+    ) -> None:
+        """One end record of a whole run that ran to its end or its time limit,
+        and no more of them than are read. A failed write never fails the unit."""
+        ran = (EnumLabWorkUnitStatus.COMPLETED, EnumLabWorkUnitStatus.TIMED_OUT)
+        if receipt.status not in ran:
+            return
+        try:
+            with Path(receipt.log_path).open("rb") as handle:
+                size = handle.seek(0, 2)
+                handle.seek(max(0, size - policy.log_tail_bytes))
+                tail = handle.read().decode("utf-8", errors="replace")
+            record = ModelTestRunRecord(
+                duration_seconds=receipt.duration_seconds,
+                mem_peak_bytes=cls.mem_peak_from_log(tail),
+            )
+            folder.mkdir(parents=True, exist_ok=True)
+            held = folder / f".{receipt.work_unit_id}.tmp"
+            held.write_text(record.model_dump_json(), encoding="utf-8")
+            held.replace(folder / f"{receipt.work_unit_id}.json")
+            for old in cls._by_age(folder)[: -policy.records_used]:
+                old.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("test run end record not written: %s", type(exc).__name__)
 
     @staticmethod
     def _is_test_run(request: ModelLabWorkUnitRequest) -> bool:
