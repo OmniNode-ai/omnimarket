@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-17541
 title: "The lab lane refresh rides the runtime tick with a contract-declared window, retry policy and a ground-state line"
 summary: "node_lane_mirror_refresh_scheduled_effect subscribes to the existing runtime tick, emits the lane mirror refresh command once per lane per schedule day inside its contract's schedule block, recovers a missed run from the projection receipts, applies the retry rules and builds the per-lane ground-state line with its three alarms. It does not edit morning-ground-state.js, so the before/after report diff and the staging pin read are not delivered here."
-delivers: [AC9]
+delivers: [AC9, AC10]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +22,8 @@ requirements:
         statement: "AC7: the ground-state line alarms on a receipt older than 26 hours, a state other than GATED_OK or NO_MOVE, and identity drift -- falsifier: the three test_line_alarms tests"
       - id: AC9
         statement: "AC9: isolated: the scheduled lane refresh tick has its declared read binding, and a tick without it fails with one named reason -- falsifier: uv run pytest tests/nodes/node_stability_lane_refresh_effect/test_tick_read_binding_omn17541.py -q fails at the merge base and passes on the change"
+      - id: AC10
+        statement: "AC10: isolated: a migration creates the lane_mirror_receipts table the lane refresh tick reads, applied by the declared migration path -- falsifier: uv run pytest tests/unit/test_lane_mirror_receipts_migration_omn17541.py -q fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The schedule tests pass at the pushed head.
@@ -63,10 +65,18 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_stability_lane_refresh_effect/test_tick_read_binding_omn17541.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn17541-receipts-migration
+    description: 'The node owns the migration that creates the receipts table, declares the table in its contract, and the tick reads it in the declared schema.'
+    source: manual
+    binds_ac: [AC10]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/test_lane_mirror_receipts_migration_omn17541.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn17541-integration-proof
     description: On a lab host, at the pushed sha, the node's tests run through the lab work unit. It binds no acceptance criterion; the Lab line of the PR carries the reading.
     source: manual
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-17541 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_mirror_refresh_scheduled_effect tests/nodes/node_stability_lane_refresh_effect/test_tick_read_binding_omn17541.py -q --no-cov -n 0 -p no:randomly
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-17541 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_mirror_refresh_scheduled_effect tests/nodes/node_stability_lane_refresh_effect/test_tick_read_binding_omn17541.py tests/unit/test_lane_mirror_receipts_migration_omn17541.py -q --no-cov -n 0 -p no:randomly

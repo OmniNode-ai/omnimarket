@@ -114,6 +114,27 @@ def test_without_a_binding_every_cause_fails_with_the_one_named_reason(
     assert str(raised.value).startswith(f"{REASON}: ")
 
 
+def test_a_null_reference_takes_the_setting_back_to_the_runtime_binding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A record is never emptied by a removal, so null is how the setting is taken back.
+    class _Binding:
+        def resolve_database_url(self) -> str:
+            return "postgresql://u:p@h:5432/runtime"
+
+    monkeypatch.setattr(mod, "resolve_projection_read_binding", _Binding)
+    reader = mod.open_projection_reader(
+        store=_Store({NODE: {"read_database_ref": None}})
+    )
+    assert type(reader).__name__ == "PostgresReadDatabaseAdapter"
+
+
+def test_a_null_reference_with_no_runtime_binding_fails_with_the_named_reason() -> None:
+    with pytest.raises(mod.LaneReceiptBindingError) as raised:
+        mod.open_projection_reader(store=_Store({NODE: {"read_database_ref": None}}))
+    assert raised.value.reason == REASON
+
+
 def test_a_tick_without_a_binding_names_the_reason_in_the_error_the_runtime_logs() -> (
     None
 ):

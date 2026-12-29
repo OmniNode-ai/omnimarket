@@ -19,6 +19,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from importlib.resources import files
 from typing import Any
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -212,6 +213,8 @@ def open_projection_reader(
                 store=store,
             )
         except NodeOverlayNotFoundError:
+            document = None
+        if document is None or document.read_database_ref is None:
             binding = resolve_projection_read_binding()
             url = None if binding is None else binding.resolve_database_url()
         else:
@@ -231,6 +234,29 @@ def open_projection_reader(
             f"set the settings store key {setting}, or give this runtime a "
             "projection read binding",
         )
+    contract = _load_contract()
+    receipts_table = contract["schedule"]["receipts_table"]
+    schema = next(
+        entry["schema"]
+        for entry in contract["db_io"]["db_tables"]
+        if entry["name"] == receipts_table
+    )
+    parts = urlsplit(url)
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key != "options"
+    ]
+    query.append(("options", f"-csearch_path={schema}"))
+    url = urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            parts.path,
+            urlencode(query, quote_via=quote),
+            parts.fragment,
+        )
+    )
     return PostgresReadDatabaseAdapter(url, tenant_id=None)
 
 
