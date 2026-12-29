@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC63: a delegation that runs in its caller's own process reads the customer-slot reserve from the
-  lane's snapshot store and names a slot outside it.
-delivers: ["AC63"]
+  This change delivers AC130: a test unit that writes only to a volume under its disk mark is not refused because a
+  different volume of the host is over its mark.
+delivers: ["AC130"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -33,6 +33,26 @@ context:
         criterion_hash: 'sha256:c2d26173196106bd175b4a79d51cb65c43cc0187d6e0c98a29541f32a48f48cd'
         accepted_by: 'lane=q-rd9254-1955'
         accepted_at: '2026-12-27T23:44:15Z'
+    dod-omn28167-drain-every-lane:
+      - label: AC120
+        criterion_hash: 'sha256:8f5cc481c3018633026032c2ec3820fcc7e7a4f7e2881a8c6dc7d67a22c6ea8f'
+        accepted_by: 'lane=q-rd9514-2032'
+        accepted_at: '2026-12-28T21:43:20Z'
+    dod-omn28167-trim-consent:
+      - label: AC76
+        criterion_hash: 'sha256:120dc458213f86053f2bfd56790f9fa316e1b9f7d571e400d4a63d182756d692'
+        accepted_by: 'lane=q-fwreada9306-0741'
+        accepted_at: '2026-12-28T03:08:28Z'
+    dod-omn28167-disk-mark-per-volume:
+      - label: AC130
+        criterion_hash: 'sha256:3e139ff0cf39352fa9d534d705cfd03103a4c1389ec3bd7da16f3ecf17731422'
+        proposed_by: 'lane=q-diskmark28167-0342'
+        accepted_by: 'lane=q-rd9565-0621'
+        accepted_at: '2026-12-29T06:56:23Z'
+    dod-omn28167-lab-uv-python-dir:
+      - label: AC128
+        criterion_hash: "sha256:f4fcbf949a7486393bb6fd2e238c12fbbf3e5c529c84cb48209b30325b2900af"
+        proposed_by: "lane=q-uvpython28167-0336"
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
@@ -130,6 +150,26 @@ requirements:
     acceptance:
       - id: "AC62"
         statement: "AC62: isolated: node_gpu_power_caps_effect takes each card's limit from the settings record gpu_power_limits, over any number the units file carries, and refuses a card with no stored limit before any write -- falsifier: uv run pytest tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-drain-reaches-every-lane"
+    statement: "A drain reaches every serve of a host, whichever bus lane that serve listens on."
+    acceptance:
+      - id: "AC120"
+        statement: "AC120: isolated: with a host whose serves listen on two bus lanes, one drain writes the mark to every lane the drain overlay declares, and a lane that does not read the mark ends drain_readback_failed and never reads SAFE -- falsifier: `uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q`"
+  - id: "req-omn28167-trim-consent"
+    statement: "A trim class on a consented root is not refused as a plain delete."
+    acceptance:
+      - id: "AC76"
+        statement: "AC76: isolated: a trim class on a root the archive consent names runs, and a class on that root that removes an entry without archiving is still refused -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_consent_omn28167.py -q --no-cov -p no:randomly in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-disk-mark-per-volume"
+    statement: "A volume past its disk mark refuses only the units that write to it."
+    acceptance:
+      - id: "AC130"
+        statement: "AC130: isolated: a test unit that writes only to a volume under its disk mark is not refused because a different volume of the host is over its mark -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect/test_disk_mark_volume_omn28167.py -q fails at the merge base, where one marked volume refuses the whole host, and passes on the change"
+  - id: "req-omn28167-lab-uv-python-dir"
+    statement: "Every lab command uses the host account's uv Python directory even when it changes home."
+    acceptance:
+      - id: "AC128"
+        statement: "AC128: isolated: every lab work unit sets UV_PYTHON_INSTALL_DIR to the host's real uv Python folder, so a command that runs under a temporary HOME cannot rewrite the Python version links -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect/test_uv_python_install_dir_omn28167.py -q fails at the merge base, where the unit sets no such variable, and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -150,7 +190,8 @@ dod_evidence:
   - id: "dod-omn28167-backup-must-succeed"
     description: >-
       A required CronJob that is stale, never succeeded or absent alarms once; a recent success and a new CronJob not
-      yet due read OK; an unreadable answer is never OK; the real adapter reads one CronJob. All fail at the merge base.
+      yet due read OK. A running database with no required job and no exemption alarms, as does a namespace or workload
+      list that cannot be read; an unreadable answer is never OK.
     source: "manual"
     binds_ac: ["AC17"]
     checks:
@@ -324,6 +365,7 @@ dod_evidence:
           tests/unit/delegation/test_routing_overlay_store_first.py
           tests/nodes/node_delegate_skill_orchestrator/test_late_answer_kept_omn28167.py
           tests/nodes/node_lab_alarm/test_lab_alarm_k3s_datastore.py
+          tests/nodes/node_lab_alarm/test_lab_alarm_failed_jobs.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_slice.py
           tests/nodes/node_failure_alarm_router_effect/test_host_unit_restarts_omn28167.py tests/nodes/node_host_installer_net_units/test_host_net_units_card_budget_omn28167.py
           tests/nodes/node_host_installer_net_units/test_host_net_units_service_dropin_omn28167.py
@@ -368,4 +410,43 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-drain-every-lane"
+    description: >-
+      Two buses carry two serves of one host: a drain marks both when the second lane is declared, and a lane that takes
+      no mark fails the command. The overlay key does not exist at the merge base.
+    source: "manual"
+    binds_ac: ["AC120"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-trim-consent"
+    description: "A trim class on a consented root is not refused as a plain delete."
+    source: "manual"
+    binds_ac: ["AC76"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_consent_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-disk-mark-per-volume"
+    description: >-
+      A host whose marked volume holds no unit folder takes a test unit; one whose work root, home or cache folder is on
+      the marked volume, whose volume cannot be read, or whose serve process says nothing is refused, as is a unit that
+      needs docker or claude. At the merge base the first is refused.
+    source: "manual"
+    binds_ac: ["AC130"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_work_unit_effect/test_disk_mark_volume_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-lab-uv-python-dir"
+    description: >-
+      A child process receives the host's declared uv Python directory for every kind of work unit,
+      including a command that supplies a temporary home and a different install directory.
+    source: "manual"
+    binds_ac: ["AC128"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_work_unit_effect/test_uv_python_install_dir_omn28167.py -q"
         cwd: "."

@@ -31,6 +31,11 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
 
+#: The box of a tab.
+_TOP_LEFT, _TOP_RIGHT, _LOW_LEFT, _LOW_RIGHT, _ACROSS, _DOWN = tuple(
+    tui_design().drawing.box_round
+)
+
 
 def sections() -> tuple[str, ...]:
     """The tabs, in order, from tui_design.yaml, the only list of them (OMN-26689
@@ -170,8 +175,8 @@ class TabBar(Horizontal):
             fill = ""
             lead = " " * self.GAP if at == 0 else ""
             top, middle, under = (Text(lead, no_wrap=True) for _ in range(3))
-            top.append("\u256d" + "\u2500" * len(inside) + "\u256e", style=edge)
-            middle.append("\u2502", style=edge)
+            top.append(_TOP_LEFT + _ACROSS * len(inside) + _TOP_RIGHT, style=edge)
+            middle.append(_DOWN, style=edge)
             middle.append(pad, style=fill.strip())
             middle.append(
                 label,
@@ -182,8 +187,8 @@ class TabBar(Horizontal):
                 ),
             )
             middle.append(pad, style=fill.strip())
-            middle.append("\u2502", style=edge)
-            under.append("\u2570" + "\u2500" * len(inside) + "\u256f", style=edge)
+            middle.append(_DOWN, style=edge)
+            under.append(_LOW_LEFT + _ACROSS * len(inside) + _LOW_RIGHT, style=edge)
             for row in (top, middle, under):
                 row.append(" " * self.GAP)
             used += middle.cell_len

@@ -238,6 +238,16 @@ externally_consumed_topics:
   - onex.evt.omnimarket.event-emit-completed.v1
   - onex.evt.omnimarket.event-emit-failed.v1
 
+# OMN-18925: a delegation terminal that a process under a test runner sends is declared synthetic before it is spooled,
+# so a run a test starts is counted as test traffic with no flag from the test. The signals are environment names, never
+# an imported module. A declared organic, shadow or synthetic class is kept. The terminals are the delegate skill
+# node's own, read from its contract.
+test_run_provenance:
+  environment_signals: [PYTEST_CURRENT_TEST, ONEX_TEST_CONTEXT]
+  terminals: [delegate_skill_completed, delegate_skill_failed]
+  traffic_class: synthetic
+  source_surface: test_run
+
 envelope_enrichment:
   # OMN-16048 ruled REPLICATE: the fields below and the partition-key
   # computation are WIRE CONTRACT, reproduced byte-for-byte from the legacy
@@ -380,7 +390,16 @@ env_dependencies:
       this setting; only the publish attempt is skipped.
   ONEX_EMIT_EFFECT_SPOOL_DIR:
     required: false
-    description: "Override the spool directory. Default: $XDG_RUNTIME_DIR/onex/event-emit-effect-spool, else /tmp/onex-event-emit-effect-spool. A default folder is for its owner only (folder 0700, files 0600); a folder set here is used as it is."
+    description: "Override the spool directory. Default: $XDG_RUNTIME_DIR/onex/event-emit-effect-spool, else /tmp/onex-event-emit-effect-spool. A default folder is for its owner only (folder 0700, files 0600); a folder set here is used as it is. In a process that pytest started, or a child of one, this or an injected spool folder is required: without one the handler refuses as emit-test-spool-refused and stores and publishes nothing."
+    default: ""
+  PYTEST_VERSION:
+    required: false
+    default: ""
+    description: "Set by pytest for its whole session and inherited by child processes. When it or PYTEST_CURRENT_TEST is set, a spool folder must be declared."
+  PYTEST_CURRENT_TEST:
+    required: false
+    default: ""
+    description: "Set by pytest while one test runs. Read for the same refusal as PYTEST_VERSION."
 
 topics:
   alarm_delivery_requested: onex.cmd.omnimarket.lab-alarm-delivery-requested.v1

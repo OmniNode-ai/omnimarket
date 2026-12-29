@@ -65,10 +65,10 @@ descriptor:
 inputs:
   operation:
     type: str
-    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria, replace_criterion, remove_criterion, search or list_comments"
+    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria, replace_criterion, remove_criterion, search, list_comments or read_first_text"
     required: false
     default: "create"
-    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "replace_criterion", "remove_criterion", "search", "list_comments"]
+    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "replace_criterion", "remove_criterion", "search", "list_comments", "read_first_text"]
   title:
     type: str
     description: "Ticket title (create)"

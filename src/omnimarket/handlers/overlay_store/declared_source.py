@@ -101,13 +101,13 @@ class LaneStore:
 
 
 def resolve_lane_overlay_store(
-    environ: Mapping[str, str], *, files: bool = False
+    environ: Mapping[str, str], *, files: bool = False, own_reader: bool = False
 ) -> LaneStore | None:
     """The lane's snapshot store, or ``None`` when a store is declared or no searched root names the loader's overlay.
 
     ``files=False`` searches the roots the process declares. ``files=True`` searches every root ``onex settings get``
     searches, the host's store root and overlay clones among them, which a lab host that declares no root needs
-    (OMN-18925).
+    (OMN-18925). ``own_reader=True`` builds a reader that nothing else holds, so its first read listens (OMN-28660).
     """
     if environ.get(KIND_INPUT, "").strip():
         return None
@@ -130,7 +130,8 @@ def resolve_lane_overlay_store(
         return None
     from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 
-    return _store_at(
+    build = _store_at.__wrapped__ if own_reader else _store_at
+    return build(
         overlay.bus, overlay.bus_lane, overlay.kafka_bootstrap, workspace_root(environ)
     )
 
@@ -158,7 +159,7 @@ def resolve_declared_or_lane_store(
 
 
 def resolve_process_overlay_store(
-    environ: Mapping[str, str] | None = None,
+    environ: Mapping[str, str] | None = None, *, own_reader: bool = False
 ) -> tuple[ProtocolOverlayStore | None, Mapping[str, str]]:
     """The declared store, else the lane's snapshot store, and the bootstrap inputs that named it (OMN-19513).
 
@@ -167,7 +168,7 @@ def resolve_process_overlay_store(
     env = os.environ if environ is None else environ
     store = resolve_declared_overlay_store(env)
     if store is None:
-        lane = resolve_lane_overlay_store(env)
+        lane = resolve_lane_overlay_store(env, own_reader=own_reader)
         store = None if lane is None else lane.store
     return store, env
 

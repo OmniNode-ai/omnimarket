@@ -10,7 +10,9 @@ nightly_loop_controller runs first to read standing orders and dispatch
 mechanical tickets. The build loop then processes what it dispatched.
 
 Each phase is represented as a named step with its own success/failure state.
-In dry_run mode, all phases are simulated as successful. When dispatch_phases
+In dry_run mode, phases are simulated and the run acts on nothing: it
+dispatches no phase, publishes nothing, requeues no next start and neither
+writes nor removes the overseer flag or tick log. When dispatch_phases
 is True, the handler invokes the real compute-node handler for each phase
 (MVP wiring — OMN-8371). Without dispatch_phases, the handler stays a pure
 FSM and the caller supplies phase_results directly.
@@ -281,6 +283,36 @@ class ModelOvernightResult(BaseModel):
     evidence: dict[str, dict[str, bool]] = Field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class _RunEffects:
+    """Every way one run can act outside itself, chosen once per run."""
+
+    publish: Callable[[str, dict[str, object]], None]
+    write_flag: Callable[..., object]
+    append_tick: Callable[..., object]
+    remove_flag: Callable[..., None]
+    emit_tick: TickEmitter | None
+    halt_action: HaltActionHandler
+    dispatch_phases: bool
+
+
+def _do_nothing(*args: object, **kwargs: object) -> None:
+    return None
+
+
+# A dry run acts on nothing: phases are simulated and halt conditions are still
+# evaluated, by the default router, which only logs.
+_DRY_RUN_EFFECTS = _RunEffects(
+    publish=_do_nothing,
+    write_flag=_do_nothing,
+    append_tick=_do_nothing,
+    remove_flag=_do_nothing,
+    emit_tick=None,
+    halt_action=lambda cond, snapshot: _default_halt_action(cond, snapshot),
+    dispatch_phases=False,
+)
+
+
 class HandlerBuildLoopExecutor:
     """HandlerBuildLoopExecutor — outer session FSM for the autonomous build loop.
 
@@ -476,6 +508,22 @@ class HandlerBuildLoopExecutor:
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("[OVERNIGHT] event_bus publish to %s failed: %s", topic, exc)
 
+    def _effects_for(
+        self, command: ModelOvernightCommand, dispatch_phases: bool
+    ) -> _RunEffects:
+        """Decide once whether this run acts."""
+        if command.dry_run:
+            return _DRY_RUN_EFFECTS
+        return _RunEffects(
+            publish=self._publish,
+            write_flag=write_overseer_flag,
+            append_tick=append_tick_log,
+            remove_flag=remove_overseer_flag,
+            emit_tick=self._tick_emitter,
+            halt_action=self._halt_action_handler,
+            dispatch_phases=dispatch_phases,
+        )
+
     def handle(
         self,
         command: ModelOvernightCommand,
@@ -497,6 +545,7 @@ class HandlerBuildLoopExecutor:
             ModelOvernightResult with per-phase outcomes, terminal status, and
             optional halt_reason if a contract halt condition was triggered.
         """
+        effects = self._effects_for(command, dispatch_phases)
         started_at = datetime.now(tz=UTC)
         started_mono = monotonic()
         results: list[ModelPhaseResult] = []
@@ -519,7 +568,7 @@ class HandlerBuildLoopExecutor:
         # PreToolUse hook (OMN-8376) can block foreground drift.
         flag_written = False
         if contract is not None:
-            write_overseer_flag(
+            effects.write_flag(
                 contract_path=self._contract_path,
                 current_phase="initializing",
                 session_id=contract.session_id,
@@ -538,7 +587,7 @@ class HandlerBuildLoopExecutor:
                     continue
 
                 # OMN-8405: phase-start envelope before dispatch
-                self._publish(
+                effects.publish(
                     self._topic_overnight_phase_start,
                     {
                         "correlation_id": command.correlation_id,
@@ -562,7 +611,7 @@ class HandlerBuildLoopExecutor:
                         break
 
                 success, error_msg = self._run_phase(
-                    phase, command, contract, overrides, dispatch_phases
+                    phase, command, contract, overrides, effects.dispatch_phases
                 )
                 accumulated_cost += costs.get(phase, 0.0)
                 duration_ms = int((monotonic() - phase_started_mono) * 1000)
@@ -602,7 +651,7 @@ class HandlerBuildLoopExecutor:
                 _phase_status = (
                     "skipped" if is_skipped else ("success" if success else "failed")
                 )
-                self._publish(
+                effects.publish(
                     self._topic_overnight_phase_end,
                     {
                         "correlation_id": command.correlation_id,
@@ -630,6 +679,7 @@ class HandlerBuildLoopExecutor:
                             consecutive_failures=consecutive_failures,
                             error_msg=error_msg,
                             halt_reason=halt_reason,
+                            effects=effects,
                         )
                     )
                     if halt_decision == EnumHaltDecision.HALT:
@@ -648,7 +698,7 @@ class HandlerBuildLoopExecutor:
                     )
         finally:
             if flag_written:
-                remove_overseer_flag(state_root=self._state_root)
+                effects.remove_flag(state_root=self._state_root)
 
         phases_run = [r.phase.value for r in results if not r.skipped]
         phases_failed = [
@@ -672,7 +722,7 @@ class HandlerBuildLoopExecutor:
         completed_at = datetime.now(tz=UTC)
 
         # OMN-8405: session-complete envelope published exactly once on all exit paths.
-        self._publish(
+        effects.publish(
             self._topic_overnight_complete,
             {
                 "correlation_id": command.correlation_id,
@@ -692,7 +742,7 @@ class HandlerBuildLoopExecutor:
         if command.enable_self_loop:
             import uuid
 
-            self._publish(
+            effects.publish(
                 self._topic_overnight_start,
                 {
                     "correlation_id": str(uuid.uuid4()),
@@ -839,6 +889,7 @@ class HandlerBuildLoopExecutor:
         consecutive_failures: int,
         error_msg: str | None,
         halt_reason: str | None,
+        effects: _RunEffects,
     ) -> tuple[EnumHaltDecision, str | None, bool]:
         """Emit the overseer tick and evaluate declarative + legacy halt conditions.
 
@@ -854,7 +905,7 @@ class HandlerBuildLoopExecutor:
             accumulated_cost=accumulated_cost,
             started_at=phase_started_at_wall,
         )
-        write_overseer_flag(
+        effects.write_flag(
             contract_path=self._contract_path,
             current_phase=phase.value,
             session_id=contract.session_id,
@@ -862,10 +913,10 @@ class HandlerBuildLoopExecutor:
             snapshot=snapshot,
             state_root=self._state_root,
         )
-        append_tick_log(snapshot, state_root=self._state_root)
-        if self._tick_emitter is not None:
+        effects.append_tick(snapshot, state_root=self._state_root)
+        if effects.emit_tick is not None:
             try:
-                self._tick_emitter(snapshot)
+                effects.emit_tick(snapshot)
             except Exception as exc:
                 logger.warning("[OVERSEER] tick_emitter raised: %s", exc)
 
@@ -877,7 +928,9 @@ class HandlerBuildLoopExecutor:
             consecutive_failures=consecutive_failures,
             phase_started_at=phase_started_at_wall,
         )
-        halt_decision, halt_msg = self._process_halt_triggers(triggered, snapshot)
+        halt_decision, halt_msg = self._process_halt_triggers(
+            triggered, snapshot, effects.halt_action
+        )
         if halt_decision == EnumHaltDecision.HALT:
             logger.error("Overnight halt triggered: %s", halt_msg)
             return EnumHaltDecision.HALT, halt_msg, False
@@ -941,6 +994,7 @@ class HandlerBuildLoopExecutor:
         self,
         triggered: list[tuple[ModelOvernightHaltCondition, str]],
         snapshot: dict[str, object],
+        halt_action: HaltActionHandler,
     ) -> tuple[EnumHaltDecision, str | None]:
         """Route each triggered halt condition through its on_halt handler.
 
@@ -962,7 +1016,7 @@ class HandlerBuildLoopExecutor:
                 cond.on_halt,
             )
             try:
-                should_continue = self._halt_action_handler(cond, snapshot)
+                should_continue = halt_action(cond, snapshot)
             except Exception as exc:
                 logger.exception(
                     "[OVERSEER] halt_action_handler raised for %s: %s",

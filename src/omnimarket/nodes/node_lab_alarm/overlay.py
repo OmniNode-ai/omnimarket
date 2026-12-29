@@ -202,6 +202,7 @@ SCHEDULABLE_VERBS = (
     "db-standby",
     "k3s-datastore",
     "node-unreachable",
+    "rollout-no-room",
     "deployment-not-ready",
     "host-down",
     "handoff-refusal-unanswered",
@@ -282,6 +283,39 @@ class ModelRequiredSuccess(BaseModel):
     max_age_seconds: float = Field(gt=0)
 
 
+class ModelBackupCoverageEntry(BaseModel):
+    """What covers one database (OMN-28167): a required backup job, or a named exemption with its reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
+
+    #: ``<namespace>/<workload>``, or the name of one of the declared outside databases.
+    database: str = Field(min_length=1)
+    #: ``<namespace>/<cronjob>`` of an entry of required_successes.
+    job: str = ""
+    #: Why this database needs no backup job.
+    exempt_reason: str = ""
+
+    @model_validator(mode="after")
+    def _job_or_reason(self) -> ModelBackupCoverageEntry:
+        if bool(self.job) == bool(self.exempt_reason):
+            raise ValueError(
+                f"{self.database}: declare exactly one of job or exempt_reason"
+            )
+        return self
+
+
+class ModelBackupCoverageSettings(BaseModel):
+    """Which databases must be covered by a backup (OMN-28167); none is assumed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: Every database workload running in these namespaces must have a coverage entry.
+    namespaces: tuple[str, ...] = Field(min_length=1)
+    #: Databases that are no workload of those namespaces; each must have a coverage entry too.
+    outside_databases: tuple[str, ...] = ()
+    coverage: tuple[ModelBackupCoverageEntry, ...] = ()
+
+
 class ModelFailedJobsSettings(BaseModel):
     """The failed-jobs condition (OMN-28033): which lab Kubernetes namespaces, reached how, and how far back a failure counts."""
 
@@ -297,6 +331,8 @@ class ModelFailedJobsSettings(BaseModel):
     timeout_seconds: float = Field(gt=0)
     #: The CronJobs whose missing success is an ALARM; none is assumed.
     required_successes: tuple[ModelRequiredSuccess, ...] = ()
+    #: Judge coverage from the databases that run; absent, only the named CronJobs are read.
+    backup_coverage: ModelBackupCoverageSettings | None = None
 
 
 class ModelK3sDatastoreSettings(BaseModel):
@@ -355,6 +391,22 @@ class ModelNodeUnreachableSettings(BaseModel):
 
     #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``get`` on ``nodes/proxy``.
     kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: The bound on one command.
+    timeout_seconds: float = Field(gt=0)
+
+
+class ModelRolloutNoRoomSettings(BaseModel):
+    """The rollout-no-room condition (OMN-28116): how the cluster is read and how long a pod may wait for room.
+
+    No value has a default, so an overlay that omits one is refused.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``list`` on ``pods``.
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: A rollout's pod unschedulable for longer than this alarms.
+    unschedulable_bound_seconds: float = Field(gt=0)
     #: The bound on one command.
     timeout_seconds: float = Field(gt=0)
 
@@ -813,6 +865,8 @@ class ModelLabAlarmOverlay(BaseModel):
     k3s_datastore: ModelK3sDatastoreSettings | None = None
     #: Read by the node-unreachable verbs alone; absent, the other verbs run and these refuse it themselves.
     node_unreachable: ModelNodeUnreachableSettings | None = None
+    #: Read by the rollout-no-room verbs alone; absent, the other verbs run and these refuse it themselves.
+    rollout_no_room: ModelRolloutNoRoomSettings | None = None
     #: Read by the deployment-not-ready verbs alone; absent, the other verbs run and these refuse it themselves.
     deployment_not_ready: ModelDeploymentNotReadySettings | None = None
     #: Read by the host-down verbs alone; absent, the other verbs run and these refuse it themselves.
@@ -908,6 +962,8 @@ __all__ = [
     "SCHEDULABLE_VERBS",
     "ModelAlarmBackend",
     "ModelAlarmDeliveryWiring",
+    "ModelBackupCoverageEntry",
+    "ModelBackupCoverageSettings",
     "ModelBrokerListenerSettings",
     "ModelClusterApiSettings",
     "ModelConditionPersistence",
@@ -945,6 +1001,7 @@ __all__ = [
     "ModelPodRestartNamespace",
     "ModelPodRestartSettings",
     "ModelRequiredSuccess",
+    "ModelRolloutNoRoomSettings",
     "ModelStaleIndeterminateSettings",
     "ModelVerdictRecordSettings",
     "ModelWatchedCondition",
