@@ -34,8 +34,6 @@ from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
-from annotated_types import MaxLen
-
 from omnimarket.models.operator_capture import (
     EnumUtteranceKind,
     ModelCaptureProcessRequest,
@@ -102,7 +100,7 @@ _CUT_END = ' ..."'
 _ROWS_MAX = next(
     bound.max_length
     for bound in ModelWorkLedgerAppendRequest.model_fields["rows"].metadata
-    if isinstance(bound, MaxLen)
+    if hasattr(bound, "max_length")
 )
 
 
