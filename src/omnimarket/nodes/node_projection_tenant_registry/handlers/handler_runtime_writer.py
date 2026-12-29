@@ -91,7 +91,11 @@ async def _fill(
             data = json.loads(record.value)
             if not isinstance(data, dict):
                 raise TenantRegistryEventError("record is not a JSON object")
-            if data.get("operation") not in TENANT_REGISTRY_OPERATIONS:
+            operation = data.get("operation")
+            if (
+                not isinstance(operation, str)
+                or operation not in TENANT_REGISTRY_OPERATIONS
+            ):
                 continue
             tenant = ModelTenantRegistryEvent.from_envelope(data).tenant
         except ValueError:

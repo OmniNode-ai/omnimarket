@@ -33,6 +33,7 @@ Harness (``_connect_or_skip`` / disposable schema) matches
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -43,8 +44,10 @@ from uuid import UUID, uuid4
 import asyncpg
 import pytest
 
+from omnimarket.models.model_bus_record import ModelBusRecord
 from omnimarket.nodes.node_projection_tenant_registry.handlers.handler_runtime_writer import (
     TenantMirrorMissingRowProjection,
+    _fill,
 )
 from omnimarket.nodes.node_projection_tenant_registry.handlers.handler_tenant_registry_projection import (
     HandlerTenantRegistryProjectionRunner,
@@ -338,3 +341,41 @@ async def test_the_start_fill_writes_a_missing_row_and_leaves_a_held_one(
             _SLUG,
         )
         assert (row["tenant_uuid"], row["status"]) == (_UUID, "active")
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_the_start_fill_keeps_the_first_binding_and_passes_over_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-17446: a whole fill against real column types."""
+    async with _mirror_schema() as (conn, _schema):
+        projection = TenantMirrorMissingRowProjection()
+        monkeypatch.setattr(projection, "_db", _SchemaScopedDb(conn))
+        monkeypatch.setattr(
+            projection, "project_runtime_event", projection.project_event
+        )
+        records = [
+            ModelBusRecord(
+                topic=_TOPIC,
+                partition=0,
+                offset=offset,
+                key=None,
+                value=json.dumps(envelope).encode(),
+            )
+            for offset, envelope in enumerate(
+                [
+                    {"operation": ["TENANT_CREATED"]},
+                    _envelope(),
+                    _envelope(tenant_uuid=_OTHER_UUID),
+                ]
+            )
+        ]
+
+        assert await _fill(projection, records) == (1, 1)
+
+        row = await conn.fetchrow(
+            "SELECT tenant_uuid FROM tenant_registry_mirror WHERE tenant_slug = $1",
+            _SLUG,
+        )
+        assert row["tenant_uuid"] == _UUID

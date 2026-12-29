@@ -85,11 +85,16 @@ def _declared_hook() -> dict[str, Any]:
 
 
 async def _start(
-    monkeypatch: pytest.MonkeyPatch, mirror: FakeMirror, values: list[bytes]
+    monkeypatch: pytest.MonkeyPatch,
+    mirror: FakeMirror,
+    values: list[bytes],
+    down: bool = False,
 ) -> Any:
     """Run the hook the contract declares, and wait for the work it started."""
     hook = importlib.import_module(HOOK_MODULE)
     broker = Broker({(TOPIC, 0): (0, values)})
+    if down:
+        broker.down = True
 
     def projection_over_the_double() -> Any:
         built = missing_row_projection()
@@ -117,7 +122,8 @@ async def _start(
     await asyncio.gather(
         *[t for t in asyncio.all_tasks() if t.get_name() in result.background_workers]
     )
-    assert broker.opened == broker.closed > 0
+    if not down:
+        assert broker.opened == broker.closed > 0
     return result
 
 
@@ -230,3 +236,134 @@ def test_the_contract_declares_the_start_hook() -> None:
     assert callable(getattr(importlib.import_module(module_name), attribute))
     assert declared["required"] is False
     assert "timeout_seconds" not in declared
+
+
+@pytest.mark.asyncio
+async def test_a_record_with_a_non_string_operation_is_passed_over(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    mirror = FakeMirror()
+
+    await _start(
+        monkeypatch,
+        mirror,
+        [b'{"operation": ["TENANT_CREATED"]}', _event("bravo", BRAVO)],
+    )
+
+    assert mirror.rows["bravo"] == (str(BRAVO), "active")
+    assert _reports(caplog) == ["tenant_registry_mirror start fill: filled=1 refused=0"]
+
+
+@pytest.mark.asyncio
+async def test_a_tombstone_is_passed_over(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    mirror = FakeMirror()
+
+    await _start(monkeypatch, mirror, [b"", _event("bravo", BRAVO)])
+
+    assert mirror.rows["bravo"] == (str(BRAVO), "active")
+    assert _reports(caplog) == ["tenant_registry_mirror start fill: filled=1 refused=0"]
+
+
+@pytest.mark.asyncio
+async def test_a_record_that_is_not_an_object_is_refused_and_the_rest_filled(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    mirror = FakeMirror()
+
+    await _start(monkeypatch, mirror, [b"[1]", _event("bravo", BRAVO)])
+
+    assert mirror.rows["bravo"] == (str(BRAVO), "active")
+    assert _reports(caplog) == ["tenant_registry_mirror start fill: filled=1 refused=1"]
+
+
+@pytest.mark.asyncio
+async def test_the_first_binding_of_a_missing_slug_is_kept(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    mirror = FakeMirror()
+
+    await _start(
+        monkeypatch,
+        mirror,
+        [_event("bravo", BRAVO), _event("bravo", OTHER)],
+    )
+
+    assert mirror.rows == {"bravo": (str(BRAVO), "active")}
+    assert _reports(caplog) == ["tenant_registry_mirror start fill: filled=1 refused=1"]
+
+
+@pytest.mark.asyncio
+async def test_a_read_that_fails_is_logged_and_the_resources_closed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    mirror = FakeMirror()
+
+    result = await _start(monkeypatch, mirror, [], down=True)
+
+    assert result.success
+    assert "tenant_registry_mirror start fill failed" in caplog.text
+    assert _reports(caplog) == []
+    assert mirror.closed
+
+
+@pytest.mark.asyncio
+async def test_a_projection_that_cannot_be_built_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    hook = importlib.import_module(HOOK_MODULE)
+
+    def broken_projection() -> Any:
+        raise RuntimeError("cannot build")
+
+    monkeypatch.setattr(hook, "TenantMirrorMissingRowProjection", broken_projection)
+    attribute = _declared_hook()["callable_ref"].rsplit(".", 1)[1]
+    result = await getattr(hook, attribute)(_Context())
+    assert result.success
+    await asyncio.gather(
+        *[t for t in asyncio.all_tasks() if t.get_name() in result.background_workers]
+    )
+    assert "tenant_registry_mirror start fill failed" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_fill_task_is_held_until_it_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hook = importlib.import_module(HOOK_MODULE)
+    mirror = FakeMirror()
+
+    missing_row_projection = hook.TenantMirrorMissingRowProjection
+
+    def projection_over_the_double() -> Any:
+        built = missing_row_projection()
+        monkeypatch.setattr(built, "_db", mirror)
+
+        async def already_connected() -> None:
+            return None
+
+        monkeypatch.setattr(built, "_connect_standalone_databases", already_connected)
+        return built
+
+    monkeypatch.setattr(
+        hook, "TenantMirrorMissingRowProjection", projection_over_the_double
+    )
+    monkeypatch.setattr(
+        hook,
+        "log_reader_from_environment",
+        lambda: KafkaBusRecordReader(Broker({(TOPIC, 0): (0, [])}).consumer),
+    )
+    attribute = _declared_hook()["callable_ref"].rsplit(".", 1)[1]
+    result = await getattr(hook, attribute)(_Context())
+    task_name = result.background_workers[0]
+    assert any(t.get_name() == task_name for t in hook._TASKS)
+    await asyncio.gather(*[t for t in asyncio.all_tasks() if t.get_name() == task_name])
+    await asyncio.sleep(0)
+    assert not any(t.get_name() == task_name for t in hook._TASKS)
