@@ -174,7 +174,6 @@ def _parser() -> argparse.ArgumentParser:
     )
     resolve.add_argument(
         "--lanes",
-        default=None,
         help="the lanes running under each label, as <label>=<n>,...; empty means none are running",
     )
     export = verbs.add_parser(
@@ -184,26 +183,27 @@ def _parser() -> argparse.ArgumentParser:
     export.add_argument("--label", required=True)
     export.add_argument(
         "--name",
-        default=None,
         help="write NAME=value instead of the bare value, the dotenv line the secret seed node reads from stdin",
     )
     mark = verbs.add_parser(
         "mark-limited", help="the account behind --label hit its usage limit"
     )
     mark.add_argument("--label", required=True)
-    mark.add_argument("--actor", default=None, help=_ACTOR_HELP)
+    mark.add_argument("--actor", help=_ACTOR_HELP)
     mark.add_argument("--seconds", required=True, type=float)
     mark.add_argument(
         "--exact",
         action="store_true",
         help="--seconds is the reset the limit notice itself names: it replaces the label's stamp, even an earlier one",
     )
+    # --hold: --seconds is a reset named while the login still answers; the mark is held until then.
+    mark.add_argument("--hold", action="store_true")
     revoke = verbs.add_parser(
         "mark-revoked",
         help="the OAuth token behind --label was revoked; skip it until re-added",
     )
     revoke.add_argument("--label", required=True)
-    revoke.add_argument("--actor", default=None, help=_ACTOR_HELP)
+    revoke.add_argument("--actor", help=_ACTOR_HELP)
     revoke.add_argument(
         "--evidence-stdin",
         action="store_true",
@@ -775,7 +775,6 @@ def main(
             'refusing to write a token to a terminal; capture it: export X="$(... resolve)"\n'
         )
         return EXIT_REFUSED
-    operation = args.verb.replace("-", "_")
     try:
         cause = "revoked"
         if args.verb == "mark-revoked" and args.evidence_stdin:
@@ -793,7 +792,7 @@ def main(
                 .cause
             )
         request = ModelClaudeTokenPoolRequest(
-            operation=operation,
+            operation=args.verb.replace("-", "_"),
             label=getattr(args, "label", None),
             cause=cause,
             setup_token_output=SecretStr(_pasted()) if args.verb == "add" else None,
@@ -801,8 +800,9 @@ def main(
             seconds=getattr(args, "seconds", None),
             force=getattr(args, "force", False),
             exact=getattr(args, "exact", False),
+            hold=getattr(args, "hold", False),
             drain_labels=tuple(
-                filter(None, (getattr(args, "drain_labels", "") or "").split(","))
+                filter(None, getattr(args, "drain_labels", "").split(","))
             ),
             lane_counts=parse_lane_counts(getattr(args, "lanes", None)),
             actor=getattr(args, "actor", None),

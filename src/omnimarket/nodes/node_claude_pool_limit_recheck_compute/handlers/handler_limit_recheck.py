@@ -31,6 +31,16 @@ class HandlerLimitRecheck:
                 reason="the label carries no limited-until mark after now: nothing to recheck",
                 command=None,
             )
+        if request.held_until is not None and request.held_until > request.now:
+            return ModelLimitRecheckResult(
+                label=request.label,
+                action="not_due",
+                reason=(
+                    "the mark is held until its named reset: an answer from the "
+                    "login is no evidence against it"
+                ),
+                command=None,
+            )
         if request.probe is None:
             interval = timedelta(seconds=request.policy.interval_seconds)
             due = request.last_probe_at is None or (

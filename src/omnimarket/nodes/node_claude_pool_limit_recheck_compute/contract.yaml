@@ -9,7 +9,8 @@ description: >-
   Decides, for one limited Claude token-pool label, whether its mark is due for a
   re-test and, once a probe answered, what to do with the mark: an ok answer clears it,
   a limited answer with a newer reset time replaces the stamp, a limited answer with
-  no newer reset keeps it, an error answer proves nothing. Pure compute over the mark,
+  no newer reset keeps it, an error answer proves nothing. A mark held until a named
+  reset is not due before it. Pure compute over the mark,
   the clock value passed in, the overlay interval and the probe answer; the handler
   reads no clock and carries no token or secret value.
 input_model:

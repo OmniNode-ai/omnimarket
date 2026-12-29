@@ -114,6 +114,8 @@ class ModelLimitRecheckRequest(BaseModel):
     fingerprint: str = Field(min_length=1)
     until: datetime | None = None
     last_probe_at: datetime | None = None
+    #: The reset the mark is held until: the login was marked while it still answered, so it is not probed before then.
+    held_until: datetime | None = None
     now: datetime
     policy: ModelLimitRecheckPolicy | None = None
     probe: ModelLimitProbeAnswer | None = None
@@ -121,6 +123,13 @@ class ModelLimitRecheckRequest(BaseModel):
     @field_validator("until")
     @classmethod
     def _until_must_be_tz_aware_when_set(
+        cls, value: datetime | None, info: ValidationInfo
+    ) -> datetime | None:
+        return _require_tz_aware_when_set(value, info)
+
+    @field_validator("held_until")
+    @classmethod
+    def _held_until_must_be_tz_aware_when_set(
         cls, value: datetime | None, info: ValidationInfo
     ) -> datetime | None:
         return _require_tz_aware_when_set(value, info)

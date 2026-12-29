@@ -142,13 +142,21 @@ class HandlerClaudeAccountLimit:
         capture: Capture,
         *,
         exact: bool = False,
+        hold: bool = False,
     ) -> int:
+        def mark(flags: str) -> int:
+            script = f'{self.runtime["CLAUDE_POOL_SH"]}\n[ -n "$CPY" ] || exit 127\n"$CPY" -m {self.runtime["CLAUDE_POOL_MODULE"]} mark-limited --label {shlex.quote(label)} --seconds {int(seconds) + 1}{flags}'
+            return capture(
+                self.runtime["exec_argv"](host, "claude-pool-mark", script),
+                timeout=self.runtime["PROBE_TIMEOUT_S"],
+            ).returncode
+
         flag = " --exact" if exact else ""
-        script = f'{self.runtime["CLAUDE_POOL_SH"]}\n[ -n "$CPY" ] || exit 127\n"$CPY" -m {self.runtime["CLAUDE_POOL_MODULE"]} mark-limited --label {shlex.quote(label)} --seconds {int(seconds) + 1}{flag}'
-        return capture(
-            self.runtime["exec_argv"](host, "claude-pool-mark", script),
-            timeout=self.runtime["PROBE_TIMEOUT_S"],
-        ).returncode
+        if not hold:
+            return mark(flag)
+        rc = mark(f"{flag} --hold")
+        # 2 is argparse's refusal: a host whose pool does not know --hold yet still gets the mark.
+        return mark(flag) if rc == 2 else rc
 
     def _mark_native_limited(self, host: Any, capture: Capture) -> bool:
         script = 'K="$HOME/.cache/omni"; mkdir -p "$K" && touch "$K/claude-host-limited" && rm -f "$K/claude-host-ok"'
@@ -319,7 +327,10 @@ class HandlerClaudeAccountLimit:
         """
         capture, now = (capture or self.runtime["_capture"], now or datetime.now(UTC))
         label, account = (self._pool_account(text), self._claude_account(text))
-        reset = self.runtime["_reset_in_s"](text, now)
+        # OMN-23895: no lease and no limit notice means the caller marks a login that still answers, to a reset
+        # it names itself (the runner's weekly-share mark). That mark is held, and its seconds are kept as named.
+        hold = lease_id is None and self.runtime["limit_backoff_s"](text) is None
+        reset = None if hold else self.runtime["_reset_in_s"](text, now)
         # Identified accounts share the notice's exact reset; unattributed host notices
         # retain the caller's backoff, including its reset safety margin.
         if reset is not None and account is not None:
@@ -455,6 +466,7 @@ class HandlerClaudeAccountLimit:
                     seconds,
                     capture,
                     exact=reset is not None and account is not None,
+                    hold=hold,
                 )
                 if name != host and rc not in (0, 4):
                     answered, _, selected = self._claude_room_verified(pick, capture)
