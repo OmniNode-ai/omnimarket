@@ -69,10 +69,6 @@ STOP_NOTICE_S = 20
 # tracker and the reap read it at different moments.
 IDENTITY_SLACK_S = 3.0
 GIB = 1024**3
-DEFAULT_MEM_BYTES = 8 * GIB
-MEM_CEILING_BYTES = 32 * GIB
-DEFAULT_CPU_PCT = 400
-CPU_CEILING_PCT = 1600
 TASKS_MAX = 8192
 KINDS = ("lane", "tests")
 MODE_SCOPE = "systemd-scope"
@@ -117,6 +113,9 @@ class Limits:
         cpu_pct: int,
         tasks_max: int = TASKS_MAX,
         kind: str = "lane",
+        *,
+        mem_ceiling_bytes: int,
+        cpu_ceiling_pct: int | None = None,
     ) -> None:
         if kind not in KINDS:
             raise ValueError(f"kind {kind!r} is not one of {KINDS}")
@@ -124,13 +123,15 @@ class Limits:
             raise ValueError(
                 f"runtime {runtime_s}s is outside 1..{HARD_CAP_S}s (the hard cap is 3 h)"
             )
-        if not 64 * 1024**2 <= mem_bytes <= MEM_CEILING_BYTES:
+        if not 64 * 1024**2 <= mem_bytes <= mem_ceiling_bytes:
             raise ValueError(
-                f"memory limit {mem_bytes} bytes is outside 64M..{MEM_CEILING_BYTES // GIB}G "
-                "(the hard ceiling)"
+                f"memory limit {mem_bytes} bytes is outside 64M..{mem_ceiling_bytes} bytes "
+                "(the host's ceiling)"
             )
-        if not 10 <= cpu_pct <= CPU_CEILING_PCT:
-            raise ValueError(f"CPU quota {cpu_pct}% is outside 10..{CPU_CEILING_PCT}%")
+        # A caller that names no ceiling is held to the processors this host has, 100 percent each.
+        ceiling = cpu_ceiling_pct or 100 * (os.cpu_count() or 1)
+        if not 10 <= cpu_pct <= ceiling:
+            raise ValueError(f"CPU quota {cpu_pct}% is outside 10..{ceiling}%")
         self.runtime_s, self.mem_bytes, self.cpu_pct = (
             int(runtime_s),
             int(mem_bytes),
@@ -1139,8 +1140,11 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--unit", required=True)
     run.add_argument("--lane", default="")
     run.add_argument("--runtime-s", type=int, required=True)
-    run.add_argument("--mem-bytes", type=int, default=DEFAULT_MEM_BYTES)
-    run.add_argument("--cpu-pct", type=int, default=DEFAULT_CPU_PCT)
+    # No default here: the launcher reads the host's limits from the settings store and passes them (OMN-20199).
+    run.add_argument("--mem-bytes", type=int, required=True)
+    run.add_argument("--mem-ceiling-bytes", type=int, required=True)
+    run.add_argument("--cpu-pct", type=int, required=True)
+    run.add_argument("--cpu-ceiling-pct", type=int, default=None)
     run.add_argument("--tasks-max", type=int, default=TASKS_MAX)
     run.add_argument("--kind", choices=KINDS, default="lane")
     run.add_argument("--stop-notice-s", type=float, default=STOP_NOTICE_S)
@@ -1209,7 +1213,13 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_USAGE
         try:
             limits = Limits(
-                ns.runtime_s, ns.mem_bytes, ns.cpu_pct, ns.tasks_max, ns.kind
+                ns.runtime_s,
+                ns.mem_bytes,
+                ns.cpu_pct,
+                ns.tasks_max,
+                ns.kind,
+                mem_ceiling_bytes=ns.mem_ceiling_bytes,
+                cpu_ceiling_pct=ns.cpu_ceiling_pct,
             )
         except ValueError as exc:
             sys.stderr.write(f"lane_guard_host: {exc}" + "\n")

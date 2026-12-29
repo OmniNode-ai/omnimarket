@@ -191,7 +191,7 @@ def test_end_record_the_guard_program_and_the_sweep_agree_on_the_file(
     )
     rc = guard.run_guarded(
         guard.unit_name(FILL_LANE, "rlane-x-abc123"),
-        guard.Limits(1, 64 * 1024**2, 100),
+        guard.Limits(1, 64 * 1024**2, 100, mem_ceiling_bytes=64 * 1024**2),
         [sys.executable, "-c", "import time; time.sleep(60)"],
         FILL_LANE,
         {

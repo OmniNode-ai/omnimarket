@@ -102,7 +102,7 @@ def _guarded_run(
     lane: str = "fixture",
 ) -> int:
     monkeypatch.setattr(host, "gather_facts", lambda: dict(NO_SYSTEMD))
-    limits = host.Limits(runtime_s, 64 * 1024**2, 100)
+    limits = host.Limits(runtime_s, 64 * 1024**2, 100, mem_ceiling_bytes=64 * 1024**2)
     return host.run_guarded(
         f"{host.UNIT_PREFIX}{lane}-abc123",
         limits,
@@ -235,6 +235,12 @@ def test_end_record_the_cli_needs_all_four_settings(tmp_path: Path) -> None:
             "onexlane-fixture-abc",
             "--runtime-s",
             "5",
+            "--mem-bytes",
+            str(1024**3),
+            "--mem-ceiling-bytes",
+            str(1024**3),
+            "--cpu-pct",
+            "100",
             "--record-dir",
             str(tmp_path / "records"),
             "--",

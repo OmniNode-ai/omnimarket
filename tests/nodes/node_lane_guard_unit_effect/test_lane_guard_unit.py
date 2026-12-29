@@ -136,7 +136,7 @@ def test_start_past_the_memory_ceiling_is_refused() -> None:
         _req(EnumLaneGuardOperation.START, "r3", command=("true",), mem_max="64G")
     )
     assert result.refusal
-    assert "hard ceiling" in result.refusal
+    assert "the host's ceiling" in result.refusal
 
 
 def test_unit_name_carries_the_lane_and_run() -> None:

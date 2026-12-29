@@ -24,8 +24,10 @@ description: >
   the bounded scope (runtime, memory, CPU, tasks) in its own session; list returns every process that
   carries the unit's tag; stop reaps the systemd scope when there is one, kills every tagged process
   (a setsid child included), re-reads the process table and answers confirmed_empty only when none is
-  left. A start without a command, or past the 3 h hard cap, the 32G memory or 1600 percent CPU
-  ceiling, is a typed refusal. A lane start is also admitted on the target host (OMN-22990): under one
+  left. The processor share, the default memory limit and the memory ceiling are the host's row of the
+  settings record lane_guard_memory_limits. A start without a command, with that record unread, with a
+  row that gives no processor share, past the 3 h hard cap, the stored memory ceiling or the stored
+  processor share, is a typed refusal. A lane start is also admitted on the target host (OMN-22990): under one
   lock local to that host the running lane units are counted, and a start at or over the host's lane cap
   from the settings store (the cap the lane host pool counts), or with that cap unread, is a typed
   refusal. A launcher takes the same admission in the foreground with

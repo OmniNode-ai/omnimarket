@@ -33,7 +33,13 @@ from omnimarket.handlers.node_overlay_reader import (
     load_structured_overlay,
     local_host_short_name,
 )
+from omnimarket.handlers.operating_limits import LimitsUnreadError, read_limits
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
+from omnimarket.models.model_operating_limits import (
+    LANE_GUARD_MEMORY_RECORD,
+    ModelLaneGuardHostMemory,
+    ModelLaneGuardMemoryLimits,
+)
 from omnimarket.nodes.node_lane_guard_unit_effect import (
     runtime_lane_guard_host as host,
 )
@@ -137,6 +143,18 @@ class HandlerLaneGuardUnit:
         self.spawn = spawn or subprocess.Popen
         self._lock_path = lock_path
 
+    def _host_limits(self, host_name: str) -> ModelLaneGuardHostMemory:
+        """This host's row of the lane limits record, read from the settings store now."""
+        limits = read_limits(LANE_GUARD_MEMORY_RECORD, ModelLaneGuardMemoryLimits)
+        row = limits.for_host(host_name)
+        if row is None:
+            raise LimitsUnreadError(
+                LANE_GUARD_MEMORY_RECORD,
+                (f"hosts.{host_name.split('.', 1)[0]}",),
+                "the record holds no row for this host",
+            )
+        return row
+
     def handle(self, request: ModelLaneGuardUnitRequest) -> ModelLaneGuardUnitResult:
         unit = host.unit_name(request.lane, request.run_id)
         if request.operation is EnumLaneGuardOperation.START:
@@ -201,18 +219,28 @@ class HandlerLaneGuardUnit:
             return self._refused(request, unit, "start needs a command")
         runtime_s = request.timeout_s + host.GRACE_S
         try:
+            host_name = request.host_name or local_host_short_name()
+            row = self._host_limits(host_name)
+            if row.cpu_pct is None:
+                raise LimitsUnreadError(
+                    LANE_GUARD_MEMORY_RECORD,
+                    (f"hosts.{host_name.split('.', 1)[0]}.cpu_pct",),
+                    "the host's row gives no processor share",
+                )
             mem = (
                 host.parse_size(request.mem_max)
                 if request.mem_max
-                else host.DEFAULT_MEM_BYTES
+                else row.default_mem_bytes
             )
             limits = host.Limits(
                 runtime_s,
                 mem,
-                request.cpu_quota or host.DEFAULT_CPU_PCT,
+                request.cpu_quota or row.cpu_pct,
                 kind=request.kind,
+                mem_ceiling_bytes=row.max_mem_bytes,
+                cpu_ceiling_pct=row.cpu_pct,
             )
-        except ValueError as exc:
+        except (ValueError, LimitsUnreadError) as exc:
             return self._refused(request, unit, str(exc))
         record_flags: list[str] = []
         if request.end_record is not None:
@@ -239,8 +267,12 @@ class HandlerLaneGuardUnit:
             str(limits.runtime_s),
             "--mem-bytes",
             str(limits.mem_bytes),
+            "--mem-ceiling-bytes",
+            str(row.max_mem_bytes),
             "--cpu-pct",
             str(limits.cpu_pct),
+            "--cpu-ceiling-pct",
+            str(row.cpu_pct),
             "--tasks-max",
             str(limits.tasks_max),
             "--kind",
@@ -256,8 +288,7 @@ class HandlerLaneGuardUnit:
             "start_new_session": True,
         }
         if limits.kind == "lane":
-            name = request.host_name or local_host_short_name()
-            return self.admit_and_spawn(unit, name, argv, **detached)[0]
+            return self.admit_and_spawn(unit, host_name, argv, **detached)[0]
         proc = self.spawn(argv, **detached)
         return ModelLaneGuardUnitResult(
             operation=request.operation, unit=unit, started_pid=proc.pid
