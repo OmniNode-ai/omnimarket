@@ -11,6 +11,14 @@ delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28605-two-failures-alarm:
+      - label: AC1
+        criterion_hash: "sha256:21f98563045fd9936d61d7a9d9ab737381d55ab7eec61b4ddcf84c8986878d9a"
+        proposed_by: lane=q-probetwice28605-0833
+        accepted_by: lane=q-last9374-1920
+        accepted_at: "2026-12-29T16:07:30Z"
 requirements:
   - id: "req-omn28605-two-failures-alarm"
     statement: "Two failed verdicts in a row of a scheduled delegation probe raise one alarm."
