@@ -25,6 +25,10 @@ class LedgerStoreConnectionLostError(LedgerStoreUnavailableError):
     Whether a commit that was under way landed is not known, so the step is run again from its lookup."""
 
 
+class LedgerStoreRecordError(ValueError):
+    """A stored record cannot be read as a fact; the original exception is its cause."""
+
+
 class ProtocolBusLedgerStore(Protocol):
     """What the serve appends to once it has stopped appending to the file."""
 
@@ -52,9 +56,11 @@ class ProtocolBusLedgerStore(Protocol):
     def lane_history(self, lanes: Sequence[str]) -> tuple[ModelLaneHistoryFact, ...]:
         """Read whole CLAIM and TERMINAL rows for the lanes, without a window.
 
-        Rows without a sequence come first in database time order, then numbered
-        rows in sequence order. An invalid record raises ValueError. A database
-        that cannot answer raises LedgerStoreUnavailableError.
+        No order is promised. Each store keeps its own order: the database gives
+        time, then sequence; the in-memory store gives append order. A caller
+        that needs an order sorts for itself. A record that cannot be read as a
+        fact raises LedgerStoreRecordError, a ValueError. A database that cannot
+        answer raises LedgerStoreUnavailableError.
         """
         ...
 
@@ -87,6 +93,7 @@ class ProtocolBusAcceptedSink(Protocol):
 
 __all__: list[str] = [
     "LedgerStoreConnectionLostError",
+    "LedgerStoreRecordError",
     "LedgerStoreUnavailableError",
     "ProtocolBusAcceptedSink",
     "ProtocolBusLedgerJudge",

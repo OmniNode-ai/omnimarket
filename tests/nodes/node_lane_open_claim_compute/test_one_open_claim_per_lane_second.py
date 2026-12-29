@@ -545,10 +545,10 @@ def test_one_open_claim_per_lane_second_the_history_read_gives_typed_facts(
     )
     store: Any = ledger.stores[0]
     facts = store.lane_history((lane,))
-    assert [f.ledger_seq for f in facts] == [None, 1]
+    assert [f.ledger_seq for f in facts] == [1, None]
     assert [f.db_time for f in facts] == [
-        datetime(2026, 12, 1, 10, 3, tzinfo=UTC),
         datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
+        datetime(2026, 12, 1, 10, 3, tzinfo=UTC),
     ]
     assert "".join(f.text + "\n" for f in facts) == ledger.serves[0]._recipient_rows(
         EnumLedgerAppendMode.BUS, (lane,)

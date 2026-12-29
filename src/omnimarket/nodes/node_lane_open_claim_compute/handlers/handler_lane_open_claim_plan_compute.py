@@ -76,20 +76,11 @@ def plan_lane_checks(
     each asked claim, in request order: row_id, lane and asked_run (the run)
     of that row, and earlier_row_ids: the row_id of every row of the request
     that stands before it, in request order.
-    """
-    if prior == EnumLanePrior.REFUSED:
-        return ModelLanePlan(
-            action=EnumLanePlanAction.REFUSE,
-            reason=EnumLaneReason.PRIOR_REFUSAL,
-            checks=(),
-        )
 
-    if prior == EnumLanePrior.RETRY:
-        return ModelLanePlan(
-            action=EnumLanePlanAction.RETRY,
-            reason=EnumLaneReason.PRIOR_RETRY,
-            checks=(),
-        )
+    stated_reason: the reason an accepted receipt states, or None. It is
+    the same as reason when reason is setting-unread or not-judged-here.
+    For every other decision it is None.
+    """
 
     def is_asked_claim(row: ModelLaneLedgerRow) -> bool:
         return (
@@ -102,57 +93,47 @@ def plan_lane_checks(
             and row.parent_ticket == ""
         )
 
+    def make_plan(
+        action: EnumLanePlanAction,
+        reason: EnumLaneReason,
+        checks: tuple[ModelLaneCheck, ...] = (),
+    ) -> ModelLanePlan:
+        stated_reason = (
+            reason
+            if reason in (EnumLaneReason.SETTING_UNREAD, EnumLaneReason.NOT_JUDGED_HERE)
+            else None
+        )
+        return ModelLanePlan(
+            action=action,
+            reason=reason,
+            checks=checks,
+            stated_reason=stated_reason,
+        )
+
+    if prior == EnumLanePrior.REFUSED:
+        return make_plan(EnumLanePlanAction.REFUSE, EnumLaneReason.PRIOR_REFUSAL)
+    if prior == EnumLanePrior.RETRY:
+        return make_plan(EnumLanePlanAction.RETRY, EnumLaneReason.PRIOR_RETRY)
+
     asked = [row for row in rows if is_asked_claim(row)]
-
     if not asked:
-        return ModelLanePlan(
-            action=EnumLanePlanAction.BYPASS,
-            reason=EnumLaneReason.NO_CLAIM_ASKED,
-            checks=(),
-        )
-
+        return make_plan(EnumLanePlanAction.BYPASS, EnumLaneReason.NO_CLAIM_ASKED)
     if setting == EnumLaneSetting.NOT_READ:
-        return ModelLanePlan(
-            action=EnumLanePlanAction.READ_SETTING,
-            reason=EnumLaneReason.NONE,
-            checks=(),
-        )
-
+        return make_plan(EnumLanePlanAction.READ_SETTING, EnumLaneReason.NONE)
     if setting in (EnumLaneSetting.OFF, EnumLaneSetting.ABSENT):
-        return ModelLanePlan(
-            action=EnumLanePlanAction.BYPASS,
-            reason=EnumLaneReason.RULE_OFF,
-            checks=(),
-        )
-
+        return make_plan(EnumLanePlanAction.BYPASS, EnumLaneReason.RULE_OFF)
     if setting == EnumLaneSetting.UNREAD:
-        return ModelLanePlan(
-            action=EnumLanePlanAction.BYPASS,
-            reason=EnumLaneReason.SETTING_UNREAD,
-            checks=(),
-        )
-
+        return make_plan(EnumLanePlanAction.BYPASS, EnumLaneReason.SETTING_UNREAD)
     if storage == EnumLaneStorage.FILE:
-        return ModelLanePlan(
-            action=EnumLanePlanAction.BYPASS,
-            reason=EnumLaneReason.NOT_JUDGED_HERE,
-            checks=(),
-        )
+        return make_plan(EnumLanePlanAction.BYPASS, EnumLaneReason.NOT_JUDGED_HERE)
 
     checks = tuple(
         ModelLaneCheck(
             row_id=row.row_id,
             lane=row.lane,
             asked_run=row.run,
-            earlier_row_ids=tuple(
-                earlier.row_id for earlier in rows[: rows.index(row)]
-            ),
+            earlier_row_ids=tuple(r.row_id for r in rows[: rows.index(row)]),
         )
         for row in asked
     )
-
-    return ModelLanePlan(
-        action=EnumLanePlanAction.CHECK,
-        reason=EnumLaneReason.NONE,
-        checks=checks,
-    )
+    return make_plan(EnumLanePlanAction.CHECK, EnumLaneReason.NONE, checks)

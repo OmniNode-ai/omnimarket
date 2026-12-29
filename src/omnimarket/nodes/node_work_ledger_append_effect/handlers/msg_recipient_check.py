@@ -14,6 +14,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from omnimarket.handlers import ledger_row_grammar as grammar
+from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
+    LedgerStoreRecordError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +38,9 @@ def _recipients(rows: str) -> list[tuple[str, ...]]:
         row = grammar.parse_row(line, types=frozenset({"MSG"}))
         if row is None or row.token("re") is not None:
             continue
-        lanes = (row.token("to") or "").split(",")
-        named = tuple(dict.fromkeys(lane for lane in lanes if lane))
+        named = tuple(
+            dict.fromkeys(lane for lane in (row.token("to") or "").split(",") if lane)
+        )
         if named:
             found.append(named)
     return found
@@ -57,10 +61,9 @@ def _ended(lane: str, rows: Sequence[grammar.Row]) -> str | None:
             named = row.value("closes-claim") or row.value("closes")
             if named == claim.stamp or named not in claimed:
                 end = row
-    if claim is None or end is None:
+    if not (claim and end):
         return None
-    parent = claim.token("parent") or end.token("parent") or "none"
-    return f"{lane} ended {end.stamp} parent={parent}"
+    return f"{lane} ended {end.stamp} parent={claim.token('parent') or end.token('parent') or 'none'}"
 
 
 def check_recipients(
@@ -81,8 +84,9 @@ def check_recipients(
         ]
     except Exception as exc:  # a read that fails must never stop a message
         logger.warning("work-ledger recipient check did not run: %s", exc)
+        cause = exc.__cause__ if isinstance(exc, LedgerStoreRecordError) else exc
         return RecipientReading(
-            note=f"recipient check did not run ({type(exc).__name__})"
+            note=f"recipient check did not run ({type(cause).__name__})"
         )
     ended = {lane: said for lane in lanes if (said := _ended(lane, history))}
     for named in messages:

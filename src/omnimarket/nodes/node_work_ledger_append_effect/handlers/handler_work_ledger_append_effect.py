@@ -48,7 +48,6 @@ from omnimarket.models.model_lane_open_claim import (
     ModelLaneCheck,
     ModelLaneCheckOutcome,
     ModelLaneClose,
-    ModelLaneCompletion,
     ModelLaneHistoryFact,
     ModelLaneLedgerRow,
     ModelLaneOpenClaimCompletionComputeRequest,
@@ -100,6 +99,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
     LedgerStoreConnectionLostError,
+    LedgerStoreRecordError,
     LedgerStoreUnavailableError,
     ProtocolBusAcceptedSink,
     ProtocolBusLedgerJudge,
@@ -201,8 +201,6 @@ _LANE_OPEN_SERVICES: dict[str, type[Any]] = {
     "complete_lane_admission": ProtocolLaneOpenClaimCompletion,
 }
 _DECISION_NODE = "node_lane_open_claim_compute"
-# The reasons of a bypass that an accepted answer states: nothing was judged.
-_NOT_JUDGED = (EnumLaneReason.SETTING_UNREAD, EnumLaneReason.NOT_JUDGED_HERE)
 
 
 def _stored_lane_open_claims() -> str | None:
@@ -448,14 +446,30 @@ class HandlerWorkLedgerAppendEffect:
             return refused, ""
         prior = EnumLanePrior.NONE if refused is None else EnumLanePrior.REFUSED
         plan = self._lane_open_plan(rows, EnumLaneSetting.NOT_READ, storage, prior)
-        if plan.action is EnumLanePlanAction.READ_SETTING:
+        if (plan.action, plan.reason) == (
+            EnumLanePlanAction.READ_SETTING,
+            EnumLaneReason.NONE,
+        ):
             plan = self._lane_open_plan(rows, self._read_lane_setting(), storage, prior)
-        if plan.action is EnumLanePlanAction.BYPASS:
-            return refused, plan.reason.value if plan.reason in _NOT_JUDGED else ""
-        if plan.action is not EnumLanePlanAction.CHECK:
-            # The plan keeps the answer the step already has.
-            return refused, ""
-        return self._judge_lanes(plan.checks, parsed, rows), ""
+        # One line for each answer this caller can be given; any other answer is a fault of the step.
+        match (plan.action, plan.reason):
+            case (EnumLanePlanAction.CHECK, EnumLaneReason.NONE):
+                return self._judge_lanes(plan.checks, parsed, rows), ""
+            case (
+                EnumLanePlanAction.BYPASS,
+                EnumLaneReason.NO_CLAIM_ASKED
+                | EnumLaneReason.RULE_OFF
+                | EnumLaneReason.SETTING_UNREAD
+                | EnumLaneReason.NOT_JUDGED_HERE,
+            ):
+                return refused, plan.stated_reason.value if plan.stated_reason else ""
+            case (
+                EnumLanePlanAction.REFUSE,
+                EnumLaneReason.PRIOR_REFUSAL,
+            ) if refused is not None:
+                return refused, ""
+            case unknown:
+                raise RuntimeError(f"lane-open: no line for the plan answer {unknown}")
 
     def _judge_lanes(
         self,
@@ -467,7 +481,6 @@ class HandlerWorkLedgerAppendEffect:
         known: dict[int, ModelLaneLedgerRow] = {row.row_id: row for row in rows}
         outcomes: list[ModelLaneCheckOutcome] = []
         unavailable: LedgerStoreUnavailableError | None = None
-        done: ModelLaneCompletion | None = None
         for check in checks:
             facts: tuple[ModelLaneHistoryFact, ...] = ()
             read = EnumLaneRead.READ
@@ -478,7 +491,7 @@ class HandlerWorkLedgerAppendEffect:
                 raise
             except LedgerStoreUnavailableError as exc:
                 unavailable, read = exc, EnumLaneRead.UNAVAILABLE
-            except ValueError:
+            except LedgerStoreRecordError:
                 logger.exception(
                     "work-ledger lane=%s: its history could not be read", check.lane
                 )
@@ -525,24 +538,34 @@ class HandlerWorkLedgerAppendEffect:
                     rows=tuple(known.values()),
                 )
             ).complete_lane_admission
-            if done.action is not EnumLaneAction.READ_NEXT:
-                break
-        if done is None or done.action is EnumLaneAction.ACCEPT:
-            return None
-        if done.action is EnumLaneAction.RETRY and unavailable is not None:
-            # The step's own handling of an unavailable database answers it.
-            raise unavailable
-        if done.reason is EnumLaneReason.HISTORY_UNREAD:
-            return f"lane-open-unread: the history of lane={done.lane} could not be read; nothing was written"
-        named = "; ".join(
-            f"run={claim.run} host={claim.host} at={claim.stamp}"
-            for claim in done.claims
-        )
-        # The receipt keeps the end of a long message, so the word and the lane stand last.
-        return (
-            (f"{named} are open; " if named else "")
-            + f"lane-open: lane={done.lane} has {done.open_count} open runner CLAIM(s); nothing was written"
-        )
+            match (done.action, done.reason):
+                case (EnumLaneAction.READ_NEXT, EnumLaneReason.NONE):
+                    continue
+                case (EnumLaneAction.ACCEPT, EnumLaneReason.NONE):
+                    return None
+                case (EnumLaneAction.REFUSE, EnumLaneReason.HISTORY_UNREAD):
+                    return f"lane-open-unread: the history of lane={done.lane} could not be read; nothing was written"
+                case (EnumLaneAction.REFUSE, EnumLaneReason.OPEN_CLAIM):
+                    named = "; ".join(
+                        f"run={claim.run} host={claim.host} at={claim.stamp}"
+                        for claim in done.claims
+                    )
+                    # The receipt keeps the end of a long message, so the word and the lane stand last.
+                    return (
+                        (f"{named} are open; " if named else "")
+                        + f"lane-open: lane={done.lane} has {done.open_count} open runner CLAIM(s); nothing was written"
+                    )
+                case (
+                    EnumLaneAction.RETRY,
+                    EnumLaneReason.STORE_UNAVAILABLE,
+                ) if unavailable is not None:
+                    # The step's own handling of an unavailable database answers it.
+                    raise unavailable
+                case unknown:
+                    raise RuntimeError(
+                        f"lane-open: no line for the completion answer {unknown}"
+                    )
+        raise RuntimeError("lane-open: no line for checks that ended without an answer")
 
     def _prepare_lane(
         self,

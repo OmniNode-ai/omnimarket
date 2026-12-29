@@ -28,6 +28,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.local_serve import (
     database_serve_handler,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
+    LedgerStoreRecordError,
     LedgerStoreUnavailableError,
 )
 from tests.nodes.node_lane_open_claim_compute.one_open_claim_per_lane_adapter import (
@@ -231,7 +232,7 @@ def test_one_open_claim_per_lane_cases_cloud_places_are_not_judged(
     assert answer.status == "accepted", answer.message
 
 
-@pytest.mark.parametrize("error", [ValueError, LedgerStoreUnavailableError])
+@pytest.mark.parametrize("error", [LedgerStoreRecordError, LedgerStoreUnavailableError])
 def test_one_open_claim_per_lane_cases_a_history_that_cannot_be_read_admits_nothing(
     serves: Any, monkeypatch: pytest.MonkeyPatch, error: type[Exception]
 ) -> None:
@@ -243,7 +244,7 @@ def test_one_open_claim_per_lane_cases_a_history_that_cannot_be_read_admits_noth
 
     replace_history_reads(monkeypatch, store, broken)
     answer = ledger.send(claim_row(lane, "rlane-a-1", "2026-12-01T10:00:00Z"))
-    if error is ValueError:
+    if error is LedgerStoreRecordError:
         assert answer.status == "refused", (answer.status, answer.message)
         assert "lane-open-unread" in answer.message
     else:

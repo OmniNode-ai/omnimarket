@@ -59,19 +59,21 @@ def test_one_open_claim_per_lane_history_whole_rows_and_numbers(serves: Any) -> 
     rows = (first, other, last, status)
     store.append(uuid4(), len(rows), "\n".join(rows) + "\n")
 
+    # Each store keeps its own order: append order in memory, time then number in the database.
+    memory = isinstance(store, InMemoryBusLedgerStore)
+    alpha = [(1, first, 3), (3, last, 1)]
+    every = [(1, first, 3), (2, other, 2), (3, last, 1)]
+    if not memory:
+        alpha, every = alpha[::-1], every[::-1]
     facts = store.lane_history(("alpha",))
-    assert [row.ledger_seq for row in facts] == [1, 3]
-    assert [row.text for row in facts] == [first, last]
-    assert [row.db_time for row in facts] == [
-        datetime.fromisoformat(_stamp(3)),
-        datetime.fromisoformat(_stamp(1)),
+    assert [(row.ledger_seq, row.text, row.db_time) for row in facts] == [
+        (seq, text, datetime.fromisoformat(_stamp(t))) for seq, text, t in alpha
     ]
     assert store.lane_history(()) == ()
     assert store.lane_history(("absent",)) == ()
     both = store.lane_history(("beta", "alpha"))
     assert [(row.ledger_seq, row.text, row.db_time) for row in both] == [
-        (i, text, datetime.fromisoformat(_stamp(4 - i)))
-        for i, text in enumerate((first, other, last), start=1)
+        (seq, text, datetime.fromisoformat(_stamp(t))) for seq, text, t in every
     ]
     if isinstance(store, InMemoryBusLedgerStore):
         assert store.rows_by_seq() == tuple(
@@ -80,8 +82,8 @@ def test_one_open_claim_per_lane_history_whole_rows_and_numbers(serves: Any) -> 
     else:
         for lanes, expected in (
             ((), ()),
-            (("alpha",), (first, last)),
-            (("beta", "alpha"), (first, other, last)),
+            (("alpha",), (last, first)),
+            (("beta", "alpha"), (last, other, first)),
         ):
             text = ledger.serves[0]._recipient_rows(EnumLedgerAppendMode.BUS, lanes)
             assert text.encode() == "".join(row + "\n" for row in expected).encode()
@@ -127,15 +129,15 @@ def test_one_open_claim_per_lane_history_database_order_and_ties(
     )
     facts = store.lane_history(("alpha", "beta"))
     assert [(row.ledger_seq, row.db_time) for row in facts] == [
+        (2, datetime.fromisoformat(_stamp(0))),
         (None, datetime.fromisoformat(_stamp(1))),
         (None, datetime.fromisoformat(_stamp(3))),
         (None, datetime.fromisoformat(_stamp(3))),
-        (2, datetime.fromisoformat(_stamp(0))),
     ]
-    assert (facts[0].text, facts[-1].text) == (earlier, numbered)
-    assert Counter(row.text for row in facts[1:3]) == Counter((later, tied))
+    assert (facts[0].text, facts[1].text) == (numbered, earlier)
+    assert Counter(row.text for row in facts[2:4]) == Counter((later, tied))
     text = handler._recipient_rows(EnumLedgerAppendMode.BUS, ("alpha",))
-    assert text.encode() == f"{earlier}\n{later}\n{numbered}\n".encode()
+    assert text.encode() == f"{numbered}\n{earlier}\n{later}\n".encode()
 
 
 def test_one_open_claim_per_lane_history_missing_method_is_a_programming_error(

@@ -55,6 +55,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lane_open_claim_compute/test_one_open_claim_per_lane_history.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn28694-carried-answers
+    description: >-
+      The step carries out each listed answer and nothing else, each store keeps its own order, an unreadable record
+      has one typed error, and the plan states the reason an accepted receipt shows.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lane_open_claim_compute/test_one_open_claim_per_lane_residual.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn28694-integration-proof
     description: Run the one-open-claim checks at the pushed revision on a lab worker. It binds no criterion.
     source: manual

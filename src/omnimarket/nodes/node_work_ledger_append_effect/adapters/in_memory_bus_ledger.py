@@ -23,6 +23,9 @@ from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip impo
 from omnimarket.nodes.node_work_ledger_append_effect.handlers.msg_recipient_check import (
     LANE_ROW_TYPES,
 )
+from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
+    LedgerStoreRecordError,
+)
 
 
 class InMemoryBusLedgerStore:
@@ -83,15 +86,19 @@ class InMemoryBusLedgerStore:
 
     def lane_history(self, lanes: Sequence[str]) -> tuple[ModelLaneHistoryFact, ...]:
         """Keep each block intact. Its first line identifies the lane and supplies the time."""
-        return tuple(
-            ModelLaneHistoryFact(
-                text=block, ledger_seq=seq, db_time=parse_stamp(row.stamp)
+        blocks = self._numbered_blocks()
+        try:
+            return tuple(
+                ModelLaneHistoryFact(
+                    text=block, ledger_seq=seq, db_time=parse_stamp(row.stamp)
+                )
+                for seq, block in blocks
+                if (row := parse_row(block.partition("\n")[0]))
+                and row.row_type in LANE_ROW_TYPES
+                and row.value("lane") in lanes
             )
-            for seq, block in self._numbered_blocks()
-            if (row := parse_row(block.partition("\n")[0]))
-            and row.row_type in LANE_ROW_TYPES
-            and row.value("lane") in lanes
-        )
+        except ValueError as exc:
+            raise LedgerStoreRecordError from exc
 
     def holds_cell(self, cell: str) -> bool:
         return any(f" | {cell} | " in f"{line} | " for line in self.text().splitlines())
@@ -99,8 +106,7 @@ class InMemoryBusLedgerStore:
     def text(self) -> str:
         with self._lock:
             return "".join(
-                entry.rows if entry.rows.endswith("\n") else entry.rows + "\n"
-                for entry in self._ordered
+                entry.rows.removesuffix("\n") + "\n" for entry in self._ordered
             )
 
     def _numbered_blocks(self) -> tuple[tuple[int, str], ...]:

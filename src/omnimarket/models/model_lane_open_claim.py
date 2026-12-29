@@ -106,6 +106,7 @@ class ModelLanePlan(BaseModel):
     action: EnumLanePlanAction
     reason: EnumLaneReason
     checks: tuple[ModelLaneCheck, ...]
+    stated_reason: EnumLaneReason | None
 
 
 class ModelLaneOpenClaimPlanComputeRequest(BaseModel):
