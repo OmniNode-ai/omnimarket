@@ -7,6 +7,8 @@ A draw names the pool label and nothing else: no model here has a field that cou
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from functools import partial
 from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -58,11 +60,13 @@ class ModelEngineLoginUsageNotice(BaseModel):
 
 
 class ModelEngineLoginUsageNoticeQuery(BaseModel):
-    """Ask for the labels to stay off at this instant."""
+    """Ask for the usage notices read at this instant, within the reading age."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    now: AwareDatetime
+    now: AwareDatetime = Field(default_factory=partial(datetime.now, UTC))
+    #: How old a stream file may be and still be read; None reads nothing.
+    max_age_seconds: int | None = None
 
 
 class ModelEngineLoginUsageNoticeSet(BaseModel):

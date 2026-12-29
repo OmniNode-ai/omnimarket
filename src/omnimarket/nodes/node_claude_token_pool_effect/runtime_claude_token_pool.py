@@ -807,9 +807,13 @@ def main(
             handler = HandlerClaudeTokenPool(lane_cap=cap, lane_cap_read=cap_read)
             # The labels this host's workers were warned about join the drain list (OMN-23607).
             verdict = HandlerPoolNoticeVerdict(policy=policy_or_none())
-            notices = HandlerPoolUsageNotices(verdict=verdict)
-            stay_off = notices.handle(
-                ModelEngineLoginUsageNoticeQuery(now=datetime.now(UTC))
+            reader = HandlerPoolUsageNotices()
+            stay_off = verdict.handle(
+                reader.handle(
+                    ModelEngineLoginUsageNoticeQuery(
+                        max_age_seconds=verdict.reading_age_seconds()
+                    )
+                )
             )
             request = request.model_copy(
                 update={"drain_labels": request.drain_labels + stay_off.labels}

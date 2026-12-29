@@ -131,10 +131,10 @@ def pool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "settings"))
 
 
-def _drawn(capsys: pytest.CaptureFixture[str]) -> str:
+def _drawn(capsys: pytest.CaptureFixture[str], *extra: str) -> str:
     """Run the ``resolve`` verb a lane start runs and read the label off its status line."""
     capsys.readouterr()
-    assert runtime.main(["resolve"]) == 0
+    assert runtime.main(["resolve", *extra]) == 0
     return capsys.readouterr().err.split("label=")[-1].split()[0]
 
 
@@ -225,4 +225,28 @@ def test_an_old_stream_file_is_not_opened(
     _stream(tmp_path / "runs", "lane-1", "acct-a", _event())
     old = (datetime.now(UTC) - timedelta(hours=2)).timestamp()
     os.utime(tmp_path / "runs" / "lane-1.ctx" / "run.out", (old, old))
+    assert _drawn(capsys) == "acct-a"
+
+
+def test_the_callers_drain_labels_are_kept(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _overlays(tmp_path)
+    assert _drawn(capsys, "--drain-labels", "acct-a") == "acct-b"
+
+
+def test_an_old_notice_does_not_count_beside_a_fresh_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An old window must not be judged as fresh."""
+    _overlays(tmp_path)
+    _stream(
+        tmp_path / "runs",
+        "lane-1",
+        "acct-a",
+        _event(written=timedelta(hours=1)),
+        _event(
+            used=0.1, status="allowed", window="five_hour", resets=timedelta(hours=2)
+        ),
+    )
     assert _drawn(capsys) == "acct-a"

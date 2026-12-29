@@ -49,7 +49,6 @@ from omnimarket.handlers.node_overlay_reader import (
 from omnimarket.models.engine_login import (
     LABEL_PATTERN,
     ModelEngineLoginLaneCount,
-    ModelEngineLoginStayOff,
     ModelEngineLoginSteer,
     ModelEngineLoginUsageNotice,
     ModelEngineLoginUsageNoticeQuery,
@@ -58,9 +57,6 @@ from omnimarket.models.engine_login import (
 from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation import (
     ModelRotationOverlay,
     ModelRotationSteering,
-)
-from omnimarket.nodes.node_claude_token_pool_effect.protocols.protocol_pool_usage_notices import (
-    ProtocolPoolNoticeVerdict,
 )
 
 NODE_NAME = "node_claude_token_pool_effect"
@@ -290,18 +286,14 @@ class HandlerPoolSteering:
 
 
 class HandlerPoolUsageNotices:
-    """The labels ``resolve`` stays off because a worker on this host was warned about them (OMN-23607).
+    """The usage notices a worker on this host received (OMN-23607).
 
-    Off unless ``steering.enabled`` is true and names the stream files.
+    It only reads them: the usage verdict node's notice operation judges the notices and names the
+    labels ``resolve`` stays off, and the pool's entry point passes this set to it. Reads nothing
+    unless ``steering.enabled`` is true and names the stream files, and the query names a reading age.
     """
 
-    def __init__(
-        self,
-        *,
-        verdict: ProtocolPoolNoticeVerdict,
-        steering: ModelRotationSteering | None = None,
-    ) -> None:
-        self._verdict = verdict
+    def __init__(self, *, steering: ModelRotationSteering | None = None) -> None:
         self._steering = steering
 
     def _declared_steering(self) -> ModelRotationSteering | None:
@@ -316,21 +308,20 @@ class HandlerPoolUsageNotices:
 
     def handle(
         self, request: ModelEngineLoginUsageNoticeQuery
-    ) -> ModelEngineLoginStayOff:
-        verdict = self._verdict
+    ) -> ModelEngineLoginUsageNoticeSet:
         steering = self._declared_steering()
-        if steering is None or not steering.enabled or not steering.notice_stream_globs:
-            return ModelEngineLoginStayOff()
-        age = verdict.reading_age_seconds()
-        if age is None:
-            return ModelEngineLoginStayOff()
+        if (
+            steering is None
+            or not steering.enabled
+            or not steering.notice_stream_globs
+            or request.max_age_seconds is None
+        ):
+            return ModelEngineLoginUsageNoticeSet(now=request.now)
         notices = read_usage_notices(
             steering.notice_stream_globs,
-            changed_since=request.now - timedelta(seconds=age),
+            changed_since=request.now - timedelta(seconds=request.max_age_seconds),
         )
-        return verdict.handle(
-            ModelEngineLoginUsageNoticeSet(now=request.now, notices=notices)
-        )
+        return ModelEngineLoginUsageNoticeSet(now=request.now, notices=notices)
 
 
 def read_lane_cap() -> tuple[int | None, bool]:

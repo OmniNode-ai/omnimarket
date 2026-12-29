@@ -128,14 +128,14 @@ handler_routing:
         module: omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_steering
       output_model: omnimarket.models.engine_login.ModelEngineLoginSteer
 
-    # Asked by resolve in process (OMN-23607): the usage notices the host's workers received, judged by the usage verdict
-    # node's notice operation, which the pool's entry point passes in.
+    # Asked by resolve in process (OMN-23607): the handler reads the usage notices this host's workers
+    # received and the usage verdict node's notice operation judges them; it builds from no arguments.
     - operation: usage_notices
       handler:
         name: HandlerPoolUsageNotices
         module: omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_steering
       input_model: omnimarket.models.engine_login.ModelEngineLoginUsageNoticeQuery
-      output_model: omnimarket.models.engine_login.ModelEngineLoginStayOff
+      output_model: omnimarket.models.engine_login.ModelEngineLoginUsageNoticeSet
 
 descriptor:
   node_archetype: effect
