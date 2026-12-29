@@ -14,6 +14,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import sys
 import threading
 from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -1901,6 +1902,8 @@ class Starter:
         declare(monkeypatch, store)
         monkeypatch.setenv("KAFKA_MAX_RETRY_ATTEMPTS", "0")
         monkeypatch.setenv("ONEX_SPRINT_CLOSER_STATE_DIR", str(self.state_dir))
+        # A live plan is refused with an owner list that matches nobody (OMN-28562).
+        monkeypatch.setenv("ONEX_SPRINT_OWNER_ASSIGNEES", closer_seam.OWNER)
         if lane is None:
             monkeypatch.delenv("ONEX_SPRINT_CLOSER_BUS_LANE", raising=False)
         else:
@@ -2925,3 +2928,801 @@ def test_one_claim_one_request_at_the_starter_claims_nothing_without_the_live_fl
     assert refused.value.code == 2
     assert start.entry()["state"] == "approved"
     assert (start.system.lanes, start.system.sent, start.plans) == ([], [], [])
+
+
+# --- AC7: a person ends a claim whose run sent nothing, and every refusal says why ----------
+
+REQUESTS: tuple[str | None, ...] = (None, "not_sent", "maybe_sent", "answered")
+UNSENT = (None, "not_sent")
+
+
+def entry_in(state: str, request: str | None, **more: Any) -> dict[str, Any]:
+    """An entry as stored: an approved one holds no claim, every other one a whole claim."""
+    held: dict[str, Any] = {"state": state, "valid_until": LATER.isoformat()}
+    if state != "approved":
+        held.update(
+            grant_revision=7,
+            run_id="run-a",
+            claim_write_id="write-a",
+            claimed_at=datetime(2026, 1, 1, tzinfo=UTC).isoformat(),
+            limits_revision=1,
+        )
+        if request is not None:
+            held["request"] = request
+    held.update(more)
+    return held
+
+
+def claim_a() -> Any:
+    from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+        ModelCloseClaim,
+    )
+
+    return ModelCloseClaim(
+        ticket_id=TICKET,
+        run_id="run-a",
+        write_id="write-a",
+        grant_revision=7,
+        claimed_at=datetime(2026, 1, 1, tzinfo=UTC),
+        valid_until=LATER,
+        limits_revision=1,
+    )
+
+
+ENTRIES: tuple[tuple[str | None, str | None], ...] = (
+    (None, None),
+    ("approved", None),
+    *(
+        (state, request)
+        for state in ("claimed", "sending", "used")
+        for request in REQUESTS
+    ),
+)
+
+
+def seeded_entry(
+    store: Any, state: str | None, request: str | None, *names: str
+) -> int:
+    entries = {} if state is None else {TICKET: entry_in(state, request)}
+    return asyncio.run(put(store, list(names), entries))
+
+
+def raw_entry(store: Any) -> Any:
+    held = asyncio.run(store.read_current(RECORD))
+    return held["document"]["entries"].get(TICKET)
+
+
+def settle(store: Any, revision: int) -> int:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
+        settle_claim,
+    )
+
+    return asyncio.run(
+        settle_claim(
+            store,
+            ticket_id=TICKET,
+            expected_revision=revision,
+            write_id=str(uuid4()),
+            now=datetime.now(UTC),
+        )
+    )
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["listed", "withdrawn"])
+@pytest.mark.parametrize(("state", "request_value"), ENTRIES)
+def test_one_claim_one_request_settle_table(
+    state: str | None, request_value: str | None, listed: bool, store: Any
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
+        CloseClaimRefusedError,
+    )
+
+    names = (TICKET,) if listed else ()
+    revision = seeded_entry(store, state, request_value, *names)
+    before = raw_entry(store)
+    if state == "claimed" and request_value in UNSENT:
+        assert settle(store, revision) == revision + 1
+        after = raw_entry(store)
+        from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+            ModelSprintCloserApprovalEntry,
+        )
+
+        entry = ModelSprintCloserApprovalEntry.model_validate
+        assert entry(after) == entry({**before, "state": "used", "request": "not_sent"})
+        return
+    with pytest.raises(CloseClaimRefusedError) as refusal:
+        settle(store, revision)
+    assert TICKET in str(refusal.value)
+    assert (state or "no entry") in str(refusal.value)
+    assert raw_entry(store) == before
+    assert asyncio.run(store.read_current(RECORD))["revision"] == revision
+
+
+def test_one_claim_one_request_settle_refuses_a_revision_moved_by_another_ticket(
+    store: Any,
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
+        CloseClaimRefusedError,
+    )
+
+    read = seeded_entry(store, "claimed", None, TICKET)
+    asyncio.run(
+        put(
+            store,
+            [TICKET, "OMN-456"],
+            {TICKET: entry_in("claimed", None), "OMN-456": entry_in("approved", None)},
+        )
+    )
+    with pytest.raises(
+        CloseClaimRefusedError, match=f"revision {read + 1}, not {read}"
+    ):
+        settle(store, read)
+    assert raw_entry(store)["state"] == "claimed"
+
+
+@pytest.mark.parametrize(("state", "request_value"), ENTRIES)
+def test_one_claim_one_request_dispatch_mark_and_release_hold_one_eligibility_rule(
+    state: str | None, request_value: str | None, store: Any, tmp_path: Path
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
+        release_unsent_claim,
+    )
+
+    taken = claim_a()
+    may = state == "claimed" and request_value in UNSENT
+
+    seeded_entry(store, state, request_value, TICKET)
+    before = raw_entry(store)
+    port = Recording()
+    dispatch(store, port, taken, tmp_path)
+    assert port.sent == (["transition"] if may else [])
+    if not may:
+        assert raw_entry(store) == before
+
+    seeded_entry(store, state, request_value, TICKET)
+    before = raw_entry(store)
+    assert mark_used(store, taken) is may
+    if may:
+        assert (raw_entry(store)["state"], stored_request(store)) == (
+            "used",
+            "not_sent",
+        )
+    else:
+        assert raw_entry(store) == before
+
+    seeded_entry(store, state, request_value, TICKET)
+    before = raw_entry(store)
+    released = asyncio.run(
+        release_unsent_claim(store, taken, lambda: datetime.now(UTC))
+    )
+    # A sending entry is freed only by the failure proved before the send, which the caller holds.
+    assert released is (may or state == "sending")
+    if not released:
+        assert raw_entry(store) == before
+
+
+def close_once_of(start: Starter, *argv: str) -> tuple[int, str, str]:
+    """``close-once`` with ``argv`` as typed: the exit code and both streams."""
+    try:
+        code = start.runtime.main(["close-once", *argv, "--omni-home", str(start.home)])
+    except SystemExit as exc:
+        code = int(str(exc.code))
+    out, err = start.capsys.readouterr()
+    return code, out, err
+
+
+def test_one_claim_one_request_settle_command_ends_a_dead_run_and_allows_a_new_grant(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+    claim(store)
+    code, out, _ = close_once_of(start, "--settle", TICKET, "--expect-revision", "8")
+    assert code == 0
+    assert json.loads(out.splitlines()[-1]) == {"settled": TICKET, "revision": 9}
+    assert (start.entry()["state"], start.entry()["request"]) == ("used", "not_sent")
+    assert (start.system.lanes, start.system.sent, start.plans) == ([], [], [])
+    again = close_once_of(start, "--settle", TICKET, "--expect-revision", "9")
+    assert again[0] == 1
+    assert "used" in again[2]
+    assert TICKET in again[2]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--settle", TICKET, "--expect-revision", "8", "--live"],
+        ["--settle", TICKET, "--expect-revision", "8", "--ticket", TICKET],
+        ["--settle", TICKET],
+        ["--settle", TICKET, "--settle", "OMN-456", "--expect-revision", "8"],
+        ["--expect-revision", "8", "--live", "--ticket", TICKET],
+    ],
+    ids=["live", "ticket", "no-revision", "two-targets", "revision-alone"],
+)
+def test_one_claim_one_request_settle_refuses_conflicts_before_the_configuration(
+    argv: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+    claim(store)
+    monkeypatch.setattr(start.runtime, "CONTRACT", tmp_path / "no-such-contract.yaml")
+    code, _, err = close_once_of(start, *argv)
+    assert code == 2
+    assert "--settle" in err
+    assert start.entry()["state"] == "claimed"
+    assert (start.system.lanes, start.system.sent, start.plans) == ([], [], [])
+
+
+def test_one_claim_one_request_at_the_starter_refuses_an_empty_owner_list_before_the_claim(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+    monkeypatch.setenv("ONEX_SPRINT_OWNER_ASSIGNEES", " , ")
+    code, _, err = start()
+    assert code == 1
+    assert "no claim, no run" in err
+    assert "owner_assignees is empty" in err
+    assert start.entry()["state"] == "approved"
+    assert (start.system.lanes, start.system.sent, start.plans) == ([], [], [])
+
+
+@pytest.mark.parametrize(
+    ("tickets", "entries", "why"),
+    [
+        ([], {}, "approval_empty"),
+        (["OMN-456"], {}, "another_ticket"),
+        (["123"], {}, "approval_only_contains_the_number"),
+        ([TICKET], {TICKET: {"state": "approved"}}, "valid_until"),
+    ],
+    ids=["empty", "another", "number-only", "malformed"],
+)
+def test_one_claim_one_request_at_the_starter_says_which_approval_case_it_is(
+    tickets: list[str],
+    entries: dict[str, Any],
+    why: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+    asyncio.run(put(store, tickets, entries))
+    code, _, err = start()
+    assert code == 1
+    assert "no claim, no run" in err
+    assert why in err
+    assert RECORD in err
+    assert (start.system.lanes, start.system.sent, start.plans) == ([], [], [])
+
+
+def test_one_claim_one_request_refuses_no_record_by_its_case(store: Any) -> None:
+    said = refused_claim(store)
+    assert "no_approval" in said
+    assert RECORD in said
+
+
+# --- AC7: the verdict is written after the commit and before the send -----------------------
+
+
+def keeper(state_dir: Path) -> Any:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
+        DoneVerdictStore,
+    )
+
+    return DoneVerdictStore(state_dir)
+
+
+def test_one_claim_one_request_a_lost_commit_writes_no_verdict(
+    store: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
+        DoneVerdictStore,
+    )
+
+    grant_at_seven(store)
+    taken = claim(store)
+    keeper(tmp_path).put(TICKET, verdict_counts(1))
+    written: list[str] = []
+    put_verdict = DoneVerdictStore.put
+    monkeypatch.setattr(
+        DoneVerdictStore,
+        "put",
+        lambda self, ticket, verdict: (
+            written.append(ticket) or put_verdict(self, ticket, verdict)
+        ),
+    )
+    port = Recording()
+
+    class Settled(Between):
+        async def apply_write(self, write: Any) -> Any:
+            from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
+                settle_claim,
+            )
+
+            await settle_claim(
+                self.store,
+                ticket_id=TICKET,
+                expected_revision=write.based_on_revision,
+                write_id=str(uuid4()),
+                now=datetime.now(UTC),
+            )
+            return await self.store.apply_write(write)
+
+    report = dispatch(Settled(store, None), port, taken, tmp_path)
+    assert "not committed fresh" in report.detail
+    assert port.sent == []
+    assert written == []
+    assert recorded_verdict(tmp_path) == verdict_counts(1)
+
+
+@pytest.mark.parametrize("broken", ["read", "put"])
+def test_one_claim_one_request_an_unwritten_verdict_sends_nothing(
+    broken: str, store: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
+        DoneVerdictStore,
+    )
+
+    grant_at_seven(store)
+    taken = claim(store)
+
+    def fails(*_args: object) -> None:
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(DoneVerdictStore, broken, fails)
+    port = Recording()
+    report = dispatch(store, port, taken, tmp_path)
+    assert port.sent == []
+    assert report.requested is False
+    assert "nothing was sent, the grant stands again" in report.detail
+    assert stored(store)["state"] == "approved"
+
+
+def test_one_claim_one_request_an_expiry_during_the_verdict_puts_it_back(
+    store: Any, tmp_path: Path
+) -> None:
+    grant_at_seven(store)
+    taken = claim(store)
+    keeper(tmp_path).put(TICKET, verdict_counts(1))
+    port = Recording()
+    before = datetime.now(UTC)
+
+    def clock() -> datetime:
+        # The time runs out while the new record is written, and not before.
+        return LATER if recorded_verdict(tmp_path) == verdict_counts() else before
+
+    report = dispatch(store, port, taken, tmp_path, clock=clock)
+    assert port.sent == []
+    assert "expired" in report.detail
+    assert recorded_verdict(tmp_path) == verdict_counts(1)
+    assert (stored(store)["state"], stored_request(store)) == ("used", "not_sent")
+
+
+@pytest.mark.parametrize("failure", ["expiry", "unsent", "failed-terminal"])
+def test_one_claim_one_request_reports_a_verdict_it_could_not_put_back(
+    failure: str, store: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
+        TicketNotSentError,
+    )
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
+        DoneVerdictStore,
+    )
+
+    grant_at_seven(store)
+    taken = claim(store)
+    keeper(tmp_path).put(TICKET, verdict_counts(1))
+    put_verdict = DoneVerdictStore.put
+    calls: list[str] = []
+
+    def second_fails(self: Any, ticket: str, verdict: Any) -> None:
+        calls.append(ticket)
+        if len(calls) == 2:
+            raise OSError("the disk is full")
+        put_verdict(self, ticket, verdict)
+
+    monkeypatch.setattr(DoneVerdictStore, "put", second_fails)
+    before = datetime.now(UTC)
+    port = Recording()
+
+    def clock() -> datetime:
+        return LATER if failure == "expiry" and calls else before
+
+    if failure == "unsent":
+        port = Recording(then=TicketNotSentError("the bus did not open"))
+    else:
+        port = Recording(fails=True)
+    report = dispatch(store, port, taken, tmp_path, clock=clock)
+    assert "previous verdict was not put back" in report.detail
+    assert port.sent == ([] if failure == "expiry" else ["transition"])
+    assert (
+        stored(store)["state"]
+        == {
+            "expiry": "used",
+            "unsent": "approved",
+            "failed-terminal": "sending",
+        }[failure]
+    )
+
+
+# --- AC7: every order of the writers of one approval ---------------------------------------
+# Each actor stops before each of its store reads, store writes and sends; the scheduler lets one go, and replays
+# every choice it had. An actor named coarse stops once, so its own reads and writes happen together.
+
+RUN_A, SETTLER, GRANTER, REMOVER, RUN_B = "a", "settle", "grant", "remove", "run-b"
+
+
+class Scheduler:
+    def __init__(self, prefix: list[int]) -> None:
+        self.prefix = prefix
+        self.waiting: dict[str, asyncio.Future[None]] = {}
+        self.trace: list[tuple[int, int]] = []
+
+    async def turn(self, actor: str) -> None:
+        self.waiting[actor] = asyncio.get_running_loop().create_future()
+        await self.waiting[actor]
+
+    async def run(self, actors: dict[str, Any]) -> None:
+        tasks = {name: asyncio.create_task(work) for name, work in actors.items()}
+        while True:
+            while any(
+                not task.done() and name not in self.waiting
+                for name, task in tasks.items()
+            ):
+                await asyncio.sleep(0.0001)
+            enabled = sorted(self.waiting)
+            if not enabled:
+                break
+            step = len(self.trace)
+            choice = self.prefix[step] if step < len(self.prefix) else 0
+            self.trace.append((choice, len(enabled)))
+            self.waiting.pop(enabled[choice]).set_result(None)
+        await asyncio.gather(*tasks.values())
+
+
+class World:
+    """One order: what each actor committed and sent."""
+
+    def __init__(
+        self,
+        base: Any,
+        order: Scheduler,
+        state_dir: Path,
+        fine: tuple[str, ...],
+        lose: tuple[str, int] | None,
+    ) -> None:
+        self.base, self.order, self.state_dir = base, order, state_dir
+        self.fine, self.lose = fine, lose
+        self.writes: dict[str, int] = {}
+        self.sent: list[tuple[str, str]] = []
+        self.settled: list[str] = []
+        self.approvals = 1
+        self.next_is_new_approval = False
+
+    def store(self, actor: str) -> Any:
+        world = self
+
+        class Gated:
+            async def read_current(self, overlay_id: str) -> Any:
+                if actor in world.fine:
+                    await world.order.turn(actor)
+                return await world.base.read_current(overlay_id)
+
+            async def apply_write(self, write: Any) -> Any:
+                if actor in world.fine:
+                    await world.order.turn(actor)
+                reply = await world.base.apply_write(write)
+                if reply.outcome.value != "committed":
+                    return reply
+                if actor == SETTLER:
+                    entry = write.document["entries"][TICKET]
+                    world.settled.append(entry["claim_write_id"])
+                if actor == GRANTER and world.next_is_new_approval:
+                    world.approvals += 1
+                world.writes[actor] = world.writes.get(actor, 0) + 1
+                if world.lose == (actor, world.writes[actor]):
+                    raise ConnectionError("the answer was lost")
+                return reply
+
+        return Gated()
+
+    def port(self, actor: str) -> Any:
+        loop = asyncio.get_running_loop()
+        answer = Recording(moves=False)
+
+        def call(request: Any) -> Any:
+            if request.operation.value != "read":
+                asyncio.run_coroutine_threadsafe(self.order.turn(actor), loop).result()
+                claim_id = str(request.idempotency_key).rsplit(":", 1)[-1]
+                self.sent.append((actor, claim_id))
+            return answer(request)
+
+        return call
+
+    async def close(self, actor: str, taken: Any, failed: int) -> None:
+        ready = ready_for(taken, self.state_dir, verdict=verdict_counts(failed))
+        store = self.store(actor)
+        await dispatch_async(
+            store, self.port(actor), taken, self.state_dir, ready=ready
+        )
+
+    async def person(self, actor: str, document: dict[str, Any]) -> None:
+        """A settings command: read, judge against what is held, write on the revision read."""
+        from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+            ModelSprintCloserLiveApproval,
+        )
+
+        store = self.store(actor)
+        # A lost answer is typed again, once.
+        for _ in range(2):
+            held = await store.read_current(RECORD)
+            try:
+                ModelSprintCloserLiveApproval.model_validate(
+                    document, context={"live_document": held["document"]}
+                )
+            except ValueError:
+                return
+            before = held["document"]["entries"].get(TICKET, {}).get("state")
+            self.next_is_new_approval = bool(document["entries"]) and (
+                before != "approved"
+            )
+            try:
+                await apply_document(store, document, int(held["revision"]))
+            except ConnectionError:
+                continue
+            return
+
+    async def settle(self) -> None:
+        from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
+            CloseClaimRefusedError,
+            settle_claim,
+        )
+
+        store = self.store(SETTLER)
+        # The person reads the revision, then types the command; a lost answer is typed again with the same
+        # revision, then with the one read anew.
+        read = int((await store.read_current(RECORD))["revision"])
+        for _ in range(3):
+            try:
+                await settle_claim(
+                    store,
+                    ticket_id=TICKET,
+                    expected_revision=read,
+                    write_id=str(uuid4()),
+                    now=datetime.now(UTC),
+                )
+                return
+            except CloseClaimRefusedError as exc:
+                if "outcome unknown" not in str(
+                    exc
+                ) and "nothing was written" not in str(exc):
+                    return
+            if self.lose is None or self.lose[0] != SETTLER:
+                return
+            read = int((await store.read_current(RECORD))["revision"])
+
+    async def second_starter(self) -> None:
+        from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
+            CloseClaimRefusedError,
+            claim_close,
+        )
+
+        try:
+            taken = await claim_close(
+                self.store(RUN_B),
+                ticket_id=TICKET,
+                run_id="run-b",
+                write_id=str(uuid4()),
+                now=datetime.now(UTC),
+                limits_revision=1,
+            )
+        except CloseClaimRefusedError:
+            return
+        await self.close(RUN_B, taken, 1)
+
+
+async def apply_document(store: Any, document: dict[str, Any], based_on: int) -> None:
+    now = datetime.now(UTC)
+    reply = await store.apply_write(
+        ModelOverlayStoreWrite(
+            overlay_id=RECORD,
+            digest=document_digest(document),
+            document=document,
+            source_ref="operator-set",
+            loaded_by="person",
+            loaded_at=now,
+            operator_paths=("entries",),
+            write_id=str(uuid4()),
+            based_on_revision=based_on,
+            audit=ModelOverlaySettingAudit(
+                overlay_id=RECORD,
+                key="document",
+                setting_path="document",
+                actor="person",
+                previous_present=False,
+                previous_value=None,
+                new_value=document["approved_ticket_ids"],
+                document_digest=document_digest(document),
+                set_at=now,
+            ),
+        )
+    )
+    assert reply is not None
+
+
+def granted() -> dict[str, Any]:
+    return {"approved_ticket_ids": [TICKET], "entries": approved()}
+
+
+async def one_order(
+    base: Any,
+    prefix: list[int],
+    state_dir: Path,
+    others: tuple[str, ...],
+    fine: tuple[str, ...],
+    lose: tuple[str, int] | None,
+) -> tuple[World, list[tuple[int, int]]]:
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
+        claim_close,
+    )
+
+    held = await base.read_current(RECORD)
+    await apply_document(base, granted(), 0 if held is None else held["revision"])
+    taken = await claim_close(
+        base,
+        ticket_id=TICKET,
+        run_id="run-a",
+        write_id=str(uuid4()),
+        now=datetime.now(UTC),
+        limits_revision=1,
+    )
+    (state_dir / "closer-done-verdicts.json").unlink(missing_ok=True)
+    order = Scheduler(prefix)
+    world = World(base, order, state_dir, fine, lose)
+
+    async def from_one_turn(actor: str, work: Any) -> None:
+        if actor not in fine:
+            await order.turn(actor)
+        await work
+
+    builders = {
+        SETTLER: lambda: world.settle(),
+        GRANTER: lambda: world.person(GRANTER, granted()),
+        REMOVER: lambda: world.person(
+            REMOVER, {"approved_ticket_ids": [], "entries": {}}
+        ),
+        RUN_B: lambda: world.second_starter(),
+    }
+    actors = {RUN_A: world.close(RUN_A, taken, 0)}
+    actors.update({name: from_one_turn(name, builders[name]()) for name in others})
+    await order.run(actors)
+    return world, order.trace
+
+
+def judge(world: World, seen: dict[str, int]) -> None:
+    """At most one request per approval, none from a run whose claim was settled, and the sender's record stands."""
+    claims = [claim_id for _actor, claim_id in world.sent]
+    assert len(claims) == len(set(claims)), world.order.trace
+    assert len(claims) <= world.approvals, world.order.trace
+    assert not set(claims) & set(world.settled), world.order.trace
+    senders = [actor for actor, _claim_id in world.sent]
+    record = recorded_verdict(world.state_dir)
+    if senders:
+        assert record == verdict_counts(1 if senders[-1] == RUN_B else 0), (
+            senders,
+            world.order.trace,
+        )
+    else:
+        assert record is None, world.order.trace
+    seen["orders"] += 1
+    seen["settled"] += bool(world.settled)
+    seen["sent"] += bool(senders)
+    seen["both-sent"] += len(senders) == 2
+    seen["settled-and-b-sent"] += bool(world.settled) and RUN_B in senders
+
+
+def every_order(
+    store: Any,
+    state_dir: Path,
+    others: tuple[str, ...],
+    fine: tuple[str, ...],
+    lose: tuple[str, int] | None = None,
+) -> dict[str, int]:
+    seen = dict.fromkeys(
+        ("orders", "settled", "sent", "both-sent", "settled-and-b-sent"), 0
+    )
+
+    async def explore() -> None:
+        pool = None
+        base = store
+        if isinstance(store, PerCallPostgres):
+            pool = await asyncpg.create_pool(_dsn(store.database), min_size=1)
+            base = PostgresOverlayStore(pool)
+        try:
+            prefix: list[int] = []
+            while True:
+                world, trace = await one_order(
+                    base, prefix, state_dir, others, fine, lose
+                )
+                judge(world, seen)
+                last = len(trace) - 1
+                while last >= 0 and trace[last][0] + 1 >= trace[last][1]:
+                    last -= 1
+                if last < 0:
+                    return
+                prefix = [choice for choice, _ in trace[:last]] + [trace[last][0] + 1]
+        finally:
+            if pool is not None:
+                await pool.close()
+
+    asyncio.run(explore())
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("others", "fine"),
+    [
+        ((SETTLER,), (RUN_A, SETTLER)),
+        ((GRANTER,), (RUN_A, GRANTER)),
+        ((REMOVER,), (RUN_A, REMOVER)),
+        ((RUN_B,), (RUN_A, RUN_B)),
+        ((SETTLER, GRANTER), (RUN_A, SETTLER, GRANTER)),
+        ((SETTLER, REMOVER), (RUN_A, SETTLER, REMOVER)),
+        ((SETTLER, GRANTER, RUN_B), (RUN_A,)),
+        ((SETTLER, GRANTER, REMOVER, RUN_B), (RUN_A,)),
+    ],
+    ids=[
+        "settle",
+        "grant",
+        "remove",
+        "second-starter",
+        "settle-grant",
+        "settle-remove",
+        "settle-grant-run-b",
+        "all",
+    ],
+)
+def test_one_claim_one_request_in_every_order_of_the_writers(
+    others: tuple[str, ...], fine: tuple[str, ...], store: Any, tmp_path: Path
+) -> None:
+    seen = every_order(store, tmp_path, others, fine)
+    sys.stdout.write(f"orders {others} {seen}\n")
+    assert seen["orders"] > 1
+    assert seen["sent"] > 0
+    if SETTLER in others:
+        assert seen["settled"] > 0
+    if RUN_B in others and GRANTER in others:
+        assert seen["settled-and-b-sent"] > 0
+
+
+@pytest.mark.parametrize(
+    "lose",
+    [
+        (RUN_A, 1),
+        (RUN_A, 2),
+        (SETTLER, 1),
+        (GRANTER, 1),
+        (REMOVER, 1),
+        (RUN_B, 1),
+        (RUN_B, 2),
+        (RUN_B, 3),
+    ],
+    ids=lambda lose: f"{lose[0]}-write-{lose[1]}",
+)
+def test_one_claim_one_request_in_every_order_with_a_lost_answer(
+    lose: tuple[str, int], store: Any, tmp_path: Path
+) -> None:
+    others = (SETTLER, GRANTER, RUN_B)
+    if lose[0] == REMOVER:
+        others = (SETTLER, REMOVER)
+    seen = every_order(store, tmp_path, others, (RUN_A,), lose)
+    sys.stdout.write(f"orders lost={lose} {seen}\n")
+    assert seen["orders"] > 1

@@ -50,6 +50,12 @@ def claim_hold_refusal(
     if held is None or held.state is not EnumApprovalEntryState.CLAIMED:
         state = "no entry" if held is None else held.state.value
         return EnumLiveWriteRefusal.CLAIM_NOT_HELD, f"the held entry is {state}"
+    if not held.claim_unsent:
+        sent = "none" if held.request is None else held.request.value
+        return (
+            EnumLiveWriteRefusal.CLAIM_NOT_HELD,
+            f"the held claim's request is {sent}",
+        )
     if (
         held.claim_write_id,
         held.run_id,

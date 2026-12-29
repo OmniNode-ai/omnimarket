@@ -297,13 +297,40 @@ async def test_approval_entry_is_written_by_revision_in_state_approved_only(
     )
 
 
-async def test_approval_entry_is_written_by_revision_over_a_used_one() -> None:
-    handler, loop = await seeded({TICKET: held("used")})
+@pytest.mark.parametrize("sent", ["not_sent", "answered"])
+async def test_approval_entry_is_written_by_revision_over_an_ended_used_one(
+    sent: str,
+) -> None:
+    handler, loop = await seeded({TICKET: held("used", request=sent)})
     result = await handler.handle(
         request(document({TICKET: approved()}), expected_revision=1)
     )
     assert result.revision == 2
     assert (await stored(loop))["document"]["entries"][TICKET] == approved()
+
+
+@pytest.mark.parametrize("sent", ["not_sent", "answered"])
+async def test_approval_entry_is_written_by_revision_and_an_ended_one_is_removed(
+    sent: str,
+) -> None:
+    handler, loop = await seeded({TICKET: held("used", request=sent)})
+    await handler.handle(request(document({OTHER: approved()}), expected_revision=1))
+    assert set((await stored(loop))["document"]["entries"]) == {OTHER}
+
+
+@pytest.mark.parametrize("sent", [None, "maybe_sent"])
+@pytest.mark.parametrize("proposal", ["replaced", "removed"])
+async def test_approval_entry_is_written_by_revision_never_over_one_that_may_have_sent(
+    sent: str | None, proposal: str
+) -> None:
+    more = {} if sent is None else {"request": sent}
+    handler, loop = await seeded({TICKET: held("used", **more)})
+    value = document(
+        {TICKET: approved()} if proposal == "replaced" else {OTHER: approved()}
+    )
+    message = await assert_refused(loop, handler, request(value, expected_revision=1))
+    assert TICKET in message
+    assert "used" in message
 
 
 @pytest.mark.parametrize("state", ["claimed", "sending", "used"])

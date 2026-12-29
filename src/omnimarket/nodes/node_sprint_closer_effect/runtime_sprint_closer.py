@@ -5,6 +5,7 @@
 worker         run the Temporal worker for the closer's task queue on the shared Temporal server
 schedule       create (or update) the every-2-hours schedule
 seen-running   start one closer run for a change the integration reader marked SEEN RUNNING (signal-with-start)
+close-once     --live: close one ticket under one claim; --settle: end one claim whose run sent nothing
 run-once       run the closer in this process, ticket by ticket, with the same handler (the one-time triage)
 read           print a finished workflow run's per-ticket decision list, also of a run that ended as failed
 """
@@ -64,6 +65,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim imp
     dispatch_claimed_close,
     mark_claim_used,
     read_claim_limits,
+    settle_claim,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
     DoneVerdictStore,
@@ -400,8 +402,49 @@ def _home_root(ap: argparse.ArgumentParser, value: str | None) -> Path:
     return Path(value)
 
 
+def _settle(ap: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """``close-once --settle``: end one claim whose run sent nothing. Nothing is sent and no setting is read but it."""
+    if args.settle is None:
+        ap.error("--expect-revision goes with --settle")
+    if args.verb != "close-once":
+        ap.error(f"--settle is close-once's, not {args.verb}'s")
+    if args.live or args.ticket:
+        ap.error("--settle sends nothing and takes no --live and no --ticket")
+    if len(args.settle) > 1:
+        ap.error(f"--settle takes one ticket; named: {', '.join(args.settle)}")
+    if args.expect_revision is None:
+        ap.error(
+            "--settle needs --expect-revision, the revision the record was read at"
+        )
+    store = _claim_store()
+    if store is None:
+        ap.error("--settle needs a declared settings store that holds the claim")
+    ticket_id = args.settle[0]
+    try:
+        revision = asyncio.run(
+            settle_claim(
+                store,
+                ticket_id=ticket_id,
+                expected_revision=args.expect_revision,
+                write_id=str(uuid4()),
+                now=datetime.now(UTC),
+            )
+        )
+    except CloseClaimRefusedError as exc:
+        sys.stderr.write(f"not settled: {exc}\n")
+        return 1
+    sys.stdout.write(json.dumps({"settled": ticket_id, "revision": revision}) + "\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    cfg = load_config()
+    given = sys.argv[1:] if argv is None else argv
+    # --settle and --expect-revision are judged from the arguments alone: the configuration is not read for them.
+    # No other flag begins --s or --e, so an abbreviation is seen too.
+    settling = any(word.startswith(("--s", "--e")) for word in given)
+    cfg: dict[str, object] = (
+        dict.fromkeys(("target_host", "task_queue"), "") if settling else load_config()
+    )
     ap = argparse.ArgumentParser(prog="node_sprint_closer_effect")
     sub = ap.add_subparsers(dest="verb", required=True)
     for verb in (
@@ -432,6 +475,16 @@ def main(argv: list[str] | None = None) -> int:
         )
         p.add_argument("--actor", default=None)
         p.add_argument("--ticket", action="append", default=None)
+        p.add_argument(
+            "--settle",
+            action="append",
+            default=None,
+            help=(
+                "close-once: end one ticket's claimed approval whose run sent nothing; sends nothing and needs "
+                "--expect-revision"
+            ),
+        )
+        p.add_argument("--expect-revision", type=int, default=None)
         p.add_argument("--change", default=None)
         p.add_argument("--workflow-id", default=None)
         p.add_argument(
@@ -446,6 +499,9 @@ def main(argv: list[str] | None = None) -> int:
             help="run-once: append one JSON line per ticket here",
         )
     args = ap.parse_args(argv)
+    # Decided from the arguments alone, before the node's configuration is read.
+    if args.settle is not None or args.expect_revision is not None:
+        return _settle(ap, args)
     queue, target = args.task_queue, args.target_host
     # run-once keeps the word: each of its writes is refused no_claim by the ticket call, and nothing is sent.
     if args.live and args.verb not in ("close-once", "run-once"):
@@ -478,6 +534,10 @@ def main(argv: list[str] | None = None) -> int:
         plan = build_plan(
             cfg, dry_run=True, trigger="manual", actor=args.actor, tickets=None
         )
+        # Judged before the claim: a claim is spent only on a run that can start.
+        if plan.unstartable_reason is not None:
+            sys.stderr.write(f"no claim, no run: {plan.unstartable_reason}\n")
+            return 1
 
         async def _close() -> dict[str, object]:
             # Read once, before the claim: the run and the one send use the times of this record.

@@ -8,6 +8,10 @@ claim stands only when the store answers committed, not replayed, under that wri
 other answer, a lost one included, is no claim: no run starts and the write is not tried again. So a withdrawal stored
 before the claim always wins. The closer itself has no write on the approval, and its claimed run sends nothing.
 
+A claim whose run died is ended by a person: ``settle_claim`` marks a claimed entry with nothing sent used, on the
+revision the person read. A dispatch needs its own fresh commit on the revision it reads, so no later send of that run
+is possible, whatever the run is doing. A sending entry is not settled and no command changes it.
+
 The one request leaves through ``dispatch_claimed_close``, in the starter: it reads the ticket and the grant again,
 writes the entry to sending with everything the request was decided on, by its own compare-and-write, and sends in the
 same call. Only that call's fresh commit lets it send, once. With no terminal that says completed the entry stays
@@ -45,6 +49,7 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout 
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_live_approval import (
     claim_hold_refusal,
+    decide_live_write,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LIMITS_RECORD,
@@ -56,11 +61,13 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_ap
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumApprovalEntryState,
     EnumClaimRequest,
+    EnumLiveWriteRefusal,
     ModelCloseClaim,
     ModelCloseFrozen,
     ModelCloseReady,
     ModelCloseReport,
     ModelLiveApprovalReading,
+    ModelLiveWriteRequest,
     ModelSprintCloserApprovalEntry,
     ModelSprintCloserLiveApproval,
 )
@@ -175,15 +182,42 @@ def claim_workflow_id(claim: ModelCloseClaim) -> str:
 async def _read_grant(
     store: ProtocolClaimStore,
 ) -> tuple[int, ModelSprintCloserLiveApproval]:
+    """The record as held now; a store that does not answer raises its own error."""
     record = await store.read_current(SETTING_ID)
     if record is None:
-        raise CloseClaimRefusedError("no approval record is stored")
+        raise CloseClaimRefusedError(
+            f"no grant stands ({EnumLiveWriteRefusal.NO_APPROVAL.value}): no approval record is stored "
+            f"in {SETTING_ID}"
+        )
+    unread = f"{EnumLiveWriteRefusal.APPROVAL_UNREAD.value}: record {SETTING_ID}"
     revision = record.get("revision")
     if type(revision) is not int or revision < 1:
-        raise CloseClaimRefusedError("the record's revision is no whole number")
-    return revision, ModelSprintCloserLiveApproval.model_validate(
-        record.get("document")
-    )
+        raise CloseClaimRefusedError(f"{unread}: its revision is no whole number")
+    try:
+        approval = ModelSprintCloserLiveApproval.model_validate(record.get("document"))
+    except ValidationError as exc:
+        # The field and the rule it broke; no stored value is repeated.
+        why = "; ".join(
+            f"{'.'.join(str(part) for part in e['loc']) or '<document>'}: {e['msg']}"
+            for e in exc.errors()
+        )
+        raise CloseClaimRefusedError(f"{unread} is malformed: {why}"[:400]) from None
+    return revision, approval
+
+
+async def _read_grant_or_refuse(
+    store: ProtocolClaimStore,
+) -> tuple[int, ModelSprintCloserLiveApproval]:
+    """``_read_grant`` for a command a person typed: every failure is a refusal that says why."""
+    try:
+        return await _read_grant(store)
+    except CloseClaimRefusedError:
+        raise
+    except Exception as exc:
+        raise CloseClaimRefusedError(
+            f"{EnumLiveWriteRefusal.APPROVAL_UNREAD.value}: record {SETTING_ID} was not read "
+            f"({type(exc).__name__})"
+        ) from None
 
 
 async def _write_entry(
@@ -195,6 +229,7 @@ async def _write_entry(
     based_on_revision: int,
     write_id: str,
     now: datetime,
+    actor: str = STARTER_ACTOR,
 ) -> None:
     """One compare-and-write of one ticket's entry; anything but a fresh commit raises."""
     previous = held.entries.get(ticket_id)
@@ -207,7 +242,7 @@ async def _write_entry(
         digest=digest,
         document=document,
         source_ref="operator-set",
-        loaded_by=STARTER_ACTOR,
+        loaded_by=actor,
         loaded_at=now,
         operator_paths=("entries",),
         write_id=write_id,
@@ -216,7 +251,7 @@ async def _write_entry(
             overlay_id=SETTING_ID,
             key="entries",
             setting_path=f"entries/{ticket_id}",
-            actor=STARTER_ACTOR,
+            actor=actor,
             previous_present=previous is not None,
             previous_value=None
             if previous is None
@@ -255,10 +290,26 @@ async def claim_close(
     limits_revision: int,
 ) -> ModelCloseClaim:
     """Claim ``ticket_id``'s grant for one run, or raise ``CloseClaimRefusedError``."""
-    revision, held = await _read_grant(store)
+    revision, held = await _read_grant_or_refuse(store)
+    # The list is judged by the classification the writes use, so a refusal names its case.
+    listed = decide_live_write(
+        ModelLiveWriteRequest(
+            dry_run=False,
+            ticket_id=ticket_id,
+            approval=ModelLiveApprovalReading(
+                approved_ticket_ids=held.approved_ticket_ids
+            ),
+        )
+    )
+    if listed.refusal is not None:
+        raise CloseClaimRefusedError(
+            f"no grant stands ({listed.refusal.value}): {listed.detail}"
+        )
     entry = held.entries.get(ticket_id)
-    if ticket_id not in held.approved_ticket_ids or entry is None:
-        raise CloseClaimRefusedError(f"{ticket_id}: no grant stands")
+    if entry is None:
+        raise CloseClaimRefusedError(
+            f"{ticket_id}: no grant stands: {SETTING_ID} holds no entry for it"
+        )
     if entry.state is not EnumApprovalEntryState.APPROVED:
         raise CloseClaimRefusedError(f"{ticket_id}: the grant is {entry.state.value}")
     if now >= entry.valid_until:
@@ -292,6 +343,51 @@ async def claim_close(
     return claim
 
 
+async def settle_claim(
+    store: ProtocolClaimStore,
+    *,
+    ticket_id: str,
+    expected_revision: int,
+    write_id: str,
+    now: datetime,
+) -> int:
+    """End one claimed entry with nothing sent, on the revision its caller read; the new revision.
+
+    One compare-and-write and no send. Every other state, and every other revision, raises ``CloseClaimRefusedError``
+    and writes nothing. A withdrawn ticket's claim is ended too: the list is not asked.
+    """
+    revision, held = await _read_grant_or_refuse(store)
+    if revision != expected_revision:
+        raise CloseClaimRefusedError(
+            f"{ticket_id}: the record {SETTING_ID} is at revision {revision}, not {expected_revision}; "
+            "nothing was written: read it again"
+        )
+    entry = held.entries.get(ticket_id)
+    if entry is None:
+        raise CloseClaimRefusedError(f"{ticket_id}: no entry to settle")
+    if not entry.claim_unsent:
+        sent = "none" if entry.request is None else entry.request.value
+        raise CloseClaimRefusedError(
+            f"{ticket_id}: the grant is {entry.state.value} (request {sent}); only a claimed grant with nothing "
+            "sent is settled; nothing was written"
+        )
+    await _write_entry(
+        store,
+        held=held,
+        ticket_id=ticket_id,
+        entry=entry.model_copy(
+            update={
+                "state": EnumApprovalEntryState.USED,
+                "request": EnumClaimRequest.NOT_SENT,
+            }
+        ),
+        based_on_revision=expected_revision,
+        write_id=write_id,
+        now=now,
+    )
+    return expected_revision + 1
+
+
 async def mark_claim_used(
     store: ProtocolClaimStore,
     claim: ModelCloseClaim,
@@ -308,7 +404,7 @@ async def mark_claim_used(
         entry = held.entries.get(claim.ticket_id)
         if (
             entry is None
-            or entry.state is not EnumApprovalEntryState.CLAIMED
+            or not entry.claim_unsent
             or entry.claim_write_id != claim.write_id
             or claim.ticket_id not in held.approved_ticket_ids
         ):
@@ -377,8 +473,7 @@ async def release_unsent_claim(
         entry = held.entries.get(claim.ticket_id)
         if (
             entry is None
-            or entry.state
-            not in (EnumApprovalEntryState.CLAIMED, EnumApprovalEntryState.SENDING)
+            or not (entry.claim_unsent or entry.state is EnumApprovalEntryState.SENDING)
             or entry.claim_write_id != claim.write_id
             or claim.ticket_id not in held.approved_ticket_ids
         ):
@@ -433,14 +528,14 @@ async def dispatch_claimed_close(
     def refused(why: str, **facts: object) -> ModelCloseReport:
         return ModelCloseReport.model_validate({"detail": why, **facts})
 
-    async def not_sent(exc: BaseException) -> ModelCloseReport:
+    async def not_sent(exc: BaseException, note: str = "") -> ModelCloseReport:
         released = await release_unsent_claim(store, claim, clock)
         kept = "the grant stands again" if released else "the claim stays spent"
         unrecorded = ""
         if not released:
             why = await _end_sending(store, claim, clock, EnumClaimRequest.NOT_SENT)
             unrecorded = f"; its end was not recorded: {why}" if why else ""
-        return refused(f"nothing was sent, {kept}: {exc}{unrecorded}"[:300])
+        return refused(f"{note}nothing was sent, {kept}: {exc}{unrecorded}"[:300])
 
     if ready.ticket_id != ticket_id:
         return refused("the ready answer names another ticket")
@@ -487,8 +582,6 @@ async def dispatch_claimed_close(
         grant_revision=claim.grant_revision,
         claim_write_id=claim.write_id,
     )
-    previous = verdicts.read(ticket_id)
-    verdicts.put(ticket_id, ready.verdict)
     try:
         await _write_entry(
             store,
@@ -506,21 +599,37 @@ async def dispatch_claimed_close(
             now=clock(),
         )
     except CloseClaimRefusedError as exc:
-        verdicts.put(ticket_id, previous)
         return refused(str(exc))
+    # Only the call that committed writes the verdict, so a call that lost leaves another run's record alone.
+    try:
+        previous = verdicts.read(ticket_id)
+        verdicts.put(ticket_id, ready.verdict)
+    except (OSError, ValueError) as exc:
+        return await not_sent(exc)
+
+    def put_back() -> str:
+        """The record as it was before this call; why it was not put back, or an empty text."""
+        try:
+            verdicts.put(ticket_id, previous)
+        except (OSError, ValueError) as exc:
+            return f"the previous verdict was not put back ({type(exc).__name__}); "
+        return ""
+
+    # Judged after the record is written: the last thing before the send.
     if clock() >= claim.valid_until:
-        verdicts.put(ticket_id, previous)
+        unrestored = put_back()
         # This call committed and has not sent, so it is certain that nothing was sent.
         why = await _end_sending(store, claim, clock, EnumClaimRequest.NOT_SENT)
         unrecorded = f"; its end was not recorded: {why}" if why else ""
         return refused(
-            f"the claim expired at its commit; nothing was sent{unrecorded}"[:300]
+            f"{unrestored}the claim expired at its commit; nothing was sent{unrecorded}"[
+                :300
+            ]
         )
     try:
         terminal = await asyncio.to_thread(port, request)
     except PROVED_UNSENT as exc:
-        verdicts.put(ticket_id, previous)
-        return await not_sent(exc)
+        return await not_sent(exc, put_back())
     except Exception as exc:  # no terminal: the write may still happen
         return refused(
             f"no answer ({type(exc).__name__}); the claim stays sending",
@@ -533,11 +642,12 @@ async def dispatch_claimed_close(
     except PROVED_UNSENT:
         after = None
     # A completed answer keeps the new record even where the ticket does not read Done yet.
+    unrestored = ""
     if not completed and after is not None and after != "Done":
-        verdicts.put(ticket_id, previous)
+        unrestored = put_back()
     if not completed:
         return refused(
-            "the write node did not say completed; the claim stays sending",
+            f"{unrestored}the write node did not say completed; the claim stays sending",
             requested=True,
             unknown_outcome=True,
             observed_done=None if after is None else after == "Done",

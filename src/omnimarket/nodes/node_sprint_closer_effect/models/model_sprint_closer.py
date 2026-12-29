@@ -429,6 +429,14 @@ class ModelSprintCloserApprovalEntry(BaseModel):
             raise ValueError("a claimed, sending or used entry names its whole claim")
         return self
 
+    @property
+    def claim_unsent(self) -> bool:
+        """Claimed and certain that no request left: the one entry a run may send for, or end, or free."""
+        return self.state is EnumApprovalEntryState.CLAIMED and self.request in (
+            None,
+            EnumClaimRequest.NOT_SENT,
+        )
+
 
 class ModelCloseClaim(BaseModel):
     """The claim one run holds: the one ticket it may send one request for, as the store holds it."""
@@ -482,6 +490,24 @@ def _entry_state(entry: object) -> object:
     return entry.get("state") if isinstance(entry, Mapping) else None
 
 
+def _kept_as_stored(entry: object) -> str | None:
+    """Why a stored entry may not be replaced or removed; None when it may be.
+
+    A claim in use, or a used one whose request may have been sent: only a used entry that says its request was not
+    sent, or was answered, has ended.
+    """
+    state = _entry_state(entry)
+    if state in ("claimed", "sending"):
+        return "is in use and stands as stored"
+    if (
+        state == "used"
+        and isinstance(entry, Mapping)
+        and entry.get("request") not in ("not_sent", "answered")
+    ):
+        return "may have sent its request and stands as stored"
+    return None
+
+
 class ModelSprintCloserLiveApproval(BaseModel):
     """The ``sprint_closer_live_approval`` record: the tickets a live run may write for, each named in full."""
 
@@ -495,8 +521,9 @@ class ModelSprintCloserLiveApproval(BaseModel):
     def _a_write_keeps_claims_in_use(cls, data: object, info: ValidationInfo) -> object:
         """A settings write (OMN-28562): the context holds the stored document, and the raw entries are compared.
 
-        A claimed or sending entry stands as stored, byte for byte, and a new or changed entry is in state approved and
-        replaces nothing, an approved or a used one. With no stored document in the context nothing is judged.
+        A claimed or sending entry, and a used one whose request may have been sent (maybe_sent, or no request value),
+        stands as stored, byte for byte. A new or changed entry is in state approved and replaces nothing, an approved
+        one or an ended used one. With no stored document in the context nothing is judged.
         """
         if not info.context or "live_document" not in info.context:
             return data
@@ -513,9 +540,10 @@ class ModelSprintCloserLiveApproval(BaseModel):
             before, after = held.get(ticket), proposed.get(ticket)
             if ticket in held and ticket in proposed and _raw(before) == _raw(after):
                 continue
-            if ticket in held and _entry_state(before) in ("claimed", "sending"):
+            kept = _kept_as_stored(before) if ticket in held else None
+            if kept is not None:
                 state = _entry_state(before)
-                why = "is in use and stands as stored"
+                why = kept
             elif ticket not in proposed:
                 continue
             elif _entry_state(after) != "approved":
@@ -664,6 +692,15 @@ class ModelSprintCloserPlan(BaseModel):
         default=None,
         description="The stored limits this run read; None before the list activity has read them.",
     )
+
+    @property
+    def unstartable_reason(self) -> str | None:
+        """Why no approval may be spent on a run of this plan; None when one may."""
+        if not any(o.strip() for o in self.owner_assignees):
+            return (
+                "owner_assignees is empty; every ticket would read as a collaborator's"
+            )
+        return None
 
 
 class ModelSprintCloserTicketList(BaseModel):

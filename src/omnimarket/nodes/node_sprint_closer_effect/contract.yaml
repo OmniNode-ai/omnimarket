@@ -21,7 +21,8 @@ description: >-
   close-once alone: it claims one ticket's grant by one compare-and-write on the declared store and starts that claim's
   one workflow, which writes nothing and answers whether the ticket may close. close-once then, in one call, commits the
   claim to sending and sends one state change and no comment; before the claim a withdrawal always wins, after it only
-  as best effort. Every other run that asks to write is refused. On Temporal the run is one workflow: one activity
+  as best effort. close-once --settle OMN-n --expect-revision R sends nothing: it ends one claim with nothing sent,
+  whose run died, on the revision it was read at. Every other run that asks to write is refused. On Temporal the run is one workflow: one activity
   lists the tickets, then one activity per ticket, read in places that each take the next ticket when free, within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
   one run per change. At its end the run asks node_closer_run_verdict_compute whether it is completed, degraded or
   failed, carries the answer in its result, and ends the workflow as failed when the answer is failed.
@@ -222,7 +223,21 @@ env_dependencies:
       operator's new grant is a new claim). An entry's request field says how its claim ended: not_sent when it is
       certain that nothing was sent (the run did not answer ready, the dispatch refused before its commit, or the claim
       expired at its commit), maybe_sent from the send's commit until an answer is stored, answered once the completed
-      answer is stored. An entry with no field was stored before it existed. A send whose end could not be stored is
+      answer is stored. An entry with no field was stored before it existed. One rule holds for a claimed entry at the
+      dispatch, at marking it not sent and at release: its request is absent or not_sent. A claimed entry with
+      maybe_sent or answered sends nothing and is left as it is.
+      A claim whose run died is ended by a person with close-once --settle OMN-n --expect-revision R, which takes no
+      --live and no --ticket and is judged from its arguments before this file is read. It marks a claimed entry with
+      nothing sent used and not_sent, by the same compare-and-write on R, also when the list no longer names the ticket.
+      Every other state, and another revision, is refused by name with nothing written. It does not ask what the run is
+      doing: a send needs its own fresh commit on the revision it reads, so after the write that run cannot send. A
+      sending entry is not settled and no command changes it; whether its request arrived is read on the ticket.
+      The settings command leaves as stored a claimed or sending entry, and a used one with maybe_sent or no request
+      value; a used one with not_sent or answered may be replaced by a new approved entry or removed.
+      The verdict record is written only after the send's commit and before the send; if it cannot be written nothing is
+      sent and the claim is released, and the claim's time is judged again after it.
+      A refusal before the claim says why: an owner list that matches nobody, a record that is malformed (the record and
+      the field), and the approval's case (no record, no ticket named, another ticket, only the number). A send whose end could not be stored is
       reported "sent, not recorded" with the failure, and close-once exits not zero. A claimed run that does not answer
       ready names why. A withdrawn (cancelled or duplicate) ticket is judged by the claimed run, so its claim ends
       not_sent. close-once takes one ticket and refuses more than one by name before any claim. A withdrawal, in one sentence:
