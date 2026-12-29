@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from omnimarket.handlers.overlay_store.store_bus_snapshot import (
         BusSnapshotOverlayStore,
     )
+    from omnimarket.models.overlay_store import ModelOverlayStoreLoadOverlay
 
 PROVISION_NODE = "node_settings_store_provision_effect"
 PROVISION_BOOTSTRAP_KEY = "bootstrap_file"
@@ -109,6 +110,25 @@ def resolve_lane_overlay_store(
     searches, the host's store root and overlay clones among them, which a lab host that declares no root needs
     (OMN-18925). ``own_reader=True`` builds a reader that nothing else holds, so its first read listens (OMN-28660).
     """
+    overlay = lane_bus_overlay(environ, files=files)
+    if overlay is None:
+        return None
+    from omnimarket.handlers.overlay_store.bus_opener import workspace_root
+
+    build = _store_at.__wrapped__ if own_reader else _store_at
+    return build(
+        overlay.bus, overlay.bus_lane, overlay.kafka_bootstrap, workspace_root(environ)
+    )
+
+
+def lane_bus_overlay(
+    environ: Mapping[str, str] | None = None, *, files: bool = False
+) -> ModelOverlayStoreLoadOverlay | None:
+    """The loader's overlay, which names the lane's store, under :func:`resolve_lane_overlay_store`'s conditions.
+
+    ``environ`` defaults to the process environment.
+    """
+    environ = os.environ if environ is None else environ
     if environ.get(KIND_INPUT, "").strip():
         return None
     # Imported here: the loader's runtime reads its settings through the modules that import this one.
@@ -119,7 +139,7 @@ def resolve_lane_overlay_store(
 
     try:
         # store=None: this overlay names the store's own bus, so it is read before the store.
-        overlay = load_structured_overlay(
+        return load_structured_overlay(
             LOADER_NODE,
             ModelOverlayStoreLoadOverlay,
             environ,
@@ -128,12 +148,6 @@ def resolve_lane_overlay_store(
         )
     except NodeOverlayNotFoundError:
         return None
-    from omnimarket.handlers.overlay_store.bus_opener import workspace_root
-
-    build = _store_at.__wrapped__ if own_reader else _store_at
-    return build(
-        overlay.bus, overlay.bus_lane, overlay.kafka_bootstrap, workspace_root(environ)
-    )
 
 
 def resolve_declared_or_lane_store(
@@ -218,4 +232,9 @@ def _store_at(
     )
 
 
-__all__ = ["LaneStore", "resolve_declared_overlay_store", "resolve_lane_overlay_store"]
+__all__ = [
+    "LaneStore",
+    "lane_bus_overlay",
+    "resolve_declared_overlay_store",
+    "resolve_lane_overlay_store",
+]

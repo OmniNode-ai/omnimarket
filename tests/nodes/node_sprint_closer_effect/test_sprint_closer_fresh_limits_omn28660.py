@@ -451,7 +451,7 @@ def test_run_start_reads_store_fresh_only_at_a_start_not_on_the_other_paths(
     bus.store(B)
     sources.run_ticket(PLAN, "OMN-1")
     sources.run_ticket(PLAN, "OMN-2")
-    sources.list_ticket_ids(PLAN)
+    sources.list_tickets(PLAN)
     assert bus.listens == 1
     assert Dod.seen[0][0] == A["verify_timeout_s"]
 
@@ -496,9 +496,10 @@ def test_run_lists_with_its_own_limits_and_publishes_no_width(
     started(sources)
     linear.calls.clear()
 
-    sources.list_ticket_ids(plan_a)
+    sources.list_tickets(plan_a)
 
-    assert linear.timeouts("list_open") == [A["ticket_call_timeout_s"]]
+    # The joined list is read from a folder (OMN-28333): no ticket call is made for it.
+    assert linear.timeouts("list_open") == []
     assert cast(Any, sources.limits).batch_width == B["batch_width"]
 
 

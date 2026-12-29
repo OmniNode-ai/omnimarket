@@ -30,6 +30,7 @@ from collections.abc import Iterator
 from datetime import timedelta
 from typing import Protocol
 
+from pydantic import ValidationError
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, TimeoutType
@@ -43,14 +44,19 @@ with workflow.unsafe.imports_passed_through():
     )
     from omnimarket.models.readings_owed import ModelReadingsOwedList
     from omnimarket.models.temporal_run_bounds import ACTIVITY_SCHEDULE_TO_START
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
+        claim_workflow_id,
+    )
     from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
         ProtocolSprintCloserSources,
         readings_owed_held_reason,
         readings_owed_publication_error,
     )
     from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+        ACCEPT_RECORDED_OWNERS,
         EnumCloserAction,
         EnumCloserVerdict,
+        EnumLiveWriteRefusal,
         ModelSprintCloserPlan,
         ModelSprintCloserRunResult,
         ModelSprintCloserTicketList,
@@ -75,6 +81,11 @@ TICKET_SLOTS_PATCH = "sprint-closer-ticket-slots"
 # The server's name for a start-to-close time-out in a retry policy: a heartbeat time-out stays retried.
 READ_PAST_ITS_LIMIT = "TemporalTimeout:StartToClose"
 RUN_FAILED_TYPE = "SprintCloserRunFailed"
+# The stored or given plan was refused: nothing was listed.
+PLAN_REFUSED_TYPE = "SprintCloserPlanRefused"
+# A run recorded before a plan could be refused replays past the refusal; see the workflow's first step.
+PLAN_REFUSAL_PATCH = "sprint-closer-plan-refusal"
+CLAIM_REFUSED_TYPE = "SprintCloserClaimRefused"
 LIMITS_UNREAD_TYPE = "SprintCloserLimitsUnread"
 SEEN_RUNNING_SIGNAL = "seen_running"
 TASK_QUEUE_DEFAULT = "onex-sprint-closer"
@@ -149,9 +160,11 @@ class SprintCloserActivities:
         # Read before the list, so a value that is not stored refuses before any ticket is read.
         ticket_limits = self._sources.ticket_read_limits()
         plan = ModelSprintCloserPlan.model_validate_json(plan_json)
-        ids = self._sources.list_ticket_ids(plan.model_copy(update={"limits": limits}))
+        selection = self._sources.list_tickets(
+            plan.model_copy(update={"limits": limits})
+        )
         return ModelSprintCloserTicketList(
-            ticket_ids=tuple(ids),
+            **selection.model_dump(),
             batch_width=limits.batch_width,
             run_budget_seconds=limits.run_budget_s,
             publish_max_attempts=self._sources.publish_max_attempts,
@@ -166,6 +179,21 @@ class SprintCloserActivities:
         self, plan_json: str, ticket_id: str, beat_interval: float | None = None
     ) -> str:
         plan = ModelSprintCloserPlan.model_validate_json(plan_json)
+        # A live run with no claim reaches the ticket system through a caller that refuses every write.
+        refusal = (
+            None
+            if plan.dry_run or plan.claim is None
+            else _activity_refusal(plan, ticket_id)
+        )
+        if refusal is not None:
+            return ModelTicketOutcome(
+                ticket_id=ticket_id,
+                verdict=EnumCloserVerdict.LEAVE,
+                action=EnumCloserAction.NO_CHANGE,
+                dry_run=False,
+                write_refusal=refusal[0],
+                write_refusal_detail=f"{ticket_id}: {refusal[1]}",
+            ).model_dump_json()
         # The interval comes from the run, read with the silence it must stay under, so a record changed or aged out
         # mid-run touches no read of this run. A run in batches passes none and needs no stored value to end.
         beating: contextlib.AbstractContextManager[None] = contextlib.nullcontext()
@@ -173,6 +201,42 @@ class SprintCloserActivities:
             beating = _beating(ticket_id, beat_interval, plan.activity_timeout_seconds)
         with beating:
             return self._sources.run_ticket(plan, ticket_id).model_dump_json()
+
+
+def _claim_refusal(
+    plan: ModelSprintCloserPlan, workflow_id: str
+) -> tuple[EnumLiveWriteRefusal, str] | None:
+    """Why this workflow may not make a live run of ``plan``; the held record is read again at the send."""
+    claim = plan.claim
+    if claim is None:
+        return EnumLiveWriteRefusal.NO_CLAIM, "a live run needs a claim"
+    if plan.ticket_ids != (claim.ticket_id,):
+        return (
+            EnumLiveWriteRefusal.CLAIM_NOT_HELD,
+            "a live run names the claim's ticket exactly once and no other",
+        )
+    if workflow_id != claim_workflow_id(claim):
+        return (
+            EnumLiveWriteRefusal.CLAIM_NOT_HELD,
+            "this workflow was not started for the claim",
+        )
+    return None
+
+
+def _activity_refusal(
+    plan: ModelSprintCloserPlan, ticket_id: str
+) -> tuple[EnumLiveWriteRefusal, str] | None:
+    """The activity's own check, made on a direct run, a replay and a reset too."""
+    try:
+        info = activity.info()
+    except RuntimeError:
+        return EnumLiveWriteRefusal.CLAIM_NOT_HELD, "not run by the claim's workflow"
+    refusal = _claim_refusal(plan, info.workflow_id or "")
+    if refusal is None and plan.ticket_ids != (ticket_id,):
+        return EnumLiveWriteRefusal.CLAIM_NOT_HELD, "the claim names another ticket"
+    if refusal is None and info.attempt != 1:
+        return EnumLiveWriteRefusal.REQUEST_ALREADY_SENT, "a second attempt"
+    return refusal
 
 
 @workflow.defn(name=WORKFLOW_NAME)
@@ -186,9 +250,33 @@ class SprintCloserWorkflow:
 
     @workflow.run
     async def run(self, plan_json: str) -> str:
-        plan = ModelSprintCloserPlan.model_validate_json(plan_json)
+        try:
+            plan = ModelSprintCloserPlan.model_validate_json(plan_json)
+        except ValidationError as exc:
+            # Any other error here is retried as a workflow task, so a schedule's stored plan would never say why.
+            if workflow.patched(PLAN_REFUSAL_PATCH):
+                raise ApplicationError(
+                    f"sprint closer plan refused: {exc}",
+                    type=PLAN_REFUSED_TYPE,
+                    non_retryable=True,
+                ) from None
+            # An open run from before the refusal: failing it here would not match its history and would leave it
+            # stuck, holding back later scheduled starts. It replays; its remaining activities refuse the plan.
+            plan = ModelSprintCloserPlan.model_validate_json(
+                plan_json, context={ACCEPT_RECORDED_OWNERS: True}
+            )
+        if not plan.dry_run and plan.claim is not None:
+            refusal = _claim_refusal(plan, workflow.info().workflow_id)
+            if refusal is not None:
+                raise ApplicationError(
+                    f"sprint closer live run refused: {refusal[1]}",
+                    type=CLAIM_REFUSED_TYPE,
+                    non_retryable=True,
+                )
+        # A claimed run has one attempt and no retry above it: a lost answer is an unknown outcome.
+        ticket_attempts = plan.activity_max_attempts if plan.claim is None else 1
         retry = RetryPolicy(
-            maximum_attempts=plan.activity_max_attempts,
+            maximum_attempts=ticket_attempts,
             initial_interval=timedelta(seconds=plan.retry_initial_seconds),
             backoff_coefficient=2.0,
         )
@@ -202,6 +290,19 @@ class SprintCloserWorkflow:
             result_type=str,
         )
         listed = ModelSprintCloserTicketList.model_validate_json(listed_raw)
+        if listed.list_unread:
+            # Nothing of any ticket has been read, and no list of owed readings replaces the last one.
+            raise ApplicationError(
+                f"sprint closer run failed: ticket list unread: {listed.list_unread}",
+                ModelSprintCloserRunResult(
+                    workflow_id=workflow.info().workflow_id,
+                    trigger=plan.trigger,
+                    seen_running_marks=tuple(self._marks),
+                    list_unread=listed.list_unread,
+                ).model_dump_json(),
+                type=RUN_FAILED_TYPE,
+                non_retryable=True,
+            )
         ids = list(listed.ticket_ids)
         if listed.limits is not None:
             plan_json = plan.model_copy(
@@ -341,6 +442,9 @@ class SprintCloserWorkflow:
             seen_running_marks=tuple(self._marks),
             outcomes=tuple(outcomes),
             not_reached=tuple(not_reached),
+            listed=listed.listed,
+            left_out=listed.left_out,
+            list_read_at=listed.list_read_at,
             readings_owed=owed,
             readings_owed_publish_error=publish_error,
             readings_owed_not_sent_reason=not_sent,

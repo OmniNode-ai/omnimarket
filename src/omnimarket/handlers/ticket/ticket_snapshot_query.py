@@ -46,8 +46,8 @@ SNAPSHOT_QUERY = f"""
 query GetTicketSnapshot($id: String!, $after: String) {{
   viewer {{ id }}
   issue(id: $id) {{
-    identifier title description url
-    state {{ name type }}
+    id identifier title description url
+    state {{ id name type }}
     assignee {{ id name }}
     parent {{ identifier }}
     project {{ id name }}
@@ -62,6 +62,33 @@ HISTORY_PAGE_QUERY = f"""
 query GetIssueStateHistory($identifier: String!, $after: String) {{
   issue(id: $identifier) {{ {_HISTORY_PAGE} }}
 }}
+"""
+
+# A guarded Done asks every answer for the issue id it is about.
+GUARDED_HISTORY_QUERY = """
+query GetGuardedStateHistory($identifier: String!, $after: String) {
+  issue(id: $identifier) {
+    id
+    history(first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes { createdAt actor { id } fromState { id } toState { id } }
+    }
+  }
+}
+"""
+
+GUARDED_TARGET_QUERY = """
+query GetGuardedTargetState($identifier: String!, $name: String!) {
+  issue(id: $identifier) {
+    id
+    team {
+      states(filter: { name: { eq: $name } }) {
+        pageInfo { hasNextPage }
+        nodes { id name type }
+      }
+    }
+  }
+}
 """
 
 _SERVICE = "linear"

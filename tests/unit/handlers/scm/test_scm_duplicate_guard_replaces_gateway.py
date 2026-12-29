@@ -85,7 +85,7 @@ def _draft(world: World, *, state: str, merged: bool) -> GatewayBus:
         "state": state,
         "merged": merged,
         "head": {"ref": "omn-19998-glm-engine-table", "sha": world.draft_sha},
-        "base": {"ref": "main", "sha": "0" * 40},
+        "base": {"ref": "main", "sha": "0" * 40, "repo": {"full_name": TARGET}},
     }
     if merged:
         rest["merged_at"] = "2026-11-09T10:00:00Z"

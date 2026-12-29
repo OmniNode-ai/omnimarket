@@ -1185,7 +1185,15 @@ def read_merged_pr(
     pr_number = _require(request.pr_number, "pr_number")
     pr_request = pull_request_request(request.repo, pr_number)
     pr = _checked(pr_request, transport.send_sync(pr_request))
-    merged = bool(pr.get("merged", False))
+    # OMN-26934: the node's handler judges GitHub's own facts before anything is
+    # rewritten. It imports this module's reads, so it is imported here.
+    from omnimarket.nodes.node_github_repo_gateway_effect.handlers import (
+        handler_github_repo_gateway as gateway,
+    )
+
+    state, merged = gateway.HandlerGithubRepoGatewayEffect.judge_merged_pr(
+        pr, request.repo, pr_number
+    )
     merge_sha = pr.get("merge_commit_sha")
     if merged and not isinstance(merge_sha, str):
         # OMN-19528: REST leaves the key out of a merged PR on the deployed
@@ -1197,7 +1205,7 @@ def read_merged_pr(
     return ModelMergedPrResult(
         repo=request.repo,
         pr_number=pr_number,
-        state="MERGED" if merged else str(pr.get("state", "")).upper(),
+        state=state,
         merged=merged,
         head_sha=_nested_str(pr.get("head"), "sha"),
         head_ref=_nested_str(pr.get("head"), "ref"),

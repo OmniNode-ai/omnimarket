@@ -103,7 +103,6 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_lab_readi
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_live_approval import (
     LiveWriteRefusedError,
     decide_live_write,
-    read_live_write_approval,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_run import (
     count_answered,
@@ -123,6 +122,9 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_i
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
     with_declared_sources,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
+    StrictApprovalReader,
+)
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
     EnumCheckRetryCause,
     EnumCheckStatus,
@@ -131,14 +133,23 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelChangeContainment,
     ModelCheckResult,
     ModelCloseoutRuling,
+    ModelCloseReady,
+    ModelCloseReport,
     ModelLiveApprovalReading,
     ModelLiveWriteDecision,
     ModelLiveWriteRequest,
     ModelMergedChange,
     ModelSprintCloserLimits,
     ModelSprintCloserPlan,
+    ModelTicketChoice,
+    ModelTicketChoiceRequest,
+    ModelStrictApprovalReadRequest,
+    ModelTicketDecision,
     ModelTicketEvidence,
+    ModelTicketListRead,
+    ModelTicketListReadRequest,
     ModelTicketOutcome,
+    ModelTicketSelection,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.lab_pass_receipts import (
     build_runtime_receipts,
@@ -377,13 +388,25 @@ def read_closer_limits(*, own_reader: bool = False) -> ModelSprintCloserRunLimit
     return read_limits(LIMITS_RECORD, ModelSprintCloserRunLimits, own_reader=own_reader)
 
 
+class ProtocolTicketListRead(Protocol):
+    """The handler that reads the hourly ticket list."""
+
+    def handle(self, request: ModelTicketListReadRequest) -> ModelTicketListRead: ...
+
+
+class ProtocolTicketChoice(Protocol):
+    """The handler that chooses a run's tickets from the list."""
+
+    def handle(self, request: ModelTicketChoiceRequest) -> ModelTicketChoice: ...
+
+
 class ProtocolSprintCloserSources(Protocol):
     publish_max_attempts: int
 
     def ticket_read_limits(self) -> ModelSprintCloserLimits: ...
     def start_run(self, *, own_reader: bool = False) -> ModelSprintCloserRunLimits: ...
 
-    def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]: ...
+    def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection: ...
 
     def run_ticket(
         self, plan: ModelSprintCloserPlan, ticket_id: str
@@ -401,6 +424,9 @@ READINGS_OWED_KEY = b"sprint-closer-readings-owed"
 READINGS_OWED_HELD_BY_DRY_RUN = "a dry run sends no list of owed readings"
 READ_ORDER_FILE = "closer-read-order.json"
 UNREAD_FILE = "closer-read-unread.json"
+# A dry run's own two files, beside the live ones; neither kind of run reads or writes the other's.
+DRY_READ_ORDER_FILE = "closer-read-order.dry-run.json"
+DRY_UNREAD_FILE = "closer-read-unread.dry-run.json"
 
 
 @dataclass
@@ -416,42 +442,44 @@ class TicketReadOrder:
     _lock: threading.Lock = field(
         default_factory=threading.Lock, repr=False, compare=False
     )
+    read_file: str = READ_ORDER_FILE
+    unread_file: str = UNREAD_FILE
 
-    def _numbers(self) -> dict[str, int]:
-        path = self.state_dir / READ_ORDER_FILE
-        if not path.is_file():
-            return {}
-        return cast(dict[str, int], json.loads(path.read_text(encoding="utf-8")))
+    def _stored(self, name: str) -> dict[str, int]:
+        """One of this order's files: a ticket and its number. A file that does not read is refused by its name."""
+        path = self.state_dir / name
+        try:
+            stored: dict[str, int] = json.loads(
+                path.read_text(encoding="utf-8") if path.is_file() else "{}"
+            )
+        except ValueError as exc:
+            raise RuntimeError(name, exc) from exc
+        return stored
 
-    def order(self, ticket_ids: list[str]) -> list[str]:
-        numbers = self._numbers()
-        unread = self._unread()
-        return sorted(ticket_ids, key=lambda i: (i not in unread, numbers.get(i, 0)))
-
-    def _unread(self) -> dict[str, int]:
-        """Each unread ticket and the number its refused read took."""
-        path = self.state_dir / UNREAD_FILE
-        if not path.is_file():
-            return {}
-        return cast(dict[str, int], json.loads(path.read_text(encoding="utf-8")))
+    def numbers(self) -> dict[str, int]:
+        """The number to sort each ticket by: an unread one below zero, so it precedes a ticket with no number (zero)."""
+        numbers = self._stored(self.read_file)
+        unread = self._stored(self.unread_file)
+        above = max(numbers.values(), default=0) + 1
+        return numbers | {i: numbers.get(i, 0) - above for i in unread}
 
     def mark_unread(self, ticket_id: str) -> None:
         with self._lock:
-            unread = self._unread()
-            unread[ticket_id] = self._numbers().get(ticket_id, 0)
-            write_state(self.state_dir / UNREAD_FILE, unread)
+            unread = self._stored(self.unread_file)
+            unread[ticket_id] = self._stored(self.read_file).get(ticket_id, 0)
+            write_state(self.state_dir / self.unread_file, unread)
 
     def mark_read(self, ticket_id: str) -> None:
         with self._lock:
-            unread = self._unread()
+            unread = self._stored(self.unread_file)
             if unread.pop(ticket_id, None) is not None:
-                write_state(self.state_dir / UNREAD_FILE, unread)
+                write_state(self.state_dir / self.unread_file, unread)
 
     def mark(self, ticket_id: str) -> None:
         with self._lock:
-            numbers = self._numbers()
+            numbers = self._stored(self.read_file)
             numbers[ticket_id] = max(numbers.values(), default=0) + 1
-            write_state(self.state_dir / READ_ORDER_FILE, numbers)
+            write_state(self.state_dir / self.read_file, numbers)
 
 
 class ProtocolCriterionReadings(Protocol):
@@ -531,8 +559,13 @@ class BusTicketCall:
     # The stored ticket call time; None until a run has read it.
     timeout_seconds: float | None = None
     call: ProtocolTicketWriteCall | None = None
-    # Reads the stored approval; asked anew for every write.
-    approval: Callable[[], ModelLiveApprovalReading] = read_live_write_approval
+    # Reads the stored approval; asked anew for every write, never below a revision it has seen.
+    approval: Callable[[], ModelLiveApprovalReading] = field(
+        default_factory=StrictApprovalReader
+    )
+    # True in the closer as it runs: this caller then sends no write at all, only the claim's dispatch does
+    # (OMN-28562).
+    claim_required: bool = False
 
     def _write_decision(
         self, request: ModelTicketWriteRequest
@@ -544,13 +577,17 @@ class BusTicketCall:
             ModelLiveWriteRequest(
                 dry_run=False,
                 ticket_id=request.ticket_id or "",
-                approval=self.approval(),
+                # With no claim the write is refused whatever the approval says, so none is read for it.
+                approval=None if self.claim_required else self.approval(),
+                claim_required=self.claim_required,
             )
         )
 
-    def _call(self) -> ProtocolTicketWriteCall:
+    def publisher(self) -> ProtocolTicketWriteCall:
         if self.call is not None:
             return self.call
+        if not self.bus_lane:
+            raise RuntimeError(LANE_UNSET)
         if self.timeout_seconds is None:
             raise RuntimeError(f"the ticket call time of {LIMITS_RECORD} was not read")
         return bus_ticket_call(bus_lane=self.bus_lane, timeout_s=self.timeout_seconds)
@@ -568,7 +605,7 @@ class BusTicketCall:
             raise LiveWriteRefusedError(decision)
         try:
             try:
-                terminal = self._call()(request)
+                terminal = self.publisher()(request)
             except TicketBusCallError as exc:
                 # The bus call chains a TimeoutError when the request went out and nothing answered.
                 if request.operation.value != "transition" or not isinstance(
@@ -583,7 +620,7 @@ class BusTicketCall:
                 logger.warning(
                     "%s transition: no_terminal, retrying once", request.ticket_id
                 )
-                terminal = self._call()(
+                terminal = self.publisher()(
                     request.model_copy(update={"correlation_id": uuid.uuid4()})
                 )
         except TicketBusCallError as exc:
@@ -601,6 +638,54 @@ class BusTicketCall:
                 f"{body.get('finding_codes')}"
             )
         return cast(dict[str, object], body["result"])
+
+
+# The one variable a command reads its bus lane from. It has no default (OMN-28562).
+BUS_LANE_ENV = "ONEX_SPRINT_CLOSER_BUS_LANE"
+LANE_UNSET = f"the bus lane was not read: {BUS_LANE_ENV} is unset or empty"
+
+
+def closer_ticket_call(
+    bus_lane: str, approval: Callable[[], ModelLiveApprovalReading] | None = None
+) -> BusTicketCall:
+    """The one construction of the ticket call the closer runs with: it sends no write without a claim."""
+    return BusTicketCall(
+        bus_lane=bus_lane,
+        approval=approval or StrictApprovalReader(bus_lane=bus_lane),
+        claim_required=True,
+    )
+
+
+def ticket_payload(
+    operation: str, ticket_id: str, **fields: object
+) -> dict[str, object]:
+    """One ticket write node request, with the key a repeated delivery of it is known by."""
+    digest = hashlib.sha256(
+        json.dumps(fields, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:16]
+    return {
+        "operation": operation,
+        "ticket_id": ticket_id,
+        "idempotency_key": f"{ticket_id}:{operation}:{digest}",
+        **fields,
+    }
+
+
+# The marker of one state directory: a verdict recorded elsewhere is not the one the worker reads.
+VERDICT_HOME_FILE = "verdict_home_id"
+
+
+def verdict_home_id(state_dir: Path) -> str:
+    """The id of ``state_dir``, made once; the link is atomic, so no reader sees a half written one."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    path = state_dir / VERDICT_HOME_FILE
+    if not path.exists():
+        made = state_dir / f".{VERDICT_HOME_FILE}.{uuid.uuid4().hex}"
+        made.write_text(uuid.uuid4().hex, encoding="utf-8")
+        with contextlib.suppress(FileExistsError):
+            os.link(made, path)
+        made.unlink()
+    return path.read_text(encoding="utf-8")
 
 
 @dataclass
@@ -621,33 +706,13 @@ class LinearTicketNode:
     def _request(
         self, operation: str, ticket_id: str, **fields: object
     ) -> dict[str, object]:
-        digest = hashlib.sha256(
-            json.dumps(fields, sort_keys=True).encode("utf-8")
-        ).hexdigest()[:16]
-        return self.run(
-            {
-                "operation": operation,
-                "ticket_id": ticket_id,
-                "idempotency_key": f"{ticket_id}:{operation}:{digest}",
-                **fields,
-            }
-        )
+        return self.run(ticket_payload(operation, ticket_id, **fields))
 
     def _comments(self) -> dict[str, str]:
         path = self.state_dir / STATE_FILE
         if not path.is_file():
             return {}
         return cast(dict[str, str], json.loads(path.read_text(encoding="utf-8")))
-
-    def open_issue_ids(self, project_id: str) -> list[str]:
-        out = self.run(
-            {
-                "operation": "list_open",
-                "project": project_id,
-                "idempotency_key": f"{project_id}:list_open",
-            }
-        )
-        return sorted(str(i) for i in cast(list[object], out["candidate_ids"]))
 
     def read_issue(self, ticket_id: str) -> LinearIssue:
         out = self._request("read", ticket_id)
@@ -794,7 +859,11 @@ class LiveSprintCloserSources:
     # The current PR watcher state, None when it cannot be read as current; None reader: the PR facts stay unread.
     pr_state: Callable[[], Mapping[str, object] | None] | None = None
     overlay: ModelCloseoutScopeOverlay | None = None
-    # None: tickets are read in the order Linear lists them.
+    # The hourly ticket list: its folder and the two handlers that read and choose from it. Unwired, no ticket is read.
+    ticket_list_dir: str | None = None
+    ticket_list: ProtocolTicketListRead | None = None
+    ticket_choice: ProtocolTicketChoice | None = None
+    # None: tickets are read in the order of their ids.
     read_order: TicketReadOrder | None = None
     # Asked before any Done; None: nothing answers, so no ticket is set Done.
     closeout: ProtocolCloseoutDecision | None = None
@@ -820,6 +889,8 @@ class LiveSprintCloserSources:
         default_factory=itertools.count, repr=False, compare=False
     )
     _published_start: int | None = field(default=None, repr=False, compare=False)
+    # The bus lane the command read; empty when the variable is unset or blank.
+    bus_lane: str = ""
 
     def start_run(self, *, own_reader: bool = False) -> ModelSprintCloserRunLimits:
         """A run's start: read the limits and publish them; raises before anything is read of a ticket.
@@ -981,13 +1052,36 @@ class LiveSprintCloserSources:
             raise RuntimeError("no publisher of the owed readings list is declared")
         self.readings_owed_publisher(owed)
 
-    def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
-        # A plan with no limits reads the process's earlier answer: it is not a run's start.
-        mine = self._for_activity(plan.limits or self.limits_reader(False))
+    def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection:
+        # Unread limits end the run before anything is listed. A plan with none reads the process's earlier answer.
+        self._for_activity(plan.limits or self.limits_reader(False))
         if plan.ticket_ids:
-            return list(plan.ticket_ids)
-        ids = mine.linear.open_issue_ids(plan.project_id)
-        return self.read_order.order(ids) if self.read_order else ids
+            return ModelTicketSelection(ticket_ids=plan.ticket_ids)
+        if (
+            self.ticket_list is None
+            or self.ticket_choice is None
+            or self.ticket_list_dir is None
+        ):
+            return ModelTicketSelection(list_unread="no ticket list is wired")
+        read = self.ticket_list.handle(
+            ModelTicketListReadRequest(folder=self.ticket_list_dir)
+        )
+        if read.snapshot is None:
+            return ModelTicketSelection(list_unread=read.unread)
+        choice = self.ticket_choice.handle(
+            ModelTicketChoiceRequest(
+                snapshot=read.snapshot,
+                read_numbers=order.numbers()
+                if (order := self._run_order(plan))
+                else {},
+            )
+        )
+        return ModelTicketSelection(
+            ticket_ids=choice.ticket_ids,
+            listed=choice.listed,
+            left_out=choice.left_out,
+            list_read_at=read.written_at,
+        )
 
     def _read_checks(
         self, plan: ModelSprintCloserPlan, ticket_id: str, started: float
@@ -1091,9 +1185,14 @@ class LiveSprintCloserSources:
             f"set Done did not read back as Done: the ticket reads {read_back or 'no state'}",
         )
 
-    def _marked_order(self, plan: ModelSprintCloserPlan) -> TicketReadOrder | None:
-        """The order this run marks: none when its plan is dry, so a preview leaves the next live run's order as it was."""
-        return None if plan.dry_run else self.read_order
+    def _run_order(self, plan: ModelSprintCloserPlan) -> TicketReadOrder | None:
+        """The order this run sorts by and marks. A dry run's is over its own two files, under the live one's lock, so
+        previews move on through the list and a live run's order stays as it was."""
+        return (
+            replace(order, read_file=DRY_READ_ORDER_FILE, unread_file=DRY_UNREAD_FILE)
+            if (order := self.read_order) and plan.dry_run
+            else order
+        )
 
     def _unread(
         self,
@@ -1102,9 +1201,9 @@ class LiveSprintCloserSources:
         reason: str,
         assignee: str | None = None,
     ) -> ModelTicketOutcome:
-        """The ticket was not read: it is not judged, nothing is written, and after a live run the next takes it first."""
+        """The ticket was not read: it is not judged, nothing is written, and the next run of the same kind takes it first."""
         logger.warning("%s: ticket not read: %s", ticket_id, reason)
-        if order := self._marked_order(plan):
+        if order := self._run_order(plan):
             order.mark_unread(ticket_id)
         return ModelTicketOutcome(
             ticket_id=ticket_id,
@@ -1125,9 +1224,10 @@ class LiveSprintCloserSources:
         self, plan: ModelSprintCloserPlan, ticket_id: str
     ) -> ModelTicketOutcome:
         """Read, judge and write one ticket with these sources' own limits: ``run_ticket`` calls it on its copy."""
+        claim = None if plan.dry_run else plan.claim
         started = time.monotonic()
         # Numbered before the read, so a ticket whose activity fails does not stay first.
-        order = self._marked_order(plan)
+        order = self._run_order(plan)
         if order:
             order.mark(ticket_id)
         try:
@@ -1159,6 +1259,9 @@ class LiveSprintCloserSources:
                 action=EnumCloserAction.NO_CHANGE,
                 missing=(f"already {issue.state}",),
                 dry_run=plan.dry_run,
+                close_report=None
+                if claim is None
+                else ModelCloseReport(observed_done=issue.state == "Done"),
             )
         unread_reason = _unread_reason(reading)
         if unread_reason:
@@ -1224,7 +1327,32 @@ class LiveSprintCloserSources:
         state_set: str | None = None
         unread_back: str | None = None
         refused: ModelLiveWriteDecision | None = None
-        if not plan.dry_run:
+        ready: ModelCloseReady | None = None
+        report: ModelCloseReport | None = None
+        if claim is not None and not plan.dry_run:
+            # A claimed run writes nothing: it says whether the ticket may close, and the starter's dispatch sends.
+            now_read = self.linear.read_issue(ticket_id)
+            current = now_read.state
+            held_back = _not_ready_reason(decision, ruling, current, name, now_read)
+            report = ModelCloseReport(
+                observed_done=current == "Done", detail=held_back or ""
+            )
+            if (
+                decision.action is EnumCloserAction.SET_DONE
+                and ruling is not None
+                and ruling.may_close
+                and current != "Done"
+                and now_read.assignee == name
+            ):
+                ready = ModelCloseReady(
+                    ticket_id=ticket_id,
+                    ticket_state=current,
+                    assignee=name or "",
+                    evidence_head=contract_ref or "",
+                    verdict=ruling.verdict,
+                    verdict_home=verdict_home_id(self.linear.state_dir),
+                )
+        elif not plan.dry_run:
             comment = decision.comment
             try:
                 if decision.action is EnumCloserAction.SET_DONE and ruling is not None:
@@ -1242,6 +1370,8 @@ class LiveSprintCloserSources:
                 refused = exc.decision
                 logger.warning("%s", refused.detail)
         return ModelTicketOutcome(
+            close_ready=ready,
+            close_report=report,
             ticket_id=ticket_id,
             assignee=name,
             verdict=decision.eligibility.verdict,
@@ -1257,6 +1387,29 @@ class LiveSprintCloserSources:
             write_refusal=None if refused is None else refused.refusal,
             write_refusal_detail=None if refused is None else refused.detail,
         )
+
+
+def _not_ready_reason(
+    decision: ModelTicketDecision,
+    ruling: ModelCloseoutRuling | None,
+    state: str,
+    judged_assignee: str | None,
+    now_read: LinearIssue,
+) -> str | None:
+    """What holds a claimed run back from "ready", for its report; None when nothing does. It permits nothing."""
+    if state == "Done":
+        return "not ready: the ticket reads Done already"
+    if decision.action is EnumCloserAction.COMMENT_EVIDENCE:
+        who = f"assigned to {judged_assignee}" if judged_assignee else "not assigned"
+        return f"not ready: the ticket is {who}, so its state is not the closer's"
+    if decision.action is not EnumCloserAction.SET_DONE or not (
+        ruling is not None and ruling.may_close
+    ):
+        missing = "; ".join(decision.eligibility.missing)
+        return f"not ready: the ticket is held: {missing}"[:300]
+    if now_read.assignee != judged_assignee:
+        return "not ready: the ticket was reassigned after it was judged"
+    return None
 
 
 def readings_owed_held_reason(dry_run: bool) -> str | None:
@@ -1372,6 +1525,10 @@ def live_sources_from_env(
     *,
     closeout_node: ProtocolCloseoutNode | None = None,
     verifier_receipt: VerifierReceipt | None = None,
+    ticket_list: ProtocolTicketListRead | None = None,
+    ticket_choice: ProtocolTicketChoice | None = None,
+    approval_read: Callable[[ModelStrictApprovalReadRequest], ModelLiveApprovalReading]
+    | None = None,
 ) -> LiveSprintCloserSources:
     def setting(name: str) -> str:
         return os.environ.get(name, "").strip() or _contract_default(name)
@@ -1470,10 +1627,17 @@ def live_sources_from_env(
         )
         return receipts, requests
 
+    # The one lane of this command: the approval's read and the ticket call get this value (OMN-28562).
+    approval = (
+        None
+        if approval_read is None
+        else StrictApprovalReader(approval_read, bus_lane=bus_lane)
+    )
     sources = LiveSprintCloserSources(
         recorded_runs=read_runs,
         readings_owed_publisher=publish_owed,
-        linear=LinearTicketNode(BusTicketCall(), state_dir),
+        linear=LinearTicketNode(closer_ticket_call(bus_lane, approval), state_dir),
+        bus_lane=bus_lane,
         dod=DodVerifyCall(
             home_root=home_root,
             python=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHON", sys.executable),
@@ -1484,6 +1648,11 @@ def live_sources_from_env(
         criterion_readings=read_readings,
         pr_state=read_pr_state,
         overlay=overlay,
+        ticket_list_dir=str(
+            home_root / str(_declared_closer_setting("ticket_list_dir"))
+        ),
+        ticket_list=ticket_list,
+        ticket_choice=ticket_choice,
         read_order=TicketReadOrder(state_dir),
         closeout=closeout,
     )

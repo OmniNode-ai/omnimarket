@@ -7,7 +7,12 @@ runtime_profiles: []
 contract_version: {major: 1, minor: 1, patch: 0}
 node_version: "1.0.0"
 description: >-
-  The sprint closer. Reads each open ticket of the current sprint once against its checks and sets it Done only when
+  The sprint closer. Takes its tickets from the hourly list of our open tickets, whatever their project: each with a
+  merged change whose labelled requirements its own reader can judge, the one read longest ago first. A list that is
+  absent, unreadable, dated in the future, last read longer ago than the stored ticket_list_max_age_s (by the writer's
+  state document, never the file time alone), without a readable state document or holding a ticket twice
+  ends the run as failed with that reason, and the others are
+  counted by reason. It reads each chosen ticket once against its checks and sets it Done only when
   every acceptance criterion is met by a passing dod_verify check of the kind its falsifier asks for: a behaviour
   check that ran the tests the falsifier names; a draft binding binds nothing. A criterion whose falsifier the checks cannot be told to answer stays
   open. A ticket that passes this rule is set Done only when node_dod_closeout_sweep_compute, asked with facts read
@@ -17,7 +22,11 @@ description: >-
   The state changes first and the Done comment follows only when the ticket reads back Done; a ticket left gets one
   comment naming what is missing, written again only when that changes. The rule lives
   once, in handler_sprint_closer_eligibility.decide_eligibility. A live run writes only for a ticket the stored approval
-  names in full, read again before every write; without it the outcome says why and nothing is written. On Temporal the run is one workflow: one activity
+  names in full, read again before every write; without it the outcome says why and nothing is written. A live close is
+  close-once alone: it claims one ticket's grant by one compare-and-write on the declared store and starts that claim's
+  one workflow, which writes nothing and answers whether the ticket may close. close-once then, in one call, commits the
+  claim to sending and sends one state change and no comment; before the claim a withdrawal always wins, after it only
+  as best effort. Every other run that asks to write is refused. On Temporal the run is one workflow: one activity
   lists the tickets, then one activity per ticket, read in places that each take the next ticket when free, within a run budget; a schedule starts it every 2 hours and a SEEN RUNNING mark starts
   one run per change. At its end the run asks node_closer_run_verdict_compute whether it is completed, degraded or
   failed, carries the answer in its result, and ends the workflow as failed when the answer is failed.
@@ -35,6 +44,10 @@ handler:
   input_model: omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer.ModelTicketEvidence
   output_model: omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer.ModelEligibility
 dependencies:
+  - name: omnimarket.nodes.node_linear_snapshot_effect
+    dependency_type: internal
+    description: "the typed hourly list of our open tickets the run takes its tickets from."
+    required: true
   - name: omnimarket.nodes.node_dod_verify
     dependency_type: internal
     description: "each ticket's checks come from its declared CLI (python -m omnimarket.nodes.node_dod_verify), run as a process."
@@ -59,10 +72,23 @@ handler_routing:
   routing_strategy: operation_match
   default_handler: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility:HandlerSprintCloserEligibility
   handlers:
+    # OMN-28333: the hourly ticket list is read, then a run's tickets are chosen from it; both are asked by protocol.
+    - operation: ticket_list_read
+      handler:
+        name: HandlerSprintCloserTicketListRead
+        module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_ticket_list_read
+    - operation: ticket_choice
+      handler:
+        name: HandlerSprintCloserTicketChoice
+        module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_ticket_choice
     - operation: eligibility
       handler:
         name: HandlerSprintCloserEligibility
         module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_eligibility
+    - operation: strict_approval_read
+      handler:
+        name: HandlerStrictApprovalRead
+        module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_strict_approval_read
     # OMN-28564: what the closer reads in a ticket text, report only. Ticket creation calls it.
     - operation: requirement_report
       handler:
@@ -86,7 +112,9 @@ runtime_dispatch:
   external_trigger: >-
     python -m omnimarket.nodes.node_sprint_closer_effect worker runs the worker on the task queue below against the
     shared Temporal server; schedule creates the every-2-hours schedule; seen-running --change <repo>#<n> starts one
-    run for a change the integration reader marked SEEN RUNNING; run-once runs the same activities in process.
+    run for a change the integration reader marked SEEN RUNNING; run-once runs the same activities in process. All of
+    these are dry runs; run-once --live runs with every write refused no_claim. close-once --live --ticket <id> is
+    the one start that can write.
   on_demand:
     command: uv run python -m omnimarket.nodes.node_sprint_closer_effect schedule
     owner: OmniNode Platform Team
@@ -98,7 +126,7 @@ descriptor:
   timeout_ms: 1200000
 metadata:
   transport_type: local
-  description: Close finished sprint tickets on passing checks only, one durable activity per ticket.
+  description: Close finished tickets on passing checks only, one durable activity per ticket.
   author: OmniNode Team
   created: '2026-11-17'
 sprint_closer:
@@ -106,11 +134,14 @@ sprint_closer:
   task_queue: onex-sprint-closer
   schedule_id: sprint-closer-every-2h
   interval_hours: 2
-  # The current sprint project. Rolled by the sprint roll; a resolver node replaces this pin when one lands.
-  project_id: 804aec9a-2b5e-4914-ba35-9627027718bd
+  # Where the host writes the hourly ticket list and its state document, under the registry root. How long ago its
+  # tickets may have been read (the older of the state's last_good_read_at and the list's write time) is the stored
+  # value ticket_list_max_age_s (whole seconds) of the settings store's sprint_closer_ticket_list record.
+  ticket_list_dir: .claude_scratch/plans-today
   # Tickets assigned to anyone else are collaborators' tickets: evidence comment, state left to them.
-  # The owner's assignee names come from this environment variable (comma separated); unset means every
-  # ticket is a collaborator's ticket, so the closer comments and never changes a state.
+  # The owner's assignee names come from this environment variable (comma separated). They are the names the ticket
+  # read answers, so an entry shaped like an id is refused in every run and a live run with no name is refused, before
+  # any ticket is listed. A dry run with no name runs and reads every ticket as a collaborator's.
   owner_assignees_env: ONEX_SPRINT_OWNER_ASSIGNEES
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
@@ -169,11 +200,19 @@ env_dependencies:
     description: >-
       The PR watcher's state file; unset means .claude_scratch/pr-watcher/state.json under the registry root. A state
       that is absent or older than the scope overlay's bounds is unread, which holds every Done.
+  KAFKA_MAX_RETRY_ATTEMPTS:
+    required: false
+    default: ""
+    description: >-
+      Read by close-once through the bus's own configuration (publish resends, a count). close-once refuses to claim
+      unless it resolves to no resend: a publish resent after a timeout is a second request.
   ONEX_SETTINGS_STORE_KIND:
     required: false
     default: ""
     description: >-
-      Names the settings store, with that kind's own inputs. The exclusion list is the store's
+      Names the settings store, with that kind's own inputs. The greatest age of the ticket list is read the same way,
+      from the sprint_closer_ticket_list record (ticket_list_max_age_s); unread, the run reads no ticket. The
+      exclusion list is the store's
       sprint_closer_exclusions record (excluded_ticket_ids, required, may be empty). A declared store is read directly,
       and no record or no answer is unread. The greatest age of a recorded run of a lab check (recorded_run_max_age_s,
       whole seconds) is the store's sprint_closer_recorded_run record; unread, every lab check is held. With none declared, the host's copy of the record under
@@ -181,9 +220,36 @@ env_dependencies:
       one last refreshed longer ago than that bound is unread. An unread list holds every Done. The stored_limits
       record is read the same way, and unread it refuses the run.
       The live write approval is the store's sprint_closer_live_approval record (approved_ticket_ids, a list of whole
-      ticket ids, no unit). It is read from a declared store only, never from a host's copy, before every write of a
-      live run: no record, an empty list or a list that does not name the ticket writes nothing, and no store, no
-      answer or a record of another shape is unread and writes nothing.
+      ticket ids, no unit). It is read anew before every write of a live run, strictly and never from a host's copy or a
+      clone. A declared store is asked alone, and its failure never falls through. Only with none declared is the lane's
+      settings topic read, on a declared root's lane store and under the command's one lane
+      (ONEX_SPRINT_CLOSER_BUS_LANE): every partition from its
+      earliest kept record to the end offsets taken at the start, the highest revision deciding whatever the load time
+      says. No record of the key after that full read, an empty list or a list that does not name the ticket writes
+      nothing. A topic not listed, no partition data, an end not reached, records that move during the read, a record
+      that is malformed or whose key cannot be told (only the projection's own keyless terminal notice is known and
+      passed over: its envelope and source, the topic's event type, projected exactly true, no other field and no
+      member twice), a revision that is no whole number or lower than one seen before,
+      and two documents under one revision are unread and write nothing. The read is bounded by the settings topic's
+      read_max_window_s. In one sentence: permission is decided at the partition ends taken when the last approval read
+      before a write starts, and a withdrawal after that point may still allow that one write.
+      A live write also needs the claim: the record's entries hold each ticket's grant (state approved, claimed, sending
+      or used, valid_until, and for a claim the grant revision, run, write id and time). The program that starts the run
+      claims it; the closer has no write on it and its claimed run sends nothing. Before the claim it reads the stored
+      limits once: unread, there is no claim, and their revision stands in the claim. Before the send it reads the
+      ticket (state and assignee) and the grant again; any difference sends nothing. It writes the entry to sending,
+      with everything the request was decided on, on the held revision, checks the time again and sends once, only on
+      a fresh commit of its own, under a transition key that carries the claim. Only a terminal that says completed
+      makes it used. A bus that did not open published nothing: the grant goes back to approved. Every other failure
+      counts as sent: the entry stays sending, the outcome is unknown, and no program sends again or frees it (an
+      operator's new grant is a new claim). An entry's request field says how its claim ended: not_sent when it is
+      certain that nothing was sent (the run did not answer ready, the dispatch refused before its commit, or the claim
+      expired at its commit), maybe_sent from the send's commit until an answer is stored, answered once the completed
+      answer is stored. An entry with no field was stored before it existed. A send whose end could not be stored is
+      reported "sent, not recorded" with the failure, and close-once exits not zero. A claimed run that does not answer
+      ready names why. A withdrawn (cancelled or duplicate) ticket is judged by the claimed run, so its claim ends
+      not_sent. close-once takes one ticket and refuses more than one by name before any claim. A withdrawal, in one sentence:
+      before the claim a withdrawal always wins, after it only as best effort.
   ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC:
     required: false
     default: onex.snapshot.projection.floor-integration-rows.v1  # onex-topic-allow: the projection's snapshot topic
@@ -198,8 +264,10 @@ env_dependencies:
     description: "The plugin installation record of the lab host the closer runs on."
   ONEX_SPRINT_CLOSER_BUS_LANE:
     required: false
-    default: dev
-    description: "Bus lane the projection topic is read from."
+    default: ""
+    description: >-
+      The one bus lane a command reads: projection topics, the lane's settings topic and every ticket call. No
+      default stands: unset or blank, close-once refuses before a claim and a ticket call is refused by name.
   ONEX_SPRINT_CLOSER_KAFKA_BOOTSTRAP:
     required: false
     default: ""

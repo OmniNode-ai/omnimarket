@@ -16,21 +16,29 @@ import asyncio
 import json
 import os
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
+from uuid import uuid4
 
 import yaml
+from omnibase_core.models.container.model_onex_container import ModelONEXContainer
+from omnibase_core.utils.util_run_coro_sync import run_coro_sync
+from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
 
 if TYPE_CHECKING:
     from temporalio.client import Client
 
 from omnimarket.handlers.operating_limits import LimitsUnreadError
+from omnimarket.handlers.overlay_store import customer_path_settings
+from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.readings_owed import ModelReadingsOwedList
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     ModelProofCloseRequest,
 )
+from omnimarket.models.scm import ModelScmTerminal
 from omnimarket.models.temporal_run_bounds import (
     DEFAULT_EXECUTION_TIMEOUT,
     schedule_execution_timeout,
@@ -39,19 +47,52 @@ from omnimarket.models.ticket_closer import (
     ModelCloserCandidate,
     ModelCloserVerifyReading,
 )
+from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_run_verdict import (
     CloserRunVerdict,
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_ticket_choice import (
+    HandlerSprintCloserTicketChoice,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_ticket_list_read import (
+    HandlerSprintCloserTicketListRead,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_strict_approval_read import (
+    HandlerStrictApprovalRead,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_claim import (
+    CloseClaimRefusedError,
+    ProtocolClaimStore,
+    claim_close,
+    claim_ticket_call,
+    claim_workflow_id,
+    dispatch_claimed_close,
+    mark_claim_used,
+    read_claim_limits,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_closeout import (
+    DoneVerdictStore,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
+    BUS_LANE_ENV,
     LiveSprintCloserSources,
+    ProtocolTicketChoice,
+    ProtocolTicketListRead,
     live_sources_from_env,
     readings_owed_held_reason,
     readings_owed_publication_error,
+    verdict_home_id,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_strict_approval import (
+    CLAIM_POINT,
+    DECISION_POINT,
+    SETTING_ID,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    ModelCloseReady,
     ModelSprintCloserPlan,
     ModelSprintCloserRunResult,
     readings_owed_of,
@@ -77,11 +118,31 @@ class _ScheduledCloserProof(HandlerTicketCloserScheduled):
 def live_sources(home_root: Path) -> LiveSprintCloserSources:
     """The closer as it runs: its live readers, with the closeout decision node asked before every Done."""
     decision_node = HandlerDodCloseoutSweep()
+    container = ticket_list_container()
     return live_sources_from_env(
         home_root,
         closeout_node=decision_node,
         verifier_receipt=_ScheduledCloserProof().verifier_receipt,
+        # The container answers by the protocol; its signature is typed by class.
+        ticket_list=container.get_service(cast("type", ProtocolTicketListRead)),
+        ticket_choice=container.get_service(cast("type", ProtocolTicketChoice)),
+        approval_read=HandlerStrictApprovalRead().handle,
     )
+
+
+def ticket_list_container() -> ModelONEXContainer:
+    """The container that holds the handlers which read the hourly ticket list and choose from it."""
+    container = ModelONEXContainer()
+    for protocol, handler in (
+        (ProtocolTicketListRead, HandlerSprintCloserTicketListRead()),
+        (ProtocolTicketChoice, HandlerSprintCloserTicketChoice()),
+    ):
+        run_coro_sync(
+            container.service_registry.register_instance(
+                cast("type", protocol), handler
+            )
+        )
+    return container
 
 
 def load_config() -> dict[str, object]:
@@ -98,7 +159,6 @@ def build_plan(
     tickets: list[str] | None,
 ) -> ModelSprintCloserPlan:
     return ModelSprintCloserPlan(
-        project_id=str(cfg["project_id"]),
         owner_assignees=tuple(
             n.strip()
             for n in os.environ.get(str(cfg["owner_assignees_env"]), "").split(",")
@@ -253,11 +313,103 @@ async def start_seen_running(
     return wf_id
 
 
+async def close_once(
+    client: Client,
+    store: ProtocolClaimStore,
+    queue: str,
+    plan: ModelSprintCloserPlan,
+    ticket_id: str,
+    *,
+    port: Callable[[ModelTicketWriteRequest], ModelScmTerminal],
+    state_dir: Path,
+    limits: ModelSprintCloserRunLimits,
+    limits_revision: int,
+) -> dict[str, object]:
+    """The one live entry point: claim the stored grant, start the claim's one run, and send what it allows.
+
+    No claim means no run and no second try. The run sends nothing; where it answers ready, the dispatch here commits
+    the claim to sending and sends once. A claim that was not sent is marked used, whatever the run did.
+    """
+    from temporalio.common import WorkflowIDReusePolicy
+
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
+        WORKFLOW_NAME,
+    )
+
+    claim = await claim_close(
+        store,
+        ticket_id=ticket_id,
+        run_id=uuid4().hex,
+        write_id=str(uuid4()),
+        now=datetime.now(UTC),
+        limits_revision=limits_revision,
+    )
+    claimed = plan.model_copy(
+        update={
+            "dry_run": False,
+            "ticket_ids": (ticket_id,),
+            "claim": claim,
+            "limits": limits,
+        }
+    )
+    workflow_id = claim_workflow_id(claim)
+    report: dict[str, object] = {"workflow_id": workflow_id}
+    ready: ModelCloseReady | None = None
+    try:
+        answered = await client.execute_workflow(
+            WORKFLOW_NAME,
+            claimed.model_dump_json(),
+            id=workflow_id,
+            task_queue=queue,
+            id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+            execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
+        )
+        report["result"] = answered
+        result = ModelSprintCloserRunResult.model_validate_json(answered)
+        ready = next(
+            (o.close_ready for o in result.outcomes if o.ticket_id == ticket_id), None
+        )
+    except Exception as exc:  # the outcome is unknown; the claim is still spent
+        report["unknown_outcome"] = f"{type(exc).__name__}: {exc}"[:300]
+    if ready is not None:
+        sent = await dispatch_claimed_close(
+            store,
+            port,
+            claim,
+            ready,
+            verdicts=DoneVerdictStore(state_dir),
+            verdict_home=verdict_home_id(state_dir),
+            clock=lambda: datetime.now(UTC),
+            lane="sprint-closer-run-starter",
+        )
+        report["dispatch"] = sent.model_dump(mode="json")
+        if sent.unknown_outcome:
+            report["unknown_outcome"] = sent.detail
+    report["marked_used"] = False
+    # A claim that sent has its end stored by the dispatch, or says there that it has none.
+    if ready is None or not sent.requested:
+        try:
+            report["marked_used"] = await mark_claim_used(
+                store, claim, write_id=str(uuid4()), now=datetime.now(UTC)
+            )
+        except Exception as exc:  # the report is still printed, with the failure
+            cause = exc.__cause__ or exc
+            report["record_error"] = f"{type(cause).__name__}: {cause}"[:300]
+    return report
+
+
+def _claim_store() -> ProtocolClaimStore | None:
+    """The declared settings store when it can compare and write; no other store can hold a claim."""
+    store = customer_path_settings.declared_store_from_inputs(SETTING_ID)
+    return store if isinstance(store, ProtocolClaimStore) else None
+
+
 async def read_run(target: str, namespace: str, workflow_id: str) -> str:
     from temporalio.client import WorkflowFailureError
     from temporalio.exceptions import ApplicationError
 
     from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
+        PLAN_REFUSED_TYPE,
         RUN_FAILED_TYPE,
     )
 
@@ -268,6 +420,8 @@ async def read_run(target: str, namespace: str, workflow_id: str) -> str:
         cause = exc.cause
         if isinstance(cause, ApplicationError) and cause.type == RUN_FAILED_TYPE:
             return str(cause.details[0])
+        if isinstance(cause, ApplicationError) and cause.type == PLAN_REFUSED_TYPE:
+            return cause.message
         raise
 
 
@@ -281,7 +435,14 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config()
     ap = argparse.ArgumentParser(prog="node_sprint_closer_effect")
     sub = ap.add_subparsers(dest="verb", required=True)
-    for verb in ("worker", "schedule", "seen-running", "run-once", "read"):
+    for verb in (
+        "worker",
+        "schedule",
+        "seen-running",
+        "run-once",
+        "read",
+        "close-once",
+    ):
         p = sub.add_parser(verb)
         p.add_argument(
             "--target-host",
@@ -295,7 +456,10 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument(
             "--live",
             action="store_true",
-            help="write comments and states of the tickets the stored approval names (default: dry run)",
+            help=(
+                "close-once: send one state change for one ticket the stored approval grants; run-once: every "
+                f"write is refused with no claim (default: dry run); {CLAIM_POINT}; {DECISION_POINT}"
+            ),
         )
         p.add_argument("--actor", default=None)
         p.add_argument("--ticket", action="append", default=None)
@@ -314,6 +478,67 @@ def main(argv: list[str] | None = None) -> int:
         )
     args = ap.parse_args(argv)
     queue, target = args.task_queue, args.target_host
+    # run-once keeps the word: each of its writes is refused no_claim by the ticket call, and nothing is sent.
+    if args.live and args.verb not in ("close-once", "run-once"):
+        ap.error(
+            f"{args.verb} takes no --live: a live close is close-once, one ticket under one claim"
+        )
+    if args.verb == "close-once":
+        named = args.ticket or []
+        if len(named) > 1:
+            ap.error(
+                f"close-once closes one ticket; {len(named)} were named: {', '.join(named)}"
+            )
+        if not args.live or not named:
+            ap.error("close-once needs --live and exactly one --ticket")
+        # The worker's own sources, built by the function that builds the worker's: the one read of the lane,
+        # and the state directory the run records its verdicts in.
+        sources = live_sources_from_env(_home_root(ap, args.home_root))
+        lane = sources.bus_lane
+        if not lane:
+            ap.error(f"close-once needs the bus lane: {BUS_LANE_ENV} is unset or empty")
+        store = _claim_store()
+        if store is None:
+            ap.error("close-once needs a declared settings store that holds the claim")
+        if ModelKafkaEventBusConfig.default().max_retry_attempts:
+            ap.error(
+                "close-once needs publish resends off (KAFKA_MAX_RETRY_ATTEMPTS): "
+                "a resent publish is a second request"
+            )
+        state_dir = sources.linear.state_dir
+        # Built as the live plan it is sent as: an owner list that matches nobody is refused before the claim.
+        plan = build_plan(
+            cfg, dry_run=False, trigger="manual", actor=args.actor, tickets=None
+        )
+
+        async def _close() -> dict[str, object]:
+            # Read once, before the claim: the run and the one send use the times of this record.
+            limits, limits_revision = await read_claim_limits(store)
+            port = claim_ticket_call(
+                bus_lane=lane, timeout_s=limits.ticket_call_timeout_s
+            )
+            client = await _client(target, args.namespace)
+            return await close_once(
+                client,
+                store,
+                queue,
+                plan,
+                args.ticket[0],
+                port=port,
+                state_dir=state_dir,
+                limits=limits,
+                limits_revision=limits_revision,
+            )
+
+        try:
+            report = asyncio.run(_close())
+        except CloseClaimRefusedError as exc:
+            sys.stderr.write(f"no claim, no run: {exc}\n")
+            return 1
+        sys.stdout.write(json.dumps(report) + "\n")
+        broken = "unknown_outcome" in report or "record_error" in report
+        dispatched = cast("dict[str, object]", report.get("dispatch", {}))
+        return 1 if broken or dispatched.get("not_recorded") else 0
     if args.verb == "worker":
         asyncio.run(
             run_worker(target, args.namespace, queue, _home_root(ap, args.home_root))
@@ -372,7 +597,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     outcomes = []
     failed: list[str] = []
-    for tid in sources.list_ticket_ids(plan):
+    selection = sources.list_tickets(plan)
+    for tid in selection.ticket_ids:
         try:
             outcome = sources.run_ticket(plan, tid)
         except (
@@ -397,6 +623,9 @@ def main(argv: list[str] | None = None) -> int:
         readings_owed=readings_owed_of(outcomes),
     )
     not_sent = readings_owed_held_reason(plan.dry_run)
+    if selection.list_unread:
+        # An empty list of owed readings would replace the last one a run that read tickets sent.
+        not_sent = "the ticket list was not read"
     publish_error = (
         None if not_sent else readings_owed_publication_error(sources, listing)
     )
@@ -405,6 +634,10 @@ def main(argv: list[str] | None = None) -> int:
             workflow_id="run-once",
             trigger="manual",
             outcomes=tuple(outcomes),
+            listed=selection.listed,
+            left_out=selection.left_out,
+            list_read_at=selection.list_read_at,
+            list_unread=selection.list_unread,
             readings_owed=listing.readings_owed,
             readings_owed_publish_error=publish_error,
             readings_owed_not_sent_reason=not_sent,
@@ -412,4 +645,6 @@ def main(argv: list[str] | None = None) -> int:
         + "\n"
     )
     # a ticket whose close attempt raised or that was not read stays open: the run says so in its exit code
-    return 1 if failed or any(o.unread_reason for o in outcomes) else 0
+    # an unread list read no ticket, which is a failed run too
+    unread = selection.list_unread or any(o.unread_reason for o in outcomes)
+    return 1 if failed or unread else 0
