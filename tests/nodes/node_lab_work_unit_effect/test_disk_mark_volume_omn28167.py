@@ -9,6 +9,7 @@ volumes; placement refuses the unit only when they are not, or when the unit nee
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -38,6 +39,9 @@ from omnimarket.nodes.node_lab_placement_compute.models import (
 )
 from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_host_capacity_advertise_effect import (
     HandlerHostCapacityAdvertiseEffect,
+)
+from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_host_capacity_advertise_effect import (
+    _device_of as real_device_of,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     ModelHostCapacityProbeRequest,
@@ -373,3 +377,76 @@ def test_the_installed_serve_unit_starts_serve_with_its_work_root() -> None:
         / "serve.service.tmpl"
     ).read_text(encoding="utf-8")
     assert '--work-root "$LAB_WORK_ROOT"' in unit
+
+
+def test_real_device_of_reads_a_folder_and_its_unmade_child(tmp_path: Path) -> None:
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    assert real_device_of(folder) == os.stat(folder).st_dev
+    assert real_device_of(folder / "not-made") == os.stat(folder).st_dev
+
+
+def test_real_device_of_gives_two_folders_on_one_device_the_same_number(
+    tmp_path: Path,
+) -> None:
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    assert real_device_of(first) == os.stat(tmp_path).st_dev
+    assert real_device_of(second) == os.stat(tmp_path).st_dev
+
+
+def test_real_device_of_reads_none_for_an_unreadable_folder_and_below_it(
+    tmp_path: Path,
+) -> None:
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    assert real_device_of(loop) is None
+    assert real_device_of(loop / "child") is None
+
+
+def _advertise_with_real_device(
+    host: Path, *, mount: str
+) -> ModelHostCapacityAdvertisement:
+    handler = HandlerHostCapacityAdvertiseEffect(
+        reader=_Reader(),
+        now=lambda: NOW,
+        work_root=lambda: host / "work" / "lab-run",
+        watermark=lambda _name: (
+            DISK_WATERMARK_PAGE_TOOL,
+            f"disk-watermark-volume:{mount} has 1 GiB free",
+        ),
+    )
+    return handler.handle(
+        ModelHostCapacityProbeRequest(
+            host_name="pool-a",
+            tools=[],
+            running_units=0,
+            max_units=2,
+            cadence_seconds=10,
+        )
+    )
+
+
+def test_real_device_a_marked_volume_on_another_device_spares(host: Path) -> None:
+    assert real_device_of(Path("/dev")) != real_device_of(host)
+    ad = _advertise_with_real_device(host, mount="/dev")
+    assert SPARE in ad.tools
+
+
+def test_real_device_a_marked_volume_holding_the_unit_folders_does_not_spare(
+    host: Path,
+) -> None:
+    ad = _advertise_with_real_device(host, mount=str(host / "data"))
+    assert not _spared(ad)
+
+
+def test_real_device_an_unreadable_home_does_not_spare(
+    host: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop = host / "loop"
+    loop.symlink_to(loop)
+    monkeypatch.setenv("HOME", str(loop))
+    ad = _advertise_with_real_device(host, mount="/dev")
+    assert not _spared(ad)
