@@ -127,7 +127,7 @@ requirements:
     statement: "the declared size limit of the content-capture topic reaches the topic that already exists"
     acceptance:
       - id: "AC45"
-        statement: "AC45: isolated: the content-capture topic declares retention.bytes, and the topic apply raises a declared topic that already exists to it, never lowers it and keeps the topic's other overrides -- falsifier: uv run pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_topic_retention_apply_omn28116.py -q fails at the merge base and passes on the change"
+        statement: "AC45: isolated: the content-capture topic declares retention.bytes, and the topic apply raises a declared topic that already exists to that value, never lowers it and keeps the topic's other overrides -- falsifier: uv run pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_topic_retention_apply_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
