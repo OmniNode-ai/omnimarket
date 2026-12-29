@@ -42,9 +42,16 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_schema_
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     EnumRolloutVerdict,
+    ModelSchemaBackupRequest,
 )
 
-from .test_golden_chain_lab_rollout_scheduled import SETTINGS, Rig, make_ports, tick
+from .test_golden_chain_lab_rollout_scheduled import (
+    SETTINGS,
+    FakeStatus,
+    Rig,
+    make_ports,
+    tick,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -101,6 +108,14 @@ class Lab:
         self.jobs: dict[tuple[str, str], list[dict[str, Any]]] = {}
         self.logs: dict[str, str] = {}
         self.jobs_refused = False
+        self.jobs_refused_in: set[str] = set()
+        self.logs_refused: set[str] = set()
+        self.declaration_refused = False
+        self.commits: dict[str, str] = {OLD_TAG: "a" * 40, NEW_TAG: "b" * 40}
+        self.labelled: dict[str, tuple[str, ...]] = {}
+        self.multi_arch = False
+        self.no_layers = False
+        self.calls: list[tuple[str, ...]] = []
 
     def add(
         self,
@@ -123,6 +138,17 @@ class Lab:
         if self.registry_down:
             return ModelCommandResult(returncode=22, stdout="", stderr="not found")
         repository, _, ref = url.split("/v2/", 1)[1].rpartition("/")
+        if repository.endswith("/manifests") and self.multi_arch:
+            if not ref.startswith("sha256:"):
+                entries = [
+                    {"digest": "sha256:attest", "platform": {"os": "unknown"}},
+                    {"digest": f"sha256:{ref}", "platform": {"os": "linux"}},
+                ]
+                body = {"manifests": entries}
+                return ModelCommandResult(returncode=0, stdout=json.dumps(body))
+            if ref == "sha256:attest":
+                return ModelCommandResult(returncode=22, stdout="", stderr="attest")
+            ref = ref.removeprefix("sha256:")
         if repository.endswith("/manifests"):
             same = self.same_layers or (
                 "cloud-migrate" in repository and not self.bundle_changed
@@ -130,11 +156,12 @@ class Lab:
             layer = repository if same else f"{repository}:{ref}"
             body = {
                 "config": {"digest": f"sha256:{ref}"},
-                "layers": [{"digest": layer}],
+                "layers": [] if self.no_layers else [{"digest": layer}],
             }
             return ModelCommandResult(returncode=0, stdout=json.dumps(body))
-        commit = ("a" if ref.endswith(OLD_TAG) else "b") * 40
-        labels = {} if self.unlabelled else {INFRA_LABEL: commit, RUNTIME_LABEL: commit}
+        tag = ref.rpartition(":")[2]
+        names = () if self.unlabelled else (INFRA_LABEL, RUNTIME_LABEL)
+        labels = dict.fromkeys(self.labelled.get(tag, names), self.commits[tag])
         return ModelCommandResult(
             returncode=0, stdout=json.dumps({"config": {"Labels": labels}})
         )
@@ -142,6 +169,7 @@ class Lab:
     def run(
         self, argv: tuple[str, ...], *, env: Mapping[str, str], stdin: str | None = None
     ) -> ModelCommandResult:
+        self.calls.append(argv)
         if argv[0] == "curl":
             return self._registry(argv[-1])
         if argv[0] == "git":
@@ -153,17 +181,27 @@ class Lab:
             )
         namespace = argv[argv.index("--namespace") + 1]
         if "configmap" in argv:
+            if self.declaration_refused:
+                return ModelCommandResult(returncode=1, stdout="", stderr="forbidden")
             data = self.declared if namespace == "ns-under-test" else {}
-            body = json.dumps({"data": data}) if data else ""
+            if not data and "--ignore-not-found" not in argv:
+                return ModelCommandResult(returncode=1, stdout="", stderr="NotFound")
+            body = json.dumps({"data": data}) if data else "\n"
             return ModelCommandResult(returncode=0, stdout=body)
-        if self.jobs_refused:
+        if self.jobs_refused or ("jobs" in argv and namespace in self.jobs_refused_in):
             return ModelCommandResult(returncode=1, stdout="", stderr="forbidden")
         if "jobs" in argv:
             label = argv[argv.index("--selector") + 1].split("=", 1)[1]
             items = self.jobs.get((namespace, label), [])
             return ModelCommandResult(returncode=0, stdout=json.dumps({"items": items}))
         job = argv[argv.index("logs") + 1].removeprefix("job/")
-        return ModelCommandResult(returncode=0, stdout=self.logs[job])
+        if job in self.logs_refused:
+            return ModelCommandResult(returncode=1, stdout="", stderr="forbidden")
+        tail = next(int(a.split("=")[1]) for a in argv if a.startswith("--tail="))
+        lines = self.logs[job].splitlines()
+        return ModelCommandResult(
+            returncode=0, stdout="\n".join(lines[-tail:] if tail >= 0 else lines)
+        )
 
 
 NEW_STEPS = {"omnibase_infra": ("docker/migrations/forward/900_new.sql",)}
@@ -378,55 +416,64 @@ def test_the_row_is_written_once_per_cause_across_processes_and_the_roll_follows
     assert not keeper.exists()
 
 
-def test_the_gate_names_only_new_schema_files_of_a_real_repository(
-    tmp_path: Path,
-) -> None:
-    clone = tmp_path / "omnimarket"
-    clone.mkdir()
+class GitRunner:
+    """Runs the gate's git commands for real."""
 
-    def git(*args: str) -> str:
+    def run(
+        self, argv: tuple[str, ...], *, env: Mapping[str, str], stdin: str | None = None
+    ) -> ModelCommandResult:
+        done = subprocess.run(
+            list(argv),
+            capture_output=True,
+            text=True,
+            check=False,
+            env=scrub_git_location_env(os.environ),
+        )
+        return ModelCommandResult(
+            returncode=done.returncode, stdout=done.stdout, stderr=done.stderr
+        )
+
+
+@dataclass(frozen=True)
+class _Repository:
+    path: Path
+
+    def run(self, *args: str) -> str:
         identity = ("-c", "user.name=t", "-c", "user.email=t@x.invalid")
         return subprocess.run(
-            ("git", "-C", str(clone), *identity, *args),
+            ("git", "-C", str(self.path), *identity, *args),
             check=True,
             capture_output=True,
             text=True,
             env=scrub_git_location_env(os.environ),
         ).stdout.strip()
 
-    def commit(path: str) -> str:
-        target = clone / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("select 1;\n")
-        git("add", "-A")
-        git("commit", "-q", "--no-verify", "-m", path)
-        return git("rev-parse", "HEAD")
+    def commit(self, files: Mapping[str, str]) -> str:
+        for name, text in files.items():
+            target = self.path / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        self.run("add", "-A")
+        self.run("commit", "-q", "--no-verify", "-m", "c")
+        return self.run("rev-parse", "HEAD")
 
-    git("init", "-q")
-    first = commit("README.md")
-    code = commit("src/omnimarket/nodes/node_x/handler.py")
-    schema = commit("src/omnimarket/nodes/node_x/migrations/0001_x.sql")
 
-    class Runner:
-        def run(
-            self,
-            argv: tuple[str, ...],
-            *,
-            env: Mapping[str, str],
-            stdin: str | None = None,
-        ) -> ModelCommandResult:
-            done = subprocess.run(
-                list(argv),
-                capture_output=True,
-                text=True,
-                check=False,
-                env=scrub_git_location_env(os.environ),
-            )
-            return ModelCommandResult(
-                returncode=done.returncode, stdout=done.stdout, stderr=done.stderr
-            )
+def _repository(path: Path) -> _Repository:
+    path.mkdir()
+    repository = _Repository(path)
+    repository.run("init", "-q")
+    return repository
 
-    ctx = LabRolloutContext(Settings(), load_lab_rollout_keys(), Runner())
+
+def test_the_gate_names_only_new_schema_files_of_a_real_repository(
+    tmp_path: Path,
+) -> None:
+    git = _repository(tmp_path / "omnimarket")
+    first = git.commit({"README.md": "a"})
+    code = git.commit({"src/omnimarket/nodes/node_x/handler.py": "a"})
+    schema = git.commit({"src/omnimarket/nodes/node_x/migrations/0001_x.sql": "a"})
+
+    ctx = LabRolloutContext(Settings(), load_lab_rollout_keys(), GitRunner())
     gate = HandlerSchemaBackupGate(ctx=ctx, registry_root=tmp_path)
     source = next(
         s
@@ -456,6 +503,8 @@ class ClusterRunner:
     log: str = ""
     applied: list[tuple[str, ...]] = field(default_factory=list)
     reads: list[tuple[str, ...]] = field(default_factory=list)
+    labelled: bool = False
+    statuses: int = 0
 
     def run(
         self, argv: tuple[str, ...], *, env: Mapping[str, str], stdin: str | None = None
@@ -470,11 +519,17 @@ class ClusterRunner:
         if exe == "curl" and url.endswith("/tags/list"):
             return answer({"tags": [NEW_TAG, OLD_TAG]})
         if exe == "curl" and "/manifests/" in url:
+            repository, _, ref = url.rpartition("/manifests/")
+            layer = repository if self.labelled and "cloud" in url else url
             return answer(
-                {"config": {"digest": "sha256:c"}, "layers": [{"digest": url}]}
+                {"config": {"digest": f"sha256:{ref}"}, "layers": [{"digest": layer}]}
             )
         if exe == "curl":
-            return answer({"config": {"Labels": {}}})
+            commit = ("a" if url.endswith(OLD_TAG) else "b") * 40
+            labels = {INFRA_LABEL: commit, RUNTIME_LABEL: commit}
+            return answer({"config": {"Labels": labels if self.labelled else {}}})
+        if exe == "status":
+            self.statuses += 1
         if exe == "kubectl" and "jobs" in argv:
             self.reads.append(argv)
             return answer({"items": self.jobs})
@@ -571,3 +626,458 @@ def test_the_host_tick_keeps_the_row_in_its_state_directory(
         )
 
     assert isinstance(seen["backup_alarm"], FilePinAlarm)
+
+
+# ---------------------------------------------------------------------------
+# A backup that cannot be read is never taken for a good one
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "break_it",
+    [
+        lambda lab: setattr(lab, "declaration_refused", True),
+        lambda lab: lab.declared.update({"tier-database": "not json"}),
+    ],
+    ids=["refused", "malformed"],
+)
+def test_an_unreadable_backup_declaration_holds_and_fails_the_run(
+    break_it: Any,
+) -> None:
+    lab = _backed_up(Lab(NEW_STEPS))
+    break_it(lab)
+    rig = _rig(lab)
+
+    event = _run(rig)
+
+    assert event.outcome == "failed"
+    assert "the backup declaration could not be read" in _held(rig)
+
+
+def test_an_unreadable_job_log_holds_and_fails_the_run() -> None:
+    lab = _backed_up(Lab(NEW_STEPS))
+    lab.logs_refused = {"members-today"}
+    rig = _rig(lab)
+
+    event = _run(rig)
+
+    assert event.outcome == "failed"
+    assert "members-database: no restore line could be read" in _held(rig)
+
+
+def test_one_unreadable_log_does_not_hide_an_older_restored_job() -> None:
+    lab = _backed_up(Lab(NEW_STEPS))
+    lab.add(
+        "ns-jobs",
+        "database-backup-members",
+        "members-later",
+        "",
+        completed_at=T0 - timedelta(minutes=5),
+    )
+    lab.logs_refused = {"members-later"}
+    rig = _rig(lab)
+
+    _run(rig)
+
+    assert [roll.to_tag for roll in rig.applier.applied] == [NEW_TAG]
+
+
+def test_a_read_failure_of_one_database_is_not_cleared_by_the_next() -> None:
+    lab = Lab(NEW_STEPS)
+    lab.jobs_refused_in = {"ns-jobs"}
+    rig = _rig(lab)
+
+    event = _run(rig)
+
+    assert event.outcome == "failed"
+    assert "tier-database: no backup Job completed" in _held(rig)
+
+
+def test_a_backup_read_and_found_without_a_restore_is_a_completed_run() -> None:
+    lab = _backed_up(Lab(NEW_STEPS))
+    lab.logs["members-today"] = "sizes are read"
+    rig = _rig(lab)
+
+    assert _run(rig).outcome == "completed"
+
+
+@pytest.mark.parametrize(
+    "log",
+    ["the copy was not restored", "the files could not be unpacked"],
+    ids=["restored", "unpacked"],
+)
+def test_a_line_that_only_mentions_a_restore_does_not_count(log: str) -> None:
+    lab = _backed_up(Lab(NEW_STEPS))
+    lab.logs["members-today"] = log
+    rig = _rig(lab)
+
+    _run(rig)
+
+    assert "members-database" in _held(rig)
+
+
+def test_the_log_is_read_from_the_declared_container_to_the_declared_depth() -> None:
+    lab = _backed_up(Lab(NEW_STEPS))
+    lab.logs["members-today"] = MEMBERS_LINE + "\nlater line" * 39
+    rig = _rig(lab)
+
+    _run(rig)
+
+    assert [roll.to_tag for roll in rig.applier.applied] == [NEW_TAG]
+    logs = [argv for argv in lab.calls if "logs" in argv]
+    assert logs
+    for argv in logs:
+        assert argv[argv.index("--container") + 1] == "copy"
+        assert "--tail=40" in argv
+
+
+# ---------------------------------------------------------------------------
+# The day of a backup is the contract's time zone's
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("at", "completed"),
+    [
+        (T0, "2026-12-23T00:30:00Z"),
+        (T0, "2026-12-22T22:00:00-05:00"),
+        (datetime.fromisoformat("2026-12-22T22:00:00-05:00"), "2026-12-23T01:00:00Z"),
+    ],
+    ids=["early-in-the-day", "job-offset", "tick-offset"],
+)
+def test_the_day_is_the_declared_time_zones(at: datetime, completed: str) -> None:
+    lab = _backed_up(Lab(NEW_STEPS))
+    for items in lab.jobs.values():
+        for item in items:
+            item["status"]["completionTime"] = completed
+    rig = _rig(lab)
+
+    _run(rig, at)
+
+    assert [roll.to_tag for roll in rig.applier.applied] == [NEW_TAG]
+
+
+# ---------------------------------------------------------------------------
+# Which files and revisions are compared
+# ---------------------------------------------------------------------------
+
+
+def _steps(lab: Lab) -> tuple[str, ...]:
+    request = ModelSchemaBackupRequest(
+        namespace="ns-under-test", from_tag=OLD_TAG, to_tag=NEW_TAG, at=T0
+    )
+    return _gate(lab).handle(request).new_steps
+
+
+def _compared(lab: Lab) -> dict[str, tuple[str, str]]:
+    found = {}
+    for argv in lab.calls:
+        if argv[0] == "git" and "diff" in argv:
+            end = argv.index("--")
+            found[Path(argv[2]).name] = (argv[end - 2], argv[end - 1])
+    return found
+
+
+def test_both_clones_are_compared_between_the_labelled_revisions() -> None:
+    lab = Lab(NEW_STEPS)
+    lab.commits = {OLD_TAG: "c" * 40, NEW_TAG: "d" * 40}
+
+    _steps(lab)
+
+    assert _compared(lab) == {
+        "omnimarket": ("c" * 40, "d" * 40),
+        "omnibase_infra": ("c" * 40, "d" * 40),
+    }
+
+
+@pytest.mark.parametrize("label", [None, "unknown"], ids=["absent", "not-a-commit"])
+def test_only_the_runtime_image_may_take_its_revision_from_the_tag(
+    label: str | None,
+) -> None:
+    lab = Lab(unlabelled=label is None)
+    if label:
+        lab.commits = {OLD_TAG: label, NEW_TAG: label}
+
+    steps = _steps(lab)
+
+    assert _compared(lab) == {"omnimarket": ("aaaaaaaa", "bbbbbbbb")}
+    assert steps == ("image_infra_migrate: no source revision to compare",)
+
+
+@pytest.mark.parametrize("missing", [OLD_TAG, NEW_TAG], ids=["before", "after"])
+def test_a_revision_missing_on_either_side_counts_as_new_steps(missing: str) -> None:
+    lab = Lab()
+    lab.labelled = {missing: ()}
+
+    assert "image_infra_migrate: no source revision to compare" in _steps(lab)
+
+
+def test_images_built_from_one_revision_bring_no_new_steps() -> None:
+    lab = Lab(NEW_STEPS)
+    lab.commits = {OLD_TAG: "c" * 40, NEW_TAG: "c" * 40}
+
+    assert _steps(lab) == ()
+    assert _compared(lab) == {}
+
+
+def test_a_manifest_that_lists_no_layers_is_not_taken_for_unchanged() -> None:
+    lab = Lab(NEW_STEPS)
+    lab.no_layers = True
+
+    assert any(step.startswith("image_infra_migrate: 1 schema") for step in _steps(lab))
+
+
+def test_a_multi_platform_image_is_read_at_its_platform_manifest() -> None:
+    lab = Lab(NEW_STEPS)
+    lab.multi_arch = True
+
+    assert _steps(lab) == (
+        "image_infra_migrate: 1 schema files (docker/migrations/forward/900_new.sql)",
+    )
+
+
+def test_the_registry_is_asked_for_manifests_and_a_refusal_fails_the_read() -> None:
+    lab = Lab(NEW_STEPS)
+
+    _steps(lab)
+
+    for argv in (a for a in lab.calls if a[0] == "curl"):
+        assert {"--fail", "--location"} <= set(argv)
+        accept = argv[argv.index("--header") + 1]
+        assert "application/vnd.oci.image.index.v1+json" in accept
+        assert "application/vnd.docker.distribution.manifest.v2+json" in accept
+
+
+@pytest.mark.parametrize(
+    ("clone", "added", "modified"),
+    [
+        (
+            "omnibase_infra",
+            ["docker/migrations/forward/0001.sql", "docker/migrations/seams/0001.sql"],
+            "docker/migrations/skip-manifest.yaml",
+        ),
+        (
+            "omnimarket",
+            ["src/omnimarket/nodes/node_x/migrations/0002.sql"],
+            "src/omnimarket/nodes/node_x/migrations/0001.sql",
+        ),
+    ],
+)
+def test_added_changed_and_renamed_schema_files_of_each_source_are_counted(
+    tmp_path: Path, clone: str, added: list[str], modified: str
+) -> None:
+    git = _repository(tmp_path / clone)
+    folder = added[0].rpartition("/")[0]
+    renamed, origin = f"{folder}/9000_renamed.sql", f"{folder}/9000_origin.sql"
+    first = git.commit(
+        {modified: "select 1;\n" * 3, origin: "select 'kept';\n" * 9, "README": "a"}
+    )
+    changed = git.commit({modified: "select 2;\n" * 3})
+    new = git.commit(dict.fromkeys(added, "select 3;\n"))
+    git.run("mv", origin, renamed)
+    moved = git.commit({})
+    gate = HandlerSchemaBackupGate(
+        ctx=LabRolloutContext(Settings(), load_lab_rollout_keys(), GitRunner()),
+        registry_root=tmp_path,
+    )
+    source = next(
+        s for s in gate.declared_settings().schema_sources if s.clone_name == clone
+    )
+
+    assert gate._changed(source, first, changed) == [modified]
+    assert gate._changed(source, changed, new) == sorted(added)
+    assert gate._changed(source, new, moved) == [renamed]
+
+
+# ---------------------------------------------------------------------------
+# One held row per cause and day, and a failed write is retried
+# ---------------------------------------------------------------------------
+
+
+def test_the_row_is_written_once_without_a_stored_alarm() -> None:
+    rig = _rig(Lab(NEW_STEPS))
+    handler = HandlerLabRolloutScheduled(ports=rig.ports, settings=OVERLAY)
+
+    _run(rig, handler=handler)
+    _run(rig, T0 + timedelta(hours=2), handler)
+
+    _held(rig)
+
+
+def test_a_new_cause_or_a_new_day_writes_a_new_row() -> None:
+    lab = Lab(NEW_STEPS)
+    lab.declared = {}
+    rig = _rig(lab)
+    handler = HandlerLabRolloutScheduled(ports=rig.ports, settings=OVERLAY)
+
+    _run(rig, handler=handler)
+    _run(rig, T0 + timedelta(days=1), handler)
+    assert len(rig.status.rows) == 2
+
+    lab.declaration_refused = True
+    _run(rig, T0 + timedelta(days=1, hours=1), handler)
+    assert len(rig.status.rows) == 3
+
+
+class FlakyStatus(FakeStatus):
+    down = True
+
+    def write(self, row: Any) -> None:
+        if self.down:
+            raise OSError("ledger down")
+        super().write(row)
+
+
+def test_a_row_that_could_not_be_written_fails_the_run_and_is_written_later() -> None:
+    status = FlakyStatus()
+    rig = _rig(Lab(NEW_STEPS), status=status)
+    handler = HandlerLabRolloutScheduled(ports=rig.ports, settings=OVERLAY)
+
+    first = _run(rig, handler=handler)
+    status.down = False
+    _run(rig, T0 + timedelta(hours=2), handler)
+
+    assert first.outcome == "failed"
+    assert "the STATUS row was not written: OSError" in first.detail
+    assert len(status.rows) == 1
+
+
+class BrokenAlarm:
+    def read(self) -> None:
+        raise OSError("unreadable")
+
+    def write(self, alarm: Any) -> None:
+        raise OSError("read-only")
+
+
+def test_an_alarm_store_that_fails_still_holds_and_writes_the_row() -> None:
+    rig = _rig(Lab(NEW_STEPS), backup_alarm=BrokenAlarm())
+
+    event = _run(rig)
+
+    assert event.outcome == "completed"
+    _held(rig)
+
+
+class BrokenGate:
+    def handle(self, request: ModelSchemaBackupRequest) -> Any:
+        raise RuntimeError("broken")
+
+
+def test_a_check_that_cannot_run_holds_and_fails_the_run() -> None:
+    rig = _rig(Lab())
+    rig = Rig(
+        ports=replace(rig.ports, backup_gate=BrokenGate()),
+        applier=rig.applier,
+        status=rig.status,
+    )
+
+    event = _run(rig)
+
+    assert event.outcome == "failed"
+    assert "the backup check could not run (RuntimeError)" in _held(rig)
+
+
+def test_a_declared_name_cannot_add_a_field_to_the_row() -> None:
+    lab = Lab(NEW_STEPS)
+    lab.declared = {"tier|database": DECLARED["tier-database"]}
+    rig = _rig(lab)
+
+    _run(rig)
+
+    assert "tier/database" in _held(rig)
+
+
+# ---------------------------------------------------------------------------
+# The production composition and the host tick
+# ---------------------------------------------------------------------------
+
+
+def _production_store(**extra: str) -> Any:
+    keys = load_lab_rollout_keys()
+    kubeconfig = base64.b64encode(b"fixture").decode()
+    names = {
+        "registry_url": "https://registry.example.invalid",
+        "registry_repository": "lab/runtime",
+        "read_kubeconfig": kubeconfig,
+        "deploy_kubeconfig": kubeconfig,
+        "apply_command": "apply",
+        "check_command": "check",
+        "status_command": "status",
+        "namespace": "ns-under-test",
+        **IMAGES,
+        **extra,
+    }
+    values = {keys[name]: value for name, value in names.items()}
+
+    class Store:
+        def read(self, key_name: str) -> str | None:
+            return values.get(key_name)
+
+    return Store()
+
+
+def test_the_stored_alarm_keeps_a_fresh_process_from_writing_the_row_again(
+    tmp_path: Path,
+) -> None:
+    keeper = FilePinAlarm(tmp_path / "backup-wait-alarm.json")
+    runner = ClusterRunner()
+
+    for hour in (0, 2):
+        create_handler(
+            reader=_production_store(), runner=runner, backup_alarm=keeper
+        ).handle(tick(T0 + timedelta(hours=hour)))
+
+    assert runner.statuses == 1
+
+
+def test_the_production_composition_compares_in_the_registry_clones(
+    tmp_path: Path,
+) -> None:
+    runner = ClusterRunner(labelled=True)
+
+    create_handler(
+        reader=_production_store(), runner=runner, registry_root=tmp_path
+    ).handle(tick(T0))
+
+    assert len(runner.applied) == 1
+
+
+def test_the_host_tick_keeps_the_alarm_in_its_own_file_and_hides_store_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+
+    class StopError(Exception):
+        pass
+
+    def capture(**kwargs: object) -> None:
+        seen.update(kwargs)
+        raise StopError
+
+    monkeypatch.setattr(runtime_lab_rollout_tick, "create_handler", capture)
+    key = load_lab_rollout_keys()["read_kubeconfig"]
+
+    with pytest.raises(StopError):
+        runtime_lab_rollout_tick.run_once(
+            environ={"PATH": "/usr/bin", key: "fixture"},
+            now=T0,
+            state_dir=tmp_path,
+            command_timeout_s=5,
+        )
+
+    assert seen["backup_alarm"]._path == tmp_path / "backup-wait-alarm.json"
+    assert key not in seen["runner"]._base_env
+    assert key not in seen["alarm_send"]._environ
+
+
+def test_the_gate_takes_the_day_from_the_declared_zone_not_the_askers() -> None:
+    lab = _backed_up(Lab(NEW_STEPS))
+    request = ModelSchemaBackupRequest(
+        namespace="ns-under-test",
+        from_tag=OLD_TAG,
+        to_tag=NEW_TAG,
+        at=datetime.fromisoformat("2026-12-22T22:00:00-05:00"),
+    )
+
+    assert _gate(lab).handle(request).missing == ()
