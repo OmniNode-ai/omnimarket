@@ -10,6 +10,7 @@ every ``sk-ant-`` string in the answer is redacted before the bounded excerpt le
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import signal
@@ -30,6 +31,7 @@ from omnimarket.handlers.container.container_overlay_dependencies import (
 from omnimarket.models.delegation.model_claude_credential_probe import (
     ModelClaudeCredentialProbeReceipt,
     ModelClaudeCredentialProbeRequest,
+    ModelClaudeUsageReport,
 )
 
 _REDACT = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
@@ -42,6 +44,8 @@ class ModelClaudeCredentialProbePolicy(BaseModel):
 
     executable: str = Field(min_length=1)
     argv: tuple[str, ...]
+    #: The flags of a call that reads usage: its answer is one JSON event per line.
+    usage_argv: tuple[str, ...] = ()
     scrubbed_env: tuple[str, ...] = ()
     max_timeout_seconds: float = Field(gt=0, allow_inf_nan=False)
     terminate_grace_seconds: float = Field(gt=0, le=30)
@@ -60,6 +64,45 @@ def load_claude_credential_probe_policy() -> ModelClaudeCredentialProbePolicy:
     if not isinstance(bound, dict) or bound.get("module") != __name__:
         raise ValueError("claude_credential_probe is not bound to this handler module")
     return ModelClaudeCredentialProbePolicy.model_validate(block)
+
+
+def _number(value: object) -> float | None:
+    """A JSON number, never a flag or a string."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def usage_reports(stream: str) -> tuple[ModelClaudeUsageReport, ...]:
+    """The last usage each window reported in a ``stream-json`` answer.
+
+    A ``rate_limit_event`` carries a window's share under ``unifiedWindows``; the window the event
+    itself names (``rateLimitType``) may carry it on the event instead, which counts where the
+    window's own entry states none. A share past the limit reads as the whole window.
+    """
+    latest: dict[str, ModelClaudeUsageReport] = {}
+    for line in stream.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("type") != "rate_limit_event":
+            continue
+        info = event.get("rate_limit_info") or {}
+        windows = dict(info.get("unifiedWindows") or {})
+        named = info.get("rateLimitType")
+        if named is not None:
+            windows[named] = {**info, **(windows.get(named) or {})}
+        for window in ("five_hour", "seven_day"):
+            if window not in windows:
+                continue
+            share = _number(windows[window].get("utilization"))
+            latest[window] = ModelClaudeUsageReport(
+                window=window,
+                utilization=None if share is None else min(max(share, 0.0), 1.0),
+                resets_at=_number(windows[window].get("resetsAt")),
+            )
+    return tuple(latest.values())
 
 
 def _terminate(process: subprocess.Popen[str], grace: float) -> str:
@@ -104,7 +147,7 @@ class HandlerClaudeCredentialProbe:
         started = time.monotonic()
         argv = [
             self.policy.executable,
-            *self.policy.argv,
+            *(self.policy.usage_argv if request.read_usage else self.policy.argv),
             "--model",
             request.model,
         ]
@@ -153,6 +196,7 @@ class HandlerClaudeCredentialProbe:
             model=request.model,
             exit_cause=cause,
             exit_code=code,
+            usage=usage_reports(output or "") if request.read_usage else (),
         )
 
 
@@ -160,4 +204,5 @@ __all__ = [
     "HandlerClaudeCredentialProbe",
     "ModelClaudeCredentialProbePolicy",
     "load_claude_credential_probe_policy",
+    "usage_reports",
 ]

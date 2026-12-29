@@ -647,6 +647,8 @@ claude_credential_probe:
     module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_claude_credential_probe"
   executable: claude
   argv: ["-p", "--output-format", "text"]
+  # OMN-27099: the same call asked for usage answers one JSON event per line, the rate_limit_event among them.
+  usage_argv: ["-p", "--output-format", "stream-json", "--verbose"]
   scrubbed_env: [ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDECODE]
   max_timeout_seconds: 300
   terminate_grace_seconds: 5

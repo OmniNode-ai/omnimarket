@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Sequence
 
 from pydantic import ValidationError
 
@@ -24,11 +25,16 @@ from omnimarket.handlers.tick_unit_arguments import (
     add_tick_arguments,
     write_tick_heartbeat,
 )
+from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation import (
+    ModelLimitRecheckOutcome,
+    ModelRevokeRecheckOutcome,
+)
 from omnimarket.nodes.node_claude_token_pool_effect.runtime_claude_token_pool import (
     EXIT_ALL_LIMITED,
     EXIT_EMPTY,
     publish_labels,
     run_tick,
+    usage_fields,
 )
 
 HOST_ENV = "ONEX_HOST_NAME"
@@ -52,6 +58,22 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", default=None, help="this host's name in the overlay")
     add_tick_arguments(parser)
     return parser
+
+
+def _probe_rows(
+    outcomes: Sequence[ModelLimitRecheckOutcome | ModelRevokeRecheckOutcome],
+) -> list[dict[str, object]]:
+    """One heartbeat row per re-tested label: its outcome and when it was probed."""
+    return [
+        {
+            "label": o.label,
+            "outcome": o.outcome,
+            "probed_at": (
+                o.probed_at.strftime("%Y-%m-%dT%H:%M:%SZ") if o.probed_at else None
+            ),
+        }
+        for o in outcomes
+    ]
 
 
 def _labels_fields(host: str, *, dry_run: bool) -> dict[str, object]:
@@ -101,36 +123,15 @@ def main(argv: list[str] | None = None) -> int:
             "revokes_cleared": list(result.revokes_cleared),
             "revokes_kept": list(result.revokes_kept),
             "limit_recheck": result.limit_recheck,
-            "limit_rechecks": [
-                {
-                    "label": o.label,
-                    "outcome": o.outcome,
-                    "probed_at": (
-                        o.probed_at.strftime("%Y-%m-%dT%H:%M:%SZ")
-                        if o.probed_at
-                        else None
-                    ),
-                }
-                for o in result.limit_rechecks
-            ],
+            "limit_rechecks": _probe_rows(result.limit_rechecks),
             "revoke_recheck": result.revoke_recheck,
-            "revoke_rechecks": [
-                {
-                    "label": o.label,
-                    "outcome": o.outcome,
-                    "probed_at": (
-                        o.probed_at.strftime("%Y-%m-%dT%H:%M:%SZ")
-                        if o.probed_at
-                        else None
-                    ),
-                }
-                for o in result.revoke_rechecks
-            ],
+            "revoke_rechecks": _probe_rows(result.revoke_rechecks),
             "revokes_rechecked_cleared": list(result.revokes_rechecked_cleared),
             "revokes_confirmed": list(result.revokes_confirmed),
             "revokes_rechecked_kept": list(result.revokes_rechecked_kept),
         }
         line.update(_labels_fields(host, dry_run=args.dry_run))
+        line.update(usage_fields(host, args.registry_root, args.dry_run))
         if result.outcome == "no_usable":
             code = EXIT_ALL_LIMITED
         elif result.marks_sync.state in ("unreadable", "stale"):

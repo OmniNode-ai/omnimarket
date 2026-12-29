@@ -23,6 +23,20 @@ class ModelClaudeCredentialProbeRequest(BaseModel):
     prompt: str = Field(min_length=1)
     model: str = Field(min_length=1)
     timeout_seconds: float = Field(gt=0, allow_inf_nan=False)
+    #: Ask for a ``stream-json`` answer and read the usage it reports (OMN-27099).
+    read_usage: bool = False
+
+
+class ModelClaudeUsageReport(BaseModel):
+    """What one call's stream reported for one usage window of the login it ran on."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    window: Literal["five_hour", "seven_day"]
+    #: The fraction of the window's limit used, 0 to 1; ``None``: the report stated none.
+    utilization: float | None = Field(default=None, ge=0, le=1)
+    #: When the window resets, in epoch seconds; ``None``: the report stated none.
+    resets_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 class ModelClaudeCredentialProbeReceipt(BaseModel):
@@ -35,6 +49,12 @@ class ModelClaudeCredentialProbeReceipt(BaseModel):
     model: str
     exit_cause: Literal["answered", "timeout", "launch_failed", "process_failed"]
     exit_code: int | None = None
+    #: The usage the stream reported, when the request asked for it; read before the excerpt is bounded.
+    usage: tuple[ModelClaudeUsageReport, ...] = ()
 
 
-__all__ = ["ModelClaudeCredentialProbeReceipt", "ModelClaudeCredentialProbeRequest"]
+__all__ = [
+    "ModelClaudeCredentialProbeReceipt",
+    "ModelClaudeCredentialProbeRequest",
+    "ModelClaudeUsageReport",
+]

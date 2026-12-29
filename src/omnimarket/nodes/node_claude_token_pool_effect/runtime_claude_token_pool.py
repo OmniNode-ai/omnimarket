@@ -65,6 +65,7 @@ revokes it (or records it challenged, when --evidence-stdin shows the mark is a
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import socket
@@ -72,10 +73,13 @@ import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from getpass import getpass
+from importlib import resources
 from pathlib import Path
 
+import yaml
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.handlers.bus_lane_event_publisher import BusLaneEventPublisher
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     find_node_overlay,
@@ -84,6 +88,7 @@ from omnimarket.handlers.node_overlay_reader import (
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.models.engine_login import ModelEngineLoginSteer
 from omnimarket.models.model_claude_pool_revoke_cause import ModelRevokeCauseRequest
+from omnimarket.models.model_pool_usage_policy import ModelPoolUsagePolicy
 from omnimarket.nodes.node_claude_pool_refill_effect.handlers.handler_claude_pool_refill import (
     _lane_overlay_yaml as lane_overlay_yaml,
 )
@@ -91,7 +96,13 @@ from omnimarket.nodes.node_claude_pool_revoke_cause_compute.handlers.handler_rev
     HandlerRevokeCause,
 )
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_limit_probe import (
+    _OVERRUN_SECONDS as PROBE_OVERRUN_SECONDS,
+)
+from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_limit_probe import (
     HeadlessLimitProbe,
+)
+from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_limit_probe import (
+    _run_module as run_probe_module,
 )
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_pool_mark_events import (
     BusPoolMarkEventSink,
@@ -119,10 +130,18 @@ from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_comman
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_steering import (
     HandlerPoolSteering,
 )
+from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_usage_reading import (
+    HandlerPoolLabelCall,
+    HandlerPoolUsageReading,
+)
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.schedule import (
     NODE_NAME,
     RotationScheduler,
     load_schedule,
+)
+from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_pool_usage_reading import (
+    ModelPoolUsageReadingRequest,
+    ModelPoolUsageReadingResult,
 )
 from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool import (
     ModelClaudeTokenPoolRequest,
@@ -149,6 +168,9 @@ from omnimarket.nodes.node_claude_token_pool_effect.protocols.protocol_pool_mark
 from omnimarket.nodes.node_claude_token_pool_effect.protocols.protocol_rotation_ports import (
     ProtocolLoginBoard,
 )
+
+#: The node whose overlay holds the usage verdict's thresholds.
+VERDICT_NODE_NAME = "node_pool_usage_verdict_compute"
 
 EXIT_REFUSED = 2
 EXIT_EMPTY = 3
@@ -440,6 +462,78 @@ def run_tick(
         login_board=login_board_for(host, declared, user_home),
     )
     return handler.handle(ModelClaudeTokenRotationRequest(host=host, dry_run=dry_run))
+
+
+def verdict_command_topic() -> str:
+    """The command topic the usage verdict compute's contract declares; none declared is an error."""
+    contract = resources.files(f"omnimarket.nodes.{VERDICT_NODE_NAME}")
+    declared = yaml.safe_load(contract.joinpath("contract.yaml").read_text())
+    return str(declared["runtime_dispatch"]["command_topic"])
+
+
+def run_usage_reading(
+    host: str,
+    *,
+    registry_root: str,
+    overlay: ModelRotationOverlay | None = None,
+    pool: HandlerClaudeTokenPool | None = None,
+) -> ModelPoolUsageReadingResult:
+    """Read ``host``'s labels that hold no fresh reading and publish the usage verdict command (OMN-27099).
+
+    Only the marks-source host reads, with the small call the limit recheck declares; any other host answers
+    ``not_configured``. The verdict thresholds come from the verdict node's deployed overlay, and the command
+    goes out on the bus the pool's overlay names.
+    """
+    declared = overlay or load_overlay()
+    if declared.host(host) is None:
+        raise ValueError(f"{host} is not a host of the {NODE_NAME} overlay")
+    recheck = declared.limit_recheck
+    if recheck is None or declared.marks_source.host != host:
+        return ModelPoolUsageReadingResult(command_state="not_configured")
+    claude_pool = pool or HandlerClaudeTokenPool(host=host)
+    reader = HandlerPoolLabelCall(
+        secret=claude_pool.secret,
+        probe_with=lambda secret, run: HeadlessLimitProbe(
+            secret=secret,
+            settings=recheck.probe,
+            lane_overlay_yaml=lane_overlay_yaml,
+            run=run,
+        ),
+        run=functools.partial(
+            run_probe_module,
+            timeout=recheck.probe.timeout_seconds + PROBE_OVERRUN_SECONDS,
+        ),
+    )
+    bus = declared.event_bus
+    publisher = None
+    if bus is not None and bus.type == "kafka":
+        publisher = BusLaneEventPublisher(
+            bus_lane=bus.lane, workspace_root=registry_root, bootstrap_servers=None
+        )
+    reading = HandlerPoolUsageReading(
+        pool=claude_pool, reader=reader, publisher=publisher
+    )
+    return reading.handle(
+        ModelPoolUsageReadingRequest(
+            policy=load_structured_overlay(VERDICT_NODE_NAME, ModelPoolUsagePolicy),
+            command_topic=verdict_command_topic(),
+        )
+    )
+
+
+def usage_fields(host: str, registry_root: object, dry_run: bool) -> dict[str, object]:
+    """What the tick's heartbeat says of the reading pass; a failure is named and never changes the tick's exit."""
+    if dry_run:
+        return {"usage_reading": "dry_run"}
+    try:
+        result = run_usage_reading(host, registry_root=str(registry_root))
+    except (NodeOverlayError, ValidationError, ValueError, OSError) as exc:
+        return {"usage_reading": f"failed:{type(exc).__name__}"}
+    return {
+        "usage_reading": result.command_state,
+        "usage_labels_read": list(result.labels_read),
+        "usage_labels_unread": list(result.labels_unread),
+    }
 
 
 def run_assign(

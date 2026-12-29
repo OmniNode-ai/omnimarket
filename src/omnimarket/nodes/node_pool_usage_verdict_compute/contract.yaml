@@ -55,7 +55,8 @@ outputs:
 terminal_event: onex.evt.omnimarket.pool-usage-verdict-evaluated.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.pool-usage-verdict-requested.v1
-  # Run by hand over the pool's rows; no runtime caller publishes the command yet.
+  # node_claude_token_pool_effect's tick publishes the command over its pool's rows on the marks-source host; it
+  # can also be run by hand.
   on_demand:
     command: "uv run onex node node_pool_usage_verdict_compute --input <request.json> --output receipt"
     owner: "OmniNode Platform Team"

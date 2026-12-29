@@ -25,6 +25,7 @@ def add_tick_arguments(parser: argparse.ArgumentParser) -> None:
     """Add the registry module tick template's two arguments, both optional."""
     parser.add_argument(
         "--omni-home",
+        dest="registry_root",
         type=Path,
         default=None,
         help=(

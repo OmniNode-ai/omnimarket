@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27099
 title: "Delegation routes Fable, Opus and Sonnet through our Claude API keys with ordered-key failover"
 summary: "A request pinned to a Claude API backend tries its ordered store key names inside one request: a credit, billing or auth refusal moves to the next key, a 429 retries the same key once, each slot tried is named on the result, and all refused ends credentials_exhausted."
-delivers: [AC16]
+delivers: [AC17]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -180,4 +180,20 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_claude_token_pool_effect/test_pool_label_usage_omn27099.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27099-idle-label-usage
+    description: "The marks-source host's tick reads each pool login that holds no fresh usage reading with one stream-json call, stores what the stream reports on its label, and publishes the usage verdict command over the pool's rows. Fails at the merge base, where a label no lane ran on never holds a reading."
+    source: manual
+    binds_ac: [AC17]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_claude_token_pool_effect/test_pool_usage_reading_omn27099.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27099-idle-label-usage-deployed-tick
+    description: "Deploy check of the reading pass as the deployed tick runs it: the overlay-declared probe, a claude program found on PATH, the verdict node's overlay and the tick's own heartbeat line. A hosted runner runs it with a fixture claude program."
+    source: manual
+    binds_ac: [AC17]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_claude_token_pool_effect/test_pool_usage_reading_omn27099.py -q --no-cov -n 0 -k deployed
         cwd: .

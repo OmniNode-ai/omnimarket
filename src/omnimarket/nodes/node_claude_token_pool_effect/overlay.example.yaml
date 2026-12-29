@@ -46,7 +46,9 @@ schedule:
 # AFTER the revoke stamp (a revoke with no later success of that token anywhere stands). The value is the operator's.
 stale_revoke:
   margin_seconds: 60
-# Limit-recheck rule (OMN-23895). Absent: a limited mark is never re-tested (the tick answers limit_recheck=not_configured).
+# Limit-recheck rule (OMN-23895). Absent: a limited mark is never re-tested (the tick answers limit_recheck=not_configured), and no
+# login is read for its usage either (usage_reading=not_configured): the reading pass (OMN-27099) makes its call with this
+# probe's model, prompt and timeout, and takes its reading age and thresholds from node_pool_usage_verdict_compute's overlay.
 # Present: on the marks-source host only (the one that holds the marks and syncs them out), the tick probes each limited label
 # every policy.interval_seconds with one small headless Claude call under that label's stored token. An ok answer clears the
 # mark; a limited answer that names a reset replaces the stamp (even with an earlier one); a limited answer without a newer

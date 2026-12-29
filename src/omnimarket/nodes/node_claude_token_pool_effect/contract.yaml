@@ -27,7 +27,11 @@ description: >
   for the label it ran on (share used, reset, read time), and status answers one
   reading per label in the usage verdict compute's shape and one line per label
   (percent used, reset, age of the login), naming a label that started a lane and
-  holds no reading. Every operation rewrites a status mirror holding
+  holds no reading. On the marks-source host, when the overlay carries a limit_recheck block, the tick then reads each
+  label that is not revoked and holds no reading younger than the usage verdict's max_reading_age_seconds, with one
+  stream-json call of the limit recheck's probe model under that label's token, stores what the stream reports through
+  record_usage, and publishes the usage verdict compute's command (its thresholds from that node's overlay) over every
+  row, on the bus event_bus names. Every operation rewrites a status mirror holding
   labels and limit times only. No result, refusal or log line carries a value.
   mark_revoked skips a token whose OAuth login was revoked until it is re-added.
   sync_marks makes the limit and revoked marks of the labels a source names equal
@@ -115,6 +119,14 @@ handler_routing:
         module: omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_command_line
       input_model: omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool_command_line.ModelPoolCommandLineRequest
       output_model: omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool_command_line.ModelPoolCommandLineResult
+    # The reading pass (OMN-27099): the tick runs it after its rotation. The wrapper takes no ports and assembles the
+    # production ones per request; the pass and its per-label call live beside it.
+    - operation: usage_reading
+      handler:
+        name: HandlerPoolUsageReadingOperation
+        module: omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_usage_reading
+      input_model: omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_pool_usage_reading.ModelPoolUsageReadingOperationRequest
+      output_model: omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_pool_usage_reading.ModelPoolUsageReadingResult
     # The status the CLI prints (OMN-19998): on a host the overlay does not declare (the launching Mac) it reads the marks from the
     # overlay's marks source, and when the source cannot be read or is over its age bound it prints that it reads an unsynced local
     # copy, with the copy's age, and names no limited or revoked label. The runtime builds it in process with its pool, overlay and
@@ -163,6 +175,9 @@ broker_acl_grants:
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.claude-pool-mark-changed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.claude-pool-mark-changed.v1, operation: DESCRIBE}
+      # The tick's usage verdict command (OMN-27099), on the topic node_pool_usage_verdict_compute declares.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pool-usage-verdict-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pool-usage-verdict-requested.v1, operation: DESCRIBE}
 
 runtime_dispatch:
   external_trigger: "python -m omnimarket.nodes.node_claude_token_pool_effect on the lab host whose pool it is (the remote-lane runner at lane start, the operator adding a token) and its scheduled tick timer."
