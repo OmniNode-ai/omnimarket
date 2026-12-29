@@ -104,6 +104,16 @@ def _within(path: str, folders: tuple[str, ...]) -> bool:
     return any(path == folder or path.startswith(folder + "/") for folder in folders)
 
 
+def _stamp_of(info: os.stat_result) -> str:
+    """What changes when an entry is rewritten, without reading its content.
+
+    The change time cannot be set back, but a new hard link to a shared cache
+    file moves it too, so it counts only for a file with one name.
+    """
+    changed = info.st_ctime_ns if info.st_nlink == 1 else 0
+    return f"{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{changed}"
+
+
 def _digest_of(path: Path) -> str:
     """The digest of a file's raw bytes, or of a link's own target text."""
     if path.is_symlink():
@@ -310,16 +320,16 @@ class HandlerRetentionEffects:
         if not verdict.goes or not request.delete:
             reason = verdict.reason or "delete-disabled"
             return cls._answer(request, archive, ctx, reason, first)
-        differs = cls._keep_archive(decide, request, root, archive, first)
+        cls._keep_archive(request, root, archive, first)
         second = cls._pass(decide, request, run, ctx, archive)
         recheck: str | None = None
         if first["state"] is not None and second["state"] is not None:
             recheck = decide.readings_differ(first["state"], second["state"])
-        verdict = decide.handle(
-            second["findings"]._replace(
-                archive=differs or second["findings"].archive, recheck=recheck
-            )
-        )
+        findings = second["findings"]._replace(recheck=recheck)
+        verdict = decide.handle(findings)
+        if verdict.goes:
+            proven = cls._prove_archive(decide, request, archive, second)
+            verdict = decide.handle(findings._replace(archive=proven))
         if not verdict.goes:
             return cls._answer(request, archive, ctx, verdict.reason, second)
         descriptor = os.open(note, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -683,6 +693,8 @@ class HandlerRetentionEffects:
                     value = kind + ":" + _digest_of(path)
                 elif kind == "head":
                     value = kind + ":" + head[relpath][1]
+                else:
+                    value = kind + ":" + _stamp_of(info)
                 unlisted = unlisted or kind == "keep"
                 counts[kind] += 1
                 total += info.st_size
@@ -824,11 +836,14 @@ class HandlerRetentionEffects:
         def into(path: Path) -> bool:
             return _within(os.path.realpath(path), folders)
 
+        def linked(here: Path, entries: list[str]) -> bool:
+            return any((here / n).is_symlink() and into(here / n) for n in entries)
+
         if into(tree):
             return True
         for directory, names, files in os.walk(tree, onerror=_raise):
             here = Path(directory)
-            if any((here / n).is_symlink() and into(here / n) for n in names + files):
+            if linked(here, names + files):
                 return True
             stores: list[Path] = []
             if ".git" in files:
@@ -848,6 +863,11 @@ class HandlerRetentionEffects:
                     into(store / "objects" / line)
                     for line in alternates.read_text().splitlines()
                     if line
+                ):
+                    return True
+                if any(
+                    linked(Path(below), folders + held)
+                    for below, folders, held in os.walk(store, onerror=_raise)
                 ):
                     return True
         return False
@@ -939,9 +959,7 @@ class HandlerRetentionEffects:
         answer: dict[str, object] | None = None
         sources: tuple[str | None, ...] | None = None
         try:
-            answer = json.loads(
-                _run_bytes(["docker", "inspect", container], _seconds(request))
-            )[0]
+            answer = cls._inspection(decide, request, container)
             mounts = answer.get("Mounts") if answer else None
             if isinstance(mounts, list):
                 resolved: list[str | None] = []
@@ -961,6 +979,37 @@ class HandlerRetentionEffects:
             sources,
             run,
         )
+
+    @classmethod
+    def _inspection(
+        cls,
+        decide: type[ProtocolRetentionDecision],
+        request: EndedRun,
+        container: str,
+    ) -> dict[str, object] | None:
+        """Ask the docker node of the host's own installed copy for one container.
+
+        This program imports no package on the host, and docker calls live in
+        their own node. A host without the copy, or with one that does not know
+        the read, gives no answer.
+        """
+        clone = str(request.receipt.get("clone") or "")
+        if not os.path.isabs(clone):
+            return None
+        python = Path(clone).parent / "omnimarket" / ".venv" / "bin" / "python"
+        said = _run_bytes(
+            [
+                str(python),
+                "-I",
+                "-B",
+                "-m",
+                "omnimarket.nodes.node_docker_engine_effect",
+                "inspect-container",
+                container,
+            ],
+            _seconds(request),
+        )
+        return decide.inspect_answer(said)
 
     @classmethod
     def _stop(
@@ -1119,6 +1168,20 @@ class HandlerRetentionEffects:
         return True
 
     @classmethod
+    def _scratch_source(
+        cls, seconds: float | None, scratch: str, common: Path, tip: str | None
+    ) -> Path:
+        """A bare repository that borrows the owner's objects and names the tip."""
+        source = Path(scratch, "source.git")
+        _git(seconds, Path(scratch), "init", "--bare", "-q", str(source))
+        (source / "objects" / "info" / "alternates").write_text(
+            f"{common / 'objects'}\n"
+        )
+        if tip:
+            _git(seconds, source, "update-ref", "refs/keep/tip", tip)
+        return source
+
+    @classmethod
     def _bundle(
         cls,
         seconds: float | None,
@@ -1127,21 +1190,32 @@ class HandlerRetentionEffects:
         needed: tuple[str, ...],
         tip: str | None,
     ) -> None:
-        """A bundle of the unvouched commits, proved by unpacking it elsewhere."""
-        bundle = staging / "commits.bundle"
+        """A bundle of the unvouched commits."""
         with tempfile.TemporaryDirectory(dir=staging.parent) as scratch:
-            source, proof = Path(scratch, "source.git"), Path(scratch, "proof.git")
-            for repository in (source, proof):
-                _git(seconds, Path(scratch), "init", "--bare", "-q", str(repository))
-            (source / "objects" / "info" / "alternates").write_text(
-                f"{common / 'objects'}\n"
-            )
+            source = cls._scratch_source(seconds, scratch, common, tip)
             refs = []
             for number, commit in enumerate(needed):
                 refs.append(f"refs/keep/{number}")
                 _git(seconds, source, "update-ref", refs[-1], commit)
+            exclude = [f"^{tip}"] if tip else []
+            bundle = str(staging / "commits.bundle")
+            _git(seconds, source, "bundle", "create", bundle, *refs, *exclude)
+
+    @classmethod
+    def _prove_bundle(
+        cls,
+        seconds: float | None,
+        bundle: Path,
+        common: Path,
+        needed: tuple[str, ...],
+        tip: str | None,
+    ) -> None:
+        """Every needed commit comes back from the tip and the bundle elsewhere."""
+        with tempfile.TemporaryDirectory(dir=bundle.parent.parent) as scratch:
+            source = cls._scratch_source(seconds, scratch, common, tip)
+            proof = Path(scratch, "proof.git")
+            _git(seconds, Path(scratch), "init", "--bare", "-q", str(proof))
             if tip:
-                _git(seconds, source, "update-ref", "refs/keep/tip", tip)
                 _git(
                     seconds,
                     proof,
@@ -1151,22 +1225,44 @@ class HandlerRetentionEffects:
                     str(source),
                     "refs/keep/tip",
                 )
-            exclude = [f"^{tip}"] if tip else []
-            _git(seconds, source, "bundle", "create", str(bundle), *refs, *exclude)
             _git(seconds, proof, "bundle", "unbundle", str(bundle))
             for commit in needed:
                 _git_bytes(seconds, proof, "rev-list", "--objects", commit)
 
     @classmethod
+    def _records(
+        cls, request: EndedRun, files: dict[str, str], bundle: Path | None
+    ) -> dict[str, str]:
+        """The text of each record file of an archive that holds ``files``."""
+        receipt = request.receipt
+        manifest: dict[str, object] = {
+            "retention_version": 2,
+            "lane": request.lane,
+            "run_id": request.run,
+            "ended_at": receipt["ended_at"],
+            "files": dict(sorted(files.items())),
+        }
+        if bundle is not None:
+            manifest["bundle_sha256"] = _digest_of(bundle)
+        return {
+            "receipt.json": json.dumps(receipt, indent=2) + "\n",
+            "result.txt": str(receipt.get("result", "")),
+            "manifest.json": json.dumps(manifest, indent=2) + "\n",
+        }
+
+    @classmethod
     def _keep_archive(
         cls,
-        decide: type[ProtocolRetentionDecision],
         request: EndedRun,
         root: Path,
         archive: Path,
         reading: dict[str, Any],
-    ) -> str:
-        """Write the archive, synced before it gets its name, or compare the old one."""
+    ) -> None:
+        """Write the archive, synced before it gets its name; never over an old one."""
+        if os.path.lexists(archive):
+            # A retry must never overwrite the only copy of an earlier artifact.
+            _inside(root, archive)
+            return
         archive.parent.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=".retention-", dir=archive.parent))
         try:
@@ -1178,6 +1274,7 @@ class HandlerRetentionEffects:
                 digests[relative] = _digest_of(destination)
                 if digests[relative] != _digest_of(source):
                     raise OSError("artifact changed during copy")
+            bundle: Path | None = None
             if reading["needed"]:
                 cls._bundle(
                     _seconds(request),
@@ -1186,26 +1283,9 @@ class HandlerRetentionEffects:
                     reading["needed"],
                     reading["tip"],
                 )
-            receipt = request.receipt
-            (staging / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-            (staging / "result.txt").write_text(str(receipt.get("result", "")))
-            manifest = {
-                "retention_version": 2,
-                "lane": request.lane,
-                "run_id": request.run,
-                "ended_at": receipt["ended_at"],
-                "files": digests,
-            }
-            (staging / "manifest.json").write_text(
-                json.dumps(manifest, indent=2) + "\n"
-            )
-            if os.path.lexists(archive):
-                # A retry must never overwrite the only copy of an earlier artifact.
-                _inside(root, archive)
-                differs = decide.readings_differ(
-                    cls._archive_state(staging), cls._archive_state(archive)
-                )
-                return "archive-differs" if differs else ""
+                bundle = staging / "commits.bundle"
+            for name, text in cls._records(request, digests, bundle).items():
+                (staging / name).write_text(text)
             for directory, _, files in os.walk(staging, topdown=False):
                 for name in files:
                     path = Path(directory, name)
@@ -1219,18 +1299,51 @@ class HandlerRetentionEffects:
         finally:
             if staging.exists():
                 shutil.rmtree(staging)
+
+    @classmethod
+    def _prove_archive(
+        cls,
+        decide: type[ProtocolRetentionDecision],
+        request: EndedRun,
+        archive: Path,
+        reading: dict[str, Any],
+    ) -> str:
+        """Read the whole archive under its final name against this reading.
+
+        Every file is compared by digest with what an archive of the reading
+        holds, and the standing bundle gives back every commit the reading needs.
+        Anything else, a failed reading too, is "archive-differs".
+        """
+        try:
+            files = dict(reading["state"].sources)
+            bundle = archive / "commits.bundle" if reading["needed"] else None
+            expected = {f"files/{name}": digest for name, digest in files.items()}
+            for name, text in cls._records(request, files, bundle).items():
+                expected[name] = hashlib.sha256(text.encode()).hexdigest()
+            if bundle is not None:
+                expected[bundle.name] = _digest_of(bundle)
+            found = {name: _digest_of(archive / name) for name in _files_below(archive)}
+            if decide.readings_differ(
+                cls._archive_state(expected), cls._archive_state(found)
+            ):
+                return "archive-differs"
+            if bundle is not None:
+                cls._prove_bundle(
+                    _seconds(request),
+                    bundle,
+                    reading["common"],
+                    reading["needed"],
+                    reading["tip"],
+                )
+        except _FAILURES:
+            return "archive-differs"
         return ""
 
     @classmethod
-    def _archive_state(cls, folder: Path) -> ReadingState:
+    def _archive_state(cls, files: dict[str, str]) -> ReadingState:
         return ReadingState(
             identity=(0, 0),
-            entries=tuple(
-                (name, _digest_of(folder / name))
-                for name in _files_below(folder)
-                # Two bundles of the same commits need not be the same bytes.
-                if name != "commits.bundle"
-            ),
+            entries=tuple(sorted(files.items())),
             commits=(),
-            sources=(("commits.bundle", str((folder / "commits.bundle").exists())),),
+            sources=(),
         )

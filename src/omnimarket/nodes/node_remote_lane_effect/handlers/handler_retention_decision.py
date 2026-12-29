@@ -55,9 +55,10 @@ class HandlerRetentionDecision:
         "claim-not-closed" when any CLAIM row of this lane with this run id (the
         receipt's own, a later one, an earlier one, a child's) is not closed.  A
         CLAIM is closed only by a TERMINAL row of the same lane whose ``closes`` is
-        that CLAIM's own stamp.  CLAIM rows that share one stamp need as many such
-        TERMINAL rows as there are CLAIM rows with it.
-        A CLAIM of this lane for another run id does not count.
+        that CLAIM's own stamp.  CLAIM rows of the lane that share one stamp,
+        whatever run each names, need as many such TERMINAL rows as there are of
+        them.  A CLAIM of this lane for another run id and another stamp does not
+        count.
         """
         if not claim_stamp:
             return "claim-not-in-record"
@@ -81,9 +82,9 @@ class HandlerRetentionDecision:
             if row.kind == "CLAIM" and row.lane == lane and row.run == run
         ]
         terminals = [row for row in rows if row.kind == "TERMINAL" and row.lane == lane]
-        stamps = {row.stamp for row in claims}
-        for stamp in stamps:
-            claim_count = sum(1 for row in claims if row.stamp == stamp)
+        lane_claims = [row for row in rows if row.kind == "CLAIM" and row.lane == lane]
+        for stamp in {row.stamp for row in claims}:
+            claim_count = sum(1 for row in lane_claims if row.stamp == stamp)
             terminal_count = sum(1 for row in terminals if row.closes == stamp)
             if terminal_count < claim_count:
                 return "claim-not-closed"
@@ -486,6 +487,43 @@ class HandlerRetentionDecision:
         if form == "login-server-container" and not container_clean:
             return ""
         return program
+
+    @staticmethod
+    def inspect_answer(output: bytes) -> dict[str, object] | None:
+        """The one container of the docker node's printed answer, or None.
+
+        An answer is one line: a result of inspect_container with the integer code
+        0 whose output is a list with exactly one object.  All else is no answer.
+        """
+        import json
+
+        try:
+            if not isinstance(output, bytes):
+                return None
+            text = output.decode("utf-8")
+            if text.endswith("\n"):
+                text = text[:-1]
+            if not text or "\n" in text or "\r" in text:
+                return None
+            answer = json.loads(text)
+            if not isinstance(answer, dict):
+                return None
+            if answer.get("operation") != "inspect_container":
+                return None
+            code = answer.get("code")
+            if type(code) is not int or code != 0:
+                return None
+            inner = answer.get("output")
+            if not isinstance(inner, str):
+                return None
+            containers = json.loads(inner)
+            if not isinstance(containers, list) or len(containers) != 1:
+                return None
+            if not isinstance(containers[0], dict):
+                return None
+            return containers[0]
+        except (ValueError, RecursionError):
+            return None
 
     @staticmethod
     def login_server_clean(

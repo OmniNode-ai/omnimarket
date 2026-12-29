@@ -25,6 +25,7 @@ class EnumDockerEngineOperation(StrEnum):
     BUILD_IMAGE = "build_image"
     PUSH_IMAGE = "push_image"
     RUN_CONTAINER = "run_container"
+    INSPECT_CONTAINER = "inspect_container"
 
 
 class ModelDockerEngineRequest(BaseModel):
@@ -36,7 +37,8 @@ class ModelDockerEngineRequest(BaseModel):
     timeout_s: int = Field(default=30, ge=1, le=3600)
     reference: str | None = Field(
         default=None,
-        description="The image reference to tag (build_image), push (push_image) or run (run_container).",
+        description="The image reference to tag (build_image), push (push_image) or run (run_container), "
+        "or the container id to read (inspect_container).",
     )
     dockerfile: str | None = Field(
         default=None, description="build_image: the Dockerfile path."

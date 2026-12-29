@@ -3,13 +3,16 @@
 """HandlerDockerEngine: the only place onex stack calls the Docker engine itself (OMN-26620 amendment 26, AC171).
 
 Compose calls stay with omnibase_infra's run_compose. These are the engine calls around them: whether Docker
-answers, whether compose is there, and starting or quitting Docker Desktop on macOS. The effect-bypass scanner
+answers, whether compose is there, and starting or quitting Docker Desktop on macOS, and the read of one container
+that the retention of an ended run asks through ``python -m`` (``__main__``). The effect-bypass scanner
 sanctions this package for docker administration (AC172), as it does the host installer and lab nodes.
 """
 
 from __future__ import annotations
 
+import re
 import subprocess
+import sys
 
 from omnimarket.models.docker_engine import (
     EnumDockerEngineOperation,
@@ -42,6 +45,9 @@ _COMMANDS: dict[EnumDockerEngineOperation, tuple[str, ...]] = {
         '{{.Names}}\t{{.Label "com.docker.compose.project"}}',
     ),
 }
+
+
+_CONTAINER_ID = re.compile(r"[0-9a-fA-F]{12,64}")
 
 
 def _run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
@@ -92,11 +98,37 @@ def command_for(request: ModelDockerEngineRequest) -> tuple[str, ...]:
             request.reference,
             *request.command,
         )
+    if request.operation is EnumDockerEngineOperation.INSPECT_CONTAINER:
+        # Only an id: nothing that docker could read as an option or a second name.
+        if not _CONTAINER_ID.fullmatch(request.reference or ""):
+            raise ValueError("inspect_container needs a container id of 12 to 64 hex")
+        return ("docker", "inspect", "--type", "container", str(request.reference))
     return _COMMANDS[request.operation]
 
 
 class HandlerDockerEngine:
     """Make one Docker engine call and return what it said."""
+
+    @classmethod
+    def command_line(cls, argv: list[str]) -> int:
+        """Answer ``inspect-container <id>`` with the result as one JSON line.
+
+        Exit 0 means the handler answered; the result's own ``code`` says how the
+        call went. Any other words, or an id it refuses, start no process.
+        """
+        if len(argv) != 2 or argv[0] != "inspect-container":
+            sys.stderr.write("usage: inspect-container <container id>\n")
+            return 2
+        request = ModelDockerEngineRequest(
+            operation=EnumDockerEngineOperation.INSPECT_CONTAINER, reference=argv[1]
+        )
+        try:
+            result = cls().handle(request)
+        except ValueError as exc:
+            sys.stderr.write(f"{exc}\n")
+            return 2
+        sys.stdout.write(result.model_dump_json() + "\n")
+        return 0
 
     def handle(self, request: ModelDockerEngineRequest) -> ModelDockerEngineResult:
         code, detail, output = _run(

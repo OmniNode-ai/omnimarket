@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from .run_folder_cases import GOES, SAFE, STAYS, Case, Kept
-from .run_folder_world import RUN, World, good_world, tree_state
+from .run_folder_world import LANE, RUN, World, good_world, tree_state
 
 pytestmark = pytest.mark.skipif(
     not Path("/proc/self/mountinfo").exists(),
@@ -366,6 +366,9 @@ def _neighbours(world: World) -> None:
     (aged / "receipt.json").write_text(
         json.dumps({**identity, "final": True, "status": "done"})
     )
+    same_lane = world.lab / "reports" / LANE / "old-run"
+    same_lane.mkdir(parents=True)
+    (same_lane / "manifest.json").write_text('{"retention_version": 2}\n')
 
 
 def _everything_else(world: World) -> list[object]:
@@ -382,6 +385,7 @@ def _everything_else(world: World) -> list[object]:
     return [
         *others,
         tree_state(world.lab / "reports" / "lane-two"),
+        tree_state(world.lab / "reports" / LANE / "old-run"),
         world.shared_state(),
         tree_state(world.owner / ".git" / "worktrees"),
     ]

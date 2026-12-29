@@ -16,7 +16,9 @@ import os
 import shutil
 import stat
 import subprocess
+import sysconfig
 import time
+import venv
 from pathlib import Path
 from typing import Any
 
@@ -339,6 +341,22 @@ class World:
         except subprocess.CalledProcessError:
             return False
         return True
+
+
+def install_copy(world: World) -> Path:
+    """The host's own installed copy of this package, beside the owner clone.
+
+    A real interpreter of its own, so the program reaches the node's entry the way
+    it does on a host: isolated, with nothing from this check's own search path.
+    """
+    home = world.registry / "omnimarket" / ".venv"
+    venv.create(home, symlinks=True, with_pip=False)
+    packages = next((home / "lib").glob("python*/site-packages"))
+    source = Path(__file__).resolve().parents[3] / "src"
+    (packages / "installed.pth").write_text(
+        f"{source}\nimport site; site.addsitedir({sysconfig.get_paths()['purelib']!r})\n"
+    )
+    return home / "bin" / "python"
 
 
 def good_world(base: Path) -> World:

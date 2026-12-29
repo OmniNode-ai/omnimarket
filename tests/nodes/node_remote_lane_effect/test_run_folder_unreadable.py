@@ -20,7 +20,15 @@ from typing import Any, NamedTuple
 
 import pytest
 
-from .run_folder_world import _PREAMBLE, RUN, UNIT, World, good_world, tree_state
+from .run_folder_world import (
+    _PREAMBLE,
+    RUN,
+    UNIT,
+    World,
+    good_world,
+    install_copy,
+    tree_state,
+)
 
 pytestmark = pytest.mark.skipif(
     not Path("/proc/self/mountinfo").exists(),
@@ -142,6 +150,7 @@ def _stand_in(world: World, fake: Fake, **spawn: Any) -> None:
 @pytest.fixture
 def world(tmp_path: Path) -> Iterator[World]:
     made = good_world(tmp_path)
+    install_copy(made)
     _inspect(made)
     yield made
     made.close()
@@ -398,6 +407,158 @@ def test_run_folder_ends_alike_through_the_typed_handler(world: World) -> None:
     result = ModelRemoteLaneRetentionResult.model_validate_json(done.stdout)
     assert result.removed == [RUN]
     assert result.let_through == {"sshd": 1}
+
+
+def _logged_docker(world: World) -> Path:
+    asked = world.base / "docker.argv"
+    (world.bin / "docker").write_text(
+        f'#!/bin/sh\necho "$*" >> "{asked}"\ncat "{world.base}/inspect.json"\n'
+    )
+    return asked
+
+
+def test_run_folder_ends_asking_the_installed_copy_in_both_readings(
+    world: World,
+) -> None:
+    python = world.registry / "omnimarket" / ".venv" / "bin" / "python"
+    python.rename(python.with_name("python.real"))
+    started = world.base / "copy.argv"
+    python.write_text(
+        f'#!/bin/sh\necho "$*" >> "{started}"\nexec "$(dirname "$0")/python.real" "$@"\n'
+    )
+    python.chmod(0o755)
+    asked = _logged_docker(world)
+    _login(world)
+    assert _goes(world)["let_through"] == {"java": 1}
+    entry = (
+        f"-I -B -m omnimarket.nodes.node_docker_engine_effect inspect-container {_ID}"
+    )
+    assert started.read_text().splitlines() == [entry, entry]
+    assert asked.read_text().splitlines() == [f"inspect --type container {_ID}"] * 2
+
+
+@pytest.mark.parametrize(
+    ("length", "asked_for"),
+    [(11, False), (12, True), (64, True), (65, False)],
+    ids=["eleven", "twelve", "sixty-four", "sixty-five"],
+)
+def test_run_folder_kept_without_a_start_for_an_id_of_no_container_length(
+    world: World, length: int, asked_for: bool
+) -> None:
+    short = ("ab12" * 20)[:length]
+    _inspect(world, Id=short)
+    asked = _logged_docker(world)
+    _stand_in(world, Fake(program="java", cgroup=f"/system.slice/docker-{short}.scope"))
+    if asked_for:
+        _goes(world)
+        assert (
+            asked.read_text().splitlines() == [f"inspect --type container {short}"] * 2
+        )
+    else:
+        _kept(world)
+        assert not asked.exists()
+
+
+_CLEAN = {"Id": _ID, "Config": {"Image": f"{_IMAGE}:26.0"}, "Mounts": []}
+
+
+def _line(**changed: Any) -> str:
+    said = {
+        "operation": "inspect_container",
+        "code": 0,
+        "detail": "",
+        "output": json.dumps([_CLEAN]),
+    }
+    said.update(changed)
+    return json.dumps(said) + "\n"
+
+
+def _copy_says(world: World, said: str, status: int = 0) -> None:
+    python = world.registry / "omnimarket" / ".venv" / "bin" / "python"
+    python.unlink()
+    data = world.base / "said"
+    data.write_text(said)
+    python.write_text(f'#!/bin/sh\ncat "{data}"\nexit {status}\n')
+    python.chmod(0o755)
+
+
+def test_run_folder_ends_on_a_good_answer_of_a_stand_in_copy(world: World) -> None:
+    """The control of the cases below: each differs from this answer in one thing."""
+    _copy_says(world, _line())
+    _login(world)
+    assert _goes(world)["let_through"] == {"java": 1}
+
+
+@pytest.mark.parametrize(
+    ("said", "status"),
+    [
+        (_line(output="[]"), 0),
+        (_line(output=json.dumps([{**_CLEAN, "Id": "cd34" * 16}])), 0),
+        (_line(output=json.dumps([_CLEAN, _CLEAN])), 0),
+        (_line(output="[{not json"), 0),
+        (_line(output=None), 0),
+        (_line() + _line(), 0),
+        (_line() + "\n", 0),
+        ("warming up\n" + _line(), 0),
+        ("warming up " + _line(), 0),
+        (_line(code=1), 0),
+        (_line(code=False), 0),
+        (_line(operation="state"), 0),
+        (_line(), 1),
+        ("invalid choice\n", 2),
+        ("", 0),
+    ],
+    ids=[
+        "empty-list",
+        "other-id",
+        "two-objects",
+        "malformed-inside",
+        "no-output",
+        "two-lines",
+        "a-second-empty-line",
+        "text-on-a-line-before",
+        "text-before",
+        "code-one",
+        "code-false",
+        "other-operation",
+        "exit-one",
+        "older-copy",
+        "silent",
+    ],
+)
+def test_run_folder_kept_on_every_answer_that_is_none(
+    world: World, said: str, status: int
+) -> None:
+    _copy_says(world, said, status)
+    _login(world)
+    _kept(world)
+
+
+def test_run_folder_kept_when_no_copy_is_installed(world: World) -> None:
+    (world.registry / "omnimarket" / ".venv" / "bin" / "python").unlink()
+    _login(world)
+    _kept(world)
+
+
+def test_run_folder_kept_when_the_installed_copy_never_answers(world: World) -> None:
+    import yaml
+
+    node = _package_copy(world)
+    path = node / "contract.yaml"
+    contract = yaml.safe_load(path.read_text())
+    contract["retention_declared"]["command_timeout_seconds"] = 3
+    path.write_text(yaml.safe_dump(contract))
+    python = world.registry / "omnimarket" / ".venv" / "bin" / "python"
+    # A good answer, too late: only the time limit keeps the folder.
+    _copy_says(world, _line())
+    said = python.read_text().replace("#!/bin/sh\n", "#!/bin/sh\nsleep 8\n")
+    python.write_text(said)
+    _login(world)
+    before = tree_state(world.run)
+    done, answer = world.end(_program_from(world, node))
+    assert answer is not None, done.stdout + done.stderr[-1000:]
+    assert answer["removed"] == []
+    assert tree_state(world.run) == before
 
 
 def test_run_folder_only_the_declared_programs_are_listed() -> None:

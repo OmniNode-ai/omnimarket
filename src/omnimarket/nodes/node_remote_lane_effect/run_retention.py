@@ -157,6 +157,16 @@ def retain_run(
     return HandlerRetentionEffects.handle(request, HandlerRetentionDecision)._asdict()
 
 
+def _kept_words(receipt: dict[str, Any], ledger: str) -> list[str]:
+    """Every kept word of the record and of the rows the relay refused."""
+    words = [path for line in ledger.splitlines() for path in _kept_paths(line)]
+    relayed = receipt.get("ledger")
+    if isinstance(relayed, dict):
+        for row in (relayed.get("lane_rows_relayed") or {}).get("refused") or []:
+            words.extend(_kept_paths(json.dumps(row, ensure_ascii=False)))
+    return words
+
+
 def retention_script(
     root: str,
     receipt: dict[str, Any],
@@ -169,11 +179,7 @@ def retention_script(
     import base64
 
     # A kept word is taken from every row, before the rows are filtered.
-    kept_words = [path for line in ledger.splitlines() for path in _kept_paths(line)]
-    relayed = receipt.get("ledger")
-    if isinstance(relayed, dict):
-        for row in (relayed.get("lane_rows_relayed") or {}).get("refused") or []:
-            kept_words.extend(_kept_paths(json.dumps(row, ensure_ascii=False)))
+    kept_words = _kept_words(receipt, ledger)
 
     ledger = "\n".join(
         line

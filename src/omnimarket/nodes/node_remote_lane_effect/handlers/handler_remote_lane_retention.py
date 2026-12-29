@@ -16,6 +16,7 @@ class HandlerRemoteLaneRetention:
     ) -> ModelRemoteLaneRetentionResult:
         from ..run_retention import (
             _declared_for_launch,
+            _kept_words,
             _owner_for_launch,
             retain_run,
         )
@@ -29,5 +30,6 @@ class HandlerRemoteLaneRetention:
                 delete=request.delete,
                 declared=_declared_for_launch(),
                 owner=_owner_for_launch(request.receipt),
+                kept_words=_kept_words(request.receipt, request.ledger),
             )
         )

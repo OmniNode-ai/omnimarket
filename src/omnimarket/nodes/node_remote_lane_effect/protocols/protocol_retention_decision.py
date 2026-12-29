@@ -45,9 +45,10 @@ class ProtocolRetentionDecision(Protocol):
         "claim-not-closed" when any CLAIM row of this lane with this run id (the
         receipt's own, a later one, an earlier one, a child's) is not closed.  A
         CLAIM is closed only by a TERMINAL row of the same lane whose ``closes`` is
-        that CLAIM's own stamp.  CLAIM rows that share one stamp need as many such
-        TERMINAL rows as there are CLAIM rows with it.
-        A CLAIM of this lane for another run id does not count.
+        that CLAIM's own stamp.  CLAIM rows of the lane that share one stamp,
+        whatever run each names, need as many such TERMINAL rows as there are of
+        them.  A CLAIM of this lane for another run id and another stamp does not
+        count.
         """
         ...
 
@@ -280,6 +281,11 @@ class ProtocolRetentionDecision(Protocol):
         run's unit (with or without ".scope" or ".service"); and, for the form
         "login-server-container", container_clean.
         """
+        ...
+
+    @staticmethod
+    def inspect_answer(output: bytes) -> dict[str, object] | None:
+        """The one container of the docker node's printed answer, or None."""
         ...
 
     @staticmethod
