@@ -198,7 +198,7 @@ def serve_one_tick(
         requested_by=NODE,
     )
     result = NodePrLandingBusTickEffect(
-        overlay=overlay, host=host, log=build_log(overlay)
+        overlay=overlay, host=host, log=build_log(overlay), hands=None
     ).handle(request)
     actions = (
         tuple(
@@ -209,12 +209,12 @@ def serve_one_tick(
         else ()
     )
     detail = result.failure_detail or (
-        result.failure_reason.value if result.failure_reason is not None else ""
+        result.failure_reason.value if result.failure_reason else ""
     )
     return ModelLandingPassDecision(
         status=result.status.value,
         actions=actions,
-        detail=str(detail or ""),
+        detail=detail,
         correlation_id=str(correlation_id),
         decided_at=_now(),
     )

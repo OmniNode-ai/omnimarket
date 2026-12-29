@@ -184,6 +184,14 @@ class ModelLandingPrFacts(BaseModel):
 
     pr: str = Field(..., pattern=PR_KEY_PATTERN)
     head_sha: str = Field(..., pattern=SHA_PATTERN)
+    head_ref: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        min_length=1,
+        description=(
+            "The head branch, read with head_sha (OMN-27838). A conflicting draft join pushes to it."
+        ),
+    )
     base_ref: str | None = Field(
         default=None,
         min_length=1,

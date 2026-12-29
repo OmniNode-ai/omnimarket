@@ -379,6 +379,7 @@ def _pr_facts(
             head,
         ),
         head_sha=head,
+        head_ref=str(facts.get("head_ref") or "") or None,
         base_ref=base_ref,
         base_sha=base_sha,
         state=EnumLandingPrState.OPEN,

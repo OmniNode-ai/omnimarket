@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 name: node_pr_landing_bus_tick_effect
-version: 0.1.0
+version: 0.2.0
 description: Serves one landing tick from a bus request on whichever host takes the tick's lease, reading and writing the controller state as records on the bus (OMN-19998).
 pack: pr_lifecycle
 node_role: effect
@@ -17,12 +17,14 @@ capabilities:
   requires_repo: false
   requires_secrets: false
   requires_docker: false
-  side_effect_class: external_io
+  side_effect_class: external_write
 dependencies:
 - pydantic>=2.0
 - pyyaml>=6.0
 - aiokafka>=0.10.0
 - omnibase-infra
+- node_pr_landing_heal_effect
+- node_pr_landing_lab_prover_effect
 authors:
 - OmniNode Platform Team
 license: MIT
