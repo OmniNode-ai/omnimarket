@@ -1321,6 +1321,7 @@
   "tests/nodes/node_create_ticket/test_lane_intake.py": 0.19,
   "tests/nodes/node_create_ticket/test_lane_write_identity.py": 0.01,
   "tests/nodes/node_create_ticket/test_pillar_lane_refusal.py": 0.06,
+  "tests/nodes/node_create_ticket/test_repair_project_label_source.py": 0.2,
   "tests/nodes/node_create_ticket/test_ticket_create_null_project.py": 0.01,
   "tests/nodes/node_create_ticket/test_ticket_operations.py": 0.2,
   "tests/nodes/node_create_ticket/test_ticket_project.py": 0.09,
