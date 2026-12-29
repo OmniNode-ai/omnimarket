@@ -11,6 +11,32 @@ delivers: [AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28608-judged-ticket-only:
+      - label: AC6
+        criterion_hash: "sha256:f7f601c249b292f7eb8cb1703cdc3cce7eca7c10dcb2789147cdedf1a6e1df75"
+        proposed_by: lane=q-rsd-guardchecks-1150
+        accepted_by: lane=q-rsd-guardlastreader-0900r2
+        accepted_at: "2026-12-29T10:58:00Z"
+    dod-omn28608-judged-fields-decisions:
+      - label: AC6
+        criterion_hash: "sha256:f7f601c249b292f7eb8cb1703cdc3cce7eca7c10dcb2789147cdedf1a6e1df75"
+        proposed_by: lane=q-rsd-guardchecks-1150
+        accepted_by: lane=q-rsd-guardlastreader-0900r2
+        accepted_at: "2026-12-29T10:58:00Z"
+    dod-omn28608-read-right-before-write:
+      - label: AC6
+        criterion_hash: "sha256:f7f601c249b292f7eb8cb1703cdc3cce7eca7c10dcb2789147cdedf1a6e1df75"
+        proposed_by: lane=q-rsd-guardfix-2325
+        accepted_by: lane=q-rsd-guardlastreader-0900r2
+        accepted_at: "2026-12-29T10:58:00Z"
+    dod-omn28608-every-answer-and-one-last-read:
+      - label: AC6
+        criterion_hash: "sha256:f7f601c249b292f7eb8cb1703cdc3cce7eca7c10dcb2789147cdedf1a6e1df75"
+        proposed_by: lane=q-rsd-guardlast-0500
+        accepted_by: lane=q-rsd-guardlastreader-0900r2
+        accepted_at: "2026-12-29T10:58:00Z"
 requirements:
   - id: req-omn28608-guarded-done
     statement: A guarded Done is written only for what it was judged on, and at most once.
