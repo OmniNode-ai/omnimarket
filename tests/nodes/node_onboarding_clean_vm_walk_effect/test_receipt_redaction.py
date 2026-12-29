@@ -223,72 +223,37 @@ def test_redact_a_key_block_cut_by_the_tail_boundary() -> None:
     assert_absent(receipt.model_dump_json(), PEM_BODY)
 
 
-def test_lost_clone_timeout_still_deletes_the_vm() -> None:
+@pytest.mark.parametrize(
+    "reply",
+    [
+        subprocess.TimeoutExpired(cmd="tart clone", timeout=3600),
+        # The SSH transport turns a timeout into exit 124 rather than raising,
+        # and exits 255 when the connection drops.
+        ModelRunnerResult(exit_code=124, stdout="", stderr="SSH command timed out"),
+        ModelRunnerResult(exit_code=255, stdout="", stderr="Connection reset"),
+    ],
+    ids=["no-reply", "timeout-exit", "ssh-exit"],
+)
+def test_lost_clone_names_the_vm_and_deletes_nothing(
+    reply: ModelRunnerResult | Exception,
+) -> None:
     req = request()
     runner = ScriptedRunner(req)
-    runner.scripted[EnumWalkStepKind.TART_CLONE] = [
-        subprocess.TimeoutExpired(cmd="tart clone", timeout=3600)
-    ]
+    runner.scripted[EnumWalkStepKind.TART_CLONE] = [reply]
     receipt = walk_receipt(req, runner)
     assert receipt.outcome == EnumWalkOutcome.FAILED
-    assert runner.calls == [
-        EnumWalkStepKind.TART_CLONE,
-        EnumWalkStepKind.TART_STOP,
-        EnumWalkStepKind.TART_DELETE,
-    ]
-    assert receipt.vm_deleted is True
-
-
-def test_lost_clone_ssh_timeout_reply_still_deletes_the_vm() -> None:
-    # The SSH transport turns a timeout into exit 124 rather than raising.
-    req = request()
-    runner = ScriptedRunner(req)
-    runner.scripted[EnumWalkStepKind.TART_CLONE] = [
-        ModelRunnerResult(exit_code=124, stdout="", stderr="SSH command timed out")
-    ]
-    receipt = walk_receipt(req, runner)
-    assert EnumWalkStepKind.TART_DELETE in runner.calls
-    assert receipt.vm_deleted is True
-
-
-def test_lost_clone_of_a_never_created_vm_cleans_up_quietly() -> None:
-    req = request()
-    runner = ScriptedRunner(req)
-    absent = ModelRunnerResult(
-        exit_code=1,
-        stdout="",
-        stderr=f'Error: the specified VM "{VM_NAME}" does not exist',
-    )
-    runner.scripted[EnumWalkStepKind.TART_CLONE] = [
-        subprocess.TimeoutExpired(cmd="tart clone", timeout=3600)
-    ]
-    runner.scripted[EnumWalkStepKind.TART_STOP] = [absent]
-    runner.scripted[EnumWalkStepKind.TART_DELETE] = [absent]
-    receipt = walk_receipt(req, runner)
-    assert EnumWalkStepKind.TART_DELETE in runner.calls
-    assert receipt.vm_deleted is True
-    assert "does not exist" not in (receipt.failure_text or "")
-
-
-def test_lost_clone_with_refused_delete_names_the_vm_undeleted() -> None:
-    req = request()
-    runner = ScriptedRunner(req)
-    runner.scripted[EnumWalkStepKind.TART_CLONE] = [
-        subprocess.TimeoutExpired(cmd="tart clone", timeout=3600)
-    ]
-    runner.scripted[EnumWalkStepKind.TART_DELETE] = [
-        ModelRunnerResult(exit_code=1, stdout="", stderr="delete refused: VM is locked")
-    ]
-    receipt = walk_receipt(req, runner)
-    assert EnumWalkStepKind.TART_DELETE in runner.calls
+    assert runner.calls == [EnumWalkStepKind.TART_LIST, EnumWalkStepKind.TART_CLONE]
     assert receipt.vm_deleted is False
-    assert f"{VM_NAME} left undeleted" in (receipt.failure_text or "")
+    assert f"It is not known who created VM {VM_NAME}" in (receipt.failure_text or "")
 
 
 def test_refused_clone_of_an_existing_vm_name_leaves_that_vm_alone() -> None:
     # The caller-supplied name belongs to a VM this walk did not create.
     req = request()
     runner = ScriptedRunner(req)
+    runner.scripted[EnumWalkStepKind.TART_LIST] = [
+        ModelRunnerResult(exit_code=0, stdout=f"{VM_NAME}\n", stderr="")
+    ]
     runner.scripted[EnumWalkStepKind.TART_CLONE] = [
         ModelRunnerResult(
             exit_code=1,
@@ -298,7 +263,7 @@ def test_refused_clone_of_an_existing_vm_name_leaves_that_vm_alone() -> None:
     ]
     receipt = walk_receipt(req, runner)
     assert receipt.outcome == EnumWalkOutcome.FAILED
-    assert runner.calls == [EnumWalkStepKind.TART_CLONE]
+    assert runner.calls == [EnumWalkStepKind.TART_LIST, EnumWalkStepKind.TART_CLONE]
     assert receipt.vm_deleted is False
     failure = receipt.failure_text or ""
     assert f"VM {VM_NAME} was not created by this walk" in failure
@@ -316,15 +281,3 @@ def test_clone_refused_before_it_started_leaves_the_vm_alone() -> None:
     assert EnumWalkStepKind.TART_STOP not in runner.calls
     assert EnumWalkStepKind.TART_DELETE not in runner.calls
     assert receipt.vm_deleted is False
-
-
-def test_lost_clone_ssh_failure_exit_still_deletes_the_vm() -> None:
-    # SSH exits 255 when the connection drops; the clone may have completed.
-    req = request()
-    runner = ScriptedRunner(req)
-    runner.scripted[EnumWalkStepKind.TART_CLONE] = [
-        ModelRunnerResult(exit_code=255, stdout="", stderr="Connection reset")
-    ]
-    receipt = walk_receipt(req, runner)
-    assert EnumWalkStepKind.TART_DELETE in runner.calls
-    assert receipt.vm_deleted is True

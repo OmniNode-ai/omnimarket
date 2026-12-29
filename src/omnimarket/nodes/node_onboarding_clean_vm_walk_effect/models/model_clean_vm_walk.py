@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 class EnumWalkStepKind(StrEnum):
+    TART_LIST = "tart_list"
     TART_CLONE = "tart_clone"
     TART_SET_SPEC = "tart_set_spec"
     TART_RUN = "tart_run"
