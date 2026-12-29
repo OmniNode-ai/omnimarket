@@ -12,7 +12,13 @@ from __future__ import annotations
 import re
 import socket
 import unicodedata
-from ipaddress import IPv4Address, IPv6Address, IPv6Network, ip_address
+from ipaddress import (
+    IPv4Address,
+    IPv4Network,
+    IPv6Address,
+    IPv6Network,
+    ip_address,
+)
 from typing import Final
 from urllib.parse import urlsplit
 
@@ -31,6 +37,12 @@ _INNER_NAMES: Final = (
 _NUMBER: Final = re.compile(r"[0-9]+|0x[0-9a-f]*")
 #: An IPv4 address as a network that speaks only IPv6 writes it (NAT64, RFC 6052).
 _NAT64: Final = IPv6Network("64:ff9b::/96")
+#: What Python calls global, but no server of a customer has.
+_SPECIAL: Final = (
+    IPv4Network("192.88.99.0/24"),  # the old relays of 6to4
+    IPv4Network("168.63.129.16/32"),  # a service inside each Azure network
+    IPv6Network("2001:20::/28"),  # names of machines, not places (ORCHIDv2)
+)
 
 
 class HandlerPublicAddress:
@@ -82,6 +94,8 @@ class HandlerPublicAddress:
                 return self._is_public(inside)
             if address.is_site_local:
                 return False
+        if any(address in block for block in _SPECIAL):
+            return False
         # ``is_global`` alone lets multicast and the reserved IPv6 blocks through;
         # ``is_private`` alone leaves out the shared block a tailnet uses (RFC 6598).
         return address.is_global and not (address.is_multicast or address.is_reserved)

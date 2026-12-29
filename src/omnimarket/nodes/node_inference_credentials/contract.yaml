@@ -59,6 +59,12 @@ handler:
   module: omnimarket.nodes.node_inference_credentials.handlers.handler_inference_credentials
   class: HandlerInferenceCredentials
   input_model: omnimarket.nodes.node_inference_credentials.models.model_inference_credentials_http.ModelInferenceCredentialsRequest
+runtime_dispatch:
+  external_trigger: true
+  # A request to the runtime's HTTP mount starts this node; no topic, timer or host unit does.
+  on_demand:
+    command: an HTTP request to the runtime mount of node_inference_credentials at /v1/tenants/me/inference-credentials (POST and GET /v1/tenants/me/inference-credentials, DELETE /v1/tenants/me/inference-credentials/{api_key_ref})
+    owner: OmniNode Platform Team
 lab_proof_surface:
   runs_by: command
   reason: "An HTTP request to the runtime mount at /v1/tenants/me/inference-credentials starts this node, and its in-process handlers run in their caller; it subscribes to no topic, so no runtime consumer logs it."

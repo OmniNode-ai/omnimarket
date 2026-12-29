@@ -18,6 +18,9 @@ Realistic failures, written before the code:
 10. A provider with an address of its own in the catalogue behaves differently.
 11. onex on a person's own computer can no longer use a server there.
 12. The save of a public address opens by accident: that decision is not taken yet.
+13. Another request leaves before the guarded one: the question for the model list, which
+    a call with a very short key counts as a call without one.
+14. The check goes through one way and the request another: a proxy of the environment.
 
 DNS and the last step of each connection are stand-ins: a public address leads to a
 server of this test on loopback. All else is the real code, HTTP and TLS included.
@@ -26,6 +29,7 @@ server of this test on loopback. All else is the real code, HTTP and TLS include
 from __future__ import annotations
 
 import json
+import os
 import socket
 import ssl
 from collections.abc import Callable, Iterator
@@ -229,9 +233,11 @@ async def _save(
 @pytest.fixture
 def ask(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
     """Send one customer task through the step that calls the provider."""
-    monkeypatch.setattr(effect, "resolve_api_key", lambda _ref: SecretStr(KEY))
 
-    def run(url: str, *, tenant: str = "acme", **fields: Any) -> Any:
+    def run(url: str, *, tenant: str = "acme", key: str = KEY, **fields: Any) -> Any:
+        monkeypatch.setattr(
+            effect, "resolve_api_key", lambda ref: SecretStr(key) if ref else None
+        )
         given: dict[str, Any] = {
             "base_url": url,
             "model": MODEL,
@@ -289,6 +295,8 @@ NOT_PUBLIC = [
     "http://points-inside.example.test",
     "http://points-to-tailnet.example.test",
     "http://one-inside.example.test",
+    "http://inside-by-ipv6.example.test",
+    "http://one-inside-by-ipv6.example.test",
     "http://unknown.example.test",
 ]
 
@@ -297,6 +305,8 @@ def _inner_names(net: Net) -> None:
     net.point("points-inside.example.test", [CLUSTER])
     net.point("points-to-tailnet.example.test", [str(SHARED[257])])
     net.point("one-inside.example.test", [PUBLIC, HOME])
+    net.point("inside-by-ipv6.example.test", ["fd00::20"])
+    net.point("one-inside-by-ipv6.example.test", [PUBLIC, "fe80::1"])
 
 
 @pytest.mark.asyncio
@@ -356,6 +366,70 @@ def test_a_task_never_reaches_an_address_that_is_not_public(
     assert answer.error_message == SENTENCE
     assert answer.content == ""
     assert net.dialled == []
+
+
+@pytest.mark.parametrize("model", [MODEL, "another-model"])
+@pytest.mark.parametrize("key", ["lm-1234", "abc", "       x", "   "])
+def test_a_short_key_is_no_way_to_an_inner_server(
+    key: str, model: str, net: Net, ask: Callable[..., Any]
+) -> None:
+    """The question for the model list comes before the task, so it is guarded too."""
+    net.point(NAME, [CLUSTER])
+    with server() as (port, seen):
+        by_name = ask(f"http://{NAME}:{port}/v1/chat/completions", key=key, model=model)
+        written = ask(f"http://127.0.0.1:{port}/v1/x", key=key, model=model)
+    assert (by_name.error_message, written.error_message) == (SENTENCE, SENTENCE)
+    assert seen == []
+    assert net.dialled == []
+
+
+def test_a_short_key_is_sent_with_the_task_only(
+    net: Net, ask: Callable[..., Any]
+) -> None:
+    net.point(NAME, [PUBLIC])
+    with server() as (port, seen):
+        answer = ask(f"http://{NAME}:{port}/v1/chat/completions", key="lm-1234")
+    assert answer.content == "hello", answer.error_message
+    assert [one["path"] for one in seen] == ["/v1/chat/completions"]
+
+
+def test_a_model_without_a_key_is_still_asked_for_its_list(
+    net: Net, ask: Callable[..., Any]
+) -> None:
+    """A model on the person's own computer: a wrong name is told, not answered."""
+    with server() as (port, seen):
+        answer = ask(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            api_key_ref=None,
+            model="another-model",
+        )
+    assert "model_attribution_mismatch" in answer.error_message
+    assert {one["path"].split("?")[0] for one in seen} == {"/v1/models"}
+
+
+def _proxy(monkeypatch: pytest.MonkeyPatch, net: Net, port: int) -> str:
+    """The environment names a proxy for everything. Its address."""
+    address = "93.184.216.99"
+    net.point("proxy.example.test", [address])
+    for name in [one for one in os.environ if one.lower().endswith("_proxy")]:
+        monkeypatch.delenv(name)
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.setenv(name, f"http://proxy.example.test:{port}")
+    return address
+
+
+def test_a_customers_server_is_not_asked_through_a_proxy(
+    net: Net, ask: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A proxy looks the name up itself, so the check would be worth nothing."""
+    net.point(NAME, [PUBLIC])
+    with server() as (port, seen), server() as (proxy_port, through_proxy):
+        _proxy(monkeypatch, net, proxy_port)
+        answer = ask(f"http://{NAME}:{port}/v1/chat/completions")
+    assert answer.content == "hello", answer.error_message
+    assert net.dialled == [PUBLIC]
+    assert len(seen) == 1
+    assert through_proxy == []
 
 
 def test_a_name_that_moves_between_the_check_and_the_request_stays_public(
@@ -482,7 +556,7 @@ def test_a_persons_own_computer_may_use_any_address(
     with server() as (port, seen):
         answer = ask(f"http://127.0.0.1:{port}/v1/chat/completions", **fields)
     assert answer.content == "hello", answer.error_message
-    assert len(seen) == 1
+    assert "/v1/chat/completions" in seen[-1]["path"]
 
 
 # --- the ten providers ---------------------------------------------------------
@@ -541,6 +615,26 @@ async def test_a_hosted_provider_is_saved_and_routed_as_before(
     assert net.dialled == []
     with pytest.raises(ValidationError, match="connection identity"):
         _request(provider=provider, base_url=f"http://{HOME}", connection_id=None)
+
+
+@pytest.mark.parametrize("provider", HOSTED)
+def test_a_hosted_provider_is_called_as_before(
+    provider: str,
+    net: Net,
+    ask: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Through the proxy, where there is one, and with no lookup of ours."""
+    backend = resolve_byok_provider_backend(
+        provider, plan="general_api" if provider == "glm" else None
+    )
+    assert backend is not None
+    with server() as (proxy_port, _seen):
+        proxy = _proxy(monkeypatch, net, proxy_port)
+        answer = ask(backend.endpoint_url)
+    # The stand-in is no real proxy: the call ends there, and reaches no provider.
+    assert answer.content == ""
+    assert set(net.dialled) == {proxy}
 
 
 def test_local_provider_stays_refused() -> None:
