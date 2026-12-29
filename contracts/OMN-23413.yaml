@@ -7,7 +7,7 @@ summary: Executable evidence for approved package-installed endpoint-only onboar
 is_seam_ticket: true
 interface_change: true
 delivers:
-- AC9
+- AC6
 interfaces_touched:
 - public_api
 requirements:
@@ -825,19 +825,4 @@ dod_evidence:
       tests/unit/nodes/node_onex_setup_effect/test_setup_legacy_hooks.py::test_an_installed_tree_is_read_literally_never_from_a_source_file
       tests/unit/nodes/node_onex_setup_effect/test_setup_legacy_hooks.py::test_the_recorded_install_does_not_count_a_source_file_as_the_installed_mod
       tests/unit/nodes/node_onex_setup_effect/test_setup_legacy_hooks.py::test_a_source_file_that_points_outside_the_checkout_is_not_supplied
-    cwd: .
-- id: dod-omn23413-ac9-unattended-refusal-on-loaded-host
-  description: The unattended setup refusal test waits 60 s for the CLI to refuse, so a slow start on a loaded
-    runner is not read as a terminal prompt (job 162103198720, past the 8 s budget). A run that waits for
-    terminal input still fails. Runs the AC9 command with that test in it.
-  source: manual
-  execution_scope: hosted_and_local
-  binds_ac:
-  - AC9
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/unit/cli/test_setup_model_picker.py tests/unit/nodes/node_onex_setup_effect/test_setup_configuration.py
-      tests/e2e/test_setup_json_errors.py tests/e2e/test_setup_unattended_terminal.py tests/e2e/test_setup_model_probe_cli.py
-      "tests/e2e/test_setup_workflow_cli.py::test_secret_bearing_plan_is_refused_before_writes"
-      -q --no-cov -n 0 -p no:randomly
     cwd: .
