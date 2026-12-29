@@ -30,7 +30,6 @@ import hashlib
 import json
 import os
 import shutil
-import signal
 import stat
 import subprocess
 import time
@@ -432,6 +431,10 @@ class LocalShellLabWorkExecutor:
         tree.parent.mkdir(parents=True, exist_ok=True)
         canonical_tags_failure = ""
         process: subprocess.Popen[bytes] | None = None  # set once it has started
+        # Imported here: the handler's package imports this module.
+        from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect import (
+            HandlerLabWorkUnitEffect,
+        )
 
         def receipt(
             status: EnumLabWorkUnitStatus,
@@ -452,11 +455,6 @@ class LocalShellLabWorkExecutor:
                     tuple(seed.path for seed in request.code_draft.seed_files),
                 )
                 loop_result = self._loop_result(state_dir, request.work_unit_id)
-            # Imported here: the handler's package imports this module.
-            from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect import (
-                HandlerLabWorkUnitEffect,
-            )
-
             built = ModelLabWorkUnitReceipt(
                 diff=diff,
                 diff_truncated=truncated,
@@ -619,8 +617,9 @@ class LocalShellLabWorkExecutor:
                     except subprocess.TimeoutExpired:
                         ended_over_budget = over_budget()
                         if ended_over_budget or time.monotonic() >= deadline:
-                            os.killpg(process.pid, signal.SIGKILL)
-                            process.wait()
+                            HandlerLabWorkUnitEffect.stop_unit(
+                                process, request.work_unit_id
+                            )
                             if not ended_over_budget:
                                 return receipt(
                                     EnumLabWorkUnitStatus.TIMED_OUT,
