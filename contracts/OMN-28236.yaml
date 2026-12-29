@@ -47,7 +47,7 @@ dod_evidence:
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/cli/test_agent_concord_relay.py -q --no-cov -p no:randomly --refuse-skips
         cwd: .
   - id: dod-omn28236-dated-ahead
-    description: "AC873201: a message dated ahead of the reader's clock hides no later message from the Concord relay or the agent hub relay and is carried once, and a saved position ahead of the clock comes back, is kept when the pass fails and repeats no message it had passed. The cases fail before the change."
+    description: "AC873201: a message dated ahead of the reader's clock hides no later message from the Concord relay or the agent hub relay and is carried once, and a saved position ahead of the clock comes back, is kept when the pass fails and repeats no message it had passed. The cases for a missed message fail before the change; some cases for a position brought back pass there too, because they guard the step that brings it back."
     source: manual
     binds_ac: [AC873201]
     checks:

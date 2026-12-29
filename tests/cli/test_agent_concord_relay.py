@@ -950,3 +950,63 @@ def test_a_position_brought_back_repeats_nothing_after_the_topic_was_down() -> N
     healed = _run_at(relay, timedelta(hours=2, minutes=2))
     assert (healed.to_concord, healed.refused) == (("evt-next",), ())
     assert set(healed.state.handled_bus) == {"evt-1", "evt-2", "evt-next"}
+
+
+def test_a_position_brought_back_does_not_hold_up_concord_when_reads_fail() -> None:
+    relay = Relay()
+    _position_ahead_with_dropped_ids(relay)
+    relay.concord.say(SESSION, "hello")
+
+    def fail() -> None:
+        raise AgentMessageRefusalError(
+            EnumAgentMessageRefusal.BROKER_REFUSED, "the read did not finish"
+        )
+
+    relay.node.on_read = fail
+    for minute in range(3):
+        with pytest.raises(AgentMessageRefusalError):
+            _run_at(relay, timedelta(hours=2, minutes=minute))
+    assert relay.concord.rows[0].status == "delivered"
+    assert len(relay.node.from_relay()) == 1
+
+
+def test_a_position_brought_back_still_carries_the_message_it_waited_at() -> None:
+    relay = Relay()
+    relay.run()
+    # Saved by older code: the position is the date of a message still waiting for its recipient.
+    relay.node.hear(f"@{SESSION} odd", "evt-odd", at=_seconds(_HALF_DAY))
+    state = ModelConcordRelayState.model_validate_json(relay.saved)
+    relay._save(state.model_copy(update={"bus_since": FIXED_NOW + _HALF_DAY}))
+    assert _run_at(relay, timedelta(hours=1)).to_concord == ("evt-odd",)
+
+
+def test_a_position_brought_back_is_settled_before_concord_is_asked() -> None:
+    relay = Relay()
+    _position_ahead_with_dropped_ids(relay)
+    relay.node.hear(f"@{SESSION} now", "evt-now", at=_seconds(timedelta(hours=2)))
+
+    def concord_goes_down() -> None:
+        relay.concord.down = True
+
+    relay.node.on_read = concord_goes_down
+    with pytest.raises(ConcordUnavailableError):
+        _run_at(relay, timedelta(hours=2))
+    relay.node.on_read = lambda: None
+    relay.concord.down = False
+    # Dated below the old position, but sent after the topic was read, so it is a new message.
+    sent = _seconds(_HALF_DAY + timedelta(minutes=30))
+    relay.node.hear(f"@{SESSION} next", "evt-next", at=sent)
+    _run_at(relay, timedelta(hours=2, minutes=1))
+    assert _posted_ids(relay) == ["evt-next", "evt-now"]
+
+
+def test_a_position_brought_back_twice_keeps_the_first_old_one() -> None:
+    relay = Relay()
+    _position_ahead_with_dropped_ids(relay)
+    relay.node.down = True
+    for hours in (2, 1):  # the clock is set back again while the topic is down
+        with pytest.raises(AgentMessageRefusalError):
+            _run_at(relay, timedelta(hours=hours))
+    relay.node.down = False
+    healed = _run_at(relay, timedelta(hours=1, minutes=1))
+    assert (healed.to_concord, healed.refused) == ((), ())

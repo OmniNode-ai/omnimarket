@@ -30,7 +30,6 @@ from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_messag
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message_request import (
     ModelAgentMessageReadRequest,
-    ModelAgentMessageReadResult,
     ModelAgentMessageSendRequest,
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_concord_relay import (
@@ -175,9 +174,6 @@ class HandlerConcordRelay:
                 }
             )
             checkpoint(state)
-        if _OLD_POSITION in state.handled_bus:
-            state = self._record_passed(config, state, runtime, clock)
-            checkpoint(state)
         inbox.register()
         refused: list[ModelConcordRelayRefusal] = []
         now = clock()
@@ -191,46 +187,7 @@ class HandlerConcordRelay:
             config, state, refused, inbox, runtime, checkpoint, now
         )
         return self._bus_to_concord(
-            config, state, refused, to_bus, held, inbox, runtime, checkpoint, now
-        )
-
-    def _record_passed(
-        self,
-        config: ModelConcordRelayConfig,
-        state: ModelConcordRelayState,
-        runtime: AgentMessageRuntime,
-        clock: Callable[[], datetime],
-    ) -> ModelConcordRelayState:
-        """Record as handled what the old position had passed, or it would be carried twice.
-
-        The ids below the old position were pruned, and the position that came back returns those
-        messages again. One dated at or before the clock is left to be carried: it may have been sent
-        since. The clock is read after the topic, so that holds for one sent during the read too.
-        """
-        messages = self._read_topic(config, state, runtime).messages
-        now = clock()
-        handled = dict(state.handled_bus)
-        old = handled.pop(_OLD_POSITION)
-        for message in messages:
-            if now < message.sent_at < old:
-                handled.setdefault(message.message_id, message.sent_at)
-        return state.model_copy(update={"handled_bus": handled})
-
-    def _read_topic(
-        self,
-        config: ModelConcordRelayConfig,
-        state: ModelConcordRelayState,
-        runtime: AgentMessageRuntime,
-    ) -> ModelAgentMessageReadResult:
-        if state.bus_since is None:
-            raise ConcordRelayRefusalError("the relay state has no read position")
-        return runtime.read(
-            ModelAgentMessageReadRequest(
-                to=config.bus_sender,
-                thread=config.thread,
-                since=state.bus_since.isoformat(),
-                limit=CONCORD_READ_LIMIT,
-            )
+            config, state, refused, to_bus, held, inbox, runtime, checkpoint, now, clock
         )
 
     def _concord_to_bus(
@@ -307,12 +264,32 @@ class HandlerConcordRelay:
         runtime: AgentMessageRuntime,
         checkpoint: Callable[[ModelConcordRelayState], None],
         now: datetime,
+        clock: Callable[[], datetime],
     ) -> ModelConcordRelayReport:
         since = state.bus_since
         if since is None:
             raise ConcordRelayRefusalError("the relay state has no read position")
-        result = self._read_topic(config, state, runtime)
+        result = runtime.read(
+            ModelAgentMessageReadRequest(
+                to=config.bus_sender,
+                thread=config.thread,
+                since=since.isoformat(),
+                limit=CONCORD_READ_LIMIT,
+            )
+        )
         handled = dict(state.handled_bus)
+        old = handled.pop(_OLD_POSITION, None)
+        if old is not None:
+            # The ids below the old position were pruned, and the position that came back returns those
+            # messages again: they are recorded as handled, not carried twice. One dated at or before
+            # the clock may be new, so it is carried. The clock is read after the topic, so that holds
+            # for one sent during the read too.
+            read_at = clock()
+            for message in result.messages:
+                if read_at < message.sent_at < old:
+                    handled.setdefault(message.message_id, message.sent_at)
+            state = state.model_copy(update={"handled_bus": dict(handled)})
+            checkpoint(state)
         total = state.refused_total
         posted: list[str] = []
         waiting: dict[str, datetime] = {}
