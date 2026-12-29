@@ -23,6 +23,7 @@ from omnimarket.models.model_message_meta import MessageMeta
 from omnimarket.models.model_projection_request_noop import (
     ModelProjectionRequestNoopComputeRequest,
     ModelRequestNoopFacts,
+    ModelRequestNoopFields,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
     capture_request_prompt,
@@ -139,6 +140,16 @@ class HandlerCloudRunPrompt(DelegationProjectionRunner):
         if _FILLED.get():
             raise _FilledTerminalRefusedError
         return await super()._route_malformed_to_dlq(data, reason, meta)
+
+
+def unavailable_request_noop() -> ModelRequestNoopFields:
+    """Say what is published when the no-op decision gave no answer.
+
+    The look-up of the decision service failed, or the call of it failed.
+    Nobody decided that the zero rows were by design, so nothing is
+    attested: answer a record whose reason is None.
+    """
+    raise NotImplementedError
 
 
 class DelegationProjectionWriter(RuntimeProjectionWriter):

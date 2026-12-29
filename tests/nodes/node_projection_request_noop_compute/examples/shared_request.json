@@ -1,4 +1,22 @@
 {
+  "repo_root": "../../../..",
+  "existing": [
+    {
+      "name": "EnumProjectionNoopReason",
+      "module": "omnimarket.enums.enum_projection_noop_reason"
+    }
+  ],
+  "aliases": [
+    {
+      "record": "ModelRequestNoopFields",
+      "field": "reason",
+      "constant": "NOOP_REASON_KEY",
+      "module": "omnimarket.enums.enum_projection_noop_reason"
+    }
+  ],
+  "dropped_imports": [
+    "omnimarket.enums.enum_request_noop"
+  ],
   "models_path": "node_projection_request_noop_compute/models/model_projection_request_noop_compute.py",
   "handler_path": "node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
   "dropped_paths": [
@@ -8,15 +26,12 @@
   "frame_root": "src/omnimarket/nodes",
   "moves": [
     {
-      "path": "src/omnimarket/enums/enum_request_noop.py",
-      "docstring": "Whether a delivery that wrote no row did so by design.",
-      "names": ["EnumRequestNoop"]
-    },
-    {
       "path": "src/omnimarket/models/model_projection_request_noop.py",
-      "docstring": "Facts of one delivery, and the request and result of the no-op decision.",
+      "docstring": "Facts of one delivery, what is published about it, and the node's request and result.",
       "names": [
         "ModelRequestNoopFacts",
+        "ModelRequestNoopCapture",
+        "ModelRequestNoopFields",
         "ModelProjectionRequestNoopComputeRequest",
         "ModelProjectionRequestNoopComputeResult"
       ]

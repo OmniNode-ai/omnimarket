@@ -1,0 +1,36 @@
+{
+  "files": [
+    {
+      "relative_path": "node_request_noop_fallback/__init__.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"node_request_noop_fallback.\"\"\"\n"
+    },
+    {
+      "relative_path": "node_request_noop_fallback/handlers/__init__.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"Handlers of node_request_noop_fallback.\"\"\"\n\nfrom omnimarket.nodes.node_request_noop_fallback.handlers.handler_request_noop_fallback import (\n    HandlerRequestNoopFallback,\n)\n\n__all__ = [\"HandlerRequestNoopFallback\"]\n"
+    },
+    {
+      "relative_path": "node_request_noop_fallback/handlers/handler_request_noop_fallback.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"Handler of node_request_noop_fallback.\"\"\"\n\nfrom __future__ import annotations\n\nfrom omnimarket.nodes.node_request_noop_fallback.models.model_request_noop_fallback import (\n    ModelRequestNoopFallbackRequest,\n    ModelRequestNoopFallbackResult,\n    ModelRequestNoopFields,\n)\n\n\nclass HandlerRequestNoopFallback:\n    \"\"\"Handler of the node.\"\"\"\n\n    def handle(\n        self,\n        request: ModelRequestNoopFallbackRequest,\n    ) -> ModelRequestNoopFallbackResult:\n        unavailable_request_noop_value = unavailable_request_noop()\n        return ModelRequestNoopFallbackResult(\n            unavailable_request_noop=unavailable_request_noop_value,\n        )\n\n\ndef unavailable_request_noop() -> ModelRequestNoopFields:\n    \"\"\"Say what is published when the no-op decision gave no answer.\n\n    The look-up of the decision service failed, or the call of it failed.\n    Nobody decided that the zero rows were by design, so nothing is\n    attested: answer a record whose reason is None.\n    \"\"\"\n    raise NotImplementedError\n"
+    },
+    {
+      "relative_path": "node_request_noop_fallback/models/__init__.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"Models.\"\"\"\n"
+    },
+    {
+      "relative_path": "node_request_noop_fallback/models/model_request_noop_fallback.py",
+      "content": "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n\"\"\"Models of node_request_noop_fallback.\"\"\"\n\nfrom __future__ import annotations\n\nfrom enum import StrEnum\n\nfrom pydantic import BaseModel, ConfigDict\n\n\nclass EnumProjectionNoopReason(StrEnum):\n    \"\"\"One closed set of the protocol.\"\"\"\n\n    TICK = \"tick\"\n    SKIPPED = \"skipped\"\n\n\nclass ModelRequestNoopFields(BaseModel):\n    \"\"\"A record of the protocol.\"\"\"\n\n    model_config = ConfigDict(frozen=True, extra=\"forbid\")\n\n    reason: EnumProjectionNoopReason | None\n\n\nclass ModelRequestNoopFallbackRequest(BaseModel):\n    \"\"\"The declared input of the node.\"\"\"\n\n    model_config = ConfigDict(frozen=True, extra=\"forbid\")\n\n\nclass ModelRequestNoopFallbackResult(BaseModel):\n    \"\"\"The declared output of the node.\"\"\"\n\n    model_config = ConfigDict(frozen=True, extra=\"forbid\")\n\n    unavailable_request_noop: ModelRequestNoopFields\n"
+    }
+  ],
+  "handler_path": "node_request_noop_fallback/handlers/handler_request_noop_fallback.py",
+  "models_path": "node_request_noop_fallback/models/model_request_noop_fallback.py",
+  "models_module": "omnimarket.nodes.node_request_noop_fallback.models.model_request_noop_fallback",
+  "request_model": "ModelRequestNoopFallbackRequest",
+  "result_model": "ModelRequestNoopFallbackResult",
+  "decisions": [
+    {
+      "name": "unavailable_request_noop",
+      "signature": "def unavailable_request_noop() -> ModelRequestNoopFields:"
+    }
+  ],
+  "refusals": []
+}

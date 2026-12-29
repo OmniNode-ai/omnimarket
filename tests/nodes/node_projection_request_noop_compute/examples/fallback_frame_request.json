@@ -1,0 +1,6 @@
+{
+  "node_name": "RequestNoopFallback",
+  "node_kind": "compute",
+  "protocol_name": "RequestNoopFallback",
+  "protocol_source": "from __future__ import annotations\n\nfrom enum import StrEnum\nfrom typing import Protocol\n\nfrom pydantic import BaseModel\n\n\nclass EnumProjectionNoopReason(StrEnum):\n    TICK = \"tick\"\n    SKIPPED = \"skipped\"\n\n\nclass ModelRequestNoopFields(BaseModel):\n    reason: EnumProjectionNoopReason | None\n\n\nclass RequestNoopFallback(Protocol):\n    def unavailable_request_noop(self) -> ModelRequestNoopFields:\n        \"\"\"Say what is published when the no-op decision gave no answer.\n\n        The look-up of the decision service failed, or the call of it failed.\n        Nobody decided that the zero rows were by design, so nothing is\n        attested: answer a record whose reason is None.\n        \"\"\"\n        ...\n"
+}

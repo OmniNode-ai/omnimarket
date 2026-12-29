@@ -5,7 +5,10 @@
 ``move_to_shared.py <request.json> <frame_output.json> [--apply ROOT | --check ROOT]``
 
 Every name, path and text comes from the request or is read from the frame. Class
-bodies are copied from the frame's source as they stand. Without a flag the files
+bodies are copied from the frame's source as they stand, except a field the request
+gives an alias. A declared type the request names as existing is checked against the
+repository's own and imported, not written. The handler's class and decisions replace
+those of the handler file in the tree; its other lines stay. Without a flag the files
 are printed as JSON; the same inputs give the same bytes.
 """
 
@@ -40,7 +43,23 @@ class ServiceProtocol(_Strict):
     method: str
 
 
+class Existing(_Strict):
+    name: str
+    module: str
+
+
+class Alias(_Strict):
+    record: str
+    field: str
+    constant: str
+    module: str
+
+
 class Request(_Strict):
+    repo_root: str
+    existing: tuple[Existing, ...]
+    aliases: tuple[Alias, ...]
+    dropped_imports: tuple[str, ...]
     models_path: str
     handler_path: str
     dropped_paths: tuple[str, ...]
@@ -53,8 +72,13 @@ def module_of(path: str) -> str:
     return path.removeprefix("src/").removesuffix(".py").replace("/", ".")
 
 
+def name_order(name: str) -> tuple[int, str]:
+    """Constants, then classes, then the rest, as the import sorter writes them."""
+    return (0 if name.isupper() else 1 if name[0].isupper() else 2), name
+
+
 def import_line(module: str, names: set[str]) -> str:
-    ordered = sorted(names)
+    ordered = sorted(names, key=name_order)
     line = f"from {module} import {', '.join(ordered)}"
     if len(line) <= _LINE_LIMIT:
         return line
@@ -89,7 +113,110 @@ def header_of(source: str) -> str:
     )
 
 
-def build(request: Request, frame: dict[str, object]) -> dict[str, str]:
+def enum_members(node: ast.ClassDef) -> dict[str, object]:
+    return {
+        item.targets[0].id: item.value.value
+        for item in node.body
+        if isinstance(item, ast.Assign)
+        and isinstance(item.targets[0], ast.Name)
+        and isinstance(item.value, ast.Constant)
+    }
+
+
+def check_existing(root: Path, existing: Existing, declared: ast.ClassDef) -> None:
+    source = root / "src" / f"{existing.module.replace('.', '/')}.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    found = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == existing.name
+    )
+    if enum_members(found) != enum_members(declared):
+        raise SystemExit(
+            f"refused: {existing.name} is declared with other members than {source.name}"
+        )
+
+
+def aliased(segment: str, node: ast.ClassDef, alias: Alias) -> str:
+    statement = next(
+        item
+        for item in node.body
+        if isinstance(item, ast.AnnAssign)
+        and isinstance(item.target, ast.Name)
+        and item.target.id == alias.field
+    )
+    if statement.value is not None:
+        raise SystemExit(f"refused: {alias.record}.{alias.field} already has a value")
+    written = f"{alias.field}: {ast.unparse(statement.annotation)}"
+    call = f"Field(serialization_alias={alias.constant})"
+    line = f"    {written} = {call}"
+    if len(line) > _LINE_LIMIT:
+        line = (
+            f"    {written} = Field(\n"
+            f"        serialization_alias={alias.constant}\n    )"
+        )
+    if segment.count(f"    {written}") != 1:
+        raise SystemExit(f"refused: the line of {alias.record}.{alias.field}")
+    return segment.replace(f"    {written}", line)
+
+
+def merge_handler(
+    existing: str, generated: str, names: set[str], dropped: tuple[str, ...]
+) -> str:
+    """The existing handler with the generated class, decisions and imports put in."""
+
+    def span(node: ast.stmt) -> tuple[int, int]:
+        assert node.end_lineno is not None
+        return node.lineno - 1, node.end_lineno
+
+    new_lines = generated.splitlines(keepends=True)
+    wanted: dict[str, str] = {}
+    for node in ast.parse(generated).body:
+        key = None
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef)) and node.name in names:
+            key = node.name
+        elif isinstance(node, ast.ImportFrom) and str(node.module).startswith(
+            "omnimarket."
+        ):
+            key = str(node.module)
+        if key:
+            start, end = span(node)
+            wanted[key] = "".join(new_lines[start:end])
+    lines = existing.splitlines(keepends=True)
+    changes: list[tuple[int, int, str]] = []
+    seen: set[str] = set()
+    for node in ast.parse(existing).body:
+        key = None
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef)):
+            key = node.name
+        elif isinstance(node, ast.ImportFrom):
+            key = str(node.module)
+        if key in wanted:
+            seen.add(key)
+            changes.append((*span(node), wanted[key]))
+        elif key in dropped:
+            changes.append((*span(node), ""))
+    absent = sorted(set(wanted) - seen)
+    if set(absent) & names:
+        raise SystemExit(f"refused: the handler in the tree lacks {absent}")
+    for module in absent:
+        # An import the tree does not have yet goes before the first of ours after it.
+        later = next(
+            node
+            for node in ast.parse(existing).body
+            if isinstance(node, ast.ImportFrom)
+            and str(node.module).startswith("omnimarket.")
+            and str(node.module) > module
+            and str(node.module) not in dropped
+        )
+        changes.append((later.lineno - 1, later.lineno - 1, wanted[module]))
+    for start, end, text in sorted(changes, key=lambda c: (c[0], c[1]), reverse=True):
+        lines[start:end] = [text]
+    return "".join(lines)
+
+
+def build(request: Request, frame: dict[str, object], base: Path) -> dict[str, str]:
+    root = (base / request.repo_root).resolve()
     entries = frame["files"]
     assert isinstance(entries, list)
     files = {entry["relative_path"]: entry["content"] for entry in entries}
@@ -106,6 +233,9 @@ def build(request: Request, frame: dict[str, object]) -> dict[str, str]:
     moved = {
         name: module_of(move.path) for move in request.moves for name in move.names
     }
+    for existing in request.existing:
+        check_existing(root, existing, classes[existing.name])
+        moved[existing.name] = existing.module
     if set(moved) != set(classes):
         raise SystemExit(
             f"refused: the moves name {sorted(moved)}, the frame holds {sorted(classes)}"
@@ -121,7 +251,13 @@ def build(request: Request, frame: dict[str, object]) -> dict[str, str]:
                 source = moved.get(used) or origins.get(used)
                 if source and source != module_of(move.path):
                     imports.setdefault(source, set()).add(used)
-            bodies.append(str(ast.get_source_segment(models_source, node)))
+            segment = str(ast.get_source_segment(models_source, node))
+            for alias in request.aliases:
+                if alias.record == name:
+                    segment = aliased(segment, node, alias)
+                    imports.setdefault("pydantic", set()).add("Field")
+                    imports.setdefault(alias.module, set()).add(alias.constant)
+            bodies.append(segment)
         output[move.path] = module_text(
             header_of(models_source), move.docstring, imports, bodies
         )
@@ -187,7 +323,18 @@ def build(request: Request, frame: dict[str, object]) -> dict[str, str]:
         if relative in request.dropped_paths:
             continue
         if relative == request.handler_path:
-            content = "".join(lines)
+            target = root / request.frame_root / relative
+            functions = {
+                node.name
+                for node in handler_tree.body
+                if isinstance(node, (ast.ClassDef, ast.FunctionDef))
+            }
+            content = merge_handler(
+                target.read_text(encoding="utf-8"),
+                "".join(lines),
+                functions,
+                request.dropped_imports,
+            )
         output[f"{request.frame_root}/{relative}"] = content
     return dict(sorted(output.items()))
 
@@ -232,7 +379,7 @@ def read_request[RequestT: BaseModel](model: type[RequestT], path: str) -> Reque
 def main(argv: list[str]) -> int:
     request = read_request(Request, argv[0])
     frame = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
-    return emit(build(request, frame), argv[2:])
+    return emit(build(request, frame, Path(argv[0]).resolve().parent), argv[2:])
 
 
 if __name__ == "__main__":
