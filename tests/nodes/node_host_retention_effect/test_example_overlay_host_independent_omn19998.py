@@ -54,6 +54,7 @@ def test_control_a_symlinked_scratch_root_is_refused_when_the_disk_is_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path.resolve()))
+    monkeypatch.setenv("HOST_OWNER_HOME", str(tmp_path.resolve()))
     simulate_symlinked_scratch(monkeypatch)
     refusals = [
         text
@@ -69,6 +70,7 @@ def test_the_example_overlay_holds_on_a_host_whose_runner_roots_are_symlinks(
     request: pytest.FixtureRequest,
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path.resolve()))
+    monkeypatch.setenv("HOST_OWNER_HOME", str(tmp_path.resolve()))
     simulate_symlinked_scratch(monkeypatch)
     request.getfixturevalue("declared_paths_as_written")
     bounds = load_bounds()
