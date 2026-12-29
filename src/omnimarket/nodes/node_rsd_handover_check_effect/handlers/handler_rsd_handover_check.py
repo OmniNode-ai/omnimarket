@@ -125,17 +125,26 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.repository_tests i
     is_test_file,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.run_facts_plugin import (
+    CAUSES_PROPERTY as _CAUSES_PROPERTY,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.services.run_facts_plugin import (
     COUNT_FILE,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.run_facts_plugin import (
     PROPERTY as _RAISED_PROPERTY,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.services.same_red import (
+    EnumSameRed,
+    FailureRead,
+    drop_incidental,
+    judge_same_red,
 )
 from omnimarket.occ_contract_pin import canonical_ac_label
 
 # A part's name, its run and what it selects: a pass is remembered for exactly these.
 Part = tuple[str, Callable[[], list[Red]], Sequence[str]]
 # What the selection and the judging of a part mean; another one takes no earlier pass over.
-_SELECTION_VERSION = "selection-4"
+_SELECTION_VERSION = "selection-5"
 _NODES = "omnimarket.nodes."
 _RECORDED_READ_MODULE = (
     f"{_NODES}node_rsd_handover_check_effect.runtime_rsd_recorded_contract_read"
@@ -455,12 +464,8 @@ def plan_tests(
 _FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", re.MULTILINE)
 _NOT_FOUND = re.compile(r"^ERROR: not found: (.+)$", re.MULTILINE)
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-# A number that is not part of a name: a line number, a count, a duration.
-_NUMBER = re.compile(r"(?<![A-Za-z0-9_])\d+")
-# What differs between two runs of one failing assertion without being another assertion.
-_RUN_NOISE = re.compile(r"0x[0-9a-f]+|/[^\s'\"]*pytest-of-[^\s'\"]*")
-# The parts of a failure's text: a value that changes by the run stands between these.
-_TOKENS = re.compile(r"""([\s()\[\]{}<>'",=]+)""")
+# Where a finding stands, which moves with the lines above it; any other number is a finding.
+_LOCATION = re.compile(r"(\.[A-Za-z]{1,5}:|\bline )\d+(?::\d+)?")
 _RUN_PLUGIN = "rsd_run_facts"
 # A process that ended this way never read the tree through.
 _CRASHED = ("Traceback (most recent call last)", "No module named")
@@ -529,22 +534,6 @@ def _ran(case: ET.Element) -> bool:
     return skipped is None or skipped.get("type") == "pytest.xfail"
 
 
-def _only_the_run(here: str, there: str, here_again: str, there_again: str) -> bool:
-    """Whether every part in which two failure texts differ changes from run to run."""
-    head, base, head_2, base_2 = map(
-        _TOKENS.split, (here, there, here_again, there_again)
-    )
-    if len(head) != len(head_2) or len(base) != len(base_2):
-        # The shape of the text changes by the run, so the text decides nothing.
-        return True
-    if len(head) != len(base):
-        return False
-    return all(
-        h == b or h != h2 or b != b2
-        for h, b, h2, b2 in zip(head, base, head_2, base_2, strict=True)
-    )
-
-
 def new_findings(head: str, base: str, folders: Sequence[str]) -> tuple[str, ...]:
     """The head's lines the base does not show, counted: a second of a kind is new."""
     trees = sorted(filter(None, folders), key=len, reverse=True)
@@ -553,7 +542,7 @@ def new_findings(head: str, base: str, folders: Sequence[str]) -> tuple[str, ...
         text = _ANSI.sub("", line).strip()
         for tree in trees:
             text = text.replace(tree, "<tree>")
-        return _NUMBER.sub("#", text)
+        return _LOCATION.sub(r"\1#", drop_incidental(text))
 
     known = Counter(filter(None, map(plain, base.splitlines())))
     new: list[str] = []
@@ -711,7 +700,9 @@ class ChangeRuns:
                 else f"pytest exited {code} and named no failing test: "
                 f"{parts.runner.tail(output)}"
             )
-        reds, open_ = self._against_base(parts, files, failed, xml)
+        reds, open_ = self._against_base(
+            parts, files, failed, xml, bool(short) or code not in _COMPARABLE
+        )
         if short or code not in _COMPARABLE:
             open_.append(f"pytest exited {code}: {short or 'the run did not finish'}")
         if silent:
@@ -721,7 +712,12 @@ class ChangeRuns:
         return reds
 
     def _against_base(
-        self, parts: ChangeParts, files: Sequence[str], failed: list[str], xml: str
+        self,
+        parts: ChangeParts,
+        files: Sequence[str],
+        failed: list[str],
+        xml: str,
+        head_short: bool,
     ) -> tuple[list[Red], list[str]]:
         """The reds that are this change's, and what of the comparison did not complete."""
         with parts.lock:
@@ -743,7 +739,7 @@ class ChangeRuns:
         base_failed = set(_FAILED_TEST.findall(on_base))
         reds: list[Red] = []
         unconfirmed: list[str] = []
-        unlike: dict[str, tuple[str, str]] = {}
+        unlike: dict[str, tuple[FailureRead, FailureRead]] = {}
         for test in failed:
             file = test.split("::")[0]
             if file not in known:
@@ -758,99 +754,89 @@ class ChangeRuns:
                 unconfirmed.append(f"{test}: could not be collected on either tree")
             else:
                 here, there_ = (
-                    self._assertion(parts, report, test) for report in (xml, base_xml)
+                    self._read_failure(parts, report, test)
+                    for report in (xml, base_xml)
                 )
-                if here is None or there_ is None:
+                found = judge_same_red(here, there_)
+                if here is None or there_ is None or found is EnumSameRed.UNKNOWN:
                     unconfirmed.append(f"{test}: its failure text was not read")
-                elif here != there_:
+                elif found is EnumSameRed.RERUN:
                     unlike[test] = (here, there_)
+                elif found is EnumSameRed.NEW:
+                    reds.append(self._other_red(parts, xml, test))
+                elif head_short:
+                    unconfirmed.append(f"{test}: the head's run did not finish")
                 else:
                     parts.notes.append(
                         f"{test}: red on the base too, not this change's"
                     )
-        by_run, not_read = self._by_the_run(parts, files, there, unlike, xml, base_xml)
+        by_run, not_read = self._by_the_run(parts, files, there, unlike)
         unconfirmed += not_read
-        for test in unlike:
-            if test in by_run:
+        for test, found in by_run.items():
+            if found is EnumSameRed.NEW:
+                reds.append(self._other_red(parts, xml, test))
+            elif head_short:
+                unconfirmed.append(f"{test}: the head's run did not finish")
+            else:
                 parts.notes.append(f"{test}: red on the base too, not this change's")
-            elif not any(entry.startswith(f"{test}: ") for entry in not_read):
-                reds.append(
-                    Red(
-                        test,
-                        "fails here on another assertion than on the merge base\n"
-                        + self._own_text(parts, xml, test),
-                    )
-                )
         return reds, unconfirmed
+
+    def _other_red(self, parts: ChangeParts, xml: str, test: str) -> Red:
+        return Red(
+            test,
+            "fails here on another assertion than on the merge base\n"
+            + self._own_text(parts, xml, test),
+        )
 
     def _by_the_run(
         self,
         parts: ChangeParts,
         files: Sequence[str],
         there: Sequence[str],
-        unlike: Mapping[str, tuple[str, str]],
-        xml: str,
-        base_xml: str,
-    ) -> tuple[set[str], list[str]]:
-        """Of the reds whose two texts differ, those that differ only by the run.
+        unlike: Mapping[str, tuple[FailureRead, FailureRead]],
+    ) -> tuple[dict[str, EnumSameRed], list[str]]:
+        """The reds whose two texts differ, judged with a second run of each tree.
 
-        Such a red raised the same class on the same line of the test file, and a second run of
-        each tree shows that the parts that differ are parts that change from run to run.
+        Returns the ones judged same or new, and what of the others did not complete.
         """
-        asked = {
-            test
-            for test in unlike
-            if self._raised(xml, test) == self._raised(base_xml, test)
-        }
-        if not asked:
-            return set(), []
-        same: set[str] = set()
+        if not unlike:
+            return {}, []
+        judged: dict[str, EnumSameRed] = {}
         not_read: list[str] = []
         # A second run that raises settles nothing and must lose no red that needed none.
         try:
-            asked_files = {test.split("::")[0] for test in asked}
-            head_again = self._pytest(
+            asked_files = {test.split("::")[0] for test in unlike}
+            code, _, head_again, short = self._pytest(
                 parts,
                 [s for s in files if s.split("::")[0] in asked_files],
                 parts.runner.root,
                 parts.env,
-            )[2]
+            )
+            if short or code not in _COMPARABLE:
+                head_again = ""
             with parts.lock:
                 why, _, base_again = self._base_tests(
                     parts, [s for s in there if s.split("::")[0] in asked_files]
                 )
-            for test in unlike:
-                if test not in asked:
-                    continue
-                here, there_ = unlike[test]
-                here_again, there_again = (
-                    self._assertion(parts, report, test)
+            for test, (here, there_) in unlike.items():
+                again = [
+                    self._read_failure(parts, report, test)
                     for report in (head_again, base_again)
-                )
-                if here_again is None or there_again is None:
-                    not_read.append(
-                        f"{test}: {why or 'its failure text was not read a second time'}"
-                    )
-                elif _only_the_run(here, there_, here_again, there_again):
-                    same.add(test)
+                ]
+                found = judge_same_red(here, there_, *again, repeated=True)
+                if found in (EnumSameRed.SAME, EnumSameRed.NEW):
+                    judged[test] = found
+                else:
+                    said = why or "its failure text was not read a second time"
+                    not_read.append(f"{test}: {said}")
         except Exception as exc:
             said = (
                 str(exc)
                 if isinstance(exc, CannotCheckError)
                 else f"a checker raised {type(exc).__name__}: {exc}"
             )
-            return set(), [f"{test}: {said}" for test in unlike if test in asked]
-        return same, not_read
-
-    @staticmethod
-    def _raised(junit_xml: str, test_id: str) -> list[str]:
-        """The class and the test file's line of each thing this test raised."""
-        return [
-            prop.get("value") or ""
-            for case in (junit_cases(junit_xml, test_id) if junit_xml else ())
-            for prop in case.iter("property")
-            if prop.get("name") == _RAISED_PROPERTY
-        ]
+            return {}, [f"{test}: {said}" for test in unlike]
+        return judged, not_read
 
     def _base_tests(
         self, parts: ChangeParts, selectors: list[str]
@@ -875,20 +861,31 @@ class ChangeRuns:
         return "", output, xml
 
     @staticmethod
-    def _assertion(parts: ChangeParts, junit_xml: str, test_id: str) -> str | None:
-        """What one failing test found wrong, without what only names the run."""
+    def _read_failure(
+        parts: ChangeParts, junit_xml: str, test_id: str
+    ) -> FailureRead | None:
+        """What one failing test raised, where, and said; None when any of it is missing."""
+        cases = junit_cases(junit_xml, test_id) if junit_xml else []
         said = [
             problem.get("message") or ""
-            for case in (junit_cases(junit_xml, test_id) if junit_xml else ())
+            for case in cases
             for problem in case
             if problem.tag in ("failure", "error")
         ]
-        if not said:
+        recorded = [
+            (prop.get("name"), prop.get("value") or "")
+            for case in cases
+            for prop in case.iter("property")
+        ]
+        raised = [value for name, value in recorded if name == _RAISED_PROPERTY]
+        if not raised or not any(text.strip() for text in said):
             return None
-        text = "\n".join(said)
+        causes = [value for name, value in recorded if name == _CAUSES_PROPERTY]
+        place, message = "\n".join(raised), "\n".join(said + causes)
         for tree in (parts.scratch / "base", parts.runner.root):
-            text = text.replace(str(tree), "<tree>")
-        return _RUN_NOISE.sub("<run>", text)
+            place = place.replace(str(tree), "<tree>")
+            message = message.replace(str(tree), "<tree>")
+        return FailureRead(place, message)
 
     @staticmethod
     def _own_text(parts: ChangeParts, junit_xml: str, test_id: str) -> str:
@@ -929,6 +926,9 @@ class ChangeRuns:
                 *parts.checks.pytest_args,
                 # One file that cannot be imported must not keep every other test from running.
                 "--continue-on-collection-errors",
+                # A value the runner cuts out of a message cannot be compared.
+                "-o",
+                "verbosity_assertions=2",
                 f"--junitxml={report}",
             ],
             "tests",

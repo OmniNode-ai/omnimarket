@@ -13,6 +13,14 @@ description: >
   change adds, the tests the CI selector runs for every change, the tests listed for a changed path (the handler
   routing test for a changed node contract), the changed tests and the tests that
   name a changed file. CI runs the rest of its selection. A red the base shows too is not counted.
+  A red test is the merge base's red only when the runs of both sides finished and the raised class,
+  the place of the assertion (function and source text, so a moved line stays the same red) and the
+  message are there on both sides and equal once only memory addresses written "at 0x...", temporary
+  folders, measured durations and process numbers are taken out. Where two runs of one side differ,
+  only the text that changed between them is excused. Anything missing, a second run that did not
+  finish or raised otherwise, or a message the runner cut is unknown: CANNOT-CHECK with the test's
+  name, never inherited. A hook's or command's output line is excused only when the base prints it
+  too, with every number but a line position, a duration and a process number compared.
   An added evidence item whose pytest run also passes on the merge base with the change's test files
   is NOT-READY.
   A contract that names a file of clauses and planted faults also gets a clause-fault report, which

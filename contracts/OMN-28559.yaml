@@ -219,6 +219,18 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_uncompleted_reads.py -q --no-cov -n 0 -p no:randomly -k a_second_run
         cwd: .
+  - id: dod-omn28559-same-red
+    description: >-
+      A red is the merge base's red only when both runs finished and the class, the place of the assertion and
+      the message are equal but for named run-only parts; a red that cannot be shown the same is new or unknown,
+      and a changed number in a command's output is a new line.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_same_red.py -q --no-cov -n 0 -p no:randomly -k handover_same_red
+        cwd: .
   - id: dod-omn28559-ac9
     description: >-
       Every test file that the map or an edited node picks and that is not run is named with its recorded seconds, the
