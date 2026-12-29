@@ -29,6 +29,9 @@ from omnimarket.nodes.contract_topics import code_job_topic
 from omnimarket.nodes.node_projection_delegation_capability_map.handlers import (
     HandlerDelegationCapabilityMapWriter,
 )
+from omnimarket.nodes.node_projection_delegation_capability_map.handlers.code_job_count import (
+    INSERT_CODE_JOB,
+)
 from omnimarket.nodes.node_projection_delegation_capability_map.lab_run import (
     build_map_run,
 )
@@ -311,9 +314,35 @@ async def test_code_job_size_band_counts_once_per_event_on_real_postgres() -> No
         end=EnumCodeJobEnd.CUT_OFF,
         status=EnumCodeEditStatus.CUT_OFF,
     ).model_dump(mode="json") | {"_topic": code_job_topic("ended")}
-    async with _migrated_writer() as (writer, _):
+    other = uuid4()
+    async with _migrated_writer() as (writer, reader):
         first = await asyncio.to_thread(writer.handle, delivery)
         again = await asyncio.to_thread(writer.handle, delivery)
+        await reader.execute(
+            INSERT_CODE_JOB,
+            other,
+            "other-tenant-job",
+            "test-model",
+            "test-backend",
+            "S",
+            "passed",
+            "accepted",
+            100,
+            None,
+            1,
+            _OBSERVED,
+            tenant=str(other),
+        )
+        theirs = await reader.execute(
+            "SELECT tenant_id, correlation_id "
+            "FROM public.delegation_capability_code_jobs",
+            tenant=str(other),
+        )
+        replay = await asyncio.to_thread(writer.handle, delivery)
+    # The other tenant reads its own row and not the writer's; the writer's
+    # counts do not take in the other tenant's passed job of the same cell.
+    assert theirs == [{"tenant_id": other, "correlation_id": "other-tenant-job"}]
+    assert replay["counts"] == {"passed": 0, "failed": 0, "cut_off": 1}
     assert (first["rows_upserted"], again["rows_upserted"]) == (1, 0)
     assert first["size_band"] == "S"
     assert (
