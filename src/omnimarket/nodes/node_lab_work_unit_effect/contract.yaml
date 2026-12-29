@@ -141,6 +141,8 @@ published_events:
 # during the run. The count stays above 0: with 0 pytest puts no lock on its base
 # folder, and a pytest started by a test inside the suite removes it.
 test_run:
+  # All unit kinds use this path relative to the host account's home, even with a temporary HOME.
+  uv_python_install_dir: ".local/share/uv/python"
   pytest_addopts: "-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1"
   file_entry_budget_setting:
     folder: "/shared/lab_work/"
