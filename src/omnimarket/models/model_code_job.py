@@ -133,6 +133,9 @@ class ModelCodeLimitReading(BaseModel):
         description="Why the limit is unknown. store_not_declared: no store could be "
         "named, so nothing was asked; no_record: a store answered and holds none.",
     )
+    #: Both from the record the limit was read from, or neither. A reader built before OMN-28659 refuses them.
+    revision: int | None = Field(default=None, ge=0)
+    digest: str | None = Field(default=None, min_length=64, max_length=64)
 
     @model_validator(mode="after")
     def _validate_state(self) -> ModelCodeLimitReading:
@@ -141,6 +144,9 @@ class ModelCodeLimitReading(BaseModel):
             self.reason
         ):
             raise ValueError("a stored limit has a value; an unknown one has a reason")
+        given = self.revision is not None
+        if given != (self.digest is not None) or (given and not stored):
+            raise ValueError("revision and digest come together, on a stored limit")
         return self
 
 

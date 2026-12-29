@@ -1,0 +1,29 @@
+from __future__ import annotations
+
+from typing import Protocol
+
+from pydantic import BaseModel
+
+
+class TrayState(BaseModel):
+    stock: int
+    sold: int = 0
+
+
+class TrayEvent(BaseModel):
+    kind: str
+    amount: int
+
+
+class TrayStep(BaseModel):
+    state: TrayState
+    refused: bool
+    note: str
+
+
+class Tray(Protocol):
+    def apply(self, state: TrayState, event: TrayEvent) -> TrayStep:
+        """A "sell" moves the amount from stock to sold and is refused when the stock is smaller.
+        A "fill" adds the amount to stock. A negative amount or another kind is refused.
+        A refusal leaves the state."""
+        ...
