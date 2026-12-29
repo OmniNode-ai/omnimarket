@@ -6,8 +6,10 @@ title: "A second worker's lab reading of one requirement is stored with the hash
 summary: >-
   An effect refuses an incomplete reading, dates the reader's job from the work record and publishes it. One projection
   writes one row per delivery and publishes every stored row, and the closer reads the newest per ticket and label.
-  AC1 was delivered in omnibase_infra. AC4 stays open.
-delivers: [AC3]
+  A met reading carries a control that failed and takes its reader's start from the CLAIM of its own run; another payload
+  under a stored key is kept as a contradiction. AC1 was delivered in omnibase_infra. AC4 stays open.
+  A second worker accepted AC5 and AC6 by hash; the records are on the items that bind them.
+delivers: [AC5, AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +19,16 @@ requirements:
     acceptance:
       - id: AC3
         statement: "AC3: the same reading delivered twice adds one row and goes out again under the same key, every stored reading is on the snapshot topic, and the reader returns the newest reading per ticket and label whatever the order of arrival -- falsifier: `uv run pytest tests/nodes/node_projection_criterion_reading -q` in omnimarket fails at the merge base and passes on the change"
+  - id: req-omn28328-reading-control
+    statement: A met reading carries a failed control and dates its reader from its own run.
+    acceptance:
+      - id: AC5
+        statement: "AC5: a reading that says \"met\" carries the command and the line of a control that failed the same expectation and is otherwise kept as a refusal that blocks the requirement, \"not met\" and \"could not read\" are stored without a control and block too, and the reader's start is taken from the CLAIM of the run the reading names, a CLAIM of the same lane with another run being refused by name -- falsifier: `uv run pytest tests/nodes/node_criterion_reading_publish_effect -q -k control_and_own_run` in omnimarket fails at the merge base and passes on the change"
+  - id: req-omn28328-reading-contradiction
+    statement: Another payload under a key stays visible and an old row never counts as met.
+    acceptance:
+      - id: AC6
+        statement: "AC6: the same key with another content is kept as a visible contradiction that an old reading delivered again and a compacted topic do not remove and only a reading under a later key ends, the identical reading delivered again changes nothing, and a row stored before the control was kept stays readable, is marked as such and never counts as met -- falsifier: `uv run pytest tests/nodes/node_projection_criterion_reading -q -k contradiction_stays_visible` in omnimarket fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: Run the criterion reading projection tests.
@@ -38,7 +50,7 @@ dod_evidence:
   - id: dod-omn28328-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
-      projection writer's insert that skips a redelivery.
+      projection writer's insert that leaves a redelivery alone and marks another payload once.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC3]
@@ -47,13 +59,43 @@ dod_evidence:
         check_value: uv run pytest tests/nodes/node_projection_criterion_reading/test_golden_chain_criterion_reading_projection.py -q
         cwd: .
       - check_type: command
-        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_criterion_reading/handlers/handler_criterion_reading_writer.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'DO NOTHING RETURNING ticket_id' > /dev/null"
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_criterion_reading/handlers/handler_criterion_reading_writer.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -F 'WHERE kept.contradicted_by IS NULL' > /dev/null"
         cwd: .
+  - id: dod-omn28328-reading-control
+    description: A met reading needs a failed control, and the reader's start is the CLAIM of its own run.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_criterion_reading_publish_effect -q -k control_and_own_run
+        cwd: .
+    ac_bindings:
+      - label: AC5
+        criterion_hash: a04da3511bbf1f9baa7723136d24c095cdc1dd2465d2828fdeb5523c9fcd22d8
+        proposed_by: lane=q-rsd-readingproducer-0655
+        accepted_by: lane=q-rsd-producerreader2-1310
+        accepted_at: "2026-12-27T14:04:27Z"
+  - id: dod-omn28328-reading-contradiction
+    description: A second payload under a key stays visible and a row stored before the control never counts as met.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_projection_criterion_reading -q -k contradiction_stays_visible
+        cwd: .
+    ac_bindings:
+      - label: AC6
+        criterion_hash: 1fe5a091a25b0e2c7899669826b8252fc88929dcfc3a3e567881fbae1256c805
+        proposed_by: lane=q-rsd-readingproducer-0655
+        accepted_by: lane=q-rsd-producerreader2-1310
+        accepted_at: "2026-12-27T14:04:27Z"
   - id: dod-omn28328-reading-integration-proof
-    description: Run the projection tests at the pushed revision on a lab worker. It binds no criterion.
+    description: Run the publisher and projection tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28328 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_projection_criterion_reading -q --no-cov -n 0 -p no:randomly'
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28328 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_criterion_reading_publish_effect tests/nodes/node_projection_criterion_reading -q --no-cov -n 0 -p no:randomly'
         cwd: .

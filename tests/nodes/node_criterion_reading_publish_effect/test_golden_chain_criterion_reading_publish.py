@@ -25,7 +25,7 @@ pytestmark = pytest.mark.unit
 
 HASH = "a" * 64
 LANE = "q-second-worker"
-CLAIM = f"2026-12-26T10:00:00Z | CLAIM | lane={LANE} | ticket=OMN-1 | x"
+CLAIM = f"2026-12-26T10:00:00Z | CLAIM | lane={LANE} | ticket=OMN-1 | run=run-1 | x"
 
 
 class _Bus:
@@ -72,18 +72,18 @@ async def _record(
     return await record(request, _Ledger(*(rows or (CLAIM,))), bus, handler)
 
 
-async def test_the_event_carries_the_reader_start_of_its_first_row() -> None:
+async def test_the_event_carries_the_reader_start_of_its_runs_claim() -> None:
     bus = _Bus()
     await _record(
         bus,
         _request(),
         CLAIM.replace("10:00:00", "11:00:00"),
         f"2026-12-26T09:00:00Z | MSG | from={LANE} | to=x | y",
-        "2026-12-26T01:00:00Z | CLAIM | lane=someone-else | z",
+        "2026-12-26T01:00:00Z | CLAIM | lane=someone-else | run=run-1 | z",
     )
     assert bus.sent[0][0] == "onex.evt.omnimarket.criterion-reading-recorded.v1"
     event = json.loads(bus.sent[0][2])
-    assert event["reading"]["reader_started_at"].startswith("2026-12-26T09:00:00")
+    assert event["reading"]["reader_started_at"].startswith("2026-12-26T11:00:00")
     assert UUID(event["correlation_id"])
 
 

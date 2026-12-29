@@ -10,7 +10,9 @@ lifecycle: experimental
 description: >
   The one writer of omninode_internal.criterion_readings (OMN-28328). Each recorded reading is inserted once, keyed by
   ticket, criterion and the request that brought it in, and every stored row is published on the snapshot topic under
-  that key. The sprint closer reads that topic and takes the newest reading per ticket and label.
+  that key. Another payload under a stored key is kept in contradicted_by, which every later publication carries. The
+  sprint closer reads that topic and takes the newest reading per ticket and label. Install order: the readers of the
+  topic and this writer come first, then the publisher's setting send_control_fields is turned on.
 handler:
   module: omnimarket.nodes.node_projection_criterion_reading.handlers.handler_criterion_reading_writer
   class: CriterionReadingProjectionWriter
@@ -75,9 +77,14 @@ projection_api:
         - reader_started_at
         - projected_at
         - bound_check
+        - control_command
+        - control_line
+        - refusal
+        - contradicted_by
       json_columns:
         - revisions
         - expected
+        - contradicted_by
       order_by: "read_at DESC"
       freshness_column: projected_at
       cursor_column: correlation_id
