@@ -187,21 +187,24 @@ def test_the_parallel_limit_is_the_settings_stores(
 
 
 @pytest.mark.parametrize(
-    ("document", "named"),
+    ("document", "cause"),
     [
-        (None, "NodeOverlayNotFoundError"),
-        ({"max_parallel": 0}, "NodeOverlayError"),
-        ({}, "NodeOverlayError"),
+        (None, "the store holds no record of it"),
+        ({"max_parallel": 0}, "a value is missing or invalid"),
+        ({}, "a value is missing or invalid"),
     ],
 )
 def test_an_unread_limit_is_a_named_refusal_and_leases_nothing(
-    tmp_path: Path, document: dict[str, object] | None, named: str
+    tmp_path: Path, document: dict[str, object] | None, cause: str
 ) -> None:
     lab = _Pass(tmp_path, _line("q-1", 1))
     assert lab.run(_limits(document)) == 69
     detail = lab.kept()["refusal"]["detail"]
-    assert detail.startswith(f"{named}:")
-    assert "lane_queue_limits" in detail
+    assert detail.startswith(
+        "LimitsUnreadError: LIMITS_UNREAD: record=lane_queue_limits"
+    )
+    assert "max_parallel" in detail
+    assert detail.endswith(cause)
     assert lab.sent == []
     assert lab.queue.row("q-1") is None
 
@@ -213,9 +216,11 @@ def test_an_unanswered_store_is_a_named_refusal(tmp_path: Path) -> None:
 
     lab = _Pass(tmp_path, _line("q-1", 1))
     assert lab.run(_Down()) == 69
-    assert lab.kept()["refusal"]["detail"].startswith(
-        "NodeOverlayStoreUnansweredError:"
+    detail = lab.kept()["refusal"]["detail"]
+    assert detail.startswith(
+        "LimitsUnreadError: LIMITS_UNREAD: record=lane_queue_limits"
     )
+    assert "the settings store did not answer" in detail
     assert lab.sent == []
 
 

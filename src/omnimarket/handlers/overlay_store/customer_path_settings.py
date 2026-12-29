@@ -5,7 +5,8 @@
 A customer's install has no overlay clone and no overlay root, so a node on the customer path reads its settings here:
 the document it is handed, else the record of the injected store (the process's declared store when none is injected),
 else its own contract default. No overlay file, root or clone is opened. A store that does not answer refuses; a store
-that holds no record of the setting yields the default, or ``NodeOverlayNotFoundError`` when the caller has none.
+that holds no record of the setting yields the default, or ``NodeOverlayNotFoundError`` when the caller has none. With
+no store named, nothing was asked, and the refusal says that and not that a record is missing.
 """
 
 from __future__ import annotations
@@ -105,14 +106,20 @@ def load_store_setting[ModelT: BaseModel](
     missing_message: str | None = None,
 ) -> ModelT:
     """Validate an explicit document, else the store's document, else ``default``; open no file, root or clone."""
-    env = os.environ if environ is None else environ
     source = f"explicit setting {overlay_id}"
     raw: object | None = explicit
     if raw is None:
         chosen = (
-            store if store is not None else declared_store_from_inputs(overlay_id, env)
+            store
+            if store is not None
+            else declared_store_from_inputs(overlay_id, environ)
         )
-        raw = None if chosen is None else document_from_store(chosen, overlay_id)
+        if chosen is None:
+            missing_message = (
+                f"{overlay_id}: no settings store is named, so none was read"
+            )
+        else:
+            raw = document_from_store(chosen, overlay_id)
         source = f"settings store overlay {overlay_id}"
     if raw is None:
         if default is not None:

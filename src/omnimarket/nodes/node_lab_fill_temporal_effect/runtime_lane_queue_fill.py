@@ -60,6 +60,7 @@ from pydantic import ValidationError
 from omnimarket.handlers.floor_projection.integration_rows import (
     read_integration_publications,
 )
+from omnimarket.handlers.operating_limits import LimitsUnreadError, read_limits
 from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
@@ -344,8 +345,12 @@ def read_queue_limits(
     environ: Mapping[str, str],
     store: ProtocolOverlayStore | None = None,
 ) -> ModelLaneQueueLimits:
-    """The settings store's limits, with no default: an absent, bad or unanswering record is a named refusal."""
-    return load_store_setting(overlay_id, ModelLaneQueueLimits, environ, store=store)
+    """The settings store's limits, with no default: an absent, bad or unanswering record is a named refusal.
+
+    The store is the one given, else the one ``read_limits`` takes for this process: declared, else the lane's snapshot
+    of it. ``environ`` names none here (OMN-28340).
+    """
+    return read_limits(overlay_id, ModelLaneQueueLimits, store)
 
 
 def with_store_limits(
@@ -2471,7 +2476,7 @@ def run_verb(
         for each in exc.refused:
             sys.stderr.write(f"lane-queue REFUSED {each.reason}\n")
         return EXIT_LINE_REFUSED
-    except (LaneQueueInputError, NodeOverlayError) as exc:
+    except (LaneQueueInputError, LimitsUnreadError, NodeOverlayError) as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
     except LaneQueueError as exc:
