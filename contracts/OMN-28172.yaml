@@ -18,6 +18,8 @@ context:
       - label: AC19
         criterion_hash: "153486ebfcdbbaf51c904df612641f2399a3cfc101f04565eb8a24877d047777"
         proposed_by: "lane=q-absentbucket28172-1150"
+        accepted_by: "lane=q-rd9606-1550"
+        accepted_at: "2026-12-29T14:43:21Z"
 requirements:
   - id: req-omn28172-busy-runner-limit
     statement: A runner that is never idle for long still ends at its declared folder limits, and no job loses a file it uses.
