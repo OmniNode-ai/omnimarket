@@ -7724,6 +7724,7 @@
   "tests/unit/routing/test_north_mini_spread_omn17427.py": 6.23,
   "tests/unit/routing/test_omn16200_clean_install_defaults.py": 0.07,
   "tests/unit/routing/test_omn18676_overlay_binding_single_seam.py": 0.77,
+  "tests/unit/routing/test_omn18925_named_rung_shares.py": 3.0,
   "tests/unit/routing/test_omn19205_customer_local_refusal_names_a_local_remedy.py": 0.09,
   "tests/unit/routing/test_omn20326_ollama_contract_block.py": 0.23,
   "tests/unit/routing/test_omn20992_key_pool_selection.py": 0.17,

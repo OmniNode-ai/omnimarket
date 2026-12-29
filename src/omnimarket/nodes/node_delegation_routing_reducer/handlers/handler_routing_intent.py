@@ -11,12 +11,30 @@ machine that was away when it was routed is named in the decision's rationale.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 
 from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.delegation.wire import ModelRoutingIntent
 
+from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
+    load_bifrost_delegation_config,
+)
+from omnimarket.enums.enum_backend_placement_mode import EnumBackendPlacementMode
+from omnimarket.handlers.routing.backend_placement import (
+    ModelFallbackTierModel,
+    load_bound_bifrost_placements,
+    pick_spread_member,
+    spread_groups,
+    spread_weights,
+)
+from omnimarket.handlers.routing.input_exclusion import bounded_members
+from omnimarket.handlers.routing.routing_tiers_path import delegation_routing_block
+from omnimarket.handlers.routing.spread_load_snapshot import read_spread_load_snapshot
 from omnimarket.handlers.tenant_runtime_models import (
     container_tenant_runtime_models,
+)
+from omnimarket.inference.delegation_config_provenance import (
+    resolve_bifrost_path_binding,
 )
 from omnimarket.models.model_tenant_machine_model import (
     OWN_MACHINE_AWAY_MARKER,
@@ -25,12 +43,120 @@ from omnimarket.models.model_tenant_machine_model import (
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
 )
+from omnimarket.nodes.node_delegation_routing_reducer.models.model_tier_model import (
+    ModelTierModel,
+)
 from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider import (
     RoutingIntentDecider,
 )
 from omnimarket.protocols.protocol_user_runtime_models import (
     ProtocolTenantServedModels,
 )
+
+
+def shared_when_named() -> frozenset[str]:
+    """The backend ids this node's contract shares when a run names them."""
+    return frozenset(delegation_routing_block()["shared_when_named"])
+
+
+@dataclass(frozen=True)
+class _Served:
+    endpoint_url: str
+    model_name: str
+    max_tokens: int
+
+
+@dataclass(frozen=True)
+class _Rung:
+    name: str
+    models: tuple[ModelTierModel, ...]
+
+
+def member_for_named_rung(
+    named: str,
+    task_type: str,
+    spread_key: str | None,
+    prompt: str,
+    *,
+    tenant_id: str | None = None,
+    excluded_backend_refs: frozenset[str] = frozenset(),
+) -> str:
+    """``named``, or the server of the same model picked for it (OMN-18925).
+
+    The name is returned unchanged when the contract does not share it, the run
+    has no spread key, the name is excluded, or no spread peer or stand-in serves
+    its model. A peer that needs a credential or takes only a run that pins it is
+    never picked. Load is read only when there is a server to pick.
+    """
+    if (
+        spread_key is None
+        or named in excluded_backend_refs
+        or named not in shared_when_named()
+    ):
+        return named
+    binding = resolve_bifrost_path_binding()
+    backends = {
+        backend.backend_id: backend
+        for backend in load_bifrost_delegation_config(
+            config_path=binding.contract_path, overlay_path=binding.overlay_path
+        ).backends
+    }
+    served = backends.get(named)
+    if served is None:
+        return named
+    placed = load_bound_bifrost_placements()
+    peers = [
+        entry
+        for entry in placed
+        if named in entry.placement.fallback_for
+        and (backend := backends.get(entry.backend_id)) is not None
+        and backend.model_name == served.model_name
+        and backend.endpoint_url
+        and not backend.api_key_ref
+    ]
+    if not peers:
+        return named
+    selected = ModelTierModel(
+        id=served.model_name,
+        backend_ref=named,
+        max_context_tokens=max(p.placement.max_context_tokens for p in peers),
+        use_for=(task_type,),
+    )
+    members = [selected]
+    for entry in peers:
+        stands_in = entry.placement.mode is EnumBackendPlacementMode.FALLBACK
+        member = ModelFallbackTierModel if stands_in else ModelTierModel
+        members.append(
+            member(
+                **({"stands_in_for": named} if stands_in else {}),
+                id=served.model_name,
+                backend_ref=entry.backend_id,
+                max_context_tokens=entry.placement.max_context_tokens,
+                use_for=entry.placement.use_for or (task_type,),
+            )
+        )
+    fitting = bounded_members(
+        _Rung(peers[0].placement.tier, tuple(members)),
+        prompt,
+        {
+            ref: _Served(b.endpoint_url or "", b.model_name or "", b.max_tokens)
+            for ref, b in backends.items()
+        },
+    )
+    if selected not in fitting:
+        return named
+    return pick_spread_member(
+        selected,
+        fitting,
+        task_type,
+        len(prompt) // 4,
+        excluded_backend_refs,
+        spread_groups(placed),
+        spread_weights(placed),
+        spread_key,
+        routable=lambda _ref: True,
+        load=read_spread_load_snapshot(tenant_id=tenant_id),
+    ).backend_ref
 
 
 class HandlerRoutingIntent(RoutingIntentDecider):
@@ -50,7 +176,9 @@ class HandlerRoutingIntent(RoutingIntentDecider):
         """
         machine = await self._tenant_machine(intent.payload.tenant_id)
         # The decision reads its overlay, quota and secret stores with blocking clients.
-        decision = await asyncio.to_thread(self.decide, intent, tenant_machine=machine)
+        decision = await asyncio.to_thread(
+            self._decide_shared, intent, tenant_machine=machine
+        )
         if (
             machine is None
             and intent.payload.tenant_id
@@ -68,6 +196,41 @@ class HandlerRoutingIntent(RoutingIntentDecider):
                 )
         return decision
 
+    def _decide_shared(
+        self,
+        intent: ModelRoutingIntent,
+        *,
+        tenant_machine: ModelTenantMachineModel | None,
+    ) -> ModelRoutingDecision:
+        """The decision for a run, a shared backend it names picked by load first (OMN-18925)."""
+        named = intent.payload.backend_id
+        picked = (
+            member_for_named_rung(
+                named,
+                intent.payload.task_type,
+                str(intent.payload.correlation_id),
+                intent.payload.prompt,
+                tenant_id=intent.payload.tenant_id,
+                excluded_backend_refs=frozenset(
+                    getattr(intent, "excluded_backend_refs", ()) or ()
+                ),
+            )
+            if named
+            else named
+        )
+        if picked == named:
+            return self.decide(intent, tenant_machine=tenant_machine)
+        payload = intent.payload.model_copy(update={"backend_id": picked})
+        decision = self.decide(
+            intent.model_copy(update={"payload": payload}),
+            tenant_machine=tenant_machine,
+        )
+        said = (
+            f" Caller-named: backend_ref='{named}', taken by '{picked}', serving the "
+            "same model."
+        )
+        return decision.model_copy(update={"rationale": decision.rationale + said})
+
     async def _tenant_machine(
         self, tenant_id: str | None
     ) -> ModelTenantMachineModel | None:
@@ -82,4 +245,4 @@ class HandlerRoutingIntent(RoutingIntentDecider):
         )
 
 
-__all__ = ["HandlerRoutingIntent"]
+__all__ = ["HandlerRoutingIntent", "member_for_named_rung", "shared_when_named"]
