@@ -27,9 +27,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -70,25 +72,90 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     read_run_root_writable,
     tools_for_drain_and_lanes,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
+    _env as unit_environment,
+)
+
+#: Advertised beside ``disk-watermark:page`` when no volume past its mark holds a folder a unit writes (OMN-28167); the
+#: value names the needs and kinds that stay refused. Placement reads this prefix. It stays short: a longer
+#: ``disk-watermark-`` name matches the public boundary check's key pattern.
+_SPARE_TOOL_PREFIX = "disk-watermark-spare:"
 
 
-def _watermark_tools(host_name: str) -> tuple[str, ...]:
-    """The disk watermark pseudo-tools of this host's reading file: none below the page mark (or with no watermark deployed,
-    OMN-23390), else the page flag and one line per volume past its mark (OMN-28162)."""
+def _watermark(host_name: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The disk watermark pseudo-tools of this host's reading file and the mounts past their page mark: both empty below
+    the page mark (or with no watermark deployed, OMN-23390), else the page flag and one line per volume past its mark
+    (OMN-28162)."""
     from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
+        paged_volume_readings,
         read_level,
         read_paged_volumes,
     )
 
     if read_level(host_name) != "page":
-        return ()
-    return (
+        return (), ()
+    tools = (
         DISK_WATERMARK_PAGE_TOOL,
         *(
             f"{DISK_WATERMARK_VOLUME_TOOL_PREFIX}{line}"
             for line in read_paged_volumes(host_name)
         ),
     )
+    return tools, tuple(volume.path for volume in paged_volume_readings(host_name))
+
+
+def _served_work_root() -> Path | None:
+    """The ``--work-root`` this process was started with, the one its units run under; None for a process with none.
+    Read from the command line so any thread sees it; the installed serve unit always passes it."""
+    words = sys.argv
+    for index, word in enumerate(words):
+        name, joined, value = word.partition("=")
+        if name == "--work-root":
+            value = value if joined else "".join(words[index + 1 : index + 2])
+            return Path(value) if value else None
+    return None
+
+
+def _device_of(path: Path) -> int | None:
+    """The device ``path`` sits on, or that of its nearest existing parent; None when it cannot be read."""
+    for probe in (path, *path.parents):
+        try:
+            return os.stat(probe).st_dev
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+    return None
+
+
+def _spare_tool(
+    work_root: Path,
+    paged: tuple[str, ...],
+    environ: Mapping[str, str],
+    device_of: Callable[[Path], int | None],
+) -> str | None:
+    """The spare pseudo-tool when each mount in ``paged`` was read and holds no folder of the node contract's
+    ``disk_mark``; None refuses the whole host."""
+    rule = yaml.safe_load(CONTRACT_PATH.read_text())["disk_mark"]
+    home = environ.get("HOME")
+    if not paged or not home:
+        return None
+    folders = (
+        work_root,
+        *(work_root / name for name in rule["unit_work_folders"]),
+        *(Path(home) / name for name in rule["unit_home_folders"]),
+        *(Path(name) for name in rule["unit_fixed_folders"]),
+        *(
+            Path(v)
+            for name in rule["unit_folder_variables"]
+            if (v := environ.get(name))
+        ),
+    )
+    marked = {device_of(Path(path)) for path in paged}
+    written = {device_of(folder) for folder in folders}
+    if None in marked | written or marked & written:
+        return None
+    return _SPARE_TOOL_PREFIX + ",".join(rule["spare_excludes"])
 
 
 class HandlerHostCapacityAdvertiseEffect:
@@ -99,9 +166,13 @@ class HandlerHostCapacityAdvertiseEffect:
         reader: ProtocolHostReader | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         limits: Callable[[], ModelHostCapacityBars] = load_host_capacity_limits,
-        watermark: Callable[[str], tuple[str, ...]] = _watermark_tools,
+        watermark: Callable[
+            [str], tuple[tuple[str, ...], tuple[str, ...]]
+        ] = _watermark,
         run_root: Callable[[], Path] = default_run_root,
         registry_root: Callable[[], Path | None] = default_registry_root,
+        work_root: Callable[[], Path | None] = _served_work_root,
+        device_of: Callable[[Path], int | None] = _device_of,
     ) -> None:
         self._reader = reader or LocalHostReader()
         self._now = now
@@ -109,6 +180,9 @@ class HandlerHostCapacityAdvertiseEffect:
         self._watermark = watermark
         self._run_root = run_root
         self._registry_root = registry_root
+        # Where this process's units run (OMN-28167); a process that runs none never says a marked volume is clear of them.
+        self._work_root = work_root
+        self._device_of = device_of
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -125,7 +199,12 @@ class HandlerHostCapacityAdvertiseEffect:
         declared = load_lane_toolchain_table().advertised
         reading = self._reader.read(sorted({*request.tools, *declared}))
         tools = set(reading.tools)
-        tools.update(self._watermark(request.host_name))
+        mark, paged = self._watermark(request.host_name)
+        tools.update(mark)
+        if paged and (root := self._work_root()) is not None:
+            spare = _spare_tool(root, paged, unit_environment(), self._device_of)
+            if spare:
+                tools.add(spare)
         writable = read_run_root_writable(self._run_root())
         if writable is not None:
             tools.add(f"{RUN_ROOT_WRITABLE_TOOL_PREFIX}{str(writable).lower()}")

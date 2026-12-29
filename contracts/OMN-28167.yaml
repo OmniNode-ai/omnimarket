@@ -4,10 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC32: a host on battery stops itself by its own declared charge and runtime limits, read from the
-  settings store, and not by the low-battery flag of its UPS. It also delivers AC34: the net unit installer takes a GPU
-  power limit from the settings store over any number the units file carries.
-delivers: ["AC76"]
+  This change delivers AC130: a test unit that writes only to a volume under its disk mark is not refused because a
+  different volume of the host is over its mark.
+delivers: ["AC130"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -151,6 +150,11 @@ requirements:
     acceptance:
       - id: "AC76"
         statement: "AC76: isolated: a trim class on a root the archive consent names runs, and a class on that root that removes an entry without archiving is still refused -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_consent_omn28167.py -q --no-cov -p no:randomly in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-disk-mark-per-volume"
+    statement: "A volume past its disk mark refuses only the units that write to it."
+    acceptance:
+      - id: "AC130"
+        statement: "AC130: isolated: a test unit that writes only to a volume under its disk mark is not refused because a different volume of the host is over its mark -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect/test_disk_mark_volume_omn28167.py -q fails at the merge base, where one marked volume refuses the whole host, and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -407,4 +411,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_consent_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-disk-mark-per-volume"
+    description: >-
+      A host whose marked volume holds no unit folder takes a test unit; one whose work root, home or cache folder is on
+      the marked volume, whose volume cannot be read, or whose serve process says nothing is refused, as is a unit that
+      needs docker or claude. At the merge base the first is refused.
+    source: "manual"
+    binds_ac: ["AC130"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_work_unit_effect/test_disk_mark_volume_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."

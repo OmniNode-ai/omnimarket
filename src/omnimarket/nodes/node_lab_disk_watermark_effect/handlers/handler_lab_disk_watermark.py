@@ -257,20 +257,28 @@ def read_level(
     raise WatermarkRefusalError(f"{target} holds no level of ok, warn or page")
 
 
+def paged_volume_readings(
+    host_name: str, environ: Mapping[str, str] | None = None, home: Path | None = None
+) -> tuple[ModelVolumeReading, ...]:
+    """The volumes of the host's reading file that are past their page mark."""
+    found = _read_reading_file(host_name, environ, home)
+    if found is None:
+        return ()
+    listed = found[1].get("volumes")
+    readings = (
+        ModelVolumeReading.model_validate(item)
+        for item in (listed if isinstance(listed, list) else [])
+    )
+    return tuple(volume for volume in readings if volume.level == "page")
+
+
 def read_paged_volumes(
     host_name: str, environ: Mapping[str, str] | None = None, home: Path | None = None
 ) -> tuple[str, ...]:
     """One line per volume of the host's reading file that is past its page mark: the mount, what is free, what
     is needed to get back under the mark, and the setting that holds the mark (OMN-28162)."""
-    found = _read_reading_file(host_name, environ, home)
-    if found is None:
-        return ()
-    listed = found[1].get("volumes")
     lines: list[str] = []
-    for item in listed if isinstance(listed, list) else []:
-        volume = ModelVolumeReading.model_validate(item)
-        if volume.level != "page":
-            continue
+    for volume in paged_volume_readings(host_name, environ, home):
         total, over = volume.total_bytes, volume.used_percent - volume.page_percent
         lines.append(
             f"{volume.path} has {volume.free_bytes / _GIB:.1f} GiB free, {volume.used_percent:.1f}% used of "
