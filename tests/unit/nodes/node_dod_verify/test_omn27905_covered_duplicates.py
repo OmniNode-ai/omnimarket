@@ -42,6 +42,9 @@ from omnimarket.nodes.node_dod_verify.services import covered_verdicts
 from omnimarket.nodes.node_dod_verify.services.covered_verdicts import (
     COVERED_WINDOW_ENV,
 )
+from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
+    DISPATCH_BUDGET_MARKER,
+)
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
 )
@@ -298,3 +301,49 @@ def test_other_ticket_and_dry_run_and_other_audience_are_not_covered() -> None:
         "OMN-17427",
         "OMN-17427",
     ]
+
+
+def test_a_dispatch_budget_deferral_is_kept_beside_any_other_cause() -> None:
+    """OMN-27905: the production deferral carries the dispatch-budget marker.
+
+    It makes the verdict UNRESOLVED, and on the recorded ticket a dirty product clone refuses four
+    more checks. The repeat would still spend the same budget, so it is answered from the verdict.
+    """
+    deferred = ModelEvidenceCheckResult(
+        evidence_id="dod-1",
+        description="a check the dispatch budget did not start",
+        status=EnumEvidenceCheckStatus.SKIPPED,
+        message=f"{DISPATCH_BUDGET_MARKER} the budget was spent",
+        unverifiable_cause=EnumEvidenceUnverifiableCause.CHECK_BUDGET_EXCEEDED,
+    )
+    dirty = ModelEvidenceCheckResult(
+        evidence_id="dod-2",
+        description="a check whose product clone reads dirty",
+        status=EnumEvidenceCheckStatus.SKIPPED,
+        message="product clone is dirty",
+        unverifiable_cause=EnumEvidenceUnverifiableCause.PRODUCT_CLONE_FRESHNESS_UNKNOWN,
+    )
+
+    class _Deferred(_Collector):
+        def collect(
+            self,
+            ticket_id: str,
+            contract_path: str | None = None,
+            execution_audience: EnumDodVerifyExecutionAudience = (
+                EnumDodVerifyExecutionAudience.HOSTED
+            ),
+        ) -> list[ModelEvidenceCheckResult]:
+            type(self).collected.append(ticket_id)
+            return [deferred, dirty]
+
+    class _DeferredHandler(HandlerDodVerify):
+        def _make_collector(self) -> EvidenceCollector:
+            return _Deferred()
+
+    first = _DeferredHandler()._handle_typed(_command("OMN-17427"))
+    second = _DeferredHandler()._handle_typed(_command("OMN-17427"))
+
+    assert first.status is EnumDodVerifyStatus.UNRESOLVED
+    assert _Collector.collected == ["OMN-17427"]
+    assert second.status is first.status
+    assert second.checks == first.checks
