@@ -7,10 +7,7 @@ summary: A compute node judges each changed file that can hold code against its 
   outside a handler; an effect node reads the change from git. omnimarket runs both in a job CI Summary needs and as a check-only
   hook. The criteria for the other two repositories and the hosted refusal stay open.
 delivers:
-- AC1
-- AC2
-- AC3
-- AC6
+- AC22
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -44,6 +41,10 @@ context:
     - label: AC6
       criterion_hash: c122521bba009cd32d8c9e7976f511d0ffa21c211798bd409829577bd09ff1b7
       proposed_by: lane=canonratchet-1715
+    dod-omn28642-contract-read-place:
+    - label: AC22
+      criterion_hash: d3adfbe904e6ec8fec1cac8175040066b91d5495f5633c5a644ab57fcf1c1134
+      proposed_by: lane=q-gateplace28642-1640
 requirements:
 - id: req-omn28642-canonical-architecture
   statement: New logic outside a node's handlers is refused before it merges.
@@ -61,6 +62,9 @@ requirements:
   - id: AC6
     statement: 'AC6: the same node answers, per week, how many repairs touched a node and how many of them stayed in handlers,
       contracts and models'
+  - id: AC22
+    statement: 'AC22: for a handler that reads its contract, the findings name one placement that the architecture ratchet,
+      the handler injection check, the file shape check and the node shape check all accept'
 - id: req-omn28642-still-open
   statement: 'Not delivered by this change and still open on the ticket: criteria four and five, the same check in the other
     two repositories, and criterion seven, the refusal seen in a hosted run.'
@@ -149,6 +153,17 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute -q --no-cov -n 0 -p no:randomly
       -k repair_share
+    cwd: .
+- id: dod-omn28642-contract-read-place
+  description: For a refused contract read, the placement the refusal names is run through all four checks.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC22
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute/test_contract_read_placement.py
+      -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn28642-deploy-head-content
   description: 'Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries
