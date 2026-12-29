@@ -133,12 +133,18 @@ def test_bound_evidence_still_passes(
 class _Github:
     """Answers the open step's reads; the pull request POST is recorded."""
 
-    def __init__(self, repo: str, head: dict[str, object]) -> None:
+    def __init__(
+        self,
+        repo: str,
+        head: dict[str, object],
+        base: dict[str, object] | None = None,
+    ) -> None:
         self.repo, self.head, self.created = repo, head, 0
+        self.base = AT_BASE if base is None else base
 
     async def send(self, request: ModelGithubHttpRequest) -> ModelGithubHttpResponse:
         path = f"/repos/{self.repo}/contents/contracts/{TICKET}.yaml"
-        contracts = {f"{path}?ref={SHA}": self.head, f"{path}?ref=dev": AT_BASE}
+        contracts = {f"{path}?ref={SHA}": self.head, f"{path}?ref=dev": self.base}
         if request == open_pulls_for_head_request(self.repo, "lane"):
             return _ok({"value": []})
         if request == git_ref_request(self.repo, "lane"):

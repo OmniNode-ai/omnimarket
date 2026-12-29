@@ -14,6 +14,10 @@ per item: a diff whose new or changed items bind nothing that runs hosted (every
 bound but scoped ``local_done_gate``) is refused as a whole, naming the item ids and the listed
 criterion labels (OMN-19998).
 
+One change is accepted although its new items bind nothing (OMN-28192): its only evidence change is
+``supersedes_ac_binding`` entries that pass the retirement rules, for labels the live ticket does not
+carry. The handler reads nothing: the caller passes the ticket text it read, and none refuses.
+
 The result also names every judged entry with one answer taken from the branch that decided it
 (OMN-28620); the violations are unchanged by it.
 
@@ -29,6 +33,7 @@ from collections.abc import Callable
 from typing import Any
 
 import yaml
+from omnibase_core.utils.util_safe_yaml_loader import load_yaml_mapping_no_duplicates
 
 from omnimarket.models.model_binds_entry_answer import (
     EnumBindsAnswer,
@@ -38,11 +43,84 @@ from omnimarket.nodes.node_dod_evidence_binds_check_compute.models.model_binds_c
     ModelBindsCheckRequest,
     ModelBindsCheckResult,
 )
+from omnimarket.nodes.node_dod_verify.models.model_ac_binding_retirement import (
+    ModelAcBindingRetirement,
+)
+from omnimarket.nodes.node_dod_verify.services.ac_binding_retirements import (
+    resolve_retirements,
+)
 from omnimarket.nodes.node_dod_verify.services.scoped_item_binding import (
     scoped_item_binding_violation,
 )
+from omnimarket.occ_contract_pin import canonical_ac_label, criteria_by_label
 
 _UNBOUND_SCOPE = "local_done_gate"
+_ENTRIES = "supersedes_ac_binding"
+
+
+def _added_entries(
+    head_items: list[Any], base_items: list[Any]
+) -> list[tuple[str, Any]] | None:
+    """The (carrier id, entry) pairs a change adds, or None when it changes any other evidence."""
+    if not all(isinstance(i, dict) for i in (*head_items, *base_items)):
+        return None
+    base = {i.get("id"): i for i in base_items}
+    head_ids = [i.get("id") for i in head_items]
+    if len(set(head_ids)) != len(head_ids) or not set(base) <= set(head_ids):
+        return None
+    added: list[tuple[str, Any]] = []
+    for item in head_items:
+        old = base.get(item.get("id"))
+        if old == item:
+            continue
+        entries = item.get(_ENTRIES)
+        kept = (old or {}).get(_ENTRIES) or []
+        if not isinstance(entries, list) or entries[: len(kept)] != kept:
+            return None
+        if old is None:
+            if item.get("binds_ac") or item.get("ac_bindings"):
+                return None
+        elif {**item, _ENTRIES: None} != {**old, _ENTRIES: None}:
+            return None
+        added.extend((str(item.get("id")), entry) for entry in entries[len(kept) :])
+    return added
+
+
+def withdrawal_only_contract(
+    head_text: str,
+    base_text: str | None,
+    read_ticket_text: Callable[[], str | None],
+) -> bool:
+    """Whether the change only withdraws claims the live ticket does not carry."""
+    if base_text is None:
+        return False
+    try:
+        head = load_yaml_mapping_no_duplicates(head_text, source="contract")
+        base = load_yaml_mapping_no_duplicates(base_text, source="base contract")
+    except (yaml.YAMLError, ValueError):
+        return False
+    items = head.get("dod_evidence")
+    base_items = base.get("dod_evidence")
+    if not isinstance(items, list) or not isinstance(base_items, list):
+        return False
+    added = _added_entries(items, base_items)
+    if not added:
+        return False
+    resolution = resolve_retirements(items)
+    passing = (*resolution.applied, *resolution.retired_if_absent)
+    labels: set[str] = set()
+    for carrier, raw in added:
+        try:
+            entry = ModelAcBindingRetirement.model_validate(
+                {**raw, "carried_by": carrier}
+            )
+        except (TypeError, ValueError):
+            return False
+        if entry not in passing:
+            return False
+        labels.add(canonical_ac_label(entry.label))
+    description = read_ticket_text()
+    return description is not None and not labels & set(criteria_by_label(description))
 
 
 def _load(text: str | None) -> dict[str, Any]:
@@ -109,6 +187,18 @@ class HandlerDodEvidenceBindsCheck:
         answers: list[EnumBindsAnswer | None] = []
         probes: list[bool] = []
         hosted_bound = False
+        if withdrawal_only_contract(
+            request.head_text, request.base_text, lambda: request.ticket_text
+        ):
+            return ModelBindsCheckResult(
+                judged=tuple(
+                    ModelBindsEntryAnswer(
+                        item_id=str(item.get("id")), answer=EnumBindsAnswer.GOOD
+                    )
+                    for item in head["dod_evidence"]
+                    if base_items.get(item.get("id")) != item
+                )
+            )
         for item in head.get("dod_evidence") or []:
             if not isinstance(item, dict):
                 continue

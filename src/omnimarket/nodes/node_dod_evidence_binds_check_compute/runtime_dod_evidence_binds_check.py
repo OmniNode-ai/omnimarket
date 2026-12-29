@@ -27,6 +27,9 @@ from omnimarket.nodes.node_dod_evidence_binds_check_compute.handlers.handler_dod
 from omnimarket.nodes.node_dod_evidence_binds_check_compute.models.model_binds_check import (
     ModelBindsCheckRequest,
 )
+from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
+    live_ticket_text,
+)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -34,22 +37,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--base-ref", required=True)
     parser.add_argument("--root", default=".")
     parser.add_argument("paths", nargs="*")
-    args = parser.parse_args(None if argv is None else list(argv))
+    args = parser.parse_args(argv)
     root = Path(args.root)
-    rels = args.paths
     base_ref = effective_base(root, args.base_ref)
-    if not rels:
-        rels = changed_contracts(root, base_ref)
+    rels = args.paths or changed_contracts(root, base_ref)
     handler = HandlerDodEvidenceBindsCheck()
     failed = 0
     for rel in rels:
         path = root / rel
         if not path.is_file():
             continue
+        head = read_file(path)
         result = handler.handle(
             ModelBindsCheckRequest(
-                head_text=read_file(path),
+                head_text=head,
                 base_text=git_show(root, base_ref, rel),
+                ticket_text=live_ticket_text(path.stem, head),
             )
         )
         for msg in result.violations:

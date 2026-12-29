@@ -95,6 +95,7 @@ Rules this handler enforces:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -1422,7 +1423,9 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
             if text is not None and (gated or needs_base_contract(text))
             else None
         )
-        failure = contract_prerequisite(
+        # Off the loop: a withdrawal-only change reads the live ticket over the bus.
+        failure = await asyncio.to_thread(
+            contract_prerequisite,
             ticket,
             text,
             base_text=base_text,

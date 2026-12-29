@@ -7,7 +7,7 @@ summary: >-
   contract_prerequisite, the one function the pre-push check and onex scm pr-create call, refuses a contract whose new
   or changed evidence items bind no acceptance criterion, in the hosted check's own words and with the remedy. pr-create
   reads the base contract in every gated repository. AC4 is a reading on the dev lane after the merge.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +22,8 @@ requirements:
         statement: "AC2: a contract with one own bound item beside an unbound item, and a contract new to the repository that binds its criterion, still pass -- falsifier: uv run pytest tests/ci/test_pr_create_own_evidence_bound_omn28192.py -q -k still_passes"
       - id: "AC3"
         statement: "AC3: pr-create reads the base contract in every gated repository, so an item a pull request adds unbound to an existing contract is refused in the five oldest repositories too (recorded from omnibase_core#2461), while a pin-only pull request that carries its contract unchanged still opens there -- falsifier: uv run pytest tests/ci/test_pr_create_own_evidence_bound_omn28192.py -q -k known_gated_repository fails at the merge base"
+      - id: "AC5"
+        statement: "AC5: isolated: a change whose only evidence change is supersedes_ac_binding entries that pass the existing retirement rules, for labels the live ticket does not carry, with a test that fails at the merge base, is accepted by the authoring checks; the same change withdrawing a label the ticket carries, or adding or altering any other binding, is refused as before; and the zero bound checks refusal of a partial change names appending the criterion that change does prove -- falsifier: uv run pytest tests -q -k withdrawal_only_contract fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -65,4 +67,24 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28192 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_pr_create_own_evidence_bound_omn28192.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28192-withdrawal-only-contract"
+    description: >-
+      A change that only withdraws claims the live ticket does not carry is accepted by the open step and the commit
+      check; a carried label, an unread ticket or any other binding change is answered as before.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_withdrawal_only_contract_omn28192.py -q --no-cov -p no:randomly -k withdrawal_only_contract"
+        cwd: "."
+  - id: "dod-omn28192-withdrawal-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the withdrawal test file runs through the lab work unit. It binds no
+      acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28192 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_withdrawal_only_contract_omn28192.py -q --no-cov -p no:randomly"
         cwd: "."

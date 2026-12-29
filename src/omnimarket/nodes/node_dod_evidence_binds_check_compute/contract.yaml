@@ -16,6 +16,10 @@ description: >-
   contract lists. An item is judged when it is absent from the base version of its contract or
   differs from the base item with the same id; it is refused when binds_ac is empty or names a
   label no requirements acceptance id lists. An item scoped local_done_gate is unbound by design.
+  A change whose only evidence change is supersedes_ac_binding entries that pass the retirement
+  rules, for labels the live ticket does not carry, is accepted against the ticket text in the
+  request; the command reads it over the bus with node_dod_verify's ticket_read declaration, and
+  an unread ticket refuses.
   The pre-commit hook and the required lint job run the command.
 input_model:
   name: "ModelBindsCheckRequest"
@@ -31,6 +35,7 @@ handler:
   input_model: "omnimarket.nodes.node_dod_evidence_binds_check_compute.models.model_binds_check.ModelBindsCheckRequest"
   output_model: "omnimarket.nodes.node_dod_evidence_binds_check_compute.models.model_binds_check.ModelBindsCheckResult"
 dependency_ownership:
+  ticket_text: "Owned by the command entry point, which reads the ticket only for a contract that carries supersedes_ac_binding."
   contract_text: "Owned by the command entry point, which reads the contract file and its base version through git."
 event_bus:
   subscribe_topics: []
