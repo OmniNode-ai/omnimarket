@@ -1024,7 +1024,7 @@ def _second_run(
             return run(parts, tests, tree, env)
 
         monkeypatch.setattr(handler_module.ChangeRuns, "_pytest", staticmethod(raises))
-    return _check(root, policy=_policy(time_limit_s=30.0) if sleeps else None)
+    return _check(root, policy=_policy(time_limit_s=20.0) if sleeps else None)
 
 
 @pytest.mark.parametrize("nth", list(SECOND_RUNS.values()), ids=list(SECOND_RUNS))
