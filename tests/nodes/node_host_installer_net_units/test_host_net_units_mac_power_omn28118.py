@@ -191,3 +191,47 @@ def test_a_mac_unit_is_refused_on_a_linux_host(overlay: Path) -> None:
     result = run(mac, overlay, "mac-stay-awake", "install", system="Linux")
     assert result.status == "refused"
     assert mac.calls == []
+
+
+def test_uninstall_of_mac_stay_awake_sets_disablesleep_back_to_zero(
+    overlay: Path,
+) -> None:
+    mac = FakeMac({"SleepDisabled": 0})
+    run(mac, overlay, "mac-stay-awake", "install")
+    result = run(mac, overlay, "mac-stay-awake", "uninstall")
+    assert result.status == "success"
+    assert mac.writes == [["disablesleep", "1"], ["disablesleep", "0"]]
+    assert mac.reported["SleepDisabled"] == 0
+
+
+def test_failed_power_settings_read_fails_uninstall_without_a_write(
+    overlay: Path,
+) -> None:
+    class BrokenReadMac(FakeMac):
+        def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+            if argv[-1] == "-g":
+                return subprocess.CompletedProcess(argv, 1, "", "read broke\n")
+            return super().__call__(argv)
+
+    mac = BrokenReadMac({"SleepDisabled": 1})
+    result = run(mac, overlay, "mac-stay-awake", "uninstall")
+    assert result.status == "failure"
+    assert "power settings unreadable" in result.stderr
+    assert mac.writes == []
+
+
+def test_linux_file_kind_declared_for_mac_is_refused_without_a_call(
+    overlay: Path,
+) -> None:
+    path = overlay / "units.yaml"
+    document = yaml.safe_load(path.read_text())
+    document["units"]["linux-kind"] = {
+        "kind": "sshd-dropin",
+        "platform": "darwin",
+        "hosts": ["mac-a"],
+    }
+    path.write_text(yaml.safe_dump(document))
+    mac = FakeMac({"SleepDisabled": 0})
+    result = run(mac, overlay, "linux-kind", "install")
+    assert (result.status, result.reason) == ("refused", "kind-not-supported")
+    assert mac.calls == []
