@@ -22,14 +22,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import yaml
 from pydantic import ValidationError
 
-from omnimarket.handlers.node_overlay_reader import (
-    NodeOverlayError,
-    load_structured_overlay,
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.nodes.node_host_retention_effect.container.container_host_retention import (
+    HOST_RETENTION_SERVICES,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_cold_store import (
     ColdStoreIO,
@@ -54,7 +54,6 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_superseded import (
     FolderChecks,
     run_superseded,
-    superseded_folders,
     superseded_refusals,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_trim import (
@@ -83,6 +82,16 @@ from omnimarket.nodes.node_host_retention_effect.models.model_host_retention imp
     ModelUvCache,
     ModelUvFreeDiskRule,
 )
+from omnimarket.nodes.node_host_retention_effect.models.model_host_retention_settings import (
+    ModelHostRetentionSettingsRequest,
+)
+from omnimarket.nodes.node_host_retention_effect.models.model_host_retention_settings import (
+    RefusalError as RefusalError,
+)
+from omnimarket.nodes.node_host_retention_effect.protocols.protocol_host_retention_settings import (
+    SETTINGS_PROTOCOL,
+    ProtocolHostRetentionSettings,
+)
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_file_retention import (
     load_file_policy,
 )
@@ -96,7 +105,11 @@ from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention
 )
 
 NODE_NAME = "node_host_retention_effect"
-OVERLAY_ENV = "ONEX_HOST_RETENTION_OVERLAY"
+if TYPE_CHECKING:
+    from types import SimpleNamespace
+
+    from omnibase_core.container import ModelONEXContainer
+
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 
 _RUNNER_ID = re.compile(r"[A-Za-z0-9_-]+")
@@ -105,10 +118,6 @@ PRE_COMMIT_INDEX = "db.db"
 _monotonic = time.monotonic
 _sleep = time.sleep
 UV_CACHE = "uv_cache"
-
-
-class RefusalError(Exception):
-    """The overlay or contract declares something unsafe; nothing was read or removed."""
 
 
 def load_contract(contract_path: Path = CONTRACT_PATH) -> dict[str, Any]:
@@ -121,27 +130,6 @@ def load_contract(contract_path: Path = CONTRACT_PATH) -> dict[str, Any]:
 def load_bounds(contract_path: Path = CONTRACT_PATH) -> ModelRetentionBounds:
     return ModelRetentionBounds.model_validate(
         load_contract(contract_path)["retention_bounds"]
-    )
-
-
-def load_overlay(overlay_file: str = "") -> ModelHostRetentionOverlay:
-    """Read the deployment overlay: the pinned file, else the environment pin, else the overlay roots."""
-    if overlay_file:
-        try:
-            document = yaml.safe_load(Path(overlay_file).read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, yaml.YAMLError) as exc:
-            raise RefusalError(
-                f"overlay {overlay_file} is unreadable ({describe_error(exc)})"
-            ) from None
-        if not isinstance(document, dict):
-            raise RefusalError(
-                f"overlay {overlay_file} must be a mapping, so no other overlay source is tried"
-            )
-        return load_structured_overlay(
-            NODE_NAME, ModelHostRetentionOverlay, explicit=document
-        )
-    return load_structured_overlay(
-        NODE_NAME, ModelHostRetentionOverlay, file_env=OVERLAY_ENV
     )
 
 
@@ -1244,24 +1232,12 @@ def _disk_readings(
     return tuple(seen.values())
 
 
-def _declared_paths(row: ModelHostRetention) -> list[str]:
-    paths = [age.root for age in row.age_classes]
-    for group in row.runner_groups:
-        for mount in group.mounts:
-            paths.extend(mount.host_root_template.format(id=i) for i in group.ids)
-    paths.extend(cache.path for cache in row.uv_caches)
-    if row.cold_store is not None and row.cold_store.archive_target is not None:
-        paths.append(row.cold_store.archive_target)
-    for old in row.superseded_caches:
-        paths.extend(superseded_folders(old))
-    return paths
-
-
 class HandlerHostRetention:
     """``handle(request) -> result``: read the overlay row of the host and run one pass."""
 
     def __init__(
         self,
+        container: ModelONEXContainer | SimpleNamespace = HOST_RETENTION_SERVICES,
         *,
         now: Callable[[], float] = time.time,
         references: Callable[[], ProcessReferences | None] = read_references_portable,
@@ -1270,6 +1246,7 @@ class HandlerHostRetention:
         clock: Callable[[], float] = time.monotonic,
         cold_store_io: ColdStoreIO | None = None,
     ) -> None:
+        self._container = container
         self.cold_store_io = cold_store_io
         self.clock = clock
         self.on_removed: Callable[[str, str, int], None] | None = None
@@ -1277,6 +1254,17 @@ class HandlerHostRetention:
         self.references = references
         self.ports = ports
         self.uid = uid if uid is not None else os.getuid()
+
+    @property
+    def _settings(self) -> ProtocolHostRetentionSettings:
+        settings: ProtocolHostRetentionSettings = self._container.get_service(
+            SETTINGS_PROTOCOL
+        )
+        return settings
+
+    def _declared_paths(self, row: ModelHostRetention) -> list[str]:
+        request = ModelHostRetentionSettingsRequest(declared_paths_of=row)
+        return list(self._settings.handle(request).declared_paths)
 
     def _held_now(self, root: Path) -> set[str] | None:
         """The names under ``root`` a live process names at this moment, or None when the table is unreadable."""
@@ -1296,7 +1284,12 @@ class HandlerHostRetention:
     def handle(self, request: ModelHostRetentionRequest) -> ModelHostRetentionResult:
         try:
             bounds = load_bounds()
-            row = host_row(load_overlay(request.overlay_file), request.host_name)
+            read = self._settings.handle(
+                ModelHostRetentionSettingsRequest(overlay_file=request.overlay_file)
+            )
+            row = host_row(
+                cast(ModelHostRetentionOverlay, read.overlay), request.host_name
+            )
             refusals = validate_declarations(
                 row,
                 bounds,
@@ -1319,7 +1312,7 @@ class HandlerHostRetention:
         if request.class_budget_seconds > 0:
             total_deadline = self.clock() + request.class_budget_seconds
             out.deadline = total_deadline
-        before = _disk_readings(_declared_paths(row), ports)
+        before = _disk_readings(self._declared_paths(row), ports)
         now = self.now()
         unreadable = 0
         age_classes = [
@@ -1527,7 +1520,7 @@ class HandlerHostRetention:
                 kept=tuple(out.kept),
                 totals=totals,
                 disk_before=before,
-                disk_after=_disk_readings(_declared_paths(row), ports),
+                disk_after=_disk_readings(self._declared_paths(row), ports),
                 errors=tuple(out.errors),
                 absent=tuple(dict.fromkeys(out.absent)),
                 error_details=tuple(out.error_details),
@@ -1544,7 +1537,7 @@ class HandlerHostRetention:
             disk_before=before,
             disk_after=()
             if request.dry_run
-            else _disk_readings(_declared_paths(row), ports),
+            else _disk_readings(self._declared_paths(row), ports),
             errors=tuple(out.errors),
             absent=tuple(dict.fromkeys(out.absent)),
             error_details=tuple(out.error_details),
