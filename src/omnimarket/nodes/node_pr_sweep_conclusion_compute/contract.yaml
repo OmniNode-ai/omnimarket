@@ -20,6 +20,11 @@ output_model:
   name: "ModelPrSweepConclusionResult"
   module: "omnimarket.nodes.node_pr_sweep_conclusion_compute.models.model_pr_sweep_conclusion"
   description: "One conclusion per candidate, in candidate order, and the totals over all rounds so far."
+handler:
+  module: "omnimarket.nodes.node_pr_sweep_conclusion_compute.handlers.handler_pr_sweep_conclusion"
+  class: "HandlerPrSweepConclusion"
+  input_model: "omnimarket.nodes.node_pr_sweep_conclusion_compute.models.model_pr_sweep_conclusion.ModelPrSweepConclusionRequest"
+  output_model: "omnimarket.nodes.node_pr_sweep_conclusion_compute.models.model_pr_sweep_conclusion.ModelPrSweepConclusionResult"
 handler_routing:
   routing_strategy: "operation_match"
   handlers:
