@@ -17,6 +17,8 @@ context:
       - label: AC1
         criterion_hash: "sha256:fb16180229ce4b650a197309545266767d959c81fbdf129bb1e06e6b80e24e57"
         proposed_by: lane=q-crit9550-0130
+        accepted_by: lane=q-rd9550-0325
+        accepted_at: "2026-12-29T04:22:37Z"
 requirements:
   - id: req-omn28705-second-process-bounded
     statement: The second process that the cut-history fixture plants does not start itself again.
