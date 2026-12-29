@@ -110,6 +110,14 @@ def test_the_offset_names_the_disclaimer_and_not_the_report() -> None:
     assert "not verified@offset" not in reason
 
 
+def test_an_omitted_writer_is_shared_by_both_phrases() -> None:
+    reason = _check_accurate("Not sure what is needed and cannot verify it.")
+    assert reason is not None
+    assert "not sure@offset" in reason
+    assert "cannot verify@offset" in reason
+    assert _check_accurate("The runner is old and cannot verify it.") is None
+
+
 def test_a_typographic_apostrophe_is_the_same_disclaimer() -> None:
     assert _check_accurate("I couldn\u2019t verify the count.") is not None
 

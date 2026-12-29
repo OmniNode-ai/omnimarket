@@ -101,7 +101,11 @@ _NO_SUBJECT_RE = re.compile(
 # A sentence that opens on the writer or the answer, so a later "and is
 # unverified" inherits that subject.
 _SELF_OPENING_RE = re.compile(
-    _NO_SUBJECT + r"(?:(?:i|we)\b|(?:this|these)\s+(?:is|are|was|were|has|have|may|"
+    _NO_SUBJECT
+    # "Not sure and cannot verify": the omitted writer is shared.
+    + r"(?:(?:not sure|cannot verify|can't verify|unable to verify|could not verify|"
+    r"couldn't verify)\b|"
+    + r"(?:i|we)\b|(?:this|these)\s+(?:is|are|was|were|has|have|may|"
     r"might|can|could)\b|(?:this|these)\s+" + _ANSWER_NOUNS + r"\b)"
 )
 _SHARED_SUBJECT_RE = re.compile(r"\b(?:and|but|yet)" + _DISCLAIMER_CONNECTORS)
