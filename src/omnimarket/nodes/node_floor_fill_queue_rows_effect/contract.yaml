@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Floor Fill Queue Rows Effect (OMN-25590)
+#
+# The ONEX runtime hosts this node. It reads and conditionally writes the work queue's rows for a caller that holds no
+# address for the fill's state store. Only keys under "workqueue:" are taken. A write is conditional on the row's
+# version, so a replayed command does not write twice. The store comes from the runtime's container.
+name: "node_floor_fill_queue_rows_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+runtime_profiles: [effects]
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: "0.1.0"
+description: >
+  Reads work-queue rows of the fill's state store and writes one row when its stored version is the one named, for a
+  caller that holds no store address. Answers the rows read, or the count of rows stored.
+input_model:
+  name: "ModelFloorFillQueueRowsRequest"
+  module: "omnimarket.models.floor_fill_queue_rows"
+  description: "Request id and either the queue keys to read or one conditional row write."
+output_model:
+  name: "ModelFloorFillQueueRowsResult"
+  module: "omnimarket.models.floor_fill_queue_rows"
+  description: "The rows read, the count stored and the store's refusal."
+handler:
+  module: "omnimarket.nodes.node_floor_fill_queue_rows_effect.handlers.handler_floor_fill_queue_rows"
+  class: "HandlerFloorFillQueueRows"
+  input_model: "omnimarket.models.floor_fill_queue_rows.ModelFloorFillQueueRowsRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_floor_fill_queue_rows_effect.handlers.handler_floor_fill_queue_rows:HandlerFloorFillQueueRows"
+  handlers:
+    - operation: "floor_fill_queue_rows"
+      handler:
+        name: "HandlerFloorFillQueueRows"
+        module: "omnimarket.nodes.node_floor_fill_queue_rows_effect.handlers.handler_floor_fill_queue_rows"
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: [effects]
+  idempotent: true
+# The store the runtime registers in its container; the node names no address.
+protocol_dependencies:
+  - {name: STO, protocol: "omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports:ProtocolFloorStateStore", bind_as: store, required: true}
+# The queue verbs that send the command are not written yet.
+caller_owed:
+  ticket: OMN-25590
+  criterion: AC12
+# The runtime login reads the command topic and writes both answer topics.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.floor-fill-queue-rows.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.floor-fill-queue-rows.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-fill-queue-rows-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-fill-queue-rows-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-fill-queue-rows-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-fill-queue-rows-failed.v1, operation: DESCRIBE}
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.floor-fill-queue-rows.v1
+  publish_topics:
+    - onex.evt.omnimarket.floor-fill-queue-rows-completed.v1
+    - onex.evt.omnimarket.floor-fill-queue-rows-failed.v1
+# The queue verbs on a host send the command from outside any contract and read the answer back the same way.
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.floor-fill-queue-rows.v1
+    producer: "the fill's queue verbs on a host with no store address, run from the command line, not dispatched as a node"
+externally_consumed_topics:
+  - onex.evt.omnimarket.floor-fill-queue-rows-completed.v1
+  - onex.evt.omnimarket.floor-fill-queue-rows-failed.v1
+published_events:
+  - event_type: ModelFloorFillQueueRowsResult
+    topic: onex.evt.omnimarket.floor-fill-queue-rows-completed.v1
+    description: "The rows read or the count stored, or the store's refusal."
+  - event_type: ModelFloorFillQueueRowsCommandFailure
+    topic: onex.evt.omnimarket.floor-fill-queue-rows-failed.v1
+    description: "A handler crash."
+metadata:
+  transport_type: kafka
+  description: "Hosted by the ONEX runtime with its state store resolved from the container"
+  author: "OmniNode Team"
+  created: "2026-12-29"
+  tags: ["effect", "floor-fill", "OMN-25590"]
+  related_tickets: ["OMN-25590"]

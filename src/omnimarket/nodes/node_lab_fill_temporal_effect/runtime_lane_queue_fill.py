@@ -90,9 +90,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     named_prs,
     reader_from_config,
 )
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_host_env_value import (
-    HandlerHostEnvValue,
-)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lane_placement import (
     HandlerLanePlacement,
 )
@@ -2460,27 +2457,24 @@ def run_verb(
 ) -> int:
     config = load_queue_config(args.registry_root)
 
-    now = partial(datetime.now, UTC)
+    def now() -> datetime:
+        return datetime.now(UTC)
 
-    env = process_environment() if environ is None else environ
     if store is None:
         from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
             live_store,
         )
 
-        store = live_store(
-            env,
-            host_value=HandlerHostEnvValue().reader(config),
-        )
+        store = live_store(process_environment() if environ is None else environ)
     queue = HandlerFloorFillWorkQueue(
-        store=store, now=now, lease_ttl_seconds=config["lease_ttl_seconds"]
+        store=store, now=now, lease_ttl_seconds=int(config["lease_ttl_seconds"])
     )
     try:
         answer = _answer(
             args,
             config,
             queue,
-            env,
+            process_environment() if environ is None else environ,
             now,
             limits_store,
         )

@@ -8,7 +8,6 @@
 Each prints one JSON line. The store is the fill's own: the live profile's table, bound from the overlay roots exactly as
 the fill's runtime entry binds it (``--profile live``); a test passes its own store. Exit 2: the file or the store is
 unreadable.
-A caller may inject one more reader of the DSN, asked after the overlay's file.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
@@ -34,9 +33,12 @@ LEASE_TTL_SECONDS = 600
 EXIT_UNREADABLE = 2
 
 
-def live_store(
-    declared: Mapping[str, str], *, host_value: Callable[..., str | None] = {}.get
-) -> ProtocolFloorStateStore:
+def _declared_value(declared: Mapping[str, str], name: str) -> str:
+    """Return the value the process declared under ``name``, or an empty string."""
+    return declared.get(name, "")
+
+
+def live_store(declared: Mapping[str, str]) -> ProtocolFloorStateStore:
     from omnimarket.nodes.node_floor_fill_orchestrator.container.container_live import (
         build_live_store,
     )
@@ -49,15 +51,11 @@ def live_store(
     if not isinstance(overlay, dict):
         raise ValueError("overlay:unreadable")
     settings = load_floor_fill_live_settings(overlay.get(LIVE_OVERLAY_SECTION, {}))
-    name = settings.store_dsn_env
-    # An overlay that names no file reads "", which is no file.
-    dsn = (
-        declared.get(name)
-        or read_env_file_value(settings.store_dsn_env_file or "", name)
-        or host_value(name)
-    )
+    dsn = _declared_value(declared, settings.store_dsn_env)
+    if not dsn and settings.store_dsn_env_file:
+        dsn = read_env_file_value(settings.store_dsn_env_file, settings.store_dsn_env)
     if not dsn:
-        raise ValueError(f"store-dsn-unset:{name}")
+        raise ValueError(f"store-dsn-unset:{settings.store_dsn_env}")
     return build_live_store(settings, dsn=dsn)
 
 
