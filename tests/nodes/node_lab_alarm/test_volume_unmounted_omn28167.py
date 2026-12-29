@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers import (
     handler_lab_disk_watermark,
 )
@@ -33,6 +34,8 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import ModelAppendOut
 pytestmark = pytest.mark.unit
 
 GIB = 1024**3
+# Taken at import, before any fixture replaces the reader.
+REAL_FSTAB = handler_lab_disk_watermark._fstab
 
 
 class _Appender:
@@ -44,18 +47,34 @@ class _Appender:
         return ModelAppendOutcome(status="accepted", message=request_id)
 
 
+class _Channel:
+    def __init__(self) -> None:
+        self.posts: list[str] = []
+
+    def send(self, *, category: str, text: str) -> ModelAlarmSendReceipt:
+        self.posts.append(text)
+        return ModelAlarmSendReceipt(delivered=True, message_ref=str(len(self.posts)))
+
+
 def _run(
     home: Path,
     volume: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
     mounts: str,
-    fstab: str,
+    fstab: str | None,
     unreadable: bool = False,
+    channel: _Channel | None = None,
+    dry_run: bool = False,
 ) -> list[str]:
-    """One run of a host that declares ``volume``; the ledger rows it appended."""
+    """One run of a host that declares ``volume``; the ledger rows it appended.
+
+    ``fstab=None`` leaves the handler on its own reader of the file.
+    """
     monkeypatch.setattr(
-        handler_lab_disk_watermark, "_fstab", lambda: fstab, raising=False
+        handler_lab_disk_watermark,
+        "_fstab",
+        REAL_FSTAB if fstab is None else lambda: fstab,
     )
     overlay = home / "overlay.yaml"
     overlay.write_text(
@@ -91,9 +110,10 @@ def _run(
         inode_appender=appender,
         cleanup_units=lambda: (),
         mounts=lambda: mounts,
+        open_channel=lambda _timeout: channel,
     )
     request = ModelLabDiskWatermarkRequest(
-        host_name="pool-a", overlay_file=str(overlay)
+        host_name="pool-a", overlay_file=str(overlay), dry_run=dry_run
     )
     if unreadable:
         with pytest.raises(OSError, match="Input/output error"):
@@ -152,3 +172,71 @@ def test_a_mounted_volume_or_one_not_meant_to_mount_is_quiet(
     )
 
     assert rows == []
+
+
+def test_a_volume_still_unmounted_is_posted_once_and_never_as_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    volume = tmp_path / "data"
+    volume.mkdir()
+    channel = _Channel()
+
+    for _ in range(3):
+        _run(
+            tmp_path,
+            volume,
+            monkeypatch,
+            mounts=ROOT,
+            fstab=_entry(volume),
+            channel=channel,
+        )
+
+    (post,) = channel.posts
+    assert f"{volume} on pool-a is not mounted" in post
+
+
+def test_the_hosts_fstab_file_is_what_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    volume = tmp_path / "data"
+    volume.mkdir()
+    real_read_text = Path.read_text
+    present = [True]
+
+    def read_text(
+        path: Path, encoding: str | None = None, errors: str | None = None
+    ) -> str:
+        if str(path) != "/etc/fstab":
+            return real_read_text(path, encoding=encoding, errors=errors)
+        if not present[0]:
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory")
+        return _entry(volume)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+
+    (row,) = _run(tmp_path, volume, monkeypatch, mounts=ROOT, fstab=None)
+
+    assert f"{volume} on pool-a is not mounted" in row
+    present[0] = False
+    assert REAL_FSTAB() == ""
+
+
+def test_a_dry_run_sends_no_alarm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    volume = tmp_path / "data"
+    volume.mkdir()
+    channel = _Channel()
+
+    rows = _run(
+        tmp_path,
+        volume,
+        monkeypatch,
+        mounts=ROOT,
+        fstab=_entry(volume),
+        channel=channel,
+        dry_run=True,
+    )
+
+    assert rows == []
+    assert channel.posts == []

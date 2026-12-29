@@ -258,7 +258,7 @@ def access_faults(
         cells = line.split()
         if len(cells) < 4 or cells[0].startswith("#") or not options:
             continue
-        point, kind, wanted = cells[1], cells[2], cells[3].split(",")
+        point, kind, wanted = cells[1].rstrip("/") or "/", cells[2], cells[3].split(",")
         if (
             kind in _DATA_FILESYSTEMS
             and "noauto" not in wanted
