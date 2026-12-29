@@ -111,6 +111,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_place
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_ticket_refusals import (
     HandlerQueueTicketRefusals,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_reader_outcome import (
+    HandlerSecondReaderOutcome,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
     BLOCKED_LANE_KEY,
@@ -144,7 +147,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_reading_lines 
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_second_reader_lines import (
     head_accepted,
-    second_reader_lines,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     RESEND_REFUSED,
@@ -210,6 +212,8 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_ticket_re
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderDraft,
     ModelSecondReaderLimits,
+    ModelSecondReaderOutcome,
+    ModelSecondReaderOutcomeRequest,
     ModelSecondReaderRequest,
     ModelSecondReaderRow,
 )
@@ -1539,6 +1543,7 @@ def start_look(
 
 #: One leased line's placer, held by the placement handler.
 runner_placer = HandlerLanePlacement().handle
+second_reader_outcome = HandlerSecondReaderOutcome().handle
 
 
 def _brief_of(queue: HandlerFloorFillWorkQueue, lane: str) -> str:
@@ -2066,11 +2071,8 @@ def queue_second_reader_lines(
     lanes_window: tuple[datetime, datetime],
     *,
     limits_store: ProtocolOverlayStore | None = None,
-) -> tuple[str, ...]:
-    """Load one line for each draft whose lane asked for a second reader, once per head (OMN-27838).
-
-    Answers why a change that asked loaded no line, where its head could not be read.
-    """
+) -> ModelSecondReaderOutcome:
+    """Load one line for each draft whose lane asked for a second reader, once per head (OMN-27838)."""
     declared = config["second_reader_lines"]
     state = config["pr_state"]
     clone_root = Path(str(state["clone_root"]))
@@ -2090,7 +2092,9 @@ def queue_second_reader_lines(
     }
     # No open draft, no one can be waiting: the ledger is not read.
     if not any(d.draft and d.state.upper() == "OPEN" for d in drafts.values()):
-        return ()
+        return ModelSecondReaderOutcome(
+            passed_over=("no open draft: the ledger was not read",)
+        )
     limits = read_second_reader_limits(
         str(declared["limits_overlay"]), env, store=limits_store
     )
@@ -2127,36 +2131,27 @@ def queue_second_reader_lines(
                 return lane
         return queued(pr)
 
-    result = second_reader_lines(
-        ModelSecondReaderRequest(
-            rows=tuple(ModelSecondReaderRow.model_validate(row) for row in asking),
-            drafts=drafts,
-            read_at=now(),
-            max_lines=limits.max_lines_per_pass,
-            phrase=phrase,
-            line_host=str(declared["line_host"]),
-        ),
-        head_delivers_reader(env, clone_root, timeout, watcher),
-        head_accepted(clone_root, timeout),
-        held=held,
-        settled=lambda key: queue.document(SECOND_READER_PREFIX + key) is not None,
+    read = ModelSecondReaderRequest(
+        rows=tuple(ModelSecondReaderRow.model_validate(row) for row in asking),
+        drafts=drafts,
+        read_at=now(),
+        max_lines=limits.max_lines_per_pass,
+        phrase=phrase,
+        line_host=str(declared["line_host"]),
     )
-    if result.lines:
-        _, refused = load_text(
-            config,
-            queue,
-            env,
-            now,
-            "".join(f"{each.raw}\n" for each in result.lines),
+    return second_reader_outcome(
+        ModelSecondReaderOutcomeRequest(
+            read=read,
+            read_delivers=head_delivers_reader(env, clone_root, timeout, watcher),
+            accepted=head_accepted(clone_root, timeout),
+            held=held,
+            settled=lambda key: queue.document(SECOND_READER_PREFIX + key) is not None,
+            load=lambda text: load_text(config, queue, env, now, text)[1],
+            settle=lambda key, lane: queue.put_document(
+                SECOND_READER_PREFIX + key, lane
+            ),
         )
-        for each_refused in refused:
-            sys.stderr.write(
-                f"lane-queue SECOND-READER-REFUSED {each_refused.reason}\n"
-            )
-    # A refused line has its own ledger row; it is settled too, so a head is answered once.
-    for line in result.lines:
-        queue.put_document(SECOND_READER_PREFIX + line.key, line.lane)
-    return result.unread
+    )
 
 
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
@@ -2305,7 +2300,7 @@ def _answer(
         lanes = lane_rows(config["lane_rows"], since, until, env, cache=queue)
         # Before the lease, so this pass can take the line. A read that fails never stops the plan.
         try:
-            second_unread = queue_second_reader_lines(
+            second = queue_second_reader_lines(
                 config,
                 queue,
                 env,
@@ -2323,8 +2318,9 @@ def _answer(
             ValueError,
             LookupError,
         ) as exc:
-            second_unread = (f"pass failed: {type(exc).__name__}: {exc}",)
-        for why in second_unread:
+            why = f"pass failed: {type(exc).__name__}: {exc}"
+            second = ModelSecondReaderOutcome(unread=(why,))
+        for why in second.unread:
             sys.stderr.write(f"lane-queue SECOND-READER-UNREAD {why}\n")
         plan = plan_lines(
             queue,
@@ -2352,6 +2348,7 @@ def _answer(
                 "status_rows": batch.drain(),
                 "owed_readings_unread": readings_unread,
                 "umbrella_tickets": queue.umbrella_tickets,
+                "second_readers": second,
             }
         ).model_dump_json()
     if args.verb == "queue-place":
