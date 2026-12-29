@@ -217,6 +217,11 @@ _CASES: dict[str, _Case] = {
         imports="from decimal import Decimal\n",
         wanted="    Decimal,\n",
     ),
+    "quoted_return_of_a_nested_async_function": _Case(
+        ('async def later() -> "Cart":', "    raise ValueError(str(x))", "return x"),
+        before=_RECORD,
+        wanted="    Cart,\n",
+    ),
     "return_type_of_a_decision": _Case(
         ('return Warning(text="a")',),
         before=_NAMED_WARNING,
