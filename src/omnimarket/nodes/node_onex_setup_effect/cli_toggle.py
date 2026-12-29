@@ -23,15 +23,23 @@ from textual.color import Color
 from textual.message import Message
 from textual.widgets import Static
 
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    tui_design,
+)
+
 #: Columns the switch takes, its two ends included.
 WIDTH = 12
 _INSIDE = WIDTH - 2
+_LEFT, _RIGHT, _KNOB = (
+    tui_design().icons.glyphs[name]
+    for name in ("toggle_left", "toggle_right", "toggle_knob")
+)
 #: The pill's ends: round where the terminal draws them, else half blocks.
-ROUND = ("", "")
-SQUARE = ("▐", "▌")
+ROUND = (_LEFT.nerd, _RIGHT.nerd)
+SQUARE = (_LEFT.fallback, _RIGHT.fallback)
 #: The knob: the large circle of the Nerd Font symbols where the round ends
 #: are drawn (the same symbol set), else the plain dot.
-KNOBS = {True: "\uf111", False: "●"}
+KNOBS = {True: _KNOB.nerd, False: _KNOB.fallback}
 #: Terminals that draw the Powerline half circles without a patched font.
 _ROUND_PROGRAMS = ("ghostty", "wezterm")
 
