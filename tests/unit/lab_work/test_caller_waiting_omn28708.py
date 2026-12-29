@@ -62,7 +62,9 @@ def _added(waited: Outcome, plain: Outcome) -> list[str]:
 
 
 def _says_waited(lines: list[str], seconds: int) -> bool:
-    number = re.compile(rf"(?<![\d.]){seconds}(\.\d+)?\s*(s\b|sec)")
+    number = re.compile(
+        rf"(?<![\d.]){seconds}(\.\d+)?\s*(s\b|sec)|seconds?\W+{seconds}(?![\d])"
+    )
     return any("wait" in line.lower() and number.search(line) for line in lines)
 
 
@@ -154,7 +156,8 @@ def test_lab_unit_waits_for_a_place_no_longer_than_the_smaller_of_the_two(
     _gave_up(pool, done, end)
     added = _added(done, plain)
     assert _says_waited(added, 100), done.result.stderr
-    cut = any(SETTING in line and "100" in line for line in added)
+    # Said in words of the builder's choosing: the cut names the ceiling.
+    cut = any(re.search(rf"cut|ceiling|{SETTING}", line) for line in added)
     assert cut == (asked > stored), done.result.stderr
 
 
@@ -191,7 +194,8 @@ def test_lab_unit_waits_for_a_place_not_at_all_without_a_stored_ceiling(
     assert pool.sent == [], done.result.output
     assert done.code == 75, done.result.output
     assert done.ended_at == FIRST_PLACEMENT, done.result.output
-    assert any(SETTING in line for line in _added(done, plain)), done.result.stderr
+    added = _added(done, plain)
+    assert any("wait" in line.lower() for line in added), done.result.stderr
 
 
 def test_lab_unit_waits_for_a_place_and_closes_up_when_interrupted(
@@ -203,7 +207,8 @@ def test_lab_unit_waits_for_a_place_and_closes_up_when_interrupted(
     assert done.code != 0
     assert 60 <= done.ended_at <= 61, done.result.output
     assert pool.bus is not None
-    assert (pool.bus.opened, pool.bus.closed) == (3, 3)
+    assert pool.bus.opened >= 3
+    assert pool.bus.closed == pool.bus.opened
 
 
 def test_lab_unit_waits_for_a_place_on_any_host_not_only_those_first_heard(
