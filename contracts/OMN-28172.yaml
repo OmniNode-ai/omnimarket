@@ -1,8 +1,8 @@
 schema_version: "1.0.0"
 ticket_id: OMN-28172
 title: "Every cache and work folder on a lab host has a size limit that is enforced"
-summary: The runner work class skipped every runner that was running a job, so on a busy pool the declared folder limits did nothing. The pass now measures a busy runner's folders while the job runs, waits for the gap after the job, moves the excess aside by one rename and then removes it. The Docker upkeep node also holds each running dedicated image builder to a declared cache size.
-delivers: [AC18]
+summary: A uv cache bucket folder that does not exist on a host failed the whole retention pass with a FileNotFoundError. The pass now lists it in the absent folders of its result and works on the buckets that exist. A bucket folder that cannot be read is still an error.
+delivers: [AC19]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,6 +14,12 @@ context:
         proposed_by: "lane=q-tmplock28172-1635"
         accepted_by: "lane=q-rd9535-2112"
         accepted_at: "2026-12-28T22:03:11Z"
+    dod-omn28172-absent-uv-bucket:
+      - label: AC19
+        criterion_hash: "153486ebfcdbbaf51c904df612641f2399a3cfc101f04565eb8a24877d047777"
+        proposed_by: "lane=q-absentbucket28172-1150"
+        accepted_by: "lane=q-rd9606-1550"
+        accepted_at: "2026-12-29T14:43:21Z"
 requirements:
   - id: req-omn28172-busy-runner-limit
     statement: A runner that is never idle for long still ends at its declared folder limits, and no job loses a file it uses.
@@ -55,6 +61,11 @@ requirements:
     acceptance:
       - id: AC18
         statement: "AC18: isolated: in a lab test run, a pytest started by a test inside the suite does not remove the running suite's temp folder; this replaces the retention values AC16 names, and a passed test's folder is still removed during the run -- falsifier: a test in tests/nodes/node_lab_disk_hygiene_effect that runs, under the contract's pytest options, a suite whose second test starts a nested pytest and whose third test uses tmp_path fails with FileNotFoundError at the merge base and passes with this change"
+  - id: req-omn28172-absent-uv-bucket
+    statement: A uv cache bucket folder that does not exist fails no retention pass.
+    acceptance:
+      - id: AC19
+        statement: "AC19: isolated: a declared uv cache bucket folder that does not exist yields no entry in the retention pass and is listed in the absent folders of its result, and an unreadable bucket folder stays an error -- falsifier: uv run pytest tests/nodes/node_host_retention_effect -q -k absent_uv_bucket fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: The two nodes' tests pass; at the merge base the new cases fail.
@@ -146,4 +157,12 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: ssh "$LAB_HOST" 'test -d "$HOME/lab-run/tmp" && test -z "$(find "$HOME/lab-run/tmp" -mindepth 1 -maxdepth 1 -mmin +180)"'
+        cwd: .
+  - id: dod-omn28172-absent-uv-bucket
+    description: A missing uv cache bucket is listed absent and fails nothing, and an unreadable one stays an error; at the merge base the absent cases fail.
+    source: manual
+    binds_ac: [AC19]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_retention_effect -q -k absent_uv_bucket --no-cov -p no:cacheprovider
         cwd: .
