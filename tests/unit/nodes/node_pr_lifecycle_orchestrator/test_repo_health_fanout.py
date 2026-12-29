@@ -115,7 +115,7 @@ class _MockReducer:
 
 class _MockMerge:
     async def handle(self, command: Any) -> MergeResult:
-        return MergeResult(prs_merged=0, prs_failed=0)
+        return MergeResult()
 
 
 class _MockFix:

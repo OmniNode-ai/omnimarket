@@ -30,6 +30,7 @@ from omnimarket.nodes.node_pr_lifecycle_orchestrator.protocols.protocol_sub_hand
     PrRecord,
     TriageRecord,
 )
+from tests.helpers.pr_merge_round import sweep_container
 
 pytestmark = pytest.mark.unit
 
@@ -72,6 +73,7 @@ async def _decide(fetcher: _Fetcher, policy: ModelArmGatePolicy) -> EnumArmDecis
         event_bus=_Bus(),
         arm_gate=HandlerPrArmGate(),
         pr_evidence_readback=PrEvidenceReadback(fetcher=fetcher),
+        container=sweep_container(),
     )
     return await handler._evaluate_arm_gate(
         pr=TriageRecord(pr_number=_PR, repo=_REPO),
