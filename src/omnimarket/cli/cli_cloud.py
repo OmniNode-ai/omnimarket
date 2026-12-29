@@ -109,6 +109,7 @@ from omnimarket.cloud.transport_cloud_delegation import (
     DEFAULT_POLL_INTERVAL_SECONDS,
     TransportCloudDelegation,
 )
+from omnimarket.handlers.cli_failure import say
 from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.nodes.node_cloud_run_local_record_effect import record_gateway_run
 from omnimarket.nodes.node_onex_setup_effect.handlers import cloud_task_type as autotype
@@ -216,7 +217,7 @@ def _read_key_file(path: Path) -> str:
         )
     key = path.read_text().strip()
     if not key:
-        raise _fail(f"{path} is empty — it must contain the onxk_ API key.")
+        raise _fail(say("cloud_key_file_empty", path=path))
     return key
 
 
@@ -367,7 +368,7 @@ def cloud_group() -> None:  # stub-ok
     is_flag=True,
     required=True,
     help=(
-        "Read the onxk_ API key from stdin. The only accepted form — a flag "
+        "Read the onxk_ API key from stdin. The only accepted form: a flag "
         "value would leak into the process table and shell history."
     ),
 )
@@ -626,7 +627,7 @@ def cloud_delegate(
     Submits the delegation, polls it to a terminal state, fetches the signed
     receipt, prints the generated output on stdout, and writes the run to
     <output-dir>/<workflow_id>/. Exits non-zero when the run reaches a
-    terminal failed state — with the receipt still saved, because a failed
+    terminal failed state, with the receipt still saved, because a failed
     run's receipt is the evidence for why.
 
     With the saved key, an OmniNode environment also needs your account sign-in:
@@ -767,18 +768,14 @@ def cloud_delegate(
         # The remediation arrives already terminated; the two fallback phrases
         # do not. One sentence either way, never "retry.." and never "content
         # The receipt".
-        if not detail.endswith("."):
-            detail = f"{detail}."
+        detail = detail.removesuffix(".") + "."
         named_code = (
             f" [{receipt.terminal_failure_code}]"
             if receipt.terminal_failure_code is not None
             else ""
         )
-        raise _fail(
-            f"delegation {workflow_id} reached terminal status "
-            f"'{status.status}'{named_code} — {detail} The receipt above "
-            f"records what the platform did; it was NOT retried."
-        )
+        ended = {"run": workflow_id, "status": status.status, "code": named_code}
+        raise _fail(say("cloud_run_ended", **ended, detail=detail))
 
 
 # --------------------------------------------------------------------------
@@ -837,7 +834,7 @@ def cloud_receipt(
 ) -> None:
     """Fetch and save the receipt for an existing delegation.
 
-    This is how a run is retrieved after the fact — a delegation that outlived
+    This is how a run is retrieved after the fact: a delegation that outlived
     delegate's poll budget is still running on the platform, and its
     workflow id is all that is needed to collect it later. It is also the
     command for re-downloading a receipt whose local copy was lost.
@@ -846,7 +843,7 @@ def cloud_receipt(
     under <output-dir>/<workflow_id>/ and prints the generated output.
 
     WHY THE ARGUMENT IS TYPED click.UUID AND NOT LEFT A STRING
-        This id is not just looked up — it is interpolated into the gateway URL
+        This id is not just looked up: it is interpolated into the gateway URL
         path by TransportCloudDelegation.receipt and joined onto the
         operator's --output-dir here, where the result is mkdir'd and
         written to. An unvalidated string is therefore URL path structure and a

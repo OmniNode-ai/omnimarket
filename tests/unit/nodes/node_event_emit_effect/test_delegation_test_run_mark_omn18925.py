@@ -91,6 +91,44 @@ def test_a_terminal_with_no_provenance_is_published_synthetic(
     }
 
 
+@pytest.mark.parametrize(
+    "event_type", ["delegate_skill.completed", "delegate_skill.failed"]
+)
+def test_a_terminal_sent_by_event_type_alone_is_published_synthetic(
+    tmp_path: Path, event_type: str
+) -> None:
+    capture = _Capture()
+
+    HandlerEventEmitEffect(
+        spool=SpoolOutbox(tmp_path / "spool"), publish_adapter=capture
+    ).handle(ModelEmitRequest(event_type=event_type, payload={"status": "failed"}))
+
+    assert _provenance(capture) == {
+        "source": "test_run",
+        "traffic_class": "synthetic",
+        "source_surface": "test_run",
+    }
+
+
+@pytest.mark.parametrize("terminal", _TERMINALS)
+def test_a_terminal_is_published_synthetic_with_every_field_it_was_sent_with(
+    tmp_path: Path, terminal: str
+) -> None:
+    sent: dict[str, JsonType] = {
+        "status": "failed",
+        "correlation_id": "corr-omn18925",
+        "error_message": "no model answered",
+        "usage": {"prompt_tokens": 3, "completion_tokens": 0},
+    }
+
+    capture, _ = _send(tmp_path, dict(sent), topic=codex_topic(terminal))
+
+    (published,) = capture.payloads
+    assert isinstance(published, dict)
+    assert {name: published.get(name) for name in sent} == sent
+    assert published["provenance"] is not None
+
+
 def test_the_spooled_event_already_carries_the_mark(tmp_path: Path) -> None:
     """A later drain, by a process that is no test, sends the bytes spooled here."""
     _, spool = _send(
@@ -103,6 +141,7 @@ def test_the_spooled_event_already_carries_the_mark(tmp_path: Path) -> None:
     (spooled,) = list(spool.spool_dir.glob("*.json"))
     record = json.loads(spooled.read_text(encoding="utf-8"))
     assert record["payload"]["provenance"]["traffic_class"] == "synthetic"
+    assert record["payload"]["status"] == "failed"
 
 
 def test_the_named_test_context_marks_without_pytest_signal(

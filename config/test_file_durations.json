@@ -2634,6 +2634,7 @@
   "tests/nodes/node_lab_placement_compute/test_lane_priority_and_parity.py": 0.04,
   "tests/nodes/node_lab_placement_compute/test_lane_priority_classes.py": 0.32,
   "tests/nodes/node_lab_placement_compute/test_pin_refused_hosts_omn27764.py": 0.27,
+  "tests/nodes/node_lab_placement_compute/test_pinned_host_refused_falls_through_omn21470.py": 0.3,
   "tests/nodes/node_lab_placement_compute/test_pool_place_cpu_temp_omn22802.py": 0.17,
   "tests/nodes/node_lab_placement_compute/test_red_check_priority.py": 1.29,
   "tests/nodes/node_lab_placement_compute/test_repo_toolchain_requirement_omn20266.py": 0.24,
