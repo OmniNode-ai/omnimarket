@@ -15,6 +15,14 @@ delivers: ["AC10"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28204-routing-test-listed:
+      - label: "AC10"
+        criterion_hash: "911377850b8a7471ac8d3e078326a7f322af12fd37780352154cb557101837e4"
+        proposed_by: "lane=q-handover28204-0638"
+        accepted_by: "lane=q-rd9584-0831"
+        accepted_at: "2026-12-29T15:58:58Z"
 requirements:
   - id: "req-omn28204-handover-check"
     statement: >-
