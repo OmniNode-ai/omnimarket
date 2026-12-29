@@ -26,6 +26,8 @@ context:
       - label: AC5
         criterion_hash: "e3fc7d7cbdc56443a356eb8fd09131f5724aeddd18dbb6607c912a94f0a9daee"
         proposed_by: "lane=q-unitlimit28657-0730"
+        accepted_by: "lane=q-rd9579-1645"
+        accepted_at: "2026-12-29T13:57:54Z"
 requirements:
   - id: req-omn28657-output-facts
     statement: A host answers a named byte count with that much of the end of the output and its counts.
