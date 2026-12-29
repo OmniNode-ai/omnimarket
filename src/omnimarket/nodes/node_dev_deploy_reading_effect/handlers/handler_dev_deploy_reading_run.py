@@ -65,6 +65,22 @@ def _clean(text: str) -> str:
     return " ".join(text.replace("|", "/").split())
 
 
+_SETTINGS_UNREAD = "settings-unread:"
+
+
+def unread_settings_result(
+    correlation_id: str, cause: str
+) -> ModelDevDeployReadingResult:
+    """A run whose settings could not be read: UNKNOWN with the cause, nothing checked and nothing written."""
+    return ModelDevDeployReadingResult(
+        correlation_id=correlation_id,
+        status="completed",
+        verdict=EnumReadingVerdict.UNKNOWN,
+        outcome=EnumReadingOutcome.SOURCE_UNREADABLE,
+        reasons=(f"{_SETTINGS_UNREAD}{_clean(cause)}",),
+    )
+
+
 def _is_receipt_reason(reason: str) -> bool:
     return not reason.startswith(("probe-", "probes-unreadable"))
 
@@ -236,7 +252,8 @@ def events_of(
     One check event per rule (receipts, probe), passed or failed by the reasons that belong to it, then the run event.
     """
     events: list[tuple[str, dict[str, object]]] = []
-    if result.status == "completed":
+    ran = not any(r.startswith(_SETTINGS_UNREAD) for r in result.reasons)
+    if result.status == "completed" and ran:
         for rule, mine in (
             ("receipts", [r for r in result.reasons if _is_receipt_reason(r)]),
             ("probe", [r for r in result.reasons if not _is_receipt_reason(r)]),
@@ -310,4 +327,5 @@ __all__ = [
     "answer_command",
     "events_of",
     "load_topics",
+    "unread_settings_result",
 ]

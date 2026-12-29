@@ -42,6 +42,8 @@ class EnumSavingsUnreadableReason(StrEnum):
     SELECTED_SECONDS_UNREAD = "selected_seconds_unread"
     #: The record's selected seconds exceed the full-suite seconds: the record or the full figure is wrong.
     SELECTED_EXCEEDS_FULL = "selected_exceeds_full"
+    #: A sampled pull request the gateway reports as not merged.
+    NOT_MERGED = "not_merged"
     #: The gateway gave no answer for one of this pull request's reads.
     GATEWAY_UNREADABLE = "gateway_unreadable"
 
@@ -56,6 +58,8 @@ class ModelStageSavingsReportRequest(BaseModel):
     repo_root: str = Field(min_length=1)
     #: First pull request of the report; None reads the policy's savings_report_first_pr.
     first_pr_number: int | None = Field(default=None, ge=1)
+    #: A sample to report in place of everything merged since the first pull request.
+    pr_numbers: tuple[int, ...] = ()
 
 
 class ModelPrSavingsRow(BaseModel):
@@ -138,9 +142,10 @@ class ModelStageSavingsReport(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     repository: str
-    first_pr_number: int = Field(ge=1)
+    #: None for a sample, which has no first pull request.
+    first_pr_number: int | None = Field(ge=1)
     #: When the first pull request merged; the report holds the pull requests merged at or after it.
-    first_pr_merged_at: str
+    first_pr_merged_at: str | None
     #: The full-suite test seconds every row's saving is measured against.
     full_suite_seconds: float = Field(ge=0)
     rows: tuple[ModelPrSavingsRow, ...]

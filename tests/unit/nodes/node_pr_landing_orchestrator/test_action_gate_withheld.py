@@ -75,7 +75,7 @@ def _refusal(req: ModelPrLandingGithubRequest) -> ModelPrLandingGithubFailedIngr
         mode=req.mode,
         head_sha=req.head_sha,
         reason=Reason.GATE_WITHHELD,
-        detail="ledger_hold_in_force",
+        detail="lab_pass_missing",
         pr_state=gate._pr_state(req.pr_number, req.head_sha),
         quota=QUOTA,
         http_status=200,
@@ -182,13 +182,13 @@ async def test_gate_refusal_requires_fresh_poll(
     assert row.landing.armed is None
     assert row.head_checks_etag is None
     assert row.pr_state_etag is None
-    # Polling while a hold still exists must not reissue the old arm.
-    facts.holds = (gate._hold("omnimarket#3639", repo="omnimarket"),)
+    # Polling while the lab proof is missing must not reissue the old arm.
+    facts.pass_every_head = False
     poll = ModelPrLandingReconcileCommand(
         repository=arm.repository,
         pr_number=arm.pr_number,
         landing_key=refusal.landing_key,
-        tick_id="still-held",
+        tick_id="still-withheld",
         requested_at=row.updated_at + timedelta(minutes=2),
     )
     if queued:
@@ -209,7 +209,7 @@ async def test_gate_refusal_requires_fresh_poll(
     assert requests_in(pending) == []
     (held,) = gate._transitions(pending)
     assert held.to_state is EnumPrLandingState.CHECKS_PENDING
-    facts.holds = ()
+    facts.pass_every_head = True
     release = poll.model_copy(
         update={
             "tick_id": "release",
@@ -273,10 +273,8 @@ async def test_changed_ticket_stays_withheld_across_polls(
         )
         assert checks.operation is Op.READ_HEAD_CHECKS
         assert checks.etag is None
-        # Restoring the original ticket cannot overrule a fresh ledger hold.
-        facts.holds = (
-            (gate._hold("omnimarket#3639", repo="omnimarket"),) if i == 3 else ()
-        )
+        # Restoring the original ticket cannot overrule a missing lab proof.
+        facts.pass_every_head = i != 3
         events = await handler.handle(gate._head_checks_answer(checks, recorded))
         if i == 4:
             arm = only_request(events)
@@ -286,7 +284,7 @@ async def test_changed_ticket_stays_withheld_across_polls(
         assert requests_in(events) == []
         (held,) = gate._transitions(events)
         assert held.to_state is EnumPrLandingState.CHECKS_PENDING
-        reason = "ledger_hold_in_force" if i == 3 else "mutation_not_authorized"
+        reason = "lab_pass_missing" if i == 3 else "mutation_not_authorized"
         assert held.withheld_reason
         assert held.withheld_reason.startswith(reason)
         row, _ = await store.load(refusal.landing_key)

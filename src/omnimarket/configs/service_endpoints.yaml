@@ -49,7 +49,8 @@ pypi:
   # Governance-plane read of the package index; format with distribution and version.
   release_json_template: "https://pypi.org/pypi/{distribution}/{version}/json"
   # The Simple index installers resolve from, and the one origin of its files
-  # (the client install check before upload, OMN-27909).
+  # (the client install check before upload, OMN-27909). onex names that origin on its
+  # /privacy page (OMN-26620 AC234).
   simple_index_url: "https://pypi.org/simple/"
   files_origin_url: "https://files.pythonhosted.org/"
 

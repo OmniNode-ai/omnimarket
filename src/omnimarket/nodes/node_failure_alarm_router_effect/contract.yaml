@@ -7,7 +7,7 @@ description: >
   cause to two places: the live orchestrator lane's inbox (a ledger STATUS alarm row plus a MSG) and the operator's
   push channel (the alert_command field the host reconcile alarm uses). The classes are a scheduled workflow that failed three runs in a row or a worker unit that restarted three times in an hour (one BLOCKER message to the orchestrator lane naming the job, the count and the error line, and one more on recovery), a landing controller that
   refused three ticks in a row (names the refusal kind and the first refused tick), a lane that ended
-  ledger-refused (exit 70), and a red default branch (the STATUS rows node_red_main_alarm_effect writes); a held
+  ledger-refused (exit 70), a listed workflow whose newest run is older than the age the settings declare (one BLOCKER message and one more on recovery; a missing listing, a missing age or a listing of zero runs is a named gap), and a red default branch (the STATUS rows node_red_main_alarm_effect writes); a held
   roll command older than 30 minutes is a typed gap because the roll gate's state is not in ledger rows.
   The cause key is class plus subject; one alarm row and one delivery exist per key until a resolved row is written,
   and the resolved row carries the minutes the cause lasted. The orchestrator lane is resolved from the live open
@@ -85,7 +85,7 @@ descriptor:
   timeout_ms: 300000
   runtime_profiles:
     - effects
-  side_effects: [read ledger rows, read the landing controller tick lines, read scheduled workflow runs and the restarts of worker and declared host units, append STATUS alarm, STATUS resolved and MSG rows through the bus ledger writer, send one push through the alert command]
+  side_effects: [read ledger rows, read the landing controller tick lines, read scheduled workflow runs, the listing of a watched workflow's runs and the restarts of worker and declared host units, append STATUS alarm, STATUS resolved and MSG rows through the bus ledger writer, send one push through the alert command]
 input_subscriptions:
   - topic: onex.intent.platform.runtime-tick.v1
     operation: failure_alarm_router.scheduled_run

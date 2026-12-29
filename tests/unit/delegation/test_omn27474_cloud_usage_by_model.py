@@ -16,12 +16,16 @@ The cloud terminal now publishes one usage call per model call that reached a pr
 * a single call keeps the run's correlation id as its key, several take ``<correlation id>:<n>``, so a replay
   dedupes;
 * the run's tier on every call, and the customer-key route's backend as the call's backend;
-* a cost is measured when priced, unknown when not (TI6: a 0 is measured only on a route declared free or local).
+* a cost is measured when priced, unknown when not (TI6: a 0 is measured only on a route declared free or local),
+  and (AC38, operator ruling 2026-12-24) a model id ending ":free" that the catalogue declares at $0 is a
+  measured $0, as the projection books its runs row (cloud dev 2026-12-24: the usage-by-model row of
+  nvidia/nemotron-3.5-super-vl:free read measured cost null and one unmeasured call while its runs row stored 0.0).
 
 Failure modes this file catches: no usage event at all (the dev.dash finding); a prior paid attempt dropped, so the
 usage total is under the run's; a prior attempt counted twice when the terminal re-serves it; tokens counted on
 every attempt; an unpriced call booked as measured $0; a call that never reached a provider booked as a call; the
-event bound to a topic the usage projection does not read.
+event bound to a topic the usage projection does not read; a ":free" call the catalogue declares at $0 booked as
+unknown, or a ":free" call nothing priced, or a $0 price on an id not named ":free", booked as measured.
 """
 
 from __future__ import annotations
@@ -306,3 +310,75 @@ def test_the_usage_call_is_published_on_the_topic_the_usage_projection_reads() -
     routed = {e["event_type"]: e["topic"] for e in orchestrator["published_events"]}
     assert routed[ModelUsageCallEvent.__name__.removeprefix("Model")] == read_topic
     assert read_topic in orchestrator["event_bus"]["publish_topics"]
+
+
+_FREE_MODEL = "example-vendor/example-model:free"
+
+
+def _declared_price_run(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    model: str,
+    declared: tuple[Decimal, Decimal] | None,
+) -> list[ModelUsageCallEvent]:
+    """One customer-key call on ``model``: OpenRouter states a charge of 0 and the catalogue declares ``declared``."""
+    from omnimarket.nodes.node_delegation_orchestrator.handlers import (
+        handler_delegation_workflow,
+    )
+
+    def _declared(endpoint_url: str | None, model_id: str) -> object:
+        return declared if model_id == model else None
+
+    monkeypatch.setattr(
+        handler_delegation_workflow, "byok_declared_price_per_1m", _declared
+    )
+    workflow = _workflow(charge=Decimal("0"), emitted_ago_s=1, started_ago_s=1)
+    _record_inference_response(
+        workflow,
+        ModelInferenceResponseData(
+            correlation_id=workflow.correlation_id,
+            content="a one sentence summary",
+            model_used=model,
+            prompt_tokens=_PROMPT_TOKENS,
+            completion_tokens=_COMPLETION_TOKENS,
+            total_tokens=_PROMPT_TOKENS + _COMPLETION_TOKENS,
+            provider_reported_cost_usd=Decimal("0"),
+        ),
+    )
+    inputs = replace(_inputs(workflow.correlation_id, model=model), tenant_id=_TENANT)
+    _, usage = _emit(workflow, inputs)
+    return usage
+
+
+def test_a_free_model_the_catalogue_declares_at_zero_is_a_measured_zero_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC38 F33: the usage call agrees with the runs row, which the projection stores as a measured 0."""
+    usage = _declared_price_run(
+        monkeypatch, model=_FREE_MODEL, declared=(Decimal("0"), Decimal("0"))
+    )
+    assert len(usage) == 1
+    assert usage[0].estimated_cost_usd == 0.0
+    assert usage[0].usage_source is EnumUsageSource.MEASURED
+
+
+def test_a_free_model_nothing_prices_stays_an_unknown_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A ":free" call with no declared price is stored with no cost, so its usage call stays unknown."""
+    usage = _declared_price_run(monkeypatch, model=_FREE_MODEL, declared=None)
+    assert len(usage) == 1
+    assert usage[0].usage_source is EnumUsageSource.UNKNOWN
+
+
+def test_a_zero_price_on_a_model_not_named_free_stays_an_unknown_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only an id ending ":free" makes a declared $0 a measured call; the 2026-12-18 limit holds for any other."""
+    usage = _declared_price_run(
+        monkeypatch,
+        model="example-vendor/promo-model",
+        declared=(Decimal("0"), Decimal("0")),
+    )
+    assert len(usage) == 1
+    assert usage[0].usage_source is EnumUsageSource.UNKNOWN

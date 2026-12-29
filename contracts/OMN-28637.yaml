@@ -1,0 +1,183 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28637
+title: "The function loop finds a job again after a lost write and gives every call its own deadline"
+summary: >-
+  A runtime tick also reads one page of the stored runs and lists an open one the list lost. A part is joined after
+  every part it calls into holds. Each call carries the time it left the loop and each reply the time it entered.
+  The run on the bus with a failing first write (AC4 of the ticket) is not delivered here.
+context:
+  # Read at 58cfecb1336dad384d26c04f57eed8141c387b15 by a reader that wrote none of the loop code: AC1, AC2 and AC3
+  # are accepted below. AC4 is open. Follow-ups, not refusals: no loop test fails when the stored run query reads the
+  # wrong field or loses its order, when a change to the list drops the search position, or when the reducer drops its
+  # send receipt topic or the orchestrator its completed delegation topic.
+  # Read again at ed1ae68c838bc8a4e9a68da6d9dee32e66cb7aa6 (helpers moved into the handlers, five tests added) by a
+  # reader that wrote none of it: AC1, AC2 and AC3 are accepted. Follow-ups, not refusals: no loop test fails when the
+  # reducer contract misnames its codec module, when the stored settings of the run search or of the test effect are
+  # never read, or when a part with an unproven check counts as holding.
+  # Read at e4c8478d4a42c350dd84546ad6343439547d56e1 by a reader that wrote none of the change: AC1, AC2 and AC3 are
+  # accepted. The criteria's cases fail on the parent head 875c937cd76d775f7d525fb5451b0a7d9ab1de73 as the criteria say.
+  # Follow-ups, not refusals: no loop test fails when a change to the open-run list drops the search position, or when
+  # a failed delegation reply loses its arrival time; no node reads the task and verdict events. AC4 is open.
+  ac_binding_provenance:
+    dod-omn28637-lost-first-index-entry:
+      - label: AC1
+        criterion_hash: "4bf65da838b639807facec7cc4da09307c3d82f7de914d7d852c5205086a5274"
+        proposed_by: "lane=q-rsd-loopkeep-1800"
+        accepted_by: "lane=q-rsd-loopkeepreader-2255"
+        accepted_at: "2026-12-28T00:36:20Z"
+      - label: AC1
+        criterion_hash: "4bf65da838b639807facec7cc4da09307c3d82f7de914d7d852c5205086a5274"
+        proposed_by: "lane=q-rsd-loopkeep-1800"
+        accepted_by: "lane=q-rsd-loopwirereader-0015"
+        accepted_at: "2026-12-29T01:06:59Z"
+    dod-omn28637-two-paths-into-one-part:
+      - label: AC2
+        criterion_hash: "8704515b9d0845c5a1eee798cbe388d29603cc9cb15471feae3bab6281dba5e6"
+        proposed_by: "lane=q-rsd-loopkeep-1800"
+        accepted_by: "lane=q-rsd-loopkeepreader-2255"
+        accepted_at: "2026-12-28T00:36:20Z"
+      - label: AC2
+        criterion_hash: "8704515b9d0845c5a1eee798cbe388d29603cc9cb15471feae3bab6281dba5e6"
+        proposed_by: "lane=q-rsd-loopkeep-1800"
+        accepted_by: "lane=q-rsd-loopwirereader-0015"
+        accepted_at: "2026-12-29T01:06:59Z"
+    dod-omn28637-own-deadline-per-call:
+      - label: AC3
+        criterion_hash: "f49f1c5672af76d81bf8a083ca21f05e558d3ba69bd6015d8d718789b2bddcd3"
+        proposed_by: "lane=q-rsd-loopkeep-1800"
+        accepted_by: "lane=q-rsd-loopkeepreader-2255"
+        accepted_at: "2026-12-28T00:36:20Z"
+      - label: AC3
+        criterion_hash: "f49f1c5672af76d81bf8a083ca21f05e558d3ba69bd6015d8d718789b2bddcd3"
+        proposed_by: "lane=q-rsd-loopkeep-1800"
+        accepted_by: "lane=q-rsd-loopwirereader-0015"
+        accepted_at: "2026-12-29T01:06:59Z"
+    dod-omn28637-level-check-orders-parts:
+      - label: AC2
+        criterion_hash: "8704515b9d0845c5a1eee798cbe388d29603cc9cb15471feae3bab6281dba5e6"
+        proposed_by: "lane=q-rsd-loopjoin-0130"
+        accepted_by: "lane=q-rsd-loopmovereader2-0415"
+        accepted_at: "2026-12-28T05:22:00Z"
+      - label: AC2
+        criterion_hash: "8704515b9d0845c5a1eee798cbe388d29603cc9cb15471feae3bab6281dba5e6"
+        proposed_by: "lane=q-rsd-loopjoin-0130"
+        accepted_by: "lane=q-rsd-loopwirereader-0015"
+        accepted_at: "2026-12-29T01:06:59Z"
+    dod-omn28637-call-time-without-the-send-receipt:
+      - label: AC3
+        criterion_hash: "f49f1c5672af76d81bf8a083ca21f05e558d3ba69bd6015d8d718789b2bddcd3"
+        proposed_by: "lane=q-rsd-loopcalls-1845"
+        accepted_by: "lane=q-rsd-loopwirereader-0015"
+        accepted_at: "2026-12-29T01:06:59Z"
+    dod-omn28637-loop-events-reach-their-consumers:
+      - label: AC1
+        criterion_hash: "4bf65da838b639807facec7cc4da09307c3d82f7de914d7d852c5205086a5274"
+        proposed_by: "lane=q-rsd-loopwire-2140"
+        accepted_by: "lane=q-rsd-loopwirereader-0015"
+        accepted_at: "2026-12-29T01:06:59Z"
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: [events, topics]
+requirements:
+  - id: req-omn28637-loop-keeps-its-jobs
+    statement: The function generation loop keeps every accepted job, proves a shared part once and gives each call its own deadline.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a job whose first open-runs entry was lost before the write is found again from the stored run state by the next tick and ends once, and no other job is started again"
+      - id: AC2
+        statement: "AC2: a part that is reached over two dependency paths is joined and proven once, after both paths are proven"
+      - id: AC3
+        statement: "AC3: every call has a deadline of its own from its own sending, a late or repeated tick neither shortens nor lengthens it, and the number of rows written per tick does not grow"
+evidence_requirements:
+  - kind: tests
+    description: Run the function generation loop tests.
+    command: uv run --frozen pytest tests/nodes/node_function_generation_reducer tests/nodes/node_function_generation_orchestrator -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28637-lost-first-index-entry
+    description: >-
+      An open run missing from the list is found in a page of the stored runs, listed again and ends once; an ended run is never listed, and a different job under the same key is refused by name.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k lost_first_index_entry
+        cwd: .
+  - id: dod-omn28637-two-paths-into-one-part
+    description: >-
+      A part is joined after every part it calls into holds, whatever the listed order, and a repair stales each part whose declared calls reach the repaired function.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k two_paths_into_one_part
+        cwd: .
+  - id: dod-omn28637-own-deadline-per-call
+    description: >-
+      Each call's deadline counts from its sending time; a reply past it is not taken, and a late or repeated tick moves no deadline.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k own_deadline_per_call
+        cwd: .
+  - id: dod-omn28637-level-check-orders-parts
+    description: >-
+      A part whose level check calls another part is joined after it and is tested again after a repair of the called
+      function.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_level_check_orders_parts.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28637-call-time-without-the-send-receipt
+    description: >-
+      A call whose send receipt has not arrived, or never does, counts its limit from when the loop asked for it: a
+      late reply is not taken and the wait ends no later than the limit after the sending.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_own_deadline_per_call.py -q --no-cov -n 0 -p no:randomly -k receipt
+        cwd: .
+  - id: dod-omn28637-loop-events-reach-their-consumers
+    description: >-
+      The reducer's and the orchestrator's events have classes declared by their own nodes, are published on their own
+      topics, also after a restart, and are read by their consumers: the page request reaches the reader of the stored
+      runs and the due check ends a wait.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_published_event_classes.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28637-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      reader of the stored runs.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_function_generation_open_run_read_effect/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'function-generation-page-due' > /dev/null"
+        cwd: .
+  - id: dod-omn28637-integration-proof
+    description: Run the function generation tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28637 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_function_generation_reducer tests/nodes/node_function_generation_orchestrator tests/nodes/node_function_generation_test_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

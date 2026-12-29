@@ -25,16 +25,19 @@ with the real onex.)
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import ipaddress
 import json
+import threading
 from pathlib import Path
 
 import pytest
 import yaml
 from omnibase_infra.cli.receipt_mode import resolve_state_root
+from textual.app import App, ComposeResult
 from textual.pilot import Pilot
-from textual.widgets import Button, Input
+from textual.widgets import Button, Input, Static
 
 from omnimarket.handlers.cli_failure import shown_path
 from omnimarket.handlers.delegation_model_scope import (
@@ -44,7 +47,7 @@ from omnimarket.handlers.delegation_model_scope import (
 )
 from omnimarket.inference import local_byok_credential_adapter
 from omnimarket.nodes.node_event_emit_effect.handlers import handler_event_emit_effect
-from omnimarket.nodes.node_onex_setup_effect import tui_base
+from omnimarket.nodes.node_onex_setup_effect import cli_shell, tui_base, tui_privacy
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     cloud_saved,
     save_cloud,
@@ -396,6 +399,33 @@ async def test_ac220_one_press_keeps_every_task_on_own_models_and_one_more_ends_
         assert _row(made, "tasks") == "Tasks Can go to OpenRouter"
 
 
+async def test_ac220_the_new_words_of_the_button_are_drawn_in_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Y3: on a busy machine the page is laid out while the rule is being kept, after the
+    button stopped showing that it was pressed. The longer words still get their room."""
+    keep = tui_privacy._keep_to_own_models
+    go_on = threading.Event()
+
+    def held(on_: bool) -> str | None:
+        go_on.wait(30)
+        return keep(on_)
+
+    monkeypatch.setattr(tui_privacy, "_keep_to_own_models", held)
+    made = _with(HERE, ROUTER)
+    async with made.run_test(size=LARGE) as pilot:
+        await _open(pilot, made)
+        button = made.screen.query_one("#privacy-only", Button)
+        await _press(pilot, made)
+        assert await until(pilot, lambda: not button.has_class("-active"))
+        made.screen.query_one("#pstate", Static).refresh(layout=True)
+        await settle(pilot, 2)
+        go_on.set()
+        assert await until(pilot, lambda: ONLY in _state(made))
+        await settle(pilot, 2)
+        assert "Allow cloud models again" in screen_text(made)
+
+
 async def test_ac220_the_switch_is_as_it_was_left() -> None:
     """Y3: also when it was set with ``onex models only local``."""
     write_model_scope("local")
@@ -547,11 +577,12 @@ async def test_ac220_the_whole_window_is_on_the_screen(size: tuple[int, int]) ->
             "History",
             "~/.omninode/delegation",
             "Updates",
-            "PyPI",
+            "pypi.org",
             "Use only my models",
             "enter switch · esc back · ? keys",
         ):
             assert words in shown, f"{words!r} is not on the screen at {size}:\n{shown}"
+        assert "Keys Stay here, readable only by you." in _row(made, "keys")
         await pilot.press("question_mark")
         await settle(pilot, 4)
         assert "Keys · Privacy" in screen_text(made)
@@ -645,3 +676,66 @@ def test_ac220_the_rule_is_one_line_that_onex_reads(own_home: Path) -> None:
     write_model_scope("local")
     assert json.loads(model_scope_path().read_text())["only"] == "local"
     assert model_scope_path().is_relative_to(own_home)
+
+
+# A button that changes its words is as wide as the new words (OMN-19684). Textual's
+# ``Button.label`` repaints only, so a button that is as wide as its words keeps the old
+# width and cuts longer words off.
+
+SHORT = "Turn it on"
+LONG = "Turn it off again and keep it off"
+
+
+class _OneButton(App[None]):
+    CSS = "Button { width: auto; }"
+
+    def compose(self) -> ComposeResult:
+        yield Button(SHORT)
+
+
+async def test_the_button_grows_with_its_words() -> None:
+    app = _OneButton()
+    async with app.run_test(size=(80, 10)) as pilot:
+        button = app.query_one(Button)
+        assert button.size.width < len(LONG)
+        cli_shell.set_button_words(button, LONG)
+        await pilot.pause()
+        assert button.size.width >= len(LONG)
+
+
+def _unlaid_labels(source: str) -> list[int]:
+    """Lines that set ``x.label`` in a function that never calls ``x.refresh(layout=True)``."""
+    lines: list[int] = []
+    for function in ast.walk(ast.parse(source)):
+        if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        nodes = list(ast.walk(function))
+        laid = {
+            ast.dump(node.func.value)
+            for node in nodes
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "refresh"
+            and any(word.arg == "layout" for word in node.keywords)
+        }
+        lines.extend(
+            target.lineno
+            for node in nodes
+            if isinstance(node, ast.Assign)
+            for target in node.targets
+            if isinstance(target, ast.Attribute)
+            and target.attr == "label"
+            # The load context of the refresh call, to compare like with like.
+            and ast.dump(target.value) not in laid
+        )
+    return lines
+
+
+def test_no_screen_sets_a_button_label_without_a_new_layout() -> None:
+    package = Path(cli_shell.__file__).parent
+    found = [
+        f"{path.name}:{line}"
+        for path in sorted(package.glob("*.py"))
+        for line in _unlaid_labels(path.read_text(encoding="utf-8"))
+    ]
+    assert found == []

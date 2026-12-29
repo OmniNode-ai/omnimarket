@@ -22,14 +22,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import yaml
 from pydantic import ValidationError
 
-from omnimarket.handlers.node_overlay_reader import (
-    NodeOverlayError,
-    load_structured_overlay,
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.nodes.node_host_retention_effect.container.container_host_retention import (
+    HOST_RETENTION_SERVICES,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_cold_store import (
     ColdStoreIO,
@@ -54,8 +54,10 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_superseded import (
     FolderChecks,
     run_superseded,
-    superseded_folders,
     superseded_refusals,
+)
+from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_trim import (
+    trim_runs,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_uv_cache_cap import (
     evict_for_free_disk,
@@ -75,9 +77,20 @@ from omnimarket.nodes.node_host_retention_effect.models.model_host_retention imp
     ModelRunnerGroup,
     ModelRunnerMount,
     ModelTerminalGuard,
+    ModelTrimRule,
     ModelUvBucketBound,
     ModelUvCache,
     ModelUvFreeDiskRule,
+)
+from omnimarket.nodes.node_host_retention_effect.models.model_host_retention_settings import (
+    ModelHostRetentionSettingsRequest,
+)
+from omnimarket.nodes.node_host_retention_effect.models.model_host_retention_settings import (
+    RefusalError as RefusalError,
+)
+from omnimarket.nodes.node_host_retention_effect.protocols.protocol_host_retention_settings import (
+    SETTINGS_PROTOCOL,
+    ProtocolHostRetentionSettings,
 )
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_file_retention import (
     load_file_policy,
@@ -92,7 +105,11 @@ from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention
 )
 
 NODE_NAME = "node_host_retention_effect"
-OVERLAY_ENV = "ONEX_HOST_RETENTION_OVERLAY"
+if TYPE_CHECKING:
+    from types import SimpleNamespace
+
+    from omnibase_core.container import ModelONEXContainer
+
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 
 _RUNNER_ID = re.compile(r"[A-Za-z0-9_-]+")
@@ -101,10 +118,6 @@ PRE_COMMIT_INDEX = "db.db"
 _monotonic = time.monotonic
 _sleep = time.sleep
 UV_CACHE = "uv_cache"
-
-
-class RefusalError(Exception):
-    """The overlay or contract declares something unsafe; nothing was read or removed."""
 
 
 def load_contract(contract_path: Path = CONTRACT_PATH) -> dict[str, Any]:
@@ -117,27 +130,6 @@ def load_contract(contract_path: Path = CONTRACT_PATH) -> dict[str, Any]:
 def load_bounds(contract_path: Path = CONTRACT_PATH) -> ModelRetentionBounds:
     return ModelRetentionBounds.model_validate(
         load_contract(contract_path)["retention_bounds"]
-    )
-
-
-def load_overlay(overlay_file: str = "") -> ModelHostRetentionOverlay:
-    """Read the deployment overlay: the pinned file, else the environment pin, else the overlay roots."""
-    if overlay_file:
-        try:
-            document = yaml.safe_load(Path(overlay_file).read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, yaml.YAMLError) as exc:
-            raise RefusalError(
-                f"overlay {overlay_file} is unreadable ({describe_error(exc)})"
-            ) from None
-        if not isinstance(document, dict):
-            raise RefusalError(
-                f"overlay {overlay_file} must be a mapping, so no other overlay source is tried"
-            )
-        return load_structured_overlay(
-            NODE_NAME, ModelHostRetentionOverlay, explicit=document
-        )
-    return load_structured_overlay(
-        NODE_NAME, ModelHostRetentionOverlay, file_env=OVERLAY_ENV
     )
 
 
@@ -209,6 +201,35 @@ def _terminal_refusals(
         refusals.append(
             f"{age.name}: terminal loader window_hours {loader.window_hours} cannot hold a "
             f"TERMINAL {longest} days old"
+        )
+    return refusals
+
+
+def _trim_refusals(
+    age: ModelAgeClass, trim: ModelTrimRule, bounds: ModelRetentionBounds
+) -> list[str]:
+    """Every refusal text for the trim rule of one age class (empty when valid)."""
+    if bounds.min_trim_keep_days is None or bounds.terminal_loader is None:
+        return [f"{age.name}: the contract allows no trim"]
+    refusals: list[str] = []
+    if age.keep_days < bounds.min_trim_keep_days:
+        refusals.append(
+            f"{age.name}: keep_days {age.keep_days} is below the trim minimum {bounds.min_trim_keep_days}"
+        )
+    extra = sorted(set(trim.context_drop_names) - set(bounds.trim_context_drop_names))
+    if extra:
+        refusals.append(
+            f"{age.name}: the contract does not allow a trim to drop {', '.join(extra)}"
+        )
+    allowed = bounds.terminal_loader
+    if tuple(trim.loader.argv[-2:]) != ("-m", allowed.module):
+        refusals.append(
+            f"{age.name}: the trim loader command must end with -m {allowed.module}"
+        )
+    if trim.loader.window_hours > allowed.max_window_hours:
+        refusals.append(
+            f"{age.name}: trim loader window_hours {trim.loader.window_hours} is above the "
+            f"contract maximum {allowed.max_window_hours}"
         )
     return refusals
 
@@ -292,6 +313,8 @@ def validate_declarations(
         terminal = age.terminal
         if terminal is not None:
             refusals.extend(_terminal_refusals(age, terminal, bounds))
+        if age.trim is not None:
+            refusals.extend(_trim_refusals(age, age.trim, bounds))
         if (
             age.kind == "pre_commit_store"
             and age.index_db is not None
@@ -453,6 +476,14 @@ def _lost_inside(entry: Path, exc: OSError) -> bool:
             or str(exc.filename).startswith(f"{entry}{os.sep}")
         )
     )
+
+
+def _size_within_budget(path: Path, *, out: _Pass) -> int | None:
+    """The bytes under ``path``, or None when they were not read inside the entry's scan budget."""
+    try:
+        return tree_bytes(path, out.entry_spent(_ENTRY_SCAN_SECONDS))
+    except ScanBudgetSpentError:
+        return None
 
 
 def _remove_entry(entry: Path, uid: int) -> None:
@@ -1201,24 +1232,12 @@ def _disk_readings(
     return tuple(seen.values())
 
 
-def _declared_paths(row: ModelHostRetention) -> list[str]:
-    paths = [age.root for age in row.age_classes]
-    for group in row.runner_groups:
-        for mount in group.mounts:
-            paths.extend(mount.host_root_template.format(id=i) for i in group.ids)
-    paths.extend(cache.path for cache in row.uv_caches)
-    if row.cold_store is not None and row.cold_store.archive_target is not None:
-        paths.append(row.cold_store.archive_target)
-    for old in row.superseded_caches:
-        paths.extend(superseded_folders(old))
-    return paths
-
-
 class HandlerHostRetention:
     """``handle(request) -> result``: read the overlay row of the host and run one pass."""
 
     def __init__(
         self,
+        container: ModelONEXContainer | SimpleNamespace = HOST_RETENTION_SERVICES,
         *,
         now: Callable[[], float] = time.time,
         references: Callable[[], ProcessReferences | None] = read_references_portable,
@@ -1227,6 +1246,7 @@ class HandlerHostRetention:
         clock: Callable[[], float] = time.monotonic,
         cold_store_io: ColdStoreIO | None = None,
     ) -> None:
+        self._container = container
         self.cold_store_io = cold_store_io
         self.clock = clock
         self.on_removed: Callable[[str, str, int], None] | None = None
@@ -1234,6 +1254,22 @@ class HandlerHostRetention:
         self.references = references
         self.ports = ports
         self.uid = uid if uid is not None else os.getuid()
+
+    @property
+    def _settings(self) -> ProtocolHostRetentionSettings:
+        settings: ProtocolHostRetentionSettings = self._container.get_service(
+            SETTINGS_PROTOCOL
+        )
+        return settings
+
+    def _declared_paths(self, row: ModelHostRetention) -> list[str]:
+        request = ModelHostRetentionSettingsRequest(declared_paths_of=row)
+        return list(self._settings.handle(request).declared_paths)
+
+    def _held_now(self, root: Path) -> set[str] | None:
+        """The names under ``root`` a live process names at this moment, or None when the table is unreadable."""
+        refs = self.references()
+        return None if refs is None else _held_names(root, refs)
 
     def _refused(
         self, request: ModelHostRetentionRequest, *texts: str
@@ -1248,7 +1284,12 @@ class HandlerHostRetention:
     def handle(self, request: ModelHostRetentionRequest) -> ModelHostRetentionResult:
         try:
             bounds = load_bounds()
-            row = host_row(load_overlay(request.overlay_file), request.host_name)
+            read = self._settings.handle(
+                ModelHostRetentionSettingsRequest(overlay_file=request.overlay_file)
+            )
+            row = host_row(
+                cast(ModelHostRetentionOverlay, read.overlay), request.host_name
+            )
             refusals = validate_declarations(
                 row,
                 bounds,
@@ -1271,7 +1312,7 @@ class HandlerHostRetention:
         if request.class_budget_seconds > 0:
             total_deadline = self.clock() + request.class_budget_seconds
             out.deadline = total_deadline
-        before = _disk_readings(_declared_paths(row), ports)
+        before = _disk_readings(self._declared_paths(row), ports)
         now = self.now()
         unreadable = 0
         age_classes = [
@@ -1327,7 +1368,7 @@ class HandlerHostRetention:
                         now_s = self.clock()
                         left = max(0.0, total_deadline - now_s)
                         out.deadline = now_s + left / (len(age_classes) - position)
-                    terminal = age.terminal
+                    terminal = age.terminal or age.trim
                     states: dict[str, LaneLedgerState] | None = None
                     if terminal is not None:
                         # One loader run per distinct loader; a class whose lane states are None
@@ -1344,6 +1385,28 @@ class HandlerHostRetention:
                         if not held:
                             out.begin(age.name)
                             out.keep(age.name, age.root, "class_held_elsewhere")
+                            continue
+                        if age.trim is not None:
+                            trim_root = Path(age.root)
+                            trim_runs(
+                                age,
+                                age.trim,
+                                now=now,
+                                uid=self.uid,
+                                dry_run=request.dry_run,
+                                held=_held_names(Path(age.root), refs)
+                                | _held_names(
+                                    Path(age.root), ProcessReferences(blobs=units)
+                                ),
+                                held_now=partial(self._held_now, trim_root),
+                                live=live,
+                                mounts=mounts,
+                                states=states or {},
+                                out=out,
+                                git_seconds=bounds.trim_git_timeout_seconds,
+                                size_of=partial(_size_within_budget, out=out),
+                                remove=_remove_entry,
+                            )
                             continue
                         _age_class(
                             age,
@@ -1457,7 +1520,7 @@ class HandlerHostRetention:
                 kept=tuple(out.kept),
                 totals=totals,
                 disk_before=before,
-                disk_after=_disk_readings(_declared_paths(row), ports),
+                disk_after=_disk_readings(self._declared_paths(row), ports),
                 errors=tuple(out.errors),
                 absent=tuple(dict.fromkeys(out.absent)),
                 error_details=tuple(out.error_details),
@@ -1474,7 +1537,7 @@ class HandlerHostRetention:
             disk_before=before,
             disk_after=()
             if request.dry_run
-            else _disk_readings(_declared_paths(row), ports),
+            else _disk_readings(self._declared_paths(row), ports),
             errors=tuple(out.errors),
             absent=tuple(dict.fromkeys(out.absent)),
             error_details=tuple(out.error_details),

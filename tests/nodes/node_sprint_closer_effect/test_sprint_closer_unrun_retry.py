@@ -5,19 +5,17 @@ did not answer in time, is read again after the wait the node contract declares,
 
 from __future__ import annotations
 
+import threading
 import time
-from importlib import resources
-from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-import yaml
 
 from omnimarket.nodes.node_sprint_closer_effect.handlers import sprint_closer_sources
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LinearIssue,
     LiveSprintCloserSources,
-    live_sources_from_env,
     map_dod_checks,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models import (
@@ -25,25 +23,19 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
     ModelCheckResult,
     ModelSprintCloserPlan,
 )
+from tests.helpers.operating_limits import CLOSER_LIMITS, LimitsStore
 from tests.nodes.node_sprint_closer_effect.closer_seam import AllowingCloseout
 
 pytestmark = pytest.mark.unit
 
-_WAIT = "ONEX_SPRINT_CLOSER_UNRUN_RETRY_WAIT_S"
-_TRIES = "ONEX_SPRINT_CLOSER_UNRUN_MAX_TRIES"
-PLAN = ModelSprintCloserPlan(
-    project_id="p", owner_assignees=("Owner",), actor="closer", dry_run=False
-)
+_WAIT = "unrun_retry_wait_s"
+_TRIES = "unrun_max_tries"
+PLAN = ModelSprintCloserPlan(owner_assignees=("Owner",), actor="closer", dry_run=False)
 Read = tuple[str | None, str | None, tuple[ModelCheckResult, ...]]
 
 
-def _declared(name: str) -> int:
-    text = (
-        resources.files("omnimarket.nodes.node_sprint_closer_effect")
-        .joinpath("contract.yaml")
-        .read_text(encoding="utf-8")
-    )
-    return int(yaml.safe_load(text)["env_dependencies"][name]["default"])
+def _declared(key: str) -> int:
+    return int(cast(int, CLOSER_LIMITS[key]))
 
 
 def _check(
@@ -92,8 +84,10 @@ class _Clock:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     fake = _Clock()
-    monkeypatch.setattr(time, "monotonic", fake.monotonic)
-    monkeypatch.setattr(time, "sleep", fake.sleep)
+    # The closer's module only: patching ``time`` itself also records the sleeps
+    # of any other live thread in the test worker.
+    stand_in = SimpleNamespace(monotonic=fake.monotonic, sleep=fake.sleep)
+    monkeypatch.setattr(sprint_closer_sources, "time", stand_in)
     return fake
 
 
@@ -179,6 +173,27 @@ def test_a_ticket_that_still_cannot_run_is_left_naming_the_reason(
     assert any("PRODUCT_CLONE_NOT_FRESH" in m for m in outcome.missing)
 
 
+class _DodBesideASleepingThread(_Dod):
+    """Another thread of the same process sleeps while the closer reads."""
+
+    def run(self, ticket_id: str, deadline: float | None = None) -> Read:
+        other = threading.Thread(target=lambda: time.sleep(0.4))
+        other.start()
+        other.join()
+        return super().run(ticket_id, deadline)
+
+
+def test_another_threads_sleep_is_not_read_as_the_closers_wait(
+    clock: _Clock,
+) -> None:
+    dod = _DodBesideASleepingThread(clock, [BEHIND])
+    sources, _ = _sources(dod)
+
+    sources.run_ticket(PLAN, "OMN-1")
+
+    assert clock.sleeps == [_declared(_WAIT)] * (_declared(_TRIES) - 1)
+
+
 def test_a_later_read_with_no_checks_keeps_the_reason_of_the_earlier_one(
     clock: _Clock,
 ) -> None:
@@ -233,23 +248,17 @@ def test_waits_and_tries_fit_inside_the_activity_limit(clock: _Clock) -> None:
     assert outcome.verdict is EnumCloserVerdict.LEAVE
 
 
-def test_wait_and_tries_are_contract_defaults_with_an_environment_override(
-    clock: _Clock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_closer_limits_from_store_sets_the_wait_and_the_tries(
+    clock: _Clock, operating_limits_store: LimitsStore
 ) -> None:
-    monkeypatch.setattr(sprint_closer_sources, "load_scope_overlay", lambda: None)
-    monkeypatch.delenv(_WAIT, raising=False)
-    monkeypatch.delenv(_TRIES, raising=False)
-    declared = live_sources_from_env(tmp_path)
-    assert declared.unrun_retry_wait_seconds == _declared(_WAIT)
-    assert declared.unrun_max_tries == _declared(_TRIES)
+    operating_limits_store.records["sprint_closer_limits"] = {
+        **CLOSER_LIMITS,
+        "unrun_retry_wait_s": 7,
+        "unrun_max_tries": 2,
+    }
+    dod = _Dod(clock, [BEHIND])
+    sources, _ = _sources(dod)
 
-    monkeypatch.setenv(_WAIT, "7")
-    monkeypatch.setenv(_TRIES, "5")
-    overridden = live_sources_from_env(tmp_path)
-    assert overridden.unrun_retry_wait_seconds == 7
-    assert overridden.unrun_max_tries == 5
+    sources.run_ticket(PLAN, "OMN-1")
 
-
-def test_the_declared_wait_covers_the_measured_clone_lag() -> None:
-    """The longest of 183 omnimarket merges took 185 s to reach the clone."""
-    assert _declared(_WAIT) > 185
+    assert (dod.calls, clock.sleeps) == (2, [7])

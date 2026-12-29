@@ -38,6 +38,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     ModelDiskAlarm,
     ModelDiskAlarmDeclaration,
+    ModelSuddenDrop,
     ModelVolumeReading,
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
@@ -152,6 +153,50 @@ def volume_faults(
     return faults
 
 
+def drop_faults(
+    host_name: str,
+    volumes: Sequence[ModelVolumeReading],
+    history: Sequence[HistoryEntry],
+    folders: Sequence[HistoryEntry],
+    sizes: Mapping[str, int],
+    unread: Iterable[str],
+    now: datetime,
+    drop: ModelSuddenDrop | None,
+) -> list[DiskFault]:
+    """A volume whose free space fell by the declared size from the most it had inside the declared window.
+
+    The folder class named is the one that grew since the last scan at or before that reading.
+    """
+    if drop is None:
+        return []
+    window = timedelta(minutes=drop.window_minutes)
+    missing = tuple(unread)
+    faults: list[DiskFault] = []
+    for volume in volumes:
+        kept = [
+            (at, values[volume.path])
+            for at, values in history
+            if volume.path in values and timedelta(0) <= now - at <= window
+        ]
+        if not kept:
+            continue
+        high_at, high = max(kept, key=lambda item: (item[1], item[0]))
+        lost = (high - volume.free_bytes) / _GIB
+        if lost < drop.free_gb:
+            continue
+        before = [entry for entry in folders if entry[0] <= high_at]
+        baseline = before[-1] if before else (folders[0] if folders else None)
+        folder = grower(baseline, sizes, missing)
+        faults.append(
+            DiskFault(
+                f"drop:{volume.path}",
+                f"{volume.path} on {host_name} lost {lost:.0f} GiB in {(now - high_at).total_seconds() / 60:.0f} minutes "
+                f"and has {volume.free_bytes / _GIB:.0f} GiB free; since then {folder}",
+            )
+        )
+    return faults
+
+
 def undeclared_volume_faults(
     host_name: str, mounts: str, declared: Iterable[str]
 ) -> list[DiskFault]:
@@ -189,11 +234,16 @@ def access_faults(
     mounts: str,
     declared: Iterable[str],
     listing: Callable[[str], None] = list_volume,
+    fstab: str = "",
 ) -> list[DiskFault]:
-    """A declared or mounted data volume that is read-only or cannot be listed (OMN-28167).
+    """A data volume that is read-only, cannot be listed, or is in the mount table and not mounted (OMN-28167).
 
     A disk that stops answering keeps its mount and its cached free space, so the byte share reads it as healthy. The
     mount options are those of the longest mount point holding the path. A folder this user may not read is not judged.
+
+    An unmounted volume leaves its folder on the system disk, which lists and reads as healthy, so the data entries of
+    ``fstab`` are compared with the mounts. A ``noauto`` entry is not meant to be mounted, and no mounts reading judges
+    nothing.
     """
     options: dict[str, set[str]] = {}
     devices: dict[str, str] = {}
@@ -203,8 +253,20 @@ def access_faults(
         data = device.startswith("/dev/") and kind in _DATA_FILESYSTEMS
         if data and len(point) < len(devices.get(device, point + "/")):
             devices[device] = point
+    absent: set[str] = set()
+    for line in fstab.splitlines():
+        cells = line.split()
+        if len(cells) < 4 or cells[0].startswith("#") or not options:
+            continue
+        point, kind, wanted = cells[1], cells[2], cells[3].split(",")
+        if (
+            kind in _DATA_FILESYSTEMS
+            and "noauto" not in wanted
+            and point not in options
+        ):
+            absent.add(point)
     faults: list[DiskFault] = []
-    for path in sorted({*declared, *devices.values()}):
+    for path in sorted({*declared, *devices.values(), *absent}):
         holding = max(
             (
                 point
@@ -215,9 +277,9 @@ def access_faults(
             default="",
         )
         flags_held = options.get(holding, set())
-        reasons = (
-            ["is mounted read-only"] if flags_held & {"ro", "emergency_ro"} else []
-        )
+        reasons = ["is not mounted"] if path in absent else []
+        if path not in absent and flags_held & {"ro", "emergency_ro"}:
+            reasons.append("is mounted read-only")
         try:
             listing(path)
         except PermissionError:

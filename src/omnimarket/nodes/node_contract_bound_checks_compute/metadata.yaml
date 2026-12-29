@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_contract_bound_checks_compute
+version: 0.1.0
+description: Count the bound checks a change adds to or changes in a ticket contract, from the evidence items of its two versions,
+  without I/O. An item counts when it binds a criterion and is not scoped local_done_gate.
+entry_points:
+  onex.nodes:
+    node_contract_bound_checks_compute: omnimarket.nodes.node_contract_bound_checks_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+- pydantic>=2.0
+license: MIT
+authors:
+- OmniNode Team
+tags:
+- compute
+pack: operator_tooling
+display_name: Contract Bound Checks Compute
+node_role: compute

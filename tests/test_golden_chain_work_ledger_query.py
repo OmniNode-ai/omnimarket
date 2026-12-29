@@ -37,7 +37,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger
 pytestmark = pytest.mark.unit
 
 FIXTURES = Path(__file__).parent / "fixtures" / "work_ledger_query"
-LEDGER = FIXTURES / "ROLLING_WORK_LEDGER.md"
+LEDGER = FIXTURES / "work_ledger_rows.md"
 EXPECTED = json.loads((FIXTURES / "expected_markdown_reads.json").read_text())
 CONTRACT = (
     Path(__file__).parent.parent
@@ -45,6 +45,8 @@ CONTRACT = (
 )
 NOW = datetime(2026, 10, 2, tzinfo=UTC)
 PROJECTED = datetime(2026, 10, 1, 2, 0, tzinfo=UTC)
+#: A read with no start is refused as a read of the whole record (OMN-26609); this one covers the fixture.
+FIXTURE_SINCE = datetime(2026, 9, 15, tzinfo=UTC)
 
 
 def _lane(raw: str) -> str | None:
@@ -162,6 +164,8 @@ def request_for(case: dict[str, Any]) -> ModelWorkLedgerQueryRequest:
         fields["query"] = EnumWorkLedgerQueryKind.OPEN_CLAIMS
         for flag, value in pairs.items():
             fields["lane" if flag == "--lane" else "claims_since"] = value
+    if "row_ref" in fields:
+        fields.setdefault("since", FIXTURE_SINCE)
     return ModelWorkLedgerQueryRequest.model_validate(fields)
 
 
@@ -208,7 +212,10 @@ def test_work_ledger_query_golden_chain(name: str) -> None:
 
 def test_work_ledger_query_golden_chain_rulings_kind_needs_no_filter() -> None:
     request = ModelWorkLedgerQueryRequest(
-        correlation_id=uuid4(), query=EnumWorkLedgerQueryKind.RULINGS, now=NOW
+        correlation_id=uuid4(),
+        query=EnumWorkLedgerQueryKind.RULINGS,
+        now=NOW,
+        since=FIXTURE_SINCE,
     )
     result = node().handle(request)
     assert [r.text for r in result.rows] == EXPECTED["rulings"]["rows"]
@@ -219,6 +226,7 @@ def test_work_ledger_query_golden_chain_newest_per_lane() -> None:
         correlation_id=uuid4(),
         query=EnumWorkLedgerQueryKind.NEWEST_PER_LANE,
         now=NOW,
+        since=FIXTURE_SINCE,
     )
     result = node().handle(request)
     newest = {r.row_lane: r.text[:20] for r in result.rows}

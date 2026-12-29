@@ -17,6 +17,7 @@ from omnimarket.validation.checker_node_ticket_closer_frozen import (
     find_freeze_violations,
     schedule_declared,
 )
+from tests.ci.lint_jobs import check_job
 
 REPO = Path(__file__).resolve().parents[4]
 NODE = "src/omnimarket/nodes/node_ticket_closer_scheduled_effect"
@@ -108,6 +109,6 @@ class TestWiring:
         }
         assert "node-ticket-closer-frozen" in ids
         ci = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text())
-        job = ci["jobs"]["sprint-closer-temporal-wired"]
+        job = check_job(ci, "sprint-closer-temporal-wired")
         runs = " ".join(s.get("run", "") for s in job["steps"])
         assert "omnimarket.validation.checker_node_ticket_closer_frozen" in runs

@@ -405,7 +405,6 @@ class TestHandlerLlmDelegationCall:
             },
             latency_ms=7,
             secret_source=None,
-            event_publisher=None,
         )
         assert result.success
         assert (result.tokens_in, result.tokens_out) == (12, 7)

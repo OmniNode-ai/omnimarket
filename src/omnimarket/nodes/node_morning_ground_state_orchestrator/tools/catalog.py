@@ -114,53 +114,50 @@ def ledger_lane_rows(ctx: ModelMorningToolContext, params: BaseModel) -> Result:
     floor = datetime.now(UTC) - timedelta(hours=p.since_hours)
     rows: list[JsonValue] = []
     scanned = 0
-    with ctx.ledger_path.open(encoding="utf-8") as stream:
-        for number, line in enumerate(stream, 1):
-            line = line.rstrip("\n")
-            match = LEDGER_ROW_RE.match(line)
-            lane: str | None
-            closes: re.Match[str] | None = None
-            if match:
-                stamp, kind, rest = match.groups()
-                lane = _row_lane(kind, rest)
-                closes = re.search(r"closes-claim=([^|]+)", rest, re.I)
-            else:
-                bar = BAR_ROW_RE.match(line)
-                if not bar:
-                    continue
-                stamp, lane_cell, rest = bar.groups()
-                lane = lane_cell.strip()
-                cells = [c.strip() for c in rest.split("|")]
-                kind = next(
-                    (c for c in cells if c in ("CLAIM", "TERMINAL", "CLOSEOUT")), ""
-                )
-            scanned += 1
-            try:
-                when = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(
-                    tzinfo=UTC
-                )
-            except ValueError:
+    for number, line in enumerate(
+        ctx.rows_reader("morning-ledger-lane-rows", floor), 1
+    ):
+        match = LEDGER_ROW_RE.match(line)
+        lane: str | None
+        closes: re.Match[str] | None = None
+        if match:
+            stamp, kind, rest = match.groups()
+            lane = _row_lane(kind, rest)
+            closes = re.search(r"closes-claim=([^|]+)", rest, re.I)
+        else:
+            bar = BAR_ROW_RE.match(line)
+            if not bar:
                 continue
-            if when < floor:
-                continue
-            cites = any(
-                re.search(rf"lane={re.escape(name)}(?=[\s|]|$)", rest)
-                for name in wanted
+            stamp, lane_cell, rest = bar.groups()
+            lane = lane_cell.strip()
+            cells = [c.strip() for c in rest.split("|")]
+            kind = next(
+                (c for c in cells if c in ("CLAIM", "TERMINAL", "CLOSEOUT")), ""
             )
-            if lane in wanted and kind in ("CLAIM", "TERMINAL", "CLOSEOUT"):
-                pass
-            elif not (cites and (closes or "supersedes-claim=" in rest)):
-                continue
-            rows.append(
-                {
-                    "line": number,
-                    "stamp": stamp,
-                    "type": kind,
-                    "lane": lane,
-                    "closes_claim": closes.group(1).strip() if closes else None,
-                    "text": line[:600],
-                }
-            )
+        scanned += 1
+        try:
+            when = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        except ValueError:
+            continue
+        if when < floor:
+            continue
+        cites = any(
+            re.search(rf"lane={re.escape(name)}(?=[\s|]|$)", rest) for name in wanted
+        )
+        if lane in wanted and kind in ("CLAIM", "TERMINAL", "CLOSEOUT"):
+            pass
+        elif not (cites and (closes or "supersedes-claim=" in rest)):
+            continue
+        rows.append(
+            {
+                "line": number,
+                "stamp": stamp,
+                "type": kind,
+                "lane": lane,
+                "closes_claim": closes.group(1).strip() if closes else None,
+                "text": line[:600],
+            }
+        )
     return {
         "ledger": ctx.ledger_path.name,
         "rows_scanned": scanned,

@@ -47,6 +47,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import 
     DiskFault,
     access_faults,
     baseline_of,
+    drop_faults,
     grower,
     list_volume,
     load_disk_alarm,
@@ -299,6 +300,14 @@ def _mounts() -> str:
         return ""
 
 
+def _fstab() -> str:
+    """The host's mount table file; empty on a system without one."""
+    try:
+        return Path("/etc/fstab").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
 def _runs_file(reading_file: Path, user: bool) -> Path:
     scope = "user" if user else "system"
     return reading_file.with_name(f"{reading_file.name}.{scope}-cleanup-runs.json")
@@ -353,6 +362,7 @@ class HandlerLabDiskWatermark:
         open_channel: OpenChannel = lambda _timeout: None,
         mounts: Callable[[], str] | None = None,
         listing: Callable[[str], None] | None = None,
+        fstab: Callable[[], str] | None = None,
     ) -> None:
         self.usage = usage if usage is not None else (lambda path: disk_usage(path))
         self.now = now
@@ -369,6 +379,7 @@ class HandlerLabDiskWatermark:
         self.open_channel = open_channel
         self.mounts = mounts if mounts is not None else _mounts
         self.listing = listing if listing is not None else list_volume
+        self.fstab = fstab if fstab is not None else _fstab
 
     def _dead_units(
         self, reading_file: Path, persist: bool
@@ -573,6 +584,16 @@ class HandlerLabDiskWatermark:
                 declared.horizon_hours,
                 grower(baseline_of(folders, now, span), sizes, unread),
             ),
+            *drop_faults(
+                row.name,
+                reading.volumes,
+                volumes,
+                folders,
+                sizes,
+                unread,
+                now,
+                row.sudden_drop,
+            ),
             *(
                 DiskFault(
                     f"cleanup:{dead.unit}",
@@ -607,12 +628,13 @@ class HandlerLabDiskWatermark:
             self.mounts(),
             (volume.path for volume in row.volumes),
             self.listing,
+            self.fstab(),
         )
 
     def _access_alarms(
         self, row: ModelWatermarkHost, reading_file: Path, route: _AlarmRoute
     ) -> tuple[ModelDiskAlarm, ...]:
-        """The alarms of the volumes that are read-only or cannot be listed (OMN-28167)."""
+        """The alarms of the volumes that are unmounted, read-only or cannot be listed (OMN-28167)."""
         return raise_disk_alarms(
             row.name,
             self._access_faults(row),

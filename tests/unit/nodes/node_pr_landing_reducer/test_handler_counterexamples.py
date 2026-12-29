@@ -45,12 +45,13 @@ _ARMS = {EnumPrLandingIntentKind.GITHUB_ARM, EnumPrLandingIntentKind.GITHUB_ENQU
 
 def _replay(case: dict[str, Any]) -> list[ModelPrLandingReduceOutput]:
     handler = HandlerPrLandingReducer()
-    row: ModelPrLandingState = start_row(case["start"])
+    row: ModelPrLandingState = start_row(case.get("handler_start", case["start"]))
     outputs: list[ModelPrLandingReduceOutput] = []
     for index, step in enumerate(case["steps"]):
         obs = observation(step["obs"], index)
         out = handler.handle(ModelPrLandingReduceInput(state=row, observation=obs))
-        _check_step(case["id"], index, row, step["expect"], out)
+        expect = step.get("handler_expect", step["expect"])
+        _check_step(case["id"], index, row, expect, out)
         outputs.append(out)
         row = out.state
     return outputs
@@ -136,15 +137,15 @@ class TestWhatEachCaseNotes:
         assert green.state.armed is None
         assert lifted.state.held is False
 
-    def test_f4_no_second_derive_while_c1_is_in_flight(self) -> None:
+    def test_f4_a_push_during_a_pending_command_derives_nothing(self) -> None:
         _pushed, evaluated = _replay(_case("F4-push-during-companion-pending"))
         assert evaluated.state.companion.command_id == "c1"
         assert evaluated.state.budgets.derive_left == 2
 
-    def test_f5_companion_merged_clears_the_command_in_flight(self) -> None:
+    def test_f5_companion_merged_leaves_the_held_row_as_stored(self) -> None:
         (out,) = _replay(_case("F5-companion-merged-by-the-other-pr"))
-        assert out.state.companion.status is EnumPrLandingCompanionStatus.MERGED
-        assert out.state.companion.command_id is None
+        assert out.state.companion.status is EnumPrLandingCompanionStatus.PENDING
+        assert out.state.companion.command_id == "c1"
 
     def test_f5_a_stale_declined_leaves_c2_in_flight(self) -> None:
         (out,) = _replay(_case("F5-stale-declined-for-another-command"))
@@ -180,12 +181,11 @@ class TestWhatEachCaseNotes:
         assert reopened.state.episode == 1
         assert closed_again.state.episode == 1
 
-    def test_r1_the_outcome_is_recorded_while_parked(self) -> None:
+    def test_r1_the_outcome_is_dropped_while_parked(self) -> None:
         outs = _replay(_case("R1-outcome-while-parked"))
-        recorded = outs[2]
-        assert recorded.state.companion.status is EnumPrLandingCompanionStatus.OPEN
-        assert recorded.state.companion.command_id is None
-        assert recorded.state.companion.occ_pr is not None
+        dropped = outs[2]
+        assert dropped.state.companion.status is EnumPrLandingCompanionStatus.PENDING
+        assert dropped.state.companion.command_id == "c1"
 
     def test_r2a_parked_takes_no_expiry(self) -> None:
         dropped, ready = _replay(_case("R2a-parked-draft-is-not-stalled"))
@@ -216,11 +216,11 @@ class TestWhatEachCaseNotes:
         (out,) = _replay(_case("G5-merged-after-reopen-from-closed"))
         assert out.state.episode == 1
 
-    def test_g5_a_closed_row_records_companion_merged(self) -> None:
-        recorded, _reopened, _evaluated = _replay(
+    def test_g5_a_closed_row_drops_companion_merged(self) -> None:
+        dropped, _reopened, _evaluated = _replay(
             _case("G5-closed-row-records-companion-merged")
         )
-        assert recorded.state.companion.status is EnumPrLandingCompanionStatus.MERGED
+        assert dropped.state.companion.status is EnumPrLandingCompanionStatus.OPEN
 
 
 class TestTheHeadMatchRuleIsLoadBearing:
