@@ -12,7 +12,8 @@ claims. They only read: nothing here writes protection.
 
 Every read is public data on a public repository, so the hosted verifier makes
 it live with the job's own token. Where ``gh`` holds no credential (the general
-unit-test job), the same evaluators run over the payloads recorded in
+unit-test job), or where a lab test run's lane guard refuses the raw read, the
+same evaluators run over the payloads recorded in
 ``fixtures/omn20070_ruleset_readback.json``; any other failed read fails the
 test, and nothing skips.
 
@@ -23,6 +24,7 @@ a green live read is never the only evidence that the check can fail.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +48,10 @@ SNAPSHOT_PATH = (
 # What `gh` says when it holds no credential (an Actions job without GH_TOKEN, a
 # host never logged in, or no `gh` on PATH).
 UNAUTHENTICATED_MARKERS = ("GH_TOKEN", "gh auth login", "No such file")
+# What the lane guard's `gh` answers on a lab host, which holds a credential but
+# may not use it for a raw read of check runs or suites.
+LANE_GUARD_REFUSAL_MARKERS = ("REFUSED (OMN-19856)",)
+RECORDED_READ_MARKERS = UNAUTHENTICATED_MARKERS + LANE_GUARD_REFUSAL_MARKERS
 PILOT_EVIDENCE_PATH = (
     Path(__file__).resolve().parent / "fixtures" / "omn20072_s5_pilot_evidence.json"
 )
@@ -63,17 +69,18 @@ TOKEN_STATUS_RULE_SUITE = 4404187383  # case C16, refused by ruleset 24462257
 
 
 def _read(path: str) -> Any:
-    """The GitHub payload at ``path``: live when ``gh`` is authenticated, else recorded.
+    """The GitHub payload at ``path``: live when ``gh`` can read it, else recorded.
 
     The evidence gate runs with the job's token and so reads live. The general
     unit-test job has no token, and a read that cannot authenticate would turn
     every pull request red, so there the same evaluators run over the payloads
-    recorded in ``SNAPSHOT_PATH``. Any other failure of a live read fails.
+    recorded in ``SNAPSHOT_PATH``. So does a read the lane guard refuses. Any
+    other failure of a live read fails.
     """
     data, detail = _gh_json(["gh", "api", path], GH_TIMEOUT_S)
     if data is not None:
         return data
-    if not any(marker in detail for marker in UNAUTHENTICATED_MARKERS):
+    if not any(marker in detail for marker in RECORDED_READ_MARKERS):
         pytest.fail(f"GitHub read of {path} failed: {detail}")
     recorded = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
     if path not in recorded:
@@ -198,3 +205,45 @@ def test_scratch_outcomes_planted_runs_violate() -> None:
             "status": "queued",
         }
     )
+
+
+# ---------------------------------------------------------------------------
+# OMN-20070 AC6: which failed live reads fall back to the record.
+# ---------------------------------------------------------------------------
+
+
+def _answer_every_read_with(monkeypatch: pytest.MonkeyPatch, detail: str) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "_gh_json", lambda *_: (None, detail))
+
+
+def test_guard_refusal_evaluates_the_four_outcomes_from_the_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _answer_every_read_with(
+        monkeypatch,
+        "REFUSED (OMN-19856): gh api GET repos/o/r/check-runs/1 is a PR-state read",
+    )
+    test_scratch_outcomes_real_fix_is_green()
+    for check_run_id in ALWAYS_PASS_CHECK_RUNS:
+        test_scratch_outcomes_always_pass_is_refused_by_the_required_context(
+            check_run_id
+        )
+    test_scratch_outcomes_workflow_edit_does_not_change_the_definition()
+    test_scratch_outcomes_token_status_is_refused_by_the_ruleset_source()
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "gh: Bad credentials (HTTP 401)",
+        "gh: Not Found (HTTP 404)",
+        "['gh', 'api'] error: timed out after 60 seconds",
+        "REFUSED (OMN-20911): gh api GET repos/o/r is a GitHub read from a lane",
+    ],
+)
+def test_guard_refusal_is_the_only_refusal_read_from_the_record(
+    monkeypatch: pytest.MonkeyPatch, detail: str
+) -> None:
+    _answer_every_read_with(monkeypatch, detail)
+    with pytest.raises(pytest.fail.Exception, match="GitHub read of"):
+        _dev_rules()
