@@ -19,7 +19,6 @@ import shutil
 import signal
 import sys
 import time
-from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import datetime
 from functools import partial
@@ -92,14 +91,30 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
     route_commands,
     stop_running,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch import (
+    HandlerSetupAccountWatch,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page import (
+    HandlerSetupSettingsPage,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_sign_command import (
+    HandlerSetupSignCommand,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.project_files import names_here
 from omnimarket.nodes.node_onex_setup_effect.metering_page import (
     MeteringTable,
     parse_metering,
 )
 from omnimarket.nodes.node_onex_setup_effect.model_readiness import models_that_can_run
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_account_look import (
+    ModelSetupAccountLook,
+    ModelSetupAccountSeen,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
+)
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_sign_command import (
+    ModelSetupSignCommand,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_status import (
@@ -120,7 +135,6 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _SETUP_HANDLER,
     _STATE_GROUPS,
     _SWITCH_GROUPS,
-    _UNCONFIRMED_LOGOUT_LINE,
     AgentStore,
     LaunchStore,
     ListModels,
@@ -531,6 +545,10 @@ class OnexTui(OnexApp):
     """The onex terminal UI."""
 
     SCREENS = {"picker_keys": lambda: KeysScreen(picker=True)}
+    #: The handlers behind the pages, built here where the TUI starts (OMN-27629).
+    account_watch = HandlerSetupAccountWatch()
+    settings_page = HandlerSetupSettingsPage()
+    sign_command = HandlerSetupSignCommand()
 
     def __init__(
         self,
@@ -961,7 +979,7 @@ class OnexTui(OnexApp):
         self._render_status()
         self._render_guide()
         self._render_next_step()
-        self.sync_gate()
+        self.sync_gate(glance=True)
         for screen in self.screen_stack:
             if isinstance(screen, DelegationScreen):
                 screen.show_state(status.delegation, status.hooks)
@@ -1301,7 +1319,6 @@ class OnexTui(OnexApp):
             raise
         finally:
             slow.stop()
-            self._active_task = None
             self._step = ""
             if self._ticker is not None:
                 self._ticker.stop()
@@ -1311,6 +1328,12 @@ class OnexTui(OnexApp):
             self._main().query_one("#activity", Static).display = False
             self._main().query_one("#output", OutputPane).unchecked("")
             self.fit_log()
+            self._active_task = None
+            if self.is_running:
+                # What another window changed meanwhile shows at once, the person
+                # together with the environment (OMN-27629 AC13).
+                self.sync_gate(glance=True)
+                self._recheck_cloud()
             self._render_status()
             if self.kept_task is not None:
                 self.call_after_refresh(self._run_kept_task)
@@ -1330,26 +1353,52 @@ class OnexTui(OnexApp):
         return self._gate() is not None
 
     def _watch_gate(self) -> None:
-        """Look again before showing the sign-in: a file being saved reads as none."""
-        if signed_in_account() is None and not self.gated():
-            self.set_timer(0.5, self.sync_gate)
-        else:
-            self.sync_gate()
+        """The timed look: one that finds nobody decides nothing."""
+        self.sync_gate(glance=True)
 
-    def sync_gate(self) -> None:
+    #: What the last look at the stored sign-in found; None before the first.
+    _seen: ModelSetupAccountSeen | None = None
+
+    def sync_gate(self, *, again: bool = False, glance: bool = False) -> None:
         """Show the sign-in screen while nobody is signed in, and close it after.
 
-        The stored sign-in decides, not the status: a kept status may be old.
+        The stored sign-in decides, not the status: a kept status may be old. What
+        another window changed is shown too (OMN-27629 AC13). A ``glance`` that finds
+        nobody is not enough to open the screen: a second look decides.
         """
         if not self.screen_stack:
             return
         account = signed_in_account()
-        if not self._status_read:
-            self.show_account(account)  # at once: the read takes seconds
-        else:
-            self._draw_who()
+        step = self.account_watch.handle(
+            ModelSetupAccountLook(
+                environment=run_environment()[0],
+                account=account,
+                seen=self._seen,
+                shown_environment=self._environment[0],
+                status=self._status,
+                status_read=self._status_read,
+                busy=self.busy(),
+                again=again,
+                glance=glance,
+            )
+        )
+        self._seen = step.seen
+        if step.show_account:
+            self.show_account(account)
+        if step.recheck_cloud:
+            self._recheck_cloud()
+        if step.draw:
+            self._render_status()
+            self._render_next_step()
+        self._draw_who()
+        if step.tell_settings:
+            for screen in self.screen_stack:
+                if isinstance(screen, SettingsScreen):
+                    screen.follow(step.tell_settings)
         if account is None:
-            if sign_in_required() and not self.gated():
+            if step.look_again:
+                self.set_timer(0.5, partial(self.sync_gate, again=True))
+            elif sign_in_required() and not self.gated():
                 self.push_screen(SignInScreen())
         elif isinstance(self.screen, SignInScreen) and not self.screen.again:
             self.screen.dismiss()
@@ -1448,12 +1497,10 @@ class OnexTui(OnexApp):
 
     def _recheck_cloud(self) -> None:
         """Cloud stays on only while it can run (OMN-27629 E6, E11, E14): after a
-        status read, an environment switch or a cloud task, Local comes back with
-        one line saying why."""
+        status read, an environment switch or a task, Local comes back with one line
+        saying why. A task that runs finishes first (E14)."""
         self._environment = run_environment()
-        if not self._cloud:
-            return
-        why = cloud_blocker()
+        why = cloud_blocker() if self._cloud and not self.busy() else None
         if why is None:
             return
         self._cloud = False
@@ -1878,51 +1925,43 @@ class OnexTui(OnexApp):
             self.push_screen(SignInScreen(again=True, replaces=False, token=True))
 
     async def _run_sign_in(self, command: str) -> None:
-        argv = _LOGIN_ARGV if command == "login" else (command,)
-        said: deque[str] = deque(maxlen=_LOGGED_LINES)
-        try:
-            code = await self._runner.stream(argv, said.append)
-            failed = bool(code)
-            if failed:
-                _log_failed_command(command, code, said)
-        except OSError:
-            _LOG.debug("onex %s could not start", command, exc_info=True)
-            failed = True
-        if failed:
+        ended = await self.sign_command.handle(
+            ModelSetupSignCommand(
+                command=command,
+                argv=_LOGIN_ARGV if command == "login" else (command,),
+                kept_lines=_LOGGED_LINES,
+            ),
+            self._runner,
+            _log_failed_command,
+            _sign_in_cause,
+        )
+        if ended.outcome == "failed":
             self._finish_welcome()
-            words = "login_failed" if command == "login" else "logout_failed"
             again = self.sign_command_failed(command)
-            cause = _sign_in_cause("\n".join(said)) if command == "login" else None
-            if cause:  # A23 f8 (AC134): the cause, in the same words as the gate's
-                words = cause.replace("gate_failed_", "login_failed_")
-            elif again:
-                words += "_again"
-            self._write(Text(_say(words), style=_style("warning")))
-            self.toast(_say(words), "error")
+            words = _say(ended.words_again if again else ended.words)
+            self._write(Text(words, style=_style("warning")))
+            self.toast(words, "error")
         else:
             self.sign_command_worked(command)
-            if not self._say_unconfirmed_logout(said):
-                done = "signed_in_toast" if command == "login" else "signed_out_toast"
-                self.toast(_say(done), "success")
+            if ended.outcome == "unconfirmed":
+                self._say_unconfirmed_logout(ended.words)
+            else:
+                self.toast(_say(ended.words), "success")
         self.refresh_status_soon()
         self.sync_gate()
 
-    def _say_unconfirmed_logout(self, said: Iterable[str]) -> bool:
+    def _say_unconfirmed_logout(self, notice: str) -> None:
         """Say that the server did not confirm a sign-out, where it will be read:
         the log, and the sign-in screen that covers it (OMN-25070 AC9)."""
-        line = next((x for x in said if x.startswith(_UNCONFIRMED_LOGOUT_LINE)), "")
-        if not line:
-            return False
-        _LOG.debug("onex logout: %s", line)
+        words = _say(notice)
         self._finish_welcome()
-        self._write(Text(_say("logout_unconfirmed"), style=_style("warning")))
+        self._write(Text(words, style=_style("warning")))
         gate = self._gate()
         if gate:  # the stored sign-in went before the command ended
-            gate.say(_say("logout_unconfirmed"))
+            gate.say(words)
         else:
-            self.gate_notice = "logout_unconfirmed"
-        self.toast(_say("logout_unconfirmed"), "warning")
-        return True
+            self.gate_notice = notice
+        self.toast(words, "warning")
 
     async def _shortcut(self, action: str) -> None:
         if action == "update":
@@ -2623,16 +2662,9 @@ class OnexTui(OnexApp):
         ) as error:  # the failed task is already said; this is a convenience
             _LOG.warning("the failed model could not be marked: %r", error)
 
-    async def _cloud_delegate(self, task: str) -> None:
+    async def _cloud_delegate(self, typed: str) -> None:
         """OMN-27629 C3/C5: send the task with `onex cloud delegate --json`; show the
-        answer, one receipt line and the dashboard link, or one plain line. A task
-        already sent finishes; Cloud is checked again when it ends (E14)."""
-        try:
-            await self._cloud_delegate_once(task)
-        finally:
-            self._recheck_cloud()
-
-    async def _cloud_delegate_once(self, typed: str) -> None:
+        answer, one receipt line and the dashboard link, or one plain line."""
         self._write(task_echo_renderable(typed), kind="user")
         sending = await self._goes_along(typed, cloud=True)
         if sending is None:

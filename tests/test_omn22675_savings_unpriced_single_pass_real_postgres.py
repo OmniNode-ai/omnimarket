@@ -20,9 +20,10 @@ carries from its one hash left join. Two things have to hold:
 
 The first is checked against the 098 definition itself, created beside the new
 view under another name in the same schema, so the oracle is the old SQL and
-not numbers typed here. The second is checked on the stored view definition,
-and the same check run on the 098 definition must report the probe: a check
-that cannot see the old shape proves nothing about the new one.
+not numbers typed here. The second is checked on the stored definition of the
+view built from every migration, newest last, so a later revision is judged
+without an edit here; the same check run on the 098 definition must report the
+probe: a check that cannot see the old shape proves nothing about the new one.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from tests.test_omn17426_savings_aggregate_views_per_tenant import (
     HOUSE_SLUG,
     HOUSE_UUID,
     SAVINGS,
+    _apply,
 )
 from tests.test_omn20717_savings_unpriced_call_count_real_postgres import WHEN, _call
 
@@ -131,6 +133,21 @@ async def both_views(postgres_fixture: asyncpg.Connection) -> Any:
         )
         await _seed(conn)
         yield conn, old_definition, new_definition
+    finally:
+        await conn.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+
+
+@pytest.fixture
+async def newest_definition(postgres_fixture: asyncpg.Connection) -> Any:
+    """The view definition after every migration of both nodes has run."""
+    conn = postgres_fixture
+    schema = f"omn22675_{uuid.uuid4().hex[:12]}"
+    await conn.execute(_ENSURE_ROLES)
+    await conn.execute(f'CREATE SCHEMA "{schema}"')
+    await conn.execute(f'SET search_path TO "{schema}", public')
+    try:
+        await _apply(conn)
+        yield await conn.fetchval("SELECT pg_get_viewdef($1::regclass, true)", SAVINGS)
     finally:
         await conn.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
 
@@ -243,12 +260,11 @@ async def test_the_counts_the_oracle_gives_are_the_ones_the_cases_were_built_for
     assert counts[str(HOUSE_UUID)] == 1
 
 
-async def test_the_new_view_holds_no_per_row_probe_of_the_savings_sessions(
-    both_views: Any,
+async def test_the_newest_view_holds_no_per_row_probe_of_the_savings_sessions(
+    newest_definition: str,
 ) -> None:
-    _conn, _old, new_definition = both_views
-    assert not _PER_ROW_SAVINGS_PROBE.search(new_definition)
-    assert not re.search(r"\bunpriced\s+AS\s*\(", new_definition, re.IGNORECASE)
+    assert not _PER_ROW_SAVINGS_PROBE.search(newest_definition)
+    assert not re.search(r"\bunpriced\s+AS\s*\(", newest_definition, re.IGNORECASE)
 
 
 async def test_the_same_check_reports_the_probe_in_the_098_definition(

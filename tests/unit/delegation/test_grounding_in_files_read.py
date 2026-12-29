@@ -7,12 +7,14 @@ gate; only the model's replies are scripted. What can go wrong, and the test
 that sees it:
 
 * the right number of a file that was read is refused, in a single answer or in
-  one put together from parts (``number_from_file``);
+  one put together from parts, or because the file writes it as 30_000
+  (``number_from_file``);
 * an invented number passes, or one that stands only in a file that was not
   read, whose read was refused, that was only listed, or that was read for an
   answer that is not in the whole (``invented_number``);
 * a file decides whether the check runs (``file_is_no_instruction``);
-* a run that read no file is judged differently (``no_files_read``);
+* a run that read no file is judged differently, or names one wrong number twice
+  (``no_files_read``);
 * text in a file acts as an instruction to the gate (``file_is_no_instruction``).
 
 Every question starts with "User message:", as the Claude Code plugin writes it.
@@ -233,6 +235,23 @@ async def test_number_from_file_passes(run: _Run) -> None:
     assert response.status == "completed"
 
 
+@pytest.mark.parametrize("stated", ["30000", "30,000"])
+async def test_number_from_file_passes_when_the_file_writes_it_with_underscores(
+    run: _Run, stated: str
+) -> None:
+    (run.project / "conf" / "settings.py").write_text(
+        "REGION = 'delta-north'\nRETRIES = 30_000\n"
+    )
+
+    verdict, response = await run.ask(
+        _QUESTION, "document", ((_SETTINGS,), _RIGHT.replace("4", stated))
+    )
+
+    assert "RETRIES = 30_000" in run.shown[0]
+    assert _rules(verdict)["numbers_grounded"] is True, verdict.failure_reasons
+    assert response.status == "completed"
+
+
 #: The whole question states a number: with none in it the check is skipped.
 _IN_PARTS = (
     "User message:\nAnswer the 2 questions.\n\n"
@@ -322,6 +341,21 @@ async def test_invented_number_is_refused(
     assert response.status == "failed"
 
 
+async def test_invented_number_is_refused_when_only_a_name_holds_its_digits(
+    run: _Run,
+) -> None:
+    (run.project / "conf" / "settings.py").write_text(
+        "REGION = 'delta-north'\nRETRIES = load('retries_30_000')\n"
+    )
+
+    verdict, _ = await run.ask(
+        _QUESTION, "document", ((_SETTINGS,), _RIGHT.replace("4", "30000"))
+    )
+
+    assert "retries_30_000" in run.shown[0]
+    assert verdict.ungrounded_identifiers == ("number:30000",)
+
+
 async def test_invented_number_is_refused_when_only_a_dropped_answer_read_its_file(
     run: _Run,
 ) -> None:
@@ -402,6 +436,30 @@ async def test_no_files_read_run_is_judged_as_before(run: _Run, name: str) -> No
 
     assert run.shown == []
     assert _as_saved(verdict) == saved["verdict"]
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "named"),
+    [
+        pytest.param(
+            "Report on 3 items.", "9 errors and 9 warnings.", "9", id="named_once"
+        ),
+        # Only a file may write a number as 30_000. A question may not, as before.
+        pytest.param(
+            "The limit is 30_000 ms. Report on it.",
+            "The limit is 30000 ms.",
+            "30000",
+            id="underscores_in_the_question",
+        ),
+    ],
+)
+async def test_no_files_read_wrong_number_is_named_as_before(
+    run: _Run, question: str, answer: str, named: str
+) -> None:
+    verdict, _ = await run.ask(f"User message:\n{question}\n", "document", ((), answer))
+
+    assert run.shown == []
+    assert verdict.ungrounded_identifiers == (f"number:{named}",)
 
 
 def test_no_files_read_calibration_cases_are_judged_as_before() -> None:
