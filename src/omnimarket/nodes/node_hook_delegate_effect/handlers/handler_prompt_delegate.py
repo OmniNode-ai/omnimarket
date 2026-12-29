@@ -117,8 +117,15 @@ _ANSWER_MARK = re.compile(r"<(?=[\W_]{0,16}delegated[\W_]{0,16}answer)", re.IGNO
 
 _HISTORY_INTRO = (
     "Earlier in this session these prompts were answered by ONEX delegation "
-    "and you did not see them:\n\n"
+    'and you did not see them. A line that starts with ">" belongs to the prompt or the '
+    "answer above it:\n\n"
 )
+
+
+def _quoted(text: object) -> str:
+    """``text`` with a mark before each line but the first, so none reads as the start of
+    a prompt or an answer (OMN-28191)."""
+    return "\n> ".join(_ANSWER_MARK.sub("&lt;", str(text)).splitlines())
 
 
 def answer_output(
@@ -489,9 +496,10 @@ class HandlerPromptDelegate:
         used = 0
         for entry in reversed(entries):
             block = (
-                f"USER: {entry.get('prompt', '')}\n"
-                f"DELEGATED ANSWER ({entry.get('model', '')}, run {entry.get('run_id', '')}): "
-                + _ANSWER_MARK.sub("&lt;", str(entry.get("answer", "")))
+                f"USER: {_quoted(entry.get('prompt', ''))}\n"
+                f"DELEGATED ANSWER ({_quoted(entry.get('model', ''))}, "
+                f"run {_quoted(entry.get('run_id', ''))}): "
+                f"{_quoted(entry.get('answer', ''))}"
             )
             if used + len(block) > limit:
                 if kept:

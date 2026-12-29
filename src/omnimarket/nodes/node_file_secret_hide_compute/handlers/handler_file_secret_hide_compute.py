@@ -9,29 +9,35 @@ such as a mail address, stays.
 
 Three layouts are asked on their own, for no line of them reads as a name with a value: a
 command list (``"--password", "x"``), Redis's ``requirepass x``, and a table whose header
-names the column. Key blocks are known by their first line.
+names the column. Key blocks are known by their first line. A bold name in Markdown and
+some of Ansible's names are asked once more as plain ones, and at the end the lines with a
+short ``apikey`` or with a token as the person in an address are hidden too.
 
 A value may go on below the line with its name: in brackets, in quotes, behind a ``+`` or
 deeper in YAML. Those lines are hidden with it. This reads no language fully. So a line
 that seems to hold a random key, a few lines below such a name, is hidden too, however it
 is written. That is a guess. It may miss a key, most of all one that looks like words or
 has only letters or only digits, and a short password spread in a way not known here. It
-may also hide a line too many. A text that takes too long, or whose secret has no line, is refused.
+may also hide a line too many. A text that takes too long, or whose secret has
+no line, is refused.
 """
 
 from __future__ import annotations
 
 import contextlib
 import csv
+import math
 import re
+import time
 from bisect import bisect_right
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from itertools import accumulate
 
 from omnimarket.handlers.prompt_screening.named_secrets import gives_a_named_secret
 from omnimarket.handlers.prompt_screening.sensitivity_gate import SECRET_CHECKS
 from omnimarket.handlers.prompt_screening.stated_secret import states_a_secret
 from omnimarket.models.file_secret_hide import (
+    ModelCheckTimeLimit,
     ModelFileSecretHideRequest,
     ModelFileSecretHideResult,
 )
@@ -155,11 +161,39 @@ _COLOURS = re.compile(r"(?:\x1b|\\{1,4}(?i:x1b|u001b|0?33|e))\[[\d;:?]{0,80}[A-Z
 _ESCAPES = re.compile(
     r"\\(?:[nrtfvb]|[0-7]{1,3}|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2})|%[0-9A-Fa-f]{2}"
 )
-#: How many characters may be walked, and asked, for one text before it is refused.
-_MOST_WORK = 1_500_000
-_MOST_ASKED = 20_000_000
-#: What a question costs besides its characters, in characters.
-_EACH = 200
+#: The marks behind a bold name in Markdown, also when its colon stands inside them.
+_BOLD = re.compile(
+    r"(?<=\w)(?:\*{1,3}|_{2,3})(?=[\s:]|$)|(?<=\w:)(?:\*{1,3}|_{2,3})(?=\s|$)"
+)
+#: Ansible's names that end in ``pass`` or ``password``. In capitals any value counts that
+#: points to no other.
+_ANSIBLE = re.compile(
+    r"(?ai)(?<![A-Za-z0-9])ansible_(?:\w{0,40}_)?pass(?:word)?"
+    r"(?=[\"']?\]?[ \t]{0,8}[=:]"
+    r"(?![ \t]{0,8}!vault[ \t]{0,8}(?:[|>]|$)))"
+)
+#: ``apikey`` with a value that is not in quotes: a short one counts as a password would.
+_API_KEY = re.compile(
+    r"(?ai)apikey[ \t]{0,8}[=:][ \t]{0,8}([^\s\"'`,;=][^\s\"'`,;]{0,159})"
+)
+#: The person in a web address. A token may stand there, with any password behind it.
+_PERSON = re.compile(
+    r"(?a):(?:\\?/){2}([^\s/:@\"'`]{16,512})(?::[^\s/@\"'`]{0,160})?@(?=[\w\[${%<])"
+)
+#: How much one check may cost before the text is refused. A character that is walked or
+#: asked costs 1; measured, a question costs about 200 besides, and a step about 15.
+_MOST_COST = 8_000_000
+_QUESTION = 200
+_STEP = 15
+#: A command to sign in, where a question looks for the password for a long way: each one
+#: costs about 600 more.
+_SIGN_IN = re.compile(
+    r"(?ai)\b(?:docker|podman|az|oc|helm|skopeo|buildah)\s(?=[^\n]{0,60}?\blogin\b)"
+)
+_FOR_A_SIGN_IN = 600
+
+
+_NO_LIMIT = ModelCheckTimeLimit(most_seconds=math.inf, seconds_for_a_character=0)
 
 
 class SecretNotPlacedError(ValueError):
@@ -170,48 +204,109 @@ class TooMuchToCheckError(SecretNotPlacedError):
     """The check would take too long. Nothing is said of what the text holds."""
 
 
-def _forms(text: str) -> set[str]:
+def _forms(text: str) -> tuple[str, str, str, str]:
     """What ``text`` reads as: without its colours, with a space for each, and both with
     a space for each escape too. Never with the colours in it: behind ``password:`` one
-    would pass for the value, and the value below would stay. Forms that only differ in
-    the blanks at their end are given once."""
+    would pass for the value, and the value below would stay. No form goes over the end
+    of a line, so the forms of a text are those of its lines."""
     text = text.translate(_OTHER_BREAKS)
-    bare = {_COLOURS.sub("", text).rstrip(), _COLOURS.sub(" ", text).rstrip()}
-    return bare | {_ESCAPES.sub(" ", one).rstrip() for one in bare}
+    without, spaced = _COLOURS.sub("", text), _COLOURS.sub(" ", text)
+    return without, spaced, _ESCAPES.sub(" ", without), _ESCAPES.sub(" ", spaced)
 
 
 def holds_a_secret(text: str) -> bool:
-    """Whether ``text`` gives a key, a password or a token."""
-    return any(
-        any(pattern.search(asked) for pattern, _label in SECRET_CHECKS)
-        or states_a_secret(asked)
-        or gives_a_named_secret(asked)
-        for asked in _forms(text)
+    """Whether ``text``, as it stands, gives a key, a password or a token."""
+    return (
+        any(pattern.search(text) for pattern, _label in SECRET_CHECKS)
+        or states_a_secret(text)
+        or gives_a_named_secret(text)
     )
 
 
-def hide_secrets(text: str) -> str:
+class _Budget:
+    """Counts the steps and questions of one check, and refuses the text at a limit.
+
+    The count is what a check takes on most texts. The second limit is the time of the
+    processor for this thread, looked at with each step. A question that runs is not
+    stopped, so its time must grow in step with its text.
+    """
+
+    def __init__(self, limit: ModelCheckTimeLimit) -> None:
+        self._limit = limit
+        self._cost = 0
+        self._start = time.thread_time()
+
+    def spend(self, characters: int) -> None:
+        """Counts a step that looks at so many characters."""
+        self._cost += characters + _STEP
+        self.foresee(0)
+
+    def foresee(self, characters: int) -> None:
+        """Refuses when a question of so many characters would go over a limit. It counts
+        nothing, so it is for a text that is still to be made and then asked."""
+        used = time.thread_time() - self._start
+        most = characters * self._limit.seconds_for_a_character
+        if (
+            self._cost + characters > _MOST_COST
+            or used + most > self._limit.most_seconds
+        ):
+            raise TooMuchToCheckError("the text takes too long to check")
+
+    def ask(self, question: Callable[[str], bool], forms: set[str]) -> bool:
+        for one in sorted(forms):  # a set has another order in each process
+            signs = len(_SIGN_IN.findall(one))
+            self.foresee(len(one))
+            self.spend(len(one) + _QUESTION + signs * _FOR_A_SIGN_IN)
+            if question(one):
+                return True
+        return False
+
+    def reads_as_a_secret(self, text: str) -> bool:
+        """Whether ``text`` gives one in any of its forms."""
+        self.foresee(len(text))
+        return self.ask(holds_a_secret, {one.rstrip() for one in _forms(text)})
+
+
+def hide_secrets(text: str, limit: ModelCheckTimeLimit = _NO_LIMIT) -> str:
     """``text`` with a note in place of each run of lines that holds a secret.
 
     The number of lines stays the same.
     """
+    budget = _Budget(limit)
     parts = _LINE_END.split(text)
     lines, ends = parts[::2], [*parts[1::2], ""]
-    plain = [_COLOURS.sub("", line) for line in lines]
-    values = _Values(plain)
-    hidden = _in_blocks_and_lists(plain) | values.in_tables(plain)
+    bare = [_COLOURS.sub("", line) for line in lines]
+    plain = [_ANSIBLE.sub("ANSIBLE_PASSWORD", _BOLD.sub("", line)) for line in bare]
+    hidden = _rows(lines, bare, set(), budget)
+    if plain != bare:
+        hidden = _rows(plain, plain, hidden, budget)
+    hidden |= _with_a_short_key(bare, budget)
+    shown = _with_notes(lines, hidden)
+    return "".join(map("".join, zip(shown, ends, strict=True)))
+
+
+def _rows(
+    lines: list[str], plain: list[str], known: set[int], budget: _Budget
+) -> set[int]:
+    """The rows with a secret, those ``known`` before too. ``plain`` holds the lines
+    without colours."""
+    values = _Values(plain, budget)
+    hidden = _in_blocks_and_lists(plain, budget) | values.in_tables(plain)
     for at in range(len(lines)):
         if at not in hidden:
             hidden.update(values.secret_from(at))
         hidden.update(values.keys_near(at))
+    hidden |= known
     while True:
         shown = _with_notes(lines, hidden)
         everything = list(range(len(lines)))
         # A blank line or a comment between a name and its value hides neither.
         telling = [at for at in everything if values.tells(at) or at in hidden]
-        found = values.placed(shown, everything) or values.placed(shown, telling)
+        found = values.placed(shown, everything)
+        if not found and telling != everything:
+            found = values.placed(shown, telling)
         if not found:
-            return "".join(map("".join, zip(shown, ends, strict=True)))
+            return hidden
         if not found - hidden:
             raise SecretNotPlacedError("no lines can be named for the secret in it")
         for at in sorted(found - hidden):
@@ -219,7 +314,20 @@ def hide_secrets(text: str) -> str:
                 hidden.update(values.only_value(at, values.end_of(at)))
 
 
-def _in_blocks_and_lists(lines: list[str]) -> set[int]:
+def _with_a_short_key(lines: list[str], budget: _Budget) -> set[int]:
+    """The rows with a short ``apikey``, or with a token as the person in an address."""
+    return {
+        at
+        for at, line in enumerate(lines)
+        for given, name in ((_API_KEY, "db_pass"), (_PERSON, "tokens"))
+        if any(
+            budget.ask(gives_a_named_secret, {f"{name}={one}"})
+            for one in given.findall(line)
+        )
+    }
+
+
+def _in_blocks_and_lists(lines: list[str], budget: _Budget) -> set[int]:
     """The lines of key blocks, and those with the password of a list or of Redis."""
     text = "\n".join(lines)
     starts = list(accumulate((len(line) + 1 for line in lines), initial=0))
@@ -228,7 +336,7 @@ def _in_blocks_and_lists(lines: list[str]) -> set[int]:
         flag.span("value")
         for flags in _IN_LISTS
         for flag in flags.finditer(text)
-        if _gives_a_secret(flag["name"], flag["value"])
+        if _gives_a_secret(flag["name"], flag["value"], budget)
     ]
     found += [
         one.span(1)
@@ -243,17 +351,19 @@ def _in_blocks_and_lists(lines: list[str]) -> set[int]:
     }
 
 
-def _gives_a_secret(name: str, value: str) -> bool:
+def _gives_a_secret(name: str, value: str, budget: _Budget) -> bool:
     """Whether the flag ``name`` is given its secret, not a variable or another flag."""
     value = value.strip().strip("\"'`")
     if not value or _POINTS.match(value):
         return False
     if not _PASSWORD_FLAG.fullmatch(name):
-        return holds_a_secret(f'{name} = "{value}"')
-    return any(map(str.isdigit, value)) or holds_a_secret(f'password = "{value}"')
+        return budget.reads_as_a_secret(f'{name} = "{value}"')
+    return any(map(str.isdigit, value)) or budget.reads_as_a_secret(
+        f'password = "{value}"'
+    )
 
 
-def _header(line: str) -> tuple[str, int, dict[int, str]]:
+def _header(line: str, budget: _Budget) -> tuple[str, int, dict[int, str]]:
     """For the header of a table: what parts its cells, how many there are, and the names
     of those that may hold a secret. No names for any other line."""
     if not _NAME.search(line):
@@ -277,7 +387,7 @@ def _header(line: str) -> tuple[str, int, dict[int, str]]:
                 at: name
                 for at, name in names.items()
                 if _PASSWORD_COLUMN.fullmatch(name)
-                or (name and holds_a_secret(f'{name} = "{_LIKE_A_KEY}"'))
+                or (name and budget.reads_as_a_secret(f'{name} = "{_LIKE_A_KEY}"'))
             },
         )
     return "", 0, {}
@@ -316,12 +426,12 @@ def _with_notes(lines: list[str], hidden: set[int]) -> list[str]:
 class _Values:
     """Where the values in the lines of one text end."""
 
-    def __init__(self, lines: list[str]) -> None:
+    def __init__(self, lines: list[str], budget: _Budget) -> None:
         lines = _as_given(lines)
         self._all = self._lines = lines
         self._end = len(lines)
-        self._work = 0
-        self._asked = 0
+        self._budget = budget
+        self._read: dict[str, tuple[str, ...]] = {}
         #: The same without the comment signs, and where each block of comments ends:
         #: a value in a comment ends with it.
         self._comments: dict[int, int] = {}
@@ -348,12 +458,14 @@ class _Values:
         given as all lines, and the caller refuses the text.
         """
 
+        for row in rows:
+            if shown[row] not in self._read:
+                self._read[shown[row]] = _forms(shown[row])
+        read = list(zip(*(self._read[shown[row]] for row in rows), strict=True))
+
         def holds(first: int, last: int) -> bool:
-            text = "\n".join(shown[row] for row in rows[first:last])
-            self._asked += sum(len(asked) + _EACH for asked in _forms(text))
-            if self._asked > _MOST_ASKED:
-                raise TooMuchToCheckError("it takes too long to find the secrets")
-            return holds_a_secret(text)
+            forms = {"\n".join(lines[first:last]).rstrip() for lines in read}
+            return self._budget.ask(holds_a_secret, forms)
 
         def halve(start: int, end: int) -> set[int]:
             if start >= end or not holds(start, end):
@@ -386,20 +498,21 @@ class _Values:
         while at + 1 < len(lines):
             head, below = lines[at], lines[at + 1]
             parted = any(0 < head.count(one) <= below.count(one) for one in ",;\t|")
-            sign, size, names = _header(head) if parted else ("", 0, {})
+            sign, size, names = _header(head, self._budget) if parted else ("", 0, {})
             if not names or not head.count(sign) <= below.count(sign):
                 top = top and not self.tells(at)
                 at += 1
                 continue
-            passwords = [
+            passwords = {
                 at for at, name in names.items() if _PASSWORD_COLUMN.fullmatch(name)
-            ]
+            }
             start = at + 1
             for row, end in self._rows(bare, at + 1, sign):
                 # A table at the top is the whole file; another ends where rows end.
                 if len(row) < 2 and not top:
-                    self._spend(sum(map(len, lines[start:end])))
+                    self._budget.spend(sum(map(len, lines[start:end])))
                     break
+                self._budget.spend(len(names))
                 its = range(start, end)
                 start = its.stop
                 cells = [row[one].strip() if one < len(row) else "" for one in names]
@@ -428,19 +541,18 @@ class _Values:
                     break
                 yield row, end
                 done = end
-        self._spend(sum(map(len, lines[done:])))
+        self._budget.spend(sum(map(len, lines[done:])))
         for at, line in enumerate(lines[done:], done + 1):
             yield [cell.strip(' \t"') for cell in line.split(sign)], at
 
-    @staticmethod
-    def _is_key(name: str, cell: str) -> bool:
+    def _is_key(self, name: str, cell: str) -> bool:
         """Whether a cell holds the key or token its column is named for. A column
         that is only called "key" more often holds names than keys."""
         if len(cell) < 6 or " " in cell:
             return False
         if name.lower() in ("key", "keys") and not _looks_random(cell):
             return False
-        return holds_a_secret(f'{name} = "{cell[:400]}"')
+        return self._budget.reads_as_a_secret(f'{name} = "{cell[:400]}"')
 
     def keys_near(self, at: int) -> set[int]:
         """The line ``at`` and those just below, where a key seems to stand under a name."""
@@ -451,7 +563,7 @@ class _Values:
         near, last = [at], at
         while len(near) <= _NEAR and last + 1 < len(self._all):
             last += 1
-            self._spend(1)
+            self._budget.spend(1)
             if self.tells(last):
                 near.append(last)
         hidden = set()
@@ -459,13 +571,17 @@ class _Values:
             if self._holds_random(number):
                 hidden.add(number)
             its = _ITS_VALUE.match(self._all[number]) if number > at and word else None
-            if its and word and holds_a_secret(f"{word[0]} = {its[1][:400]}"):
+            if (
+                its
+                and word
+                and self._budget.reads_as_a_secret(f"{word[0]} = {its[1][:400]}")
+            ):
                 hidden.add(number)
         return hidden
 
     def _holds_random(self, at: int) -> bool:
         if at not in self._random:
-            self._spend(len(self._all[at]))
+            self._budget.spend(len(self._all[at]))
             runs = _LONG.findall(self._all[at])
             self._random[at] = any(map(_looks_random, runs))
         return self._random[at]
@@ -474,7 +590,7 @@ class _Values:
         """The last name on the line that is given a value, or the first name."""
         self._lines = self._uncommented if at in self._comments else self._all
         self._end = self._comments.get(at, len(self._all))
-        self._spend(len(self._lines[at]))
+        self._budget.spend(len(self._lines[at]))
         names = list(_NAME.finditer(self._lines[at]))
         given = [name for name in names if name[1]]
         return given[-1] if given else names[0] if names else None
@@ -494,8 +610,8 @@ class _Values:
         for number in value[1:]:
             pieces += self._pieces(number, 0)
         # As if each piece, and all of them together, stood on the line of the name.
-        asked = [f'{head} "{one}"' for one in (*pieces, "".join(pieces)[:400])]
-        hidden = set(value) if holds_a_secret("\n".join(asked)) else set()
+        pieces.append("".join(pieces)[:400])
+        hidden = set(value) if self._gives_one(head, pieces) else set()
         # Below that stands code, or a name for each value: line by line.
         first = self._next(at)
         deep = _depth(self._lines[first]) if first is not None else 0
@@ -503,14 +619,21 @@ class _Values:
             below = self._lines[number]
             pair = _PAIR.match(below) if self._names else None
             near = pair if pair and _depth(below) == deep else None
-            asked = [
-                f'{head} "{one}"'
+            pieces = [
+                one
                 for one in self._pieces(number, near.end() if near else 0)
                 if near or _RANDOM.fullmatch(one) or _looks_random(one)
             ]
-            if asked and holds_a_secret("\n".join(asked)):
+            if pieces and self._gives_one(head, pieces):
                 hidden.add(number)
         return hidden
+
+    def _gives_one(self, head: str, pieces: list[str]) -> bool:
+        """Whether a piece behind ``head`` gives a secret. The text to ask can be far
+        longer than the file, so its length is looked at before it is made."""
+        self._budget.foresee(sum(map(len, pieces)) + len(pieces) * (len(head) + 4))
+        asked = "\n".join(f'{head} "{one}"' for one in pieces)
+        return self._budget.reads_as_a_secret(asked)
 
     def only_value(self, at: int, end: int) -> range:
         """The lines from ``at`` on that hold nothing but the value."""
@@ -518,7 +641,7 @@ class _Values:
         start = name.end() if name and name[1] else 0
         for number in range(at, end + 1):
             line = self._lines[number][start if number == at else 0 :]
-            self._spend(len(line))
+            self._budget.spend(len(line))
             if number in self._quoted:
                 continue
             code = _COMMENT.sub("", _LITERAL.sub("", line))
@@ -533,7 +656,7 @@ class _Values:
     def _pieces(self, number: int, start: int) -> list[str]:
         """The texts on a line; without one, all that stands there."""
         part = self._lines[number][start:]
-        self._spend(len(part))
+        self._budget.spend(len(part))
         found = ["".join(one) for one in _LITERAL.findall(part)]
         return found or [part.strip().removeprefix("- ").replace('"', "")[:400]]
 
@@ -577,7 +700,7 @@ class _Values:
                     and _DASH.match(self._lines[after])
                 )
             ):
-                self._spend(len(self._lines[after]))
+                self._budget.spend(len(self._lines[after]))
                 last = after
             return last
         return at if _ASSIGNMENT.match(line) else self._walk(first, 0)[0]
@@ -587,14 +710,14 @@ class _Values:
         while (after := self._next(last)) is not None and _indent(
             self._lines[after]
         ) > deep:
-            self._spend(len(self._lines[after]))
+            self._budget.spend(len(self._lines[after]))
             last = after
         return last
 
     def _next(self, at: int) -> int | None:
         """The next line that is not blank, nor a comment outside of one."""
         for number in range(at + 1, self._end):
-            self._spend(1)
+            self._budget.spend(1)
             if self._lines is self._all and number in self._comments:
                 continue
             if self._lines[number].strip():
@@ -609,7 +732,7 @@ class _Values:
         while True:
             line = self._lines[number]
             text = line[start:] if number == at else line
-            self._spend(len(text))
+            self._budget.spend(len(text))
             code, until, opened = text, "", 0
             for mark in _MARK.finditer(text):
                 what = mark[0]
@@ -641,7 +764,7 @@ class _Values:
             while until and number + 1 < self._end:
                 number += 1
                 self._quoted.add(number)
-                self._spend(len(self._lines[number]))
+                self._budget.spend(len(self._lines[number]))
                 if self._lines[number].strip() == until:
                     until = ""
             if quote or depth:
@@ -670,14 +793,11 @@ class _Values:
         for mark in _MARK.finditer(before):
             if quote:
                 quote = "" if mark[0] == quote else quote
-            elif mark[0][0] in "\"'`" and _OPENS.search(before[: mark.start()][-90:]):
+            elif mark[0][0] in "\"'`" and _OPENS.search(
+                before[max(0, mark.start() - 90) : mark.start()]
+            ):
                 quote = mark[0]
         return quote
-
-    def _spend(self, characters: int) -> None:
-        self._work += characters + 1
-        if self._work > _MOST_WORK:
-            raise TooMuchToCheckError("it takes too long to find where values end")
 
 
 def _depth(line: str) -> int:
@@ -728,7 +848,7 @@ class HandlerFileSecretHideCompute:
 
     def handle(self, request: ModelFileSecretHideRequest) -> ModelFileSecretHideResult:
         try:
-            shown = hide_secrets(request.text)
+            shown = hide_secrets(request.text, request.time_limit)
         except TooMuchToCheckError:
             return ModelFileSecretHideResult(
                 refused="file refused: too large to check for secrets"

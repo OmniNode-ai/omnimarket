@@ -11,11 +11,11 @@ runtime_profiles: []
 description: >-
   Hides in the text of one file the lines with a key or a password that onex recognises.
   The number of lines stays the same. A text whose secret
-  cannot be tied to lines, or whose check breaks, is refused. The names in a folder are asked one by one in the same way. The text stays in this process and is never logged.
+  cannot be tied to lines, or whose check breaks or reaches the time limit of the request, is refused. The names in a folder are asked one by one in the same way. The text stays in this process and is never logged.
 input_model:
   name: ModelFileSecretHideRequest
   module: omnimarket.models.file_secret_hide
-  description: The text of one file.
+  description: The text of one file, and how long its check may take.
 output_model:
   name: ModelFileSecretHideResult
   module: omnimarket.models.file_secret_hide
@@ -45,8 +45,9 @@ runtime_dispatch:
     - path: src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/read_only_file_tools.py
 descriptor:
   node_archetype: compute
-  purity: pure
-  idempotent: true
+  # Not pure: it reads the clock of its own thread, so a slow machine may refuse a text that a fast one shows.
+  purity: impure
+  idempotent: false
   timeout_ms: 10000
   runtime_profiles: []
 metadata:

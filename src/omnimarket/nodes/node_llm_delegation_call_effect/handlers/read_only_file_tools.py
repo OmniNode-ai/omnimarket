@@ -38,29 +38,24 @@ _RESULT_CAP_CHARS = 200_000
 
 
 @cache
-def _secret_rules() -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-    """The contract's secret names, readable names and secret folders."""
+def _rules() -> dict[str, Any]:
+    """The contract's secret names, readable names and secret folders, and the time limit."""
     contract = resources.files(_NODE).joinpath("contract.yaml")
-    rules = yaml.safe_load(contract.read_text(encoding="utf-8"))["file_tools"]
-    return (
-        tuple(rules["secret_names"]),
-        tuple(rules["readable_names"]),
-        tuple(rules["secret_folders"]),
-    )
+    return dict(yaml.safe_load(contract.read_text(encoding="utf-8"))["file_tools"])
 
 
 def _is_secret(path: Path) -> bool:
     """True when ``path``'s name, or a folder it is or is in, is a secret one."""
-    names, readable, folders = _secret_rules()
+    rules = _rules()
     # casefold, not lower: macOS opens id_rsa for a name spelled with a long s.
     whole = f"/{path.as_posix().strip('/').casefold()}/"
-    if any(f"/{folder}/" in whole for folder in folders):
+    if any(f"/{folder}/" in whole for folder in rules["secret_folders"]):
         return True
     name = path.name.casefold()
     # A folder may carry such a name (src/credentials/): only a file is a secret by name.
-    if name in readable or path.is_dir():
+    if name in rules["readable_names"] or path.is_dir():
         return False
-    return any(fnmatchcase(name, glob) for glob in names)
+    return any(fnmatchcase(name, glob) for glob in rules["secret_names"])
 
 
 def file_tools_root() -> Path | None:
@@ -242,7 +237,9 @@ def _without_secrets(text: str) -> str:
         FILE_SECRET_HIDE,
     )
 
-    result = FILE_SECRET_HIDE.handle(ModelFileSecretHideRequest(text=text))
+    result = FILE_SECRET_HIDE.handle(
+        ModelFileSecretHideRequest(text=text, time_limit=_rules()["check_time_limit"])
+    )
     if result.refused:
         raise ValueError(result.refused)
     return result.text
