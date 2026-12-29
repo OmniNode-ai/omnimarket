@@ -373,6 +373,7 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_probe_failed_twice import (
     ModelProbeFailedTwiceCommand,
+    ModelProbeFailedTwiceRules,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_rollout_no_room import (
     EnumRolloutNoRoomOutcome,
@@ -419,6 +420,7 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolLabHostTable,
     ProtocolNodeKubeletReader,
     ProtocolPodRestartReader,
+    ProtocolProbeVerdictSource,
     ProtocolQueuedJobReader,
     ProtocolRestartBoundSource,
     ProtocolRolloutPodReader,
@@ -2503,6 +2505,24 @@ def run_delegation_queue_wait(
     return _DELEGATION_QUEUE_WAIT_EXIT[result.outcome]
 
 
+def _runtime_probe_verdict_source(
+    rules: ModelProbeFailedTwiceRules,
+) -> ProtocolProbeVerdictSource:
+    return HttpProbeVerdictSource(
+        url_reader=_projection_api_url,
+        exposure=load_verdict_exposure(),
+        timeout_seconds=rules.timeout_seconds,
+        max_pages=rules.max_pages,
+    )
+
+
+_PROBE_VERDICT_SOURCES: dict[
+    str, Callable[[ModelProbeFailedTwiceRules], ProtocolProbeVerdictSource]
+] = {
+    "runtime": _runtime_probe_verdict_source,
+}
+
+
 def run_probe_failed_twice(
     verb: str,
     *,
@@ -2513,21 +2533,18 @@ def run_probe_failed_twice(
     """One probe-failed-twice tick; the probe form delivers nothing."""
     write_out = out or sys.stdout.write
     if handler is None:
-        if overlay is None or overlay.bus.backend != "runtime":
+        if (
+            overlay is None
+            or (build_source := _PROBE_VERDICT_SOURCES.get(overlay.bus.backend)) is None
+        ):
             sys.stderr.write(
-                "LAB-ALARM-REFUSED probe_failed_twice: the overlay's bus backend is not runtime, "
-                "so there is no projection to read\n"
+                "LAB-ALARM-REFUSED probe_failed_twice: the overlay's bus backend has no projection to read\n"
             )
             return 1
         rules = load_rules()
         handler = HandlerProbeFailedTwice(
             rules=rules,
-            source=HttpProbeVerdictSource(
-                url_reader=_projection_api_url,
-                exposure=load_verdict_exposure(),
-                timeout_seconds=rules.timeout_seconds,
-                max_pages=rules.max_pages,
-            ),
+            source=build_source(rules),
             delivery=_delivery_for(overlay),
         )
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

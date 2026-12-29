@@ -410,3 +410,17 @@ def test_the_cli_verb_is_parsed_and_dispatched(
     assert runtime_lab_alarm.main([verb]) == 0
     assert default_path == []
     assert called == [verb]
+
+
+def test_inmemory_overlay_is_refused_with_no_projection(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    overlay = ModelLabAlarmOverlay.model_validate(
+        yaml.safe_load(
+            (_SRC / "node_lab_alarm/overlay.example.yaml").read_text(encoding="utf-8")
+        )
+    )
+    assert overlay.bus.backend == "inmemory"
+    code = run_probe_failed_twice("probe-failed-twice", overlay=overlay)
+    assert code == 1
+    assert "LAB-ALARM-REFUSED probe_failed_twice" in capsys.readouterr().err
