@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.nodes.node_delegated_test_loop_orchestrator.models.model_delegated_test_loop import (
     ModelControlVerdict,
@@ -34,6 +34,20 @@ class ModelPrompt(BaseModel):
 
     prompt: str
     response_contract: dict[str, object]
+    # OMN-28665: which form the question took and why; "" when there was no
+    # choice to make. ``today_prompt`` is the fallback for a whole question.
+    question_form: str = Field(default="", exclude=True)
+    question_form_reason: str = Field(default="", exclude=True)
+    today_prompt: str | None = Field(default=None, exclude=True)
+
+
+class ModelQuestionBound(BaseModel):
+    """The stored bound on a whole question, or why there is none (OMN-28665)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_bytes: int | None = None
+    reason: str = ""
 
 
 class ModelGateToolRun(BaseModel):
@@ -56,8 +70,22 @@ class ModelRunReceipt(BaseModel):
     status: Literal["completed", "host_busy", "infra_error"]
     exit_code: int | None
     junit_xml: str
+    junit_truncated: bool = Field(default=False, exclude=True)
     detail: str = ""
     gate_outputs: tuple[ModelGateToolRun, ...] = ()
+
+
+@runtime_checkable
+class ProtocolQuestionBoundSource(Protocol):
+    """Ports that can read the bound on a whole question (OMN-28665).
+
+    Ports without it, such as those that replay a receipt, give no bound, so
+    every question takes the form of before.
+    """
+
+    def question_bound(self) -> ModelQuestionBound:
+        """The stored bound on a whole question, read once per run."""
+        ...
 
 
 @runtime_checkable
@@ -123,6 +151,8 @@ __all__ = [
     "LoopReceiptExistsError",
     "ModelGateToolRun",
     "ModelPrompt",
+    "ModelQuestionBound",
     "ModelRunReceipt",
     "ProtocolDelegatedTestLoopPorts",
+    "ProtocolQuestionBoundSource",
 ]

@@ -9,7 +9,7 @@ other ``onex setup`` test modules in this folder request them by name.
 from __future__ import annotations
 
 import os
-import shutil
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -144,11 +144,15 @@ def shipped_stack_guard(
 ) -> Iterator[ShippedStackGuard]:
     """No test here starts or changes the shipped stack on the machine that runs it
     (OMN-26620). A test that asks is refused and fails: it must fake compose
-    (``cli_stack.run_compose``)."""
+    (``cli_stack.run_compose``). Another PATH does not take the guard away."""
     guard = ShippedStackGuard(tmp_path_factory.mktemp("stack-guard"))
     guard.write()
-    monkeypatch.setenv(guard.real_docker_env, shutil.which("docker") or "")
-    monkeypatch.setenv("PATH", f"{guard.folder}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("PATH", guard.before(os.environ["PATH"]))
+    monkeypatch.setattr(
+        subprocess.Popen,
+        "__init__",
+        guard.before_the_real_ones(subprocess.Popen.__init__),
+    )
     yield guard
     refused = guard.take_refusals()
     assert not refused, (

@@ -30,6 +30,12 @@ description: >-
   jobs, ready pull requests, how many came back within the return window, merged pull requests and job minutes per merged pull
   request, the jobs that found their work already done (rsd-check=NO-CHANGE, or a line the check before sending ended) with their
   job minutes, and a verdict on keeping version 2. A ticket whose CLAIM carries rsd=2 is in neither arm of the comparison.
+  A closing row (TERMINAL) ends one start (CLAIM) or none, decided once for the job and the ticket figures (OMN-28582). A row
+  that names its start (closes-CLAIM=, closes-claim= or closes=) ends only the one earlier open CLAIM of its lane with that instant, its
+  tickets and its run id, and never falls back. A row that names none and has a ticket ends the newest open CLAIM of its lane and
+  ticket; of two CLAIMs of one instant the later row is the newer. Ticket sets fit when one holds the other. A row that ends none
+  gives no minutes, closure, pull request, check or block, and is counted by reason and listed by its instant and place in the
+  rows read. One delivery read twice (the same req=, else the same row) is one row.
 
 input_model:
   name: "ModelRsdArmOutcomesRequest"
@@ -44,6 +50,12 @@ handler:
   class: "HandlerRsdArmOutcomes"
   input_model: "omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes.ModelRsdArmOutcomesRequest"
   output_model: "omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes.ModelRsdArmOutcomesResult"
+secondary_handlers:
+  # What the daily tick sends and records about its versions row; the tick builds it with the delivery decision.
+  versions_row_run:
+    handler:
+      name: HandlerVersionsRowRun
+      module: omnimarket.nodes.node_rsd_arm_outcomes_compute.handlers.handler_versions_row_run
 dependency_ownership:
   config: "Owned by the command entry point, which reads this contract's config block through the adapter and passes it in the request."
   sources: "Owned by the command entry point, which reads the rows, the watcher state, the receipts and the reopen reads."
@@ -75,9 +87,13 @@ scheduled_report:
 # that cannot read the report file reads them from the ledger (OMN-28205).
 ledger_append:
   command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
-  host_env: ONEX_HOST_NAME
+  # The name the installed unit sets; a run without it sends nothing, and the machine's own name never stands in.
+  host_env: ONEX_LEDGER_HOST_NAME
   lane: rsd-arm-outcomes
   timeout_seconds: 60
+  # The exit code of a run whose report was made and whose row was not delivered, so whoever watches the unit sees a failed run;
+  # a failed report keeps its own exit code.
+  undelivered_exit_code: 1
 descriptor:
   node_archetype: compute
   purity: pure

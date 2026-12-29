@@ -90,7 +90,7 @@ def _run(state: dict[str, object] | None, ticket: str) -> tuple[Any, _Linear]:
         overlay=load_scope_overlay(),
     )
     plan = ModelSprintCloserPlan(
-        project_id="p", owner_assignees=("Owner",), actor="t (none)", dry_run=False
+        owner_assignees=("Owner",), actor="t (none)", dry_run=False
     )
     return sources.run_ticket(plan, ticket), linear
 

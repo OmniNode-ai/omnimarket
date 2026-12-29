@@ -19,13 +19,19 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayNotFoundError,
+    load_structured_overlay,
+)
 from omnimarket.models.model_github_gateway_io import (
     MAX_ARTIFACT_MAX_BYTES,
     MAX_LIST_LIMIT,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
     ModelDbStandbySettings,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_deployment_not_ready import (
+    ModelDeploymentNotReadyBound,
 )
 
 NODE_NAME = "node_lab_alarm"
@@ -196,6 +202,8 @@ SCHEDULABLE_VERBS = (
     "db-standby",
     "k3s-datastore",
     "node-unreachable",
+    "rollout-no-room",
+    "deployment-not-ready",
     "host-down",
     "handoff-refusal-unanswered",
     "house-route-drift",
@@ -224,6 +232,30 @@ class ModelEscalationSettings(BaseModel):
     brief_dir: str = Field(min_length=1)
 
 
+class ModelPodRestartNamespace(BaseModel):
+    """One lab Kubernetes namespace and the restart bounds of its containers (OMN-23934); no bound is assumed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    namespace: str = Field(min_length=1)
+    #: A container of this namespace restarted more often than this is an ALARM.
+    restart_bound: int = Field(ge=0)
+    #: Bounds by container name that replace ``restart_bound`` for that container.
+    container_bounds: dict[str, int] = Field(default_factory=dict)
+
+
+class ModelPodRestartSettings(BaseModel):
+    """The Kubernetes half of the container-restarts condition: which namespaces, reached how (OMN-23934)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    namespaces: tuple[ModelPodRestartNamespace, ...] = Field(min_length=1)
+    #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``get`` and ``list`` on ``pods``.
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: The bound on one ``kubectl get pods``.
+    timeout_seconds: float = Field(gt=0)
+
+
 class ModelContainerRestartsSettings(BaseModel):
     """The container-restarts condition (OMN-23934): which lane's containers, whose bounds, reached how."""
 
@@ -237,6 +269,8 @@ class ModelContainerRestartsSettings(BaseModel):
     docker_command: tuple[str, ...] = Field(min_length=1)
     #: The bound on one ``docker inspect``, held here as data.
     timeout_seconds: float = Field(gt=0)
+    #: Absent, no cluster is read and the condition reads docker alone.
+    kubernetes: ModelPodRestartSettings | None = None
 
 
 class ModelRequiredSuccess(BaseModel):
@@ -248,6 +282,39 @@ class ModelRequiredSuccess(BaseModel):
     cronjob: str = Field(min_length=1)
     #: A newest successful run older than this, or none at all, is an ALARM.
     max_age_seconds: float = Field(gt=0)
+
+
+class ModelBackupCoverageEntry(BaseModel):
+    """What covers one database (OMN-28167): a required backup job, or a named exemption with its reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
+
+    #: ``<namespace>/<workload>``, or the name of one of the declared outside databases.
+    database: str = Field(min_length=1)
+    #: ``<namespace>/<cronjob>`` of an entry of required_successes.
+    job: str = ""
+    #: Why this database needs no backup job.
+    exempt_reason: str = ""
+
+    @model_validator(mode="after")
+    def _job_or_reason(self) -> ModelBackupCoverageEntry:
+        if bool(self.job) == bool(self.exempt_reason):
+            raise ValueError(
+                f"{self.database}: declare exactly one of job or exempt_reason"
+            )
+        return self
+
+
+class ModelBackupCoverageSettings(BaseModel):
+    """Which databases must be covered by a backup (OMN-28167); none is assumed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: Every database workload running in these namespaces must have a coverage entry.
+    namespaces: tuple[str, ...] = Field(min_length=1)
+    #: Databases that are no workload of those namespaces; each must have a coverage entry too.
+    outside_databases: tuple[str, ...] = ()
+    coverage: tuple[ModelBackupCoverageEntry, ...] = ()
 
 
 class ModelFailedJobsSettings(BaseModel):
@@ -265,6 +332,8 @@ class ModelFailedJobsSettings(BaseModel):
     timeout_seconds: float = Field(gt=0)
     #: The CronJobs whose missing success is an ALARM; none is assumed.
     required_successes: tuple[ModelRequiredSuccess, ...] = ()
+    #: Judge coverage from the databases that run; absent, only the named CronJobs are read.
+    backup_coverage: ModelBackupCoverageSettings | None = None
 
 
 class ModelK3sDatastoreSettings(BaseModel):
@@ -298,6 +367,24 @@ class ModelK3sDatastoreSettings(BaseModel):
         return self
 
 
+class ModelDeploymentNotReadySettings(BaseModel):
+    """The deployment-not-ready condition (OMN-28596): which namespaces' Deployments are read, and how.
+
+    The bound is not here: it is the settings store's record ``node_lab_alarm_deployment_not_ready``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The namespaces whose Deployments are read; none is assumed.
+    namespaces: tuple[str, ...] = Field(min_length=1)
+    #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``list`` on ``deployments``.
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: The bound on one ``kubectl get``.
+    timeout_seconds: float = Field(gt=0)
+    #: Where the time each short Deployment was first seen is kept between runs.
+    state_path: str = Field(min_length=1)
+
+
 class ModelNodeUnreachableSettings(BaseModel):
     """The node-unreachable condition (OMN-27589): how the cluster is read and the bound on one read."""
 
@@ -305,6 +392,22 @@ class ModelNodeUnreachableSettings(BaseModel):
 
     #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``get`` on ``nodes/proxy``.
     kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: The bound on one command.
+    timeout_seconds: float = Field(gt=0)
+
+
+class ModelRolloutNoRoomSettings(BaseModel):
+    """The rollout-no-room condition (OMN-28116): how the cluster is read and how long a pod may wait for room.
+
+    No value has a default, so an overlay that omits one is refused.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The argv prefix that reaches kubectl where the lab cluster is. Its identity needs ``list`` on ``pods``.
+    kubectl_command: tuple[str, ...] = Field(min_length=1)
+    #: A rollout's pod unschedulable for longer than this alarms.
+    unschedulable_bound_seconds: float = Field(gt=0)
     #: The bound on one command.
     timeout_seconds: float = Field(gt=0)
 
@@ -774,6 +877,10 @@ class ModelLabAlarmOverlay(BaseModel):
     k3s_datastore: ModelK3sDatastoreSettings | None = None
     #: Read by the node-unreachable verbs alone; absent, the other verbs run and these refuse it themselves.
     node_unreachable: ModelNodeUnreachableSettings | None = None
+    #: Read by the rollout-no-room verbs alone; absent, the other verbs run and these refuse it themselves.
+    rollout_no_room: ModelRolloutNoRoomSettings | None = None
+    #: Read by the deployment-not-ready verbs alone; absent, the other verbs run and these refuse it themselves.
+    deployment_not_ready: ModelDeploymentNotReadySettings | None = None
     #: Read by the host-down verbs alone; absent, the other verbs run and these refuse it themselves.
     host_down: ModelHostDownAlarmSettings | None = None
     #: Read by the house-route-drift verbs alone; absent, the other verbs run and these refuse it themselves.
@@ -824,6 +931,28 @@ def load_overlay(environ: Mapping[str, str] | None = None) -> ModelLabAlarmOverl
 DB_STANDBY_RECORD = "node_lab_alarm_db_standby"
 
 
+#: The settings store record that holds the deployment-not-ready bound (OMN-28596).
+DEPLOYMENT_NOT_READY_RECORD = "node_lab_alarm_deployment_not_ready"
+
+
+def load_deployment_not_ready_bound(
+    environ: Mapping[str, str] | None = None,
+) -> ModelDeploymentNotReadyBound | None:
+    """The bound's record from the settings store's table, None when the store holds none; no file holds its value."""
+    from omnimarket.handlers.settings.settings_cli import open_live_settings_table
+
+    try:
+        return load_structured_overlay(
+            DEPLOYMENT_NOT_READY_RECORD,
+            ModelDeploymentNotReadyBound,
+            environ,
+            store=open_live_settings_table()[0],
+            files=False,
+        )
+    except NodeOverlayNotFoundError:
+        return None
+
+
 def load_db_standby_settings(
     environ: Mapping[str, str] | None = None,
 ) -> ModelDbStandbySettings:
@@ -840,10 +969,13 @@ def load_db_standby_settings(
 
 
 __all__ = [
+    "DEPLOYMENT_NOT_READY_RECORD",
     "NODE_NAME",
     "SCHEDULABLE_VERBS",
     "ModelAlarmBackend",
     "ModelAlarmDeliveryWiring",
+    "ModelBackupCoverageEntry",
+    "ModelBackupCoverageSettings",
     "ModelBrokerListenerSettings",
     "ModelClusterApiSettings",
     "ModelConditionPersistence",
@@ -854,6 +986,7 @@ __all__ = [
     "ModelDelegationPickupWaitSettings",
     "ModelDelegationQueueWaitSettings",
     "ModelDeployAgentUnitSettings",
+    "ModelDeploymentNotReadySettings",
     "ModelDevTagHeartbeatSettings",
     "ModelEffectsHeldSettings",
     "ModelEscalationSettings",
@@ -878,10 +1011,14 @@ __all__ = [
     "ModelManifestSettings",
     "ModelNodeUnreachableSettings",
     "ModelOnexDevImageStaleSettings",
+    "ModelPodRestartNamespace",
+    "ModelPodRestartSettings",
     "ModelRequiredSuccess",
+    "ModelRolloutNoRoomSettings",
     "ModelStaleIndeterminateSettings",
     "ModelVerdictRecordSettings",
     "ModelWatchedCondition",
     "ModelWorkLedgerProjectionStaleSettings",
+    "load_deployment_not_ready_bound",
     "load_overlay",
 ]

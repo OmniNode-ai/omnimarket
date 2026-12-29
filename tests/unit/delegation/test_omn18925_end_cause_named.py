@@ -268,3 +268,124 @@ async def test_a_cut_at_the_request_limit_names_the_limit_and_the_last_model(
     ending = await _served(terminal)
     assert ending.model_name == "model-b"
     assert "time_limit_seconds=180" in _row(ending)
+
+
+_VETO_STOP = "repeated_deterministic_floor"
+_NO_TIER_STOP = (
+    "no_higher_tier_available: task_class='code_generation' current_tier='local'; "
+    "next tier 'cheap_cloud' has no routable backend"
+)
+_PASSED_OVER = [
+    {
+        "tier": "local",
+        "backend_id": "local-second",
+        "model_id": "model-b",
+        "rule": "last_test_failed",
+        "reason": "local model model-b skipped: it failed its last test",
+    },
+    {
+        "tier": "cheap_cloud",
+        "backend_id": "cloud-first",
+        "model_id": "model-c",
+        "reason": "rung skipped before dispatch: 1.0s left",
+    },
+]
+
+
+def _handed_back_result(**extra: object) -> dict[str, object]:
+    return {
+        "status": "failed",
+        "error_message": "the answer did not parse",
+        "escalation_count": 0,
+        "attempts_count": 1,
+        "attempts": [
+            {
+                "tier": "local",
+                "backend_id": "local-first",
+                "model_id": "model-a",
+                "quality_gate_passed": False,
+                "acceptance_decision": "terminate",
+                "acceptance_reason": "deterministic_floor_failed",
+            }
+        ],
+        **extra,
+    }
+
+
+async def _ended(result: dict[str, object]) -> BaseModel:
+    return await HandlerDelegateSkill(dispatch_port=_Port(result)).handle(
+        _skill_request()
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop", [_VETO_STOP, _NO_TIER_STOP])
+async def test_a_handed_back_run_keeps_the_ladders_stop_reason(stop: str) -> None:
+    ending = await _ended(_handed_back_result(terminal_failure_reason=stop))
+
+    assert ending.terminal_failure_cause.value == "returned_to_caller"
+    assert ending.terminal_failure_reason == "quality_veto"
+    assert f"no further model asked: {stop}" in ending.error_message
+
+
+@pytest.mark.asyncio
+async def test_a_handed_back_run_names_each_rung_passed_over_and_its_rule() -> None:
+    ending = await _ended(
+        _handed_back_result(
+            terminal_failure_reason=_VETO_STOP, skipped_rungs=_PASSED_OVER
+        )
+    )
+
+    assert (
+        "rungs passed over: local/local-second (last_test_failed): "
+        "local model model-b skipped: it failed its last test | "
+        "cheap_cloud/cloud-first: rung skipped before dispatch: 1.0s left"
+    ) in ending.error_message
+
+
+@pytest.mark.asyncio
+async def test_a_run_no_rung_could_take_names_the_rungs_passed_over() -> None:
+    ending = await _ended(
+        _handed_back_result(
+            attempts=[],
+            attempts_count=0,
+            terminal_failure_reason="no_rung_reachable",
+            skipped_rungs=_PASSED_OVER,
+        )
+    )
+
+    assert ending.terminal_failure_cause.value == "returned_to_caller"
+    assert "no further model asked: no_rung_reachable" in ending.error_message
+    assert "local/local-second (last_test_failed)" in ending.error_message
+
+
+@pytest.mark.asyncio
+async def test_a_handed_back_run_with_no_stated_stop_invents_none() -> None:
+    ending = await _ended(_handed_back_result())
+
+    assert "no further model asked" not in ending.error_message
+    assert "rungs passed over" not in ending.error_message
+
+
+@pytest.mark.asyncio
+async def test_a_completed_run_with_rungs_passed_over_has_no_error_message() -> None:
+    ending = await _ended(
+        {
+            "status": "completed",
+            "content": "the facts, summarized",
+            "attempts_count": 1,
+            "attempts": [
+                {
+                    "tier": "cheap_cloud",
+                    "backend_id": "cloud-first",
+                    "model_id": "model-c",
+                    "quality_gate_passed": True,
+                    "acceptance_decision": "accept",
+                }
+            ],
+            "skipped_rungs": _PASSED_OVER,
+        }
+    )
+
+    assert ending.terminal_failure_cause is None
+    assert ending.error_message == ""

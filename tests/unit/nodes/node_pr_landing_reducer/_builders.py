@@ -168,7 +168,6 @@ def observation(spec: dict[str, Any], step: int) -> ModelPrLandingObservation:
         fields["episode"] = spec["episode"]
         fields["state_entry_generation"] = spec["state_entry_generation"]
     if kind is EnumPrLandingObservationKind.EVALUATION:
-        fields["companion_required"] = bool(spec.get("companion_required", False))
         fields["base_served"] = bool(spec.get("base_served", True))
     return ModelPrLandingObservation.model_validate(fields)
 
