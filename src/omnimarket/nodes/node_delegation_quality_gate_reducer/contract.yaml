@@ -118,6 +118,13 @@ handler_routing:
         name: "HandlerQualityGateIntent"
         module: "omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate_intent"
       description: "Unwrap ModelQualityGateIntent from the orchestrator and publish ModelQualityGateResult to quality-gate-result.v1 (OMN-12294 — Kafka-native quality-gate-intent consumer for the pure-bus delegation chain)."
+# Built in process by container/container_numbers_grounded.py. The gate calls it for
+# the check numeric_grounding names. It subscribes to nothing, so it is declared here and not in handler_routing.
+in_process_handlers:
+  numbers_grounded:
+    handler:
+      module: "omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_numbers_grounded"
+      class: "HandlerNumbersGrounded"
 error_handling:
   retry_policy:
     max_retries: 0
@@ -255,7 +262,14 @@ identifier_grounding:
 # Measured on the matrix: zero refusals across the 20 prose trials whose DoD
 # passed, two refusals among the trials whose DoD failed.
 numeric_grounding:
-  policy_version: "numeric-grounding.v2"
+  # v3 (OMN-28676): the numbers of a file the model was shown count as given too.
+  # Only the text of a file that was read counts, not a folder listing and not a
+  # refused read. The files decide nothing else: whether the check runs, and which
+  # counts of a list are honest (counted_items), is read from the request alone, so
+  # a file can turn a refusal into a pass and never the reverse.
+  # v4 (OMN-28676): in such a file 30_000 is also read as 30000, as in code. A digit
+  # group inside a name (job_30_000) is no number. The request is read as before.
+  policy_version: "numeric-grounding.v4"
   check_name: "numbers_grounded"
   # A digit claim. The look-behind keeps numbers that belong to an identifier
   # (OMN-123, #45, v1.2, a/b/3, file.py:12, 2026-09-25) out of the claim set;
@@ -264,6 +278,7 @@ numeric_grounding:
   # Every digit run in the source, split below on its separators.
   source_pattern: '\d[\d,]*(?:\.\d+)?'
   source_part_separators: '[.,]'
+  file_grouped_pattern: '(?<![\w.])\d{1,3}(?:_\d{3})+(?![\d_])'
   # Spans removed from the answer before claims are read: fenced code (a
   # constant in code is not a claim about the input), a list enumerator at
   # the start of a line, and a line citation. A line number is DERIVED from a

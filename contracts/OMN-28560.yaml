@@ -8,7 +8,7 @@ summary: >-
   later command for the id runs nothing: it gets the stored result, or a named answer on the taken topic. A claimed unit
   whose process died is recorded as outcome unknown. The lab-fill unit row keeps the first host and request digest, is
   ended only by a result naming that request, and the unit key no longer holds the host. The recovery and morning senders still choose the host again on a replay.
-delivers: [AC2, AC3]
+delivers: [AC1, AC2, AC3, AC4, AC5, AC6, AC9, AC10]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
@@ -163,6 +163,11 @@ requirements:
     acceptance:
       - id: AC9
         statement: "AC9: a placed unit's row is ended only by the answer to its own request: a success or failure whose request digest, lane, repository, commit or target host is missing or is not the stored one leaves the row open and is named in its detail, and the stored request's own result still ends it"
+  - id: req-omn28560-records-declared
+    statement: The records a pool host and the lab fill read stay settable.
+    acceptance:
+      - id: AC10
+        statement: "AC10: the settable settings declare the claim retention, result identity and lab fill records as whole documents, each once and each naming a model that loads, and the three function generation records stay declared beside them"
 evidence_requirements:
   - kind: tests
     description: Run the one-run tests.
@@ -332,6 +337,16 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k "short_environment or unread_assignment or validation_refusal or unexpected_fault or names_the_digest or another_units"
+        cwd: .
+  - id: dod-omn28560-records-declared
+    description: >-
+      Proposed. Each of the six records is declared once, as a whole document, with a model that loads.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC10]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/lab_work/test_unit_runs_once.py -q --no-cov -n 0 -p no:randomly -k unit_records_are_declared
         cwd: .
   - id: dod-omn28560-deploy-head-content
     description: >-

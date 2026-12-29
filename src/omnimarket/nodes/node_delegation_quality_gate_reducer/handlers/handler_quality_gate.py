@@ -70,6 +70,7 @@ import re
 import tokenize
 import typing as t
 from collections.abc import Callable, Iterable, Sequence
+from functools import partial
 from io import BytesIO
 
 import yaml
@@ -78,7 +79,6 @@ from omnimarket.delegation.content_grounding import (
     evaluate_criteria_covered,
     evaluate_entry_cites_evidence,
     evaluate_name_resolution,
-    evaluate_numeric_grounding,
     evaluate_required_input_content,
     resolve_claim_grounding_policy,
     resolve_evidence_comment_policy,
@@ -139,11 +139,15 @@ from omnimarket.models.delegation.wire.model_quality_gate import (
     SCORE_SOURCE_DETERMINISTIC_ACCEPTANCE,
     SHAPE_REFUSED_VERDICT_PREFIX,
 )
+from omnimarket.nodes.node_delegation_quality_gate_reducer.container.container_numbers_grounded import (
+    NUMBERS_GROUNDED,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifact_blocks import (
     _JSON_FENCE_LANG_TAGS,
     _PYTHON_FENCE_LANG_TAGS,
     _YAML_FENCE_LANG_TAGS,
     _block_is_code_artifact,
+    _class_methods_body,
     _compiles_without_errors_is_evaluable,
     _declared_artifact_blocks,
     _extract_fenced_code_blocks,
@@ -763,7 +767,7 @@ def _check_code_artifact_present(
         return "TASK_MISMATCH: code_generation response contains no code artifact"
 
     try:
-        tree = ast.parse(_strip_markdown_code_fence(stripped))
+        tree = ast.parse(_strip_markdown_code_fence(content))
     except SyntaxError:
         return "TASK_MISMATCH: code_generation response contains no code artifact"
     if _python_tree_is_code_artifact(tree, task_prompt=task_prompt):
@@ -798,8 +802,6 @@ def _is_declared_literal_answer(content: str) -> bool:
     quotes, and a quoted filler word is still filler.
     """
     candidate = _strip_markdown_code_fence(content.strip()).strip()
-    if not candidate:
-        return False
     try:
         value = ast.literal_eval(candidate)
     except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
@@ -2019,7 +2021,7 @@ def _evaluate_deterministic_checks(
             # grounding source it is SKIPPED -- recorded, excluded from the
             # fraction, never a pass.
             names_verdict = evaluate_name_resolution(
-                content=content,
+                content=_class_methods_body("", content),
                 grounding_source=grounding_source,
                 policy=resolve_name_resolution_policy(),
             )
@@ -2255,43 +2257,6 @@ def _claim_grounding_check_name() -> str:
     return resolve_claim_grounding_policy().check_name
 
 
-def _check_numbers_grounded(
-    content: str,
-    grounding_source: str | None,
-) -> tuple[str | None, bool, tuple[ModelUngroundedIdentifier, ...]]:
-    """Run the contract-declared number-grounding check (OMN-19529).
-
-    Returns ``(failure_reason_or_None, evaluated, ungrounded)``. The ungrounded
-    numbers are carried as ``ModelUngroundedIdentifier`` rows of class
-    ``number`` so they reach the result's existing ``ungrounded_identifiers``
-    field -- no new wire key -- rendered ``number:9 (Nine)``.
-    """
-    verdict = evaluate_numeric_grounding(
-        content=content,
-        grounding_source=grounding_source,
-        policy=resolve_numeric_grounding_policy(),
-    )
-    if not verdict.evaluated:
-        return None, False, ()
-    rows = tuple(
-        ModelUngroundedIdentifier(
-            class_name="number",
-            identifier=item.rendered(),
-            looked_up_as=item.value,
-        )
-        for item in verdict.ungrounded
-    )
-    if not rows:
-        return None, True, ()
-    rendered = ", ".join(item.rendered() for item in verdict.ungrounded)
-    reason = (
-        f"{_UNGROUNDED_PREFIX}: {len(rows)} number(s) stated by the response "
-        f"occur nowhere in the grounding source and are not marked unverified: "
-        f"{rendered}"
-    )
-    return reason, True, rows
-
-
 def _unresolved_names_failure_reason(unresolved: tuple[str, ...]) -> str | None:
     """OMN-19529: the names_resolve verdict as a failure reason, or None."""
     if not unresolved:
@@ -2326,6 +2291,7 @@ def _evaluate_heuristic_checks(
     dod_heuristic: tuple[str, ...],
     *,
     grounding_source: str | None = None,
+    files_read: tuple[str, ...] = (),
 ) -> tuple[
     list[str],
     list[str],
@@ -2377,10 +2343,20 @@ def _evaluate_heuristic_checks(
 
     known_checks = set(_HEURISTIC_SIMPLE_CHECKS) | set(_HEURISTIC_CONTAINS_ANY_CHECKS)
     grounding_check = _identifier_grounding_check_name()
-    row_checks = {
+    row_checks: dict[
+        str,
+        Callable[
+            [str, str | None],
+            tuple[str | None, bool, tuple[ModelUngroundedIdentifier, ...]],
+        ],
+    ] = {
         _claim_grounding_check_name(): _check_claims_grounded,
         _cause_grounding_check_name(): _check_causes_grounded,
-        _numeric_grounding_check_name(): _check_numbers_grounded,
+        # OMN-28676: the only check that sees the files. The others read rules for
+        # the answer out of the grounding source, and a file states none.
+        _numeric_grounding_check_name(): partial(
+            NUMBERS_GROUNDED.handle, files_read=files_read
+        ),
     }
     operator_voice_check = operator_voice_check_name()
     evidence_policy = resolve_evidence_comment_policy()
@@ -2534,6 +2510,7 @@ def _run_contract_checks(
     dod_heuristic: tuple[str, ...],
     *,
     grounding_source: str | None = None,
+    files_read: tuple[str, ...] = (),
     named_test_run: ModelNamedTestRun | None = None,
     require_executed_tests: bool = False,
     untested_code_class: bool = False,
@@ -2568,7 +2545,10 @@ def _run_contract_checks(
         skipped_heuristic,
         ungrounded,
     ) = _evaluate_heuristic_checks(
-        content, dod_heuristic, grounding_source=grounding_source
+        content,
+        dod_heuristic,
+        grounding_source=grounding_source,
+        files_read=files_read,
     )
     det_failures.extend(extra_det_failures)
     evaluations = det_evaluations + evaluations
@@ -3372,6 +3352,7 @@ def delta(
     judge_verdict: EnumDelegationJudgeVerdict | None = None,
     response_contract: dict[str, object] | None = None,
     grounding_source: str | None = None,
+    files_read: tuple[str, ...] = (),
     named_test_run: ModelNamedTestRun | None = None,
     finish_reason: EnumProviderFinishReason = EnumProviderFinishReason.ABSENT,
     reasoning_stripped_chars: int = 0,
@@ -3413,6 +3394,9 @@ def delta(
     response. An empty answer with tokens spent is a spent output budget (the
     model reasoned and never answered) and climbs as ``WEAK_OUTPUT``; the default
     ``0`` is the record that no figure reached this evaluation.
+
+    OMN-28676. ``files_read`` is the text of each file the model was shown while
+    it answered. Only ``numbers_grounded`` reads it.
     """
     if grounding_source is None:
         # OMN-19529: the bus path's gate input may carry the delegated prompt
@@ -3499,6 +3483,7 @@ def delta(
             judge_verdict=judge_verdict,
             response_contract=response_contract,
             grounding_source=grounding_source,
+            files_read=files_read,
             named_test_run=named_test_run,
             named_tests_requested=named_tests_requested,
         )
@@ -3521,6 +3506,7 @@ def _delta_over_answer_segment(
     judge_verdict: EnumDelegationJudgeVerdict | None = None,
     response_contract: dict[str, object] | None = None,
     grounding_source: str | None = None,
+    files_read: tuple[str, ...] = (),
     named_test_run: ModelNamedTestRun | None = None,
     named_tests_requested: bool = False,
 ) -> ModelQualityGateResult:
@@ -3587,6 +3573,9 @@ def _delta_over_answer_segment(
             that check UNEVALUATED: it is named in ``skipped_checks`` and
             excluded from the scored total, never counted as a pass. Every
             other path is byte-identical to pre-OMN-18297 behaviour.
+        files_read: The text of each file the model was shown (OMN-28676). Its
+            numbers count as given in ``numbers_grounded``; no other check
+            sees it.
         named_test_run: Optional outcome of named tests run upstream against the
             delegated code. ``None`` leaves ``passes_existing_tests`` skipped,
             excluded from the scored total, and never counted as a pass -- or,
@@ -3665,6 +3654,7 @@ def _delta_over_answer_segment(
         dod_deterministic,
         dod_heuristic,
         grounding_source=grounding_source,
+        files_read=files_read,
         named_test_run=named_test_run,
         # OMN-21077: a code class is judged by tests run against its answer.
         # OMN-17427: refused for a missing run only when tests were named; a

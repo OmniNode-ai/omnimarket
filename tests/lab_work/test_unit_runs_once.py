@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import importlib
 import json
 import logging
 import os
@@ -1311,6 +1312,32 @@ def test_claim_retention_must_exceed_age_plus_topic_retention(
         ValueError, match=r"lab_work_claim_retention\.retention_seconds"
     ):
         handler_unit_claim.claim_retention_seconds(900)
+
+
+# AC10
+
+
+def test_unit_records_are_declared_once_and_name_a_model_that_loads() -> None:
+    contract = yaml.safe_load(
+        (_NODES / "node_overlay_setting_set_effect" / "contract.yaml").read_text()
+    )
+    declared: dict[str, list[Mapping[str, object]]] = {}
+    for entry in contract["settable_settings"]:
+        declared.setdefault(entry["overlay_id"], []).append(entry)
+
+    for overlay_id in (
+        "lab_work_claim_retention",
+        "lab_work_result_identity",
+        "node_lab_fill_orchestrator",
+        "node_function_generation_orchestrator",
+        "node_function_generation_test_effect",
+        "node_function_generation_open_run_read_effect",
+    ):
+        (entry,) = declared[overlay_id]
+        assert entry["whole_document"] is True
+        assert entry["first_document"] == {}
+        module, _, name = str(entry["document_model"]).partition(":")
+        assert issubclass(getattr(importlib.import_module(module), name), BaseModel)
 
 
 # AC6

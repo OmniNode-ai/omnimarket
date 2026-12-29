@@ -284,7 +284,7 @@ def hosts_command(
 @click.option("--need", "need_tools", multiple=True, help="A tool the host must have.")
 @_avoid_host_option
 @click.option(
-    "--host", "only_host", default=None, help="Only this pool host (bar still applies)."
+    "--host", "only_host", default=None, help="Preferred pool host (bar still applies)."
 )
 @click.option("--read-only", is_flag=True, help="The unit writes nothing on the host.")
 @click.option("--max-load-per-core", type=float)
