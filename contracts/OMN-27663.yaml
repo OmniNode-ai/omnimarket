@@ -1,11 +1,9 @@
 schema_version: 1.0.0
 ticket_id: OMN-27663
 title: Every ticketing node operation returns a compact typed result and refuses a write to a ticket assigned to someone else
-summary: The free-text create path of the ticket node returns the compact typed result (ticket id, operation, ok, description hashes before and after, lines added) and no longer echoes the description; read still returns it.
+summary: The free-text create path of the ticket node returns the compact typed result (ticket id, operation, ok, description hashes before and after, lines added) and no longer echoes the description; read still returns it. Queue intake refuses a code line on a ticket assigned to a person the ticket write node would not write for.
 delivers:
-- AC1
-- AC4
-- AC8
+- AC9
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +20,11 @@ requirements:
   acceptance:
   - id: AC8
     statement: 'AC8: the ticket write node replaces one criterion line, named by its exact current text, or removes it, so a ticket that carries one label twice can be repaired through the node -- falsifier: uv run pytest src/omnimarket/nodes/node_linear_ticket_write_effect/tests -k criterion_line_replace exits non-zero when a two-label description cannot be brought to one label per line'
+- id: req-omn27663-intake-assignee
+  statement: Queue intake refuses a code line on a ticket assigned to a person the ticket write node would not write for.
+  acceptance:
+  - id: AC9
+    statement: 'AC9: isolated: queue intake refuses a line that writes code when its ticket is assigned to a person who is neither the operator the fill declares nor in the admitted set of the ticket write node, names the repair (use a ticket of ours), and still keeps an analysis line and a line whose assignee could not be read -- falsifier: a test under tests/unit giving intake a code line on a ticket assigned to another invented person fails at the merge base (the line is kept) and passes with this change'
 evidence_requirements:
 - kind: tests
   description: The compact-result and read tests pass at the pushed head.
@@ -72,3 +75,35 @@ dod_evidence:
   - check_type: command
     check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_create_ticket/handlers/handler_create_ticket.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def _edit_criterion(" > /dev/null'
     cwd: .
+- id: dod-omn27663-intake-assignee
+  description: A code line on another invented person's ticket is refused at queue load with the repair; an analysis line and a line with an unread assignee are kept. Written red first; the refusal and the unread list fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_lab_fill_temporal_effect/test_queue_assignee_intake.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27663-intake-integration-proof
+  description: The pushed head, run on a lab host, passes the intake assignee tests. Hosted CI does not reach the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: uv run onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-notourticket27663-0125 -- uv run --frozen pytest tests/unit/nodes/node_lab_fill_temporal_effect/test_queue_assignee_intake.py -q --no-cov
+    cwd: .
+- id: dod-omn27663-intake-deploy-probe
+  description: 'Deploy probe: the pushed head carries the intake assignee refusal, which the merge base does not.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/handler_queue_ticket_refusals.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def _assignee_refusals(" > /dev/null'
+    cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn27663-intake-assignee:
+    - label: AC9
+      criterion_hash: 0da1c7d57aa32e8cc21f36c4b423010a8378a90065cff9aa3ff445525ce07546
+      proposed_by: lane=q-notourticket27663-0125
+      accepted_by: lane=q-rd9555-0245
+      accepted_at: '2026-12-29T08:53:27Z'

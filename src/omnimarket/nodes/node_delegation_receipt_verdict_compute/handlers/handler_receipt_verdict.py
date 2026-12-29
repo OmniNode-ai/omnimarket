@@ -199,7 +199,9 @@ class HandlerReceiptVerdict:
                 update={
                     "outcome": EnumDelegationClientOutcome.TERMINAL,
                     "terminal_status": terminal.status,
-                    "terminal_quality_gate_passed": terminal.quality_gate_passed,
+                    # OMN-28293: None is an accepted answer that no test ran.
+                    "terminal_quality_gate_passed": terminal.quality_gate_passed
+                    is not False,
                     "terminal_failure_cause": "" if cause is None else cause.value,
                     "echoed_client_call_key": terminal.client_call_key,
                     "echoed_request_fingerprint": terminal.request_fingerprint,
