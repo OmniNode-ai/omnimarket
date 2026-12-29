@@ -13,10 +13,14 @@ context:
       - label: AC42
         criterion_hash: "e1041aab411413f3e299fd176bea008abce67c2072df71103f5b187fdab1714b"
         proposed_by: "lane=q-checknoname18925-1845"
+        accepted_by: "lane=q-rd9554-1050"
+        accepted_at: "2026-12-29T10:37:41Z"
     dod-omn18925-refused-retry-deploy:
       - label: AC42
         criterion_hash: "e1041aab411413f3e299fd176bea008abce67c2072df71103f5b187fdab1714b"
         proposed_by: "lane=q-checknoname18925-1845"
+        accepted_by: "lane=q-rd9554-1050"
+        accepted_at: "2026-12-29T10:37:41Z"
     dod-omn18925-ladder-clause-checks:
       - label: AC40
         criterion_hash: "44e1cc9f63b999ff37e6f511cd4339b70333e944252fde2abcd03da86a1d4a3c"
