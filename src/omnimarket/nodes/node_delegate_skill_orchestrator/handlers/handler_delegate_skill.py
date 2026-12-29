@@ -1270,6 +1270,14 @@ def _ladder_end_text(result: Mapping[str, object]) -> str:
     return "".join(f"; {part}" for part in parts)
 
 
+def _last_refusal_reasons(result: dict[str, object]) -> list[str]:
+    """Return the quality check's reasons on the last escalation history row."""
+    history = result.get("escalation_history")
+    if isinstance(history, list | tuple) and history and isinstance(history[-1], dict):
+        return _as_str_list(history[-1].get("failure_reasons"))
+    return []
+
+
 def _response_from_result(
     request: ModelDelegateSkillRequest,
     result: dict[str, object],
@@ -1299,6 +1307,18 @@ def _response_from_result(
         result.get("quality_gate_passed", result.get("quality_passed", False))
     )
     attempts = _attempt_records(result)
+    # OMN-18925: a bus terminal whose retry never answered carries no check
+    # fields of its own; the refused rung's history row holds the check's reasons.
+    if (
+        status_value == "failed"
+        and "quality_gates_failed" not in result
+        and not result.get("rule_evaluations")
+        and not result.get("failed_acceptance_criteria")
+        and attempts
+        and attempts[-1].failure_class
+        == EnumDelegationFailureClass.QUALITY_GATE_FAILED.value
+    ):
+        quality_failures = _last_refusal_reasons(result) or quality_failures
     # OMN-19436: the accepted rung decides the terminal's stop reason, else the
     # last recorded rung. A completed terminal whose history holds no accepted
     # rung (history from before OMN-16932 lists rejected rungs only) names none,

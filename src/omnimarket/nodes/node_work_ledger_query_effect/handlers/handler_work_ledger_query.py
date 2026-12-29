@@ -42,6 +42,10 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_answer_
     bound_answer,
     load_work_ledger_answer_bound,
 )
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_caller_share import (
+    caller_of,
+    member_caller_share,
+)
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_history import (
     history_answer,
 )
@@ -196,9 +200,34 @@ class HandlerWorkLedgerQuery:
             raise TypeError("work ledger query handler requires its contract payload")
         if request.deadline is not None and self._now() >= request.deadline:
             return self._count(request, self._expired(request))
-        return self._count(
-            request,
-            bound_answer(request, self._answer_request(request), self._answer_bound),
+        if request.query in POINT_QUERY_KINDS:
+            answer = self._answer_request(request)
+        else:
+            caller = caller_of(request.sender)
+            share = member_caller_share(self._contract_path)
+            with share.lease(caller) as granted:
+                answer = (
+                    self._answer_request(request)
+                    if granted
+                    else self._over_share(request, caller, share.max_reads_in_flight)
+                )
+        return self._count(request, bound_answer(request, answer, self._answer_bound))
+
+    def _over_share(
+        self, request: ModelWorkLedgerQueryRequest, caller: str, share: int
+    ) -> ModelWorkLedgerQueryResult:
+        """A typed error, never an empty answer: the caller already holds its share (OMN-24239)."""
+        return ModelWorkLedgerQueryResult(
+            correlation_id=request.correlation_id,
+            query=request.query,
+            window_since=request.since,
+            window_until=request.until or self._now(),
+            status="error",
+            error=(
+                f"caller_share_exceeded: caller {caller} already has "
+                f"{share} reads in flight, its share; "
+                "ask again when one has answered"
+            ),
         )
 
     @staticmethod
@@ -392,7 +421,7 @@ class HandlerWorkLedgerQuery:
                 window.ordered, page_size=request.page_size, after=after
             )
             if held is None and key is not None and more:
-                self._held_windows.put(key, window)
+                self._held_windows.put(key, window, caller_of(request.sender))
             answer = {
                 "matched": total,
                 "rows": () if request.lines_only else tuple(page),
@@ -547,7 +576,7 @@ class HandlerWorkLedgerQuery:
                 else None
             )
             if extended is not None:
-                self._held_reads.put(key, extended)
+                self._held_reads.put(key, extended, caller_of(request.sender))
                 parsed, rows_read = extended.cut(effective_since)
                 oldest_held = extended.oldest_ts
                 path = "extended"
@@ -572,7 +601,7 @@ class HandlerWorkLedgerQuery:
                     records=records,
                 )
                 if fresh is not None and records:
-                    self._held_reads.put(key, fresh)
+                    self._held_reads.put(key, fresh, caller_of(request.sender))
         _LOG.info(
             "work ledger window read path=%s rows=%d query=%s",
             path,
