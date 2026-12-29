@@ -31,7 +31,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from typing import Any, Final
 
-from omnimarket.models.model_projection_request_noop import ModelRequestNoopFacts
+from omnimarket.models.model_projection_request_noop import ModelRequestNoopCapture
 
 DEFAULT_MAX_ENTRIES: Final[int] = 10_000
 DEFAULT_MAX_CHARS: Final[int] = 32_000_000
@@ -134,7 +134,7 @@ def request_tenant(data: dict[str, object], envelope_tenant: str | None) -> str 
 
 def capture_request_prompt(
     data: dict[str, object], tenant: str | None
-) -> ModelRequestNoopFacts:
+) -> ModelRequestNoopCapture:
     """Hold a request's prompt under ``tenant``; a request with no tenant is ignored.
 
     Returns what was found of the request and whether its prompt is now held.
@@ -146,9 +146,8 @@ def capture_request_prompt(
     held = False
     if tenant is not None and correlation_id is not None and prompt is not None:
         held = CLOUD_RUN_PROMPTS.put(tenant, correlation_id, prompt)
-    return ModelRequestNoopFacts(
+    return ModelRequestNoopCapture(
         is_request=True,
-        projected=False,
         has_tenant=tenant is not None,
         has_run_id=correlation_id is not None,
         has_prompt=prompt is not None,

@@ -7,11 +7,12 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from omnimarket.enums.enum_request_noop import EnumRequestNoop
+from omnimarket.enums.enum_projection_noop_reason import EnumProjectionNoopReason
 from omnimarket.models.model_projection_request_noop import (
     ModelProjectionRequestNoopComputeRequest,
     ModelProjectionRequestNoopComputeResult,
     ModelRequestNoopFacts,
+    ModelRequestNoopFields,
 )
 from omnimarket.protocols.protocol_projection_request_noop import (
     ProtocolProjectionRequestNoop,
@@ -47,8 +48,8 @@ class HandlerProjectionRequestNoopCompute:
 
 def request_noop(
     facts: ModelRequestNoopFacts,
-) -> EnumRequestNoop:
-    """Say whether a delivery that wrote no row did so by design.
+) -> ModelRequestNoopFields:
+    """Say what a delivery that wrote no row publishes about it.
 
     The facts of one delivery: is_request, the delivery is the delegation
     request command; projected, something was written; has_tenant, a tenant
@@ -56,9 +57,10 @@ def request_noop(
     correlation_id the prompt is held under); has_prompt, it carries a
     non-blank prompt; held, its prompt is kept in the hold.
 
-    Answer ATTEST_SKIPPED only when is_request is true, projected is false,
-    has_tenant is true, has_run_id is true, has_prompt is true and held is
-    true. Every other combination of the six facts answers SAY_NOTHING.
+    Answer a record whose reason is EnumProjectionNoopReason.SKIPPED only
+    when is_request is true, projected is false, has_tenant is true,
+    has_run_id is true, has_prompt is true and held is true. Every other
+    combination of the six facts answers a record whose reason is None.
     """
     if (
         facts.is_request
@@ -68,8 +70,8 @@ def request_noop(
         and facts.has_prompt
         and facts.held
     ):
-        return EnumRequestNoop.ATTEST_SKIPPED
-    return EnumRequestNoop.SAY_NOTHING
+        return ModelRequestNoopFields(reason=EnumProjectionNoopReason.SKIPPED)
+    return ModelRequestNoopFields(reason=None)
 
 
 class PluginProjectionRequestNoop:

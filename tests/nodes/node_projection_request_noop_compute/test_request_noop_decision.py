@@ -18,18 +18,18 @@ _NODE = "omnimarket.nodes.node_projection_request_noop_compute"
 
 # is_request, projected, has_tenant, has_run_id, has_prompt, held
 _ROWS = [
-    ((True, False, True, True, True, True), "attest_skipped"),
-    ((False, False, True, True, True, True), "say_nothing"),
-    ((True, True, True, True, True, True), "say_nothing"),
-    ((True, False, False, True, True, True), "say_nothing"),
-    ((True, False, True, False, True, True), "say_nothing"),
-    ((True, False, True, True, False, True), "say_nothing"),
-    ((True, False, True, True, True, False), "say_nothing"),
+    ((True, False, True, True, True, True), {"projection_noop_reason": "skipped"}),
+    ((False, False, True, True, True, True), {}),
+    ((True, True, True, True, True, True), {}),
+    ((True, False, False, True, True, True), {}),
+    ((True, False, True, False, True, True), {}),
+    ((True, False, True, True, False, True), {}),
+    ((True, False, True, True, True, False), {}),
 ]
 
 
 @pytest.mark.parametrize(("facts", "expected"), _ROWS)
-def test_the_rule_row(facts: tuple[bool, ...], expected: str) -> None:
+def test_the_rule_row(facts: tuple[bool, ...], expected: dict[str, str]) -> None:
     models = importlib.import_module("omnimarket.models.model_projection_request_noop")
     handlers = importlib.import_module(f"{_NODE}.handlers")
     is_request, projected, has_tenant, has_run_id, has_prompt, held = facts
@@ -44,4 +44,7 @@ def test_the_rule_row(facts: tuple[bool, ...], expected: str) -> None:
         )
     )
     result = handlers.HandlerProjectionRequestNoopCompute().handle(request)
-    assert result.request_noop == expected
+    assert (
+        result.request_noop.model_dump(exclude_none=True, mode="json", by_alias=True)
+        == expected
+    )

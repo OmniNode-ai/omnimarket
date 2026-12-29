@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -30,8 +31,14 @@ import asyncpg
 import pytest
 import yaml
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
+from omnibase_core.models.delegation.wire.model_delegation_wire_request import (
+    ModelDelegationRequest,
+)
 
 from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
+from omnimarket.models.model_projection_delivery_context_error import (
+    ProjectionDeliveryContextMissingError,
+)
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
     DelegationProjectionRunner,
 )
@@ -234,6 +241,63 @@ class TestOneRuntimeDeliveryWritesTheRow:
             count = await admin_conn.fetchval(
                 "SELECT count(*) FROM delegation_events WHERE correlation_id = $1",
                 correlation_id,
+            )
+            assert count == 0
+        finally:
+            await asyncio.to_thread(writer.close)
+            await provisioned.__aexit__(None, None, None)
+
+    async def test_a_held_request_writes_no_row_and_one_without_coordinates_is_refused(
+        self, dsn: str | None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """OMN-28681: refused before any pool opens; a held request stores nothing."""
+        try:
+            provisioned = _provisioned_runner(dsn)
+            _runner, admin_conn, schema = await provisioned.__aenter__()
+        except pytest.skip.Exception as exc:
+            pytest.fail(f"a skip is not a pass: no real Postgres to prove on ({exc})")
+        adapters: list[AsyncpgAdapter] = []
+        base = dsn or _base_dsn()
+        joiner = "&" if "?" in base else "?"
+        scoped_dsn = f"{base}{joiner}search_path={quote(schema)},public"
+
+        async def connect_fixture_database(self: BaseProjectionRunner) -> None:
+            self._db = AsyncpgAdapter(dsn=scoped_dsn)
+            adapters.append(self._db)
+            await self._db.connect()
+
+        monkeypatch.setattr(
+            BaseProjectionRunner,
+            "_connect_standalone_databases",
+            connect_fixture_database,
+        )
+        writer = DelegationProjectionWriter(ModelONEXContainer())
+        try:
+            command = ModelDelegationRequest(
+                prompt="Summarise the report in three bullets.",
+                task_type="document",
+                correlation_id=uuid4(),
+                tenant_id="beta-business-proof",
+                emitted_at=datetime.now(UTC),
+            ).model_dump(mode="json", exclude_none=True)
+            unplaced = command | {
+                "_topic": next(
+                    topic
+                    for topic in _contract()["event_bus"]["subscribe_topics"]
+                    if "delegation-request" in topic
+                ),
+                "_partition": 3,
+            }
+
+            with pytest.raises(ProjectionDeliveryContextMissingError):
+                await asyncio.to_thread(writer.handle, unplaced)
+            assert adapters == [], "a delivery without an offset opened a pool"
+
+            result = await asyncio.to_thread(writer.handle, unplaced | {"_offset": 11})
+            assert result == {"projected": False}
+            count = await admin_conn.fetchval(
+                "SELECT count(*) FROM delegation_events WHERE correlation_id = $1",
+                command["correlation_id"],
             )
             assert count == 0
         finally:

@@ -1,25 +1,19 @@
 {
-  "note": "Programs wrote the structure, a lab model wrote the body of the one decision, and the lines listed under hand_written_lines are by hand.",
+  "note": "Programs wrote the structure, a lab model wrote the bodies of the two decisions, and the lines listed under hand_written_lines are by hand.",
   "run": [
-    "frame program (node_node_frame_compute) on frame_request.json gives frame_output.json",
+    "frame program (node_node_frame_compute) on frame_request.json gives frame_output.json, on fallback_frame_request.json gives fallback_frame_output.json",
     "move_to_shared.py shared_request.json frame_output.json gives shared_output.json",
     "write_node_documents.py documents_request.json shared_output.json gives documents_output.json",
+    "place_open_function.py fallback_place_request.json fallback_frame_output.json puts the open fallback function into the writer's handler file",
     "--apply <root> writes the files; --check <root> names every file that differs",
-    "the body of request_noop is the function in the model's answer, put in place of the frame's open function"
+    "each body is the function in the model's raw answer, put in place of the open function by put_body.py <file> <function> <answer> --apply and compared by --check"
   ],
   "generated_files": [
-    {
-      "file": "src/omnimarket/enums/enum_request_noop.py",
-      "program": "frame program, then move_to_shared.py",
-      "request": "frame_request.json, shared_request.json",
-      "sha256": "cb708e6f67798af44bcaf594feee0588092ba679f5b0d4f5f0ae6c0989c1ae06",
-      "hand_lines": 0
-    },
     {
       "file": "src/omnimarket/models/model_projection_request_noop.py",
       "program": "frame program, then move_to_shared.py",
       "request": "frame_request.json, shared_request.json",
-      "sha256": "60e3b52a9c190a89533b53f7151512f166229bbfacff2d51387e3bc82bf7b0c2",
+      "sha256": "439d4d5307950795daaa0dde438ff53ed085aac5cc8b9ca7ed164f2eb96ef1a8",
       "hand_lines": 0
     },
     {
@@ -40,9 +34,9 @@
       "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
       "program": "frame program, then move_to_shared.py",
       "request": "frame_request.json, shared_request.json",
-      "sha256": "d9a6db8655ded426473253817279502d760b8404222f131b779149f3624cf4a0",
+      "sha256": "362eee714308cfd96c31dfc854afaf80fbba6e4f19ecbe976998c6f214cd3873",
       "hand_lines": 0,
-      "frame_sha256": "30b09065a44b07673139607eb2cd37837aea2cbcda15a568c7aeb9809ea0064f",
+      "frame_sha256": "422b4c44d82372642f701673fc76c3cbc0fd52712a3d85966ed4e2d7b74c5194",
       "named_body": "request_noop"
     },
     {
@@ -56,7 +50,7 @@
       "file": "src/omnimarket/nodes/node_projection_request_noop_compute/contract.yaml",
       "program": "write_node_documents.py",
       "request": "documents_request.json",
-      "sha256": "531ee8dd3a2b4df59f6c684d350e9d8b2b4bff76e97e24d88a7fbd07672c9b93",
+      "sha256": "8ab2b5804012d92c1959ed1829fb184dbfe3ba786fb6456e955694a1ab8bc811",
       "hand_lines": 0
     },
     {
@@ -65,28 +59,61 @@
       "request": "documents_request.json",
       "sha256": "cd4a718f41ce857c85b1dc9d62d520d8995cb901437cde4e73485fca3afec634",
       "hand_lines": 0
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "program": "frame program on fallback_frame_request.json, then place_open_function.py",
+      "request": "fallback_frame_request.json, fallback_place_request.json",
+      "lines": "142-148 (signature and docstring of unavailable_request_noop)",
+      "sha256": "8e6747c4eb89ffdcc702c39e53640fa69a4e4eb3b3879b596e0db7e13dea9ec6",
+      "named_body": "unavailable_request_noop"
     }
   ],
   "programs": [
     {
-      "program": "frame program",
-      "revision": "a1ec7cdf5092a81f17922cdd561354c918534ed4",
-      "request_sha256": "56523e93966664be821fc843ee0181149b7d2db95d501da3f4349560ae0c7f01",
-      "output_sha256": "4305d557d4cec0d839837dc037431c0d217dd4df956cd0e5e7e261b25badb910"
+      "program": "frame program (node_node_frame_compute)",
+      "revision": "014d8e5306dd54c533e35b1ccf4e580c2a74acd3",
+      "request": "frame_request.json",
+      "request_sha256": "472782302a2b84bc9e44785f22b30d41c3100dae5a612ed9cf795383b5f5ee95",
+      "output_sha256": "1bb69de3e5bd2283be1a62d4a4bb735386adfc101a959fb0272ea7b43ed3efcd"
+    },
+    {
+      "program": "frame program (node_node_frame_compute)",
+      "revision": "014d8e5306dd54c533e35b1ccf4e580c2a74acd3",
+      "request": "fallback_frame_request.json",
+      "request_sha256": "f2e83049c38a773da55fbcd2a3293cb4191e166947e5d96d3ef8b21294de3426",
+      "output_sha256": "5e63baa60220fdfdbec1d412f0132cda04f11c90c3b85981f6f11f2f69106820"
     },
     {
       "program": "move_to_shared.py",
       "revision": "the commit holding this file",
-      "request_sha256": "09f244d47b8427107b26d35a491d212530a4af4700e8165fd03c3a5706637792",
-      "output_sha256": "79790a9322805078d91a9f5c2bb4a7a1419d84f9294b2b82c7ab68de5db0472c",
-      "program_sha256": "091b6182684504581cdee0fb8268e2d895281df4e2eda300be0f89605dd0c797"
+      "program_sha256": "d1e1338881ce4edda013f0c052dcc66e9686a8ed8ef8a4525b71c6a73a21f857",
+      "request": "shared_request.json",
+      "request_sha256": "4c2fc3dbcd8e74305a0950cd48d079540b8a0b339f5e481e98eb261caffa47af",
+      "output_sha256": "91ffef037c4ab36a80d9e4b18232ec378c081120d3104a4e6ec56d3a9fe61ee6"
     },
     {
       "program": "write_node_documents.py",
       "revision": "the commit holding this file",
-      "request_sha256": "5b4f4919b3f0fa26971d1fc728a0390a09149b6453a69cde181ca70ca8ad8f14",
-      "output_sha256": "f487f17e03baa77e77771122378aed22b1008de0579fbb8b36c3a130c5d9cf20",
-      "program_sha256": "6342487c7d9ca4182e66c0832c2d89ab21530c58fac578e27a0cd58d33b295f0"
+      "program_sha256": "6342487c7d9ca4182e66c0832c2d89ab21530c58fac578e27a0cd58d33b295f0",
+      "request": "documents_request.json",
+      "request_sha256": "5de41fd96a87a185cee9c56593b8e2427c70608ecb7753ce502747702c4dd29e",
+      "output_sha256": "c51c32047b1a58a9ad7c763d5114af2316bc1cb0dbe0b0371dffd7d8b734e138"
+    },
+    {
+      "program": "place_open_function.py",
+      "revision": "the commit holding this file",
+      "program_sha256": "abb741b560b400c4d72cd49efdde0746a90ea5ee4627597c450116f6ce6dced3",
+      "request": "fallback_place_request.json",
+      "request_sha256": "cdf9dd79e946c8df5da3aaf0520071d0de0518bd4f907e6b8eb3dba0f470f90e",
+      "output_sha256": "311b6a4ce59668ff2971975064888020be003e370ef60c407457c338f7c4686d"
+    },
+    {
+      "program": "put_body.py",
+      "revision": "the commit holding this file",
+      "program_sha256": "7660c0051d3957c809905cbdfe70767c4a8220b30f0cd497377914a75b76dea6",
+      "written_by": "a lab model",
+      "raw_answer_sha256": "a426d1d167056ff118475a703db2d42ff06b070affc69f439f2d865d62b5102f"
     }
   ],
   "hand_written": [
@@ -124,6 +151,21 @@
       "file": "the frozen decision and runtime entry tests and their duration entries",
       "lines": "not structure",
       "why": "checks written apart from the structure; no program above writes them"
+    },
+    {
+      "file": "place_open_function.py",
+      "lines": 98,
+      "why": "a program; holds no value of the node"
+    },
+    {
+      "file": "fallback_frame_request.json",
+      "lines": 6,
+      "why": "the Protocol and the written rule of the fallback"
+    },
+    {
+      "file": "fallback_place_request.json",
+      "lines": 12,
+      "why": "where the fallback stands and what it imports"
     }
   ],
   "left_out": {
@@ -132,34 +174,26 @@
   "open": [
     "the count in the running factory"
   ],
-  "decision": {
-    "function": "request_noop",
-    "written_by": "a lab model",
-    "tries": 1,
-    "repairs": 0,
-    "question_sha256": "df4c0737d2a43541f02dbdf131b234994098847a51757d50343bf99da62de574",
-    "answer_sha256": "572d07d4c520c39b4714753f90ea1873aa682dbc2530fe2510b5dff5b91ab1de",
-    "tokens_in": 840,
-    "tokens_out": 294,
-    "expected_answer_tokens": 305,
-    "size_limit": "unknown",
-    "lines": "63-72"
-  },
   "hand_written_lines": [
     {
       "file": "src/omnimarket/nodes/node_projection_delegation/handlers/cloud_run_prompt_store.py",
-      "lines": "16,31-34,84-85,90,103,135-138,140,143-156",
-      "why": "the store says whether it kept the prompt; the capture returns the facts it computes; the tenant hold moved out"
+      "lines": "16,31-34,84-85,90,103,135-138,140,143-155",
+      "why": "the store says whether it kept the prompt; the capture returns the five facts it computes and no projected value; the tenant hold moved out"
     },
     {
       "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
-      "lines": "5,9-15,23-26,37-43,48-52,75-90,98-101,112,149-187",
-      "why": "one slot per delivery; the tenant hold moved here from the helper module; the runner leaves the facts in it; the writer takes the container, asks the service and writes the reason"
+      "lines": "5,9-10,18-24,35-41,46-50,73-88,96-99,110,150-151,157-201",
+      "why": "one slot per delivery; the delivery coordinates are read through the shared typed read before the slot opens (the rule the neighbor check holds); the tenant hold moved here; the writer joins the capture with the delivery's own answer, asks the service, calls the fallback by name when it gives none and publishes the returned fields by one general call"
     },
     {
       "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
-      "lines": "6-8,16-30,74-158",
+      "lines": "7-8,17-31,77-159",
       "why": "the provider plugin, which holds no rule, its imports and the lookup key; added after the frame"
+    },
+    {
+      "file": "src/omnimarket/enums/enum_request_noop.py",
+      "lines": "deleted",
+      "why": "the decision returns the published fields, so the verdict set has no reader"
     },
     {
       "file": "pyproject.toml",
@@ -173,8 +207,8 @@
     },
     {
       "file": "tests/nodes/node_projection_delegation/test_delegation_runtime_writer.py",
-      "lines": "32,149,217",
-      "why": "a real container at construction"
+      "lines": "24,33-36,39-41,156,224,249-305",
+      "why": "a real container at construction; a real-database delivery of a held request and of one without an offset"
     },
     {
       "file": "tests/unit/nodes/node_projection_delegation/test_boundary_failure_ack_omn27557.py",
@@ -195,6 +229,43 @@
       "file": "tests/ci/test_projection_handlers_runtime_keys.py",
       "lines": "22,271-274",
       "why": "a real container at construction of the delegation writer; every assertion unchanged"
+    },
+    {
+      "file": "tests/nodes/node_projection_request_noop_compute/test_request_noop_runtime_entry_join.py",
+      "lines": "the request helper and its imports",
+      "why": "the request is built from the producer's model instead of typed by hand; every assertion unchanged"
+    }
+  ],
+  "decisions": [
+    {
+      "function": "request_noop",
+      "written_by": "a lab model",
+      "tries": 1,
+      "repairs": 0,
+      "run_id": "e45796fc-36c9-4207-a30c-79d90b177354",
+      "correlation_id": "6d0bf62d-dcec-4b21-8916-b72707e28e6c",
+      "question_sha256": "891b0c018671eeef71786362c87c470e2613656eb95017c1ead3589570982bc3",
+      "answer_sha256": "9695c3e272ec73230cf515382e7a596de65e9ba0a6ba8d781d9103a0768def92",
+      "tokens_in": 1120,
+      "tokens_out": 350,
+      "expected_answer_tokens": 305,
+      "size_limit": "read from the settings record code_answer_size_limits by the planner",
+      "lines": "65-74"
+    },
+    {
+      "function": "unavailable_request_noop",
+      "written_by": "a lab model",
+      "tries": 1,
+      "repairs": 0,
+      "run_id": "709a2dc4-35e3-4b6d-bd8c-8a1f1741391d",
+      "correlation_id": "c20d5f1b-d59d-4f83-ac83-90cb0f197a13",
+      "question_sha256": "00752d5440db65155ee8dbcbcec8371c8a94ee92b5b7d276ea05190b95a4957f",
+      "answer_sha256": "9c3d1ac70263aa3e76aefbc018e3c7ffef38d22f6ede8a13e0fb9a3c804de66b",
+      "tokens_in": 882,
+      "tokens_out": 181,
+      "expected_answer_tokens": 305,
+      "size_limit": "read from the settings record code_answer_size_limits by the planner",
+      "lines": "149-149"
     }
   ]
 }

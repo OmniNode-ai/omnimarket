@@ -1,12 +1,15 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Facts of one delivery, and the request and result of the no-op decision."""
+"""Facts of one delivery, what is published about it, and the node's request and result."""
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.enums.enum_request_noop import EnumRequestNoop
+from omnimarket.enums.enum_projection_noop_reason import (
+    NOOP_REASON_KEY,
+    EnumProjectionNoopReason,
+)
 
 
 class ModelRequestNoopFacts(BaseModel):
@@ -22,6 +25,26 @@ class ModelRequestNoopFacts(BaseModel):
     held: bool
 
 
+class ModelRequestNoopCapture(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    is_request: bool
+    has_tenant: bool
+    has_run_id: bool
+    has_prompt: bool
+    held: bool
+
+
+class ModelRequestNoopFields(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    reason: EnumProjectionNoopReason | None = Field(serialization_alias=NOOP_REASON_KEY)
+
+
 class ModelProjectionRequestNoopComputeRequest(BaseModel):
     """The declared input of the node."""
 
@@ -35,4 +58,4 @@ class ModelProjectionRequestNoopComputeResult(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    request_noop: EnumRequestNoop
+    request_noop: ModelRequestNoopFields

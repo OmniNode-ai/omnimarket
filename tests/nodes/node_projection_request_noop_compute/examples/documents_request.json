@@ -13,7 +13,7 @@
     "node_version": {"major": 0, "minor": 1, "patch": 0},
     "description": "Pure decision: whether a delivery that wrote no row did so by design.",
     "input_description": "The six yes/no facts of one delivery.",
-    "output_description": "attest_skipped or say_nothing.",
+    "output_description": "The fields published about the delivery.",
     "routing_strategy": "operation_match",
     "operation": "projection_request_noop_decide",
     "descriptor": {"node_archetype": "compute", "purity": "pure", "idempotent": true, "runtime_profiles": []},

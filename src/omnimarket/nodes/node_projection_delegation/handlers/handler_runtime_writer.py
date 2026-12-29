@@ -8,11 +8,6 @@ from typing import Any
 
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 
-from omnimarket.enums.enum_projection_noop_reason import (
-    NOOP_REASON_KEY,
-    EnumProjectionNoopReason,
-)
-from omnimarket.enums.enum_request_noop import EnumRequestNoop
 from omnimarket.handlers.handler_projection_runtime_writer import (
     RuntimeProjectionWriter,
 )
@@ -20,9 +15,12 @@ from omnimarket.models.boundary_failure_terminal import (
     acknowledge_boundary_failure_terminal,
 )
 from omnimarket.models.model_message_meta import MessageMeta
+from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.models.model_projection_request_noop import (
     ModelProjectionRequestNoopComputeRequest,
+    ModelRequestNoopCapture,
     ModelRequestNoopFacts,
+    ModelRequestNoopFields,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
     capture_request_prompt,
@@ -45,8 +43,8 @@ _DECISION: type = ProtocolProjectionRequestNoop
 # True only while the base writer handles a terminal this runner filled in.
 _FILLED: ContextVar[bool] = ContextVar("cloud_run_prompt_filled", default=False)
 
-# The slot one delivery's writer opens; the runner leaves a request's facts in it.
-_CAPTURED: ContextVar[list[ModelRequestNoopFacts] | None] = ContextVar(
+# The slot one delivery's writer opens; the runner leaves a request's capture in it.
+_CAPTURED: ContextVar[list[ModelRequestNoopCapture] | None] = ContextVar(
     "request_noop_facts", default=None
 )
 
@@ -95,10 +93,10 @@ class HandlerCloudRunPrompt(DelegationProjectionRunner):
             # Acknowledged, never projected: a request-only row would read as a
             # phantom run, and False also skips the applied emit.
             raw = request_tenant(data, envelope_tenant_identity(data))
-            facts = capture_request_prompt(data, await self._hold_tenant(raw))
+            capture = capture_request_prompt(data, await self._hold_tenant(raw))
             slot = _CAPTURED.get()
             if slot is not None:
-                slot.append(facts)
+                slot.append(capture)
             return False
         if topic not in {
             self._topic_delegation_completed,
@@ -141,6 +139,16 @@ class HandlerCloudRunPrompt(DelegationProjectionRunner):
         return await super()._route_malformed_to_dlq(data, reason, meta)
 
 
+def unavailable_request_noop() -> ModelRequestNoopFields:
+    """Say what is published when the no-op decision gave no answer.
+
+    The look-up of the decision service failed, or the call of it failed.
+    Nobody decided that the zero rows were by design, so nothing is
+    attested: answer a record whose reason is None.
+    """
+    return ModelRequestNoopFields(reason=None)
+
+
 class DelegationProjectionWriter(RuntimeProjectionWriter):
     """Apply the existing delegation writer once for each runtime delivery."""
 
@@ -152,7 +160,10 @@ class DelegationProjectionWriter(RuntimeProjectionWriter):
 
     def handle(self, request: dict[str, Any]) -> dict[str, Any]:
         """Apply one delivery; say why when a held request wrote no row."""
-        slot: list[ModelRequestNoopFacts] = []
+        ModelProjectionRequest.from_injected(
+            {k: v for k, v in request.items() if k != "_db"}
+        ).require_delivery_context()
+        slot: list[ModelRequestNoopCapture] = []
         opened = _CAPTURED.set(slot)
         try:
             result = super().handle(request)
@@ -160,17 +171,21 @@ class DelegationProjectionWriter(RuntimeProjectionWriter):
             _CAPTURED.reset(opened)
         if not slot:
             return result
-        return self._with_noop_reason(result, slot[-1])
+        (capture,) = slot
+        facts = ModelRequestNoopFacts(
+            projected=result["projected"], **capture.model_dump()
+        )
+        return self._with_noop_reason(result, facts)
 
     def _with_noop_reason(
         self, result: dict[str, Any], facts: ModelRequestNoopFacts
     ) -> dict[str, Any]:
-        """Ask the decision service; without an answer the result stays as it is."""
+        """Publish what the decision service answers, or the fallback without one."""
         try:
             service: ProtocolProjectionRequestNoop = self._container.get_service(
                 _DECISION
             )
-            answer = service.handle(
+            fields = service.handle(
                 ModelProjectionRequestNoopComputeRequest(facts=facts)
             ).request_noop
         except Exception as err:
@@ -180,9 +195,8 @@ class DelegationProjectionWriter(RuntimeProjectionWriter):
                 "ProtocolProjectionRequestNoop (%s)",
                 type(err).__name__,
             )
-            return result
-        if answer is EnumRequestNoop.ATTEST_SKIPPED:
-            result[NOOP_REASON_KEY] = EnumProjectionNoopReason.SKIPPED.value
+            fields = unavailable_request_noop()
+        result.update(fields.model_dump(exclude_none=True, mode="json", by_alias=True))
         return result
 
     def acknowledge_before_delivery(

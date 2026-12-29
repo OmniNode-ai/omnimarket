@@ -23,7 +23,7 @@ input_model:
 output_model:
   name: ModelProjectionRequestNoopComputeResult
   module: omnimarket.models.model_projection_request_noop
-  description: attest_skipped or say_nothing.
+  description: The fields published about the delivery.
 handler:
   module: omnimarket.nodes.node_projection_request_noop_compute.handlers.handler_projection_request_noop_compute
   class: HandlerProjectionRequestNoopCompute
