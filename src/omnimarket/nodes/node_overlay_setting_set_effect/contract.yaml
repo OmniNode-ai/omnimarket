@@ -76,6 +76,30 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28423: the tries of one item without progress after which a function generation run closes as stuck.
+  - overlay_id: node_function_generation_orchestrator
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_function_generation_overlay:ModelFunctionGenerationOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-28423: the time one test run of the function generation loop may take.
+  - overlay_id: node_function_generation_test_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_function_generation_test_overlay:ModelFunctionGenerationTestOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-28637: the stored run rows one tick reads at most while looking for open generation runs.
+  - overlay_id: node_function_generation_open_run_read_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_function_generation_open_runs_overlay:ModelFunctionGenerationOpenRunsOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28167: the power limit of each GPU of a lab host, by host and card name. The net unit installer writes it into the
   # boot unit that applies the limits; no file of record holds it.
   - overlay_id: gpu_power_limits
@@ -93,6 +117,13 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_concord_bridge_overlay:ModelConcordBridgeOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28665: the bound on a whole repair question of the delegated test loop; no file of record holds it.
+  - overlay_id: node_delegated_test_loop_orchestrator
+    loader_asserted: false
+    key: question_max_bytes
+    path: question_max_bytes
+    document_model: "omnimarket.nodes.node_delegated_test_loop_orchestrator.models.model_delegated_test_loop:ModelLoopSettings"
+    first_document: {}
   # OMN-28225: the shared lab admission limits. They live only in the store, so the first ``document`` set creates the
   # record with all of them; after that one limit is set on its own.
   - overlay_id: node_host_capability_compute
@@ -189,6 +220,25 @@ settable_settings:
     key: "{service}.max_connections"
     path: "{service}/max_connections"
     document_model: "omnimarket.models.overlay_documents.model_database_connection_limits_overlay:ModelDatabaseConnectionLimitsOverlay"
+  # OMN-19513: the limits the projection freshness alert grades declared tables against. The node holds no default, so the
+  # first record is set as the whole ``document`` with both limits; after that one limit is set on its own.
+  - overlay_id: projection_declared_table_silence
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_projection_freshness_alert_effect.models.model_table_silence:ModelTableSilenceSettings"
+    first_document: {}
+    whole_document: true
+  - overlay_id: projection_declared_table_silence
+    loader_asserted: false
+    key: max_silence_seconds
+    path: max_silence_seconds
+    document_model: "omnimarket.nodes.node_projection_freshness_alert_effect.models.model_table_silence:ModelTableSilenceSettings"
+  - overlay_id: projection_declared_table_silence
+    loader_asserted: false
+    key: read_timeout_seconds
+    path: read_timeout_seconds
+    document_model: "omnimarket.nodes.node_projection_freshness_alert_effect.models.model_table_silence:ModelTableSilenceSettings"
   # OMN-26566: the scheduled workflow each delegation check is read from, held by three board readers. The overlay files may not
   # be edited for a setting, and none of these documents is loader listed, so the store holds no record until the first
   # ``document`` set creates it; after that one repository is set on its own, by check, probe, reading or scenario id.
@@ -312,6 +362,14 @@ settable_settings:
     path: queue_low_seconds
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
     first_document: {}
+  # OMN-26962: places of each run for the oldest free lines not marked P0. With the key absent there are none. Set it only
+  # once the readers carry it, as for the keys above.
+  - overlay_id: lane_queue_limits
+    loader_asserted: false
+    key: ordinary_places
+    path: ordinary_places
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
+    first_document: {}
   # OMN-27838: how far back the lab fill reads for a second-reader request and how many lines one pass loads. The set
   # value replaces the record whole and the model needs both keys. With no record the fill loads no reading line.
   - overlay_id: second_reader_limits
@@ -357,6 +415,31 @@ settable_settings:
     key: lookback_seconds
     path: lookback_seconds
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings:ModelEmptyEndingsSettings"
+    first_document: {}
+  # OMN-28621: the look at each job text before its start. Off until the record holds all four keys and enabled is true.
+  - overlay_id: lane_queue_start_look
+    loader_asserted: false
+    key: enabled
+    path: enabled
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look:ModelStartLookSettings"
+    first_document: {}
+  - overlay_id: lane_queue_start_look
+    loader_asserted: false
+    key: max_text_bytes
+    path: max_text_bytes
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look:ModelStartLookSettings"
+    first_document: {}
+  - overlay_id: lane_queue_start_look
+    loader_asserted: false
+    key: max_look_milliseconds
+    path: max_look_milliseconds
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look:ModelStartLookSettings"
+    first_document: {}
+  - overlay_id: lane_queue_start_look
+    loader_asserted: false
+    key: max_rows_file_bytes
+    path: max_rows_file_bytes
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_look:ModelStartLookSettings"
     first_document: {}
   # OMN-28330: the most lines one fill pass loads for owed lab readings, and the age past which the closer's list loads
   # none. No line is loaded until the record holds both keys.
@@ -545,6 +628,15 @@ settable_settings:
     key: overlay
     path: overlay
     document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily:ModelDailyOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-28366: the off-site database copy's bucket, region, prefix, storage class and part size. The job reads the record from the
+  # store on every run and no file holds it, so the first ``document`` set creates it. No login and no key is a part of it.
+  - overlay_id: node_work_ledger_copy_effect_offsite
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_database_offsite_copy:ModelOffsiteOverlay"
     first_document: {}
     whole_document: true
   # OMN-28222: the Concord inbox check a session start creates: on or off, schedule, the skip while Concord pushes messages and
@@ -925,6 +1017,16 @@ settable_settings:
     key: loader
     path: loader
     document_model: "omnimarket.models.ledger_rows_loader_overlay:ModelRowsLoaderOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-26609: the work ledger query node's rows window, with the longest window one read may cover (max_rows_window_days).
+  # The node reads the store's record before any file, when its process declares a store, and reads it when it starts. The
+  # overlay has a required key with no default, so the value is the whole document and the first set creates the record.
+  - overlay_id: node_work_ledger_query_effect
+    loader_asserted: false
+    key: rows_window
+    path: rows_window
+    document_model: "omnimarket.models.work_ledger_rows_window_overlay:ModelRowsWindowOverlay"
     first_document: {}
     whole_document: true
   # OMN-19998 (RULING 2026-12-10T12:18:31Z): the repository variables the GitHub write node's repo_variable_set / repo_variable_get may
@@ -1322,6 +1424,15 @@ settable_settings:
     key: approved_ticket_ids
     path: approved_ticket_ids
     document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserLiveApproval"
+    first_document: {}
+  # OMN-28333: how old the hourly ticket list may be before the sprint closer refuses it. The closer reads no ticket while the store has
+  # no record, so the first set creates it. It is its own record: the node_sprint_closer_effect record takes no other key. The
+  # row holds no secret: the value is whole seconds.
+  - overlay_id: sprint_closer_ticket_list
+    loader_asserted: false
+    key: ticket_list_max_age_s
+    path: ticket_list_max_age_s
+    document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer:ModelSprintCloserTicketListSettings"
     first_document: {}
   # OMN-28279: where a code job publishes its planned and ended events (one of bus_lane and kafka_bootstrap) and how long a publish may
   # take. A store without the record publishes nothing, so the first ``document`` set creates it. The document holds no secret.
@@ -1757,6 +1868,13 @@ settable_settings:
     document_model: "omnimarket.nodes.node_automation_liveness_overlay_check_compute.models.model_automation_liveness_sources:ModelAutomationLivenessSources"
     first_document: {}
     whole_document: true
+  # OMN-28118: the scheduled lab alarm reads the swarm registry's model server endpoints.
+  - overlay_id: node_swarm_registry_compute
+    loader_asserted: false
+    key: endpoints
+    path: endpoints
+    document_model: "omnimarket.nodes.node_swarm_registry_compute.models.model_swarm_registry_overlay:ModelSwarmRegistryOverlay"
+    first_document: {registry_schema_version: "1.0.0"}
   # OMN-24052: the delegation routing overlay's local GPU backends. A routing change is a settings-store write on the target
   # environment, never a pull request to a public repository (operator ruling 2026-12-06T16:52:10Z). Every set is validated against
   # the whole overlay document by the model the overlay loader validates with, so a duplicate backend_id, a backend with no

@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import yaml
+from omnibase_core.models.container.model_onex_container import ModelONEXContainer
+from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 
 if TYPE_CHECKING:
     from temporalio.client import Client
@@ -45,8 +47,16 @@ from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_ru
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_ticket_choice import (
+    HandlerSprintCloserTicketChoice,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_ticket_list_read import (
+    HandlerSprintCloserTicketListRead,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     LiveSprintCloserSources,
+    ProtocolTicketChoice,
+    ProtocolTicketListRead,
     live_sources_from_env,
     readings_owed_held_reason,
     readings_owed_publication_error,
@@ -77,11 +87,30 @@ class _ScheduledCloserProof(HandlerTicketCloserScheduled):
 def live_sources(home_root: Path) -> LiveSprintCloserSources:
     """The closer as it runs: its live readers, with the closeout decision node asked before every Done."""
     decision_node = HandlerDodCloseoutSweep()
+    container = ticket_list_container()
     return live_sources_from_env(
         home_root,
         closeout_node=decision_node,
         verifier_receipt=_ScheduledCloserProof().verifier_receipt,
+        # The container answers by the protocol; its signature is typed by class.
+        ticket_list=container.get_service(cast("type", ProtocolTicketListRead)),
+        ticket_choice=container.get_service(cast("type", ProtocolTicketChoice)),
     )
+
+
+def ticket_list_container() -> ModelONEXContainer:
+    """The container that holds the handlers which read the hourly ticket list and choose from it."""
+    container = ModelONEXContainer()
+    for protocol, handler in (
+        (ProtocolTicketListRead, HandlerSprintCloserTicketListRead()),
+        (ProtocolTicketChoice, HandlerSprintCloserTicketChoice()),
+    ):
+        run_coro_sync(
+            container.service_registry.register_instance(
+                cast("type", protocol), handler
+            )
+        )
+    return container
 
 
 def load_config() -> dict[str, object]:
@@ -98,7 +127,6 @@ def build_plan(
     tickets: list[str] | None,
 ) -> ModelSprintCloserPlan:
     return ModelSprintCloserPlan(
-        project_id=str(cfg["project_id"]),
         owner_assignees=tuple(
             n.strip()
             for n in os.environ.get(str(cfg["owner_assignees_env"]), "").split(",")
@@ -365,14 +393,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     sources = live_sources(_home_root(ap, args.home_root))
     try:
-        plan = plan.model_copy(update={"limits": sources.start_run()})
+        plan = plan.model_copy(update={"limits": sources.start_run(own_reader=True)})
     except LimitsUnreadError as exc:
         # No ticket has been read, commented on or changed.
         sys.stderr.write(f"{exc}\n")
         return 1
     outcomes = []
     failed: list[str] = []
-    for tid in sources.list_ticket_ids(plan):
+    selection = sources.list_tickets(plan)
+    for tid in selection.ticket_ids:
         try:
             outcome = sources.run_ticket(plan, tid)
         except (
@@ -397,6 +426,9 @@ def main(argv: list[str] | None = None) -> int:
         readings_owed=readings_owed_of(outcomes),
     )
     not_sent = readings_owed_held_reason(plan.dry_run)
+    if selection.list_unread:
+        # An empty list of owed readings would replace the last one a run that read tickets sent.
+        not_sent = "the ticket list was not read"
     publish_error = (
         None if not_sent else readings_owed_publication_error(sources, listing)
     )
@@ -405,6 +437,10 @@ def main(argv: list[str] | None = None) -> int:
             workflow_id="run-once",
             trigger="manual",
             outcomes=tuple(outcomes),
+            listed=selection.listed,
+            left_out=selection.left_out,
+            list_read_at=selection.list_read_at,
+            list_unread=selection.list_unread,
             readings_owed=listing.readings_owed,
             readings_owed_publish_error=publish_error,
             readings_owed_not_sent_reason=not_sent,
@@ -412,4 +448,6 @@ def main(argv: list[str] | None = None) -> int:
         + "\n"
     )
     # a ticket whose close attempt raised or that was not read stays open: the run says so in its exit code
-    return 1 if failed or any(o.unread_reason for o in outcomes) else 0
+    # an unread list read no ticket, which is a failed run too
+    unread = selection.list_unread or any(o.unread_reason for o in outcomes)
+    return 1 if failed or unread else 0

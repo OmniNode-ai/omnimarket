@@ -38,6 +38,7 @@ _SEARCH_REPLACE_BLOCK_RE = re.compile(
     r"^<<<<<<< SEARCH[ \t]*\r?\n.*?^=======[ \t]*\r?\n.*?^>>>>>>> REPLACE[ \t]*\r?$",
     re.MULTILINE | re.DOTALL,
 )
+_LEADING_COMMENTS_RE = re.compile(r"\A(?:\s*#[^\n]*\n)*")
 
 
 def _remove_search_replace_blocks(content: str) -> str:
@@ -46,14 +47,12 @@ def _remove_search_replace_blocks(content: str) -> str:
 
 
 def _strip_markdown_code_fence(content: str) -> str:
-    """Return fenced code body when content is a single markdown code block."""
+    """The body of a single markdown code block, else content with bare methods dedented."""
     stripped = content.strip()
-    if not stripped.startswith("```"):
-        return content
     lines = stripped.splitlines()
-    if len(lines) >= 2 and lines[-1].strip() == "```":
+    if stripped.startswith("```") and len(lines) >= 2 and lines[-1].strip() == "```":
         return "\n".join(lines[1:-1])
-    return content
+    return _class_methods_body("", content)
 
 
 def _closing_fence(content: str, lang: str, body_start: int) -> re.Match[str] | None:
@@ -95,19 +94,19 @@ def _class_methods_body(lang: str, body: str) -> str:
     """The body without its common indent when it holds only methods of a class.
 
     A request for one method of a class is answered with that method, indented as
-    it stands in the class. It is sound code but not a module, so it was refused
-    as "unexpected indent" on every attempt. Any other indented body is returned
-    as written and still fails to compile.
+    it stands in the class, sometimes under a comment naming it. It is sound code
+    but not a module, so it was refused as "unexpected indent" on every attempt.
+    Any other indented body is returned as written and still fails to compile.
     """
-    if lang not in _PYTHON_FENCE_LANG_TAGS or not body[:1].isspace():
+    rest = _LEADING_COMMENTS_RE.sub("", body)
+    if lang not in _PYTHON_FENCE_LANG_TAGS or not rest[:1].isspace():
         return body
-    methods = textwrap.dedent(body)
+    methods = textwrap.dedent(rest)
     try:
         statements = ast.parse(methods).body
     except SyntaxError:
         return body
-    only_methods = bool(statements) and all(map(_takes_the_instance, statements))
-    return methods if only_methods else body
+    return methods if statements and all(map(_takes_the_instance, statements)) else body
 
 
 def _fenced_code_blocks(content: str) -> list[tuple[int, int, str, str]]:
@@ -168,9 +167,10 @@ def _compiles_without_errors_is_evaluable(content: str) -> bool:
     if not tagged_blocks:
         return content_without_edit_blocks == content
     supported = _PYTHON_FENCE_LANG_TAGS | _YAML_FENCE_LANG_TAGS | _JSON_FENCE_LANG_TAGS
-    if content_without_edit_blocks == content:
-        return any(lang in supported for lang, _ in tagged_blocks)
-    return any(lang in supported and body.strip() for lang, body in tagged_blocks)
+    unedited = content_without_edit_blocks == content
+    return any(
+        lang in supported and (unedited or body.strip()) for lang, body in tagged_blocks
+    )
 
 
 def _remove_fenced_code_blocks(content: str) -> str:

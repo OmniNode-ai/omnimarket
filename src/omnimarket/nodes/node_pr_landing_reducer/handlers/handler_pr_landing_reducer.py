@@ -15,14 +15,11 @@ The order the rows are applied in:
 2. The completion-bound expiry applies only when its (episode,
    state_entry_generation) equals the row's and the row is not PARKED
    (R2a, R2b); otherwise it is dropped (row 43).
-3. A companion outcome correlates by ``command_id`` (F5): any other command's
-   outcome is dropped (row 14). The one in flight moves COMPANION_PENDING
-   (rows 9 to 12) and is recorded in place in every other state that has a
-   row for it (row 13, R1).
-4. Companion facts with no product head (merged, conflicting, closed) and
-   merged and closed are exempt from the head-match rule (rows 15 to 19, 37,
-   38). closed, like every snapshot, applies only when newer by the ordering
-   key (F2).
+3. No companion is asked for (OMN-28627): every companion outcome or fact is
+   dropped in every state. A row stored in a companion wait is held by name:
+   only a new head, a close or a merge takes it out.
+4. merged and closed are exempt from the head-match rule (rows 37, 38). closed,
+   like every snapshot, applies only when newer by the ordering key (F2).
 5. The evaluation runs only in OBSERVED (rows 4 to 8). OBSERVED is evaluated
    at once, so any other head-bound observation there is dropped.
 6. A push applies only when it names a head other than ``head_sha`` and is
@@ -37,11 +34,7 @@ holds and head changes disarm even on reopen (P1, F3, R4). A pre-write
 gate refusal clears the pending arm and schedules a new read. It sends
 no disarm because GitHub never received the mutation.
 
-Decisions for inputs the table does not cover (``open_rows`` in the fixture)
-drop the observation and leave the escalation to the completion bound, never
-invent an edge: COMPANION_OPEN conflicting with the regenerate budget spent;
-COMPANION_OPEN closed unmerged, and an evaluation that must derive, with the
-derive budget spent.
+The table's companion rows stay declared, and are not taken.
 """
 
 from __future__ import annotations
@@ -58,12 +51,6 @@ from omnimarket.events.pr_landing.enum_pr_landing_agent_reason import (
 )
 from omnimarket.events.pr_landing.enum_pr_landing_arm_method import (
     EnumPrLandingArmMethod,
-)
-from omnimarket.events.pr_landing.enum_pr_landing_companion_outcome import (
-    EnumPrLandingCompanionOutcome,
-)
-from omnimarket.events.pr_landing.enum_pr_landing_companion_status import (
-    EnumPrLandingCompanionStatus,
 )
 from omnimarket.events.pr_landing.enum_pr_landing_intent_kind import (
     EnumPrLandingIntentKind,
@@ -86,7 +73,6 @@ from omnimarket.events.pr_landing.model_pr_landing_observation import (
 )
 from omnimarket.events.pr_landing.model_pr_landing_state import (
     ModelPrLandingBudgets,
-    ModelPrLandingCompanion,
     ModelPrLandingState,
 )
 from omnimarket.nodes.node_pr_landing_reducer.models.model_pr_landing_reduce_input import (
@@ -100,16 +86,12 @@ _S = EnumPrLandingState
 _K = EnumPrLandingObservationKind
 _I = EnumPrLandingIntentKind
 _V = EnumHeadCheckVerdict
-_C = EnumPrLandingCompanionStatus
-_O = EnumPrLandingCompanionOutcome
 _R = EnumPrLandingAgentReason
 
 # The triggers taken by the rows out of CLOSED. They are not core FSM edges
 # (omnibase_core refuses an edge out of a terminal state); the orchestrator
 # applies them outside the FSM, and the transitioned event carries these names.
 CLOSED_EPISODE_TRIGGERS: dict[str, str] = {
-    "13": "closed_companion_outcome_recorded",
-    "16": "closed_companion_merged",
     "39": "closed_reopened",
     "40": "closed_closed",
     "41": "closed_merged",
@@ -120,24 +102,22 @@ DROP_HEAD_MATCH = "head_match"
 DROP_TERMINAL = "terminal"
 DROP_NO_ROW = "no_row"
 DROP_PROMPT = "prompt"
-DROP_BUDGET = "budget"
+DROP_COMPANION = "companion"
 
-_PARKS_ON_DRAFT_OR_HOLD = frozenset(
-    {_S.COMPANION_PENDING, _S.COMPANION_OPEN, _S.CHECKS_PENDING, _S.READY, _S.ARMED}
-)
-_RECORDS_OUTCOME = frozenset(
+# The waits of the removed companion step: a stored row in one is held by name.
+_OLD_COMPANION_WAITS = frozenset({_S.COMPANION_PENDING, _S.COMPANION_OPEN})
+OLD_COMPANION_WAIT_REASON = "old companion state, not supported any more"
+_LEAVES_OLD_STATE = frozenset({_K.MERGED, _K.CLOSED, _K.PUSHED})
+_COMPANION_KINDS = frozenset(
     {
-        _S.PARKED,
-        _S.COMPANION_OPEN,
-        _S.CHECKS_PENDING,
-        _S.READY,
-        _S.ARMED,
-        _S.NEEDS_AGENT,
+        _K.COMPANION_OUTCOME,
+        _K.COMPANION_MERGED,
+        _K.COMPANION_CONFLICTING,
+        _K.COMPANION_CLOSED,
     }
 )
-_RECORDS_COMPANION_MERGED = frozenset(
-    {_S.PARKED, _S.CHECKS_PENDING, _S.READY, _S.ARMED, _S.NEEDS_AGENT}
-)
+
+_PARKS_ON_DRAFT_OR_HOLD = frozenset({_S.CHECKS_PENDING, _S.READY, _S.ARMED})
 _DRAFT_OR_HOLD = frozenset({_K.CONVERTED_TO_DRAFT, _K.HOLD_APPLIED})
 _READY_OR_UNHOLD = frozenset({_K.READY_FOR_REVIEW, _K.HOLD_LIFTED, _K.TITLE_EDITED})
 _PRODUCT_ARMS = frozenset({_I.GITHUB_ARM, _I.GITHUB_ENQUEUE})
@@ -195,17 +175,15 @@ class HandlerPrLandingReducer:
 def _decide(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> _Step:
     if row.state is _S.MERGED:
         return _Drop(DROP_TERMINAL, "MERGED is final")
+    kind = obs.kind
+    if row.state in _OLD_COMPANION_WAITS and kind not in _LEAVES_OLD_STATE:
+        return _Drop(DROP_COMPANION, OLD_COMPANION_WAIT_REASON)
+    if kind in _COMPANION_KINDS:
+        return _Drop(DROP_COMPANION, "companion facts are not supported any more")
     if row.state is _S.CLOSED:
         return _closed_episode(row, obs)
-    kind = obs.kind
     if kind is _K.BOUND_EXPIRED:
         return _bound_expired(row, obs)
-    if kind is _K.COMPANION_OUTCOME:
-        return _companion_outcome(row, obs)
-    if kind is _K.COMPANION_MERGED:
-        return _companion_merged(row, obs)
-    if kind in (_K.COMPANION_CONFLICTING, _K.COMPANION_CLOSED):
-        return _companion_open_fact(row, obs)
     if kind is _K.MERGED:
         return _Move("merged", _S.MERGED, _merged_changes(row, obs))
     if kind is _K.CLOSED:
@@ -251,14 +229,6 @@ def _decide(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> _Step:
 def _closed_episode(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> _Step:
     """The rows out of CLOSED (G5, F10, R1, R4): a terminal for its episode only."""
     kind = obs.kind
-    if kind is _K.COMPANION_OUTCOME:
-        if not _in_flight(row, obs):
-            return _Drop("14", "an outcome for a command not in flight")
-        trigger = CLOSED_EPISODE_TRIGGERS["13"]
-        return _Move(trigger, _S.CLOSED, _record_outcome(row, obs))
-    if kind is _K.COMPANION_MERGED:
-        trigger = CLOSED_EPISODE_TRIGGERS["16"]
-        return _Move(trigger, _S.CLOSED, _record_companion_merged(obs))
     if kind is _K.MERGED:
         changes = {**_merged_changes(row, obs), "episode": row.episode + 1}
         return _Move(CLOSED_EPISODE_TRIGGERS["41"], _S.MERGED, changes)
@@ -293,106 +263,11 @@ def _bound_expired(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> 
     return _Move("completion_bound_expired", _S.NEEDS_AGENT, intents=(stalled,))
 
 
-def _companion_outcome(
-    row: ModelPrLandingState, obs: ModelPrLandingObservation
-) -> _Step:
-    """Rows 9 to 14: correlated by command_id; recorded in every state with a row."""
-    if not _in_flight(row, obs):
-        return _Drop("14", "an outcome for a command not in flight")
-    if row.state in _RECORDS_OUTCOME:
-        return _Move("companion_outcome_recorded", row.state, _record_outcome(row, obs))
-    if row.state is not _S.COMPANION_PENDING:
-        return _Drop(DROP_NO_ROW, f"no outcome row in {row.state}")
-    outcome = obs.companion_outcome
-    if outcome is _O.MINTED:
-        intents: list[ModelPrLandingIntent] = []
-        if not obs.companion_armed:
-            intents.append(_intent(row, _I.GITHUB_ARM, target_pr=obs.occ_pr))
-        if not obs.companion_stamped:
-            intents.append(_intent(row, _I.COMPANION_VERIFY))
-        return _Move(
-            "companion_minted",
-            _S.COMPANION_OPEN,
-            _record_outcome(row, obs),
-            tuple(intents),
-        )
-    if outcome is _O.DECLINED:
-        declined = _agent(row, _R.COMPANION_DECLINED, obs.detail)
-        return _Move(
-            "companion_declined",
-            _S.NEEDS_AGENT,
-            _record_outcome(row, obs),
-            (declined,),
-        )
-    if row.budgets.derive_left > 0:
-        changes, derive = _new_command(row, _I.COMPANION_DERIVE, occ_pr=None)
-        return _Move(
-            "companion_error_budget_left", _S.COMPANION_PENDING, changes, (derive,)
-        )
-    error = _agent(row, _R.COMPANION_ERROR, None)
-    return _Move(
-        "companion_error_budget_spent",
-        _S.NEEDS_AGENT,
-        _record_outcome(row, obs),
-        (error,),
-    )
-
-
-def _companion_merged(
-    row: ModelPrLandingState, obs: ModelPrLandingObservation
-) -> _Step:
-    """Rows 15, 16 and 19: a ticket fact with no head, recorded in every state."""
-    changes = _record_companion_merged(obs)
-    if row.state in (_S.COMPANION_PENDING, _S.COMPANION_OPEN):
-        read = _intent(row, _I.GITHUB_READ_HEAD_CHECKS)
-        return _Move("companion_merged", _S.CHECKS_PENDING, changes, (read,))
-    if row.state in _RECORDS_COMPANION_MERGED:
-        return _Move("companion_merged", row.state, changes)
-    return _Drop(DROP_NO_ROW, f"no companion-merged row in {row.state}")
-
-
-def _companion_open_fact(
-    row: ModelPrLandingState, obs: ModelPrLandingObservation
-) -> _Step:
-    """Rows 17 and 18: a companion read conflicting or closed unmerged."""
-    if row.state is not _S.COMPANION_OPEN:
-        return _Drop(DROP_NO_ROW, f"no row for {obs.kind} in {row.state}")
-    if obs.kind is _K.COMPANION_CONFLICTING:
-        if row.budgets.regenerate_left == 0:
-            return _Drop(DROP_BUDGET, "regenerate budget spent; the bound escalates")
-        changes, command = _new_command(row, _I.COMPANION_REGENERATE, occ_pr=obs.occ_pr)
-        return _Move(
-            "companion_conflicting_budget_left",
-            _S.COMPANION_PENDING,
-            changes,
-            (command,),
-        )
-    if row.budgets.derive_left == 0:
-        return _Drop(DROP_BUDGET, "derive budget spent; the bound escalates")
-    changes, command = _new_command(row, _I.COMPANION_DERIVE, occ_pr=None)
-    return _Move("companion_closed_unmerged", _S.COMPANION_PENDING, changes, (command,))
-
-
 def _evaluate(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> _Step:
-    """Rows 4 to 8: OBSERVED's evaluation, which reads the recorded companion."""
+    """Rows 4 and 8: OBSERVED's evaluation parks the row or reads its checks."""
     if row.draft or row.held or not row.ticket_ids or not obs.base_served:
         changes, intents = _disarm(row)
         return _Move("evaluated_parked", _S.PARKED, changes, intents)
-    status = row.companion.status
-    if status is _C.PENDING:
-        return _Move("evaluated_companion_in_flight", _S.COMPANION_PENDING)
-    if status in (_C.OPEN, _C.CONFLICTING):
-        verify = _intent(row, _I.COMPANION_VERIFY)
-        return _Move("evaluated_companion_open", _S.COMPANION_OPEN, intents=(verify,))
-    if status is not _C.MERGED and obs.companion_required:
-        if row.budgets.derive_left == 0:
-            return _Drop(
-                DROP_BUDGET, "derive budget spent; the OBSERVED bound escalates"
-            )
-        changes, derive = _new_command(row, _I.COMPANION_DERIVE, occ_pr=None)
-        return _Move(
-            "evaluated_companion_required", _S.COMPANION_PENDING, changes, (derive,)
-        )
     read = _intent(row, _I.GITHUB_READ_HEAD_CHECKS)
     return _Move("evaluated_checks_required", _S.CHECKS_PENDING, intents=(read,))
 
@@ -440,7 +315,11 @@ def _ready_or_unhold(row: ModelPrLandingState, obs: ModelPrLandingObservation) -
 
 
 def _verdict(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> _Step:
-    """Rows 24 to 33: one head-check verdict in CHECKS_PENDING."""
+    """Rows 24 to 33: one head-check verdict in CHECKS_PENDING.
+
+    change_control_open takes the pending row: it blocks, polls and escalates at
+    the state's completion bound.
+    """
     if row.state is not _S.CHECKS_PENDING:
         return _Drop(
             DROP_NO_ROW, f"a verdict applies only in CHECKS_PENDING, not {row.state}"
@@ -459,15 +338,6 @@ def _verdict(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> _Step:
         kind = _I.GITHUB_ENQUEUE if queue else _I.GITHUB_ARM
         arm = _intent(row, kind)
         return _Move("verdict_green", _S.READY, {"armed": obs.arm_method}, (arm,))
-    if verdict is _V.CHANGE_CONTROL_OPEN:
-        if row.companion.status is _C.MERGED:
-            read = _intent(row, _I.GITHUB_READ_HEAD_CHECKS, detail=_POLL)
-            return _Move(
-                "verdict_change_control_open_companion_merged",
-                _S.CHECKS_PENDING,
-                intents=(read,),
-            )
-        return _Move("verdict_change_control_open_companion_not_merged", _S.OBSERVED)
     if verdict is _V.CHANGE_CONTROL_STALE or verdict in _RERUNNABLE:
         spent = set(row.budgets.rerun_checks) & set(obs.rerun_checks)
         if spent:
@@ -510,13 +380,6 @@ def _first_sight(obs: ModelPrLandingObservation) -> ModelPrLandingState:
 
 def _newer(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> bool:
     return obs.source_seq is not None and obs.source_seq > row.source_seq
-
-
-def _in_flight(row: ModelPrLandingState, obs: ModelPrLandingObservation) -> bool:
-    return (
-        row.companion.command_id is not None
-        and obs.command_id == row.companion.command_id
-    )
 
 
 def _merged_changes(
@@ -590,48 +453,6 @@ def _disarm(
     if row.armed is None and row.state is not _S.ARMED and not queued:
         return {}, ()
     return {"armed": None}, (_intent(row, _I.GITHUB_DISARM),)
-
-
-def _record_outcome(
-    row: ModelPrLandingState, obs: ModelPrLandingObservation
-) -> dict[str, Any]:
-    """R1: MINTED records open, DECLINED declined, ERROR none; command_id clears."""
-    outcome = obs.companion_outcome
-    if outcome is _O.MINTED:
-        companion = ModelPrLandingCompanion(occ_pr=obs.occ_pr, status=_C.OPEN)
-        return {"companion": companion, "stamp_present": bool(obs.companion_stamped)}
-    status = _C.DECLINED if outcome is _O.DECLINED else _C.NONE
-    return {
-        "companion": ModelPrLandingCompanion(occ_pr=row.companion.occ_pr, status=status)
-    }
-
-
-def _record_companion_merged(obs: ModelPrLandingObservation) -> dict[str, Any]:
-    return {"companion": ModelPrLandingCompanion(occ_pr=obs.occ_pr, status=_C.MERGED)}
-
-
-def _new_command(
-    row: ModelPrLandingState, kind: EnumPrLandingIntentKind, *, occ_pr: int | None
-) -> tuple[dict[str, Any], ModelPrLandingIntent]:
-    """A derive or regenerate recorded by command_id (F4), charged to its budget.
-
-    The id is a pure function of the row: its key, episode and the seq this
-    transition takes, so it is unique per row transition and never read from
-    a clock or a random source.
-    """
-    command_id = f"{row.landing_key}:{row.episode}:{row.seq + 1}:{kind.value}"
-    budgets = row.budgets
-    if kind is _I.COMPANION_DERIVE:
-        budgets = budgets.model_copy(update={"derive_left": budgets.derive_left - 1})
-    else:
-        budgets = budgets.model_copy(
-            update={"regenerate_left": budgets.regenerate_left - 1}
-        )
-    companion = ModelPrLandingCompanion(
-        occ_pr=occ_pr, status=_C.PENDING, command_id=command_id
-    )
-    changes = {"companion": companion, "budgets": budgets}
-    return changes, _intent(row, kind, command_id=command_id)
 
 
 def _rerun(
@@ -725,7 +546,7 @@ def _apply(
 
 __all__: list[str] = [
     "CLOSED_EPISODE_TRIGGERS",
-    "DROP_BUDGET",
+    "DROP_COMPANION",
     "DROP_HEAD_MATCH",
     "DROP_NO_ROW",
     "DROP_PROMPT",

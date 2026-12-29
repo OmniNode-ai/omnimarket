@@ -60,7 +60,10 @@ event_bus:
   publish_topics:
     - onex.evt.omnimarket.delegation-completion-rate-read.v1
 
+# command_topic names this node's command for the route table. The node does not subscribe to it: the effect node
+# named under callers runs the handler.
 runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.delegation-completion-rate-requested.v1
   external_trigger: true
   callers:
     - path: src/omnimarket/nodes/node_delegation_completion_rate_effect/handlers/handler_delegation_completion_rate_run.py

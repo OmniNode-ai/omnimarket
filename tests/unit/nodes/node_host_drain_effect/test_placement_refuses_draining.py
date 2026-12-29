@@ -64,11 +64,22 @@ def test_placement_refuses_a_draining_host_and_places_on_the_other() -> None:
             advertisements=ads,
             evaluated_at=NOW,
             only_host="example-host-a",
+            strict_host=True,
             draining_hosts=("example-host-a",),
         )
     )
     assert drained.decision is EnumPlacementDecision.REFUSED
     assert any("draining" in v.reason for v in drained.verdicts)
+    moved = handler.handle(
+        ModelLabPoolPlaceRequest(
+            advertisements=ads,
+            evaluated_at=NOW,
+            only_host="example-host-a",
+            draining_hosts=("example-host-a",),
+        )
+    )
+    assert moved.host_name == "example-host-b"
+    assert moved.replaced_from == "example-host-a"
     other = handler.handle(
         ModelLabPoolPlaceRequest(
             advertisements=ads, evaluated_at=NOW, draining_hosts=("example-host-a",)
