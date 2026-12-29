@@ -9,22 +9,40 @@ The pool, the tick and the account-limit handler are the real ones; every token 
 
 from __future__ import annotations
 
+import json
 import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import SecretStr, ValidationError
 
+from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
 from omnimarket.models.model_claude_pool_limit_recheck import (
     ModelLimitRecheckCommand,
+    ModelLimitRecheckPolicy,
+    ModelLimitRecheckRequest,
+)
+from omnimarket.models.model_claude_pool_revoke_recheck import (
+    ModelRevokeRecheckCommand,
+)
+from omnimarket.nodes.node_claude_pool_limit_recheck_compute.handlers.handler_limit_recheck import (
+    HandlerLimitRecheck,
 )
 from omnimarket.nodes.node_claude_token_pool_effect import (
     runtime_claude_token_pool as cli,
 )
+from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_pool_mark_events import (
+    InMemoryPoolMarkEventSink,
+)
+from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_rotation_ports import (
+    MirrorMarksSource,
+)
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_claude_token_pool import (
+    HandlerClaudeTokenPool,
     fingerprint,
 )
 from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool import (
@@ -166,6 +184,206 @@ def test_weekly_share_hold_is_copied_from_the_source(tmp_path: Path) -> None:
     assert rig.entry("onexbot").held_until == WEEKLY_RESET
 
 
+def pool_json_entry(rig: Rig, label: str = "onexbot") -> dict[str, Any]:
+    body = json.loads((rig.tmp / "store" / "claude_token_pool.json").read_text())
+    return next(e for e in body["tokens"] if e["label"] == label)
+
+
+def sync_from_mirror(source: Rig, reader: Rig) -> None:
+    """What the tick of a host without the marks does: read the source's mirror, then sync it."""
+    mirror = source.tmp / "cache" / "claude-token-pool.json"
+    read = MirrorMarksSource(
+        home=mirror.parent, mirror_path=mirror.name, ssh_target=None
+    ).read()
+    assert read.state == "read"
+    reader.pool.handle(
+        ModelClaudeTokenPoolRequest(
+            operation="sync_marks", marks=read.marks, marks_at=read.at
+        )
+    )
+
+
+def test_weekly_share_hold_reaches_a_host_that_reads_the_mirror(
+    tmp_path: Path,
+) -> None:
+    source = Rig(tmp_path, SOURCE, FakeProbe({}))
+    reader = Rig(tmp_path, OTHER, None)
+    weekly_mark(source)
+    sync_from_mirror(source, reader)
+    assert reader.entry("onexbot").held_until == WEEKLY_RESET
+    # the hold is what keeps a nearer notice seen on this host from shortening the mark
+    reader.pool.handle(
+        ModelClaudeTokenPoolRequest(
+            operation="mark_limited", label="onexbot", seconds=3600, exact=True
+        )
+    )
+    assert reader.entry("onexbot").until == WEEKLY_RESET
+
+
+def test_weekly_share_mirror_row_without_the_newer_keys_is_still_read(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "mirror.json").write_text(
+        json.dumps(
+            {
+                "at": "2026-11-11T23:00:00Z",
+                "tokens": [{"label": "onexbot", "until": WEEKLY_RESET}],
+            }
+        )
+    )
+    read = MirrorMarksSource(
+        home=tmp_path, mirror_path="mirror.json", ssh_target=None
+    ).read()
+    assert read.state == "read"
+    assert [(m.label, m.revoked, m.held_until) for m in read.marks] == [
+        ("onexbot", False, None)
+    ]
+
+
+def test_weekly_share_a_login_added_again_does_not_keep_the_old_hold(
+    tmp_path: Path,
+) -> None:
+    rig = Rig(tmp_path, OTHER, None)
+    weekly_mark(rig)
+    rig.pool.handle(
+        ModelClaudeTokenPoolRequest(
+            operation="add",
+            label="onexbot",
+            setup_token_output=SecretStr(fake_token("renewed")),
+            force=True,
+        )
+    )
+    assert pool_json_entry(rig)["held_until"] is None
+    rig.now = NOW + timedelta(seconds=60)
+    rig.pool.handle(
+        ModelClaudeTokenPoolRequest(
+            operation="sync_marks",
+            marks=(ModelRotationMark(label="onexbot"),),
+            marks_at=rig.now,
+        )
+    )
+    entry = rig.entry("onexbot")
+    assert not entry.limited
+    assert entry.held_until is None
+
+
+@pytest.mark.parametrize(
+    ("answered_reset", "until"),
+    [
+        (NOW + timedelta(hours=1), WEEKLY_RESET),
+        (NOW + timedelta(days=5), "2026-11-16T23:00:00Z"),
+    ],
+)
+def test_weekly_share_a_revoke_recheck_answering_limited_does_not_shorten_the_mark(
+    tmp_path: Path, answered_reset: datetime, until: str
+) -> None:
+    rig = Rig(tmp_path, SOURCE, FakeProbe({}))
+    weekly_mark(rig)
+    rig.pool.handle(
+        ModelClaudeTokenPoolRequest(operation="mark_revoked", label="onexbot")
+    )
+    done = rig.pool.handle(
+        ModelClaudeTokenPoolRequest(
+            operation="apply_revoke_rechecks",
+            revoke_commands=(
+                ModelRevokeRecheckCommand(
+                    label="onexbot",
+                    fingerprint=fingerprint(fake_token("onexbot")),
+                    expected_revoked_at=NOW,
+                    action="clear",
+                    new_until=answered_reset,
+                    probed_at=NOW,
+                ),
+            ),
+        )
+    )
+    assert done.revoke_rechecks_cleared == ("onexbot",)
+    entry = rig.entry("onexbot")
+    assert not entry.revoked
+    assert entry.until == until
+
+
+@pytest.mark.parametrize(
+    ("hold", "cause"),
+    [(True, "held_until_named_reset"), (False, "limit_estimate")],
+)
+def test_weekly_share_the_mark_event_says_why(
+    tmp_path: Path, hold: bool, cause: str
+) -> None:
+    sink = InMemoryPoolMarkEventSink()
+    pool = HandlerClaudeTokenPool(
+        store=LocalByokCredentialStore(db_path=tmp_path / "store" / "e.sqlite"),
+        status_path=tmp_path / "cache" / "claude-token-pool.json",
+        host=OTHER,
+        now=lambda: NOW,
+        mark_event_sink=sink,
+    )
+    pool.handle(
+        ModelClaudeTokenPoolRequest(
+            operation="add",
+            label="onexbot",
+            setup_token_output=SecretStr(fake_token("onexbot")),
+        )
+    )
+    pool.handle(
+        ModelClaudeTokenPoolRequest(
+            operation="mark_limited", label="onexbot", seconds=3600, hold=hold
+        )
+    )
+    assert [event.cause for event in sink.events] == [cause]
+
+
+def test_weekly_share_the_recheck_compute_probes_again_once_the_hold_is_past() -> None:
+    def decide(held_until: datetime) -> str:
+        return (
+            HandlerLimitRecheck()
+            .handle(
+                ModelLimitRecheckRequest(
+                    label="onexbot",
+                    fingerprint=fingerprint(fake_token("onexbot")),
+                    until=NOW + timedelta(days=1),
+                    held_until=held_until,
+                    now=NOW,
+                    policy=ModelLimitRecheckPolicy(interval_seconds=3600),
+                )
+            )
+            .action
+        )
+
+    assert decide(NOW + timedelta(seconds=1)) == "not_due"
+    assert decide(NOW) == "probe"
+
+
+def test_weekly_share_a_hold_with_no_time_zone_is_refused() -> None:
+    with pytest.raises(ValidationError, match="held_until"):
+        ModelLimitRecheckRequest(
+            label="onexbot",
+            fingerprint="0" * 8,
+            now=NOW,
+            held_until=NOW.replace(tzinfo=None),
+        )
+    with pytest.raises(ValidationError, match="held_until"):
+        ModelRotationMark(label="onexbot", held_until="2026-11-15T04:00:00")
+
+
+def test_weekly_share_a_past_hold_at_the_source_does_not_replace_a_live_one(
+    tmp_path: Path,
+) -> None:
+    rig = Rig(tmp_path, OTHER, None)
+    weekly_mark(rig)
+    rig.pool.handle(
+        ModelClaudeTokenPoolRequest(
+            operation="sync_marks",
+            marks=(
+                ModelRotationMark(label="onexbot", held_until="2026-11-11T22:00:00Z"),
+            ),
+            marks_at=NOW,
+        )
+    )
+    assert rig.entry("onexbot").held_until == WEEKLY_RESET
+    assert rig.entry("onexbot").until == WEEKLY_RESET
+
+
 @dataclass(frozen=True)
 class _Host:
     name: str
@@ -249,3 +467,29 @@ def test_weekly_share_a_pool_that_does_not_know_hold_still_gets_the_mark(
     )
     marks = [s for s in scripts if "mark-limited" in s]
     assert ["--hold" in s for s in marks][:2] == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("notice", "seconds", "flags"),
+    [
+        ("", SECONDS_TO_RESET, " --hold"),
+        ("limit reached", 100, " --exact"),
+    ],
+)
+def test_weekly_share_a_held_mark_keeps_the_seconds_its_caller_named(
+    tmp_path: Path, notice: str, seconds: int, flags: str
+) -> None:
+    scripts: list[str] = []
+    runtime = _account_limit_runtime(tmp_path, scripts)
+    runtime["_reset_in_s"] = lambda *_: 100.0
+    HandlerClaudeAccountLimit(runtime).mark_claude_limited(
+        tmp_path,
+        OTHER,
+        f"claude-pool host={OTHER} tokens=3 label=onexbot\n{notice}",
+        SECONDS_TO_RESET,
+        now=NOW,
+        decisions={},
+    )
+    marks = [s for s in scripts if "mark-limited" in s]
+    assert marks
+    assert all(s.endswith(f"--seconds {seconds + 1}{flags}") for s in marks)
