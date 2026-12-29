@@ -90,6 +90,7 @@ class Cluster:
         self.apply_skips: set[str] = set()
         self.lacks_new_tag = "no-repository"
         self.status_fails = False
+        self.apply_stderr = ""
         self.reads: list[tuple[str, ...]] = []
         self.changes: list[tuple[str, ...]] = []
         self.rows: list[dict[str, str]] = []
@@ -145,6 +146,7 @@ class Cluster:
         stdin: str | None = None,
     ) -> ModelCommandResult:
         out = ""
+        err = ""
         code = 0
         self.reads.append(argv)
         if argv[0] == "curl" and "/manifests/" in argv[-1]:
@@ -159,6 +161,8 @@ class Cluster:
             out = json.dumps(
                 {"tags": [t for t in self.tags if t != NEW or not lacking]}
             )
+        elif argv[0] == "apply-lab" and self.apply_stderr:
+            code, err = 3, self.apply_stderr
         elif argv[0] == "apply-lab":
             self.changes.append(argv)
             tag = argv[argv.index("--runtime-image") + 1].rpartition(":")[2]
@@ -195,7 +199,7 @@ class Cluster:
             out = json.dumps(self._deployment(name)) if name in self.images else ""
         else:
             out = json.dumps({"items": [self._deployment(n) for n in self.images]})
-        return ModelCommandResult(returncode=code, stdout=out, stderr="")
+        return ModelCommandResult(returncode=code, stdout=out, stderr=err)
 
     def tag_of(self, name: str) -> str:
         return self.images[name][1]
@@ -450,6 +454,20 @@ def test_a_day_that_cannot_be_recorded_applies_nothing(tmp_path: Path) -> None:
 def test_a_roll_refused_before_it_applies_gives_the_day_back(tmp_path: Path) -> None:
     cluster = Cluster()
     cluster.lacks_new_tag = "/onex-api/"
+
+    outcome, detail = run_tick(cluster, tmp_path)
+
+    assert outcome == "failed"
+    assert "refused before it applied" in detail
+    assert cluster.changes == []
+    assert not (tmp_path / ROLL_DAY_FILE).exists()
+
+
+def test_an_apply_refused_before_its_first_change_gives_the_day_back(
+    tmp_path: Path,
+) -> None:
+    cluster = Cluster()
+    cluster.apply_stderr = "error: the tree changed BEFORE the rebuild\n"
 
     outcome, detail = run_tick(cluster, tmp_path)
 

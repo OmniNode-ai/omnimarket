@@ -216,6 +216,11 @@ config:
     env_assignment_pattern: '\b[A-Z][A-Z0-9_]{2,}=\S{16,}'
     env_assignment_mask: "[REDACTED:env_assignment]"
     truncation_mark: "..."
+  # OMN-28116: the apply script's persistence reading refuses before its first change with this exit and these words,
+  # read from the applier's error. A run that gets them changed nothing, so it rolls nothing back and holds nothing. The
+  # same exit after the change has other words and is rolled back.
+  apply_refused_before_change:
+    error_pattern: '\bexited 3: .*\berror: .*\bBEFORE the rebuild\b'
   # The branch deploy (runtime_lab_branch_deploy, OMN-27589): one omnimarket head built the composed way (the head's own
   # Dockerfile.runtime layered on the newest merge build's runtime image), pushed under <merge tag>-<tag_infix>-<sha10>
   # (a tag the rollout decision never ranks), applied through the same declared apply command and check, and pinned for
