@@ -75,10 +75,13 @@ def _contract() -> dict[str, object]:
 
 def test_no_running_workflow_calls_the_node() -> None:
     contract = _contract()
-    assert "event_bus" not in contract, "the node subscribes to a topic"
+    assert contract["event_bus"] == {"subscribe_topics": [], "publish_topics": []}
     dispatch = contract["runtime_dispatch"]
     assert isinstance(dispatch, dict)
-    assert set(dispatch) == {"on_demand"}, "something starts the node by itself"
+    assert dispatch == {
+        "external_trigger": "Direct Python invocation by the overflow orchestrator, which is not built yet, with the stored row and one event; nothing on the bus starts it and no running workflow calls it today.",
+        "on_demand": dispatch.get("on_demand"),
+    }, "something starts the node by itself"
     assert _callers(ROOT) == []
 
 

@@ -47,6 +47,10 @@ handler:
   module: omnimarket.nodes.node_ci_overflow_reducer.handlers.handler_ci_overflow_reducer
   class: HandlerCiOverflowReducer
   input_model: omnimarket.models.ci_overflow.ModelOverflowReduceRequest
+  output_model: omnimarket.models.ci_overflow.ModelOverflowReduction
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
 input_model:
   name: ModelOverflowReduceRequest
   module: omnimarket.models.ci_overflow
@@ -77,11 +81,9 @@ descriptor:
   purity: pure
   idempotent: true
   side_effects: []
-  runtime_profiles:
-  - main
-runtime_profiles:
-- main
+  runtime_profiles: []
 runtime_dispatch:
+  external_trigger: Direct Python invocation by the overflow orchestrator, which is not built yet, with the stored row and one event; nothing on the bus starts it and no running workflow calls it today.
   on_demand:
     command: uv run onex node node_ci_overflow_reducer --input <request.json>
     owner: OmniNode Platform Team
@@ -92,5 +94,6 @@ lab_proof_surface:
     how: "The node's own tests at the change's exact head on a lab host"
     host_classes: [lab]
 metadata:
+  transport_type: local
   ticket: OMN-28675
 lifecycle: experimental

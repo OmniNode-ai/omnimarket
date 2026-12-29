@@ -37,7 +37,7 @@ def _discover(found: list[EntryPoint], read: Callable[[str], str]) -> Any:
     assert declared["handler"]["name"] == HANDLER, "contract names another class"
     assert declared["input_model"] == f"{RECORDS}.ModelOverflowReduceRequest"
     assert declared["output_model"] == f"{RECORDS}.ModelOverflowReduction"
-    assert "event_bus" not in contract, "the design names no topic"
+    assert contract["event_bus"] == {"subscribe_topics": [], "publish_topics": []}
     return getattr(import_module(declared["handler"]["module"]), HANDLER)
 
 
