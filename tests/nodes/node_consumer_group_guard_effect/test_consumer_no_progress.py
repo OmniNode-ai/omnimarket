@@ -204,12 +204,12 @@ def test_old_reading_is_not_counted_after_the_reader_was_away(tmp_path: Path) ->
     assert run.delivery.requests == []
 
 
-def test_dead_per_call_group_is_not_a_consumer_standing_still(tmp_path: Path) -> None:
+def test_empty_per_call_group_of_the_census_is_judged_too(tmp_path: Path) -> None:
     run = Run(tmp_path)
     run.broker.set("receipt-mode-client.0123456789ab", 1, 9, state="EMPTY")
     for minute in (0, 5, 10):
         run.tick(minute)
-    assert run.delivery.requests == []
+    assert run.delivery.alarmed() == {"receipt-mode-client.0123456789ab"}
 
 
 def test_listed_projection_group_keeps_its_30_minute_lag_bound(tmp_path: Path) -> None:

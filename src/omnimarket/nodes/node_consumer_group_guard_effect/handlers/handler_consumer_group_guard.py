@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from importlib import resources
@@ -31,7 +30,6 @@ import yaml
 from omnimarket.models.consumer_group_guard import (
     ModelConsumerGroupCensus,
     ModelConsumerGroupGuardRequest,
-    ModelReapRules,
 )
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
@@ -141,16 +139,6 @@ def read_group_offsets(
         )
         for group, tps in committed.items()
     }
-
-
-def reap_rules() -> ModelReapRules:
-    """``consumer_group_guard.reap`` from this node's contract: which names are per-call."""
-    contract = yaml.safe_load(
-        resources.files(f"omnimarket.nodes.{_NODE}")
-        .joinpath("contract.yaml")
-        .read_text()
-    )
-    return ModelReapRules.model_validate(contract["consumer_group_guard"]["reap"])
 
 
 def alarm_policy() -> dict[str, Any]:
@@ -486,17 +474,7 @@ class HandlerConsumerGroupGuardEffect:
         try:
             _broker, _environment, config = self._resolve(bus_lane)
             now = self._clock()
-            rules = reap_rules()
-            states = self._list(config)
-            # A dead per-call client (Empty, reapable name) left its offsets behind; it has
-            # no consumer to stand still and the reaper deletes it.
-            judged = sorted(
-                g
-                for g, s in states.items()
-                if s != "EMPTY"
-                or any(re.search(p, g) for p in rules.protected_patterns)
-                or not any(re.search(p, g) for p in rules.reapable_patterns)
-            )
+            judged = sorted(self._list(config))
             snapshots = self._offsets(config, judged) if judged else {}
             state = _load_progress(state_dir)
             alarms, kept = judge_progress(
