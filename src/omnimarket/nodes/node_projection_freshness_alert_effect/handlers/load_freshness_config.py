@@ -15,6 +15,9 @@ from omnimarket.nodes.node_projection_freshness_alert_effect.models import (
     ModelFreshnessPolicy,
     ModelReadsSource,
 )
+from omnimarket.nodes.node_projection_freshness_alert_effect.models.model_table_silence import (
+    ModelTableSilenceCheckConfig,
+)
 
 
 def load_freshness_config(
@@ -60,4 +63,21 @@ def load_coverage_checks(contract_path: Path) -> tuple[ModelCoverageCheck, ...]:
     except (OSError, yaml.YAMLError, ValidationError) as exc:
         raise FreshnessPolicyError(
             f"invalid coverage checks at {contract_path}: {exc}"
+        ) from exc
+
+
+def load_table_silence_config(
+    contract_path: Path,
+) -> ModelTableSilenceCheckConfig | None:
+    """Read the optional declared_table_check block; a malformed block fails closed."""
+    try:
+        raw: Any = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise FreshnessPolicyError("freshness contract must be a mapping")
+        if "declared_table_check" not in raw:
+            return None
+        return ModelTableSilenceCheckConfig.model_validate(raw["declared_table_check"])
+    except (OSError, yaml.YAMLError, ValidationError) as exc:
+        raise FreshnessPolicyError(
+            f"invalid declared table check at {contract_path}: {exc}"
         ) from exc
