@@ -245,6 +245,8 @@ YES=0
 COLS=80
 DRAWN=0
 SAVED_STTY=""
+KEYS_STTY=""
+CTRL_C_STOPS=1
 KEY=""
 PENDING="" # bytes read and not yet answered, as hexadecimal numbers
 PICKED=""
@@ -1511,6 +1513,7 @@ take_terminal() {
     SAVED_STTY="$(stty -g </dev/tty 2>/dev/null)" || SAVED_STTY=""
     [ -n "$SAVED_STTY" ] || return 0
     stty -echo -icanon min 0 time 2 </dev/tty 2>/dev/null || true
+    KEYS_STTY="$(stty -g </dev/tty 2>/dev/null)" || KEYS_STTY=""
     printf '\033[?25l'
 }
 
@@ -1582,11 +1585,33 @@ redraw_all() {
     DRAWN=0
 }
 
-# Keys that were typed before a menu is there answer nothing.
+# While a menu is there, the terminal hands over ctrl+c as a key (03) and sends no signal. A
+# menu runs programs again and again, and bash can lose a signal that comes as it begins to
+# wait for one, or stand still for good. A key waits in the terminal until it is read.
+ctrl_c_is_a_key() {
+    stty intr undef </dev/tty 2>/dev/null || true
+}
+
+# The other way round. A ctrl+c that came after the last key was read is still there: it counts.
+ctrl_c_is_a_signal() {
+    local left
+    [ -n "$KEYS_STTY" ] || return 0
+    stty "$KEYS_STTY" </dev/tty 2>/dev/null || true
+    stty time 0 </dev/tty 2>/dev/null || true
+    set_typed left 256
+    stty time 2 </dev/tty 2>/dev/null || true
+}
+
+# Keys that were typed before a menu is there answer nothing, but ctrl+c stops at any time.
 # set_typed NAME COUNT: what was typed in the last fifth of a second, as hexadecimal numbers.
 set_typed() {
     dd bs="$2" count=1 2>/dev/null </dev/tty | od -An -v -tx1 >"$TMP_DIR/typed" || on_interrupt
     IFS= read -r -d '' "$1" <"$TMP_DIR/typed" || true
+    if [ "$CTRL_C_STOPS" = "1" ]; then
+        case "${!1}" in
+            *" 03"*) on_interrupt ;;
+        esac
+    fi
 }
 
 flush_keys() {
@@ -1669,6 +1694,7 @@ menu() {
     local screen="$1" foot="$2" at=0 count i row left right mark
     shift 2
     count=$#
+    [ "$CTRL_C_STOPS" = "0" ] || ctrl_c_is_a_key
     flush_keys
     mark=$DRAWN
     while :; do
@@ -1700,6 +1726,7 @@ menu() {
         esac
         back_to "$mark"
     done
+    [ "$CTRL_C_STOPS" = "0" ] || ctrl_c_is_a_signal
     PICKED=""
     if [ "$KEY" = "enter" ]; then
         i=0
@@ -2591,6 +2618,7 @@ remove_completion() {
 ask_done() {
     local shell script="" added=""
     # Nothing is left to stop: here ctrl+c closes the menu, as esc does.
+    CTRL_C_STOPS=0
     [ -z "$SAVED_STTY" ] || stty -isig </dev/tty 2>/dev/null || true
     shell="${SHELL:-}"
     shell="${shell##*/}"
