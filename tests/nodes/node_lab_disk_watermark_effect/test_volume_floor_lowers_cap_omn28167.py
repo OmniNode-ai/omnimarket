@@ -13,8 +13,8 @@ import pytest
 import yaml
 
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
-    AdapterLaneCapStore,
     HandlerLabDiskWatermark,
+    LaneCapSettingsStore,
     Usage,
     load_volume_floor,
 )
@@ -241,7 +241,7 @@ def test_the_store_adapter_reads_the_host_row_and_writes_on_its_revision() -> No
         "revision": 7,
         "document": {"hosts": [{"name": "host-a", "cap": 16}, {"name": "host-b"}]},
     }
-    store = AdapterLaneCapStore(read_record=lambda _o, _t: record, run_setter=run)
+    store = LaneCapSettingsStore(read_record=lambda _o, _t: record, run_setter=run)
     assert store.read("host-a") == LaneCap(cap=16, revision=7)
     assert store.read("host-b").cap is None
     with pytest.raises(LaneCapStoreError, match="no one lab_hosts row"):

@@ -565,7 +565,7 @@ def _one_cell(text: str) -> str:
     return " ".join(text.replace("|", "/").split())[:200]
 
 
-class AdapterLaneCapStore:
+class LaneCapSettingsStore:
     """``read`` and ``set`` of one host row's ``cap``; every failure is a :class:`LaneCapStoreError` saying why."""
 
     def __init__(
@@ -637,7 +637,7 @@ class AdapterLaneCapStore:
 
 
 #: Holds no connection: the store is opened when a volume is under its floor.
-_SETTINGS_CAP_STORE = AdapterLaneCapStore()
+_SETTINGS_CAP_STORE = LaneCapSettingsStore()
 
 
 class HandlerLabDiskWatermark:
