@@ -13,10 +13,14 @@ context:
       - label: AC1
         criterion_hash: "80c374e0ebb1c5eaf398efbec545527fb561292ae0c873b28da29d50df41e2cd"
         proposed_by: "lane=q-pinlead15808-0320"
+        accepted_by: "lane=q-rd9460-0322"
+        accepted_at: "2026-12-29T04:30:22Z"
     dod-omn15808-pinned-lead-deploy:
       - label: AC1
         criterion_hash: "80c374e0ebb1c5eaf398efbec545527fb561292ae0c873b28da29d50df41e2cd"
         proposed_by: "lane=q-pinlead15808-0320"
+        accepted_by: "lane=q-rd9460-0322"
+        accepted_at: "2026-12-29T04:30:22Z"
 requirements:
   - id: "req-pinned-lead-and-refusal-names"
     statement: |-
