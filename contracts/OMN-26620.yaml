@@ -1404,6 +1404,26 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_e2e_names_only_its_own_projects_omn26620.py tests/unit/nodes/node_onex_setup_effect/test_run_never_starts_the_shipped_stack_omn26620.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26620-stack-guard-everywhere
+  description: 'AC253: the onex setup tests in four places outside the folder of the setup node run with the stand-in for docker too, and a refused command fails the test that asked for it. The test file is new, so the command fails at the merge base.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC253
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_the_stack_guard_is_everywhere_omn26620.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-stack-guard-three-more-files
+  description: 'AC253: every test of two end-to-end files of the local stack and of the install canary runs with the stand-in for docker too, so a test there that loses its fake is refused and fails, also when the test replaces shutil.which. The test file is new, so the command fails at the merge base.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC253
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_the_stack_guard_in_three_more_files_omn26620.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26620-stack-guard-reads-only
   description: 'AC242: the stand-in for docker lets only commands that read through, also when a test sets another PATH or gives the whole path, and Docker Desktop is not started or quit by another program. A program of a test''s own still runs. The tests it selects are new, so the command fails at the merge base.'
   source: manual
