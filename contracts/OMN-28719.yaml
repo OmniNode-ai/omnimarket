@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28719
+title: "An uncertain landing window settles when its change is seen merged, without a database edit"
+summary: >-
+  Checks first: the cases for settling an unsettled landing window when its change is seen merged. They fail until the
+  behaviour is built. AC4, the integrated run, stays open and is not part of this change.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28719-window-settles
+    statement: An unsettled landing window settles when its change is seen merged.
+    acceptance:
+      - id: AC1
+        statement: "AC1: when a next number is refused because the earlier row is uncertain, one settle request goes out; the writing part reads the earlier change once and writes the row as reconciled, observed, only when the read says merged with the row's own number, node id, head and base branch and a full merge commit, by one write bound to the row version; every other reading writes nothing -- falsifier: `uv run pytest tests -q -k 'landing_window_settles and observed'` fails at the merge base and passes on the change"
+      - id: AC2
+        statement: "AC2: the settle request can send no change to GitHub, two at once or one for an older version leave one write or none, and a successor row is never touched -- falsifier: `uv run pytest tests -q -k 'landing_window_settles and one_write'` fails at the merge base and passes on the change"
+      - id: AC3
+        statement: "AC3: a merge that answered the request and one that was only seen afterwards stay two different words in the stored row, and the read after an unusable answer obeys the rule of AC1 -- falsifier: `uv run pytest tests -q -k 'landing_window_settles and answered_or_observed'` fails at the merge base and passes on the change"
+      - id: AC4
+        statement: "AC4: integrated: in the test runtime a worker ended after the mark leaves an uncertain row, the stand-in then reports the change merged, and an ordinary reconcile command of the unchanged next change opens its window without a database edit -- falsifier: in the test runtime, read back, the earlier row is still uncertain, the next window is not open, or more than the marked requests were counted"
+evidence_requirements:
+  - kind: tests
+    description: Run the window settlement checks.
+    command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_window_settles_omn_28719.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28719-observed
+    description: A refused next number asks once, and only a read that fits writes the earlier row as observed.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_window_settles_omn_28719.py -q --no-cov -n 0 -p no:randomly -k 'landing_window_settles and observed'
+        cwd: .
+  - id: dod-omn28719-one-write
+    description: The settlement sends no change, writes at most once and never touches a later window.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_window_settles_omn_28719.py -q --no-cov -n 0 -p no:randomly -k 'landing_window_settles and one_write'
+        cwd: .
+  - id: dod-omn28719-answered-or-observed
+    description: An answered merge and one seen afterwards stay two words in the stored row.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_window_settles_omn_28719.py -q --no-cov -n 0 -p no:randomly -k 'landing_window_settles and answered_or_observed'
+        cwd: .
+  - id: dod-omn28719-integration-proof
+    description: Run the window settlement checks at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28719 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_window_settles_omn_28719.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
