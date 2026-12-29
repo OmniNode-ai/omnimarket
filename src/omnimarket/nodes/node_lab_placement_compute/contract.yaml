@@ -49,6 +49,12 @@ handler_routing:
     handler:
       name: HandlerLabReconcileLockProbe
       module: omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_reconcile_lock_probe
+  - operation: unit_wait
+    handler:
+      name: HandlerNodeLabUnitWait
+      module: omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_unit_wait
+    input_model: omnimarket.models.model_lab_unit_wait.ModelNodeLabUnitWaitRequest
+    output_model: omnimarket.models.model_lab_unit_wait.ModelNodeLabUnitWaitResult
 event_bus:
   subscribe_topics: []
   publish_topics: []

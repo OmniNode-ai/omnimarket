@@ -100,6 +100,13 @@ settable_settings:
     path: question_max_bytes
     document_model: "omnimarket.nodes.node_delegated_test_loop_orchestrator.models.model_delegated_test_loop:ModelLoopSettings"
     first_document: {}
+  # OMN-28708: the longest a lab unit's caller may wait for a place; the store holds the only value.
+  - overlay_id: lab_unit_wait_limits
+    loader_asserted: false
+    key: lab_unit_longest_wait_seconds
+    path: lab_unit_longest_wait_seconds
+    document_model: "omnimarket.models.model_lab_unit_wait_setting:ModelLabUnitWaitSetting"
+    first_document: {}
   # OMN-28225: the shared lab admission limits. They live only in the store, so the first ``document`` set creates the
   # record with all of them; after that one limit is set on its own.
   - overlay_id: node_host_capability_compute
