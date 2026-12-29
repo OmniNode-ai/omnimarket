@@ -7,6 +7,24 @@ delivers:
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27841-intake-placement-parity:
+      - label: AC9
+        criterion_hash: "507050b25dafdb188434dbaf400d13ee366fd98815247b0e573906c3b267c92c"
+        accepted_by: "lane=q-rsd-intakeunknownreader-1420"
+        accepted_at: "2026-12-29T16:09:50Z"
+    dod-omn27841-intake-placement-unknown-is-stored:
+      - label: AC9
+        criterion_hash: "507050b25dafdb188434dbaf400d13ee366fd98815247b0e573906c3b267c92c"
+        proposed_by: "lane=q-rsd-intakeunknown-0845"
+        accepted_by: "lane=q-rsd-intakeunknownreader-1420"
+        accepted_at: "2026-12-29T16:09:50Z"
+    dod-omn27841-intake-placement-deploy-probe:
+      - label: AC9
+        criterion_hash: "507050b25dafdb188434dbaf400d13ee366fd98815247b0e573906c3b267c92c"
+        accepted_by: "lane=q-rsd-intakeunknownreader-1420"
+        accepted_at: "2026-12-29T16:09:50Z"
 requirements:
 - id: req-omn27841-criteria-fit
   statement: A queue line the placement door refuses for CRITERIA-FIT is refused when the line is loaded, with the fix named.
