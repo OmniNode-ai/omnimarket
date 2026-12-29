@@ -196,6 +196,25 @@ settable_settings:
     key: "{service}.max_connections"
     path: "{service}/max_connections"
     document_model: "omnimarket.models.overlay_documents.model_database_connection_limits_overlay:ModelDatabaseConnectionLimitsOverlay"
+  # OMN-19513: the limits the projection freshness alert grades declared tables against. The node holds no default, so the
+  # first record is set as the whole ``document`` with both limits; after that one limit is set on its own.
+  - overlay_id: projection_declared_table_silence
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_projection_freshness_alert_effect.models.model_table_silence:ModelTableSilenceSettings"
+    first_document: {}
+    whole_document: true
+  - overlay_id: projection_declared_table_silence
+    loader_asserted: false
+    key: max_silence_seconds
+    path: max_silence_seconds
+    document_model: "omnimarket.nodes.node_projection_freshness_alert_effect.models.model_table_silence:ModelTableSilenceSettings"
+  - overlay_id: projection_declared_table_silence
+    loader_asserted: false
+    key: read_timeout_seconds
+    path: read_timeout_seconds
+    document_model: "omnimarket.nodes.node_projection_freshness_alert_effect.models.model_table_silence:ModelTableSilenceSettings"
   # OMN-26566: the scheduled workflow each delegation check is read from, held by three board readers. The overlay files may not
   # be edited for a setting, and none of these documents is loader listed, so the store holds no record until the first
   # ``document`` set creates it; after that one repository is set on its own, by check, probe, reading or scenario id.
@@ -317,6 +336,14 @@ settable_settings:
     loader_asserted: false
     key: queue_low_seconds
     path: queue_low_seconds
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
+    first_document: {}
+  # OMN-26962: places of each run for the oldest free lines not marked P0. With the key absent there are none. Set it only
+  # once the readers carry it, as for the keys above.
+  - overlay_id: lane_queue_limits
+    loader_asserted: false
+    key: ordinary_places
+    path: ordinary_places
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
     first_document: {}
   # OMN-27838: how far back the lab fill reads for a second-reader request and how many lines one pass loads. The set
