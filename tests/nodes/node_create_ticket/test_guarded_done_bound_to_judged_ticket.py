@@ -653,3 +653,20 @@ async def test_the_closer_request_with_expected_is_not_written_to_a_paused_ticke
     assert system.mutations == []
     assert isinstance(answer, ModelTicketWriteFailed)
     assert answer.reason == "done_expected_changed"
+
+
+# -- a lost answer before the call ------------------------------------------------
+@pytest.mark.parametrize(
+    ("call", "nth", "refusal"),
+    [
+        ("GetWorkflowState", 1, "done_write_not_sent"),
+        ("GetIssue", 1, "done_write_not_sent"),
+        ("GetTicketSnapshot", 2, "done_expected_unread"),
+    ],
+    ids=["state-of-the-target", "adapters-own-read", "read-before-the-write"],
+)
+def test_a_lost_answer_before_the_call_is_a_named_refusal(
+    system: TicketSystem, call: str, nth: int, refusal: str
+) -> None:
+    system.spoil[(call, nth)] = lost
+    not_written(system, refusal)
