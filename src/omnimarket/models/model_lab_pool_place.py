@@ -70,6 +70,9 @@ class ModelPlacement(BaseModel):
     verdicts: list[ModelHostVerdict]
     detail: str = ""
     replaced_from: str = ""
+    #: OMN-21470: refused, and at least one host refused only for busy unit slots, load, swap or a drain, so a
+    #: later advertisement may place the unit.
+    worth_waiting: bool = False
 
     @property
     def placed(self) -> bool:

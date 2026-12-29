@@ -15,6 +15,7 @@ from omnimarket.models.model_admit_bars import ModelAdmitBars
 from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
+from omnimarket.models.model_host_table_verdict import ModelHostTableVerdict
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
     GH_LOGIN_TOOL,
@@ -228,6 +229,8 @@ class HandlerLabPoolPlace:
         fresh_hosts: set[str] = set()
         # OMN-21470: the requested host was refused for a drain, a capacity reading or full unit slots.
         requested_overflowed = False
+        # OMN-21470: hosts that would take the unit once free: refused only for busy slots, load, swap or a drain.
+        busy_hosts: set[str] = set()
         for ad in newest_per_host(request.advertisements):
             age = (request.evaluated_at - ad.advertised_at).total_seconds()
             bound = timedelta(seconds=2 * ad.cadence_seconds).total_seconds()
@@ -247,10 +250,15 @@ class HandlerLabPoolPlace:
                 fresh_seen = True
                 fresh_hosts.add(ad.host_name)
                 until = draining_until_from_tools(ad.tools)
+                standing = self._standing_refusal(
+                    ad, request, only_host, table, need, repo_tools, environment_repo
+                )
                 if ad.host_name in draining or (
                     until is not None and request.evaluated_at < until
                 ):
                     requested_overflowed = only_host is not None
+                    if not standing:
+                        busy_hosts.add(ad.host_name)
                     reason = (
                         "draining: the drain verb stopped placement on this host"
                         + (
@@ -259,56 +267,13 @@ class HandlerLabPoolPlace:
                             else f" until {until.strftime('%Y-%m-%dT%H:%M:%SZ')}"
                         )
                     )
-                elif disk_watermark_paged(ad.tools) and not (
-                    request.read_only and only_host == ad.host_name
-                ):
-                    reason = disk_watermark_reason(ad.tools)
-                elif run_root_writable_from_tools(ad.tools) is False:
-                    reason = (
-                        "run root: this host's lab-run runs directory is read-only, "
-                        "so every unit's prepare step would fail there"
-                    )
-                elif (
-                    request.repo
-                    and clone_writable_from_tools(ad.tools, repo_name(request.repo))
-                    is False
-                ):
-                    reason = (
-                        f"clone: this host holds no writable clone of "
-                        f"{repo_name(request.repo)}, so a unit of that repo would "
-                        "fail in prepare or run stale code"
-                    )
-                elif (
-                    environment_repo
-                    and (
-                        current := environment_reading_from_tools(
-                            ad.tools, environment_repo
-                        )
-                    )
-                    is not True
-                ):
-                    reason = (
-                        f"test environment unknown: this host advertises no reading of "
-                        f"{environment_repo}'s test environment"
-                        if current is None
-                        else f"test environment stale: this host's test environment of "
-                        f"{environment_repo} is out of date"
-                    )
-                elif table is None or not table.eligible:
-                    reason = "host table: " + (
-                        table.reason
-                        if table
-                        else "the host table did not judge this host"
-                    )
-                elif not need <= set(ad.tools):
-                    tools_refused = True
-                    missing = sorted(need - set(ad.tools))
-                    reason = f"missing tools {missing}" + (
-                        f" ({repo_name(request.repo)} needs {sorted(repo_tools)}: the lab hosts table repo_tools)"
-                        if set(missing) & set(repo_tools)
-                        else ""
+                elif standing:
+                    reason = standing
+                    tools_refused = tools_refused or standing.startswith(
+                        "missing tools"
                     )
                 else:
+                    assert table is not None
                     if table.min_free_gb is not None:
                         bar = int(table.min_free_gb * _GIB)
                     elif request.min_free_bytes is not None:
@@ -328,10 +293,12 @@ class HandlerLabPoolPlace:
                             f"{table.max_cpu_c:.1f} C hold bar (host table max_cpu_c)"
                         )
                     elif ad.capacity_refusal:
+                        busy_hosts.add(ad.host_name)
                         reason = f"capacity: {ad.capacity_refusal}"
                     elif load_reason := _load_refusal(
                         ad, request.max_load_per_core, bars
                     ):
+                        busy_hosts.add(ad.host_name)
                         reason = load_reason
                     elif (
                         request.min_free_bytes is None
@@ -339,6 +306,7 @@ class HandlerLabPoolPlace:
                         and ad.swap_out_kb_s is not None
                         and ad.swap_out_kb_s > bars.max_swap_out_kb_s
                     ):
+                        busy_hosts.add(ad.host_name)
                         reason = (
                             f"swap-out {ad.swap_out_kb_s:.0f} KB/s > "
                             f"{bars.max_swap_out_kb_s:.0f} KB/s"
@@ -350,6 +318,7 @@ class HandlerLabPoolPlace:
                             else ""
                         )
                     elif ad.running_units >= ad.max_units:
+                        busy_hosts.add(ad.host_name)
                         reason = f"all {ad.max_units} unit slots busy"
                     requested_overflowed = only_host is not None and bool(reason)
             if reason.startswith("disk watermark:"):
@@ -451,7 +420,63 @@ class HandlerLabPoolPlace:
             verdicts=verdicts,
             detail=detail,
             replaced_from=replaced_from,
+            worth_waiting=bool(busy_hosts),
         )
+
+    @staticmethod
+    def _standing_refusal(
+        ad: ModelHostCapacityAdvertisement,
+        request: ModelLabPoolPlaceRequest,
+        only_host: str | None,
+        table: ModelHostTableVerdict | None,
+        need: frozenset[str],
+        repo_tools: tuple[str, ...],
+        environment_repo: str,
+    ) -> str:
+        """Why this host cannot take the unit however long it waits: disk, run root, clone, test environment, host
+        table or a missing tool; empty when none of them holds."""
+        if disk_watermark_paged(ad.tools) and not (
+            request.read_only and only_host == ad.host_name
+        ):
+            return disk_watermark_reason(ad.tools)
+        if run_root_writable_from_tools(ad.tools) is False:
+            return (
+                "run root: this host's lab-run runs directory is read-only, "
+                "so every unit's prepare step would fail there"
+            )
+        if (
+            request.repo
+            and clone_writable_from_tools(ad.tools, repo_name(request.repo)) is False
+        ):
+            return (
+                f"clone: this host holds no writable clone of "
+                f"{repo_name(request.repo)}, so a unit of that repo would "
+                "fail in prepare or run stale code"
+            )
+        if environment_repo:
+            current = environment_reading_from_tools(ad.tools, environment_repo)
+            if current is None:
+                return (
+                    f"test environment unknown: this host advertises no reading of "
+                    f"{environment_repo}'s test environment"
+                )
+            if current is not True:
+                return (
+                    f"test environment stale: this host's test environment of "
+                    f"{environment_repo} is out of date"
+                )
+        if table is None or not table.eligible:
+            return "host table: " + (
+                table.reason if table else "the host table did not judge this host"
+            )
+        if not need <= set(ad.tools):
+            missing = sorted(need - set(ad.tools))
+            return f"missing tools {missing}" + (
+                f" ({repo_name(request.repo)} needs {sorted(repo_tools)}: the lab hosts table repo_tools)"
+                if set(missing) & set(repo_tools)
+                else ""
+            )
+        return ""
 
 
 __all__ = ["HandlerLabPoolPlace", "newest_per_host"]
