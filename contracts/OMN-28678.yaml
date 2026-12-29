@@ -12,6 +12,14 @@ delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28678-shared-comparison:
+      - label: AC1
+        criterion_hash: "daf8eba90cecf455a36ae0216a7c0789078411fdc9454eda9ff6328a5469a960"
+        proposed_by: "lane=q-rsd-priorlookchecks-1050"
+        accepted_by: "lane=q-rsd-priorreader-1925"
+        accepted_at: "2026-12-29T03:54:00Z"
 requirements:
   - id: req-omn28678-shared-comparison
     statement: One comparison serves the read-first check and the look.
