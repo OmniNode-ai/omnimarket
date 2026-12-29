@@ -132,7 +132,7 @@ def record_not_started(
     state_dir: Path, outcomes: list[dict[str, Any]], lf: Any, *, now: str, tick: int
 ) -> list[dict[str, Any]]:
     """Record this tick's leases whose dispatch was refused before a worker started (the handler's ``rows``, as a
-    list), then give their PR's dispatches back (``refund_not_started``)."""
+    list), then give back a try only for each refusal recorded for the first time."""
     request = ModelLandingNotStartedRequest(
         state_dir=state_dir,
         outcomes=tuple(outcomes),
@@ -141,5 +141,19 @@ def record_not_started(
         tick=tick,
     )
     rows = list(HandlerLandingNotStarted().handle(request).rows)
-    refund_not_started(state_dir, outcomes, lf, now=now)
+    refund_not_started(
+        state_dir,
+        [
+            {
+                "kind": "dispatch_worker",
+                "lease_id": row["lease_id"],
+                "subject": row["pr"],
+                "outcome": row["outcome"],
+                "head_sha": row["head"],
+            }
+            for row in rows
+        ],
+        lf,
+        now=now,
+    )
     return rows

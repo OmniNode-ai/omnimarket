@@ -35,6 +35,7 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched:
   - "public_api"
+delivers: ["AC3"]
 requirements:
   - id: "req-omn21373-g1-port"
     statement: >-
@@ -75,7 +76,18 @@ requirements:
       - id: "AC2"
         statement: >-
           AC2: every launchd and systemd unit that ran the private data repository code runs the omnimarket or omniclaude copy -- falsifier: the plan's section 4 unit list read back on each host names an the private data repository path
+  - id: "req-omn21373-not-started-once"
+    statement: >-
+      node_landing_not_started_effect gives a try back only for a refusal it
+      records for the first time, to the change named in that record.
+    acceptance:
+      - id: "AC3"
+        statement: >-
+          AC3: isolated: node_landing_not_started_effect gives a try back once for a message read twice and leaves a change untouched when a message for another change carries the same key -- falsifier: uv run pytest tests/nodes/node_landing_not_started_effect/test_repeated_and_conflicting_message_omn21373.py -q fails at the merge base and passes on the change
 evidence_requirements:
+  - kind: "tests"
+    description: "A repeated and a conflicting not-started message give one try back to one change."
+    command: "uv run pytest tests/nodes/node_landing_not_started_effect/test_repeated_and_conflicting_message_omn21373.py -q"
   - kind: "tests"
     description: "G1 port: the five nodes' direct tests pass in omnimarket."
     command: "uv run pytest tests/nodes/node_host_memory_admission_compute/test_golden_chain_host_memory_admission_compute.py tests/nodes/node_landing_worker_engine_compute/test_golden_chain_landing_worker_engine_compute.py tests/nodes/node_landing_tick_bounds_compute/test_golden_chain_landing_tick_bounds_compute.py tests/nodes/node_landing_upstream_gate_compute/test_golden_chain_landing_upstream_gate_compute.py tests/nodes/node_merge_sweep_same_head_compute/test_golden_chain_merge_sweep_same_head_compute.py -q"
@@ -388,4 +400,34 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-ledger-grammar -- env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_ledger_row_grammar_compute/test_golden_chain_ledger_row_grammar_compute.py -q -n 0 --no-cov"
+        cwd: "."
+  - id: "dod-omn21373-ac3-not-started-once"
+    description: "AC3: a not-started message read twice gives the try back once, and a message for another change under the same key leaves that change untouched. Fails at the merge base."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_landing_not_started_effect/test_repeated_and_conflicting_message_omn21373.py -q"
+  - id: "dod-omn21373-deploy-not-started-once"
+    description: "Hosted deploy smoke, with no lab route, broker or database: record one refusal through the packaged node in the in-process ONEX runtime and require its lease file, then run the repeated and conflicting message tests against the same checkout. It fails at the merge base."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |
+          set -eu;
+          export PYTHONDONTWRITEBYTECODE=1;
+          probe_dir="$(mktemp -d)";
+          trap 'rm -rf "$probe_dir"' EXIT;
+          mkdir -p "$probe_dir/landing";
+          printf '{"state_dir": "%s/landing", "outcomes": [{"kind": "dispatch_worker", "outcome": "head-moved", "lease_id": 7, "subject": "example/repo#1", "head_sha": "abc"}], "refused": ["head-moved", "claim-refused"], "now": "2030-01-01T00:00:00Z", "tick": 1}' "$probe_dir" > "$probe_dir/input.json";
+          env ONEX_LANE=omn21373-not-started-probe uv run --locked onex node node_landing_not_started_effect --input "$probe_dir/input.json" --state-root "$probe_dir/state" --backend event_bus=inmemory --timeout 30 --output receipt --omnibase-path "$PWD" > "$probe_dir/receipt.json";
+          test -f "$probe_dir/landing/workers/000007/not-started.json";
+          uv run --locked pytest tests/nodes/node_landing_not_started_effect/test_repeated_and_conflicting_message_omn21373.py -q --no-cov -p no:cacheprovider --basetemp="$probe_dir/pt";
+  - id: "dod-omn21373-integration-proof-not-started"
+    description: "Run the not-started node's tests at the pushed revision on a lab worker. It binds no criterion; only the local Done gate runs it."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-not-started -- env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_landing_not_started_effect -q -n 0 --no-cov"
         cwd: "."
