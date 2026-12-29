@@ -80,6 +80,9 @@ def test_contract_declares_the_bindings() -> None:
         "fill_tick_ssh_known_hosts": "base64",
         "fill_tick_ssh_config": "base64",
         "lab_dev_database_standby_password": "raw",
+        "lab_db_offsite_copy_key": "raw",
+        "lab_db_offsite_writer_access_key_id": "raw",
+        "lab_db_offsite_writer_secret_access_key": "raw",
     }
     for binding in declared.values():
         assert not binding["home_relative_path"].startswith("/")

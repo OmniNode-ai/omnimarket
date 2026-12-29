@@ -1,0 +1,169 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28333
+title: "The ticket closer checks every finished ticket of ours, not one old sprint"
+summary: >-
+  The sprint closer takes its tickets from the hourly list of our open tickets instead of one project, refuses a list
+  that is absent, unreadable or older than a stored age, and counts the tickets it left out by reason. AC4, the dry run
+  on the host that runs the closer, stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28333-whole-ticket-list:
+      - label: AC1
+        criterion_hash: "5f753712abc419b8fda3227d26ccd9a9445b4a78986ecd19a0fe9234d178a9a4"
+        proposed_by: "lane=q-rsd-closerscope-0120"
+        accepted_by: "lane=q-rsd-closerlistreader-1330"
+        accepted_at: "2026-12-28T20:31:59Z"
+    dod-omn28333-ticket-list-unread:
+      - label: AC2
+        criterion_hash: "a1fc563fa00cbe1eb13ada9bcae30a05c0e68cd630c7c4942cbc2da84bfec73a"
+        proposed_by: "lane=q-rsd-closerscope-0120"
+        accepted_by: "lane=q-rsd-closerlistreader-1330"
+        accepted_at: "2026-12-28T20:31:59Z"
+    dod-omn28333-left-out-by-reason:
+      - label: AC3
+        criterion_hash: "867716b91219fa6608126178bd08d308d62533b874c06602731689c127f280f7"
+        proposed_by: "lane=q-rsd-closerscope-0120"
+        accepted_by: "lane=q-rsd-closerlistreader-1330"
+        accepted_at: "2026-12-28T20:31:59Z"
+    dod-omn28333-unread-list-on-the-schedule:
+      - label: AC2
+        criterion_hash: "a1fc563fa00cbe1eb13ada9bcae30a05c0e68cd630c7c4942cbc2da84bfec73a"
+        proposed_by: "lane=q-rsd-closerlist2-1040"
+        accepted_by: "lane=q-rsd-closerlistreader-1330"
+        accepted_at: "2026-12-28T20:31:59Z"
+    dod-omn28333-ticket-list-age-from-the-writer:
+      - label: AC2
+        criterion_hash: "a1fc563fa00cbe1eb13ada9bcae30a05c0e68cd630c7c4942cbc2da84bfec73a"
+        proposed_by: "lane=q-rsd-closerlistage-1335"
+        accepted_by: "lane=q-rsd-closerlistreader-1330"
+        accepted_at: "2026-12-28T20:31:59Z"
+    dod-omn28333-scheduled-result-and-real-sources:
+      - label: AC1
+        criterion_hash: "5f753712abc419b8fda3227d26ccd9a9445b4a78986ecd19a0fe9234d178a9a4"
+        proposed_by: "lane=q-rsd-closerlistjoin-2245"
+        accepted_by: "lane=q-rsd-listjoinreader-0135"
+        accepted_at: "2026-12-29T02:28:30Z"
+      - label: AC3
+        criterion_hash: "867716b91219fa6608126178bd08d308d62533b874c06602731689c127f280f7"
+        proposed_by: "lane=q-rsd-closerlistjoin-2245"
+        accepted_by: "lane=q-rsd-listjoinreader-0135"
+        accepted_at: "2026-12-29T02:28:30Z"
+    dod-omn28333-ticket-list-age-read-each-run:
+      - label: AC2
+        criterion_hash: "a1fc563fa00cbe1eb13ada9bcae30a05c0e68cd630c7c4942cbc2da84bfec73a"
+        proposed_by: "lane=q-rsd-closerlistjoin-2245"
+        accepted_by: "lane=q-rsd-listjoinreader-0135"
+        accepted_at: "2026-12-29T02:28:30Z"
+requirements:
+  - id: req-omn28333-whole-ticket-list
+    statement: A run of the closer reads the tickets of the whole list that it can judge.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a run of the closer takes its tickets from the hourly list of our open tickets, whatever their project: every ticket with a merged change whose labelled requirements the closer's own reader can all judge, the one read longest ago first, and the contract of the closer names no project -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect -q -k whole_ticket_list` fails at the merge base and passes on the change"
+      - id: AC2
+        statement: "AC2: a list that is absent, unreadable or older than the stored age, and an age that could not be read, each end the run with that reason, and no ticket is read, commented on or closed -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect -q -k ticket_list_unread` fails at the merge base and passes on the change"
+      - id: AC3
+        statement: "AC3: the result of a run counts the tickets of the list that it left out, by reason, and these counts and the chosen tickets add up to the whole list -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect -q -k left_out_by_reason` fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: Run the closer's tests.
+    command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28333-whole-ticket-list
+    description: Tickets of every project are chosen from the list, in read order.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k whole_ticket_list
+        cwd: .
+  - id: dod-omn28333-ticket-list-unread
+    description: A list or an age that cannot be used ends the run with its reason.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k ticket_list_unread
+        cwd: .
+  - id: dod-omn28333-left-out-by-reason
+    description: The counts by reason and the chosen tickets add up to the list.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k left_out_by_reason
+        cwd: .
+  - id: dod-omn28333-unread-list-on-the-schedule
+    description: >-
+      A scheduled run and a live run by hand with an unread list end as failed, read no ticket and send no list of owed
+      readings.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k 'ticket_list_unread_ends_the_scheduled_run or ticket_list_unread_by_a_live_run'
+        cwd: .
+  - id: dod-omn28333-ticket-list-age-from-the-writer
+    description: >-
+      A list is judged by the older of the writer's last good read and the file's write time, so an old list copied
+      forward is not used, and a state document that cannot answer ends the run with its reason.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k ticket_list_unread_by_the_writers_state
+        cwd: .
+  - id: dod-omn28333-scheduled-result-and-real-sources
+    description: >-
+      The scheduled run's result carries the list counts and the read time, and the sources a real run builds read the
+      hourly list from the registry root.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k 'left_out_by_reason_is_carried_to_the_result_of_a_scheduled_run or whole_ticket_list_is_read_by_the_sources_a_real_run_builds'
+        cwd: .
+  - id: dod-omn28333-ticket-list-age-read-each-run
+    description: >-
+      The greatest age of the list is read at each run from the store the run limits are read from, so a value stored
+      after the worker started is used.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k ticket_list_unread_until_the_age_stored_after
+        cwd: .
+  - id: dod-omn28333-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      list choice the closer's run uses.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/handler_sprint_closer_ticket_choice.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerSprintCloserTicketChoice' > /dev/null"
+        cwd: .
+  - id: dod-omn28333-integration-proof
+    description: Run the closer's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28333 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .
