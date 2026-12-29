@@ -55,6 +55,10 @@ outputs:
 terminal_event: onex.evt.omnimarket.pool-usage-verdict-evaluated.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.pool-usage-verdict-requested.v1
+  # Run by hand over the pool's rows; no runtime caller publishes the command yet.
+  on_demand:
+    command: "uv run onex node node_pool_usage_verdict_compute --input <request.json> --output receipt"
+    owner: "OmniNode Platform Team"
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.pool-usage-verdict-requested.v1
@@ -65,10 +69,6 @@ externally_consumed_topics:
 overlay:
   node: node_pool_usage_verdict_compute
   roots_env: ONEX_SKILL_OVERLAY_ROOTS
-# No runtime caller publishes the verdict command yet: the pool keeps the rows it takes; the ticket criterion names the caller.
-caller_owed:
-  ticket: OMN-27099
-  criterion: AC17
 seams:
   pool_resolve:
     owner_lane: poolpin3-2710
