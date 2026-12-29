@@ -37,6 +37,7 @@ from omnimarket.nodes.node_host_down_reading_effect.adapters.probes import (
 from omnimarket.nodes.node_host_down_reading_effect.protocols import (
     ProtocolHostProber,
 )
+from omnimarket.nodes.node_lab_alarm.adapters import condition_adapters
 from omnimarket.nodes.node_lab_alarm.adapters.condition_adapters import (
     CommandCensusSource,
     FileCensusSource,
@@ -289,6 +290,9 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_stale_indeterminate import
 )
 from omnimarket.nodes.node_lab_alarm.handlers.handler_stale_indeterminate import (
     load_topics as stale_indeterminate_load_topics,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_ups_batteries import (
+    HandlerUpsBatteries,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts import (
     EnumContainerRestartsFault,
@@ -2140,18 +2144,7 @@ _HYGIENE_LAST_RUN_STALE_EXIT: dict[EnumHygieneLastRunStaleOutcome, int] = {
 # CLI verb table and parser registration
 # ---------------------------------------------------------------------------
 
-CONDITION_VERBS: tuple[str, ...] = (
-    "lane-drift",
-    "lane-drift-probe",
-    "container-unhealthy",
-    "container-unhealthy-probe",
-    "lab-pass-receipt",
-    "lab-pass-receipt-probe",
-    "stale-indeterminate",
-    "stale-indeterminate-probe",
-    "loaded-code-sha",
-    "container-restarts",
-    "container-restarts-probe",
+_PLAIN_CONDITION_VERBS = (
     "failed-jobs",
     "failed-jobs-probe",
     "db-standby",
@@ -2164,6 +2157,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "rollout-no-room-probe",
     "deployment-not-ready",
     "deployment-not-ready-probe",
+    "ups-batteries",
+    "ups-batteries-probe",
     "host-down",
     "host-down-probe",
     "delegation-consumer-live",
@@ -2180,6 +2175,21 @@ CONDITION_VERBS: tuple[str, ...] = (
     "hygiene-last-run-stale-probe",
     "delegation-queue-wait",
     "delegation-queue-wait-probe",
+)
+
+CONDITION_VERBS: tuple[str, ...] = (
+    "lane-drift",
+    "lane-drift-probe",
+    "container-unhealthy",
+    "container-unhealthy-probe",
+    "lab-pass-receipt",
+    "lab-pass-receipt-probe",
+    "stale-indeterminate",
+    "stale-indeterminate-probe",
+    "loaded-code-sha",
+    "container-restarts",
+    "container-restarts-probe",
+    *_PLAIN_CONDITION_VERBS,
 )
 
 _FAULT_ENUMS: dict[
@@ -2200,7 +2210,7 @@ _FAULT_ENUMS: dict[
 def add_condition_parsers(
     sub: argparse._SubParsersAction[argparse.ArgumentParser],
 ) -> None:
-    """Register the nine condition subparsers on the CLI subparser action."""
+    """Register the condition subparsers on the CLI subparser action."""
     for base in (
         "lane-drift",
         "container-unhealthy",
@@ -2221,60 +2231,8 @@ def add_condition_parsers(
                 default="none",
                 help="Fault to inject for this tick",
             )
-    # The dev-image-stale condition has no fault to inject: its drill is the overlay's own bounds.
-    for verb in ("dev-image-stale", "dev-image-stale-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("failed-jobs", "failed-jobs-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("db-standby", "db-standby-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("k3s-datastore", "k3s-datastore-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("delegation-consumer-live", "delegation-consumer-live-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("node-unreachable", "node-unreachable-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("rollout-no-room", "rollout-no-room-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("deployment-not-ready", "deployment-not-ready-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("host-down", "host-down-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("handoff-refusal-unanswered", "handoff-refusal-unanswered-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("house-route-drift", "house-route-drift-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("idle-runner-waiting-job", "idle-runner-waiting-job-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("hygiene-last-run-stale", "hygiene-last-run-stale-probe"):
-        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
-            fault="none"
-        )
-    for verb in ("delegation-queue-wait", "delegation-queue-wait-probe"):
+    # These conditions use their declared inputs for drills and have no fault flag.
+    for verb in _PLAIN_CONDITION_VERBS:
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
@@ -2335,6 +2293,19 @@ def run_condition_verb(
         return run_rollout_no_room(verb, overlay=overlay)
     if base == "deployment-not-ready":
         return run_deployment_not_ready(verb, overlay=overlay)
+    if base == "ups-batteries":
+        from omnimarket.nodes.node_host_installer_net_units.handlers.handler_net_units import (
+            read_low_battery,
+        )
+
+        return HandlerUpsBatteries.run_cli(
+            verb,
+            overlay=overlay,
+            inventory=read_low_battery,
+            table_source=load_host_table,
+            run=condition_adapters.run_command,
+            delivery=lambda: _delivery_for(overlay),
+        )
     if base == "host-down":
         return run_host_down(verb, overlay=overlay)
     if base == "handoff-refusal-unanswered":

@@ -204,6 +204,7 @@ SCHEDULABLE_VERBS = (
     "node-unreachable",
     "rollout-no-room",
     "deployment-not-ready",
+    "ups-batteries",
     "host-down",
     "handoff-refusal-unanswered",
     "house-route-drift",
@@ -408,6 +409,14 @@ class ModelRolloutNoRoomSettings(BaseModel):
     #: A rollout's pod unschedulable for longer than this alarms.
     unschedulable_bound_seconds: float = Field(gt=0)
     #: The bound on one command.
+    timeout_seconds: float = Field(gt=0)
+
+
+class ModelUpsBatteriesSettings(BaseModel):
+    """One bounded status read per UPS, including the connection to its host."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
     timeout_seconds: float = Field(gt=0)
 
 
@@ -869,6 +878,7 @@ class ModelLabAlarmOverlay(BaseModel):
     rollout_no_room: ModelRolloutNoRoomSettings | None = None
     #: Read by the deployment-not-ready verbs alone; absent, the other verbs run and these refuse it themselves.
     deployment_not_ready: ModelDeploymentNotReadySettings | None = None
+    ups_batteries: ModelUpsBatteriesSettings | None = None
     #: Read by the host-down verbs alone; absent, the other verbs run and these refuse it themselves.
     host_down: ModelHostDownAlarmSettings | None = None
     #: Read by the house-route-drift verbs alone; absent, the other verbs run and these refuse it themselves.
