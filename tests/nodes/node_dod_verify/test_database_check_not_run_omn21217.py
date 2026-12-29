@@ -30,6 +30,7 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command impo
     ModelDodVerifyStartCommand,
 )
 from tests.nodes import scratch_identity_postgres as scratch
+from tests.refuse_skips import NO_DATABASE_EXIT_CODE
 
 pytestmark = pytest.mark.unit
 
@@ -83,6 +84,22 @@ def test_the_database_check_with_no_database_exits_as_not_run(
     tmp_path: Path, name: str
 ) -> None:
     """The real test file, in a child run where no server is set and no binary is found."""
+    code, output = _run_with_no_database(tmp_path, CHECKS[name])
+    assert code == NO_DATABASE_EXIT_CODE, output
+    assert "passed" not in output
+    assert "skipped" in output
+
+
+def test_another_test_in_the_same_run_still_runs_and_reports(tmp_path: Path) -> None:
+    """One missing database must not end the run for the tests that need none."""
+    other = f"{Path(__file__).relative_to(REPO)}::test_the_declared_code_is_the_one_the_checks_exit_with"
+    code, output = _run_with_no_database(tmp_path, f"{CHECKS['state-replay']} {other}")
+    assert code == NO_DATABASE_EXIT_CODE, output
+    assert "1 passed" in output
+    assert "skipped" in output
+
+
+def _run_with_no_database(tmp_path: Path, tests: str) -> tuple[int | None, str]:
     driver = tmp_path / "none.py"
     driver.write_text(
         "import sys, pytest\n"
@@ -93,7 +110,7 @@ def test_the_database_check_with_no_database_exits_as_not_run(
     child = (
         f"env -u POSTGRES_PASSWORD -u INTEGRATION_POSTGRES_PASSWORD PYTHONPATH=.:src "
         f"{shlex.quote(sys.executable)} {shlex.quote(str(driver))} "
-        f"-q -p no:cacheprovider --no-cov -n 0 --basetemp={tmp_path / 'child'} {CHECKS[name]}"
+        f"-q -p no:cacheprovider --no-cov -n 0 --basetemp={tmp_path / 'child'} {tests}"
     )
 
     async def run() -> tuple[int | None, str]:
@@ -106,16 +123,14 @@ def test_the_database_check_with_no_database_exits_as_not_run(
         output, _ = await process.communicate()
         return process.returncode, output.decode()
 
-    code, output = asyncio.run(run())
-    assert code == scratch.NO_DATABASE_EXIT_CODE, output
-    assert "passed" not in output
+    return asyncio.run(run())
 
 
 def test_the_verifier_records_that_exit_as_not_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("OMNI_HOME", str(tmp_path))
-    state = _verify(tmp_path, f"exit {scratch.NO_DATABASE_EXIT_CODE}", tmp_path)
+    state = _verify(tmp_path, f"exit {NO_DATABASE_EXIT_CODE}", tmp_path)
     result = _item(state)
     assert result.status is EnumEvidenceCheckStatus.SKIPPED, result.message
     assert str(result.unverifiable_cause) == "database_not_available"
@@ -134,7 +149,7 @@ def test_another_exit_code_stays_a_failure(
 
 def test_the_declared_code_is_the_one_the_checks_exit_with() -> None:
     declared = contract_section(CONTRACT, "database_not_available", "exit_code")
-    assert declared == scratch.NO_DATABASE_EXIT_CODE
+    assert declared == NO_DATABASE_EXIT_CODE
 
 
 def test_an_answering_server_is_used_and_a_silent_one_is_not() -> None:

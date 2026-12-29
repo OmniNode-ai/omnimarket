@@ -29,6 +29,8 @@ from uuid import UUID, uuid4
 import asyncpg
 import pytest
 
+from tests.refuse_skips import NO_DATABASE_REASON
+
 _DDL_TENANTS = """
 CREATE TABLE tenants (
     tenant_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -56,9 +58,6 @@ _DDL_ACTIVE_NAME_INDEX = (
     "CREATE UNIQUE INDEX uq_tenant_api_keys_tenant_id_name_active "
     "ON tenant_api_keys (tenant_id, name) WHERE is_active"
 )
-
-# The exit code the DoD verifier reads as "not run" (node_dod_verify contract.yaml).
-NO_DATABASE_EXIT_CODE = 86
 
 _cluster_dir: str | None = None
 _cluster_dsn: str | None = None
@@ -169,7 +168,7 @@ async def _reachable(dsn: str) -> bool:
 
 
 async def server_or_scratch_dsn(server_dsn: str | None) -> str:
-    """``server_dsn`` when it answers, else a throwaway cluster's; with neither, the run ends as not run.
+    """``server_dsn`` when it answers, else a throwaway cluster's; with neither, the test is not run.
 
     The scratch DSN has no query string, so a caller may append its own.
     """
@@ -180,9 +179,9 @@ async def server_or_scratch_dsn(server_dsn: str | None) -> str:
     except (OSError, subprocess.SubprocessError):
         started = None
     if started is None or _cluster_dir is None:
-        pytest.exit(
-            "no database: no server answers and no throwaway one could be started, so these checks were not run",
-            returncode=NO_DATABASE_EXIT_CODE,
+        pytest.skip(
+            f"{NO_DATABASE_REASON} no server answers and no throwaway one could be "
+            "started, so this check was not run"
         )
     port = started.rsplit("port=", 1)[1]
     return f"postgresql://postgres@{quote(_cluster_dir, safe='')}:{port}/postgres"
