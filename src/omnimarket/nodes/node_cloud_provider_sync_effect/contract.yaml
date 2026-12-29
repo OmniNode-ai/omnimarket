@@ -17,7 +17,8 @@ runtime_profiles: []
 
 description: >
   Reads the provider list of the cloud environment this onex uses, saves one provider key there after the person's yes
-  to that very key, and changes the models of a saved key from the version they were read at. Nothing is sent signed out,
+  to that very key in place of the one the question named, and changes the models of a saved key from the version they
+  were read at. Nothing is sent signed out,
   without a cloud key of that environment, or when every task stays on the person's own models. A write without an
   answer is looked up in the list and never sent again.
 
@@ -68,7 +69,7 @@ endpoints:
   save_key:
     path: /v1/tenants/me/inference-credentials
     method: POST
-    description: "Stores one provider key and retires the account's earlier key of that provider. Sent: name, provider, key_value and models."
+    description: "Stores one provider key and retires the account's earlier key of that provider. Sent: name, provider, key_value and models, and the id of the yes as Idempotency-Key. The name is the provider and eight characters of that id, such as openai 3f9a12bc."
   change_models:
     path: /v1/tenants/me/inference-credentials/{api_key_ref}/models
     method: PATCH

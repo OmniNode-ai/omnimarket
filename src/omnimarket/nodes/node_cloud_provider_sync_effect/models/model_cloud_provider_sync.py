@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from omnimarket.models.model_contract_section_layering import (
@@ -94,7 +96,8 @@ class ModelCloudProviderListResult(_Frozen):
 
 
 class ModelCloudKeyYes(_Frozen):
-    """The person's yes: to this key, for this team, in this environment.
+    """The person's yes: to this key, for this team, in this environment, in place of the key
+    that the question named.
 
     No output shows the key, so a yes that was written down cannot be read back: the answer to
     a new key is asked for again.
@@ -104,7 +107,13 @@ class ModelCloudKeyYes(_Frozen):
     environment: str
     #: The team the question named, from the list result.
     team: str
+    #: The ``api_key_ref`` of the account's key that the question said will be replaced, from
+    #: the list result; None when it said that there is none. It has no default: the question
+    #: has to say one or the other.
+    replaces: str | None
     key: SecretStr = Field(exclude=True, repr=False)
+    #: Made with the yes. Each save by this yes carries it, so the cloud keeps one key for it.
+    id: str = Field(default_factory=lambda: uuid4().hex, pattern=r"^[0-9a-f]{32}$")
 
 
 class ModelCloudProviderKeySaveRequest(_Frozen):

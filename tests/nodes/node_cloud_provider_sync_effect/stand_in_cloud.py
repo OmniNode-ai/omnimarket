@@ -51,6 +51,10 @@ class StandInCloud:
     old: bool = False
     #: Do the write, then close the connection without an answer.
     drop_after_write: bool = False
+    #: Do the write, then answer this instead.
+    answer_after_write: tuple[int, dict[str, Any]] | None = None
+    #: Store the key, fail to record it, revoke it and answer 503.
+    takes_back: bool = False
     #: Close the connection without an answer and write nothing.
     drop_before_write: bool = False
     #: Happens as a write arrives, before it is judged: someone else in the account.
@@ -66,6 +70,9 @@ class StandInCloud:
     rows: list[dict[str, Any]] = field(default_factory=list)
     heard: list[Heard] = field(default_factory=list)
     _pending: list[dict[str, Any]] = field(default_factory=list)
+    _saves: dict[str, tuple[dict[str, Any], tuple[int, dict[str, Any]]]] = field(
+        default_factory=dict
+    )
     _reads_left: int = 0
     _server: ThreadingHTTPServer | None = None
 
@@ -78,14 +85,20 @@ class StandInCloud:
         return [one for one in self.heard if one.method == method]
 
     def add(
-        self, provider: str, models: list[str] | None, *, revoked: bool = False
+        self,
+        provider: str,
+        models: list[str] | None,
+        *,
+        revoked: bool = False,
+        name: str | None = None,
     ) -> dict[str, Any]:
-        """A stored key; each is newer than the one before."""
+        """A stored key; each is newer than the one before. The web page sends the
+        provider as its name."""
         count = len(self.rows) + len(self._pending) + 1
         when = _START + timedelta(hours=count)
         row = {
             "api_key_ref": f"cred_tenant_{provider}_{count}",
-            "name": provider,
+            "name": name or provider,
             "provider": provider,
             "created_at": when.isoformat(),
             "revoked_at": when.isoformat() if revoked else None,
@@ -94,6 +107,11 @@ class StandInCloud:
         }
         self.rows.append(row)
         return row
+
+    @property
+    def pending(self) -> bool:
+        """Whether a stored key is not in the list yet."""
+        return bool(self._pending)
 
     def active(self, provider: str) -> list[dict[str, Any]]:
         return [
@@ -121,7 +139,32 @@ class StandInCloud:
             earlier["revoked_at"] = row["created_at"]
         self.rows.append(row)
 
-    def save(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    def save(
+        self, body: dict[str, Any], save_id: str | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        """One save id gives one key; the server of 8 December does not read it."""
+        if save_id is None or self.old:
+            return self._store(body)
+        earlier = self._saves.get(save_id)
+        if earlier is not None:
+            if earlier[0] != body:
+                return 409, {
+                    "detail": {
+                        "code": "CREDENTIAL_SAVE_ID_REUSED",
+                        "message": "This save was already used for a different key.",
+                    }
+                }
+            return earlier[1]
+        answer = self._store(body)
+        if self.takes_back:
+            row = self.rows[-1]
+            row["revoked_at"] = row["created_at"]
+            return 503, {"detail": "failed to register inference credential"}
+        if answer[0] == 201:
+            self._saves[save_id] = (body, answer)
+        return answer
+
+    def _store(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         try:
             asked = ModelInferenceCredentialCreateRequest.model_validate(body)
         except ValidationError as exc:
@@ -132,7 +175,7 @@ class StandInCloud:
                     for e in exc.errors(include_input=False)
                 ]
             }
-        row = self.add(asked.provider, asked.models)
+        row = self.add(asked.provider, asked.models, name=asked.name)
         self.rows.remove(row)
         if self.lag:
             self._pending.append(row)
@@ -166,7 +209,9 @@ class StandInCloud:
         row["version"] += 1
         return 200, {"models": row["models"], "version": row["version"]}
 
-    def answer(self, method: str, path: str, body: str) -> tuple[int, str] | None:
+    def answer(
+        self, method: str, path: str, body: str, save_id: str | None
+    ) -> tuple[int, str] | None:
         """The status and text for one request; None closes the connection."""
         if method == "GET" and path == KEYS_PATH:
             return self.list_answer or (200, json.dumps(self.listed()))
@@ -186,8 +231,12 @@ class StandInCloud:
             return self.refuse_write[0], json.dumps(self.refuse_write[1])
         asked = json.loads(body)
         status, said = (
-            self.save(asked) if method == "POST" else self.change(unquote(ref), asked)
+            self.save(asked, save_id)
+            if method == "POST"
+            else self.change(unquote(ref), asked)
         )
+        if self.answer_after_write is not None:
+            status, said = self.answer_after_write
         return None if self.drop_after_write else (status, json.dumps(said))
 
     def __enter__(self) -> Self:
@@ -206,7 +255,8 @@ class StandInCloud:
                         json.dumps({"detail": "Unauthorized"}),
                     )
                 else:
-                    reply = cloud.answer(self.command, self.path, body)
+                    save_id = self.headers.get("Idempotency-Key")
+                    reply = cloud.answer(self.command, self.path, body, save_id)
                 if reply is None:
                     self.close_connection = True
                     return

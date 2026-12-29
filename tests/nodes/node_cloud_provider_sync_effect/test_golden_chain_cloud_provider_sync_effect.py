@@ -17,12 +17,20 @@ Failure modes, listed before the code:
   K4  no answer is told as "saved" or "not saved" without looking, or the key is sent again.
   K5  the save goes to an address the server does not have, or with a field it refuses.
   K6  the server's refusal reaches the person as a status number, as code or as "None".
-  K7  someone else's key, saved at that moment, is told as this one.
+  K7  someone else's key is told as this one: saved at that moment, shown late, with the same
+      models, on a server that lists no models, or of another provider.
   K8  a key that cannot be written into a request is told as "no answer".
   K9  a redirect takes the key to another address.
+  K10 a colleague connected the provider while the question was open: their key is replaced
+      although the question did not say so.
+  K11 one yes stores the key twice, after a double press or a second try.
+  K12 the list failed before the save, and the key is sent although nobody knows what it replaces.
+  K13 a pasted key keeps its line break, or an empty list of models is sent: the cloud refuses both.
   T1  the node is stopped at its time limit while it still looks for a save.
   M1  a change made from a stale version overwrites the newer one.
-  M2  a change without an answer is told as failed although the cloud has it.
+  M2  a change without an answer is told as failed although the cloud has it, or as done by a list
+      that was the same before or belongs to another key.
+  C1  a ~/.onex/config.yaml that cannot be read stops onex with a raw error.
   S1  a server of 8 December breaks the list or a change instead of showing the names.
   P1  one of the ten providers works on one side only.
 """
@@ -31,6 +39,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -97,11 +106,14 @@ _TEN = {
 }
 
 
-def _yes(provider: str, environment: str = "dev") -> ModelCloudKeyYes:
+def _yes(
+    provider: str, environment: str = "dev", replaces: str | None = None
+) -> ModelCloudKeyYes:
     return ModelCloudKeyYes(
         provider=provider,
         environment=environment,
         team="team-a",
+        replaces=replaces,
         key=SecretStr(_PLANTED),
     )
 
@@ -112,7 +124,7 @@ class Onex:
     def __init__(self, clouds: dict[str, StandInCloud], home: Path) -> None:
         self.clouds = clouds
         self.home = home
-        self.signed_in = True
+        self.signed_in = set(_NAMES)
         self.settings = ModelCloudProviderSyncSettings.model_validate({}).model_copy(
             update={"read_back_wait_seconds": 0.0}
         )
@@ -126,7 +138,7 @@ class Onex:
 
     def container(self) -> ModelONEXContainer:
         return create_cloud_provider_container(
-            lambda _environment: self.signed_in, self.settings
+            lambda environment: environment in self.signed_in, self.settings
         )
 
     def list(
@@ -137,12 +149,15 @@ class Onex:
         )
 
     def save(self, provider: str = "openai", **changes: Any) -> ModelCloudSyncResult:
+        """With a yes that named the key the account has now, unless another is given."""
+        now = self.clouds["dev"].active(provider)
+        replaces = now[-1]["api_key_ref"] if now else None
         asked: dict[str, Any] = {
             "environment": "dev",
             "provider": provider,
             "models": _MODELS,
             "key": SecretStr(_PLANTED),
-            "yes": _yes(provider),
+            "yes": _yes(provider, replaces=replaces),
         }
         return HandlerCloudProviderKeySave(self.container()).handle(
             ModelCloudProviderKeySaveRequest(**(asked | changes))
@@ -289,8 +304,9 @@ def test_a_key_goes_once_to_the_environment_in_use_and_to_no_other(onex: Onex) -
     assert (result.status, result.why) == (Status.DONE, None)
     sent = onex.clouds["dev"].heard_of("POST")
     assert [one.path for one in sent] == [KEYS_PATH]
-    assert json.loads(sent[0].body) == {
-        "name": "openai",
+    body = json.loads(sent[0].body)
+    assert re.fullmatch(r"openai [0-9a-f]{8}", body.pop("name"))
+    assert body == {
         "provider": "openai",
         "key_value": _PLANTED,
         "models": list(_MODELS),
@@ -369,7 +385,8 @@ def test_a_refused_write_gives_the_servers_own_words_or_none(
 
 
 def _signed_out(onex: Onex) -> None:
-    onex.signed_in = False
+    """Of dev only: signed in to staging and prod."""
+    onex.signed_in = {"staging", "prod"}
 
 
 def _no_cloud_key(onex: Onex) -> None:
@@ -460,6 +477,88 @@ def test_a_yes_to_one_key_never_sends_another(onex: Onex) -> None:
     assert onex.requests() == dict.fromkeys(_NAMES, 0)
 
 
+@pytest.mark.parametrize(
+    ("named", "now"),
+    [(False, True), (True, True), (True, False)],
+    ids=["first_key", "another_key", "key_gone"],
+)
+def test_a_key_that_the_question_did_not_name_is_not_replaced(
+    onex: Onex, named: bool, now: bool
+) -> None:
+    """AC5, K10: the web page changed the account's key while the question was open."""
+    dev = onex.clouds["dev"]
+    before = dev.add("openai", ["before"]) if named else None
+    yes = _yes("openai", replaces=before["api_key_ref"] if before else None)
+    if before:
+        before["revoked_at"] = before["created_at"]
+    if now:
+        dev.add("openai", ["theirs"])
+
+    result = onex.save(yes=yes)
+
+    assert (result.status, result.why) == (Status.NOT_DONE, Why.NO_YES)
+    assert dev.heard_of("POST") == []
+    assert len(dev.active("openai")) == now
+
+
+def test_a_question_has_to_say_what_the_key_replaces() -> None:
+    """AC5, K10: a caller that forgets it cannot build a yes."""
+    with pytest.raises(ValidationError, match="replaces"):
+        ModelCloudKeyYes.model_validate(
+            {"provider": "p", "environment": "dev", "team": "t", "key": _PLANTED}
+        )
+
+
+@pytest.mark.parametrize("old", [False, True], ids=["dev", "8_december"])
+def test_a_yes_that_was_used_sends_nothing_more(onex: Onex, old: bool) -> None:
+    """K11: a double press, after the list shows the key. This holds on both servers."""
+    dev = onex.clouds["dev"]
+    dev.old = old
+    yes = _yes("openai")
+
+    results = [onex.save(yes=yes), onex.save(yes=yes)]
+
+    assert [r.status for r in results] == [Status.DONE, Status.DONE]
+    assert len(dev.heard_of("POST")) == 1
+
+
+def test_a_yes_whose_key_was_removed_does_not_bring_it_back(onex: Onex) -> None:
+    """K11: saved, then disconnected on the web: that needs a new question."""
+    dev = onex.clouds["dev"]
+    yes = _yes("openai")
+    onex.save(yes=yes)
+    dev.active("openai")[0]["revoked_at"] = "2026-12-29T00:00:00+00:00"
+
+    result = onex.save(yes=yes)
+
+    assert (result.status, result.why) == (Status.NOT_DONE, Why.NO_YES)
+    assert len(dev.heard_of("POST")) == 1
+
+
+@pytest.mark.parametrize(
+    ("old", "stored"), [(False, 1), (True, 2)], ids=["dev", "8_december"]
+)
+def test_a_second_try_before_the_list_shows_the_first(
+    onex: Onex, old: bool, stored: int
+) -> None:
+    """K11: the list lags, so the node cannot know. The save id makes the server of dev keep
+    one key; the server of 8 December stores the same key again and retires the first."""
+    dev = onex.clouds["dev"]
+    dev.old = old
+    dev.lag = 9
+    yes = _yes("openai")
+
+    results = [onex.save(yes=yes), onex.save(yes=yes)]
+    dev.lag = 0
+    while dev.pending:
+        dev.listed()
+
+    assert [r.status for r in results] == [Status.DONE, Status.DONE]
+    assert len({one.body for one in dev.heard_of("POST")}) == 1
+    assert len(dev.rows) == stored
+    assert len(dev.active("openai")) == 1
+
+
 def test_a_request_cannot_bring_an_address(onex: Onex) -> None:
     """AC2, K1: a caller's mistake, the name dev with the address of prod."""
     onex.keep_cloud_key("prod")
@@ -541,6 +640,9 @@ def test_the_key_is_in_the_one_save_request_and_nowhere_else(
         *(one.body for one in dev.heard if one.method != "POST"),
     ]
     assert [text for text in elsewhere if _PLANTED in text] == []
+    # The cloud key is in the x-api-key header and in no output.
+    outputs = [caplog.text, shown.out, shown.err, repr(result), *commands]
+    assert [text for text in outputs if dev.cloud_key in text] == []
     assert sum(one.body.count(_PLANTED) for one in dev.heard) == 1
 
 
@@ -556,6 +658,53 @@ def test_a_wrong_request_does_not_show_the_key_in_its_error(
     assert _PLANTED not in f"{refused.value} {refused.value!r}"
 
 
+def test_a_list_that_failed_before_the_save_stops_it(onex: Onex) -> None:
+    """K12: without the list nobody knows what the key would replace."""
+    dev = onex.clouds["dev"]
+    dev.list_answer = (500, '{"detail": "failed to list inference credentials"}')
+
+    result = onex.save()
+
+    assert (result.status, result.why) == (Status.NOT_DONE, Why.CLOUD_PROBLEM)
+    assert dev.heard_of("POST") == []
+
+
+def test_a_pasted_key_is_sent_without_its_line_break(onex: Onex) -> None:
+    """K13."""
+    key = SecretStr(f" {_PLANTED}\n")
+    yes = _yes("openai").model_copy(update={"key": key})
+
+    result = onex.save(key=key, yes=yes)
+
+    assert result.status is Status.DONE
+    sent = json.loads(onex.clouds["dev"].heard_of("POST")[0].body)
+    assert sent["key_value"] == _PLANTED
+
+
+def test_a_save_without_models_is_accepted(onex: Onex) -> None:
+    """K13: the server takes no empty list; it then picks a model of its own."""
+    result = onex.save(models=())
+
+    assert (result.status, result.detail) == (Status.DONE, "")
+
+
+@pytest.mark.parametrize("damage", ["not_yaml", "a_folder", "not_text"])
+def test_a_config_that_cannot_be_read_is_no_cloud_key(onex: Onex, damage: str) -> None:
+    """AC3, C1: a plain result for the list, a save and a change, and nothing sent."""
+    config = onex.home / ".onex" / "config.yaml"
+    row = onex.clouds["dev"].add("openai", ["m"])
+    config.unlink()
+    if damage == "a_folder":
+        config.mkdir()
+    else:
+        config.write_bytes(b"gateway: [" if damage == "not_yaml" else b"\xff\xfe\x00")
+
+    whys = [onex.list("openai").why, onex.save().why, onex.change(row, "other").why]
+
+    assert whys == [Why.NO_CLOUD_KEY] * 3
+    assert onex.requests() == dict.fromkeys(_NAMES, 0)
+
+
 def test_a_key_that_cannot_be_sent_is_refused_here(onex: Onex) -> None:
     """K8: a broken character, from a paste that was cut."""
     key = SecretStr(f"{_PLANTED}\ud800")
@@ -567,9 +716,13 @@ def test_a_key_that_cannot_be_sent_is_refused_here(onex: Onex) -> None:
     assert len(onex.clouds["dev"].heard) == 1, "the list before the save, and no look"
 
 
-def test_a_save_without_an_answer_is_looked_up_and_not_sent_again(onex: Onex) -> None:
+@pytest.mark.parametrize("old", [False, True], ids=["dev", "8_december"])
+def test_a_save_without_an_answer_is_looked_up_and_not_sent_again(
+    onex: Onex, old: bool
+) -> None:
     """AC8, K4: the cloud stored the key, shows it only at the third look, and never answered."""
     dev = onex.clouds["dev"]
+    dev.old = old
     dev.add("openai", ["before"])
     dev.drop_after_write = True
     dev.lag = 2
@@ -579,6 +732,19 @@ def test_a_save_without_an_answer_is_looked_up_and_not_sent_again(onex: Onex) ->
     assert (result.status, result.why) == (Status.DONE, None)
     assert len(dev.heard_of("POST")) == 1
     assert [row["models"] for row in dev.active("openai")] == [list(_MODELS)]
+
+
+def test_a_save_that_the_server_took_back_is_not_told_as_done(onex: Onex) -> None:
+    """K4: onex-api stored the key, could not record it, revoked it and answered 503. The list
+    shows the name of this save, and the key is not in use."""
+    dev = onex.clouds["dev"]
+    dev.takes_back = True
+
+    result = onex.save()
+
+    assert (result.status, result.why) == (Status.NOT_KNOWN, Why.NO_ANSWER)
+    assert len(dev.rows) == 1
+    assert dev.active("openai") == []
 
 
 def test_an_earlier_key_with_the_same_models_is_not_told_as_the_new_one(
@@ -594,11 +760,25 @@ def test_an_earlier_key_with_the_same_models_is_not_told_as_the_new_one(
     assert (result.status, result.why) == (Status.NOT_KNOWN, Why.NO_ANSWER)
 
 
-def test_the_key_of_someone_else_is_not_told_as_this_one(onex: Onex) -> None:
-    """AC8, K7: the save was lost, and a colleague saved a key at that moment."""
+@pytest.mark.parametrize("old", [False, True], ids=["dev", "8_december"])
+@pytest.mark.parametrize(
+    ("provider", "models"),
+    [
+        ("openai", ["their-choice"]),
+        ("openai", list(_MODELS)),
+        ("gemini", list(_MODELS)),
+    ],
+    ids=["other_models", "same_models", "another_provider"],
+)
+def test_the_key_of_someone_else_is_not_told_as_this_one(
+    onex: Onex, provider: str, models: list[str], old: bool
+) -> None:
+    """AC8, K7: the save was lost; a colleague's key came at that moment, or before it and
+    the list showed it late."""
     dev = onex.clouds["dev"]
+    dev.old = old
     dev.drop_before_write = True
-    dev.meanwhile = lambda: dev.add("openai", ["their-choice"])
+    dev.meanwhile = lambda: dev.add(provider, models)
 
     result = onex.save()
 
@@ -667,17 +847,36 @@ def test_a_change_without_an_answer_is_looked_up_and_not_sent_again(onex: Onex) 
     assert len(dev.heard_of("PATCH")) == 1
 
 
-def test_a_change_that_never_arrived_is_not_told_as_done(onex: Onex) -> None:
-    """M2: the line dropped before the cloud wrote anything."""
+@pytest.mark.parametrize("looks_like_it", ["nothing", "the_list_before", "another_key"])
+def test_a_change_that_never_arrived_is_not_told_as_done(
+    onex: Onex, looks_like_it: str
+) -> None:
+    """M2: the line dropped before the cloud wrote anything. A list that was the same before,
+    or the same list on another key, does not prove the change."""
     dev = onex.clouds["dev"]
-    row = dev.add("openai", ["a", "b"])
+    before = ["b", "a"] if looks_like_it == "the_list_before" else ["a", "b"]
+    row = dev.add("openai", before)
+    if looks_like_it == "another_key":
+        dev.add("gemini", ["b", "a"])["version"] = 3
     dev.drop_before_write = True
 
     result = onex.change(row, "b", "a")
 
     assert (result.status, result.why) == (Status.NOT_KNOWN, Why.NO_ANSWER)
-    assert row["models"] == ["a", "b"]
+    assert row["models"] == before
     assert len(dev.heard_of("PATCH")) == 1
+
+
+def test_a_change_that_is_not_confirmed_yet_is_looked_up(onex: Onex) -> None:
+    """M2: onex-api answers 503 when it sent the change and did not see it in time."""
+    dev = onex.clouds["dev"]
+    row = dev.add("openai", ["a", "b"])
+    said = {"code": "CREDENTIAL_MODELS_NOT_CONFIRMED", "message": "Reload the page."}
+    dev.answer_after_write = (503, {"detail": said})
+
+    result = onex.change(row, "b", "a")
+
+    assert (result.status, result.version) == (Status.DONE, 2)
 
 
 def test_a_change_to_a_key_that_is_gone_says_so(onex: Onex) -> None:

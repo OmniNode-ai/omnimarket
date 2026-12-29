@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+import yaml
 from omnibase_core.cli.cli_user_config import user_config_path
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
@@ -33,7 +34,6 @@ from omnimarket.nodes.node_cloud_provider_sync_effect.models.enum_cloud_sync imp
     EnumCloudSyncWhy,
 )
 from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync import (
-    ModelCloudKeyYes,
     ModelCloudProvider,
     ModelCloudProviderKeySaveRequest,
     ModelCloudProviderListRequest,
@@ -71,6 +71,8 @@ class ModelStoredKey(BaseModel):
     """One row of the cloud's key list. It never carries the key."""
 
     api_key_ref: str
+    #: What the save called it; the web page sends the provider.
+    name: str | None = None
     provider: str
     created_at: datetime
     revoked_at: datetime | None = None
@@ -81,6 +83,10 @@ class ModelStoredKey(BaseModel):
     def lists_models(self) -> bool:
         """False on a server from before the list had them."""
         return "models" in self.model_fields_set
+
+    @property
+    def in_use(self) -> bool:
+        return self.revoked_at is None
 
 
 _ROWS = TypeAdapter(list[ModelStoredKey])
@@ -110,17 +116,25 @@ class CloudProviderSession:
         )
 
     def request(
-        self, operation: str, *, ref: str = "", body: object = None
+        self,
+        operation: str,
+        *,
+        ref: str = "",
+        body: object = None,
+        save_id: str | None = None,
     ) -> httpx.Response:
         """One call to a route the contract names. Text that cannot be written into a
         request, such as a key with a broken character, is refused with nothing sent."""
         route = self.settings.routes[operation]
+        headers = {"x-api-key": self.api_key.get_secret_value()}
+        if save_id is not None:
+            headers["Idempotency-Key"] = save_id
         with self.http() as client:
             try:
                 request = client.build_request(
                     route.method,
                     route.path.replace("{api_key_ref}", quote(ref, safe="")),
-                    headers={"x-api-key": self.api_key.get_secret_value()},
+                    headers=headers,
                     json=body,
                 )
             except ValueError:
@@ -128,11 +142,11 @@ class CloudProviderSession:
             return client.send(request)
 
     def write(
-        self, operation: str, body: object, *, ref: str = ""
+        self, operation: str, body: object, *, ref: str = "", save_id: str | None = None
     ) -> tuple[int | None, dict[str, Any]]:
         """One write, sent once: the answer's status and body, None without an answer."""
         try:
-            response = self.request(operation, ref=ref, body=body)
+            response = self.request(operation, ref=ref, body=body, save_id=save_id)
         except httpx.HTTPError:
             return None, {}
         try:
@@ -141,9 +155,8 @@ class CloudProviderSession:
             answer = {}
         return response.status_code, answer if isinstance(answer, dict) else {}
 
-    def stored_keys(self) -> tuple[list[ModelStoredKey], bool | None]:
-        """The keys in use, newest first, and whether this server lists their models:
-        None when there is no key to tell it by."""
+    def stored_keys(self) -> list[ModelStoredKey]:
+        """The account's keys, newest first, with those that are no longer in use."""
         try:
             response = self.request("list_keys")
         except httpx.HTTPError:
@@ -154,20 +167,17 @@ class CloudProviderSession:
             rows = _ROWS.validate_json(response.content)
         except ValidationError:
             raise CloudNotUsableError(EnumCloudSyncWhy.CLOUD_PROBLEM) from None
-        active = [row for row in rows if row.revoked_at is None]
-        active.sort(key=lambda row: row.created_at, reverse=True)
-        models_there = all(row.lists_models for row in rows) if rows else None
-        return active, models_there
+        return sorted(rows, key=lambda row: row.created_at, reverse=True)
 
     def look_for(self, seen: Callable[[ModelStoredKey], bool]) -> ModelStoredKey | None:
-        """The key that shows a write arrived; the cloud's list can lag behind it."""
+        """The key in use that shows a write arrived; the cloud's list can lag behind it."""
         for _ in range(self.settings.read_back_tries):
             time.sleep(self.settings.read_back_wait_seconds)
             try:
-                rows, _models_there = self.stored_keys()
+                rows = self.stored_keys()
             except CloudNotUsableError:
                 continue
-            found = next((row for row in rows if seen(row)), None)
+            found = next((row for row in rows if row.in_use and seen(row)), None)
             if found is not None:
                 return found
         return None
@@ -233,7 +243,8 @@ class CloudProviderSessions:
             saved = StoreGatewayCredential(
                 onex_home=user_config_path().parent
             ).load_read_credential()
-        except ModelOnexError:
+        except (ModelOnexError, OSError, ValueError, yaml.YAMLError):
+            # Nothing saved, or a file that cannot be read: a folder, not text, not YAML.
             raise CloudNotUsableError(EnumCloudSyncWhy.NO_CLOUD_KEY) from None
         if not isinstance(saved, ModelGatewayApiKeyCredential):
             raise CloudNotUsableError(EnumCloudSyncWhy.NO_CLOUD_KEY)
@@ -273,18 +284,18 @@ class HandlerCloudProviderList:
         read leaves ``in_cloud`` open: it never says that a provider is only here."""
         why: EnumCloudSyncWhy | None = None
         rows: list[ModelStoredKey] = []
-        models_there: bool | None = None
         team = None
         sessions = self._container.get_service(CloudProviderSessions)
         try:
             session = sessions.open(request.environment)
-            rows, models_there = session.stored_keys()
+            rows = session.stored_keys()
             team = session.team
         except CloudNotUsableError as error:
             why = error.why
         newest: dict[str, ModelStoredKey] = {}
         for row in rows:
-            newest.setdefault(row.provider, row)
+            if row.in_use:
+                newest.setdefault(row.provider, row)
         providers = []
         for provider in dict.fromkeys((*request.here, *newest)):
             stored = newest.get(provider)
@@ -303,7 +314,7 @@ class HandlerCloudProviderList:
             team=team,
             providers=tuple(providers),
             why=why,
-            models_there=models_there,
+            models_there=all(row.lists_models for row in rows) if rows else None,
         )
 
 
@@ -311,6 +322,9 @@ class HandlerCloudProviderKeySave:
     """The key is sent once, in the body of one request. It goes into no log and no result.
 
     The server keeps one active key for each provider: a save replaces the account's earlier one.
+
+    A colleague's key that the list does not show yet when it is read before the save is still
+    replaced without a word: the list lags a few seconds, and the server takes no condition.
     """
 
     def __init__(self, container: ModelONEXContainer) -> None:
@@ -319,42 +333,56 @@ class HandlerCloudProviderKeySave:
     def handle(self, request: ModelCloudProviderKeySaveRequest) -> ModelCloudSyncResult:
         """Without an answer the list is read back; the key is never sent again.
 
-        The list cannot name whose key a new one is. A key that someone else in the account
-        saved at that moment is told apart by its models only: with the same models, or on a
-        server that lists none, it still passes for this one."""
-        not_done = EnumCloudSyncStatus.NOT_DONE
+        The save has a name of its own, made from the yes, so the list tells this key from
+        every other. A yes whose key is in the list sends nothing more. When the list does not
+        show it yet, a second try sends it again: the save id lets the server keep one key; a
+        server of 8 December does not read it and replaces the key with the same one."""
+        done, not_done = EnumCloudSyncStatus.DONE, EnumCloudSyncStatus.NOT_DONE
         key = request.key.get_secret_value().strip()
-        models = list(request.models)
-        body: dict[str, Any] = {
-            "name": request.provider,
-            "provider": request.provider,
-            "key_value": key,
-        }
-        if models:
-            body["models"] = models
+        yes = request.yes
         sessions = self._container.get_service(CloudProviderSessions)
         try:
             session = sessions.open(request.environment)
             if not key:
                 raise CloudNotUsableError(EnumCloudSyncWhy.NO_KEY)
-            yes = ModelCloudKeyYes(
-                provider=request.provider,
-                environment=request.environment,
-                team=session.team,
-                key=request.key,
-            )
-            if request.yes != yes:
+            if (
+                yes is None
+                or yes.provider != request.provider
+                or yes.environment != request.environment
+                or yes.team != session.team
+                or yes.key != request.key
+            ):
                 raise CloudNotUsableError(EnumCloudSyncWhy.NO_YES)
             if request.provider in session.settings.address_providers:
                 raise CloudNotUsableError(EnumCloudSyncWhy.NEEDS_ADDRESS)
-            # Read first: afterwards only a key that was not there proves the save.
-            before = {row.api_key_ref for row in session.stored_keys()[0]}
-            status, answer = session.write("save_key", body)
+            name = f"{request.provider} {yes.id[:8]}"
+            rows = session.stored_keys()
+            if any(row.name == name and row.in_use for row in rows):
+                return ended(request, done)
+            now = next(
+                (
+                    r.api_key_ref
+                    for r in rows
+                    if r.provider == yes.provider and r.in_use
+                ),
+                None,
+            )
+            used = any(row.name == name for row in rows)
+            if used or now != yes.replaces:
+                raise CloudNotUsableError(EnumCloudSyncWhy.NO_YES)
+            body: dict[str, Any] = {
+                "name": name,
+                "provider": request.provider,
+                "key_value": key,
+            }
+            if request.models:
+                body["models"] = list(request.models)
+            status, answer = session.write("save_key", body, save_id=yes.id)
         except CloudNotUsableError as error:
             return ended(request, not_done, error.why)
 
         if status == httpx.codes.CREATED and answer.get("api_key_ref"):
-            return ended(request, EnumCloudSyncStatus.DONE)
+            return ended(request, done)
         if status == httpx.codes.UNAUTHORIZED:
             return ended(request, not_done, EnumCloudSyncWhy.CLOUD_KEY_REFUSED)
         if status in _NO_ROUTE:
@@ -362,17 +390,10 @@ class HandlerCloudProviderKeySave:
         if status is not None and httpx.codes.is_client_error(status):
             said = reason(answer).replace(key, "[key]")
             return ended(request, not_done, EnumCloudSyncWhy.REFUSED, detail=said)
-        stored = session.look_for(
-            lambda row: (
-                row.provider == request.provider
-                and row.api_key_ref not in before
-                and (not row.lists_models or (row.models or []) == models)
-            )
-        )
-        if stored is None:
+        if session.look_for(lambda row: row.name == name) is None:
             unknown = EnumCloudSyncStatus.NOT_KNOWN
             return ended(request, unknown, EnumCloudSyncWhy.NO_ANSWER)
-        return ended(request, EnumCloudSyncStatus.DONE)
+        return ended(request, done)
 
 
 class HandlerCloudProviderModelsChange:

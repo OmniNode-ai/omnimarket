@@ -29,7 +29,8 @@ class EnumCloudSyncWhy(StrEnum):
     SIGNED_OUT = "signed_out"
     NO_CLOUD_KEY = "no_cloud_key"
     OTHER_ENVIRONMENT = "other_environment"
-    #: No yes, or a yes to another key, provider, team or environment.
+    #: No yes, or a yes to another key, provider, team or environment, or the account's key is not
+    #: the one the question named, or the key of this yes was removed since: ask again.
     NO_YES = "no_yes"
     NO_KEY = "no_key"
     #: The cloud cannot reach an address on this computer.
