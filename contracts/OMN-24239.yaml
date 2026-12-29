@@ -104,7 +104,7 @@ requirements:
   statement: The work ledger query node gives each caller a share of its request slots and held windows.
   acceptance:
   - id: AC53
-    statement: 'AC53: isolated: the ledger query service gives each caller a share, so one caller''s repeated wide reads cannot hold every worker or evict another caller''s held copy -- falsifier: uv run pytest tests/ -q -k ledger_query_caller_share passes a second caller''s read while a first caller floods the service'
+    statement: 'AC53: isolated: the ledger query service gives each caller a share, so one caller''s repeated wide reads cannot hold every worker or evict another caller''s held copy -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_ledger_query_caller_share_omn24239.py -q` fails at the merge base and passes on the change (a second caller''s read passes while a first caller floods the service)'
 evidence_requirements:
 - kind: tests
   description: The tests of the owner dispatch node and of its installer unit pass.
