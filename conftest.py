@@ -21,7 +21,8 @@ any narrow target, so this adds nothing to a normal run.
 
 It also keeps the tests that live beside a node (``src/omnimarket/**/tests``) off
 the live bus (OMN-17427, AC1742800). Those tests do not load tests/conftest.py, which does it
-for the rest of the suite.
+for the rest of the suite. They also have the projection binding overlay variables
+cleared, so a test beside a node resolves no configured record store.
 """
 
 from __future__ import annotations
@@ -39,8 +40,14 @@ from scripts.hooks.pytest_full_suite_host_guard import enforce
 _FULL_SUITE_TARGET = "tests/"
 
 _SOURCE_ROOT = Path(__file__).resolve().parent / "src"
-# The names tests/conftest.py clears for the rest of the suite.
-_BROKER_ENV_NAMES = ("KAFKA_BOOTSTRAP_SERVERS", "KAFKA_BROKER", "KAFKA_BROKERS")
+# The bus and record store names tests/conftest.py clears for the rest of the suite.
+_LIVE_TARGET_ENV_NAMES = (
+    "KAFKA_BOOTSTRAP_SERVERS",
+    "KAFKA_BROKER",
+    "KAFKA_BROKERS",
+    "OMNIMARKET_PROJECTION_RUNTIME_BINDING_OVERLAY",
+    "OMNIMARKET_PROJECTION_READ_BINDING_OVERLAY",
+)
 
 
 def pytest_configure(config: object) -> None:
@@ -68,7 +75,7 @@ def _keep_tests_beside_a_node_off_the_bus(
         "publish",
         lambda _publisher, **_event: True,
     )
-    for name in _BROKER_ENV_NAMES:
+    for name in _LIVE_TARGET_ENV_NAMES:
         monkeypatch.delenv(name, raising=False)
     # What the emit handler keeps on disk is sent by the next process that has a
     # broker, so a test keeps it in its own folder.
