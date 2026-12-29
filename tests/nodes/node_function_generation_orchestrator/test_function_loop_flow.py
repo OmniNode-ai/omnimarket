@@ -194,7 +194,7 @@ def test_each_answer_route_accepts_what_delegation_publishes() -> None:
         model.model_validate({**published, **changed} if failed else published)
 
 
-def test_the_reducer_publishes_its_three_events_on_their_declared_topics() -> None:
+def test_the_reducer_publishes_its_events_on_their_declared_topics() -> None:
     declared = {e["event_type"]: e["topic"] for e in _REDUCER["published_events"]}
     assert (
         declared["GenerationStateReduced"]
@@ -207,6 +207,10 @@ def test_the_reducer_publishes_its_three_events_on_their_declared_topics() -> No
     assert (
         declared["GenerationPageDue"]
         == "onex.evt.omnimarket.function-generation-page-due.v1"
+    )
+    assert (
+        declared["GenerationEarlierRunDue"]
+        == "onex.evt.omnimarket.function-generation-earlier-run-due.v1"
     )
     assert sorted(declared.values()) == sorted(_REDUCER["event_bus"]["publish_topics"])
 

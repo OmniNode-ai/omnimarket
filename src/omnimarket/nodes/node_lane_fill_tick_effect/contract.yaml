@@ -22,7 +22,9 @@ description: >
   takes room = the floor less the running count plus the lanes that ended since the previous pass, never below zero and
   never above the ceiling less the running count, leases lines from the declared lane queue, places
   each through the settings' runner and settles it, then prints one FILL line (and QUEUE-EMPTY when under the floor
-  with nothing pending). The floor and ceiling are min_lanes and max_lanes of the settings record lane_queue_limits where
+  with nothing pending). A line whose brief declares a test run (lab-task: test-run) is leased only while the pool
+  placement judge admits a test unit on some host, read from the capacity advertisements on the lab host table's bus lane
+  and listened to for two cadences; otherwise it stays stored under the judge's reason. The floor and ceiling are min_lanes and max_lanes of the settings record lane_queue_limits where
   it holds them, else --min-lanes and --max-lanes, and the FILL line names which. Where that record holds
   queue_low_seconds, a pass whose stored lines are fewer than the lanes placed in that time prints QUEUE-LOW. A pass under the floor with nothing queued derives lines from the newest Linear snapshot through
   the queue backfill compute and stores those the queue's intake accepts; a count under the floor for two passes raises
@@ -37,6 +39,14 @@ handler:
   module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick
   class: HandlerLaneFillTick
   input_model: omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick.ModelLaneFillTickRequest
+
+# The pass's plan step: it holds a line declaring a test run while no pool host admits a test unit (OMN-28167), then
+# plans the queue. The node's own CLI builds it, as it builds HandlerLaneFillTick.
+in_process_handlers:
+  fill_lane_plan:
+    handler:
+      module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_fill_lane_plan
+      class: HandlerFillLanePlan
 
 # HandlerLaneFillTick takes the queue, the lane reader, the settings reader, the placer factory and the clock as
 # constructor parameters, so the pass runs through the node's own CLI (runtime_fill_tick), not handler_routing.

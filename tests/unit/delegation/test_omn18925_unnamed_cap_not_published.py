@@ -11,15 +11,26 @@ drives the workflow handler from a request to its inference intent.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 import pytest
+from omnibase_core.container import ModelONEXContainer
+from omnibase_core.models.delegation.wire import ModelRoutingIntent
 
+from omnimarket.handlers.routing.delegation_limits import output_timeout_ms
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest as ModelGenerationDelegationRequest,
+)
+from omnimarket.models.delegation.wire.model_token_limits import (
+    DELEGATION_DEFAULT_MAX_TOKENS,
+)
+from omnimarket.models.model_tenant_machine_model import (
+    OWN_MACHINE_ROUTE,
+    ModelTenantMachineModel,
 )
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     HandlerDelegationWorkflow,
@@ -29,6 +40,9 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_reque
 )
 from omnimarket.nodes.node_delegation_orchestrator.models.model_inference_intent import (
     ModelInferenceIntent,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
+    handler_routing_intent,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
@@ -99,3 +113,46 @@ def test_a_generation_request_keeps_a_limit_that_is_not_the_default() -> None:
 
     assert payload["max_tokens"] == 3000
     assert _provider_limit(payload) == 3000
+
+
+@pytest.mark.parametrize(
+    ("named", "held_to"),
+    [({}, DELEGATION_DEFAULT_MAX_TOKENS), ({"max_tokens": 3000}, 3000)],
+    ids=["no-limit-named", "limit-named"],
+)
+def test_a_generation_request_on_the_tenants_own_machine(
+    named: dict[str, int], held_to: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """That route has no limit of its own, so the request's limit is the budget."""
+    machine = ModelTenantMachineModel(runtime_id="edge-1", model="model-b")
+
+    class _Served:
+        async def machine_model(self, tenant_id: str) -> ModelTenantMachineModel:
+            return machine
+
+    async def served(container: object) -> _Served:
+        return _Served()
+
+    monkeypatch.setattr(
+        handler_routing_intent, "container_tenant_runtime_models", served
+    )
+    request = ModelDelegationRequest.model_validate(
+        _sent_by_generation(_generation_emission(**named))
+    ).model_copy(update={"tenant_id": "d562bf4a-a3f1-4016-8e33-7d4214f62fce"})
+    handler = HandlerDelegationWorkflow(workflows={})
+    (routing,) = handler.handle_delegation_request(request)
+    router = handler_routing_intent.HandlerRoutingIntent(ModelONEXContainer())
+    # Over the bus, where a field left off is written out as the record default.
+    decision = asyncio.run(
+        router.handle(ModelRoutingIntent.model_validate_json(routing.model_dump_json()))
+    )
+    (intent,) = [
+        e
+        for e in handler.handle_routing_decision(decision)
+        if isinstance(e, ModelInferenceIntent)
+    ]
+
+    assert decision.route == OWN_MACHINE_ROUTE
+    assert intent.max_tokens == held_to
+    assert decision.max_context_tokens == held_to
+    assert decision.timeout_ms == output_timeout_ms(held_to)

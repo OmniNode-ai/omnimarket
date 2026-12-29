@@ -897,7 +897,7 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/unit/delegation/test_omn18925_unnamed_cap_not_published.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn18925-unnamed-cap-deploy"
-    description: "Deploy-gate evidence: the published function generation request, read by the delegation workflow handler the runtime loads, is held to the route's limit and not to the record default. No topic, migration or image is added."
+    description: "Deploy-gate evidence: the published function generation request, read by the delegation workflow handler the runtime loads, is held to the route's limit and not to the record default. On a tenant's own machine, which has no limit of its own, it is held to the delegation default. No topic, migration or image is added."
     source: "manual"
     binds_ac: ["AC55"]
     execution_scope: "hosted_and_local"

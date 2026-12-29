@@ -12,9 +12,13 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from typing import Final
 
 from omnibase_core.container import ModelONEXContainer
-from omnibase_core.models.delegation.wire import ModelRoutingIntent
+from omnibase_core.models.delegation.wire import (
+    ModelDelegationRequest,
+    ModelRoutingIntent,
+)
 
 from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
     load_bifrost_delegation_config,
@@ -40,6 +44,9 @@ from omnimarket.inference.delegation_config_provenance import (
 from omnimarket.models.delegation.model_endpoint_load_snapshot import (
     ModelEndpointLoadSnapshot,
 )
+from omnimarket.models.delegation.wire.model_token_limits import (
+    DELEGATION_DEFAULT_MAX_TOKENS,
+)
 from omnimarket.models.model_tenant_machine_model import (
     OWN_MACHINE_AWAY_MARKER,
     ModelTenantMachineModel,
@@ -58,6 +65,11 @@ from omnimarket.nodes.node_delegation_routing_reducer.routing_intent_decider imp
 )
 from omnimarket.protocols.protocol_user_runtime_models import (
     ProtocolTenantServedModels,
+)
+
+#: What a request that names no output limit reads as (the request model's own default).
+_UNSET_REQUEST_MAX_TOKENS: Final[int] = int(
+    ModelDelegationRequest.model_fields["max_tokens"].default
 )
 
 
@@ -243,6 +255,24 @@ class HandlerRoutingIntent(RoutingIntentDecider):
                     update={"rationale": decision.rationale + said}
                 )
         return decision
+
+    def decide(
+        self,
+        intent: ModelRoutingIntent,
+        *,
+        tenant_machine: ModelTenantMachineModel | None = None,
+    ) -> ModelRoutingDecision:
+        """The decision, a request that names no output limit read as the delegation default (OMN-18925).
+
+        The tenant's own machine takes its budget from the request. The limit is read by value, because the routing
+        intent's bus hop writes the record default out.
+        """
+        if intent.payload.max_tokens == _UNSET_REQUEST_MAX_TOKENS:
+            payload = intent.payload.model_copy(
+                update={"max_tokens": DELEGATION_DEFAULT_MAX_TOKENS}
+            )
+            intent = intent.model_copy(update={"payload": payload})
+        return super().decide(intent, tenant_machine=tenant_machine)
 
     def _decide_shared(
         self,
