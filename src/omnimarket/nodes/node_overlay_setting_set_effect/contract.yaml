@@ -1704,6 +1704,11 @@ settable_settings:
     key: hosts.{name}.lab_tmp_root
     path: hosts/[name={name}]/lab_tmp_root
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28167: the directory the registry root's omni_worktrees resolves to on a lab host's data drive; the serve unit installer reads it from the host row.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.lab_worktree_root
+    path: hosts/[name={name}]/lab_worktree_root
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   - overlay_id: lab_hosts
     key: hosts.{name}.lab_cache_root
     path: hosts/[name={name}]/lab_cache_root
