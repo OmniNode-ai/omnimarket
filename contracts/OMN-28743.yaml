@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: OMN-28743
 title: "A program puts a model's answer into an existing file and changes no other byte"
 summary: >-
-  Checks for a pure node that puts types into a shared file, an open function into its file and a model's answer into
-  an open function. The node is not part of this change, so the checks are red until it is built. AC3, the replay of
-  the kept requests on a lab host by another worker, stays open and is not delivered here.
+  A pure node that puts types into a shared file, an open function into its file and a model's answer into an open
+  function, with the checks for it. AC3, the replay of the kept requests on a lab host by another worker, stays open
+  and is not delivered here. No second worker has checked a criterion yet.
 delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
@@ -45,4 +45,21 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_frame_place_compute -q --no-cov -n 0 -p no:randomly -k refused
+        cwd: .
+  - id: dod-omn28743-integration-proof
+    description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28743 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_frame_place_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28743-rule-edges
+    description: A statement or body on the closing line of a long header is refused, as not open or as no function.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_frame_place_compute/test_rule_edges.py -q --no-cov -n 0 -p no:randomly -k long_header
         cwd: .
