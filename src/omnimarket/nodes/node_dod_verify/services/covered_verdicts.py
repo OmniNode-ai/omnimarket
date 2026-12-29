@@ -9,10 +9,13 @@ so the consumer committed no faster than one verification per record.
 
 A hosted start command whose ticket and contract were verified to a DECIDED verdict inside the
 window is answered with that verdict. The answer keeps the record's own correlation_id and
-delegation_correlation_id, so the verdict still joins to the delegation run it judges. A verdict that
-is unresolved, or that holds a check that never evaluated for a cause other than its budget, is never
-kept: the next record verifies again. A verdict whose undecided checks only ran out of budget is kept,
-because the next record would spend the same budget on the same checks (OMN-27905).
+delegation_correlation_id, so the verdict still joins to the delegation run it judges.
+
+A verdict in which the dispatch budget deferred any check is kept, whatever else could not be
+evaluated, because the next record would spend the same budget on the same checks (OMN-27905). Such a
+verdict is never a pass, so answering from it cannot pass a ticket. Any other verdict that is
+unresolved, or that holds a check that never evaluated for a cause other than its own time limit, is
+never kept: the next record verifies again.
 
 The window is declared by the overlay (``DOD_VERIFY_COVERED_WINDOW_S``). There is NO code default: a
 runtime that does not declare a usable value verifies every record, as it did before.
@@ -51,7 +54,7 @@ _Key = tuple[str, str | None, str | None]
 def covered_window_s() -> float | None:
     """The declared window, from its typed settings, or None for an absent, malformed or non-positive value."""
     try:
-        value = float(ModelDodVerifyCoveredSettings().covered_window_s.strip())
+        value = float(ModelDodVerifyCoveredSettings().covered_window_s)
     except ValueError:
         return None
     return value if value > 0 else None
@@ -84,22 +87,23 @@ def _key(command: ModelDodVerifyStartCommand) -> _Key:
 
 
 def _is_reusable(state: ModelDodVerifyState) -> bool:
-    """Whether a repeat inside the window would reach the verdict this state holds.
+    """Whether a repeat inside the window is answered with the verdict this state holds.
 
-    A decided verdict is. So is one whose only undecided checks ran out of budget: the checks
-    run in a fixed order against the same contract, so the repeat spends the same budget on the
-    same checks and stops at the same place (OMN-27905: 536 of the 540 s start budget per record
-    of OMN-17427). An unresolved verdict is not kept, because the facts its run read are kept
-    for the next dispatch to resume from. Any other unverifiable cause names the host or an input,
-    which can change before the next record, so that record verifies again.
+    A verdict with a check the dispatch budget deferred is, whatever its other checks say: the
+    checks run in a fixed order against the same contract, so the repeat spends the same budget
+    and stops at the same place (OMN-27905). The handler never verifies such a run.
+
+    A decided verdict is. So is one whose only undecided checks ran out of their own time limit.
+    Any other unresolved verdict is not kept, because the facts its run read are kept for the next
+    dispatch to resume from. Any other unverifiable cause names the host or an input, which can
+    change before the next record, so that record verifies again.
     """
-    return (
+    return bool(state.budget_checks_not_run) or (
         state.status is not EnumDodVerifyStatus.UNRESOLVED
         and state.unresolved_cause is None
         and all(
-            check.unverifiable_cause is None
-            or check.unverifiable_cause
-            is EnumEvidenceUnverifiableCause.CHECK_BUDGET_EXCEEDED
+            check.unverifiable_cause
+            in (None, EnumEvidenceUnverifiableCause.CHECK_BUDGET_EXCEEDED)
             for check in state.checks
         )
     )

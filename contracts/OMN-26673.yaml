@@ -4,12 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-26673"
 title: "A queued lane outlives the job that sent it, the running count is the hosts' live processes, and every ended lane gets its TERMINAL"
 summary: >-
-  The fill job kept each lane's supervisor in its own pod, which ends after ten minutes, so of 40 lanes 28 finished with no
-  TERMINAL and 5 never started, while the fill counted their CLAIM rows as running. The queue now requires the supervisor on a lab host. The pass asks
-  every lab host for its live runs, counts those, and writes the TERMINAL of a claimed run that ended without one: the outcome the
-  lane stated, else died with its signal, worktree and branch, which the queue sends once more. The other criteria of the
-  ticket are not claimed here.
-delivers: ["AC6"]
+  This change delivers AC7: the queue plan gives a sent line back, without spending a send, when the host lane cap refused the
+  lane's start and the lane wrote no later CLAIM. The other criteria of the ticket are not claimed here; AC6 keeps the
+  evidence of the change that delivered it.
+delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,6 +17,11 @@ requirements:
     acceptance:
       - id: "AC6"
         statement: "AC6: a lane placed by the scheduled fill job stays running on its host after that job ends or is killed at its deadline, and the fill tick's running count does not include a claimed lane whose process is gone -- falsifier: a claimed lane of an ended fill job that has no process on its host and no TERMINAL, or a fill pass whose running count includes it"
+  - id: "req-omn26673-ac7"
+    statement: "a start the host lane cap refused is given back to the queue"
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: isolated: the queue plan gives a sent line back, without spending a send, when the newest STATUS row of its lane says the host lane cap refused the start (exit=76, code host_lane_cap) and no later CLAIM exists, and leaves a lane that failed after it ran as it is -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_cap_refused_line_given_back_omn26673.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -47,4 +50,24 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26673 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26673-cap-refused-given-back"
+    description: >-
+      A line whose start the host lane cap refused goes back once per refusal with no send spent; a lane that failed without
+      the cap, one with a later CLAIM and one with a newer STATUS row stay done. The given-back case fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_cap_refused_line_given_back_omn26673.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26673-cap-refused-deploy"
+    description: >-
+      Deploy-gate evidence: the plan step of the lane queue fill changes, and no topic, migration or image is added. Reads the
+      checked-out head.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'claimed=claimed - starts_said.unclaimed' src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py"
         cwd: "."

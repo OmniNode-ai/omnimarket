@@ -7,6 +7,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from omnibase_core.models.ticket.model_ticket_workflow_state import (
+    ModelTicketWorkflowState,
+)
+from omnibase_core.utils.util_ticket_workflow_persistence import (
+    update_description_with_workflow_state,
+)
 
 from omnimarket.models.model_ticket_contract_written import ticket_content_sha256
 from omnimarket.nodes.node_ticket_hand_edit_alarm_effect.handlers.store_ticket_hand_edit import (
@@ -291,3 +297,38 @@ def test_invalid_overlay_refuses(
 ) -> None:
     rig = make_rig(monkeypatch, tmp_path, settings={"check_interval_seconds": 0})
     assert rig.sweep().outcome is EnumTicketHandEditOutcome.REFUSED
+
+
+def _state_block() -> str:
+    """The block ticket-work keeps in a ticket, written by its own writer."""
+    state = ModelTicketWorkflowState(ticket_id="OMN-1", title="A ticket in work")
+    return update_description_with_workflow_state("", state).lstrip("\n")
+
+
+def test_a_ticket_work_state_block_raises_no_alarm(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A heading Contract over plain yaml is not by itself the standard contract."""
+    rig = make_rig(monkeypatch, tmp_path)
+    body = "Free text.\n\n" + _state_block()
+    assert "## Contract\n\n```yaml\n" in body
+    rig.reader.issues = issues_reply(("OMN-1", "A ticket in work", body, EDITED_AT))
+    result = rig.sweep()
+    assert result.issues_read == 1
+    assert rig.publisher.calls == []
+
+
+def test_a_ticket_with_both_blocks_raises_no_alarm(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The state block beside the standard block is not a second contract block."""
+    rig = make_rig(monkeypatch, tmp_path)
+    ticket, title, body = standard_ticket()
+    # Linear keeps only the language word of a fence info string.
+    stored = body.replace("```yaml onex-ticket-contract", "```yaml")
+    both = _state_block() + "\n" + stored
+    assert both.count("## Contract\n\n```yaml\n") == 2
+    rig.reader.issues = issues_reply((ticket, title, both, EDITED_AT))
+    result = rig.sweep()
+    assert result.issues_read == 1
+    assert rig.publisher.calls == []
