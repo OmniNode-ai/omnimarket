@@ -59,6 +59,16 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_probe_failed_twice i
 )
 
 
+class RolloutPodsUnreadableError(Exception):
+    """The cluster's pods could not be read; the message names the cause."""
+
+
+class ProtocolRolloutPodReader(Protocol):
+    def read_pods(self, kubectl_command: Sequence[str], timeout: float) -> str:
+        """``kubectl get pods --all-namespaces -o json``, or raise RolloutPodsUnreadableError."""
+        ...
+
+
 class ManifestUnreadableError(Exception):
     """The runtime's served manifest could not be read; the message names the cause."""
 
@@ -621,6 +631,7 @@ __all__ = [
     "ProtocolProjectionNewestReader",
     "ProtocolQueuedJobReader",
     "ProtocolRestartBoundSource",
+    "ProtocolRolloutPodReader",
     "ProtocolRouteLadderReader",
     "ProtocolRunRecordReader",
     "ProtocolRunRecordStore",
@@ -634,6 +645,7 @@ __all__ = [
     "ReceiptMalformedError",
     "ReceiptSurfaceUnreadableError",
     "RestartBoundsUnreadableError",
+    "RolloutPodsUnreadableError",
     "RouteLadderUnreadableError",
     "RunRecordUnreadableError",
     "RunRecordUnwritableError",
