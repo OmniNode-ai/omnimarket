@@ -109,7 +109,7 @@ steps:
   - id: worker_spawn
     node: node_pr_landing_worker_lease_effect
     command_topic: onex.cmd.omnimarket.pr-landing-worker-lease-requested.v1
-    role: replaces the controller's dispatch_worker and companion_rebuild steps (spawn_worker, _spawn_lease, preflight_resume); refuses a deferred, claim-refused or head-moved start, writes the brief and the lease through the lease store and starts the worker detached on a pool host; the companion rebuild request and its acknowledgement as a typed operation
+    role: replaces the controller's dispatch_worker and companion_rebuild steps (spawn_worker, _spawn_lease, preflight_resume); refuses a deferred, claim-refused or head-moved start, sends no worker to a target the request shows without a clone of the repository, writes the brief and the lease through the lease store and starts the worker detached on a pool host; the companion rebuild request and its acknowledgement as a typed operation
   - id: escalation_plan
     node: node_pr_landing_escalation_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-escalation-plan-requested.v1

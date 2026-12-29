@@ -21,6 +21,12 @@ description: >
   rechecking its creation day, label and project (OMN-21723). A create under a parent does the
   same clear.
 
+dependencies:
+  - name: omnimarket.nodes.node_sprint_closer_effect
+    dependency_type: internal
+    description: "a create carries the requirement_report operation's reading of the filed description; it refuses nothing."
+    required: false
+
 handler_routing:
   routing_strategy: operation_match
   handlers:
@@ -59,10 +65,10 @@ descriptor:
 inputs:
   operation:
     type: str
-    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria, replace_criterion, remove_criterion, search or list_comments"
+    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria, replace_criterion, remove_criterion, search, list_comments or read_first_text"
     required: false
     default: "create"
-    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "replace_criterion", "remove_criterion", "search", "list_comments"]
+    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "replace_criterion", "remove_criterion", "search", "list_comments", "read_first_text"]
   title:
     type: str
     description: "Ticket title (create)"
@@ -197,6 +203,9 @@ inputs:
     required: false
 
 outputs:
+  requirement_report:
+    type: object
+    description: "create: what the ticket closer reads in the filed description, or that the reader was unavailable"
   status:
     type: str
     description: "created | read | searched | commented | transitioned | project_cleared | project_repaired | listed | dry_run | error"

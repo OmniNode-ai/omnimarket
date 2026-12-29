@@ -43,6 +43,7 @@ from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationBackendKind,
     EnumDelegationBackendSurface,
 )
+from omnimarket.models.model_answer_limit_facts import ANSWER_LIMIT_WIRE_KEYS
 from omnimarket.models.model_harness_backend_call import (
     ModelHarnessAttemptRecord,
     ModelHarnessBackendCallRequest,
@@ -113,6 +114,7 @@ def _history_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
         "failure_reasons": list(attempt.gate_reasons),
         "tokens_in": attempt.tokens_in,
         "tokens_out": attempt.tokens_out,
+        **attempt.model_dump(mode="json", include=set(ANSWER_LIMIT_WIRE_KEYS)),
     }
 
 
@@ -136,6 +138,7 @@ def _attempt_row(attempt: ModelHarnessAttemptRecord) -> dict[str, object]:
         "cost_usd": float(attempt.cost_usd) if attempt.cost_usd is not None else 0.0,
         "failure_class": attempt.exit_cause if failed else None,
         "error_message": _cause(attempt) if failed else "",
+        **attempt.model_dump(mode="json", include=set(ANSWER_LIMIT_WIRE_KEYS)),
     }
 
 
@@ -151,6 +154,7 @@ def terminal_from_result(result: ModelHarnessBackendCallResult) -> dict[str, obj
         "escalation_history": [_history_row(a) for a in result.attempts],
         "attempts_count": len(result.attempts),
         "attempts": [_attempt_row(a) for a in result.attempts],
+        **result.model_dump(mode="json", include=set(ANSWER_LIMIT_WIRE_KEYS)),
     }
     if not result.ok:
         if not result.attempts:

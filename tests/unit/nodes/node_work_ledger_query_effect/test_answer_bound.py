@@ -56,6 +56,11 @@ RECORDED_ANSWER_BYTES = 73_000_000
 NOW = datetime(2026, 11, 6, 9, 30, tzinfo=UTC)
 LANES = 3_000
 ROW_BODY_CHARS = 12_000
+#: The window that covers the golden fixture's rows, which are older than the recorded case.
+FIXTURE_WINDOW: dict[str, object] = {
+    "since": datetime(2026, 9, 15, tzinfo=UTC),
+    "now": datetime(2026, 10, 2, tzinfo=UTC),
+}
 
 
 def recorded_case_records() -> tuple[ModelWorkLedgerRowRecord, ...]:
@@ -100,6 +105,8 @@ def _newest_per_lane(**fields: object) -> ModelWorkLedgerQueryRequest:
             "correlation_id": uuid4(),
             "query": EnumWorkLedgerQueryKind.NEWEST_PER_LANE,
             "now": NOW,
+            # a read with no start is refused as the whole record (OMN-26609)
+            "since": NOW - timedelta(days=1),
             **fields,
         }
     )
@@ -118,8 +125,8 @@ def _record_bytes(result: ModelWorkLedgerQueryResult) -> int:
 
 def test_golden_newest_per_lane_honours_its_limit() -> None:
     reader = FakeReader(fixture_records())
-    everything = _node(reader).handle(_newest_per_lane())
-    limited = _node(reader).handle(_newest_per_lane(limit=3))
+    everything = _node(reader).handle(_newest_per_lane(**FIXTURE_WINDOW))
+    limited = _node(reader).handle(_newest_per_lane(limit=3, **FIXTURE_WINDOW))
     assert everything.matched == 7
     assert limited.matched == 7
     assert len(limited.rows) == 3
@@ -178,7 +185,9 @@ def test_golden_rows_query_over_the_bound_is_refused_too(
 
 
 def test_golden_a_small_answer_is_untouched() -> None:
-    result = _node(FakeReader(fixture_records())).handle(_newest_per_lane())
+    result = _node(FakeReader(fixture_records())).handle(
+        _newest_per_lane(**FIXTURE_WINDOW)
+    )
     assert result.status == "ok"
     assert result.refusal is None
     assert len(result.rows) == 7
@@ -255,7 +264,7 @@ def test_error_a_refusal_cannot_claim_to_be_retryable() -> None:
 
 def test_error_a_database_error_is_still_an_error_not_a_refusal() -> None:
     reader = FakeReader(fixture_records(), RuntimeError("database offline"))
-    result = _node(reader).handle(_newest_per_lane())
+    result = _node(reader).handle(_newest_per_lane(**FIXTURE_WINDOW))
     assert result.status == "error"
     assert result.refusal is None
     assert result.error == "RuntimeError: database offline"

@@ -30,7 +30,7 @@ import click
 import yaml
 
 from omnimarket.handlers import metering_task_words as words
-from omnimarket.handlers.cli_failure import fail
+from omnimarket.handlers.cli_failure import fail, say
 from omnimarket.handlers.cli_identity_failure import fail_identity
 from omnimarket.handlers.metering_window import window_bounds
 from omnimarket.handlers.shown_values import shown_money, shown_time, times_shown
@@ -84,11 +84,10 @@ def render_text(summary: ModelMeteringSummary, db_path: Path) -> str:
     lines: list[str] = []
     window = summary.window
     start = shown_time(window.start) if window.start else "(all time)"
-    lines.append(f"Local delegation metering — window {window.label}")
+    lines.append(say("metering_title", window=window.label))
     lines.append(f"  from {start}")
     lines.append(f"  to   {shown_time(window.end)}")
-    lines.append(f"  source {db_path}")
-    lines.append("")
+    lines.append(f"  source {db_path}\n")
 
     lines.append(f"Runs                 {summary.runs_total:,}")
     lines.append(f"  fully measured     {summary.runs_measured:,}")
@@ -119,10 +118,7 @@ def render_text(summary: ModelMeteringSummary, db_path: Path) -> str:
             f"{base.source} v{base.pricing_manifest_version}"
         )
     else:
-        lines.append(
-            "  baseline           BASELINE_UNRESOLVED — the baseline model is not "
-            "in the pricing manifest, so no savings figure is computed"
-        )
+        lines.append(say("metering_no_baseline"))
     lines.append(
         f"  measured over      {summary.runs_measured:,} of {_runs(summary.runs_total)}"
     )

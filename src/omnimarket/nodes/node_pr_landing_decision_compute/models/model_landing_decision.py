@@ -118,8 +118,12 @@ BRIEF_INSTRUCTIONS: Final[dict[EnumLandingBriefClass, str]] = {
         "push or rerun."
     ),
     EnumLandingBriefClass.BEHIND: (
-        "This head is behind its base and the controller's update-branch did not "
-        "make it current. Bring the branch up to date with its base and push."
+        "This head is behind its base and the controller could not make it "
+        "current. Where the landing branch requires the head up to date, "
+        "bring the branch up to date with its base and push. Otherwise never merge "
+        "the base unless there is a conflict or a failed check of this head reads "
+        "success at the base tip after this head's failure; rerun the failed jobs "
+        "and keep the head, because a base merge voids the head's Lab line."
     ),
     EnumLandingBriefClass.CONFLICT_MECHANICAL: (
         "This head conflicts with its base. Merge the base into the head, never "

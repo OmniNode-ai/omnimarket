@@ -34,8 +34,9 @@ rows:
   status: partial
   nodes: [node_pr_landing_github_effect, node_pr_landing_strict_plan_compute]
   gap: >-
-    the effect arms auto-merge or enqueues at the head; the controller merges at the head directly and first applies the
-    memoized merge refusal, the lab-line hold, the criteria hold and the strict-base deferral, which no node does
+    the effect merges a mergeable PR at its head or enqueues it, and merge_row of its handlers/ghops_rows.py reads the
+    result as this row; the memoized merge refusal, the criteria hold and the strict-base deferral are not applied before
+    that write
 - kind: update_branch
   controller_step: perform (update_branch branch, strict-base slot, deferred update release), pipeline_merges
   effect: github_write

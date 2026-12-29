@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+from omnimarket.nodes.node_tray_sales.models.model_tray_sales import (
+    ModelTraySalesRequest,
+    TrayEvent,
+    TrayState,
+    TrayStep,
+)
+
+
+class HandlerTraySales:
+    """Handler of the node; it keeps nothing between calls."""
+
+    def handle(
+        self,
+        request: ModelTraySalesRequest,
+    ) -> TrayStep:
+        return apply(
+            state=request.state,
+            event=request.event,
+        )
+
+
+def apply(
+    state: TrayState,
+    event: TrayEvent,
+) -> TrayStep:
+    """A "sell" moves the amount from stock to sold and is refused when the stock is smaller.
+    A "fill" adds the amount to stock. A negative amount or another kind is refused.
+    A refusal leaves the state.
+    """
+    raise NotImplementedError
