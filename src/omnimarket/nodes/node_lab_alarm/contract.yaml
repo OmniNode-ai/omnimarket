@@ -56,6 +56,10 @@ description: >
   inactive for a missing unit too) and a state that cannot be read are INDETERMINATE, never ALARM and never OK.
   The verdict is handed to the alarm delivery when the overlay's alarm_delivery block turns it on.
 
+  With a cluster_api lab record the dev-tag-heartbeat condition also reads the workloads of old_build_watch
+  (OMN-27397): one whose running build is older than the declared age breaches under the subject build:<name>
+  on the same persistence streak, and one that cannot be read makes a run with no alarm INDETERMINATE.
+
   The dev-image-stale condition (HandlerOnexDevImageStale, verb dev-image-stale, OMN-27647) reads, through
   the overlay's host_command, the image tag and declared replicas of the dev runtime workloads, the registry's
   tags and the newest dev merge time. A registry tag newer than the oldest running tag, past the overlay's
@@ -570,6 +574,10 @@ endpoints:
     path: /projection/{exposure}
     method: GET
     description: "Read-only: the newest page of the delegation decisions exposure from the projection API."
+  cluster_deployments:
+    path: /apis/apps/v1/namespaces/{namespace}/deployments
+    method: GET
+    description: "Read-only: the Deployments of a namespace of the old-build watch, from the cluster API."
 
 # The reading the delegation queue-wait condition's pick-up share is taken from (OMN-19132 AC8): node_projection_delegation's
 # decisions exposure, which holds queue_wait_ms of every machine's runs. Its bounds are settings, never values here.
@@ -747,3 +755,13 @@ rollout_no_room_bounds:
 house_route_bounds:
   stderr_detail_chars: 200
   alarm_detail_chars: 300
+
+# The old-build watch of the dev-tag-heartbeat condition (OMN-27397): the workloads the lab rollout does not move, judged by
+# the age of the build they run. Read when the overlay's lab_record names a cluster_api; each namespace needs a right to list
+# its Deployments, and one that cannot be listed reads INDETERMINATE.
+old_build_watch:
+  # A running build older than this breaches, counted from the build time its tag names.
+  max_age_seconds: 172800
+  workloads:
+    - {subject: hook-forward, namespace: lab-mac-jobs, deployment: hook-forward}
+    - {subject: lane-mirror, namespace: lab-mac-jobs, deployment: lane-mirror-capacity-a}
