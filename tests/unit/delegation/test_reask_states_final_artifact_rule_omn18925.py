@@ -28,6 +28,9 @@ from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_w
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
 )
+from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_result import (
+    ModelDelegationFailed,
+)
 from omnimarket.nodes.node_delegation_orchestrator.models.model_inference_intent import (
     ModelInferenceIntent,
 )
@@ -37,8 +40,18 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_inference_respon
 from omnimarket.nodes.node_delegation_orchestrator.models.model_quality_gate_intent import (
     ModelQualityGateIntent,
 )
+from omnimarket.nodes.node_delegation_orchestrator.models.model_routing_intent import (
+    ModelRoutingIntent,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate_intent import (
     HandlerQualityGateIntent,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_result import (
+    ModelQualityGateResult,
+    ModelQualityRuleEvaluation,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
+    resolve_task_class_dod_checks,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
@@ -271,3 +284,120 @@ async def test_reask_states_each_declared_rule(case: _RuleCase) -> None:
     assert added == f"\n\n{_declared_directive(case.rule)}"
     for marker in _ANSWER_MARKERS:
         assert marker not in _outbound(second).lower()
+
+
+_CI_SOURCE = Path(__file__).parents[2] / "fixtures/delegation/omn18300/ci_source.txt"
+
+
+@pytest.mark.asyncio
+async def test_second_model_on_the_same_floor_ends_the_run_beside_a_stated_limit() -> (
+    None
+):
+    # A limit a re-ask states is recorded with the floor rules. It is not a
+    # floor rule, so it must not make two identical floor failures look
+    # different.
+    prompt = _CI_SOURCE.read_text(encoding="utf-8") + "Answer in at most 2 sentences."
+    deterministic, heuristic = resolve_task_class_dod_checks("reasoning", prompt)
+    cid = uuid4()
+    handler = HandlerDelegationWorkflow()
+    await handler.handle(
+        ModelDelegationRequest(
+            prompt=prompt,
+            task_type="reasoning",
+            correlation_id=cid,
+            emitted_at=datetime.now(UTC),
+        )
+    )
+
+    async def ask(model: str) -> list[object]:
+        await handler.handle(
+            _routing_decision(cid, model).model_copy(
+                update={
+                    "task_type": "reasoning",
+                    "selected_model": model,
+                    "dod_deterministic": deterministic,
+                    "dod_heuristic": heuristic,
+                }
+            )
+        )
+        gate_intent = next(
+            e
+            for e in await handler.handle(
+                ModelInferenceResponseData(
+                    correlation_id=cid,
+                    content="### ANSWER\n" + " ".join([_SENTENCE] * 3),
+                    model_used=model,
+                    latency_ms=50,
+                )
+            )
+            if isinstance(e, ModelQualityGateIntent)
+        )
+        return list(
+            await handler.handle(HandlerQualityGateIntent().handle(gate_intent))
+        )
+
+    first = await ask("first-model")
+    assert any(isinstance(e, ModelRoutingIntent) for e in first)
+    (attempt,) = handler._workflows[cid].escalation_history
+    assert attempt.deterministic_failure_rules == (
+        "required_input_content",
+        "within_sentence_limit",
+    )
+
+    second = await ask("second-model")
+    assert not any(isinstance(e, ModelRoutingIntent) for e in second)
+    (failed,) = [e for e in second if isinstance(e, ModelDelegationFailed)]
+    assert failed.terminal_failure_reason == "repeated_deterministic_floor"
+    assert "failed_rules=required_input_content" in failed.failure_reason
+    assert "within_" not in failed.failure_reason
+
+
+@pytest.mark.asyncio
+async def test_only_a_blocking_failed_rule_with_a_directive_is_recorded() -> None:
+    cid = uuid4()
+    handler = HandlerDelegationWorkflow()
+    await handler.handle(
+        ModelDelegationRequest(
+            prompt="Summarize the harbor report in at most 2 sentences.",
+            task_type="summarization",
+            correlation_id=cid,
+            emitted_at=datetime.now(UTC),
+        )
+    )
+    await handler.handle(
+        _routing_decision(cid, "first").model_copy(
+            update={"task_type": "summarization", "dod_deterministic": ()}
+        )
+    )
+    await handler.handle(
+        ModelInferenceResponseData(
+            correlation_id=cid,
+            content="### ANSWER\n" + _SENTENCE,
+            model_used="test-model",
+            latency_ms=50,
+        )
+    )
+    await handler.handle(
+        ModelQualityGateResult(
+            correlation_id=cid,
+            passed=False,
+            quality_score=0.2,
+            fail_category="fail_heuristic",
+            failure_reasons=("refused",),
+            fallback_recommended=True,
+            rule_evaluations=tuple(
+                ModelQualityRuleEvaluation(
+                    rule=rule, enforcement=enforcement, passed=passed
+                )
+                for rule, enforcement, passed in (
+                    ("within_sentence_limit", "blocking", False),
+                    ("within_word_limit", "scored", False),
+                    ("final_artifact_only", "blocking", True),
+                    ("no_refusal", "blocking", False),
+                )
+            ),
+        )
+    )
+
+    (attempt,) = handler._workflows[cid].escalation_history
+    assert attempt.deterministic_failure_rules == ("within_sentence_limit",)

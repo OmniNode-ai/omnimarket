@@ -8,15 +8,12 @@ other ``onex setup`` test modules in this folder request them by name.
 
 from __future__ import annotations
 
-import os
-import subprocess
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from omnibase_core.models.event_bus.model_run_node_hosted import ModelRunNodeHosted
 
-from tests.shipped_stack_guard import ShippedStackGuard
+from tests.shipped_stack_guard import shipped_stack_guard
 from tests.unit.nodes.node_onex_setup_effect.test_onex_setup_model_step import (
     home,
     recorder,
@@ -27,7 +24,14 @@ from tests.unit.nodes.node_onex_setup_effect.tui_parts import (
     tasks_begin_at_once,
 )
 
-__all__ = ["home", "monkeypatch", "recorder", "server", "tasks_begin_at_once"]
+__all__ = [
+    "home",
+    "monkeypatch",
+    "recorder",
+    "server",
+    "shipped_stack_guard",
+    "tasks_begin_at_once",
+]
 
 
 def _delivery_not_required(node_id: str, state_root: Path) -> None:
@@ -136,29 +140,6 @@ def _a_person_is_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli_tui, "signed_in_account", lambda: "person@example.test")
     # Tests run as the beta install, the one that asks for a sign-in.
     monkeypatch.setattr(cli_tui, "sign_in_required", lambda: True, raising=False)
-
-
-@pytest.fixture(autouse=True)
-def shipped_stack_guard(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[ShippedStackGuard]:
-    """No test here starts or changes the shipped stack on the machine that runs it
-    (OMN-26620). A test that asks is refused and fails: it must fake compose
-    (``cli_stack.run_compose``). Another PATH does not take the guard away."""
-    guard = ShippedStackGuard(tmp_path_factory.mktemp("stack-guard"))
-    guard.write()
-    monkeypatch.setenv("PATH", guard.before(os.environ["PATH"]))
-    monkeypatch.setattr(
-        subprocess.Popen,
-        "__init__",
-        guard.before_the_real_ones(subprocess.Popen.__init__),
-    )
-    yield guard
-    refused = guard.take_refusals()
-    assert not refused, (
-        "this test asked docker to start or change the shipped onex-self-hosted stack; "
-        f"fake cli_stack.run_compose in it: {refused}"
-    )
 
 
 def pytest_collection_modifyitems(

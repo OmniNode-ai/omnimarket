@@ -4,6 +4,7 @@ title: The hourly check's new goal-check compute and its facts and record effect
 summary: Three new nodes the hourly check needs, each ported from the retired throughput_tick.py with golden, error-chain and parity tests on 20 recorded ticks of the script's own code. node_throughput_goal_check_compute is the goal check (goal_tick_fold), node_throughput_tick_facts_effect is the facts read and node_throughput_tick_record_effect is the heartbeat, open-count, repo-status and goal-record writes.
 is_seam_ticket: false
 interface_change: false
+delivers: [AC2]
 requirements:
 - id: req-omn23734-three-nodes
   statement: The hourly check's goal check, facts read and record step each exist as a node whose output equals the script's on 20 recorded ticks.
@@ -40,6 +41,9 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest src/omnimarket/nodes/node_throughput_tick_facts_effect src/omnimarket/nodes/node_throughput_tick_record_effect -q --no-cov -n 0 -p no:randomly -k parity
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_throughput_tick_facts_effect/tests/test_tick_facts_parity.py::test_the_parity_reads_see_no_host_overlay_root -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23734-ac3-hosted-proxy
   description: 'hosted proxy for AC3: the facts effect node suite passes here; the live run on the Mac runtime compared with the same minute''s script read is still to be taken and named on the ticket.'

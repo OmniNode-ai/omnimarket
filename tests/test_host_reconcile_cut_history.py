@@ -508,8 +508,12 @@ def plant(
     real = shutil.which("git")
     ran = tmp_path / "second.ran"
     script = tmp_path / "second.sh"
+    # Claimed before the action: a fetch of the action that comes back to this
+    # script records that and stops, so it can never start processes without end.
     script.write_text(
         f'#!/bin/sh\n[ -e "{ran}" ] && exit 0\n'
+        f'mkdir "{tmp_path}/second.claim" 2>/dev/null || '
+        f'{{ : >"{tmp_path}/second.again"; exit 0; }}\n'
         f'PATH="{Path(str(real)).parent}:$PATH"\n'
         "unset GIT_DIR GIT_PROTOCOL\n"
         f'{action} >"{tmp_path}/second.log" 2>&1\necho $? >"{ran}"\n'
@@ -556,8 +560,9 @@ def test_reconcile_restores_cut_history_while_another_process_writes(
             clone=clone,
             tree=trees[0],
             # Its own upload-pack, so the planted one is not run from inside itself.
-            fetch=f'git -C "{clone}" -c remote.origin.uploadpack=git-upload-pack '
-            "fetch --quiet",
+            # The option, not ``-c remote.origin.uploadpack``: Git keeps the first
+            # configured value, which is the planted one.
+            fetch=f'git -C "{clone}" fetch --quiet --upload-pack=git-upload-pack',
         ),
     )
     monkeypatch.setattr(_ReconcilePass, "plan_owner", lambda *_: None)
@@ -567,6 +572,9 @@ def test_reconcile_restores_cut_history_while_another_process_writes(
     reconcile.restore_cut_history(["omnimarket"])
 
     assert ran.read_text().strip() == "0", (tmp_path / "second.log").read_text()
+    assert not (tmp_path / "second.again").exists(), (
+        "the second process's own fetch came back to the planted script"
+    )
     if other == "branch":
         assert run_git(clone, "rev-parse", "made-meanwhile")
     elif other == "commit":

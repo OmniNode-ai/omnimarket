@@ -23,8 +23,9 @@ runtime_profiles: [effects]
 
 description: >
   Refuses a new node in the wrong shape: a compute or reducer node that does outside work or reads a clock, a reducer
-  that sends a command, an orchestrator that declares state_io or does outside work itself, and a node whose kind
-  cannot be read. The breaks that existed when the check was installed are in one shrink-only list per rule.
+  that sends a command, an orchestrator that declares state_io or does outside work itself, a node whose kind
+  cannot be read, and a node with a subscribed and a published topic that declares no golden case or no error case.
+  The breaks that existed when the check was installed are in one shrink-only list per rule.
 
 handler:
   module: omnimarket.nodes.node_shape_ratchet_effect.handlers.handler_shape_ratchet
@@ -87,6 +88,7 @@ config:
       orchestrator_state_io: node_shape_orchestrator_state_io_ratchet.yaml
       orchestrator_outside_work: node_shape_orchestrator_outside_work_ratchet.yaml
       node_kind_unreadable: node_shape_node_kind_unreadable_ratchet.yaml
+      scenario_debt: node_shape_scenario_debt_ratchet.yaml
     # An orchestrator is judged for outside work and not for reading a clock.
     orchestrator_excluded_rules: [clock]
     # False hits, fixed in the check and never listed: a name that only describes a type, a result or a failure does no
