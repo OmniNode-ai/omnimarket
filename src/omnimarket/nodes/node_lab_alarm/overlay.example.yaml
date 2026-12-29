@@ -244,6 +244,13 @@ k3s_datastore:
 node_unreachable:
   kubectl_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n, example-kubectl]
   timeout_seconds: 30
+# The rollout-no-room condition (OMN-28116). Needed by the rollout-no-room verbs only. Every pod of the cluster is listed; a
+# pod of a Deployment unschedulable for longer than unschedulable_bound_seconds is an ALARM naming the Deployment and the
+# resource the scheduler reports short. The episode ends when the pod is placed.
+rollout_no_room:
+  kubectl_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n, example-kubectl]
+  unschedulable_bound_seconds: 600
+  timeout_seconds: 30
 # The deployment-not-ready condition (OMN-28596). Needed by the deployment-not-ready verbs only. Every Deployment of
 # each listed namespace is read; list every lab namespace to watch, a customer's included. The bound is not here: it is
 # max_not_ready_seconds of the settings store's record node_lab_alarm_deployment_not_ready.
@@ -506,6 +513,22 @@ condition_schedules:
   node-unreachable:
     unit_name: example-lab-alarm-node-unreachable
     launchd_label: example.lab-alarm-node-unreachable
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 900
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  rollout-no-room:
+    unit_name: example-lab-alarm-rollout-no-room
+    launchd_label: example.lab-alarm-rollout-no-room
     state_directory: .onex_state/lab-alarm
     interval_seconds: 900
     timeout_seconds: 120
