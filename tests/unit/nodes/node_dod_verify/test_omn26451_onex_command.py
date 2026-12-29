@@ -233,3 +233,47 @@ def test_a_command_that_is_not_installed_still_fails() -> None:
     ok, message = _run("onex --help && omn26451-command-that-is-not-installed")
     assert not ok, message
     assert "omn26451-command-that-is-not-installed" in message
+
+
+def test_a_rewritten_lab_work_check_still_gets_the_bus_lane(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rewritten command is still read as an ``onex lab-work`` check."""
+    verifier = _script(
+        tmp_path / "verifier" / "python", 'echo "$ONEX_LAB_WORK_BUS_LANE $*"'
+    )
+    monkeypatch.setattr(f"{_COLLECTOR}.sys.executable", str(verifier))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.delenv("ONEX_LAB_WORK_BUS_LANE", raising=False)
+    monkeypatch.delenv("ONEX_DOD_VERIFY_SCM_BUS_LANE", raising=False)
+    ok, message = _run(f"onex lab-work run | grep -x 'dev {_CLI} lab-work run'")
+    assert ok, message
+
+
+def test_a_relative_path_is_read_from_the_directory_of_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path))
+    _script(tmp_path / "tools" / "onex", 'echo "tools $*"')
+    ok, message = EvidenceCollector()._run_command_check(
+        {
+            "check_type": "command",
+            "check_value": "env -i PATH=tools:/usr/bin:/bin onex q | grep -x 'tools q'",
+            "cwd": str(tmp_path),
+        },
+        "OMN-26451",
+    )
+    assert ok, message
+
+
+def test_no_directory_is_added_where_no_script_is_beside_the_interpreter() -> None:
+    assert _handled("onex q").staged_path == "/nonexistent"
+
+
+def test_an_installed_onex_is_not_overtaken_by_the_one_beside_the_interpreter(
+    tmp_path: Path,
+) -> None:
+    installed = _script(tmp_path / "installed" / "onex", "true").parent
+    beside = _script(tmp_path / "venv" / "onex", "true").parent
+    result = _handled("onex q", str(installed), interpreter=str(beside / "python3"))
+    assert result.staged_path == str(installed)
