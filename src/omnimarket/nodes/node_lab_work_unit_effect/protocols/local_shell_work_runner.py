@@ -73,6 +73,7 @@ class _TestRunBudgetSetting(BaseModel):
 
 class _TestRunConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
+    uv_python_install_dir: str
     pytest_addopts: str
     file_entry_budget_setting: _TestRunBudgetSetting
     budget_poll_seconds: float
@@ -416,6 +417,11 @@ class LocalShellLabWorkExecutor:
         *,
         file_entry_budget: int | None = None,
     ) -> ModelLabWorkUnitReceipt:
+        # Imported here: the handler's package imports this module.
+        from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect import (
+            HandlerLabWorkUnitEffect,
+        )
+
         env = _env()
         tmp_dir = (
             self._root
@@ -431,10 +437,6 @@ class LocalShellLabWorkExecutor:
         tree.parent.mkdir(parents=True, exist_ok=True)
         canonical_tags_failure = ""
         process: subprocess.Popen[bytes] | None = None  # set once it has started
-        # Imported here: the handler's package imports this module.
-        from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect import (
-            HandlerLabWorkUnitEffect,
-        )
 
         def receipt(
             status: EnumLabWorkUnitStatus,
@@ -571,10 +573,9 @@ class LocalShellLabWorkExecutor:
                 f"{env.get('PYTEST_ADDOPTS', '')} {test_run.pytest_addopts}".strip()
             )
             env.update(
-                LAB_WORK_UNIT_ID=request.work_unit_id,
-                LAB_WORK_SHA=request.commit_sha,
-                LAB_WORK_REPO=request.repo,
-                LAB_WORK_LANE=request.lane,
+                HandlerLabWorkUnitEffect.unit_environment(
+                    request, test_run.uv_python_install_dir
+                )
             )
             if request.code_draft is not None:
                 for seed in request.code_draft.seed_files:

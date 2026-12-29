@@ -6,12 +6,14 @@ through the real runner on a local repository, and for one that does not."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fcntl
 import json
 import os
 import subprocess
 import sys
 import uuid
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -684,3 +686,34 @@ def test_the_callers_own_timeout_stays_unknown(asked: int | None) -> None:
             assert got.output_facts is None
         else:
             assert counts(got)[0] == "unknown"
+
+
+def test_a_shared_cache_writes_its_worktrees_only_under_its_lock(
+    origin: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, sha = origin
+    runs = executor(root)
+    held: list[bool] = []
+    seen: dict[str, bool] = {}
+    real_lock, real_git = runs._cache_setup_lock, runs._git
+
+    @contextlib.contextmanager
+    def lock(bare: Path) -> Iterator[None]:
+        with real_lock(bare):
+            held.append(True)
+            try:
+                yield
+            finally:
+                held.pop()
+
+    def git(*args: str, **kwargs: Any) -> Any:
+        if "worktree" in args:
+            seen[args[args.index("worktree") + 1]] = bool(held)
+        return real_git(*args, **kwargs)
+
+    monkeypatch.setattr(runs, "_cache_setup_lock", lock)
+    monkeypatch.setattr(runs, "_git", git)
+
+    runs.run(unit(sha), "h1")
+
+    assert seen == {"add": True, "prune": True}
