@@ -10,7 +10,8 @@ summary: >-
   AC4 is a reading of a version 2 job on a lab host after the launch text calls the command.
   AC6 adds the must-fail control: an added evidence item that passes on the merge base is NOT-READY.
   AC7 runs the criteria-drift judge against the live ticket, so the drift the hand-off refuses is named before the push.
-delivers: ["AC7"]
+  AC14 replays added evidence in an empty home with the variables the contract lists, at the head and on the base.
+delivers: ["AC14"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -31,6 +32,8 @@ requirements:
         statement: "AC6: an evidence item the change adds whose tests pass on the merge base answers NOT-READY naming the item -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k passes_at_base`"
       - id: "AC7"
         statement: "AC7: a change whose contract would be refused for criteria drift at hand-off answers NOT-READY from the hand-over check before the push, naming the labels -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k criteria_drift_before_push`"
+      - id: "AC14"
+        statement: "AC14: isolated: the hand-over check replays evidence with a fresh empty home directory and without lab settings, as the evidence job runs it -- falsifier: uv run pytest tests/nodes/node_rsd_handover_check_effect/test_clean_home_replay_omn28204.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -92,6 +95,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect -q --no-cov -p no:randomly -k criteria_drift_before_push"
+        cwd: "."
+  - id: "dod-omn28204-clean-home-replay"
+    description: >-
+      Added evidence that needs the job's home or settings answers NOT-READY, at the head and on the merge base.
+    source: "manual"
+    binds_ac: ["AC14"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect/test_clean_home_replay_omn28204.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28204-integration-proof"
     description: >-
