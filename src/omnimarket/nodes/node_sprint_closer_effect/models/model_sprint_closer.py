@@ -20,6 +20,7 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
     UNBOUND_LABEL,
     ModelRecordedRunAnswer,
 )
+from omnimarket.models.model_linear_snapshot import ModelLinearSnapshot
 from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.readings_owed import ModelReadingOwed
 
@@ -299,6 +300,77 @@ class ModelEligibility(BaseModel):
     lab_holds: tuple[ModelLabReadingHold, ...] = ()
 
 
+class EnumLeftOutReason(StrEnum):
+    """Why a ticket of the hourly list is not read by a run; the first that applies is counted."""
+
+    NO_MERGED_CHANGE = "no_merged_change"
+    NO_LABELLED_REQUIREMENT = "no_labelled_requirement"
+    REQUIREMENT_NOT_JUDGEABLE = "requirement_not_judgeable"
+    OPEN_CHILDREN = "open_children"
+
+
+class ModelTicketChoice(BaseModel):
+    """The tickets a run takes from the list, and the rest counted by reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_ids: tuple[str, ...] = ()
+    listed: int = Field(default=0, ge=0, description="Tickets on the list.")
+    left_out: dict[EnumLeftOutReason, int] = Field(default_factory=dict)
+
+
+class ModelTicketSelection(ModelTicketChoice):
+    """A choice with the time of the list it was made from, or why the list was not used."""
+
+    list_read_at: str | None = None
+    list_unread: str | None = None
+
+
+class ModelSprintCloserTicketListSettings(BaseModel):
+    """The ``sprint_closer_ticket_list`` record of the settings store."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_list_max_age_s: int = Field(
+        ge=1, description="Seconds since the tickets of the list were last read well."
+    )
+
+
+class ModelTicketListReadRequest(BaseModel):
+    """Which folder holds the hourly ticket list."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    folder: str = Field(min_length=1)
+
+
+class ModelTicketListRead(BaseModel):
+    """The list and the instant it is judged by, or why it was not used: exactly one of the two."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    snapshot: ModelLinearSnapshot | None = None
+    written_at: str | None = None
+    unread: str | None = None
+
+    @model_validator(mode="after")
+    def _one_of_list_or_reason(self) -> ModelTicketListRead:
+        if (self.snapshot is None) == (self.unread is None):
+            raise ValueError("a read holds a list or the reason there is none")
+        if (self.snapshot is None) != (self.written_at is None):
+            raise ValueError("a list and its write time come together")
+        return self
+
+
+class ModelTicketChoiceRequest(BaseModel):
+    """The list and the number each ticket is sorted by (the lower is read first)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    snapshot: ModelLinearSnapshot
+    read_numbers: dict[str, int] = Field(default_factory=dict)
+
+
 class ModelSprintCloserExclusions(BaseModel):
     """The ``sprint_closer_exclusions`` overlay: the tickets the closer never sets Done.
 
@@ -448,7 +520,14 @@ class ModelSprintCloserPlan(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    project_id: str
+    @model_validator(mode="before")
+    @classmethod
+    def _without_the_retired_project(cls, data: object) -> object:
+        """A schedule or a run recorded before OMN-28333 carries ``project_id``; it is dropped and never read."""
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k != "project_id"}
+        return data
+
     owner_assignees: tuple[str, ...]
     actor: str
     dry_run: bool = True
@@ -465,12 +544,9 @@ class ModelSprintCloserPlan(BaseModel):
     )
 
 
-class ModelSprintCloserTicketList(BaseModel):
+class ModelSprintCloserTicketList(ModelTicketSelection):
     """The list activity's answer: the tickets in reading order and the worker's limits for reading them."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    ticket_ids: tuple[str, ...]
     batch_width: int = Field(ge=1, description="Tickets read at once.")
     publish_max_attempts: int | None = Field(
         default=None,
@@ -505,6 +581,12 @@ class ModelSprintCloserRunResult(BaseModel):
     not_reached: tuple[str, ...] = Field(
         default=(),
         description="Tickets not started before the run budget ran out; the next run reads them after the unread ones.",
+    )
+    listed: int = Field(default=0, description="Tickets on the list the run read.")
+    left_out: dict[EnumLeftOutReason, int] = Field(default_factory=dict)
+    list_read_at: str | None = None
+    list_unread: str | None = Field(
+        default=None, description="Why the list was not used; no ticket was read."
     )
     readings_owed: tuple[ModelReadingOwed, ...] = Field(
         default=(),

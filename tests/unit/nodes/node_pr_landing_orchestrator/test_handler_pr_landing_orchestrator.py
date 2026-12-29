@@ -38,9 +38,6 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models import (
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
     PrLandingOrchestratorConfig,
 )
-from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.outbox import (
-    companion_command_id,
-)
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     InMemoryPrLandingRowStore,
     PrLandingCasExhaustedError,
@@ -50,9 +47,6 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store impor
 from omnimarket.nodes.node_pr_landing_orchestrator.state_codec import StateIoCodec
 from omnimarket.nodes.node_pr_landing_reducer.handlers.handler_pr_landing_reducer import (
     HandlerPrLandingReducer,
-)
-from omnimarket.nodes.node_pr_lifecycle_fix_effect.models.model_fix_command import (
-    ModelPrLifecycleFixCommand,
 )
 from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.enum_head_check_verdict import (
     EnumHeadCheckVerdict,
@@ -79,11 +73,7 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
 
 pytestmark = pytest.mark.unit
 
-# The checks path: this repo needs no companion, so evaluation reads the checks.
-ENFORCE = PrLandingOrchestratorConfig(
-    github_mode=EnumPrLandingGithubMode.ENFORCE,
-    companion_exempt_repos=frozenset({REPO}),
-)
+ENFORCE = PrLandingOrchestratorConfig(github_mode=EnumPrLandingGithubMode.ENFORCE)
 
 
 def _handler(
@@ -353,9 +343,7 @@ async def test_a_withheld_arm_is_never_queued_and_clears_armed() -> None:
 
 
 async def test_dry_run_mutations_are_marked_dry_run() -> None:
-    handler, _store = _handler(
-        config=PrLandingOrchestratorConfig(companion_exempt_repos=frozenset({REPO}))
-    )
+    handler, _store = _handler(config=PrLandingOrchestratorConfig())
     head_read = await _to_checks_pending(handler)
     arm = only_request(await handler.handle(answer(head_read)))
     assert arm.mode is EnumPrLandingGithubMode.DRY_RUN
@@ -410,29 +398,6 @@ async def test_real_red_pages_an_agent_once_per_head_and_reason() -> None:
     assert len(row.agent_needed_sent) == 1
 
 
-# ------------------------------------------------------------------ companion
-
-
-async def test_a_companion_derive_goes_to_the_producer_with_a_uuid_command_id() -> None:
-    handler, store = _handler(
-        config=PrLandingOrchestratorConfig(github_mode=EnumPrLandingGithubMode.ENFORCE)
-    )
-    read = only_request(await handler.handle(prompt()))
-    emitted = await handler.handle(answer(read, pr_state=pr_fact()))
-    commands = [e for e in emitted if isinstance(e, ModelPrLifecycleFixCommand)]
-    assert len(commands) == 1
-    command = commands[0]
-    assert command.op.value == "derive"
-    row = await _row(store)
-    assert row.landing is not None
-    assert row.landing.state is EnumPrLandingState.COMPANION_PENDING
-    # F5: the producer answers with this id, derived from the row's command id.
-    assert row.landing.companion.command_id is not None
-    assert command.correlation_id == companion_command_id(
-        KEY, row.landing.companion.command_id
-    )
-
-
 # ------------------------------------------------------- compare-and-set, F8
 
 
@@ -483,26 +448,3 @@ async def test_the_state_io_payload_round_trips_and_exposes_the_indexed_keys() -
 
 def test_t0_is_timezone_aware() -> None:
     assert T0.tzinfo is not None
-
-
-async def test_a_bound_expiry_in_companion_pending_pages_stalled_once() -> None:
-    """AC3: COMPANION_PENDING past its 30-minute bound: one agent-needed, stalled."""
-    handler, store = _handler(
-        config=PrLandingOrchestratorConfig(github_mode=EnumPrLandingGithubMode.ENFORCE)
-    )
-    read = only_request(await handler.handle(prompt()))
-    await handler.handle(answer(read, pr_state=pr_fact()))
-    row = await _row(store)
-    assert row.landing is not None
-    assert row.landing.state is EnumPrLandingState.COMPANION_PENDING
-    early = await handler.handle(reconcile(later(29), tick="t0"))
-    assert [e for e in early if isinstance(e, ModelPrLandingAgentNeeded)] == []
-    await handler.handle(answer(only_request(early), not_modified=True))
-    emitted = await handler.handle(reconcile(later(31), tick="t1"))
-    agents = [e for e in emitted if isinstance(e, ModelPrLandingAgentNeeded)]
-    assert [(a.reason, a.from_state) for a in agents] == [
-        (EnumPrLandingAgentReason.STALLED, EnumPrLandingState.COMPANION_PENDING)
-    ]
-    await handler.handle(answer(only_request(emitted), not_modified=True))
-    again = await handler.handle(reconcile(later(33), tick="t2"))
-    assert [e for e in again if isinstance(e, ModelPrLandingAgentNeeded)] == []

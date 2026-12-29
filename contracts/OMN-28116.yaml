@@ -20,6 +20,12 @@ context:
         proposed_by: "lane=q-labfloor-sitederive-1615c"
         accepted_by: "landing-L68894"
         accepted_at: "2026-12-22T19:52:47Z"
+    dod-omn28116-ac31-rollout-no-room:
+      - label: "AC31"
+        criterion_hash: "fc9b7b81a3ea453b6f3e96bda8d1cb7da4c559b11279228368cb8bd000ec25fc"
+        proposed_by: "lane=q-norooom28116b-1525"
+        accepted_by: "lane=q-rd9420-0750"
+        accepted_at: "2026-12-29T08:05:27Z"
 requirements:
   - id: "req-omn28116-ac3"
     statement: "queued lines each reach a running worker because a pass ends before its deadline"
@@ -101,6 +107,11 @@ requirements:
     acceptance:
       - id: "AC27"
         statement: "AC27: a fill pass reads the umbrella ticket set from the settings store once and uses that one value for every line it looks at, so a later read the store does not answer cannot end the pass -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_umbrella_read_once_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac31"
+    statement: "a rollout that finds no room on any node is not silent"
+    acceptance:
+      - id: "AC31"
+        statement: "AC31: isolated: a rollout that finds no room on any node raises a lab alarm that names the deployment and the resource that is short -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_rollout_no_room_omn28116.py -q fails at the merge base"
   - id: "req-omn28116-ac33"
     statement: "the declared lab apply refuses an unknown word before it runs, and a dry run runs nothing"
     acceptance:
@@ -343,6 +354,28 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac22 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_step_deadline_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac31-rollout-no-room"
+    description: >-
+      A Deployment pod unschedulable past the overlay's bound raises one alarm naming the Deployment and the resource the
+      scheduler reports short, a placed pod ends the episode, and an unread pod list is INDETERMINATE, never OK. The test
+      file fails at the merge base, where the condition does not exist.
+    source: "manual"
+    binds_ac: ["AC31"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_rollout_no_room_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac31-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the rollout-no-room test file runs through the lab work unit. The Lab line carries
+      the reading of the live pod list.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac31 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_rollout_no_room_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28116-ac33-unknown-word"
     description: >-

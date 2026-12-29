@@ -10,6 +10,9 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.node_host_drain_effect.handlers.handler_drain_lane_stores import (
+    HandlerDrainLaneStores,
+)
 from omnimarket.nodes.node_host_drain_effect.overlay import (
     EXAMPLE_OVERLAY,
     ModelHostDrainOverlay,
@@ -35,7 +38,10 @@ def test_runner_stop_verb_refuses_when_the_overlay_declares_none(
     overlay = ModelHostDrainOverlay.model_validate(_drain_only())
     assert (
         run(
-            ["runner-stop", "--runner", "example-runner-1"], overlay=overlay, environ={}
+            lane_stores=HandlerDrainLaneStores(),
+            argv=["runner-stop", "--runner", "example-runner-1"],
+            overlay=overlay,
+            environ={},
         )
         == 3
     )
@@ -47,7 +53,10 @@ def test_drain_status_line_verb_prints_the_line_not_json(
 ) -> None:
     overlay = ModelHostDrainOverlay.model_validate(_drain_only())
     code = run(
-        ["status", "--host", "example-host-a", "--line"], overlay=overlay, environ={}
+        lane_stores=HandlerDrainLaneStores(),
+        argv=["status", "--host", "example-host-a", "--line"],
+        overlay=overlay,
+        environ={},
     )
     out = capsys.readouterr().out.strip()
     # The example overlay's host read command does not exist on this host: the count is unreadable, never zero.
@@ -62,7 +71,10 @@ def test_a_refused_drain_prints_its_code_and_detail_as_the_line(
 ) -> None:
     overlay = ModelHostDrainOverlay.model_validate(_drain_only())
     code = run(
-        ["drain", "--host", "no-such-host", "--line"], overlay=overlay, environ={}
+        lane_stores=HandlerDrainLaneStores(),
+        argv=["drain", "--host", "no-such-host", "--line"],
+        overlay=overlay,
+        environ={},
     )
     out = capsys.readouterr().out.strip()
     assert code == 1

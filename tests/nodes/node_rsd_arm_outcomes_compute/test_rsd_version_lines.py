@@ -365,20 +365,31 @@ def _tick(
 
 
 def _append_command(tmp_path: Path, exit_code: int = 0) -> dict[str, str]:
-    """A stand-in for the bus append command: keeps what it was given and answers one receipt."""
+    """A stand-in for the bus append command: keeps what it was given and answers one receipt.
+
+    The receipt carries the request id the command was given; exit 65 is a refusal and says so."""
     script = tmp_path / "append.py"
+    receipt = {
+        "status": "refused" if exit_code == 65 else "accepted",
+        "exit_code": exit_code,
+        "message": "a stand-in answer",
+        "ledger_lines": [],
+        "ledger_host": "a-ledger-host",
+        "duration_ms": 1,
+    }
     script.write_text(
         "import json, pathlib, sys\n"
         f"kept = pathlib.Path({str(tmp_path / 'appended.jsonl')!r})\n"
         "with kept.open('a') as held:\n"
         "    held.write(json.dumps({'argv': sys.argv[1:], 'rows': sys.stdin.read()}) + '\\n')\n"
-        "print(json.dumps({'status': 'accepted'}))\n"
+        "asked = sys.argv[sys.argv.index('--request-id') + 1]\n"
+        f"print(json.dumps({receipt!r} | {{'request_id': asked}}))\n"
         f"sys.exit({exit_code})\n",
         encoding="utf-8",
     )
     return {
         "ONEX_LEDGER_BUS_APPEND_COMMAND": shlex.join([sys.executable, str(script)]),
-        "ONEX_HOST_NAME": "a-host",
+        "ONEX_LEDGER_HOST_NAME": "a-host",
     }
 
 
@@ -409,22 +420,19 @@ def test_handover_answers_reach_one_status_row_after_a_passing_tick(
     assert isinstance(argv, list)
     assert argv[argv.index("--lane") + 1] == "rsd-arm-outcomes"
     assert argv[argv.index("--host") + 1] == "a-host"
-    assert "rsd versions row written" in capsys.readouterr().err
+    assert "accepted" in capsys.readouterr().err
     assert "rsd versions row" not in printed
 
 
-def test_handover_answers_row_needs_a_declared_command_and_keeps_the_exit_code(
+def test_handover_answers_row_not_delivered_ends_the_tick_as_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     code, _ = _tick(tmp_path, monkeypatch, {})
-    assert code == 0
-    assert (
-        "rsd versions row not written: ONEX_LEDGER_BUS_APPEND_COMMAND is not set"
-        in capsys.readouterr().err
-    )
+    assert code == 1
+    assert "no_command" in capsys.readouterr().err
     code, _ = _tick(tmp_path, monkeypatch, _append_command(tmp_path, 65))
-    assert code == 0
-    assert "rsd versions row not written: append refused" in capsys.readouterr().err
+    assert code == 1
+    assert "refused" in capsys.readouterr().err
 
 
 def test_handover_answers_row_is_not_written_by_a_failed_run(
@@ -433,3 +441,222 @@ def test_handover_answers_row_is_not_written_by_a_failed_run(
     code, _ = _tick(tmp_path, monkeypatch, _append_command(tmp_path), loader_code=69)
     assert code != 0
     assert _appended(tmp_path) == []
+
+
+# --- the job reduction binds a closing row to its own start (OMN-28582) -------------------------
+
+START = datetime(2026, 12, 22, tzinfo=UTC)
+
+
+def _at(minutes: int) -> str:
+    return f"{START + timedelta(minutes=minutes):%Y-%m-%dT%H:%M:%SZ}"
+
+
+def _start(minutes: int, ticket: int = 4501, extra: str = "") -> str:
+    return (
+        f"{_at(minutes)} | CLAIM | lane=one | ticket=OMN-{ticket} | rsd=2{extra} | work"
+    )
+
+
+def _close(minutes: int, *cells: str, ticket: str = "ticket=OMN-4501") -> str:
+    held = " | ".join(c for c in (ticket, *cells) if c)
+    return f"{_at(minutes)} | TERMINAL | lane=one | {held} | outcome=done | done"
+
+
+def _named(minutes: int, key: str = "closes-CLAIM") -> str:
+    return f"{key}={_at(minutes)}"
+
+
+def _refusals(result: ModelRsdArmOutcomesResult) -> dict[str, int]:
+    return {c.reason.value: c.count for c in result.closing_refusals}
+
+
+def _two_two(result: ModelRsdArmOutcomesResult) -> str:
+    return _line(result, "rsd=2 ")
+
+
+def test_a_stale_reference_leaves_the_other_open_start_alone() -> None:
+    late = ("pr=omnimarket#9", "rsd-check=READY")
+    rows = [
+        _start(0),
+        _start(10),
+        _close(20, _named(0)),
+        _close(60, _named(0), *late),
+    ]
+    result = _run(rows, [])
+    line = _two_two(result)
+    assert "jobs=2 open_jobs=1 " in line
+    assert "ready_prs=0 " in line
+    assert "job_min=20.0 " in line
+    assert _refusals(result) == {"already-closed": 1}
+
+
+def test_a_stale_reference_delivered_twice_counts_once() -> None:
+    end = _close(20, _named(0), "req=aaaa")
+    result = _run([_start(0), _start(10), end, end], [])
+    assert "open_jobs=1 " in _two_two(result)
+    assert "job_min=20.0 " in _two_two(result)
+    assert _refusals(result) == {}
+    assert result.closed_by_name == 1
+
+
+@pytest.mark.parametrize(
+    ("cells", "reason"),
+    [
+        ((f"closes-CLAIM={_at(5)}",), "unknown-claim"),
+        (("closes-CLAIM=latest",), "unknown-claim"),
+        (("closes-CLAIM=",), "blank-name"),
+        ((f"closes-CLAIM={_at(0)}", f"closes-claim={_at(10)}"), "two-names"),
+        ((f"closes-CLAIM={_at(0)}", f"closes-CLAIM={_at(10)}"), "two-names"),
+        ((f"closes-CLAIM={_at(90)}",), "future-claim"),
+        (("closes-CLAIM=2026-09-01T00:00:00Z",), "not-observed"),
+        ((f"closes-CLAIM={_at(0)} lane=another",), "unknown-claim"),
+        (("closes=latest",), "unknown-claim"),
+        (("closes=",), "blank-name"),
+        ((f"closes={_at(0)}", f"closes-CLAIM={_at(10)}"), "two-names"),
+        ((f"closes={_at(0)}", f"closes-claim={_at(10)}"), "two-names"),
+    ],
+)
+def test_an_unknown_reference_closes_nothing_and_is_counted(
+    cells: tuple[str, ...], reason: str
+) -> None:
+    result = _run([_start(0), _start(10), _close(20, *cells)], [])
+    assert "jobs=2 open_jobs=2 " in _two_two(result)
+    assert "job_min=0.0 " in _two_two(result)
+    assert _refusals(result) == {reason: 1}
+    (unmatched,) = result.unmatched_closing_rows
+    assert unmatched.ref == f"{_at(20)} row=3"
+    assert any(f"reason={reason} " in line for line in result.lines)
+
+
+def test_an_unknown_reference_between_two_starts_of_one_instant_is_ambiguous() -> None:
+    rows = [_start(0), _start(0, extra=" | host=b"), _close(20, _named(0))]
+    result = _run(rows, [])
+    assert "jobs=2 open_jobs=2 " in _two_two(result)
+    assert _refusals(result) == {"ambiguous-claim": 1}
+
+
+def test_an_unknown_reference_of_another_run_closes_nothing() -> None:
+    rows = [_start(0, extra=" | run=r1"), _close(20, _named(0), "run=r2")]
+    result = _run(rows, [])
+    assert "open_jobs=1 " in _two_two(result)
+    assert _refusals(result) == {"run-mismatch": 1}
+
+
+def test_a_wrong_ticket_closes_nothing() -> None:
+    rows = [
+        _start(0),
+        _start(10),
+        _close(20, _named(0), "pr=omnimarket#9", ticket="ticket=OMN-4999"),
+    ]
+    result = _run(rows, [])
+    assert "open_jobs=2 " in _two_two(result)
+    assert "job_min=0.0 " in _two_two(result)
+    assert _refusals(result) == {"wrong-ticket": 1}
+
+
+def test_the_exact_claim_a_name_points_at_closes_and_the_newer_stays_open() -> None:
+    rows = [_start(0), _start(10), _close(20, _named(0, "closes-claim"))]
+    result = _run(rows, [])
+    assert "jobs=2 open_jobs=1 " in _two_two(result)
+    assert "job_min=20.0 " in _two_two(result)
+    assert (result.closed_by_name, result.closed_unnamed) == (1, 0)
+
+
+def test_the_exact_claim_a_bare_closes_cell_names_closes_and_the_newer_stays_open() -> (
+    None
+):
+    rows = [_start(0), _start(10), _close(20, _named(0, "closes"))]
+    result = _run(rows, [])
+    assert "jobs=2 open_jobs=1 " in _two_two(result)
+    assert "job_min=20.0 " in _two_two(result)
+    assert (result.closed_by_name, result.closed_unnamed) == (1, 0)
+
+
+@pytest.mark.parametrize("key", ["closes-CLAIM", "closes-claim"])
+def test_the_exact_claim_named_by_two_spellings_closes_once(key: str) -> None:
+    rows = [_start(0), _start(10), _close(20, _named(0, "closes"), _named(0, key))]
+    result = _run(rows, [])
+    assert "jobs=2 open_jobs=1 " in _two_two(result)
+    assert "job_min=20.0 " in _two_two(result)
+    assert _refusals(result) == {}
+    assert result.closed_by_name == 1
+
+
+def test_a_stale_reference_in_a_bare_closes_cell_leaves_the_other_open_start_alone() -> (
+    None
+):
+    named = _named(0, "closes")
+    late = ("pr=omnimarket#9", "rsd-check=READY")
+    rows = [_start(0), _start(10), _close(20, named), _close(60, named, *late)]
+    result = _run(rows, [])
+    line = _two_two(result)
+    assert "jobs=2 open_jobs=1 " in line
+    assert "ready_prs=0 " in line
+    assert "job_min=20.0 " in line
+    assert _refusals(result) == {"already-closed": 1}
+
+
+def test_the_exact_claim_supplies_the_ticket_a_named_end_lacks() -> None:
+    result = _run([_start(0), _start(10), _close(20, _named(0), ticket="")], [])
+    assert "job_min=20.0 " in _two_two(result)
+    assert result.closed_by_name == 1
+
+
+def test_an_unstamped_end_takes_the_newest_open_start_of_its_lane_and_ticket() -> None:
+    rows = [_start(0), _start(5), _start(10, ticket=4502), _close(20)]
+    result = _run(rows, [])
+    assert "jobs=3 open_jobs=2 " in _two_two(result)
+    assert "job_min=15.0 " in _two_two(result)
+    assert (result.closed_by_name, result.closed_unnamed) == (0, 1)
+
+
+def test_an_unstamped_end_with_every_start_closed_closes_nothing() -> None:
+    late = ("pr=omnimarket#9", "rsd-check=READY")
+    result = _run([_start(0), _close(20), _close(60, *late)], [])
+    line = _two_two(result)
+    assert "jobs=1 open_jobs=0 " in line
+    assert "ready_prs=0 " in line
+    assert "job_min=20.0 " in line
+    assert _refusals(result) == {"no-open-claim": 1}
+
+
+def test_an_unstamped_end_takes_the_later_row_of_two_starts_at_one_instant() -> None:
+    later = f"{_at(0)} | CLAIM | lane=one | ticket=OMN-4501 | rsd=1.1 | work"
+    result = _run([_start(0), later, _close(20)], [])
+    assert "job_min=20.0 " in _line(result, "rsd=1.1 ")
+    assert "job_min=0.0 " in _two_two(result)
+
+
+@pytest.mark.parametrize(
+    ("ticket", "reason"),
+    [
+        ("", "no-ticket"),
+        ("ticket=OMN-4999", "no-open-claim"),
+        ("tickets=OMN-4999,OMN-4998", "no-open-claim"),
+    ],
+)
+def test_an_unstamped_end_without_a_start_of_its_ticket_closes_nothing(
+    ticket: str, reason: str
+) -> None:
+    result = _run([_start(0), _close(20, ticket=ticket)], [])
+    assert "open_jobs=1 " in _two_two(result)
+    assert _refusals(result) == {reason: 1}
+
+
+def test_an_unstamped_end_of_several_tickets_is_not_read_by_its_first() -> None:
+    rows = [_start(0), _close(20, ticket="tickets=OMN-4999,OMN-4501")]
+    result = _run(rows, [])
+    assert "open_jobs=0 " in _two_two(result)
+
+
+def test_an_unknown_reference_uses_up_no_start() -> None:
+    rows = [
+        _start(0),
+        _start(10),
+        _close(20, "closes-CLAIM=latest"),
+        _close(30, _named(10)),
+    ]
+    result = _run(rows, [])
+    assert "open_jobs=1 " in _two_two(result)
+    assert "job_min=20.0 " in _two_two(result)
