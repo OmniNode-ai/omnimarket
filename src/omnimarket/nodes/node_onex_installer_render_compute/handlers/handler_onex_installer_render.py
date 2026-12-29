@@ -682,7 +682,7 @@ valid_version() {
 
 # The version of this package uv already has, or nothing.
 installed_version() {
-    { "$1" tool list 2>/dev/null </dev/null || true; } | awk -v want="$ONEX_PACKAGE" '
+    { "$1" tool list 2>>"${LOG:-/dev/null}" </dev/null || true; } | awk -v want="$ONEX_PACKAGE" '
         $1 == want { sub(/^v/, "", $2); print $2; exit }'
 }
 
@@ -754,7 +754,7 @@ check_conflicts() {
         if [ ! -e "$path" ] && [ ! -L "$path" ]; then
             continue
         fi
-        owner="$("$UV" tool list 2>/dev/null </dev/null | awk -v want="- $name" '
+        owner="$("$UV" tool list 2>>"${LOG:-/dev/null}" </dev/null | awk -v want="- $name" '
             /^- / { if ($0 == want) { print tool; exit } ; next }
             NF { tool = $1 }')"
         if [ "$owner" = "$ONEX_PACKAGE" ]; then
