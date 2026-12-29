@@ -1768,6 +1768,13 @@ settable_settings:
     document_model: "omnimarket.handlers.delegation_eval_read_binding:ModelDelegationEvalSources"
     # The store may hold no record of this overlay yet: the first set creates it from this document, validated by the model above.
     first_document: {}
+  # OMN-17541: the reference to the database the lane refresh tick reads its receipts from; a name, never a URL.
+  - overlay_id: node_lane_mirror_refresh_scheduled_effect
+    loader_asserted: false
+    key: read_database_ref
+    path: read_database_ref
+    document_model: "omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lane_read_binding_setting:ModelLaneReadBindingSetting"
+    first_document: {}
   # OMN-21344: the code budget overlay (per-class call budgets, sizing rules, local input ceilings). The packaged routing ladder takes each
   # local rung's input window from its ``input_ceilings`` and the delegation request path reads it from the store only, so a store with no
   # record of this overlay drops every local rung (tier ``local`` empty) and a placed backend naming ``local-coder`` is refused (OMN-19215).
