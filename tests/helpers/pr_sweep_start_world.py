@@ -158,6 +158,15 @@ class _ArmGate:
         return EnumArmDecision.ARM
 
 
+class _Evidence:
+    """The read of a change's own checks before arming: every one passes."""
+
+    async def verify_fix_landed(
+        self, repo: str, pr_number: int, ticket_id: str | None = None
+    ) -> Any:
+        return SimpleNamespace(verified=True, reason="")
+
+
 class _Merge:
     def __init__(self, arms: Arms) -> None:
         self._arms = arms
@@ -234,6 +243,7 @@ def recording_orchestrator(arms: Arms) -> type:
                 triage=_Triage(),
                 reducer=_Reducer(),
                 arm_gate=_ArmGate(),
+                pr_evidence_readback=_Evidence(),
                 merge=_Merge(arms),
                 fix=_Fix(arms),
                 prune=_Prune(arms),
