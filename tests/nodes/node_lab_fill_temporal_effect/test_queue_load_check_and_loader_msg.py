@@ -199,19 +199,20 @@ def test_queue_load_check_refuses_a_public_lab_host_line_with_the_loads_text_and
     door: _Door, capsys: pytest.CaptureFixture[str]
 ) -> None:
     text = _line("q-lab", f"run the proof on {HOST}") + _line("q-ok")
-    door.monkeypatch.setattr(door.store, "compare_and_set", _no_write)
+    # Only this patch is undone below; monkeypatch.undo() would also drop the settings conftest.py gives.
+    with door.monkeypatch.context() as check_only:
+        check_only.setattr(door.store, "compare_and_set", _no_write)
 
-    assert door.load(text, "--check") == fill.EXIT_LINE_REFUSED
+        assert door.load(text, "--check") == fill.EXIT_LINE_REFUSED
 
-    checked = _answer(capsys)
-    assert door.rows == []
-    assert door.queue.rows() == {}
-    assert door.queue.document("q-lab") is None
-    assert door.queue.document("q-ok") is None
-    assert (checked["check"], checked["added"], checked["stored"]) == (True, 0, 0)
-    assert checked["passed_names"] == ["q-ok"]
-    assert checked["refused_names"] == ["q-lab"]
-    door.monkeypatch.undo()
+        checked = _answer(capsys)
+        assert door.rows == []
+        assert door.queue.rows() == {}
+        assert door.queue.document("q-lab") is None
+        assert door.queue.document("q-ok") is None
+        assert (checked["check"], checked["added"], checked["stored"]) == (True, 0, 0)
+        assert checked["passed_names"] == ["q-ok"]
+        assert checked["refused_names"] == ["q-lab"]
 
     # The control: the load of the same file refuses the same line with the same text.
     real = _Door(door.monkeypatch, door.root / "loaded")
