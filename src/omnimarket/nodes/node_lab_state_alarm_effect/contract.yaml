@@ -45,6 +45,17 @@ handler_routing:
       input_model: omnimarket.models.floor_17a.ModelCanaryInput
       output_model: omnimarket.models.floor_17a.ModelCanaryVerdict
 
+# The declared model servers the alarm watches (OMN-28118): every endpoint of the endpoint registry, and every local
+# endpoint delegation routing declares.
+# One that gives no HTTP answer to its health check within probe_timeout_s, or answers at or above
+# not_serving_from_status, is NOT WORKING and raises this alarm. The scheduled lab-state alarm asks on each of its runs,
+# at the interval its own overlay declares.
+model_server_alarm:
+  probe_timeout_s: 10
+  not_serving_from_status: 500
+  verdict_max_age_s: 900
+  default_health_check_path: /health
+
 # The lab-surface check (OMN-28118): no topic feeds this node; another node calls its handler in its own process.
 lab_proof_surface:
   runs_by: schedule

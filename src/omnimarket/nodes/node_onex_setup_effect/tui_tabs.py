@@ -732,13 +732,6 @@ _TOKEN_CODE_LINE = re.compile(
     r" and enter the code \S+|Or open https?://\S+"
 )
 _TOKEN_WAIT_LINE = "Waiting for you to approve the sign-in..."
-# What `settings_view` says during a switch: the first is shown as written, the
-# second ends in the server's raw reason and gets plain words instead.
-_SIGNED_OUT_LINE = re.compile(
-    r"Signed out of [\w. -]+?"
-    r" (\([^\s()]+@[^\s()]+\) first|on this machine; it is not available)\."
-)
-_UNCONFIRMED_LINE = "The server-side sign-out could not be confirmed:"
 
 
 class _GateLook(NamedTuple):

@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28655
+title: "A checked model of the stored state of the test overflow"
+summary: >-
+  A TLA+ model of the questions, the day count and the host load the overflow reducer will store, committed with its
+  configurations, its broken versions, its witnesses and the recorded checker results. No product code.
+delivers: [AC6]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28655-state-model:
+      - label: AC6
+        criterion_hash: "6227fc13d83350d340a097caaf4a57f326e9093b3420ef200d2a1ca56d564c39"
+        proposed_by: "lane=q-overflowmodel-0725"
+        accepted_by: "lane=q-overflowmodelreader-0935"
+        accepted_at: "2026-12-28T11:12:07Z"
+requirements:
+  - id: req-omn28655-state-model
+    statement: The stored state of the test overflow has a checked model that can be run again.
+    acceptance:
+      - id: AC6
+        statement: "AC6: a checked model of the overflow's stored state, committed with its results, covers up to three questions under one shared day limit with repeated and late messages, lost answers, a decision that became old, a changed setting and a question that is pruned and asked again, and shows at most one counted start for a question and never more reservations than the day limit; each broken version named in the model gives its counterexample"
+evidence_requirements:
+  - kind: tests
+    description: Check the recorded model results against the committed model, configurations and checker digest.
+    command: uv run --frozen pytest tests/formal -q -k ci_overflow_state_model
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28655-state-model
+    description: >-
+      The committed results belong to the committed models, configurations and checker; the design passes every
+      property and each broken version fails the property named for it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/formal -q -k ci_overflow_state_model
+        cwd: .

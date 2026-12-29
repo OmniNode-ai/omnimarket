@@ -12,6 +12,8 @@ from __future__ import annotations
 import importlib
 import io
 import json
+import shlex
+import sys
 from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
@@ -82,6 +84,24 @@ def _fake_loader(calls: list[list[str]], code: int = 0) -> Any:
     return loader
 
 
+def _accepting_stand_in(tmp_path: Path) -> dict[str, str]:
+    """The whole environment of a run: an append command that accepts under the id it was asked with, and a host name."""
+    script = tmp_path / "accepting_append.py"
+    script.write_text(
+        "import json, sys\n"
+        "sys.stdin.read()\n"
+        "asked = sys.argv[sys.argv.index('--request-id') + 1]\n"
+        "print(json.dumps({'request_id': asked, 'status': 'accepted', 'exit_code': 0,\n"
+        "    'message': 'appended', 'ledger_lines': [], 'ledger_host': 'a-ledger-host',\n"
+        "    'duration_ms': 1}))\n",
+        encoding="utf-8",
+    )
+    return {
+        "ONEX_LEDGER_BUS_APPEND_COMMAND": shlex.join([sys.executable, str(script)]),
+        "ONEX_LEDGER_HOST_NAME": "a-host",
+    }
+
+
 def _run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -102,6 +122,7 @@ def _run(
             str(tmp_path / "state"),
         ],
         stdout=out,
+        environ=_accepting_stand_in(tmp_path),
     )
     return code, out.getvalue()
 

@@ -221,7 +221,8 @@ def test_an_unreadable_overlay_is_a_refusal_exit_2_without_a_traceback(
     monkeypatch.setenv("ONEX_HOST_RETENTION_OVERLAY", str(tmp_path / "absent.yaml"))
     monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
     assert main([]) == 2
-    line = _line(capsys)
+    # The pass's line comes first; the folder read's own line follows it.
+    line = json.loads(capsys.readouterr().out.splitlines()[0])
     assert line["status"] == "refused"
     assert "unreadable" in str(line["refusals"])
 

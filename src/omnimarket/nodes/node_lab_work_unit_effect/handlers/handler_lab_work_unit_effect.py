@@ -40,6 +40,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import pwd
 import socket
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -197,6 +199,24 @@ class HandlerLabWorkUnitEffect:
     @property
     def host_name(self) -> str:
         return self._host
+
+    @staticmethod
+    def unit_environment(
+        request: ModelLabWorkUnitRequest, uv_python_install_dir: str
+    ) -> dict[str, str]:
+        """Host-owned values applied after the command's environment assignments."""
+        if not uv_python_install_dir.strip():
+            raise ValueError("uv_python_install_dir must name a directory")
+        # HOME can be temporary. Resolve the account's path, including any
+        # shared uv directory reached through a symlink, before starting the unit.
+        home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        return {
+            "UV_PYTHON_INSTALL_DIR": str((home / uv_python_install_dir).resolve()),
+            "LAB_WORK_UNIT_ID": request.work_unit_id,
+            "LAB_WORK_SHA": request.commit_sha,
+            "LAB_WORK_REPO": request.repo,
+            "LAB_WORK_LANE": request.lane,
+        }
 
     async def handle(self, request: ModelLabWorkUnitRequest) -> ModelLabWorkUnitReceipt:
         refusal = self.refusal(request)
