@@ -110,6 +110,18 @@ context:
         proposed_by: "lane=q-fwgatetopic2-0158"
         accepted_by: "lane=q-rd9338d-0005"
         accepted_at: "2026-12-28T01:03:40Z"
+    dod-omn18925-test-run-mark:
+      - label: AC39
+        criterion_hash: "f7c6796730514c0ee907fc2a834e34ef65d35fe9bcd9d5b9fd0da81858410af6"
+        proposed_by: "lane=q-synthmark18925-1745"
+        accepted_by: "lane=q-rd9538-0342"
+        accepted_at: "2026-12-29T04:14:03Z"
+    dod-omn18925-test-run-mark-deploy:
+      - label: AC39
+        criterion_hash: "f7c6796730514c0ee907fc2a834e34ef65d35fe9bcd9d5b9fd0da81858410af6"
+        proposed_by: "lane=q-synthmark18925-1745"
+        accepted_by: "lane=q-rd9538-0342"
+        accepted_at: "2026-12-29T04:14:03Z"
 requirements:
   - id: "req-blank-output-unscored"
     statement: |-
