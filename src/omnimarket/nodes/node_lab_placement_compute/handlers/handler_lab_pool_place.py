@@ -11,9 +11,14 @@ from typing import Literal
 
 from omnimarket.handlers.admit_bars_overlay import load_admit_bars
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.operating_limits import LimitsUnreadError, read_limits
 from omnimarket.models.model_admit_bars import ModelAdmitBars
 from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
+)
+from omnimarket.models.model_operating_limits import (
+    LANE_GUARD_MEMORY_RECORD,
+    ModelLaneGuardMemoryLimits,
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
@@ -25,9 +30,6 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     draining_until_from_tools,
     environment_reading_from_tools,
     run_root_writable_from_tools,
-)
-from omnimarket.nodes.node_lane_guard_unit_effect.runtime_lane_guard_host import (
-    DEFAULT_MEM_BYTES,
 )
 
 from ..models import (
@@ -60,6 +62,22 @@ def newest_per_host(
 
 
 _GIB = 1024**3
+
+
+def memory_floor(
+    limits: ModelLaneGuardMemoryLimits | None,
+    host_name: str,
+    headroom_gb: float,
+    unread: str = "",
+) -> tuple[int | None, str]:
+    """The free memory a host needs for one lane at its stored default limit plus headroom; or why it is unread."""
+    row = None if limits is None else limits.for_host(host_name)
+    if row is None:
+        return None, unread or (
+            f"LIMITS_UNREAD: record={LANE_GUARD_MEMORY_RECORD} "
+            f"keys=hosts.{host_name}.default_mem_bytes"
+        )
+    return row.default_mem_bytes + int(headroom_gb * _GIB), ""
 
 
 def _shared_load_refusal(
@@ -163,6 +181,15 @@ class HandlerLabPoolPlace:
                 f"down reading could not be read ({type(exc).__name__}: {exc}): "
                 "placement went on without it"
             )
+        lane_memory: ModelLaneGuardMemoryLimits | None = None
+        lane_memory_unread = ""
+        if request.min_free_bytes is None:
+            try:
+                lane_memory = read_limits(
+                    LANE_GUARD_MEMORY_RECORD, ModelLaneGuardMemoryLimits
+                )
+            except LimitsUnreadError as exc:
+                lane_memory_unread = str(exc)
         bars: ModelAdmitBars | None = None
         if request.max_load_per_core is None or request.min_free_bytes is None:
             try:
@@ -309,13 +336,20 @@ class HandlerLabPoolPlace:
                         else ""
                     )
                 else:
+                    bar: int | None
+                    unread = ""
                     if table.min_free_gb is not None:
                         bar = int(table.min_free_gb * _GIB)
                     elif request.min_free_bytes is not None:
                         bar = request.min_free_bytes
                     else:
                         assert bars is not None
-                        bar = DEFAULT_MEM_BYTES + int(bars.headroom_gb * _GIB)
+                        bar, unread = memory_floor(
+                            lane_memory,
+                            ad.host_name,
+                            bars.headroom_gb,
+                            lane_memory_unread,
+                        )
                     capacity_refused = True
                     temp = cpu_temp_from_tools(ad.tools)
                     if (
@@ -343,6 +377,8 @@ class HandlerLabPoolPlace:
                             f"swap-out {ad.swap_out_kb_s:.0f} KB/s > "
                             f"{bars.max_swap_out_kb_s:.0f} KB/s"
                         )
+                    elif bar is None:
+                        reason = unread
                     elif ad.mem_available_bytes < bar:
                         reason = "short of free memory" + (
                             f" (this host's own bar is {bar / 1024**3:.1f}GB)"

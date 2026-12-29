@@ -9,7 +9,9 @@ without theirs; the integration publisher sends a full copy on every pass withou
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+LANE_GUARD_MEMORY_RECORD = "lane_guard_memory_limits"
 
 
 class ModelSprintCloserRunLimits(BaseModel):
@@ -69,8 +71,57 @@ class ModelIntegrationPublishLimits(BaseModel):
     )
 
 
+class ModelLaneGuardHostMemory(BaseModel):
+    """One host's lane limits: memory in bytes, processor share in percent (OMN-20199)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    default_mem_bytes: int = Field(
+        ge=64 * 1024**2, description="Memory limit of a lane that asks for none."
+    )
+    max_mem_bytes: int = Field(
+        ge=64 * 1024**2, description="Largest memory limit a lane may ask for."
+    )
+    hostnames: tuple[str, ...] = Field(
+        description="Names the host calls itself, where they differ from its key."
+    )
+    cpu_pct: int | None = Field(
+        default=None,
+        ge=10,
+        description="Processor share of one lane, 100 per processor; a lane start on a row without it is refused.",
+    )
+
+    @model_validator(mode="after")
+    def _default_within_ceiling(self) -> ModelLaneGuardHostMemory:
+        if self.default_mem_bytes > self.max_mem_bytes:
+            raise ValueError("default_mem_bytes is over max_mem_bytes")
+        return self
+
+
+class ModelLaneGuardMemoryLimits(BaseModel):
+    """The ``lane_guard_memory_limits`` record of the settings store: one row per host."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    hosts: dict[str, ModelLaneGuardHostMemory]
+
+    def for_host(self, name: str) -> ModelLaneGuardHostMemory | None:
+        """The row whose key or ``hostnames`` holds ``name``, in full or without its domain."""
+        names = (name, name.split(".", 1)[0])
+        for wanted in names:
+            if row := self.hosts.get(wanted):
+                return row
+        for row in self.hosts.values():
+            if set(names) & set(row.hostnames):
+                return row
+        return None
+
+
 __all__ = [
+    "LANE_GUARD_MEMORY_RECORD",
     "ModelDodVerifyGateLimits",
     "ModelIntegrationPublishLimits",
+    "ModelLaneGuardHostMemory",
+    "ModelLaneGuardMemoryLimits",
     "ModelSprintCloserRunLimits",
 ]

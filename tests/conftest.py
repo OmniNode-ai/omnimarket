@@ -37,7 +37,7 @@ from tests.bus_lane_guard import (
 
 # OMN-19987: the --refuse-skips option, for evidence checks that must not pass
 # when their proof skipped. Importing the hooks here loads them for every run.
-from tests.helpers.admit_limits import ADMIT_LIMITS
+from tests.helpers.admit_limits import ADMIT_LIMITS, AnyHostLaneMemory
 from tests.helpers.operating_limits import LimitsStore
 from tests.refuse_skips import (
     pytest_addoption as pytest_addoption,
@@ -272,6 +272,11 @@ def lab_admit_limits(
     monkeypatch.setattr(
         "omnimarket.handlers.admit_bars_overlay._snapshot_document",
         lambda: {"admit": dict(ADMIT_LIMITS)},
+    )
+    # OMN-20199: a placement also reads each host's stored lane memory limit.
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_pool_place.read_limits",
+        lambda *_a: AnyHostLaneMemory(hosts={}),
     )
     return dict(ADMIT_LIMITS)
 

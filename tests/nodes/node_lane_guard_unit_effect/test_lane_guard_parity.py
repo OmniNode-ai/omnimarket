@@ -211,6 +211,12 @@ def _guarded(
             f"onexlane-test-{tmp_path.name[-8:]}",
             "--runtime-s",
             "100",
+            "--mem-bytes",
+            str(1024**3),
+            "--mem-ceiling-bytes",
+            str(1024**3),
+            "--cpu-pct",
+            "100",
             *extra,
             "--",
             sys.executable,
@@ -371,8 +377,12 @@ def test_parity_a_tests_run_keeps_the_os_limit_as_its_deadline(tmp_path: Path) -
 
 
 def test_parity_the_os_limit_of_an_engine_lane_sits_behind_the_guards_notice() -> None:
-    lane = gh.Limits(600 + gh.GRACE_S, 8 * 1024**3, 400, kind="lane")
-    tests = gh.Limits(600 + gh.GRACE_S, 8 * 1024**3, 400, kind="tests")
+    lane = gh.Limits(
+        600 + gh.GRACE_S, 8 * 1024**3, 400, kind="lane", mem_ceiling_bytes=8 * 1024**3
+    )
+    tests = gh.Limits(
+        600 + gh.GRACE_S, 8 * 1024**3, 400, kind="tests", mem_ceiling_bytes=8 * 1024**3
+    )
     behind = gh.STOP_NOTICE_S + gh.STOP_TIMEOUT_S
     scope = gh.scope_argv("onexlane-x-1", lane, ["claude"])
     assert f"RuntimeMaxSec={lane.runtime_s + behind}" in scope
