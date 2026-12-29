@@ -1,6 +1,6 @@
 name: node_topic_provision_dry_run_effect
 version: "0.1.0"
-description: "Topic provision dry run: lists the live broker topics and counts how many would exist under the provision rule, read-only; with --apply it creates the missing service writer topics"
+description: "Topic provision dry run: lists the live broker topics and counts how many would exist under the provision rule, read-only; with --apply it creates the missing service writer topics and raises a declared retention.bytes"
 omnibase_core_compat: ">=0.39.0,<1.0.0"
 entry_points:
   onex.nodes:
@@ -15,6 +15,7 @@ capabilities:
   side_effect_class: write
 dependencies:
   - "aiokafka>=0.10.0"
+  - "confluent-kafka>=2.12.0,<3.0.0"
   - "omnibase-infra>=0.38.68"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
