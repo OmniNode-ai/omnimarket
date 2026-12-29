@@ -1629,6 +1629,7 @@
   "tests/nodes/node_dev_tag_lineage_effect/test_dev_tag_lineage_invariants.py": 1.98,
   "tests/nodes/node_dev_tag_lineage_effect/test_dev_tag_lineage_overlays.py": 1.66,
   "tests/nodes/node_dev_tag_lineage_effect/test_golden_chain.py": 2.16,
+  "tests/nodes/node_dev_tag_lineage_effect/test_live_uv_cache_omn23932.py": 32.15,
   "tests/nodes/node_dev_tag_pin_mover_compute/test_golden_chain_dev_tag_pin_mover_compute.py": 0.17,
   "tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py": 0.08,
   "tests/nodes/node_dev_tag_pin_mover_compute/test_pin_train_omn21895.py": 0.04,
