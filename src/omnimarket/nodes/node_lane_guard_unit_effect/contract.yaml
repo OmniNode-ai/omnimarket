@@ -31,6 +31,9 @@ description: >
   refusal. A launcher takes the same admission in the foreground with
   python -m omnimarket.nodes.node_lane_guard_unit_effect.runtime_lane_guard_start
   [--host-name H] run <guard program run flags> -- <command>, which exits 75 on a refusal.
+  On a Linux host whose lab_hosts row declares lab_tmp_root (or whose caller names a TMPDIR outside
+  /tmp), the unit gets a folder of its own there, bound over /tmp and /var/tmp for that unit alone and removed when it ends;
+  the locks and sockets the host shares keep their one place (SHARED_TMP_NAMES).
 input_model:
   name: "ModelLaneGuardUnitRequest"
   module: "omnimarket.nodes.node_lane_guard_unit_effect.models.model_lane_guard_unit"
@@ -71,7 +74,7 @@ lab_proof_surface:
   runs_by: command
   reason: "A lane launcher runs the guard on the host that runs the engine; the node subscribes to no topic."
   substitute_proof:
-    how: "The node's own tests at the change's exact head on a lab host, which start real guarded processes"
+    how: "The node's own tests at the change's exact head on a lab host, which start real guarded processes; the temp folder mounts need a user manager and a passwordless sudo there"
     host_classes: [lab]
 published_events:
   - event_type: ModelLaneGuardUnitResult

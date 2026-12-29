@@ -4,14 +4,19 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC130: a test unit that writes only to a volume under its disk mark is not refused because a
-  different volume of the host is over its mark.
-delivers: ["AC130"]
+  This change delivers AC96: on a lab host that declares a temporary root, a lane's unit has its own /tmp and /var/tmp
+  on the data disk, and the folder goes with the unit.
+delivers: ["AC96"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn28167-unit-own-temp-folder:
+      - label: AC96
+        criterion_hash: 'sha256:0f3dfd6225cb4f23858b16580b0a2f4399ad2352b8006fa2cfc4b31f587e66ef'
+        accepted_by: 'lane=q-rd9342f-1953'
+        accepted_at: '2026-12-28T22:09:30Z'
     dod-omn28167-stall-alert-logs-once:
       - label: AC42
         criterion_hash: 'sha256:889b23ac797a1c49842c138052fd94b4cd4d26b98f30e117ef5c3a9f61226fdb'
@@ -145,6 +150,11 @@ requirements:
     acceptance:
       - id: "AC42"
         statement: "AC42: isolated: the consumer flow stall alert logs a publish that fails once per idempotency key, and once when publishing for that consumer and topic succeeds again, while the terminal event still records every delivery -- falsifier: uv run pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q -k once_per_key in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-unit-own-temp-folder"
+    statement: "A lane that writes the literal /tmp writes to the host's data disk, in a folder of its own that goes with its unit."
+    acceptance:
+      - id: "AC96"
+        statement: "AC96: isolated: on a lab host that declares a temporary root, a unit's /tmp and /var/tmp are its own folder there, two units do not see each other's files, a lock the host shares still holds, and the folder is gone when the unit ends or, after a killed guard, when the next unit starts -- falsifier: uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_unit_tmp_omn28167.py -q on a lab host fails at the merge base and passes on the change"
   - id: "req-omn28167-cap-node-reads-the-stored-limit"
     statement: "A run of the power cap node holds each card to the limit the settings store holds."
     acceptance:
@@ -176,6 +186,15 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn28167-unit-own-temp-folder"
+    description: >-
+      The four properties on a lab host, each beside its planted fault; the rules that need no mount run on any host.
+    source: "manual"
+    binds_ac: ["AC96"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_unit_tmp_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn28167-cap-node-stored-limit"
     description: >-
       A units file that carries 500 and a store that holds 300 sets 300; a unit with no number takes the store's; a card
