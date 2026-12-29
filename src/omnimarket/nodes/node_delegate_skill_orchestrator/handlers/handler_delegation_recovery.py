@@ -15,9 +15,9 @@ from omnibase_core.models.delegation.wire import (
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
     ModelDelegateSkillCompleted,
     ModelDelegateSkillFailed,
-    delegate_skill_terminal_from_response,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
+    _caller_reply,
     _response_from_result,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_late_answer import (
@@ -81,7 +81,7 @@ class HandlerDelegationRecovery:
             if isinstance(result, ModelDelegationFailed) or result.failure_reason
             else "completed"
         )
-        terminal = delegate_skill_terminal_from_response(
+        terminal = _caller_reply(
             _response_from_result(
                 ctx.request,
                 raw,
