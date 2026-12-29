@@ -279,21 +279,11 @@ plugins_group.add_command(
 )
 
 
-def _worker(name: str, action: str, home: str) -> None:
-    registry = HandlerSetupPlugins(onex_home=Path(home))
-    plugin = registry.plugin(name)
-    if action not in ("enable", "disable"):
-        raise ValueError("Invalid lifecycle action")
-    reference = getattr(plugin.lifecycle, action)
-    if reference is None:
-        return
-    module, attribute = reference.split(":")
-    callback = getattr(import_module(module), attribute)
-    callback(onex_home=Path(home))
-
-
 if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] == "--lifecycle-worker":
-        _worker(*sys.argv[2:])
+    if len(sys.argv) == 6 and sys.argv[1] == "--lifecycle-worker":
+        name, action, home, ready_fd = sys.argv[2:]
+        HandlerSetupPluginLifecycle(onex_home=Path(home)).run_callback(
+            name, action, int(ready_fd)
+        )
     else:
         plugins_group()

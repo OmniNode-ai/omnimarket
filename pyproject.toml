@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.366"
+version = "0.4.367"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -278,6 +278,8 @@ dependencies = [
     "python-dateutil>=2.9.0",
     "psycopg2-binary>=2.9.10",
     "httpx>=0.27.0",
+    # node_gateway_run_dashboard_probe_effect drives Chrome over a websocket. Same floor as the [tool.uv] override.
+    "websockets>=17.4",
     "mcp>=2.3.0,<3",
     "psutil>=7.2.1",
     "anthropic>=0.25.0",
@@ -286,6 +288,8 @@ dependencies = [
     # OMN-16024: floor raised 8.4.0 -> 9.0.3 (CVE-2025-71176, insecure tmpdir DoS).
     "pytest>=9.0.3",
     "pytest-asyncio>=1.3.0",
+    # OMN-28423: the function generation test runner type checks what it assembles.
+    "mypy>=1.19.1",
     "docker>=7.0.0",
     "rich>=13.0.0",
     # OMN-14893: GitHub App JWT signing + installation-token exchange for the
@@ -506,6 +510,7 @@ node_checkpoint_compute = "omnimarket.nodes.node_checkpoint_compute"
 node_ci_checkout_effect = "omnimarket.nodes.node_ci_checkout_effect"
 node_ci_fix_effect = "omnimarket.nodes.node_ci_fix_effect"
 node_ci_job_record_collect_effect = "omnimarket.nodes.node_ci_job_record_collect_effect"
+node_ci_overflow_compute = "omnimarket.nodes.node_ci_overflow_compute"
 node_ci_red_decision_score_compute = "omnimarket.nodes.node_ci_red_decision_score_compute"
 node_ci_red_decision_shadow_effect = "omnimarket.nodes.node_ci_red_decision_shadow_effect"
 node_ci_red_decision_train_effect = "omnimarket.nodes.node_ci_red_decision_train_effect"
@@ -880,11 +885,16 @@ node_friction_triage_orchestrator = "omnimarket.nodes.node_friction_triage_orche
 node_frozen_repo_change_verdict_compute = "omnimarket.nodes.node_frozen_repo_change_verdict_compute"
 node_fsm_single_source_check_compute = "omnimarket.nodes.node_fsm_single_source_check_compute"
 node_full_triage_orchestrator = "omnimarket.nodes.node_full_triage_orchestrator"
+node_function_generation_open_run_read_effect = "omnimarket.nodes.node_function_generation_open_run_read_effect"
+node_function_generation_orchestrator = "omnimarket.nodes.node_function_generation_orchestrator"
+node_function_generation_reducer = "omnimarket.nodes.node_function_generation_reducer"
+node_function_generation_test_effect = "omnimarket.nodes.node_function_generation_test_effect"
 node_gap_analyzer_compute = "omnimarket.nodes.node_gap_analyzer_compute"
 node_gap_compute = "omnimarket.nodes.node_gap_compute"
 node_gate_store_effect = "omnimarket.nodes.node_gate_store_effect"
 node_gateway_batch_ingest_effect = "omnimarket.nodes.node_gateway_batch_ingest_effect"
 node_gateway_batch_pull_effect = "omnimarket.nodes.node_gateway_batch_pull_effect"
+node_gateway_run_dashboard_probe_effect = "omnimarket.nodes.node_gateway_run_dashboard_probe_effect"
 node_gateway_workflow_terminal_effect = "omnimarket.nodes.node_gateway_workflow_terminal_effect"
 node_generate_node_effect = "omnimarket.nodes.node_generate_node_effect"
 node_generated_code_validator = "omnimarket.nodes.node_generated_code_validator"
@@ -1813,6 +1823,7 @@ node_verification_sweep_orchestrator = "omnimarket.nodes.node_verification_sweep
 node_verified_dispatch_orchestrator = "omnimarket.nodes.node_verified_dispatch_orchestrator"
 node_verify_effect = "omnimarket.nodes.node_verify_effect"
 node_version_skew_detector = "omnimarket.nodes.node_version_skew_detector"
+node_versions_row_delivery_compute = "omnimarket.nodes.node_versions_row_delivery_compute"
 node_view_app_interface_effect = "omnimarket.nodes.node_view_app_interface_effect"
 node_view_receipt_endpoint_effect = "omnimarket.nodes.node_view_receipt_endpoint_effect"
 node_view_render_slack_effect = "omnimarket.nodes.node_view_render_slack_effect"
@@ -2190,6 +2201,7 @@ omnimarket = "omnimarket.handlers.bus_binding.node_contract_overlay_resolver:Nod
 # It also carries the agent-message migration of omnibase_infra#6922, and it locks the core tag below, which is unchanged.
 # OMN-26056: infra moves to dev-20261224212633-f9ad345e92bd, the first infra dev tag that vendors node_projection_usage_by_model_day migration 0006_grant_tenant_projection_writer_usage_by_model_day.sql byte-identical (omnibase_infra#6934; Sibling Release Compatibility Gate). The core pin is unchanged.
 # OMN-27474: infra moves to dev-20261225175219-e46fce70489f, the first infra dev tag that vendors node_projection_savings migration 104_delegation_savings_free_model_zero.sql byte-identical (omnibase_infra#6964; node-migration-vendor-parity-gate); it locks the core tag below.
+# OMN-28293: infra moves to dev-20261225222702-1f372ed47b46, a later dev tag that also vendors node_projection_delegation migration 0074; it locks the same core tag.
 # OMN-27099: infra moves to dev-20261226090758-3fa514d844e8, the first infra dev tag that vendors node_claude_review_budget_admission_effect migrations 0000 and 0001 byte-identical (omnibase_infra#7006; Sibling Release Compatibility Gate). It locks the same core tag, so the core and memory pins are unchanged.
 # OMN-28369: infra moves to dev-20261226165203-dae0c131db9f, the first infra dev tag that vendors node_projection_required_contexts
 # migration 0001_required_contexts.sql byte-identical (omnibase_infra#7025; Sibling Release Compatibility Gate). It locks the core tag below, which is unchanged.

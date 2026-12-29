@@ -54,7 +54,8 @@ def test_the_contract_claims_no_deleted_criterion_text() -> None:
     # an empty lab proof lane list, AC45 every reader of that list refusing it,
     # AC49 the ticket and pull request rows read narrowed in the store, AC50 the
     # damaged package drift in the PR watcher's environment, AC53 each ledger
-    # query caller's share of slots and held windows.
+    # query caller's share of slots and held windows, AC54 the query node's health
+    # reading unhealthy while the service is full.
     assert labels == {
         "AC1",
         "AC2",
@@ -73,4 +74,5 @@ def test_the_contract_claims_no_deleted_criterion_text() -> None:
         "AC49",
         "AC50",
         "AC53",
+        "AC54",
     }

@@ -9,12 +9,21 @@ summary: >-
   any slot makes the primary keep more log than the retained limit, and when max_slot_wal_keep_size is unbounded. The
   login and the limits are the settings store record node_lab_alarm_db_standby. Settings or a primary that cannot be read
   are INDETERMINATE. The secret store node also generates the password of the standby's replication login itself,
-  create-only, and writes that stored key to a file for the standby. This change delivers AC3 and AC4; the ticket's other
-  criteria are not here.
-delivers: ["AC3", "AC4"]
+  create-only, and writes that stored key to a file for the standby. The off-site copy code encrypts a finished dump and
+  stores it as new objects only (AC15), and its upload step is run by its test (AC16). AC3 and AC4 are delivered too;
+  the ticket's other criteria, AC7 among them, are not here.
+delivers: ["AC3", "AC4", "AC15", "AC16"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28366-offsite-upload-step:
+      - label: AC16
+        criterion_hash: "sha256:11e3931e08514ae9d6532f473a055362cfd1ace2cd3a2bfa06c4ef91b9149a09"
+        proposed_by: lane=q-wr9098d-2222
+        accepted_by: lane=q-rd9098d-0620
+        accepted_at: '2026-12-28T12:08:57Z'
 requirements:
   - id: "req-omn28366-standby-alarm"
     statement: "A stopped or lagging standby and a primary that keeps too much log for a slot are alarms."
@@ -26,10 +35,23 @@ requirements:
     acceptance:
       - id: "AC3"
         statement: "AC3: the secret store node generates the replication login's password itself, create-only, and writes the same stored key to the standby's file -- falsifier: uv run pytest tests/nodes/node_secret_store_effect/test_lab_dev_database_standby_key.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28366-offsite-new-objects"
+    statement: "The off-site write only adds encrypted objects."
+    acceptance:
+      - id: "AC15"
+        statement: "AC15: isolated: the off-site write stores an encrypted dump only as new objects and never overwrites or deletes one -- falsifier: its test fails at the merge base"
+  - id: "req-omn28366-offsite-upload-step"
+    statement: "The upload step stores new objects only and refuses a held key."
+    acceptance:
+      - id: "AC16"
+        statement: "AC16: isolated: the declared off-site upload step stores an encrypted dump only as new objects and refuses a key that exists, run by its test -- falsifier: uv run pytest tests/unit -q -k offsite_put_never_overwrites"
 evidence_requirements:
   - kind: "tests"
     description: "The generated key and the file binding name one stored key."
     command: "uv run --frozen pytest tests/nodes/node_secret_store_effect/test_lab_dev_database_standby_key.py -q"
+  - kind: "tests"
+    description: "The off-site write only adds encrypted objects."
+    command: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_copy_effect/test_database_offsite_copy.py -q"
   - kind: "tests"
     description: "Each breach alarms after it persists; an unread primary is never OK."
     command: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_db_standby.py -q"
@@ -58,6 +80,29 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_secret_store_effect/test_lab_dev_database_standby_key.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28366-offsite-new-objects"
+    description: >-
+      Against a bucket stand-in that refuses a held key: each dump file is sealed, a held key keeps its bytes whether
+      sent whole or by parts, a second run under one id changes nothing, no delete or abort is asked, and the run is
+      marked complete last. The bucket is a fake: the live copy, the restore and the missing-day alarm (AC7) stay open.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC15"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_copy_effect/test_database_offsite_copy.py tests/nodes/node_overlay_setting_set_effect/test_database_offsite_copy_setting_omn28366.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28366-offsite-upload-step"
+    description: >-
+      The upload action is run against a bucket stand-in that replaces a key unless the write carries the create-only
+      condition: a second run and a held key, sent whole or by parts, keep the stored bytes. The bucket is a fake.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC16"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_copy_effect/test_database_offsite_copy.py -q -k offsite_put_never_overwrites --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28366-deploy-head-content-store"
     description: "Deploy-gate evidence, read from the pushed head on GitHub: the head's store contract carries the binding."
