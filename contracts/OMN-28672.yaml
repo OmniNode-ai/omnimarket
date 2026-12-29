@@ -7,8 +7,8 @@ summary: >-
   A merge round answers each change by itself. Only a change whose own result may have merged it, and whose read after
   the round says merged into the expected target branch, is concluded as merged and offered to the worktree clean-up.
   The reader, the batched read and the conclusion come from the container; a run that cannot resolve them merges
-  nothing. AC2 and AC3 stay open.
-delivers: [AC1]
+  nothing. Every reader of the start command keeps what was named. AC3 stays open.
+delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -32,6 +32,8 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: a merge round reports for each change whether it was merged, queued, withheld or failed, and only a change whose own result says merged and whose state on GitHub reads merged gets the conclusion MERGED and is offered to the worktree clean-up"
+      - id: AC2
+        statement: "AC2: every reader of the start command keeps the named changes, the one-pass choice and the preview choice"
 evidence_requirements:
   - kind: tests
     description: Run the per-change conclusion tests.
@@ -62,6 +64,18 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_orchestrator/test_conclusion_per_change_carried.py tests/unit/nodes/node_pr_sweep_conclusion_compute/test_conclusion_per_change_reason_order.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28672-start-command-kept
+    description: >-
+      The standalone reader, fed a raw message, and the module entry keep the named changes, the one-pass choice and
+      the preview choice; a finished sweep of two named changes answers these two only and a preview writes nothing.
+      Proposed; no second worker has read it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_orchestrator -q --no-cov -n 0 -p no:randomly -k start_command_never_widened
         cwd: .
   - id: dod-omn28672-deploy-head-content
     description: >-

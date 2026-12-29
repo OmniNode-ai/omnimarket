@@ -279,3 +279,31 @@ def test_not_done_with_no_preview_and_no_loop_is_one_pass(
     assert len(completed) == 1
     assert completed[0]["final_state"] == "NOT_DONE"
     assert len(arms.inventory) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("preview", [True, False], ids=["preview", "live"])
+def test_a_finished_sweep_of_two_named_changes_answers_these_two(
+    monkeypatch: pytest.MonkeyPatch, preview: bool
+) -> None:
+    body = world.every_arm(repos=world.REPO, pr_numbers=[7, 9], dry_run=preview)
+
+    arms, completed, failed = world.run_consumer(monkeypatch, world.envelope(body))
+
+    assert failed == []
+    [done] = completed
+    assert done["final_state"] == "COMPLETE"
+    assert arms.enumerated == [], "open changes were listed"
+    assert arms.inventory == [(world.REPO, (7, 9))]
+    assert done["prs_inventoried"] == 2
+    answered = {(c["repo"], c["pr_number"]) for c in done["conclusions"]}
+    if preview:
+        # A preview only classifies for verification; nothing is written.
+        assert arms.merge + arms.fix + arms.prune + arms.stall == [], "a preview wrote"
+        assert answered == set()
+        assert done["prs_merged"] == 0
+    else:
+        assert answered == world.named(world.REPO, 7, 9)
+        assert arms.merge == [(world.REPO, 7), (world.REPO, 9)]
+        assert arms.fix == []
+        assert done["prs_merged"] == 2
