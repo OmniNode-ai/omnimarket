@@ -22,6 +22,24 @@ context:
         proposed_by: "lane=q-rsd-nodeframe-1725"
         accepted_by: "lane=q-rsd-framereader2-2350"
         accepted_at: "2026-12-28T00:40:00Z"
+    dod-omn28641-whole-module-checks:
+      - label: AC5
+        criterion_hash: "7707e0d8f7fc2fa8a924dd6527add6f253401b71d4283244beaa61677b74b942"
+        proposed_by: "lane=q-rsd-framechecks-1200"
+        accepted_by: "lane=q-rsd-framepoint-0240"
+        accepted_at: "2026-12-29T02:51:26Z"
+    dod-omn28641-whole-module-rules:
+      - label: AC5
+        criterion_hash: "7707e0d8f7fc2fa8a924dd6527add6f253401b71d4283244beaa61677b74b942"
+        proposed_by: "lane=q-rsd-framebuild-1500"
+        accepted_by: "lane=q-rsd-framepoint-0240"
+        accepted_at: "2026-12-29T02:51:26Z"
+    dod-omn28641-names-of-every-file:
+      - label: AC5
+        criterion_hash: "7707e0d8f7fc2fa8a924dd6527add6f253401b71d4283244beaa61677b74b942"
+        proposed_by: "lane=q-rsd-framefix4-2050"
+        accepted_by: "lane=q-rsd-framepoint-0240"
+        accepted_at: "2026-12-29T02:51:26Z"
 requirements:
   - id: req-omn28641-protocol-frame
     statement: A program writes the frame of a compute or reducer node from its one protocol.
