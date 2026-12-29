@@ -43,13 +43,15 @@ dod_evidence:
   - id: dod-omn28699-ac2-other-faults
     description: >-
       A wrong widget name on an open page still ends the read with that error, in the branch of a read that worked and in
-      the branch of one that failed. It passes at the merge base too: it guards against a fix that hides real faults.
+      the branch of one that failed. These two cases alone also pass at the merge base: they guard against a fix that
+      hides real faults. So this item runs them together with the cases of a late read. The run fails at the merge
+      base, and passes only on a fix that drops the late read and still raises every other error.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_settings_closed_while_reading_omn28699.py -q -k c4
+        check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_settings_closed_while_reading_omn28699.py -q -k "c1_c2 or c4"
         cwd: .
   - id: dod-omn28699-deploy-head-content
     description: >-
