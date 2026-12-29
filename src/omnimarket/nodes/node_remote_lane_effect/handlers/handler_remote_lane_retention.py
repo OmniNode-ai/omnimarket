@@ -14,7 +14,11 @@ class HandlerRemoteLaneRetention:
     def handle(
         self, request: ModelRemoteLaneRetentionRequest
     ) -> ModelRemoteLaneRetentionResult:
-        from ..run_retention import retain_run
+        from ..run_retention import (
+            _declared_for_launch,
+            _owner_for_launch,
+            retain_run,
+        )
 
         return ModelRemoteLaneRetentionResult(
             **retain_run(
@@ -23,5 +27,7 @@ class HandlerRemoteLaneRetention:
                 request.ledger,
                 keep_days=request.keep_days,
                 delete=request.delete,
+                declared=_declared_for_launch(),
+                owner=_owner_for_launch(request.receipt),
             )
         )

@@ -14,6 +14,13 @@ from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_locat
 
 from omnimarket.nodes.node_remote_lane_effect.run_retention import _FINAL, retain_run
 
+from .retention_launch import ignore, quiet_program, script_host, start_run
+
+
+@pytest.fixture(autouse=True)
+def _scripted_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    script_host(monkeypatch, tmp_path)
+
 
 def _git(tree: Path, *args: str) -> str:
     """Exercise real repositories without inheriting the lane's git routing."""
@@ -29,30 +36,17 @@ def _git(tree: Path, *args: str) -> str:
 
 
 @pytest.fixture
-def clone(run, tmp_path):
-    root, tree, ctx, receipt, ledger = run
-    seed = tmp_path / "seed"
-    seed.mkdir()
-    _git(seed, "init", "--initial-branch=main")
-    (seed / "report.md").write_text("measured result")
-    _git(seed, "add", "report.md")
-    _git(
-        seed,
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.com",
-        "commit",
-        "-m",
-        "seed",
-    )
-    (tree / "report.md").unlink()
-    _git(root, "clone", str(seed), str(tree))
-    assert not _git(tree, "status", "--porcelain")
-    assert (
-        _git(tree, "rev-list", "--count", "HEAD", "--not", "--remotes").strip() == "0"
-    )
-    return root, tree, ctx, receipt, ledger
+def clone(run):
+    """The run folder is itself the linked worktree of its owner clone."""
+    return run
+
+
+def _standalone_clone(tree: Path, tmp_path: Path) -> None:
+    """A plain clone standing where the linked worktree was."""
+    import shutil
+
+    shutil.rmtree(tree)
+    _git(tmp_path, "clone", str(tmp_path / "launch-origin.git"), str(tree))
 
 
 @pytest.mark.parametrize(
@@ -84,11 +78,11 @@ def test_finished_clone_retention_checks_work_and_remote_commits(clone, state):
         assert ctx.exists()
         return
     result = retain_run(root, receipt, ledger, delete=True)
-    assert Path(result["archive"], "receipt.json").is_file()
     if state == "clean":
-        assert result["removed"] == ["run-1", "run-1.ctx"]
+        assert Path(result["archive"], "receipt.json").is_file()
+        assert result["removed"] == ["run-1"]
         assert not tree.exists()
-        assert not ctx.exists()
+        assert ctx.exists()
     else:
         assert result["removed"] == []
         reason = "unpushed-commits" if state == "unpushed" else "uncommitted-changes"
@@ -103,14 +97,11 @@ def test_remote_reachable_clone_needs_no_tracking_branch(clone, head):
     if head == "detached":
         _git(tree, "checkout", "--detach", "HEAD")
     else:
-        _git(tree, "branch", "--unset-upstream")
-    assert retain_run(root, receipt, ledger, delete=True)["removed"] == [
-        "run-1",
-        "run-1.ctx",
-    ]
+        _git(tree, "checkout", "-b", "no-upstream")
+    assert retain_run(root, receipt, ledger, delete=True)["removed"] == ["run-1"]
 
 
-def test_unpushed_commit_on_another_branch_is_kept(clone):
+def test_a_commit_left_on_another_branch_comes_back_from_the_bundle(clone, tmp_path):
     root, tree, ctx, receipt, ledger = clone
     _git(tree, "checkout", "-b", "local")
     _git(
@@ -124,45 +115,46 @@ def test_unpushed_commit_on_another_branch_is_kept(clone):
         "-m",
         "local",
     )
-    _git(tree, "checkout", "main")
+    left = _git(tree, "rev-parse", "HEAD").strip()
+    _git(tree, "checkout", "--detach", "origin/main")
     result = retain_run(root, receipt, ledger, delete=True)
-    assert "unpushed-commits" in result["kept"]["run-1"]
-    assert tree.exists()
+    assert result["removed"] == ["run-1"]
+    assert not tree.exists()
     assert ctx.exists()
+    fresh = tmp_path / "fresh.git"
+    _git(tmp_path, "clone", "--bare", str(tmp_path / "launch-origin.git"), str(fresh))
+    _git(fresh, "bundle", "unbundle", str(Path(result["archive"], "commits.bundle")))
+    _git(fresh, "rev-list", "--objects", left)
 
 
 def test_clone_holding_a_peer_worktree_git_dir_is_kept(clone, tmp_path):
     root, tree, ctx, receipt, ledger = clone
+    _standalone_clone(tree, tmp_path)
     peer = tmp_path / "peer"
     _git(tree, "worktree", "add", "--detach", str(peer), "HEAD")
     result = retain_run(root, receipt, ledger, delete=True)
-    assert "holds-worktree-git-dir" in result["kept"]["run-1"]
+    assert result["kept"]["run-1"] == "no-creation-proof"
     assert tree.exists()
     assert ctx.exists()
     assert _git(peer, "rev-parse", "HEAD") == _git(tree, "rev-parse", "HEAD")
 
 
-def test_clean_linked_tree_with_git_metadata_outside_the_run_is_removed(
-    clone, tmp_path
-):
+def test_clean_linked_tree_with_git_metadata_outside_the_run_is_removed(clone):
     root, tree, ctx, receipt, ledger = clone
-    primary = tmp_path / "primary"
-    tree.rename(primary)
-    _git(primary, "worktree", "add", "--detach", str(tree), "HEAD")
     assert (tree / ".git").is_file()
     result = retain_run(root, receipt, ledger, delete=True)
-    assert result["removed"] == ["run-1", "run-1.ctx"]
+    assert result["removed"] == ["run-1"]
     assert not tree.exists()
-    assert not ctx.exists()
-    assert _git(primary, "rev-parse", "HEAD")
+    assert ctx.exists()
+    assert _git(Path(receipt["clone"]), "rev-parse", "HEAD")
 
 
 @pytest.mark.parametrize("state", ["clean", "dirty", "unpushed"])
-def test_ignored_nested_clone_is_checked_before_either_tree_is_removed(clone, state):
+def test_any_ignored_nested_clone_keeps_the_run_folder(clone, state):
     root, tree, ctx, receipt, ledger = clone
     nested = tree / "nested"
-    _git(root, "clone", str(tree), str(nested))
-    (tree / ".git/info/exclude").write_text("nested/\n")
+    _git(root, "clone", receipt["clone"], str(nested))
+    ignore(tree, "nested/")
     if state == "dirty":
         (nested / "report.md").write_text("nested work")
     if state == "unpushed":
@@ -179,13 +171,10 @@ def test_ignored_nested_clone_is_checked_before_either_tree_is_removed(clone, st
         )
     assert not _git(tree, "status", "--porcelain")
     result = retain_run(root, receipt, ledger, delete=True)
-    if state == "clean":
-        assert result["removed"] == ["run-1", "run-1.ctx"]
-    else:
-        assert result["removed"] == []
-        assert "run-1/nested" in result["kept"]["run-1"]
-        assert tree.exists()
-        assert ctx.exists()
+    assert result["removed"] == []
+    assert result["kept"]["run-1"] == "nested-repository"
+    assert tree.exists()
+    assert ctx.exists()
 
 
 def test_clone_without_remote_refs_is_kept(clone):
@@ -208,31 +197,31 @@ def test_clone_with_hidden_untracked_files_is_kept(clone):
     assert ctx.exists()
 
 
-def test_context_git_symlink_preserves_both_trees(clone):
+def test_a_link_in_the_context_folder_leaves_that_folder_as_it_was(clone):
     root, tree, ctx, receipt, ledger = clone
     metadata = ctx / "git-common"
     metadata.mkdir()
     (metadata / ".git").symlink_to(tree / ".git", target_is_directory=True)
     result = retain_run(root, receipt, ledger, delete=True)
-    assert result["removed"] == []
-    assert "symlink" in result["kept"]["run-1"]
-    assert tree.exists()
-    assert ctx.exists()
-    assert _git(tree, "rev-parse", "HEAD")
+    assert result["removed"] == ["run-1"]
+    assert (metadata / ".git").is_symlink()
+    assert (ctx / "result.txt").read_text() == "done"
 
 
 def test_unreadable_git_status_preserves_both_trees(clone, monkeypatch):
-    from omnimarket.nodes.node_remote_lane_effect.handlers import retention_tree_safety
+    from omnimarket.nodes.node_remote_lane_effect.handlers import (
+        handler_retention_effects,
+    )
 
     root, tree, ctx, receipt, ledger = clone
 
     def timeout(*args):
         raise subprocess.TimeoutExpired("git", 30)
 
-    monkeypatch.setattr(retention_tree_safety, "_git", timeout)
+    monkeypatch.setattr(handler_retention_effects, "_git", timeout)
     result = retain_run(root, receipt, ledger, delete=True)
     assert result["removed"] == []
-    assert "status-unreadable" in result["kept"]["run-1"]
+    assert result["kept"]["run-1"]
     assert tree.exists()
     assert ctx.exists()
 
@@ -242,9 +231,7 @@ def run(tmp_path: Path):
     root = tmp_path / "lab-run"
     tree = root / "runs/run-1"
     ctx = root / "runs/run-1.ctx"
-    tree.mkdir(parents=True)
-    ctx.mkdir()
-    (tree / "report.md").write_text("measured result")
+    ctx.mkdir(parents=True)
     (ctx / "result.txt").write_text("done")
     receipt = {
         "run_id": "run-1",
@@ -256,6 +243,7 @@ def run(tmp_path: Path):
         "result": "LANE_RESULT outcome=done",
     }
     ledger = "2026-10-23T00:00:00Z | CLAIM | lane=lane-1 | run=run-1\n2026-10-24T00:00:00Z | TERMINAL | lane=lane-1 | closes-CLAIM=2026-10-23T00:00:00Z\n"
+    start_run(tmp_path, root, receipt, "2026-10-23T00:00:00Z")
     return root, tree, ctx, receipt, ledger
 
 
@@ -267,8 +255,8 @@ def test_archives_report_result_receipt_before_deleting(run):
     assert (archive / "files/runs/run-1.ctx/result.txt").read_text() == "done"
     assert json.loads((archive / "receipt.json").read_text())["final"] is True
     assert not tree.exists()
-    assert not ctx.exists()
-    assert result["removed"] == ["run-1", "run-1.ctx"]
+    assert ctx.exists()
+    assert result["removed"] == ["run-1"]
 
 
 @pytest.mark.parametrize(
@@ -355,20 +343,33 @@ def test_copy_failure_keeps_work_and_prior_reports(run, monkeypatch):
     assert ctx.exists()
 
 
-def test_prunes_only_expired_managed_reports_of_closed_lanes(run):
+def _aged_archive(root: Path, lane: str, run_id: str) -> Path:
+    aged = root / "reports" / lane / run_id
+    aged.mkdir(parents=True)
+    identity = {"lane": lane, "run_id": run_id}
+    (aged / "manifest.json").write_text(
+        json.dumps(
+            {**identity, "retention_version": 1, "ended_at": "2020-01-01T00:00:00Z"}
+        )
+    )
+    (aged / "receipt.json").write_text(
+        json.dumps({**identity, "final": True, "status": "done"})
+    )
+    return aged
+
+
+@pytest.mark.parametrize("lane", ["lane-1", "lane-2"])
+def test_no_aged_archive_of_another_run_is_touched(run, lane):
     root, _tree, _ctx, receipt, ledger = run
-    retain_run(root, receipt, ledger, now=1792800000)
-    old = root / "reports/lane-1/run-1"
+    old = _aged_archive(root, lane, "run-0")
     unmanaged = root / "reports/manual"
     unmanaged.mkdir()
     (unmanaged / "notes").write_text("keep")
-    receipt = {**receipt, "run_id": "run-2", "ended_at": "2026-10-25T00:00:00Z"}
-    result = retain_run(
-        root, receipt, ledger.replace("run-1", "run-2"), keep_days=1, now=1792972801
-    )
-    assert not old.exists()
-    assert unmanaged.exists()
-    assert result["pruned"] == ["lane-1/run-1"]
+    result = retain_run(root, receipt, ledger, keep_days=1, delete=True)
+    assert result["removed"] == ["run-1"]
+    assert result["pruned"] == []
+    assert (old / "manifest.json").is_file()
+    assert (unmanaged / "notes").read_text() == "keep"
 
 
 def test_retention_operation_resolves_from_the_packaged_contract(clone):
@@ -396,9 +397,9 @@ def test_retention_operation_resolves_from_the_packaged_contract(clone):
         importlib.import_module(route["handler"]["module"]), route["handler"]["name"]
     )()
     result = handler.handle(request)
-    assert result.removed == ["run-1", "run-1.ctx"]
+    assert result.removed == ["run-1"]
     assert not tree.exists()
-    assert not ctx.exists()
+    assert ctx.exists()
 
 
 @pytest.mark.parametrize("state", ["clean", "dirty", "unpushed", "peer-worktree"])
@@ -423,9 +424,11 @@ def test_standalone_host_payload_uses_the_tested_implementation(clone, state, tm
             "local",
         )
     elif state == "peer-worktree":
+        _standalone_clone(tree, tmp_path)
         _git(tree, "worktree", "add", "--detach", str(tmp_path / "peer"), "HEAD")
+    program = quiet_program(retention_script(str(root), receipt, ledger, delete=True))
     done = subprocess.run(
-        ["/bin/sh", "-c", retention_script(str(root), receipt, ledger, delete=True)],
+        ["/bin/sh", "-c", program],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -434,31 +437,16 @@ def test_standalone_host_payload_uses_the_tested_implementation(clone, state, tm
     assert done.returncode == 0, done.stderr
     assert done.stdout.startswith("LANE-RETENTION ")
     result = json.loads(done.stdout.removeprefix("LANE-RETENTION "))
-    assert Path(result["archive"], "receipt.json").is_file()
     if state == "clean":
-        assert result["removed"] == ["run-1", "run-1.ctx"]
+        assert Path(result["archive"], "receipt.json").is_file()
+        assert result["removed"] == ["run-1"]
         assert not tree.exists()
-        assert not ctx.exists()
+        assert ctx.exists()
     else:
         assert result["removed"] == []
         assert result["kept"]["run-1"]
         assert tree.exists()
         assert ctx.exists()
-
-
-def test_expiration_uses_final_archive_receipt_after_ledger_rollover(run):
-    root, _tree, _ctx, receipt, ledger = run
-    retain_run(root, receipt, ledger, now=1792800000)
-    next_receipt = {
-        **receipt,
-        "run_id": "run-2",
-        "lane": "lane-2",
-        "ended_at": "2026-10-25T00:00:00Z",
-    }
-    next_ledger = ledger.replace("lane-1", "lane-2").replace("run-1", "run-2")
-    result = retain_run(root, next_receipt, next_ledger, keep_days=1, now=1792972801)
-    assert result["pruned"] == ["lane-1/run-1"]
-    assert not (root / "reports/lane-1/run-1").exists()
 
 
 def test_dispatch_cli_replaces_recorded_launcher_import_failure(run, tmp_path):
@@ -506,12 +494,15 @@ def test_dispatch_cli_replaces_recorded_launcher_import_failure(run, tmp_path):
     assert tree.exists()
     assert ctx.exists()
     archived = subprocess.run(
-        ["/bin/sh", "-c", built.stdout], capture_output=True, text=True, timeout=30
+        ["/bin/sh", "-c", quiet_program(built.stdout)],
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
     assert archived.returncode == 0, archived.stderr
     assert archived.stdout.startswith("LANE-RETENTION ")
     assert not tree.exists()
-    assert not ctx.exists()
+    assert ctx.exists()
 
 
 @pytest.mark.parametrize(
@@ -563,16 +554,22 @@ def symlinked(tmp_path: Path):
     link.parent.mkdir(parents=True)
     link.symlink_to(real)
     trees: dict[str, tuple[Path, Path]] = {}
-    for run in ("rlane-ended-aaa111", "rlane-live-bbb222"):
+    for run, lane in (("rlane-ended-aaa111", "ended"), ("rlane-live-bbb222", "live")):
         tree, ctx = real / "runs" / run, real / "runs" / (run + ".ctx")
-        tree.mkdir(parents=True)
-        ctx.mkdir()
-        (tree / "work.txt").write_text("scratch")
+        ctx.mkdir(parents=True)
         (ctx / "result.txt").write_text("done")
         trees[run] = (tree, ctx)
+        started = start_run(
+            tmp_path,
+            real,
+            {"run_id": run, "lane": lane},
+            "2026-11-02T00:00:00Z" if lane == "ended" else "2026-11-02T00:30:00Z",
+        )
+        if lane == "ended":
+            ended = started
+    (trees["rlane-live-bbb222"][0] / "work.txt").write_text("scratch")
     receipt = {
-        "run_id": "rlane-ended-aaa111",
-        "lane": "ended",
+        **ended,
         "final": True,
         "status": "done",
         "ended_at": "2026-11-02T01:00:00Z",
@@ -592,9 +589,9 @@ def test_symlinked_lab_root_removes_ended_lane_and_keeps_live_lane(symlinked):
     result = retain_run(link, receipt, ledger, delete=True)
     ended_tree, ended_ctx = trees["rlane-ended-aaa111"]
     live_tree, live_ctx = trees["rlane-live-bbb222"]
-    assert result["removed"] == ["rlane-ended-aaa111", "rlane-ended-aaa111.ctx"]
+    assert result["removed"] == ["rlane-ended-aaa111"]
     assert not ended_tree.exists()
-    assert not ended_ctx.exists()
+    assert ended_ctx.exists()
     assert (live_tree / "work.txt").read_text() == "scratch"
     assert (live_ctx / "result.txt").read_text() == "done"
     archive = real / "reports/ended/rlane-ended-aaa111"
@@ -622,7 +619,11 @@ def test_symlinked_lab_root_standalone_payload(symlinked):
 
     _real, link, trees, receipt, ledger = symlinked
     done = subprocess.run(
-        ["/bin/sh", "-c", retention_script(str(link), receipt, ledger, delete=True)],
+        [
+            "/bin/sh",
+            "-c",
+            quiet_program(retention_script(str(link), receipt, ledger, delete=True)),
+        ],
         capture_output=True,
         text=True,
         timeout=30,
@@ -686,7 +687,7 @@ def test_symlinked_parent_of_the_lab_root_resolves(symlinked, tmp_path):
         "report": str(parent_link / "lab-run/runs/rlane-ended-aaa111.ctx/result.txt"),
     }
     result = retain_run(parent_link / "lab-run", receipt, ledger, delete=True)
-    assert result["removed"] == ["rlane-ended-aaa111", "rlane-ended-aaa111.ctx"]
+    assert result["removed"] == ["rlane-ended-aaa111"]
     assert trees["rlane-live-bbb222"][0].exists()
 
 
@@ -772,7 +773,7 @@ def test_every_launcher_status_reaches_retention_or_is_kept_with_a_reason(
     receipt = {**receipt, "status": status}
     if reaches:
         result = retain_run(link, receipt, ledger, delete=True)
-        assert result["removed"] == ["rlane-ended-aaa111", "rlane-ended-aaa111.ctx"]
+        assert result["removed"] == ["rlane-ended-aaa111"]
     else:
         with pytest.raises(ValueError, match="not final"):
             retain_run(link, receipt, ledger, delete=True)
@@ -783,6 +784,7 @@ def test_every_launcher_status_reaches_retention_or_is_kept_with_a_reason(
 @pytest.mark.parametrize("name", ["result.json", "result.txt", "report.md"])
 def test_unreferenced_result_file_under_run_tree_is_archived(run, name):
     root, tree, _ctx, receipt, ledger = run
+    ignore(tree, "out/")
     nested = tree / "out"
     nested.mkdir()
     (nested / name).write_text("kept")
