@@ -147,6 +147,32 @@ def durable_gate_check_results(
     return results
 
 
+def _deferred_for_budget(result: ModelEvidenceCheckResult) -> bool:
+    """A check the dispatch budget did not start, told apart from a check's own timeout."""
+    return (
+        result.unverifiable_cause is EnumEvidenceUnverifiableCause.CHECK_BUDGET_EXCEEDED
+        and (result.message or "").startswith(DISPATCH_BUDGET_MARKER)
+    )
+
+
+def deferred_gate_check_results() -> list[ModelEvidenceCheckResult]:
+    """The gate's verdict checks of a run whose budget was spent before the gate (OMN-27905)."""
+    return [
+        ModelEvidenceCheckResult(
+            evidence_id=f"durable_gate::{check.value}",
+            description=f"DurableEvidenceGate {check.value}",
+            status=EnumEvidenceCheckStatus.SKIPPED,
+            unverifiable_cause=EnumEvidenceUnverifiableCause.CHECK_BUDGET_EXCEEDED,
+            message=(
+                f"{DISPATCH_BUDGET_MARKER} an earlier check of this run was deferred "
+                "for the dispatch budget, so the DurableEvidenceGate was not run and "
+                "this check was not evaluated. This still blocks a Done-flip."
+            ),
+        )
+        for check in DURABLE_GATE_VERDICT_CHECKS
+    ]
+
+
 _CONTRACT: Final = Path(__file__).resolve().parents[1] / "contract.yaml"
 _VERDICT_EVENT_TYPE: Final = "dod_verify.completed"
 
@@ -295,6 +321,7 @@ class HandlerDodVerify:
         # check runs, because a default is what let the sum outrun the deadline.
         budget_stack = ExitStack()
         budget_refused = False
+        second_read_skipped = False
         if (
             evidence_results is None
             and execution_audience is EnumDodVerifyExecutionAudience.HOSTED
@@ -348,25 +375,43 @@ class HandlerDodVerify:
                 # already holds, never a message string parsed back out.
                 lookup_failure_cause = collector.lookup_failure_cause
                 lookup_failure_code = collector.lookup_failure_code
-                # OMN-20886: the DurableEvidenceGate runs on the auto-resolved
-                # path, so its three pre-Done checks are checks of this verdict.
-                # ``getattr`` for the same stub seam as above: a stub that never
-                # resolved a contract runs no gate.
-                run_durable_gate = getattr(collector, "run_durable_gate", None)
-                gate_run = run_durable_gate() if callable(run_durable_gate) else None
-                if isinstance(gate_run, ModelDurableEvidenceGateRun):
-                    evidence_results = [
-                        *evidence_results,
-                        *durable_gate_check_results(gate_run),
-                    ]
-                # OMN-20858: the second ticket read, taken after the checks ran. A
-                # stub collector that never measured it, or one that hands back
-                # anything but the typed check, reads as "not measured".
-                finish_criteria = getattr(collector, "finish_criteria_check", None)
-                finished = finish_criteria() if callable(finish_criteria) else None
-                criteria_check = (
-                    finished if isinstance(finished, ModelCriteriaCheck) else None
+                # OMN-27905: with a check deferred for budget the verdict cannot
+                # pass, so the gate and the second ticket read are not run: both
+                # run outside the budget and took the dispatch past its deadline.
+                second_read_skipped = any(
+                    _deferred_for_budget(r)
+                    for r in evidence_results
+                    if not r.is_disposition
                 )
+                if second_read_skipped:
+                    # Recorded only where ``run_durable_gate`` would have run it.
+                    if getattr(collector, "_durable_gate_inputs", None) is not None:
+                        evidence_results = [
+                            *evidence_results,
+                            *deferred_gate_check_results(),
+                        ]
+                else:
+                    # OMN-20886: the DurableEvidenceGate runs on the auto-resolved
+                    # path, so its three pre-Done checks are checks of this verdict.
+                    # ``getattr`` for the same stub seam as above: a stub that never
+                    # resolved a contract runs no gate.
+                    run_durable_gate = getattr(collector, "run_durable_gate", None)
+                    gate_run = (
+                        run_durable_gate() if callable(run_durable_gate) else None
+                    )
+                    if isinstance(gate_run, ModelDurableEvidenceGateRun):
+                        evidence_results = [
+                            *evidence_results,
+                            *durable_gate_check_results(gate_run),
+                        ]
+                    # OMN-20858: the second ticket read, taken after the checks ran. A
+                    # stub collector that never measured it, or one that hands back
+                    # anything but the typed check, reads as "not measured".
+                    finish_criteria = getattr(collector, "finish_criteria_check", None)
+                    finished = finish_criteria() if callable(finish_criteria) else None
+                    criteria_check = (
+                        finished if isinstance(finished, ModelCriteriaCheck) else None
+                    )
             finally:
                 budget_stack.close()
                 close_collector = getattr(collector, "close", None)
@@ -702,13 +747,7 @@ class HandlerDodVerify:
         # OMN-25856: checks the dispatch budget did not start are reported, never
         # counted as passed. Distinguished from a single check's own timeout by
         # the marker the collector writes only for a spent budget.
-        budget_deferred = [
-            r
-            for r in executable_checks
-            if r.unverifiable_cause
-            is EnumEvidenceUnverifiableCause.CHECK_BUDGET_EXCEEDED
-            and (r.message or "").startswith(DISPATCH_BUDGET_MARKER)
-        ]
+        budget_deferred = [r for r in executable_checks if _deferred_for_budget(r)]
         budget_checks_run: int | None = None
         budget_checks_not_run: int | None = None
         if budget_refused:
@@ -1046,7 +1085,8 @@ class HandlerDodVerify:
             criterion_results=resolve_criterion_results(
                 acceptance_summary.declared_criteria if acceptance_summary else (),
                 checks,
-                drift_refused=criteria_drift_refused,
+                # Without the second read nothing says the criteria are unchanged.
+                drift_refused=criteria_drift_refused or second_read_skipped,
             ),
             criteria_revision=(
                 criteria_check.criteria_revision if criteria_check else None
