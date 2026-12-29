@@ -1,6 +1,6 @@
 name: node_floor_fill_queue_rows_effect
 version: "0.1.0"
-description: "Reads and conditionally writes the fill's work-queue rows from inside the ONEX runtime, with the store resolved from the container."
+description: "Reads and conditionally writes the fill's work-queue rows from inside the ONEX runtime, with the store named by the fill's settings."
 pack: floor_fill
 node_role: effect
 display_name: "Floor Fill Queue Rows Effect"

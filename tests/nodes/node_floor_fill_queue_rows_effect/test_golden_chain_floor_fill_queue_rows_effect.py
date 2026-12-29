@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, cast
+from pathlib import Path
 
 import pytest
+import yaml
 
+from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.models.floor_fill_queue_rows import (
     ModelFloorFillQueueRowsRequest,
     ModelQueueRowWrite,
@@ -20,34 +22,52 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     FloorFillUnreadableError,
     ModelStateRead,
-    ProtocolFloorStateStore,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
 )
-from omnimarket.nodes.node_floor_fill_queue_rows_effect.handlers.handler_floor_fill_queue_rows import (
-    HandlerFloorFillQueueRows,
+from omnimarket.nodes.node_floor_fill_queue_rows_effect.handlers import (
+    handler_floor_fill_queue_rows as handler_module,
 )
-
-if TYPE_CHECKING:
-    from omnibase_core.container import ModelONEXContainer
 
 pytestmark = pytest.mark.unit
 
 
-class _Container:
-    """The one service the runtime registers for the node."""
-
-    def __init__(self, store: object) -> None:
-        self._store = store
-
-    def get_service(self, key: type) -> object:
-        assert key is ProtocolFloorStateStore
-        return self._store
+_DSN_ENV = "EXAMPLE_FLOOR_FILL_DSN"
 
 
-def _node(store: object) -> HandlerFloorFillQueueRows:
-    return HandlerFloorFillQueueRows(cast("ModelONEXContainer", _Container(store)))
+class _SettingsStore:
+    """The settings store the runtime reads, holding the fill's record."""
+
+    def __init__(self, document: object) -> None:
+        self._document = document
+
+    async def read_current(self, overlay_id: str) -> dict[str, object] | None:
+        assert overlay_id == "node_floor_fill_orchestrator"
+        return {"document": self._document}
+
+
+def _settings(monkeypatch: pytest.MonkeyPatch, document: object) -> None:
+    held = _SettingsStore(document)
+    monkeypatch.setattr(
+        declared_source,
+        "resolve_declared_or_lane_store",
+        lambda *_a: (held, False),
+    )
+
+
+def _node(
+    monkeypatch: pytest.MonkeyPatch, store: object
+) -> handler_module.HandlerFloorFillQueueRows:
+    example = Path(handler_module.__file__).parents[2] / "node_floor_fill_orchestrator"
+    _settings(
+        monkeypatch,
+        yaml.safe_load((example / "overlay.example.yaml").read_text("utf-8")),
+    )
+    # A marker, not a connection string.
+    monkeypatch.setenv(_DSN_ENV, "synthetic-store-marker")
+    monkeypatch.setattr(handler_module, "build_live_store", lambda *_a, **_k: store)
+    return handler_module.HandlerFloorFillQueueRows()
 
 
 def _write(key: str, expected: int, payload: str) -> ModelFloorFillQueueRowsRequest:
@@ -62,9 +82,17 @@ def _write(key: str, expected: int, payload: str) -> ModelFloorFillQueueRowsRequ
     )
 
 
-def test_a_written_row_is_read_back_by_the_queue_and_by_the_node() -> None:
+def _read_index() -> ModelFloorFillQueueRowsRequest:
+    return ModelFloorFillQueueRowsRequest(
+        request_id=uuid.uuid4(), read_keys=("workqueue:index",)
+    )
+
+
+def test_a_written_row_is_read_back_by_the_queue_and_by_the_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     store = InMemoryFloorStateStore()
-    node = _node(store)
+    node = _node(monkeypatch, store)
     assert node.handle(_write("workqueue:index", 0, '["q-bus"]')).written == 1
     queue = HandlerFloorFillWorkQueue(
         store=store, now=lambda: datetime.now(UTC), lease_ttl_seconds=600
@@ -79,9 +107,11 @@ def test_a_written_row_is_read_back_by_the_queue_and_by_the_node() -> None:
     assert [(row.key, row.version) for row in answer.rows] == [("workqueue:index", 1)]
 
 
-def test_a_write_on_a_stale_version_stores_nothing() -> None:
+def test_a_write_on_a_stale_version_stores_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     store = InMemoryFloorStateStore()
-    node = _node(store)
+    node = _node(monkeypatch, store)
     assert node.handle(_write("workqueue:index", 0, '["a"]')).written == 1
     assert node.handle(_write("workqueue:index", 0, '["b"]')).written == 0
     assert store.load("workqueue:index").payload == '["a"]'
@@ -94,15 +124,24 @@ def test_a_key_outside_the_work_queue_is_refused() -> None:
         )
 
 
-def test_an_unreadable_store_answers_its_refusal_and_no_row() -> None:
+def test_an_unreadable_store_answers_its_refusal_and_no_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     class _Unreadable:
         def load(self, key: str) -> ModelStateRead:
             raise FloorFillUnreadableError("store-unreachable:probe")
 
-    answer = _node(_Unreadable()).handle(
-        ModelFloorFillQueueRowsRequest(
-            request_id=uuid.uuid4(), read_keys=("workqueue:index",)
-        )
-    )
+    answer = _node(monkeypatch, _Unreadable()).handle(_read_index())
     assert answer.error == "store-unreachable:probe"
+    assert answer.rows == ()
+
+
+def test_settings_that_do_not_load_refuse_the_request_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _settings(monkeypatch, {"floor_fill": {}})
+
+    answer = handler_module.HandlerFloorFillQueueRows().handle(_read_index())
+
+    assert answer.error.startswith("store-settings-unreadable:")
     assert answer.rows == ()

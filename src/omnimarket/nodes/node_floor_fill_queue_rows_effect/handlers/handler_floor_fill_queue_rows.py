@@ -2,42 +2,67 @@
 # SPDX-License-Identifier: MIT
 """Read and conditionally write the fill's work-queue rows for a caller that holds no store address (OMN-25590).
 
-The runtime registers the store in its container; it is resolved when a request arrives, so a runtime that registers
-none fails that request and not its own start.
+The store is obtained when a request arrives, from the fill's settings in the settings store this runtime reads: the
+``floor_fill_live`` section names the table and the variable that carries its address. A runtime that lacks either
+refuses that request by name and not its own start.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
-
+from omnimarket.handlers.overlay_store import declared_source
+from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.handlers.process_environment import process_environment
 from omnimarket.models.floor_fill_queue_rows import (
     ModelFloorFillQueueRowsRequest,
     ModelFloorFillQueueRowsResult,
     ModelQueueRow,
 )
+from omnimarket.nodes.node_floor_fill_orchestrator.container.container_live import (
+    build_live_store,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_overlay_document import (
+    ModelFloorFillOverlayDocument,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     FloorFillUnreadableError,
     ProtocolFloorStateBulkReader,
-    ProtocolFloorStateStore,
 )
+from omnimarket.work_ledger_bus.bus import node_contract
 
-if TYPE_CHECKING:
-    from omnibase_core.container import ModelONEXContainer
-
-# A Protocol is the container's service key; it is never instantiated here.
-STORE_PROTOCOL: type[Any] = ProtocolFloorStateStore
+NODE = "node_floor_fill_queue_rows_effect"
 
 
 class HandlerFloorFillQueueRows:
     """One read of named rows, or one conditional row write, on the runtime's store."""
 
-    def __init__(self, container: ModelONEXContainer) -> None:
-        self._container = container
-
     def handle(
         self, request: ModelFloorFillQueueRowsRequest
     ) -> ModelFloorFillQueueRowsResult:
-        store: ProtocolFloorStateStore = self._container.get_service(STORE_PROTOCOL)
+        environ = process_environment()
+        overlay_id = str(node_contract(NODE)["store_settings_overlay"])
+        try:
+            settings_store, _ = declared_source.resolve_declared_or_lane_store(
+                overlay_id, environ
+            )
+            live = load_store_setting(
+                overlay_id,
+                ModelFloorFillOverlayDocument,
+                environ,
+                store=settings_store,
+            ).floor_fill_live
+        except NodeOverlayError as exc:
+            return ModelFloorFillQueueRowsResult(
+                request_id=request.request_id,
+                error=f"store-settings-unreadable:{exc}",
+            )
+        dsn = environ.get(live.store_dsn_env, "").strip()
+        if not dsn:
+            return ModelFloorFillQueueRowsResult(
+                request_id=request.request_id,
+                error=f"store-dsn-unset:{live.store_dsn_env}",
+            )
+        store = build_live_store(live, dsn=dsn)
         try:
             if (write := request.write) is not None:
                 landed = store.compare_and_set(

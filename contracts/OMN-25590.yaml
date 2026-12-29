@@ -19,6 +19,11 @@ requirements:
         statement: "AC4: after the declared install on h051, one lab-run receipt reads grep -c '^OMNIBASE_INFRA_DB_URL=' on the env file as 1 and its mode as 600 with no value printed, and the next tick journal line no longer reads store-dsn-unset -- falsifier: onex lab-run receipt for the count and mode, plus journalctl --user for the tick unit showing exit 4 still present after the apply"
       - id: AC5
         statement: 'AC5: the lane report names the one command that applies the change on h051 once installed -- falsifier: the report under .claude_scratch/reports holds no command line for the apply'
+  - id: req-omn25590-queue-rows-over-bus
+    statement: A queue load on a lab host with no store address sends its rows over the bus to the runtime member that declares the queue store.
+    acceptance:
+      - id: AC12
+        statement: 'AC12: isolated: a lane on a lab host that holds no store DSN and is told to store a queue line sends the queue rows over the bus to a runtime node, and the runtime member that declares the queue store writes them, instead of ending with store-dsn-unset -- falsifier: uv run pytest tests/nodes/node_floor_fill_queue_rows_effect/test_queue_rows_over_bus_omn25590.py -q fails at the merge base and passes on the change, and after the node is deployed one line stored from a lab host is read back with its count'
 evidence_requirements:
   - kind: tests
     description: Secret-store env-file behavior, typed dispatch and CLI.
@@ -110,3 +115,39 @@ dod_evidence:
           uv run --frozen --python 3.12 --no-editable pytest tests/unit/nodes/node_secret_store_effect/test_secret_env_file.py
           -q -k secret_env_file_write_cli_fake_store --no-cov -n 0 -p no:randomly -p no:cacheprovider
         cwd: .
+  - id: dod-omn25590-ac12-queue-rows-over-bus
+    description: With no store address, the queue load sends its rows over an in-memory bus, the runtime node's handler writes them and the answer carries the stored count. No answer is an error that says to send again.
+    source: manual
+    binds_ac: [AC12]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_floor_fill_queue_rows_effect/test_queue_rows_over_bus_omn25590.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn25590-deploy-queue-rows-node
+    description: A disposable virtualenv installs the checked-out package and runs the node's tests against it. A missing handler or contract block fails the command.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          env UV_PROJECT_ENVIRONMENT="$(mktemp -d)/queue-rows-venv"
+          uv run --frozen --python 3.12 --no-editable pytest tests/nodes/node_floor_fill_queue_rows_effect
+          -q --no-cov -n 0 -p no:randomly -p no:cacheprovider
+        cwd: .
+  - id: dod-omn25590-ac12-live-line
+    description: After the node is deployed, a lab host with no store address loads the one held line of the named queue file over the bus, and the answer reads it back with a stored count of 1.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --host "${QUEUE_PROOF_HOST:?set to a lab host that holds no store address}"
+          --lane dod-integration-proof-25590 --kind test --
+          sh -c 'uv run --frozen --python 3.12 python -m omnimarket.nodes.node_lab_fill_temporal_effect
+          queue-load --file "$0" --held --reason proof-line --until "$1" --registry-root "$OMNI_HOME"
+          | grep -F "\"stored\": 1"'
+          "${QUEUE_PROOF_FILE:?set to a one-line queue file on that host}"
+          "${QUEUE_PROOF_UNTIL:?set to the ISO end of the hold, with its offset}"
+        cwd: .
+delivers:
+  - AC12

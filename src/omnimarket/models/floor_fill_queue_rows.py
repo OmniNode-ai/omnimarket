@@ -64,10 +64,20 @@ class ModelFloorFillQueueRowsResult(BaseModel):
     error: str = ""
 
 
+class ModelFloorFillQueueRowsSendSettings(BaseModel):
+    """The settings record of a host that sends its queue rows over the bus."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: How long one row waits for its answer before the caller is told to re-send.
+    answer_timeout_seconds: float = Field(gt=0)
+
+
 __all__: list[str] = [
     "QUEUE_ROW_PREFIX",
     "ModelFloorFillQueueRowsRequest",
     "ModelFloorFillQueueRowsResult",
+    "ModelFloorFillQueueRowsSendSettings",
     "ModelQueueRow",
     "ModelQueueRowWrite",
 ]

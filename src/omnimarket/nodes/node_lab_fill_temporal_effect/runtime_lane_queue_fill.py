@@ -7,8 +7,9 @@ queue-place     place each leased line with the remote-lane runner and settle it
                 A line whose ticket's newest TERMINAL in the ledger store is blocked is refused, and a read that does
                 not answer holds the line (OMN-28304)
 queue-load      load queue lines from a file, or ``-`` for stdin, each brief carrying a ``Read at: <ISO UTC>`` line, and store
-                the load time; ``--held`` stores them without making them placeable until ``--until`` (a time with a UTC
-                offset), for ``--reason``; it is refused without both. A line the runner's brief check is sure
+                the load time; on a host with no store address the rows go over the bus to the queue rows node, and a row
+                with no answer ends the load with exit 69, to be sent again. ``--held`` stores the lines without making
+                them placeable until ``--until`` (a time with a UTC offset), for ``--reason``; it is refused without both. A line the runner's brief check is sure
                 to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
                 stored, then exit 65. A brief with ``priority: P0`` on a line of its own goes before every line without it.
                 A line continuing a pull request takes its ``proves:`` labels from the ``delivers`` list of the contract
@@ -81,7 +82,11 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
     NotBeforeError,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
+    FloorFillUnreadableError,
     ProtocolFloorStateStore,
+)
+from omnimarket.nodes.node_floor_fill_queue_rows_effect.handlers.handler_floor_fill_queue_rows_send import (
+    HandlerFloorFillQueueRowsSend,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     MERGED,
@@ -2000,7 +2005,7 @@ def queue_owed_readings(
     answer: dict[str, Any] = {"stored_names": [], "refused_names": [], "unread": []}
     try:
         settings = load_store_setting(
-            str(config["owed_readings"]["limits_overlay"]),
+            str(declared["limits_overlay"]),
             ModelOwedReadingsSettings,
             env,
             store=limits_store,
@@ -2434,7 +2439,7 @@ def _answer(
                 "retired": args.lane,
                 "was": was,
                 "reason": reason,
-                "dry_run": bool(args.dry_run),
+                "dry_run": args.dry_run,
             }
         )
     answer: dict[str, object] = {"counts": queue.counts()}
@@ -2456,34 +2461,29 @@ def run_verb(
     limits_store: ProtocolOverlayStore | None = None,
 ) -> int:
     config = load_queue_config(args.registry_root)
-
-    def now() -> datetime:
-        return datetime.now(UTC)
+    env = process_environment() if environ is None else environ
+    now = partial(datetime.now, UTC)
 
     if store is None:
         from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
             live_store,
         )
 
-        store = live_store(process_environment() if environ is None else environ)
+        store = live_store(
+            env,
+            without_dsn={"queue-load": HandlerFloorFillQueueRowsSend}.get(args.verb),
+        )
     queue = HandlerFloorFillWorkQueue(
-        store=store, now=now, lease_ttl_seconds=int(config["lease_ttl_seconds"])
+        store=store, now=now, lease_ttl_seconds=config["lease_ttl_seconds"]
     )
     try:
-        answer = _answer(
-            args,
-            config,
-            queue,
-            process_environment() if environ is None else environ,
-            now,
-            limits_store,
-        )
+        answer = _answer(args, config, queue, env, now, limits_store)
     except LoadRefusedError as exc:
         sys.stdout.write(exc.answer + "\n")
         for each in exc.refused:
             sys.stderr.write(f"lane-queue REFUSED {each.reason}\n")
         return EXIT_LINE_REFUSED
-    except (LaneQueueInputError, NodeOverlayError) as exc:
+    except (LaneQueueInputError, NodeOverlayError, FloorFillUnreadableError) as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
     except LaneQueueError as exc:
