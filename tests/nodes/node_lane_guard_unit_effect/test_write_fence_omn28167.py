@@ -208,6 +208,51 @@ def test_the_declared_paths_stay_writable_and_leave_no_record(lab: Lab) -> None:
     assert not temp.exists(), "the lane's temp folder is removed with the lane"
 
 
+# Writes that name a descriptor and land in a pipe or in a file of the lane: the system allows every one of them.
+# ``wait $!`` lets each process substitution finish before its file is read.
+DESCRIPTORS = """
+exec bash -euc '
+  echo one > >(tee -a one-log > /dev/null); wait $!
+  tee >(cat > two-copy) <<< two > /dev/null; wait $!
+  exec 3> >(tee -a three-log > /dev/null); echo three >&3; exec 3>&-; wait $!
+  echo four | tee /dev/fd/1 /dev/stderr /proc/self/fd/1 > /dev/null
+  exec 4> five-log; echo five > /dev/fd/4; exec 4>&-
+  ln -s /dev/stdout out-link; echo six > out-link
+  ln -s /dev/fd fd-folder; echo seven > fd-folder/1
+  (cd /dev && echo eight > fd/1)
+  echo nine > /dev/fd/9 || true
+'
+"""
+
+
+def test_a_write_through_a_descriptor_that_the_system_allows_is_not_named(
+    lab: Lab,
+) -> None:
+    lab.fenced_host()
+    done, record = lab.guard(DESCRIPTORS)
+
+    assert done.returncode == 0, done.stderr
+    assert "refused a write" not in done.stderr
+    assert record is None, record
+    for name, text in (("one-log", "one"), ("two-copy", "two"), ("three-log", "three")):
+        assert (lab.run / name).read_text() == f"{text}\n", done.stderr
+    assert (lab.run / "five-log").read_text() == "five\n"
+    for word in ("six", "seven", "eight"):
+        assert word in done.stdout, done.stderr
+
+
+def test_a_refused_write_through_a_descriptor_names_the_file_it_holds(
+    lab: Lab,
+) -> None:
+    lab.fenced_host()
+    done, record = lab.guard("exec bash -c 'exec 3< \"$OUT/kept\"; echo x > /dev/fd/3'")
+
+    assert done.returncode == 1, done.stderr
+    assert (lab.outside / "kept").read_text() == "kept\n"
+    assert record is not None, done.stderr
+    assert record.refused_writes == (str(lab.outside / "kept"),)
+
+
 async def test_the_settings_command_stores_the_row_the_guard_fences_with(
     lab: Lab,
 ) -> None:

@@ -23,6 +23,7 @@ import fcntl
 import json
 import os
 import platform
+import re
 import select
 import shutil
 import signal
@@ -72,7 +73,7 @@ _NOTIF_FORMAT, _RESPONSE_FORMAT = "<QIIiIQ6Q", "<QqiI"
 _NOTIF_BYTES = struct.calcsize(_NOTIF_FORMAT)
 _AT_FDCWD = -100
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC
-_STREAMS = {"/dev/stdin": 0, "/dev/stdout": 1, "/dev/stderr": 2}
+_DESCRIPTOR = re.compile(r"/proc/\d+(/task/\d+)?/fd/\d+")
 
 # syscall number -> (the argument that holds open flags, ((dirfd argument, path argument, what it does), ...))
 _Target = tuple[int | None, int, str]
@@ -212,21 +213,36 @@ def _real(path: str) -> str:
         os.close(fd)
 
 
-def _resolved(pid: int, dirfd: int, path: str, *, follow: bool) -> str:
-    """The path the kernel would judge, as the calling process reads it (its /proc/self, its cwd, its dirfd)."""
-    if path in _STREAMS:
-        path = f"/proc/{pid}/fd/{_STREAMS[path]}"
-    for alias in ("/proc/self", "/proc/thread-self"):
+def _as_caller(pid: int, path: str) -> str:
+    """``path`` with "self" meaning the caller. /dev/fd leads to /proc/self/fd, so a look-up made here ends in this
+    process's own folder, which stands for the caller's."""
+    for alias in ("/proc/self", "/proc/thread-self", f"/proc/{os.getpid()}"):
         if path == alias or path.startswith(alias + "/"):
-            path = f"/proc/{pid}" + path[len(alias) :]
+            return f"/proc/{pid}" + path[len(alias) :]
+    return path
+
+
+def _resolved(pid: int, dirfd: int, path: str, *, follow: bool) -> str:
+    """The path the kernel would judge, as the calling process reads it (its /proc/self, its cwd, its dirfd). A
+    descriptor is followed to the file it holds."""
+    path = _as_caller(pid, path)
     if not path.startswith("/"):
         at = ctypes.c_int(dirfd & 0xFFFFFFFF).value
         base = f"/proc/{pid}/cwd" if at == _AT_FDCWD else f"/proc/{pid}/fd/{at}"
         path = os.path.join(os.readlink(base), path)
-    head, tail = os.path.split(path.rstrip("/") or "/")
-    named = os.path.join(_real(head), tail)
-    if follow and os.path.islink(named):
-        return _real(named)
+    followed: set[str] = set()
+    while True:
+        path = _as_caller(pid, path)
+        head, tail = os.path.split(path.rstrip("/") or "/")
+        named = os.path.join(_as_caller(pid, _real(head)), tail)
+        if not follow:
+            break
+        if _DESCRIPTOR.fullmatch(named):  # the kernel's own link: it names the file
+            return _real(named)
+        if named in followed or not os.path.islink(named):  # a loop of links ends
+            break
+        followed.add(named)
+        path = os.path.join(os.path.dirname(named), os.readlink(named))
     return named
 
 
@@ -265,8 +281,15 @@ def _judge(
         dirfd = _AT_FDCWD if dirfd_at is None else args[dirfd_at]
         follow = action in ("open", "open2", "change")
         path = _resolved(pid, dirfd, os.fsdecode(raw), follow=follow)
-        # a pipe, a socket or an unnamed file reached through /proc is no path of the file system
-        if ":[" in path or path.startswith("/memfd:") or _under(path, roots):
+        # a pipe, a socket or an unnamed file a descriptor holds is no path of the file system
+        if (
+            not path.startswith("/")
+            or path.startswith("/memfd:")
+            or _under(path, roots)
+        ):
+            continue
+        # a descriptor that is not open: the call fails by itself, so it is not a refused write
+        if _DESCRIPTOR.fullmatch(path) and not os.path.lexists(path):
             continue
         flags = 0
         if action == "open2":
