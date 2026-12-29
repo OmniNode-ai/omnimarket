@@ -101,7 +101,12 @@ def test_history_read_without_until_reads_to_the_nodes_now(tmp_path: Path) -> No
         point_read=point,
         clock=lambda: NOW,
     )
-    assert point.requests[0].until is None
+    # A range over the query node's maximum window is read in parts (OMN-26609); only the last has no end.
+    assert [q.since for q in point.requests][:1] == [OLD]
+    assert [q.until is None for q in point.requests] == [
+        *[False] * (len(point.requests) - 1),
+        True,
+    ]
 
 
 def test_history_read_narrows_by_kind_and_term(tmp_path: Path) -> None:

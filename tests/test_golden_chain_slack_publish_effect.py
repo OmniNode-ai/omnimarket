@@ -16,6 +16,7 @@ Coverage:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -23,7 +24,9 @@ from uuid import UUID, uuid4
 
 import pytest
 import yaml
+from click.testing import CliRunner
 from omnibase_core.runtime.runtime_local import RuntimeLocal
+from omnibase_infra.cli.cli_node import run_node_by_name
 from pydantic import ValidationError
 
 from omnimarket.config.service_endpoints import service_endpoint_url
@@ -311,6 +314,53 @@ class TestSlackPublishGoldenChain:
         await handler.handle(cmd)
         assert stub.last_payload is not None
         assert "thread_ts" not in stub.last_payload
+
+
+# ---------------------------------------------------------------------------
+# Node command path
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_node_command_returns_the_publish_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runtime routes the result by published_events and returns its receipt."""
+    stub = _StubTransport()
+
+    async def _resolve(_self: HandlerSlackPublishEffect) -> _StubTransport:
+        return stub
+
+    monkeypatch.setattr(HandlerSlackPublishEffect, "_resolve_transport", _resolve)
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
+    monkeypatch.setenv("ONEX_STATE_ROOT", str(tmp_path / "state"))
+    request = tmp_path / "request.json"
+    request.write_text(_cmd().model_dump_json(), encoding="utf-8")
+
+    result = CliRunner().invoke(
+        run_node_by_name,
+        [
+            "node_slack_publish_effect",
+            "--input",
+            str(request),
+            "--state-root",
+            str(tmp_path / "runtime"),
+            "--backend",
+            "event_bus=inmemory",
+            "--output",
+            "receipt",
+            "--timeout",
+            "30",
+            "--emit-socket",
+            str(tmp_path / "no-emit.sock"),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.stdout)
+    assert receipt["result"]["success"] is True
+    assert receipt["result"]["ts"] == _SLACK_TS
+    assert stub.call_count == 1
 
 
 # ---------------------------------------------------------------------------

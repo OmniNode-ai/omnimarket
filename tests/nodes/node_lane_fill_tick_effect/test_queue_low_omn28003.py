@@ -213,7 +213,13 @@ def test_queue_low_time_is_set_as_one_key_of_the_limits_record() -> None:
         entry["key"]
         for entry in contract["settable_settings"]
         if entry["overlay_id"] == "lane_queue_limits"
-    ] == ["max_parallel", "min_lanes", "max_lanes", "queue_low_seconds"]
+    ] == [
+        "max_parallel",
+        "min_lanes",
+        "max_lanes",
+        "queue_low_seconds",
+        "ordinary_places",
+    ]
     model = f"{ModelLaneQueueLimits.__module__}:{ModelLaneQueueLimits.__name__}"
     assert [
         entry

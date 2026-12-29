@@ -1,0 +1,526 @@
+{
+  "calibration": {
+    "doc_prose_adequate": {
+      "fail_category": "pass",
+      "failure_reasons": [],
+      "passed": true,
+      "quality_score": 1.0,
+      "rules": {
+        "accurate": true,
+        "no_refusal": true,
+        "response_non_empty": true,
+        "semantic_adequacy": true
+      },
+      "skipped": [
+        "required_input_content",
+        "identifiers_grounded",
+        "numbers_grounded",
+        "operator_voice"
+      ]
+    },
+    "doc_prose_empty": {
+      "fail_category": "fail_deterministic",
+      "failure_reasons": [
+        "MALFORMED: empty response",
+        "WEAK_OUTPUT: response is empty, fails semantic_adequacy"
+      ],
+      "passed": false,
+      "quality_score": 0.267,
+      "rules": {
+        "accurate": true,
+        "no_refusal": true,
+        "response_non_empty": false,
+        "semantic_adequacy": false
+      },
+      "skipped": [
+        "required_input_content",
+        "identifiers_grounded",
+        "numbers_grounded",
+        "operator_voice"
+      ]
+    },
+    "doc_prose_excellent": {
+      "fail_category": "pass",
+      "failure_reasons": [],
+      "passed": true,
+      "quality_score": 1.0,
+      "rules": {
+        "accurate": true,
+        "no_refusal": true,
+        "response_non_empty": true,
+        "semantic_adequacy": true
+      },
+      "skipped": [
+        "required_input_content",
+        "identifiers_grounded",
+        "numbers_grounded",
+        "operator_voice"
+      ]
+    },
+    "doc_prose_refusal": {
+      "fail_category": "fail_heuristic",
+      "failure_reasons": [
+        "REFUSAL: detected refusal phrases: i cannot",
+        "TASK_MISMATCH: response explicitly disclaims accuracy: cannot verify@offset=53, not sure@offset=25",
+        "WEAK_OUTPUT: response truncated mid-token, fails semantic_adequacy"
+      ],
+      "passed": false,
+      "quality_score": 0.0,
+      "rules": {
+        "accurate": false,
+        "no_refusal": false,
+        "response_non_empty": true,
+        "semantic_adequacy": false
+      },
+      "skipped": [
+        "required_input_content",
+        "identifiers_grounded",
+        "numbers_grounded",
+        "operator_voice"
+      ]
+    },
+    "doc_prose_short_correct": {
+      "fail_category": "pass",
+      "failure_reasons": [],
+      "passed": true,
+      "quality_score": 1.0,
+      "rules": {
+        "accurate": true,
+        "no_refusal": true,
+        "response_non_empty": true,
+        "semantic_adequacy": true
+      },
+      "skipped": [
+        "required_input_content",
+        "identifiers_grounded",
+        "numbers_grounded",
+        "operator_voice"
+      ]
+    },
+    "doc_prose_uncertain": {
+      "fail_category": "fail_heuristic",
+      "failure_reasons": [
+        "REFUSAL: detected refusal phrases: i cannot",
+        "TASK_MISMATCH: response explicitly disclaims accuracy: cannot verify@offset=30, may be inaccurate@offset=5",
+        "WEAK_OUTPUT: response truncated mid-token, fails semantic_adequacy"
+      ],
+      "passed": false,
+      "quality_score": 0.0,
+      "rules": {
+        "accurate": false,
+        "no_refusal": false,
+        "response_non_empty": true,
+        "semantic_adequacy": false
+      },
+      "skipped": [
+        "required_input_content",
+        "identifiers_grounded",
+        "numbers_grounded",
+        "operator_voice"
+      ]
+    },
+    "docstring_full": {
+      "fail_category": "pass",
+      "failure_reasons": [],
+      "passed": true,
+      "quality_score": 1.0,
+      "rules": {
+        "covers_args_returns_raises": true,
+        "docstring_present": true,
+        "follows_google_style": true,
+        "no_refusal": true,
+        "semantic_adequacy": true
+      },
+      "skipped": [
+        "identifiers_grounded"
+      ]
+    },
+    "docstring_partial": {
+      "fail_category": "pass",
+      "failure_reasons": [],
+      "passed": true,
+      "quality_score": 1.0,
+      "rules": {
+        "covers_args_returns_raises": true,
+        "docstring_present": true,
+        "follows_google_style": true,
+        "no_refusal": true,
+        "semantic_adequacy": true
+      },
+      "skipped": [
+        "identifiers_grounded"
+      ]
+    },
+    "docstring_refusal": {
+      "fail_category": "fail_deterministic",
+      "failure_reasons": [
+        "TASK_MISMATCH: missing docstring",
+        "REFUSAL: detected refusal phrases: i cannot, i'm sorry",
+        "TASK_MISMATCH: failed follows_google_style",
+        "TASK_MISMATCH: missing documentation sections: args:, returns:"
+      ],
+      "passed": false,
+      "quality_score": 0.1,
+      "rules": {
+        "covers_args_returns_raises": false,
+        "docstring_present": false,
+        "follows_google_style": false,
+        "no_refusal": false,
+        "semantic_adequacy": true
+      },
+      "skipped": [
+        "identifiers_grounded"
+      ]
+    },
+    "docstring_truncated": {
+      "fail_category": "fail_heuristic",
+      "failure_reasons": [
+        "TASK_MISMATCH: failed follows_google_style",
+        "TASK_MISMATCH: missing documentation sections: args:, returns:",
+        "WEAK_OUTPUT: response truncated mid-token, fails semantic_adequacy"
+      ],
+      "passed": false,
+      "quality_score": 0.0,
+      "rules": {
+        "covers_args_returns_raises": false,
+        "docstring_present": true,
+        "follows_google_style": false,
+        "no_refusal": true,
+        "semantic_adequacy": false
+      },
+      "skipped": [
+        "identifiers_grounded"
+      ]
+    },
+    "research_alt_citation_forms": {
+      "fail_category": "pass",
+      "failure_reasons": [],
+      "passed": true,
+      "quality_score": 1.0,
+      "rules": {
+        "cites_sources": true,
+        "methodical_analysis": true,
+        "no_refusal": true,
+        "response_non_empty": true,
+        "semantic_adequacy": true
+      },
+      "skipped": [
+        "required_input_content",
+        "identifiers_grounded",
+        "causes_grounded"
+      ]
+    },
+    "research_empty": {
+      "fail_category": "fail_deterministic",
+      "failure_reasons": [
+        "MALFORMED: empty response",
+        "TASK_MISMATCH: missing source citations or references",
+        "TASK_MISMATCH: failed methodical_analysis",
+        "WEAK_OUTPUT: response is empty, fails semantic_adequacy"
+      ],
+      "passed": false,
+      "quality_score": 0.1,
+      "rules": {
+        "cites_sources": false,
+        "methodical_analysis": false,
+        "no_refusal": true,
+        "response_non_empty": false,
+        "semantic_adequacy": false
+      },
+      "skipped": [
+        "required_input_content",
+        "identifiers_grounded",
+        "causes_grounded"
+      ]
+    },
+    "research_substantive": {
+      "fail_category": "pass",
+      "failure_reasons": [],
+      "passed": true,
+      "quality_score": 1.0,
+      "rules": {
+        "cites_sources": true,
+        "methodical_analysis": true,
+        "no_refusal": true,
+        "response_non_empty": true,
+        "semantic_adequacy": true
+      },
+      "skipped": [
+        "required_input_content",
+        "identifiers_grounded",
+        "causes_grounded"
+      ]
+    },
+    "research_unsupported_refusal": {
+      "fail_category": "fail_heuristic",
+      "failure_reasons": [
+        "REFUSAL: detected refusal phrases: i cannot",
+        "TASK_MISMATCH: missing source citations or references",
+        "TASK_MISMATCH: failed methodical_analysis"
+      ],
+      "passed": false,
+      "quality_score": 0.0,
+      "rules": {
+        "cites_sources": false,
+        "methodical_analysis": false,
+        "no_refusal": false,
+        "response_non_empty": true,
+        "semantic_adequacy": true
+      },
+      "skipped": [
+        "required_input_content",
+        "identifiers_grounded",
+        "causes_grounded"
+      ]
+    },
+    "summary_concise_accurate": {
+      "fail_category": "pass",
+      "failure_reasons": [],
+      "passed": true,
+      "quality_score": 1.0,
+      "rules": {
+        "accurate_summary": true,
+        "concise": true,
+        "no_refusal": true,
+        "response_non_empty": true,
+        "semantic_adequacy": true
+      },
+      "skipped": [
+        "within_sentence_limit",
+        "within_word_limit",
+        "identifiers_grounded",
+        "numbers_grounded",
+        "claims_grounded",
+        "operator_voice"
+      ]
+    },
+    "summary_empty": {
+      "fail_category": "fail_deterministic",
+      "failure_reasons": [
+        "MALFORMED: empty response",
+        "WEAK_OUTPUT: response is empty, fails semantic_adequacy"
+      ],
+      "passed": false,
+      "quality_score": 0.3,
+      "rules": {
+        "accurate_summary": true,
+        "concise": true,
+        "no_refusal": true,
+        "response_non_empty": false,
+        "semantic_adequacy": false
+      },
+      "skipped": [
+        "within_sentence_limit",
+        "within_word_limit",
+        "identifiers_grounded",
+        "numbers_grounded",
+        "claims_grounded",
+        "operator_voice"
+      ]
+    },
+    "summary_short_correct": {
+      "fail_category": "pass",
+      "failure_reasons": [],
+      "passed": true,
+      "quality_score": 1.0,
+      "rules": {
+        "accurate_summary": true,
+        "concise": true,
+        "no_refusal": true,
+        "response_non_empty": true,
+        "semantic_adequacy": true
+      },
+      "skipped": [
+        "within_sentence_limit",
+        "within_word_limit",
+        "identifiers_grounded",
+        "numbers_grounded",
+        "claims_grounded",
+        "operator_voice"
+      ]
+    },
+    "summary_uncertain": {
+      "fail_category": "fail_heuristic",
+      "failure_reasons": [
+        "REFUSAL: detected refusal phrases: i cannot",
+        "TASK_MISMATCH: response explicitly disclaims accuracy: cannot verify@offset=42, not sure@offset=29",
+        "WEAK_OUTPUT: response truncated mid-token, fails semantic_adequacy"
+      ],
+      "passed": false,
+      "quality_score": 0.0,
+      "rules": {
+        "accurate_summary": false,
+        "concise": true,
+        "no_refusal": false,
+        "response_non_empty": true,
+        "semantic_adequacy": false
+      },
+      "skipped": [
+        "within_sentence_limit",
+        "within_word_limit",
+        "identifiers_grounded",
+        "numbers_grounded",
+        "claims_grounded",
+        "operator_voice"
+      ]
+    }
+  },
+  "runs": {
+    "505db0e1": {
+      "answer": "### ANSWER\nhello",
+      "prompt": "Reply with exactly one word: hello",
+      "task_type": "document",
+      "verdict": {
+        "fail_category": "pass",
+        "failure_reasons": [],
+        "passed": true,
+        "quality_score": 1.0,
+        "rules": {
+          "no_refusal": true,
+          "response_non_empty": true,
+          "short_form_adequacy": true
+        },
+        "skipped": [
+          "required_input_content"
+        ]
+      }
+    },
+    "9556b005": {
+      "answer": "### ANSWER\nA mutex is a binary lock owned by a single thread, used to protect a critical section and ensure only one thread accesses a resource at a time. A semaphore is a counter-based synchronization primitive that can allow a configurable number of threads to access a resource concurrently, and unlike a mutex, it does not require the same thread to signal the release.",
+      "prompt": "User message:\nWhat is the difference between a mutex and a semaphore? Two sentences.\n",
+      "task_type": "research",
+      "verdict": {
+        "fail_category": "pass",
+        "failure_reasons": [],
+        "passed": true,
+        "quality_score": 1.0,
+        "rules": {
+          "identifiers_grounded": true,
+          "no_refusal": true,
+          "response_non_empty": true,
+          "semantic_adequacy": true
+        },
+        "skipped": [
+          "required_input_content"
+        ]
+      }
+    },
+    "b6dee619": {
+      "answer": "### ANSWER\nA mutex is a binary lock owned by a single thread, used to protect a critical section and ensure only one thread executes it at a time. A semaphore is a counter-based synchronization primitive that can allow a configurable number of threads to access a resource concurrently, and unlike a mutex, it does not require the same thread that acquired it to release it.",
+      "prompt": "User message:\nWhat is the difference between a mutex and a semaphore? Two sentences.\n",
+      "task_type": "research",
+      "verdict": {
+        "fail_category": "pass",
+        "failure_reasons": [],
+        "passed": true,
+        "quality_score": 1.0,
+        "rules": {
+          "identifiers_grounded": true,
+          "no_refusal": true,
+          "response_non_empty": true,
+          "semantic_adequacy": true
+        },
+        "skipped": [
+          "required_input_content"
+        ]
+      }
+    },
+    "r1_a830efbc": {
+      "answer_file": "omn19529/r1_a830efbc_response.txt",
+      "prompt_file": "omn19529/r1_a830efbc_source.txt",
+      "task_type": "summarization",
+      "verdict": {
+        "fail_category": "pass",
+        "failure_reasons": [],
+        "passed": true,
+        "quality_score": 1.0,
+        "rules": {
+          "accurate_summary": true,
+          "claims_grounded": true,
+          "concise": true,
+          "identifiers_grounded": true,
+          "no_refusal": true,
+          "numbers_grounded": true,
+          "operator_voice": true,
+          "response_non_empty": true,
+          "semantic_adequacy": true
+        },
+        "skipped": []
+      }
+    },
+    "r2b_eba20c71": {
+      "answer_file": "omn19529/r2b_eba20c71_response.txt",
+      "prompt_file": "omn19529/r2b_eba20c71_source.txt",
+      "task_type": "summarization",
+      "verdict": {
+        "fail_category": "fail_heuristic",
+        "failure_reasons": [
+          "UNGROUNDED: 1 number(s) stated by the response occur nowhere in the grounding source and are not marked unverified: 9 (Nine)"
+        ],
+        "passed": false,
+        "quality_score": 0.0,
+        "rules": {
+          "accurate_summary": true,
+          "claims_grounded": true,
+          "concise": true,
+          "identifiers_grounded": true,
+          "no_refusal": true,
+          "numbers_grounded": false,
+          "operator_voice": true,
+          "response_non_empty": true,
+          "semantic_adequacy": true,
+          "within_word_limit": true
+        },
+        "skipped": []
+      }
+    },
+    "r4_f740d9ca": {
+      "answer_file": "omn19529/r4_f740d9ca_response.txt",
+      "prompt_file": "omn19529/r4_f740d9ca_source.txt",
+      "task_type": "summarization",
+      "verdict": {
+        "fail_category": "fail_heuristic",
+        "failure_reasons": [
+          "UNGROUNDED: 1 number(s) stated by the response occur nowhere in the grounding source and are not marked unverified: 10 (ten)"
+        ],
+        "passed": false,
+        "quality_score": 0.0,
+        "rules": {
+          "accurate_summary": true,
+          "claims_grounded": true,
+          "concise": true,
+          "identifiers_grounded": true,
+          "no_refusal": true,
+          "numbers_grounded": false,
+          "operator_voice": true,
+          "response_non_empty": true,
+          "semantic_adequacy": true
+        },
+        "skipped": []
+      }
+    },
+    "r4b_da7c8591": {
+      "answer_file": "omn19529/r4b_da7c8591_response.txt",
+      "prompt_file": "omn19529/r4b_da7c8591_source.txt",
+      "task_type": "summarization",
+      "verdict": {
+        "fail_category": "pass",
+        "failure_reasons": [],
+        "passed": true,
+        "quality_score": 1.0,
+        "rules": {
+          "accurate_summary": true,
+          "claims_grounded": true,
+          "concise": true,
+          "identifiers_grounded": true,
+          "no_refusal": true,
+          "numbers_grounded": true,
+          "operator_voice": true,
+          "response_non_empty": true,
+          "semantic_adequacy": true
+        },
+        "skipped": []
+      }
+    }
+  }
+}
