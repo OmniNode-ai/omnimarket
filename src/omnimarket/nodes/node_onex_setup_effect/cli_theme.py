@@ -116,7 +116,7 @@ def theme_label(name: str) -> str:
 
 def rich_colour(value: str) -> str:
     """A token as Rich names it: ansi_green is Rich's color(2). Not "green":
-    Textual reads a Text's own style as CSS, where green is #008000
+    Textual reads a Text's own style as CSS, where green is a
     truecolour (Amendment 23, AC155)."""
     if not value.startswith("ansi_"):
         return value

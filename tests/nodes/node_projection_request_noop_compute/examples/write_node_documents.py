@@ -48,10 +48,13 @@ class OnDemand(_Strict):
 
 
 class RuntimeDispatch(_Strict):
-    addressable: bool
-    invocation_mode: str
-    reason: str
-    external_trigger: str
+    """A local node says why no topic reaches it; a bus node names its command topic."""
+
+    addressable: bool | None = None
+    invocation_mode: str | None = None
+    reason: str | None = None
+    external_trigger: str | None = None
+    command_topic: str | None = None
     on_demand: OnDemand
 
 
@@ -62,6 +65,23 @@ class EventBus(_Strict):
 
 class Replay(_Strict):
     deterministic: bool
+
+
+class CallerOwed(_Strict):
+    ticket: str
+    criterion: str
+
+
+class Grant(_Strict):
+    resource_type: str
+    pattern: str
+    name: str
+    operation: str
+
+
+class PrincipalGrants(_Strict):
+    principal: str
+    grants: list[Grant]
 
 
 class ContractMetadata(_Strict):
@@ -86,6 +106,10 @@ class Contract(_Strict):
     descriptor: Descriptor
     runtime_dispatch: RuntimeDispatch
     event_bus: EventBus
+    terminal_event: str | None = None
+    externally_consumed_topics: list[str] | None = None
+    caller_owed: CallerOwed | None = None
+    broker_acl_grants: list[PrincipalGrants] | None = None
     replay: Replay
     metadata: ContractMetadata
 
@@ -226,6 +250,10 @@ class ContractDocument(_Strict):
     descriptor: Descriptor
     runtime_dispatch: RuntimeDispatch
     event_bus: EventBus
+    terminal_event: str | None
+    externally_consumed_topics: list[str] | None
+    caller_owed: CallerOwed | None
+    broker_acl_grants: list[PrincipalGrants] | None
     replay: Replay
     metadata: ContractMetadata
 
@@ -272,10 +300,14 @@ def contract_document(value: Contract, facts: FrameFacts) -> dict[str, object]:
         descriptor=value.descriptor,
         runtime_dispatch=value.runtime_dispatch,
         event_bus=value.event_bus,
+        terminal_event=value.terminal_event,
+        externally_consumed_topics=value.externally_consumed_topics,
+        caller_owed=value.caller_owed,
+        broker_acl_grants=value.broker_acl_grants,
         replay=value.replay,
         metadata=value.metadata,
     )
-    return document.model_dump(by_alias=True)
+    return document.model_dump(by_alias=True, exclude_none=True)
 
 
 def metadata_document(

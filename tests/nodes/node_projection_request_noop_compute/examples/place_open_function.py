@@ -17,7 +17,7 @@ import json
 import sys
 from pathlib import Path
 
-from move_to_shared import emit, import_line, read_request
+from move_typed_to_shared import emit, import_line, read_request
 from pydantic import BaseModel, ConfigDict
 
 

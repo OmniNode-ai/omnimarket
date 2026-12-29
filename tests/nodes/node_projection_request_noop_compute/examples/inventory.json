@@ -2,7 +2,7 @@
   "note": "Programs wrote the structure, a lab model wrote the bodies of the two decisions, and the lines listed under hand_written_lines are by hand.",
   "run": [
     "frame program (node_node_frame_compute) on frame_request.json gives frame_output.json, on fallback_frame_request.json gives fallback_frame_output.json",
-    "move_to_shared.py shared_request.json frame_output.json gives shared_output.json",
+    "move_typed_to_shared.py shared_request.json frame_output.json gives shared_output.json",
     "write_node_documents.py documents_request.json shared_output.json gives documents_output.json",
     "place_open_function.py fallback_place_request.json fallback_frame_output.json puts the open fallback function into the writer's handler file",
     "--apply <root> writes the files; --check <root> names every file that differs",
@@ -11,28 +11,28 @@
   "generated_files": [
     {
       "file": "src/omnimarket/models/model_projection_request_noop.py",
-      "program": "frame program, then move_to_shared.py",
+      "program": "frame program, then move_typed_to_shared.py",
       "request": "frame_request.json, shared_request.json",
       "sha256": "439d4d5307950795daaa0dde438ff53ed085aac5cc8b9ca7ed164f2eb96ef1a8",
       "hand_lines": 0
     },
     {
       "file": "src/omnimarket/nodes/node_projection_request_noop_compute/__init__.py",
-      "program": "frame program, then move_to_shared.py",
+      "program": "frame program, then move_typed_to_shared.py",
       "request": "frame_request.json, shared_request.json",
       "sha256": "352e3fe335f59eae4d644137ff64435aa2844c98e361938b8b741cb3c664f5d4",
       "hand_lines": 0
     },
     {
       "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/__init__.py",
-      "program": "frame program, then move_to_shared.py",
+      "program": "frame program, then move_typed_to_shared.py",
       "request": "frame_request.json, shared_request.json",
       "sha256": "85f7f6c4d7150f97bfae1cc60b3efdc13cc257826933840e9921b08eefb42ecf",
       "hand_lines": 0
     },
     {
       "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
-      "program": "frame program, then move_to_shared.py",
+      "program": "frame program, then move_typed_to_shared.py",
       "request": "frame_request.json, shared_request.json",
       "sha256": "362eee714308cfd96c31dfc854afaf80fbba6e4f19ecbe976998c6f214cd3873",
       "hand_lines": 0,
@@ -41,7 +41,7 @@
     },
     {
       "file": "src/omnimarket/protocols/protocol_projection_request_noop.py",
-      "program": "frame program, then move_to_shared.py",
+      "program": "frame program, then move_typed_to_shared.py",
       "request": "frame_request.json, shared_request.json",
       "sha256": "c60f153a01b6551521e1cfaf93a4c03c405f5e8ed450561f5270a5d1f1cf371b",
       "hand_lines": 0
@@ -85,17 +85,17 @@
       "output_sha256": "5e63baa60220fdfdbec1d412f0132cda04f11c90c3b85981f6f11f2f69106820"
     },
     {
-      "program": "move_to_shared.py",
+      "program": "move_typed_to_shared.py",
       "revision": "the commit holding this file",
-      "program_sha256": "d1e1338881ce4edda013f0c052dcc66e9686a8ed8ef8a4525b71c6a73a21f857",
+      "program_sha256": "15a49fc6094d0fa9ab8d0f0f33af1369fc24b99808098ccb60b8aa9e8a2b49c5",
       "request": "shared_request.json",
       "request_sha256": "4c2fc3dbcd8e74305a0950cd48d079540b8a0b339f5e481e98eb261caffa47af",
       "output_sha256": "91ffef037c4ab36a80d9e4b18232ec378c081120d3104a4e6ec56d3a9fe61ee6"
     },
     {
       "program": "write_node_documents.py",
-      "revision": "the commit holding this file",
-      "program_sha256": "6342487c7d9ca4182e66c0832c2d89ab21530c58fac578e27a0cd58d33b295f0",
+      "revision": "the landing branch's copy",
+      "program_sha256": "671ff8f22c3d9fb050ceaf06637939bf9180cf7c2895d5303a94ff1751b2acbb",
       "request": "documents_request.json",
       "request_sha256": "5de41fd96a87a185cee9c56593b8e2427c70608ecb7753ce502747702c4dd29e",
       "output_sha256": "c51c32047b1a58a9ad7c763d5114af2316bc1cb0dbe0b0371dffd7d8b734e138"
@@ -103,7 +103,7 @@
     {
       "program": "place_open_function.py",
       "revision": "the commit holding this file",
-      "program_sha256": "abb741b560b400c4d72cd49efdde0746a90ea5ee4627597c450116f6ce6dced3",
+      "program_sha256": "8f377ebd57d5237b6bd29a8adf10848cdb568bd5dc1b84596e3563e0d0438439",
       "request": "fallback_place_request.json",
       "request_sha256": "cdf9dd79e946c8df5da3aaf0520071d0de0518bd4f907e6b8eb3dba0f470f90e",
       "output_sha256": "311b6a4ce59668ff2971975064888020be003e370ef60c407457c338f7c4686d"
@@ -118,7 +118,7 @@
   ],
   "hand_written": [
     {
-      "file": "move_to_shared.py",
+      "file": "move_typed_to_shared.py",
       "lines": 239,
       "why": "a program; holds no value of the node"
     },
@@ -166,6 +166,11 @@
       "file": "fallback_place_request.json",
       "lines": 12,
       "why": "where the fallback stands and what it imports"
+    },
+    {
+      "file": "place_open_function.py",
+      "lines": "the import line",
+      "why": "the landing branch holds an earlier move_to_shared.py for another node, so this change's program has its own file name"
     }
   ],
   "left_out": {
