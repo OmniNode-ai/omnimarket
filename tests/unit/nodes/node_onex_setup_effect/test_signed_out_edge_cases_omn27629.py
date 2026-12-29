@@ -9,6 +9,7 @@ Stood in for: the sign-in server's HTTP, its addresses (a file with dev and stag
 only), the browser, what every other ``onex`` command answers, and the read of a local
 server. A sign-in ends by the node's own refresh, which a running ``onex`` would call;
 the other task of ``other_window_busy`` is an empty one.
+Each case saves at least one picture of the screen, and a picture without words fails it.
 
 Failures these catch, one test each:
   header            the header still names the person after a sign-out
@@ -82,14 +83,16 @@ Every case saves what it drew as ``<case>-<columns>x<rows>.svg`` in the folder
 from __future__ import annotations
 
 import asyncio
+import html
 import importlib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -294,6 +297,7 @@ class _World:
         self.home, self.realm, self.screens = home, realm, screens
         self.store = StoreSignInSession(onex_home=home / ".onex")
         self.onex = _Onex()
+        self.pictures: list[Path] = []
 
     def sign_in(self, environment: str = "dev", name: str = NAME) -> None:
         self.store.save(
@@ -349,7 +353,19 @@ class _World:
         size = app.size
         picture = self.screens / f"{case}-{size.width}x{size.height}.svg"
         picture.write_text(app.export_screenshot(), encoding="utf-8")
+        self.pictures.append(picture)
         return " ".join(sup.screen_text(app).split())
+
+    def check_pictures(self) -> None:
+        """AC13 asks for a picture of every case, and a blank one shows nothing."""
+        assert self.pictures, "this case saved no picture"
+        for picture in self.pictures:
+            # The window's title is there on a blank screen too.
+            drawn = re.findall(
+                r'<text(?![^>]*-title")[^>]*>([^<]*)', picture.read_text("utf-8")
+            )
+            words = html.unescape("".join(drawn)).strip()
+            assert words, f"{picture.name} is blank"
 
 
 @pytest.fixture
@@ -357,7 +373,7 @@ def world(
     tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
-) -> _World:
+) -> Iterator[_World]:
     home = tmp_path / "home"
     (home / ".onex").mkdir(parents=True)
     environments = tmp_path / "environments.yaml"
@@ -404,7 +420,9 @@ def world(
         base = base.parent
     screens = base / "signed-out-edge-cases"
     screens.mkdir(exist_ok=True)
-    return _World(home, realm, screens)
+    made = _World(home, realm, screens)
+    yield made
+    made.check_pictures()
 
 
 async def _ready(pilot: Pilot[int], app: OnexTui) -> None:
@@ -442,6 +460,12 @@ def _signed_out_tab(size: tuple[int, int]) -> str:
 
 def _toasts(app: OnexTui) -> str:
     return " ".join(" ".join(toasts(app)).replace("▌", " ").split())
+
+
+def _says_cloud_went_off(app: OnexTui, where: str = "DEV") -> bool:
+    """The one line that says why tasks no longer go to the cloud."""
+    line = f"You are not signed in to {where}, so tasks run on this computer"
+    return line in _toasts(app)
 
 
 def _account(app: OnexTui) -> str:
@@ -684,7 +708,7 @@ async def test_signed_out_edge_cases_other_window_local_work(
     world.save_cloud_key()
     world.sign_in()
     app = world.app()
-    async with app.run_test(size=size) as pilot:
+    async with app.run_test(size=size, notifications=True) as pilot:
         await _ready(pilot, app)
         await pilot.press("shift+tab")
         await pilot.pause()
@@ -692,7 +716,7 @@ async def test_signed_out_edge_cases_other_window_local_work(
         assert _mode(app).startswith("Cloud (DEV)"), _mode(app)
         world.sign_out_elsewhere()
         await _until(pilot, lambda: NOT_SIGNED_IN in _who(app))
-        await sup.settle(pilot)
+        await _until(pilot, lambda: _says_cloud_went_off(app))
         world.shoot(app, "other_window_local_work")
         assert _mode(app).startswith("Local"), _mode(app)
         assert not app.gated()  # local work was chosen: no sign-in screen
@@ -974,6 +998,7 @@ async def test_signed_out_edge_cases_other_window_settings_catches_up(
             await _until(pilot, lambda: NOT_SIGNED_IN in _account(app))
         assert app.busy()
         await _until(pilot, lambda: not _waiting(app))
+        world.shoot(app, f"other_window_settings_catches_up_{then}")
         may_end.set()
         await _until(pilot, lambda: not app.busy())
 
@@ -1038,6 +1063,7 @@ async def test_signed_out_edge_cases_other_window_settings_no_line(
             await pilot.pause(0.1)
             assert _who(app).split()[0] == "DEV", _who(app)
             assert not _waiting(app)
+        world.shoot(app, f"other_window_settings_no_line_{why}")
         may_end.set()
         await _until(pilot, lambda: not app.busy())
 
@@ -1268,7 +1294,7 @@ async def test_signed_out_edge_cases_other_window_busy(
     async def other_task() -> None:
         await may_end.wait()
 
-    async with app.run_test(size=size) as pilot:
+    async with app.run_test(size=size, notifications=True) as pilot:
         await _ready(pilot, app)
         await pilot.press("shift+tab")
         app._start_task(other_task, verb="Working")
@@ -1277,6 +1303,7 @@ async def test_signed_out_edge_cases_other_window_busy(
         assert app._cloud
         may_end.set()
         await _until(pilot, lambda: _mode(app).startswith("Local"))
+        await _until(pilot, lambda: _says_cloud_went_off(app))
         world.shoot(app, "other_window_busy")
 
 
@@ -1297,11 +1324,8 @@ async def test_signed_out_edge_cases_offline(
         assert "the sign-in server did not confirm it" in text, text
 
 
-def test_signed_out_edge_cases_keychain_control(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Control for the case below: both ways in refuse, and both are recorded."""
-    keychain = _LockedKeychain(tmp_path / "keychain", monkeypatch)
+def _refuses_and_records(keychain: _LockedKeychain) -> None:
+    """The control of the case below: both ways in refuse, and both are recorded."""
     assert keychain.asked == []
     found = subprocess.run(
         ["security", "find-generic-password", "-s", "onex"],
@@ -1333,6 +1357,8 @@ async def test_signed_out_edge_cases_locked_keychain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     keychain = _LockedKeychain(tmp_path / "keychain", monkeypatch)
+    _refuses_and_records(keychain)
+    before = keychain.asked
     app = world.app()
     async with app.run_test(size=size) as pilot:
         await _ready(pilot, app)
@@ -1351,7 +1377,7 @@ async def test_signed_out_edge_cases_locked_keychain(
         await _enter(pilot, app, "/logout")
         await _until(pilot, app.gated)
         assert STORED_ACCOUNT() is None
-    assert keychain.asked == []
+    assert keychain.asked == before  # onex itself asked nothing
 
 
 @at_both_sizes
@@ -1376,7 +1402,7 @@ async def test_signed_out_edge_cases_expires_mid_task(
         world.onex.cloud_may_end.set()
         await _until(pilot, lambda: not app.busy())
         await _until(pilot, lambda: _mode(app).startswith("Local"))
-        await _until(pilot, lambda: "tasks run on this computer" in _toasts(app))
+        await _until(pilot, lambda: _says_cloud_went_off(app))
         text = world.shoot(app, "expires_mid_task")
         assert CLOUD_ANSWER in text, text
         await pilot.press("shift+tab")  # Cloud again: it says why it cannot
@@ -1439,7 +1465,7 @@ async def test_signed_out_edge_cases_read_mid_task(
     world.sign_in()
     world.onex.cloud_may_end.clear()
     app = world.app()
-    async with app.run_test(size=size) as pilot:
+    async with app.run_test(size=size, notifications=True) as pilot:
         await _ready(pilot, app)
         await pilot.press("shift+tab")
         await _type(pilot, "a long task")
@@ -1460,6 +1486,7 @@ async def test_signed_out_edge_cases_read_mid_task(
         world.onex.cloud_may_end.set()
         await _until(pilot, lambda: not app.busy())
         await _until(pilot, lambda: _mode(app).startswith("Local"))
+        await _until(pilot, lambda: _says_cloud_went_off(app))
         assert CLOUD_ANSWER in " ".join(sup.screen_text(app).split())
 
 
@@ -1489,6 +1516,7 @@ async def test_signed_out_edge_cases_read_mid_local_task(
         may_end.set()
         await _until(pilot, lambda: not app.busy())
         await _until(pilot, lambda: _mode(app).startswith("Local"))
+        world.shoot(app, "read_mid_local_task")
 
 
 @at_both_sizes
@@ -1551,6 +1579,7 @@ async def test_signed_out_edge_cases_status_read_bad_look(
         await pilot.pause(1)
         assert not isinstance(app.screen, SignInScreen)
         assert _who(app).split() == ["DEV", NAME], _who(app)
+        world.shoot(app, "status_read_bad_look")
 
 
 @pytest.mark.parametrize("then", ["back", "gone"])
@@ -1578,6 +1607,9 @@ async def test_signed_out_edge_cases_task_end_bad_look(
         assert opened[0] is False
         if then == "gone":
             await _until(pilot, lambda: isinstance(app.screen, SignInScreen))
+            await _until(  # the screen is up before it is drawn
+                pilot, lambda: "How do you want to start?" in sup.screen_text(app)
+            )
         else:
             await pilot.pause(1)
             assert not isinstance(app.screen, SignInScreen)
@@ -1593,7 +1625,7 @@ async def test_signed_out_edge_cases_environment(
     world.save_cloud_key()
     world.sign_in("dev")
     app = world.app()
-    async with app.run_test(size=size) as pilot:
+    async with app.run_test(size=size, notifications=True) as pilot:
         await _ready(pilot, app)
         assert NAME in _who(app)
         await pilot.press("shift+tab")
@@ -1607,6 +1639,7 @@ async def test_signed_out_edge_cases_environment(
         )
         await _until(pilot, lambda: _mode(app).startswith("Local"))
         await _until(pilot, lambda: _account(app) == NOT_SIGNED_IN)
+        await _until(pilot, lambda: _says_cloud_went_off(app, "STAGING"))
         world.shoot(app, "environment")
         app.screen.query_one("#env-dev", Button).press()
         await _ready(pilot, app)
