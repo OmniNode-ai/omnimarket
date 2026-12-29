@@ -31,6 +31,18 @@ context:
         proposed_by: lane=q-rsd-handoverfix2-0055
         accepted_by: lane=q-rsd-handoverreader3-0430
         accepted_at: "2026-12-29T05:30:00Z"
+    dod-omn28559-same-red:
+      - label: AC7
+        criterion_hash: "sha256:8e7c05e148f26c118ceefcca94b31e321885c58b6e3146ecb7de4edf268a7a66"
+        proposed_by: lane=q-rsd-handoversame-1025
+        accepted_by: lane=q-rsd-handoverowedreader-1840
+        accepted_at: "2026-12-29T21:27:00Z"
+    dod-omn28559-ac9:
+      - label: AC9
+        criterion_hash: "sha256:d6bbf6ecad35b1e34babc2287ca063c7cdfb0ded5afba1b4bfb43628bb1a3eae"
+        proposed_by: lane=q-rsd-handoverowed-0700
+        accepted_by: lane=q-rsd-handoverowedreader-1840
+        accepted_at: "2026-12-29T21:27:00Z"
 requirements:
   - id: req-omn28559-clause-faults
     statement: The hand-over check reports which parts of a delivered requirement could break unnoticed.
