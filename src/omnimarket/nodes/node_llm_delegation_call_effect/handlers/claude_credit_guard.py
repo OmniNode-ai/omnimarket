@@ -18,9 +18,8 @@ counts; its cost is then priced once, from the setting that admitted it, and put
 result, which the receipt and the completed event are made from. Any other answer keeps
 its worst cost and has no price.
 
-A customer's key is not counted. With no ``claude_api_credits`` setting at all, a caller's
-single key works as before and an ordered request (the ``claude_api`` backends) is refused,
-also when the setting goes away between choosing the accounts and the send.
+A customer's key is not counted and does not need the setting. A process that finds no
+``claude_api_credits`` setting makes no call on a house key: it cannot know the limit.
 """
 
 from __future__ import annotations
@@ -82,6 +81,7 @@ GUARD_PREFIX = "claude_credit_"
 LIMIT_REFUSAL = f"{GUARD_PREFIX}limit"
 UNAVAILABLE_REFUSAL = f"{GUARD_PREFIX}counter_unavailable"
 UNBOUNDED_REFUSAL = f"{GUARD_PREFIX}cost_not_bounded"
+_NOT_SET = f"the {OVERLAY_ID} setting is not set"
 
 # The request fields whose cost the token prices state. Anything else (a faster service, a
 # region, a tool the provider runs and bills) can add a charge, so it is not sent.
@@ -260,17 +260,9 @@ class ClaudeCreditGuard:
         *,
         credits: CreditsReader = load_claude_api_credits,
         admission: AdmissionFactory = shared_admission,
-        setting_required: bool = False,
     ) -> None:
         self._credits = credits
         self._admission = admission
-        self._setting_required = setting_required
-
-    def for_declared_accounts(self) -> ClaudeCreditGuard:
-        """This guard for the calls of an ordered request: no setting, no call."""
-        return ClaudeCreditGuard(
-            credits=self._credits, admission=self._admission, setting_required=True
-        )
 
     def on_declared_accounts(
         self, request: ModelLlmDelegationCallRequest
@@ -286,7 +278,7 @@ class ClaudeCreditGuard:
         try:
             keys = self._credits().ordered_keys()
         except NodeOverlayNotFoundError:
-            return self._unavailable(request, f"the {OVERLAY_ID} setting is not set")
+            return self._unavailable(request, _NOT_SET)
         except Exception as exc:
             return self._unavailable(request, f"{OVERLAY_ID}: {type(exc).__name__}")
         if not keys:
@@ -315,11 +307,7 @@ class ClaudeCreditGuard:
             credits = self._credits()
             policy_version = credits.policy().version
         except NodeOverlayNotFoundError:
-            if self._setting_required:
-                return self._unavailable(
-                    request, f"the {OVERLAY_ID} setting is not set"
-                )
-            return post()
+            return self._unavailable(request, _NOT_SET)
         except Exception as exc:  # an unreadable limit is a refusal, never a pass
             return self._unavailable(request, f"{OVERLAY_ID}: {type(exc).__name__}")
         account = credits.account_of(key_ref)

@@ -1246,6 +1246,30 @@ def _handback_text(port_stop_reason: str | None) -> str | None:
         return None
 
 
+def _ladder_end_text(result: Mapping[str, object]) -> str:
+    """Why no further model was asked, and each rung passed over (OMN-23108).
+
+    Both are the port's own words: the ladder's stop reason and its
+    ``skipped_rungs`` rows, each with its rule where the row names one. Carried
+    in the message because the terminal's ``terminal_failure_reason`` is a
+    closed list. Nothing is added for a fact the port did not state.
+    """
+    parts: list[str] = []
+    stop = str(result.get("terminal_failure_reason") or "")
+    if stop:
+        parts.append(f"no further model asked: {stop}")
+    rows = result.get("skipped_rungs")
+    passed_over: list[str] = []
+    for row in rows if isinstance(rows, list) else []:
+        rule = f" ({row['rule']})" if row.get("rule") else ""
+        passed_over.append(
+            f"{row.get('tier')}/{row.get('backend_id')}{rule}: {row.get('reason')}"
+        )
+    if passed_over:
+        parts.append(f"rungs passed over: {' | '.join(passed_over)}")
+    return "".join(f"; {part}" for part in parts)
+
+
 def _response_from_result(
     request: ModelDelegateSkillRequest,
     result: dict[str, object],
@@ -1398,6 +1422,7 @@ def _response_from_result(
         handback_text = _handback_text(port_stop_reason)
         if handback_text:
             error_message = f"{error_message}; {handback_text}"
+        error_message += _ladder_end_text(result)
     score_vs_required_bar = _as_quality_score_comparison(
         result.get("score_vs_required_bar")
     )
@@ -1551,6 +1576,9 @@ def _response_from_result(
         else _as_optional_float(result.get("required_quality_bar")),
         score_vs_required_bar=None if pre_dispatch_refusal else score_vs_required_bar,
         failed_acceptance_criteria=failed_acceptance_criteria,
+        # OMN-28293: the per-rule record says whether a code answer was tested;
+        # without it the projection stored an untested answer as passed.
+        rule_evaluations=result.get("rule_evaluations") or (),
         terminal_failure_cause=terminal_failure_cause,
         terminal_failure_reason=returned_reason or refusal_reason,
         response_contract_evidence=result.get("response_contract_evidence"),
@@ -2125,6 +2153,24 @@ class HandlerDelegateSkill:
                     f"prompt_bytes={prompt_bytes}; "
                     f"max_prompt_bytes={max_prompt_bytes}; "
                     f"task_type={request.task_type}"
+                ),
+                terminal_failure_cause=(
+                    EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+                ),
+                attempts_count=0,
+            )
+        impossible_bound = _output_bounds_no_answer_can_meet(request.response_contract)
+        if impossible_bound is not None:
+            return ModelDelegateSkillFailed(
+                status="failed",
+                prompt_text=request.prompt,
+                correlation_id=request.correlation_id,
+                task_type=request.task_type,
+                tenant_id=resolved_tenant_id,
+                provenance=request.provenance,
+                error_message=(
+                    f"output_bounds_no_answer_can_meet: {impossible_bound}; "
+                    f"task_type={request.task_type}; no rung was run"
                 ),
                 terminal_failure_cause=(
                     EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
@@ -2759,6 +2805,72 @@ def _hand_back_of(
         return True
 
     return _hand_back
+
+
+def _numeric_bound(schema: dict[str, object], key: str) -> int | float | None:
+    value = schema.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
+
+
+def _impossible_bound(schema: dict[str, object], path: str) -> str | None:
+    if not isinstance(schema, dict):
+        return None
+    type_value = schema.get("type")
+    if type_value in ("number", "integer"):
+        lower_key = "exclusiveMinimum" if "exclusiveMinimum" in schema else "minimum"
+        upper_key = "exclusiveMaximum" if "exclusiveMaximum" in schema else "maximum"
+        lower = _numeric_bound(schema, lower_key)
+        upper = _numeric_bound(schema, upper_key)
+        if lower is not None and upper is not None:
+            exclusive = lower_key.startswith("exclusive") or upper_key.startswith(
+                "exclusive"
+            )
+            if lower > upper or (lower == upper and exclusive):
+                return f"{path}: {lower_key}={lower} is above {upper_key}={upper}"
+    for lower_key, upper_key, expected_type in (
+        ("minLength", "maxLength", "string"),
+        ("minItems", "maxItems", "array"),
+        ("minProperties", "maxProperties", "object"),
+    ):
+        if type_value == expected_type:
+            lower = _numeric_bound(schema, lower_key)
+            upper = _numeric_bound(schema, upper_key)
+            if lower is not None and upper is not None and lower > upper:
+                return f"{path}: {lower_key}={lower} is above {upper_key}={upper}"
+    all_of = schema.get("allOf")
+    if isinstance(all_of, list):
+        for index, member in enumerate(all_of):
+            if isinstance(member, dict):
+                found = _impossible_bound(member, f"{path}.allOf[{index}]")
+                if found is not None:
+                    return found
+    if type_value == "object":
+        properties = schema.get("properties")
+        required = schema.get("required")
+        if isinstance(properties, dict) and isinstance(required, list):
+            for name in required:
+                if isinstance(name, str) and isinstance(properties.get(name), dict):
+                    found = _impossible_bound(
+                        properties[name], f"{path}.properties.{name}"
+                    )
+                    if found is not None:
+                        return found
+    if type_value == "array":
+        min_items = _numeric_bound(schema, "minItems")
+        items = schema.get("items")
+        if min_items is not None and min_items >= 1 and isinstance(items, dict):
+            return _impossible_bound(items, f"{path}.items")
+    return None
+
+
+def _output_bounds_no_answer_can_meet(
+    response_contract: dict[str, object] | None,
+) -> str | None:
+    if not isinstance(response_contract, dict):
+        return None
+    return _impossible_bound(response_contract, "$")
 
 
 def _request_tenant_id(request: ModelDelegateSkillRequest) -> str | None:

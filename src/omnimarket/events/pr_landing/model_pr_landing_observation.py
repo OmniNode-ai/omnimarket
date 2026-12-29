@@ -252,13 +252,6 @@ class ModelPrLandingObservation(BaseModel):
         min_length=1,
         description="On a DECLINED outcome: the producer's reason, verbatim.",
     )
-    companion_required: bool | None = Field(
-        default=None,
-        description=(
-            "Set exactly on evaluation: whether this PR's change needs a "
-            "change-control companion."
-        ),
-    )
     base_served: bool | None = Field(
         default=None,
         description=(
@@ -381,9 +374,8 @@ class ModelPrLandingObservation(BaseModel):
     @model_validator(mode="after")
     def _evaluation_carries_its_policy_facts(self) -> Self:
         is_eval = self.kind is EnumPrLandingObservationKind.EVALUATION
-        facts = {self.companion_required is None, self.base_served is None}
-        if facts != {not is_eval}:
-            msg = "companion_required and base_served are set exactly on evaluation"
+        if is_eval != (self.base_served is not None):
+            msg = "base_served is set exactly on evaluation"
             raise ValueError(msg)
         return self
 
