@@ -46,3 +46,14 @@ def _no_mounts(monkeypatch: pytest.MonkeyPatch) -> None:
 def _no_ledger_route(monkeypatch: pytest.MonkeyPatch) -> None:
     """On a host whose environment names the ledger route the command line would write rows and post alarms (OMN-28174)."""
     monkeypatch.delenv("ONEX_LEDGER_BUS_APPEND_COMMAND", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_volume_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test of another fault holds no volume floor: its small volumes would add rows and read the settings store
+    (OMN-28167). The floor's own test file replaces this fixture."""
+    monkeypatch.setattr(
+        handler_lab_disk_watermark.HandlerLabDiskWatermark,
+        "_volume_floor",
+        lambda *_a: ([], ()),
+    )

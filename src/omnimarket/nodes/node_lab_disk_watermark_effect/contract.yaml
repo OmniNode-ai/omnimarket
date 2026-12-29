@@ -26,6 +26,9 @@ description: >-
   inside the window appends one disk alarm row naming the folder class that grew. It may also declare roots for the
   classes `lab_database`, `temp` and `user_cache`; such a class holding anything this user cannot read is an unread
   class, never a short size.
+
+  OMN-28167: a volume under its free floor (`volume_floor`) lowers the host's lane cap in the settings store and says
+  which volume and which cap.
 input_model:
   name: ModelLabDiskWatermarkRequest
   module: omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark
@@ -101,6 +104,19 @@ disk_alarm:
   # lanes and not people. A fault that comes back within the hour is the same one.
   post_timeout_seconds: 30
   post_quiet_minutes: 60
+# OMN-28167: a volume with less free than the floor lowers the lane cap of its host by itself, one step at a time, and the alarm
+# row and post name the volume, the free space and the cap. The values are defaults: the store's `volume_floor` setting of this
+# node answers over each. The cap is the host row's in the settings store, written through node_overlay_setting_set_effect on the
+# revision it was read at. The node never raises a cap. A volume no larger than the floor is not judged.
+volume_floor:
+  free_floor_gb: 50
+  cap_step: 4
+  cap_minimum: 2
+  step_minutes: 60
+# The bounds of the store read and of the cap write, so a silent store cannot hold a run to its start timeout.
+lane_cap_store:
+  read_timeout_seconds: 45
+  write_timeout_seconds: 60
 # OMN-28174: every run notes the day in a file beside the reading, before the class scan, so a run the start timeout ends still counts: the highest use of each volume, the volumes past their mark, the dead
 # cleanup units, and which scheduled cleanup units ended a run well. The host whose settings row carries `day_verdict` judges the day before
 # from every host's file: red for a volume past its mark, an upkeep unit without a good run, a host that was not read or was read for less than
@@ -147,6 +163,7 @@ descriptor:
   idempotent: true
   side_effects:
   - writes the host's reading file
+  - lowers the host's lane cap in the settings store while a volume is under its free floor
   - publishes the host disk reading, or its typed failure, on the overlay's bus lane
 metadata:
   ticket: OMN-23384

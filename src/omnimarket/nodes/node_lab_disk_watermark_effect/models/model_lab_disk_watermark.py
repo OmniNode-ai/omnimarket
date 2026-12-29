@@ -120,10 +120,32 @@ class ModelWatermarkHost(_Frozen):
     day_verdict: ModelDayVerdictSettings | None = None
 
 
+class ModelVolumeFloor(_Frozen):
+    """The free floor each declared volume holds, and how the host's lane cap comes down while one is under it (OMN-28167)."""
+
+    free_floor_gb: float = Field(gt=0)
+    #: Places taken off the cap in one step, and the cap a step never goes below.
+    cap_step: int = Field(gt=0, strict=True)
+    cap_minimum: int = Field(ge=0, strict=True)
+    #: The least time between two steps, so that the last one has time to free space.
+    step_minutes: int = Field(gt=0, strict=True)
+
+
+class ModelVolumeFloorOverride(_Frozen):
+    """The store's values over the contract's floor; a field left out keeps the contract's."""
+
+    free_floor_gb: float | None = Field(default=None, gt=0)
+    cap_step: int | None = Field(default=None, gt=0, strict=True)
+    cap_minimum: int | None = Field(default=None, ge=0, strict=True)
+    step_minutes: int | None = Field(default=None, gt=0, strict=True)
+
+
 class ModelLabDiskWatermarkOverlay(_Frozen):
     hosts: tuple[ModelWatermarkHost, ...] = Field(min_length=1)
     #: Absent: the node only writes the reading file, as before OMN-23865.
     reading: ModelHostDiskReadingSettings | None = None
+    #: Absent: the contract's floor.
+    volume_floor: ModelVolumeFloorOverride | None = None
 
 
 class ModelLabDiskWatermarkSchedule(_Frozen):

@@ -4,15 +4,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
+import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import yaml
 
@@ -72,9 +76,13 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_growth i
     volume_growth,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_ports import (
+    LaneCap,
+    LaneCapStoreError,
     ProtocolHostDiskPublisher,
+    ProtocolLaneCapStore,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import (
+    STAMP_FORMAT,
     InodeUsage,
     build_appender,
     inode_usage,
@@ -94,6 +102,8 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_water
     ModelLabDiskWatermarkReading,
     ModelLabDiskWatermarkRequest,
     ModelLabDiskWatermarkSchedule,
+    ModelVolumeFloor,
+    ModelVolumeFloorOverride,
     ModelVolumeGrowth,
     ModelVolumeReading,
     ModelWatermarkGrowth,
@@ -327,6 +337,309 @@ def _with_early(
     return tuple(merged)
 
 
+def _replace_file(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
+
+
+class _Step(NamedTuple):
+    """One lowering: when it was taken, and the cap it took the host from and to."""
+
+    at: str
+    from_cap: int
+    to_cap: int
+
+
+def load_volume_floor(
+    override: ModelVolumeFloorOverride | None = None,
+) -> ModelVolumeFloor:
+    """The floor the contract declares; each field the store's override sets replaces the contract's."""
+    document = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    values: dict[str, Any] = dict(document["volume_floor"])
+    if override is not None:
+        for name in ModelVolumeFloor.model_fields:
+            value = getattr(override, name)
+            if value is not None:
+                values[name] = value
+    return ModelVolumeFloor(**values)
+
+
+def floor_faults(
+    host_name: str,
+    volumes: Sequence[ModelVolumeReading],
+    floor: ModelVolumeFloor,
+    *,
+    store: ProtocolLaneCapStore,
+    now: datetime,
+    state_file: Path,
+    persist: bool,
+) -> list[DiskFault]:
+    """The floor faults of a run: one per step this episode took, and one per volume no step was taken for.
+
+    A volume is under the floor when it is larger than the floor and its free space is below it, so a
+    volume the floor could never fill is not judged. A step falls due when the last one is
+    ``step_minutes`` old, and is then taken against ``store`` unless it is a dry run or the store
+    refuses it; a refusal leaves the pacing alone, so the next tick tries again. When no volume is
+    under the floor the episode's steps are dropped, and the pacing stays for the ``step_minutes``
+    after the last step, so a volume that recovers cannot step the cap again early.
+    """
+    under = [
+        volume
+        for volume in volumes
+        if volume.total_bytes > floor.free_floor_gb * _GIB
+        and volume.free_bytes < floor.free_floor_gb * _GIB
+    ]
+    at, from_cap, to_cap, steps = _load(state_file)
+    remembered = (at, from_cap, to_cap, tuple(steps))
+    lowered: _Step | None = None
+    blocked: str | None = None
+    if under:
+        last = _as_time(at)
+        if last is None or now - last >= timedelta(minutes=floor.step_minutes):
+            if not persist:
+                blocked = "dry run"
+            else:
+                blocked, lowered = _lower(store, host_name, floor, now)
+            if lowered is not None:
+                steps.append(lowered)
+                at, from_cap, to_cap = lowered
+    elif persist and steps:
+        steps = []
+    if persist and (at, from_cap, to_cap, tuple(steps)) != remembered:
+        _replace_file(state_file, _state_text(at, from_cap, to_cap, steps))
+    faults: list[DiskFault] = []
+    for step in steps:
+        for volume in under:
+            faults.append(
+                DiskFault(
+                    f"floor:{volume.path}:{step.at}",
+                    f"{_under_text(volume, host_name, floor)}lane cap of {host_name} "
+                    f"lowered from {step.from_cap} to {step.to_cap}",
+                )
+            )
+    if not steps or blocked is not None:
+        reason = (
+            blocked
+            if blocked is not None
+            else (
+                f"not lowered again before the {floor.step_minutes} minutes after the step of "
+                f"{at} from {from_cap} to {to_cap} have passed"
+            )
+        )
+        for volume in under:
+            faults.append(
+                DiskFault(
+                    f"floor-blocked:{volume.path}",
+                    f"{_under_text(volume, host_name, floor)}lane cap of {host_name} "
+                    f"not lowered: {reason}",
+                )
+            )
+    return faults
+
+
+def _lower(
+    store: ProtocolLaneCapStore, host_name: str, floor: ModelVolumeFloor, now: datetime
+) -> tuple[str | None, _Step | None]:
+    """Take one step of the host's cap down, or say why none was taken; a refusal lowers nothing."""
+    try:
+        cap = store.read(host_name)
+    except LaneCapStoreError as error:
+        return str(error), None
+    if cap.cap is None:
+        return "no lane cap is stored", None
+    if cap.cap <= floor.cap_minimum:
+        return f"already at the minimum of {floor.cap_minimum} (cap {cap.cap})", None
+    new = max(floor.cap_minimum, cap.cap - floor.cap_step)
+    try:
+        store.set(host_name, new, cap.revision)
+    except LaneCapStoreError as error:
+        return str(error), None
+    return None, _Step(now.strftime(STAMP_FORMAT), cap.cap, new)
+
+
+def _under_text(
+    volume: ModelVolumeReading, host_name: str, floor: ModelVolumeFloor
+) -> str:
+    """What every floor fault of a volume opens with: the volume, its host, its free space, the floor."""
+    return (
+        f"{volume.path} on {host_name} has {volume.free_bytes / _GIB:.0f} GiB free, "
+        f"under the {floor.free_floor_gb:g} GiB floor; "
+    )
+
+
+def _load(state_file: Path) -> tuple[str | None, int, int, list[_Step]]:
+    """The pacing and the steps a state file remembers; a missing or damaged file remembers nothing."""
+    try:
+        document = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, 0, 0, []
+    if not isinstance(document, dict):
+        return None, 0, 0, []
+    at = document.get("at")
+    start, end = document.get("from"), document.get("to")
+    steps = _steps_of(document.get("steps"))
+    if (
+        not isinstance(at, str)
+        or not isinstance(start, int)
+        or not isinstance(end, int)
+    ):
+        return None, 0, 0, []
+    return at, start, end, steps
+
+
+def _steps_of(entries: object) -> list[_Step]:
+    """The well-formed steps of a state file's ``steps``; the rest are dropped."""
+    if not isinstance(entries, list):
+        return []
+    steps: list[_Step] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        at, start, end = entry.get("at"), entry.get("from"), entry.get("to")
+        if isinstance(at, str) and isinstance(start, int) and isinstance(end, int):
+            steps.append(_Step(at, start, end))
+    return steps
+
+
+def _as_time(stamp: str | None) -> datetime | None:
+    """The step time a stamp holds, UTC; a stamp in no shape for the format holds no time."""
+    if stamp is None:
+        return None
+    try:
+        return datetime.strptime(stamp, STAMP_FORMAT).replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def _state_text(
+    at: str | None, from_cap: int, to_cap: int, steps: Sequence[_Step]
+) -> str:
+    """The state file: the last step's time and caps for pacing, and every step of the episode."""
+    return (
+        json.dumps(
+            {
+                "at": at,
+                "from": from_cap,
+                "to": to_cap,
+                "steps": [
+                    {"at": step.at, "from": step.from_cap, "to": step.to_cap}
+                    for step in steps
+                ],
+            },
+            sort_keys=True,
+        )
+        + "\n"
+    )
+
+
+_CAP_OVERLAY = "lab_hosts"
+_SETTER = "omnimarket.nodes.node_overlay_setting_set_effect"
+
+#: Reads the newest store record of one overlay within this many seconds; None when the store holds none.
+ReadRecord = Callable[[str, float], Mapping[str, Any] | None]
+RunSetter = Callable[[list[str], float], "subprocess.CompletedProcess[str]"]
+
+
+def _read_record(overlay_id: str, timeout_s: float) -> Mapping[str, Any] | None:
+    # Imported here: the settings command pulls in the store's bus clients, which only a host under its floor needs.
+    from omnimarket.handlers.settings.settings_cli import open_live_settings_table
+
+    table = open_live_settings_table()[0]
+
+    async def read() -> Mapping[str, Any] | None:
+        return await asyncio.wait_for(table.read_current(overlay_id), timeout_s)
+
+    return asyncio.run(read())
+
+
+def _run_setter(argv: list[str], timeout_s: float) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        argv, capture_output=True, text=True, check=False, timeout=timeout_s
+    )
+
+
+def _one_cell(text: str) -> str:
+    """The reason goes into one ledger row cell: one line, no cell separator."""
+    return " ".join(text.replace("|", "/").split())[:200]
+
+
+class AdapterLaneCapStore:
+    """``read`` and ``set`` of one host row's ``cap``; every failure is a :class:`LaneCapStoreError` saying why."""
+
+    def __init__(
+        self,
+        *,
+        read_record: ReadRecord = _read_record,
+        run_setter: RunSetter = _run_setter,
+    ) -> None:
+        self._read_record = read_record
+        self._run_setter = run_setter
+
+    def _timeout(self, name: str) -> float:
+        document = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+        return float(document["lane_cap_store"][name])
+
+    def read(self, host_name: str) -> LaneCap:
+        try:
+            record = self._read_record(
+                _CAP_OVERLAY, self._timeout("read_timeout_seconds")
+            )
+        except Exception as exc:  # any store or bus failure is said in the alarm
+            raise LaneCapStoreError(
+                _one_cell(f"the store was not read ({type(exc).__name__}: {exc})")
+            ) from exc
+        document = (record or {}).get("document")
+        rows = document.get("hosts") if isinstance(document, dict) else None
+        found = [
+            row
+            for row in rows or []
+            if isinstance(row, dict) and row.get("name") == host_name
+        ]
+        if record is None or len(found) != 1:
+            raise LaneCapStoreError(
+                f"the store holds no one {_CAP_OVERLAY} row for {host_name}"
+            )
+        cap = found[0].get("cap")
+        return LaneCap(
+            cap=cap if isinstance(cap, int) else None,
+            revision=int(record.get("revision") or 0),
+        )
+
+    def set(self, host_name: str, cap: int, expected_revision: int) -> None:
+        argv = [
+            sys.executable,
+            "-m",
+            _SETTER,
+            "--overlay",
+            _CAP_OVERLAY,
+            "--key",
+            f"hosts.{host_name}.cap",
+            "--value-json",
+            str(cap),
+            "--actor",
+            NODE_NAME,
+            "--expect-revision",
+            str(expected_revision),
+        ]
+        try:
+            done = self._run_setter(argv, self._timeout("write_timeout_seconds"))
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise LaneCapStoreError(
+                _one_cell(f"the cap write did not finish ({type(exc).__name__})")
+            ) from exc
+        if done.returncode != 0:
+            last = (done.stderr.strip().splitlines() or [""])[-1]
+            raise LaneCapStoreError(
+                _one_cell(f"the cap write exited {done.returncode}: {last}")
+            )
+
+
+#: Holds no connection: the store is opened when a volume is under its floor.
+_SETTINGS_CAP_STORE = AdapterLaneCapStore()
+
+
 class HandlerLabDiskWatermark:
     """Take one reading; ``usage``, ``now``, ``home``, the class reader and the publisher are injected so a test names its own.
 
@@ -351,6 +664,7 @@ class HandlerLabDiskWatermark:
         | None = None,
         open_channel: OpenChannel = lambda _timeout: None,
         mounts: Callable[[], str] | None = None,
+        cap_store: ProtocolLaneCapStore = _SETTINGS_CAP_STORE,
     ) -> None:
         self.usage = usage if usage is not None else (lambda path: disk_usage(path))
         self.now = now
@@ -366,6 +680,9 @@ class HandlerLabDiskWatermark:
         # The command line gives the real alert channel; a caller that gives none posts nothing.
         self.open_channel = open_channel
         self.mounts = mounts if mounts is not None else _mounts
+        # The settings store is opened only for a volume under its floor; a volume no larger than the floor (the drill's) is
+        # never judged.
+        self.cap_store = cap_store
 
     def _dead_units(
         self, reading_file: Path, persist: bool
@@ -463,12 +780,23 @@ class HandlerLabDiskWatermark:
         )
         route = self._alarm_route(row)
         early: tuple[ModelDiskAlarm, ...] = ()
+        floor: list[DiskFault] = []
+        floor_seconds = 0.0
         if not request.dry_run:
             self._write(reading_file, reading)
             # Before the class scan, so a run the start timeout ends inside it has still raised a volume past its mark
             # (OMN-28174). With no scan declared the one alarm call below is already ahead of nothing.
             if settings is not None:
                 early = self._mark_alarms(row, reading, reading_file, route)
+            # OMN-28167: after the mark alarms, which must not wait for the store, and before the scan.
+            # A run with no ledger route (by hand) could not say what it did, so it lowers nothing.
+            if route.appender is not None:
+                started = time.monotonic()
+                floor, floor_alarms = self._volume_floor(
+                    overlay, row, reading, reading_file, route, self.cap_store
+                )
+                floor_seconds = time.monotonic() - started
+                early += floor_alarms
             # Before the class scan: the start timeout ends a run inside the scan, and such a run must still count in its
             # day and judge the day before (OMN-28174).
             self._disk_day(row, reading, reading_file, route)
@@ -476,7 +804,13 @@ class HandlerLabDiskWatermark:
             return reading.model_copy(
                 update={
                     "disk_alarms": self._disk_alarms(
-                        row, reading, None, reading_file, not request.dry_run, route
+                        row,
+                        reading,
+                        None,
+                        reading_file,
+                        not request.dry_run,
+                        route,
+                        floor,
                     )
                 }
             )
@@ -488,7 +822,10 @@ class HandlerLabDiskWatermark:
             usages,
             correlation_id,
             request.dry_run,
-            budget_seconds=request.budget_seconds,
+            # The time the cap step took comes out of the scan's share of the unit's start timeout.
+            budget_seconds=None
+            if request.budget_seconds is None
+            else max(1.0, request.budget_seconds - floor_seconds),
             entry_cache_file=reading_file.with_name(
                 f"{reading_file.name}.uv-entries.json"
             ),
@@ -504,6 +841,7 @@ class HandlerLabDiskWatermark:
                         reading_file,
                         not request.dry_run,
                         route,
+                        floor,
                     ),
                     early,
                 ),
@@ -532,8 +870,9 @@ class HandlerLabDiskWatermark:
         reading_file: Path,
         persist: bool,
         route: _AlarmRoute,
+        floor: Sequence[DiskFault],
     ) -> tuple[ModelDiskAlarm, ...]:
-        """One ledger row per fault of this run: a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
+        """One ledger row per fault of this run: a volume under its floor, a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
         declared, now = route.declared, self.now()
         span = declared.min_span_minutes
         volume_file = reading_file.with_name(f"{reading_file.name}.volume-history.json")
@@ -549,6 +888,7 @@ class HandlerLabDiskWatermark:
             }
             unread = [c.class_name for c in host_disk.classes if c.status != "read"]
         faults = [
+            *floor,
             *volume_faults(
                 row.name,
                 reading.volumes,
@@ -635,6 +975,37 @@ class HandlerLabDiskWatermark:
             persist=True,
             channel=route.channel,
             judged="mark:",
+        )
+
+    def _volume_floor(
+        self,
+        overlay: ModelLabDiskWatermarkOverlay,
+        row: ModelWatermarkHost,
+        reading: ModelLabDiskWatermarkGrowthReading,
+        reading_file: Path,
+        route: _AlarmRoute,
+        store: ProtocolLaneCapStore,
+    ) -> tuple[list[DiskFault], tuple[ModelDiskAlarm, ...]]:
+        """Lower the lane cap for a volume under its free floor and raise what was done, before the scan (OMN-28167)."""
+        faults = floor_faults(
+            row.name,
+            reading.volumes,
+            load_volume_floor(overlay.volume_floor),
+            store=store,
+            now=self.now(),
+            state_file=reading_file.with_name(f"{reading_file.name}.volume-floor.json"),
+            persist=True,
+        )
+        return faults, raise_disk_alarms(
+            row.name,
+            faults,
+            route.declared,
+            now=self.now(),
+            appender=route.appender,
+            state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
+            persist=True,
+            channel=route.channel,
+            judged="floor",
         )
 
     def _disk_day(
