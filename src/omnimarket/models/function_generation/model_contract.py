@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import ast
 import builtins
-import hashlib
 import json
 from collections.abc import Iterator
 from enum import StrEnum
@@ -45,6 +44,7 @@ from omnimarket.models.model_code_job import (
     ModelCodeInterface,
     ModelCodeName,
 )
+from omnimarket.models.overlay_store.model_overlay_store import document_digest
 
 _NAME = r"^[a-z_][a-z0-9_]*$"
 
@@ -472,7 +472,8 @@ class ModelGenerationContract(BaseModel):
         return {f.name: f for part in self.parts for f in part.functions}
 
     def digest(self) -> str:
-        return hashlib.sha256(self.model_dump_json().encode("utf-8")).hexdigest()
+        """Object key order can change in storage. Sequence order is significant."""
+        return document_digest(self.model_dump(mode="json"))
 
     def code_interface(self) -> ModelCodeInterface:
         return ModelCodeInterface(

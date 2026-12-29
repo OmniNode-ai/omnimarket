@@ -11,7 +11,8 @@ node_type: "EFFECT_GENERIC"
 lifecycle: experimental
 description: >
   Reads one page of the stored function generation runs, in key order after a stored position, and names those
-  that are open. A runtime tick's page request reads at most the stored page size; nothing is written.
+  that are open. A tick reads at most the stored page size. A continuation reads one earlier row by key.
+  Neither request writes to the table.
 input_model:
   name: "ModelGenerationPageDue"
   module: "omnimarket.models.function_generation"
@@ -51,19 +52,28 @@ event_bus:
   version: {major: 1, minor: 0, patch: 0}
   subscribe_topics:
     - onex.evt.omnimarket.function-generation-page-due.v1
+    - onex.evt.omnimarket.function-generation-earlier-run-due.v1
   publish_topics:
     - onex.evt.omnimarket.function-generation-open-runs-found.v1
+    - onex.evt.omnimarket.function-generation-earlier-run-found.v1
 published_events:
   - event_type: "GenerationOpenRunsFound"
     topic: onex.evt.omnimarket.function-generation-open-runs-found.v1
     description: "The open runs of one page, and the position of the next."
+  - event_type: "GenerationEarlierRunFound"
+    topic: onex.evt.omnimarket.function-generation-earlier-run-found.v1
+    description: "A correlated earlier pass or the reason it could not be read."
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-page-due.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-earlier-run-due.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-page-due.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-earlier-run-due.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-open-runs-found.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-earlier-run-found.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-open-runs-found.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-earlier-run-found.v1, operation: DESCRIBE}
 handler_routing:
   routing_strategy: "payload_type_match"
   handlers:
@@ -76,6 +86,15 @@ handler_routing:
         name: "ModelGenerationPageDue"
         module: "omnimarket.models.function_generation"
       topic: onex.evt.omnimarket.function-generation-page-due.v1
+    - operation: "function_generation.read_earlier_run"
+      message_category: "event"
+      handler:
+        name: "HandlerFunctionGenerationOpenRunRead"
+        module: "omnimarket.nodes.node_function_generation_open_run_read_effect.handlers.handler_function_generation_open_run_read"
+      event_model:
+        name: "ModelGenerationEarlierRunDue"
+        module: "omnimarket.models.function_generation"
+      topic: onex.evt.omnimarket.function-generation-earlier-run-due.v1
 metadata:
   # The handler reads the stored runs with its own database connection (see db_io).
   transport_type: database

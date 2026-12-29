@@ -105,6 +105,7 @@ class _SettingsView:
 
     def __init__(self, account: str | None) -> None:
         self.account = account
+        self.environment = "dev"
         self.asked: list[str | None] = []
 
     def __call__(
@@ -114,13 +115,20 @@ class _SettingsView:
         if environment is not None and self.account is not None:
             say(f"Signed out of dev ({self.account}) first.")
             self.account = None
-        return _view(account=self.account, environment=environment or "dev")
+        self.environment = environment or self.environment
+        return _view(account=self.account, environment=self.environment)
 
 
 @pytest.fixture
 def view(monkeypatch: pytest.MonkeyPatch) -> _SettingsView:
+    """The Settings page, and the saved sign-in it reads: one file in real life, so a
+    look at it never disagrees with the page (OMN-27629 AC13)."""
     fake = _SettingsView(_EMAIL)
     monkeypatch.setattr(cli_tui, "settings_view", fake)
+    monkeypatch.setattr(cli_tui, "signed_in_account", lambda: fake.account)
+    monkeypatch.setattr(cli_tui, "run_environment", lambda: (fake.environment, None))
+    # Signed out after the switch, the person goes on without signing in.
+    monkeypatch.setattr(cli_tui, "sign_in_required", lambda: False)
     return fake
 
 
