@@ -291,9 +291,6 @@ records:
   - record: node_factory_floor_unresolved_effect
     read_by: nodes/node_factory_floor_unresolved_effect/runtime_factory_floor_unresolved.py
     decides: no-row-yet
-  - record: node_failure_alarm_router_effect
-    read_by: nodes/node_failure_alarm_router_effect/handler.py
-    decides: no-row-yet
   - record: node_federation_edge_decision_compute
     read_by: nodes/node_federation_edge_decision_compute/overlay.py
     decides: no-row-yet

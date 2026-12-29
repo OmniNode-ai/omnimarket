@@ -79,6 +79,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelTestTarget,
     ModelTicketEvidence,
 )
+from tests.helpers.operating_limits import limits
 
 TICKET = "OMN-1"
 # A run the topics no longer keep reads as this, never as a failure.
@@ -939,8 +940,8 @@ def test_absent_record_is_not_a_failure_because_the_closer_starts_no_lab_check(
     """The closer as it runs asks its verifier process to start no lab check."""
     monkeypatch.setenv("ONEX_SPRINT_CLOSER_STATE_DIR", str(tmp_path))
     live = sources.live_sources_from_env(tmp_path)
-    live.start_run()
     dod = live.dod
+    dod.timeout_seconds = limits().verify_timeout_s
     started: list[list[str]] = []
 
     def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -1037,7 +1038,8 @@ def test_age_limit_is_a_setting_the_closer_reads(
     live = sources.live_sources_from_env(tmp_path)
     old = datetime.now(UTC) - timedelta(seconds=SETTINGS.recorded_run_max_age_s + 60)
     monkeypatch.setattr(sources, "merged_states_of", _returns(STATES))
-    live.recorded_runs = lambda: tuple([part] for part in _unit(old))
+    live.limits = limits()
+    live.recorded_runs = lambda _window_s: tuple([part] for part in _unit(old))
     answers = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
     assert [a.reason for a in answers] == [EnumRecordedRunReason.TOO_OLD]
 
@@ -1062,7 +1064,8 @@ def test_age_limit_is_a_setting_the_closer_holds_when_it_is_unread(
     monkeypatch.setenv("ONEX_SPRINT_CLOSER_STATE_DIR", str(tmp_path))
     live = sources.live_sources_from_env(tmp_path)
     fresh = datetime.now(UTC) - timedelta(seconds=60)
-    live.recorded_runs = lambda: tuple([part] for part in _unit(fresh))
+    live.limits = limits()
+    live.recorded_runs = lambda _window_s: tuple([part] for part in _unit(fresh))
 
     held_all = live._recorded_facts(TICKET, (CHECK,), ("omnimarket#1",))
     assert len(held_all) == 1
@@ -1306,20 +1309,27 @@ def test_run_answers_or_names_why_not_in_the_counts_unless_every_label_is_answer
 def test_absent_record_is_not_a_failure_and_an_unread_topic_is_named(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def broken() -> None:
+    asked: list[float] = []
+
+    def broken(window_s: float) -> None:
+        asked.append(window_s)
         raise TimeoutError("bus")
 
-    fake = SimpleNamespace(recorded_runs=broken, closeout=None, overlay=None)
+    fake = SimpleNamespace(
+        recorded_runs=broken, closeout=None, overlay=None, limits=limits()
+    )
     monkeypatch.setattr(
         sources, "read_recorded_run_settings", _returns((SETTINGS, None))
     )
     answers = sources.LiveSprintCloserSources._recorded_facts(
         fake, TICKET, (CHECK,), None
     )
+    assert asked == [limits().projection_read_timeout_s]
     assert len(answers) >= 1
     assert all(
         answer.reason is EnumRecordedRunReason.RECORDS_UNREAD for answer in answers
     )
+    assert all("TimeoutError" in answer.detail for answer in answers)
 
 
 @pytest.mark.parametrize("unreadable", [0, 1], ids=["receipts", "requests"])
@@ -1345,7 +1355,8 @@ def test_absent_record_is_not_a_failure_and_a_failed_topic_read_is_unread(
     monkeypatch.setattr(sources, "merged_states_of", _returns(()))
     monkeypatch.setattr(sources, "containments_of", _returns(()))
     live: Any = SimpleNamespace(
-        recorded_runs=lambda: sources.read_every_record(bus, topics, 5.0),
+        recorded_runs=lambda window_s: sources.read_every_record(bus, topics, window_s),
+        limits=limits(),
         closeout=None,
         overlay=None,
     )

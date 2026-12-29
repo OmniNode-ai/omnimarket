@@ -12,6 +12,9 @@ description: >
   Emits a session-completed event with per-phase summary. No LLM in the
   orchestration layer — each node handles its own logic deterministically.
   (OMN-8025: nightly_loop trigger wired into overnight pipeline)
+  A dry command answers in the log only: the consumer sends no
+  session-completed or session-failed event for it, so a requester that waits on
+  the bus gets no answer.
 
 handler:
   module: omnimarket.nodes.node_overnight.handlers.handler_overnight
@@ -105,6 +108,12 @@ event_bus:
     - onex.cmd.omnimarket.overnight-start.v1
     # Session failure event emitted by consumer on unhandled exception
     - onex.evt.omnimarket.overnight-session-failed.v1
+
+# What starts the node today: a person or a session runs its command line.
+runtime_dispatch:
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_overnight --contract-file <contract.yaml>
+    owner: OmniNode Platform Team
 
 handler_routing:
   routing_strategy: operation_match

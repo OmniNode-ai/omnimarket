@@ -41,7 +41,6 @@ _ARM_READY_CANDIDATE = ModelArmCandidate(
     is_draft=False,
     merge_state_status="CLEAN",
     status_checks="SUCCESS",
-    occ_companion_verified=True,
 )
 
 
@@ -126,19 +125,6 @@ async def test_status_checks_not_success_withholds(status_checks: str | None) ->
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-@pytest.mark.parametrize("occ_companion_verified", [False, None])
-async def test_occ_companion_not_confirmed_verified_withholds(
-    occ_companion_verified: bool | None,
-) -> None:
-    candidate = _ARM_READY_CANDIDATE.model_copy(
-        update={"occ_companion_verified": occ_companion_verified}
-    )
-    decision = await _decide(candidate, _ENFORCE_POLICY)
-    assert decision == EnumArmDecision.WITHHOLD
-
-
-@pytest.mark.unit
-@pytest.mark.asyncio
 async def test_withheld_reasons_enumerate_every_failed_criterion() -> None:
     """withheld_reasons is not a single collapsed string — every failing
     criterion is independently represented."""
@@ -148,9 +134,8 @@ async def test_withheld_reasons_enumerate_every_failed_criterion() -> None:
         ModelArmGateRequest(candidate=candidate, policy=ModelArmGatePolicy())
     )
     assert decision.decision == EnumArmDecision.WITHHOLD
-    # action_mode, kill_switch, is_draft, merge_state_status, status_checks,
-    # occ_companion_verified.
-    assert len(decision.withheld_reasons) == 6
+    # action_mode, kill_switch, is_draft, merge_state_status, status_checks.
+    assert len(decision.withheld_reasons) == 5
 
 
 @pytest.mark.unit

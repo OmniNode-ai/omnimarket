@@ -1,0 +1,148 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_ci_overflow_compute
+contract_name: node_ci_overflow_compute
+node_name: node_ci_overflow_compute
+contract_version: &id001
+  major: 0
+  minor: 1
+  patch: 0
+node_type: compute
+node_version: *id001
+description: Decide from one request whether a waiting test job goes to outside runners or runs here, with one
+  named reason and both signals. No I/O, no clock, no state.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: ci_overflow_decide
+    handler:
+      name: HandlerCiOverflowCompute
+      module: omnimarket.nodes.node_ci_overflow_compute.handlers.handler_ci_overflow_compute
+    input_model: omnimarket.models.ci_overflow.ModelOverflowDecisionRequest
+    output_model: omnimarket.models.ci_overflow.ModelOverflowDecision
+handler:
+  module: omnimarket.nodes.node_ci_overflow_compute.handlers.handler_ci_overflow_compute
+  class: HandlerCiOverflowCompute
+  input_model: omnimarket.models.ci_overflow.ModelOverflowDecisionRequest
+input_model:
+  name: ModelOverflowDecisionRequest
+  module: omnimarket.models.ci_overflow
+output_model:
+  name: ModelOverflowDecision
+  module: omnimarket.models.ci_overflow
+inputs:
+  ask:
+    type: ModelOverflowAsk
+    required: true
+    description: The waiting job's question.
+  backlog:
+    type: ModelOverflowBacklog
+    required: true
+    description: The reading of the waiting runs.
+  load:
+    type: ModelOverflowLoad
+    required: true
+    description: The host readings and since when they have been overtaxed.
+  runs_today:
+    type: int
+    required: true
+    description: Outside runs already counted today.
+  limits:
+    type: ModelOverflowLimits
+    required: true
+    description: The stored settings in force, carried by the request; this node holds no value.
+  now:
+    type: datetime
+    required: true
+    description: The time the decision is made for, with a zone.
+outputs:
+  ask_id:
+    type: uuid
+    required: true
+    description: The question answered.
+  goes:
+    type: bool
+    required: true
+    description: Whether the job goes to outside runners.
+  reason:
+    type: enum
+    required: true
+    description: One named reason.
+  job:
+    type: ModelOverflowJob
+    required: true
+    nullable: true
+    description: The approved job, given only when the job goes.
+  overload:
+    type: enum
+    required: true
+    enum:
+    - over
+    - free
+    - unknown
+    description: What the host readings say.
+  held_up:
+    type: enum
+    required: true
+    enum:
+    - over
+    - free
+    - unknown
+    description: What the reading of waiting runs says.
+  day_limit:
+    type: int
+    required: true
+    description: The day limit in force.
+  overtaxed_since:
+    type: datetime
+    required: true
+    nullable: true
+    description: Copied from the load decided on.
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles:
+  - main
+runtime_profiles:
+- main
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.ci-overflow-decide.v1
+  publish_topics:
+  - onex.evt.omnimarket.ci-overflow-decided.v1
+terminal_event: onex.evt.omnimarket.ci-overflow-decided.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.ci-overflow-decide.v1
+  on_demand:
+    command: uv run onex node node_ci_overflow_compute --input <request.json>
+    owner: OmniNode Platform Team
+caller_owed:
+  ticket: OMN-28363
+  criterion: AC1
+externally_consumed_topics:
+- onex.evt.omnimarket.ci-overflow-decided.v1
+broker_acl_grants:
+- principal: ${ONEX_ACL_RUNTIME_PRINCIPAL}
+  grants:
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.ci-overflow-decide.v1
+    operation: READ
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.cmd.omnimarket.ci-overflow-decide.v1
+    operation: DESCRIBE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.ci-overflow-decided.v1
+    operation: WRITE
+  - resource_type: TOPIC
+    pattern: LITERAL
+    name: onex.evt.omnimarket.ci-overflow-decided.v1
+    operation: DESCRIBE
+metadata:
+  ticket: OMN-28666
+  transport_type: kafka
+lifecycle: experimental

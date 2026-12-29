@@ -1246,6 +1246,30 @@ def _handback_text(port_stop_reason: str | None) -> str | None:
         return None
 
 
+def _ladder_end_text(result: Mapping[str, object]) -> str:
+    """Why no further model was asked, and each rung passed over (OMN-23108).
+
+    Both are the port's own words: the ladder's stop reason and its
+    ``skipped_rungs`` rows, each with its rule where the row names one. Carried
+    in the message because the terminal's ``terminal_failure_reason`` is a
+    closed list. Nothing is added for a fact the port did not state.
+    """
+    parts: list[str] = []
+    stop = str(result.get("terminal_failure_reason") or "")
+    if stop:
+        parts.append(f"no further model asked: {stop}")
+    rows = result.get("skipped_rungs")
+    passed_over: list[str] = []
+    for row in rows if isinstance(rows, list) else []:
+        rule = f" ({row['rule']})" if row.get("rule") else ""
+        passed_over.append(
+            f"{row.get('tier')}/{row.get('backend_id')}{rule}: {row.get('reason')}"
+        )
+    if passed_over:
+        parts.append(f"rungs passed over: {' | '.join(passed_over)}")
+    return "".join(f"; {part}" for part in parts)
+
+
 def _response_from_result(
     request: ModelDelegateSkillRequest,
     result: dict[str, object],
@@ -1398,6 +1422,7 @@ def _response_from_result(
         handback_text = _handback_text(port_stop_reason)
         if handback_text:
             error_message = f"{error_message}; {handback_text}"
+        error_message += _ladder_end_text(result)
     score_vs_required_bar = _as_quality_score_comparison(
         result.get("score_vs_required_bar")
     )

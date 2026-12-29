@@ -54,6 +54,22 @@ handler_routing:
       handler:
         name: HandlerQueueEmptyEndings
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings
+    - operation: queue_places
+      handler:
+        name: HandlerQueuePlaces
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places
+    - operation: start_look
+      handler:
+        name: HandlerStartLook
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look
+    - operation: start_look_count
+      handler:
+        name: HandlerStartLookCount
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look_count
+    - operation: place_line
+      handler:
+        name: HandlerLanePlacement
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lane_placement
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -244,6 +260,15 @@ lane_queue:
     defaults:
       host: ""
       time_limit_seconds: 150
+  # The one look at each finished job text just before its start (OMN-28621). It writes a row and changes no start.
+  # The settings store record lane_queue_start_look switches it on, and is its only holder: keys enabled (boolean),
+  # max_text_bytes (integer, bytes of one job text), max_look_milliseconds (integer, milliseconds from the hand-over
+  # of a text to its row) and max_rows_file_bytes (integer, bytes of the row file). No value is written here, and
+  # while the record is not held whole, or enabled is false, the look is off and says so once. Set them with:
+  # onex settings set lane_queue_start_look <key> <value>.
+  start_look:
+    # One line a start, under task_dir.
+    rows_file: start-look.jsonl
   # The host's own secret-store identity; a secret value is read by reference and reaches only the runner's process.
   identity_env_file: "{home}/.omnibase/.env"
   identity_env: [INFISICAL_ADDR, INFISICAL_CLIENT_ID, INFISICAL_CLIENT_SECRET, INFISICAL_PROJECT_ID, INFISICAL_ENVIRONMENT_SLUG]
