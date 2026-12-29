@@ -9,6 +9,19 @@ delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28196-delivers-corrected:
+      - label: AC4
+        criterion_hash: "sha256:0c6bf17db69fa6e9196480a9d1e1bf7b5537f8c9af76e8512f408d65e443c355"
+        accepted_by: "lane=q-rsd-loadkeepreader-0715"
+        accepted_at: "2026-12-29T08:18:14Z"
+    dod-omn28196-hold-keeps-history:
+      - label: AC4
+        criterion_hash: "sha256:0c6bf17db69fa6e9196480a9d1e1bf7b5537f8c9af76e8512f408d65e443c355"
+        proposed_by: "lane=q-rsd-loadkeep-0430"
+        accepted_by: "lane=q-rsd-loadkeepreader-0715"
+        accepted_at: "2026-12-29T08:18:14Z"
 requirements:
   - id: "req-omn28196-scope-refused"
     statement: "a continued pull request that declares no criterion is refused before the claim"
