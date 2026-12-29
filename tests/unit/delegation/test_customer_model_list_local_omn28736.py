@@ -139,8 +139,8 @@ async def test_the_last_reason_names_a_refused_and_a_busy_model(
     assert f"{SECOND}: busy" in reason
 
 
-@pytest.mark.parametrize("status", [401, 402], ids=["key", "balance"])
-async def test_a_refused_key_or_an_empty_balance_calls_no_second_model(
+@pytest.mark.parametrize("status", [401, 403, 402], ids=["key", "account", "balance"])
+async def test_a_refused_key_or_account_or_an_empty_balance_ends_after_one_call(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: int
 ) -> None:
     response, provider = await _run(monkeypatch, tmp_path, [status])

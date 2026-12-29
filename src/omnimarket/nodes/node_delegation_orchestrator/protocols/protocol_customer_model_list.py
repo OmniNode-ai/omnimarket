@@ -23,7 +23,6 @@ class ProtocolCustomerModelList(Protocol):
         *,
         asked: str,
         failures: Mapping[str, EnumChosenModelFailure],
-        key_refused: bool,
         is_blocked: Callable[[str], bool],
         retries_used: int,
         max_retries: int,

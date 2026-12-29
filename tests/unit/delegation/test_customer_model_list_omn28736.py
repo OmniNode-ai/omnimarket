@@ -238,9 +238,11 @@ def test_when_all_are_busy_the_customers_first_choice_is_asked_again_first() -> 
 
 
 @pytest.mark.parametrize(
-    "refusal", [ACCOUNT_REFUSED, NO_BALANCE], ids=["account", "balance"]
+    "refusal",
+    [KEY_REFUSED, ACCOUNT_REFUSED, NO_BALANCE],
+    ids=["key", "account", "balance"],
 )
-def test_a_refused_account_or_an_empty_balance_ends_after_one_call(
+def test_a_refused_key_or_account_or_an_empty_balance_ends_after_one_call(
     refusal: str,
 ) -> None:
     run = _Run(("a", "b"), _always(a=refusal, b=ANSWER))
@@ -249,12 +251,13 @@ def test_a_refused_account_or_an_empty_balance_ends_after_one_call(
     assert run.ended is not None
 
 
-def test_a_refused_key_calls_no_second_model() -> None:
-    """The same model is still repeated, as OMN-25827's control test asks."""
-    run = _Run(("a", "b"), _always(a=KEY_REFUSED, b=ANSWER))
+def test_a_key_refused_later_in_the_list_ends_the_task_there() -> None:
+    """Not even the busy model before it is asked again: the key is the same."""
+    run = _Run(("a", "b", "c"), _always(a=BUSY, b=KEY_REFUSED, c=ANSWER))
 
-    assert run.called == ["a"] * (1 + _budget())
+    assert run.called == ["a", "b"]
     assert run.ended is not None
+    assert run.ended.terminal_failure_reason == "provider_key_rejected"
 
 
 @pytest.mark.parametrize(

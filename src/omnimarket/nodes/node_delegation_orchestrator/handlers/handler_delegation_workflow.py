@@ -4591,8 +4591,14 @@ class HandlerDelegationWorkflow:
             # OMN-28107: a request that failed on the tenant's own machine ends
             # with the named error; no other machine, provider or tier gets it.
             own_machine = workflow.routing_decision.route == OWN_MACHINE_ROUTE
-            error_retryable = not own_machine and _should_escalate_inference_error(
-                response.error_message
+            # OMN-25506: a refused customer key has no lawful successor (INV-068):
+            # another tier or a house key would run the customer's work on a
+            # credential that is not theirs. OMN-28736: nor is it asked again, on
+            # this model or the next one. It ends here with the typed reason.
+            error_retryable = (
+                not own_machine
+                and not key_refused
+                and _should_escalate_inference_error(response.error_message)
             )
 
             lifted_intents = self._maybe_lift_output_budget(
@@ -4655,7 +4661,6 @@ class HandlerDelegationWorkflow:
                     prompt_tokens=response.prompt_tokens,
                     completion_tokens=response.completion_tokens,
                     provider_said_do_not_retry=provider_said_do_not_retry,
-                    key_refused=key_refused,
                 )
                 if customer_retry_intents is not None:
                     return customer_retry_intents
@@ -4692,11 +4697,6 @@ class HandlerDelegationWorkflow:
             error_task_type = (
                 workflow.request.task_type if workflow.request is not None else None
             )
-            # OMN-25506: a refused customer key has no lawful successor (INV-068):
-            # another tier or a house key would run the customer's work on a
-            # credential that is not theirs. It ends here with the typed reason.
-            if key_refused:
-                error_retryable = False
             decision = self._decide_escalation(
                 workflow,
                 max_escalation_attempts=_require_task_class_max_escalations(
@@ -6078,7 +6078,6 @@ class HandlerDelegationWorkflow:
         prompt_tokens: int,
         completion_tokens: int,
         provider_said_do_not_retry: bool = False,
-        key_refused: bool = False,
     ) -> list[BaseModel] | None:
         """Advance the captured customer model list, then ask the busy ones again."""
 
@@ -6108,7 +6107,6 @@ class HandlerDelegationWorkflow:
             max_retries_for=byok_backend_max_retries,
             is_blocked=is_blocked,
             provider_said_do_not_retry=provider_said_do_not_retry,
-            key_refused=key_refused,
             failures=workflow.customer_model_failures,
         )
         if retry is None:

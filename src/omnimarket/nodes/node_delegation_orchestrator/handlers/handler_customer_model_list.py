@@ -84,7 +84,6 @@ class HandlerCustomerModelList:
         *,
         asked: str,
         failures: Mapping[str, EnumChosenModelFailure],
-        key_refused: bool,
         is_blocked: Callable[[str], bool],
         retries_used: int,
         max_retries: int,
@@ -92,8 +91,7 @@ class HandlerCustomerModelList:
         """The next model and the retries then used, or ``None`` when none is left.
 
         ``failures`` holds why each model last gave no answer. One with no entry was
-        not asked, or was asked before the run recorded reasons. A refused key is
-        refused for every model, so ``key_refused`` never moves on to another one.
+        not asked, or was asked before the run recorded reasons.
         """
         if asked not in models:
             return None
@@ -104,20 +102,18 @@ class HandlerCustomerModelList:
                 (
                     m
                     for m in names
-                    if (key_refused or m not in failures or failures[m] in _TEMPORARY)
+                    if (m not in failures or failures[m] in _TEMPORARY)
                     and not is_blocked(m)
                 ),
                 None,
             )
 
         # The list is walked forward once. A retry already spent means it is used up.
-        if retries_used == 0 and not key_refused:
+        if retries_used == 0:
             forward = first_usable(models[after:])
             if forward is not None:
                 return forward, 0
-        again = first_usable(
-            (asked,) if key_refused else models[after:] + models[:after]
-        )
+        again = first_usable(models[after:] + models[:after])
         if again is None or retries_used >= max_retries:
             return None
         return again, retries_used + 1

@@ -66,13 +66,11 @@ def next_customer_retry(
     is_blocked: Callable[[str], bool],
     provider_said_do_not_retry: bool = False,
     failures: Mapping[str, EnumChosenModelFailure] | None = None,
-    key_refused: bool = False,
 ) -> ModelRoutingDecision | ModelRoutingIntent | None:
     """Walk chosen models first; then ask the busy ones again, bounded.
 
     ``failures`` holds why each model last gave no answer; only a temporary
-    failure is asked again (OMN-28736). A refused key is refused for every
-    model, so ``key_refused`` never moves on to another one.
+    failure is asked again (OMN-28736). A refused key ends the task before this.
 
     An old decision with no candidates retains its original routing-intent
     behavior. A new decision always reuses its captured route/key, including
@@ -111,7 +109,6 @@ def next_customer_retry(
         tuple(decision.model_candidates or (decision.selected_model,)),
         asked=decision.selected_model,
         failures=failures,
-        key_refused=key_refused,
         is_blocked=is_blocked,
         retries_used=workflow.customer_route_retry_count,
         max_retries=max_retries,
