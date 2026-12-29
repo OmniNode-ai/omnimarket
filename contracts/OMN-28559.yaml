@@ -11,6 +11,26 @@ delivers: [AC1, AC2, AC3, AC4, AC5, AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28559-ac7:
+      - label: AC7
+        criterion_hash: "sha256:8e7c05e148f26c118ceefcca94b31e321885c58b6e3146ecb7de4edf268a7a66"
+        proposed_by: lane=q-rsd-handover2-1320
+        accepted_by: lane=q-rsd-handoverreader3-0430
+        accepted_at: "2026-12-29T05:30:00Z"
+    dod-omn28559-uncompleted-read-grounds:
+      - label: AC7
+        criterion_hash: "sha256:8e7c05e148f26c118ceefcca94b31e321885c58b6e3146ecb7de4edf268a7a66"
+        proposed_by: lane=q-rsd-handoverfix-1950
+        accepted_by: lane=q-rsd-handoverreader3-0430
+        accepted_at: "2026-12-29T05:30:00Z"
+    dod-omn28559-second-run-keeps-a-red:
+      - label: AC7
+        criterion_hash: "sha256:8e7c05e148f26c118ceefcca94b31e321885c58b6e3146ecb7de4edf268a7a66"
+        proposed_by: lane=q-rsd-handoverfix2-0055
+        accepted_by: lane=q-rsd-handoverreader3-0430
+        accepted_at: "2026-12-29T05:30:00Z"
 requirements:
   - id: req-omn28559-clause-faults
     statement: The hand-over check reports which parts of a delivered requirement could break unnoticed.
@@ -166,7 +186,7 @@ dod_evidence:
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28559 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly'
         cwd: .
   - id: dod-omn28559-ac7
-    description: "A read or run that did not complete is CANNOT-CHECK by name, a confirmed red stays NOT-READY, a pass is kept only for the same tests, and a repository with no entry is never READY. No second worker has checked this binding yet."
+    description: "A read or run that did not complete is CANNOT-CHECK by name, a confirmed red stays NOT-READY, a pass is kept only for the same tests, and a repository with no entry is never READY."
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC7]
@@ -178,8 +198,7 @@ dod_evidence:
     description: >-
       A red that differs only by the run is the same red on both trees; another assertion, class or value stays
       NOT-READY; a run that stopped before every collected test had a result and a list whose read did not complete
-      are CANNOT-CHECK; a skipped declared file beside a passing one is named. No second worker has checked this binding
-      yet.
+      are CANNOT-CHECK; a skipped declared file beside a passing one is named.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC7]
@@ -190,8 +209,7 @@ dod_evidence:
   - id: dod-omn28559-second-run-keeps-a-red
     description: >-
       A second run that passes the time limit or raises, on either tree, leaves a confirmed red NOT-READY and names
-      what it could not settle; with no confirmed red the answer is CANNOT-CHECK. No second worker has checked this
-      binding yet.
+      what it could not settle; with no confirmed red the answer is CANNOT-CHECK.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC7]
