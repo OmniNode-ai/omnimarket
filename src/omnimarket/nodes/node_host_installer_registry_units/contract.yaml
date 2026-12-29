@@ -4803,6 +4803,24 @@ units:
       # read from the workspace root OMNIBASE_PATH below, so the unit carries no ledger path or ledger command.
       - ONEX_LAB_RUN_HOSTS
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # OMN-27099: the credit guard in front of every probe call reads its limit from the settings store and counts on the
+    # shared counter. The store's inputs and the counter address are read by store key name at start, never held here;
+    # the program starts only when every name answers. The install names host_name.
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /opt/homebrew/bin/python3.13
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        ONEX_SETTINGS_STORE_KIND: ONEX_SETTINGS_STORE_KIND
+        ONEX_SETTINGS_STORE_ADDRESS: ONEX_SETTINGS_STORE_ADDRESS
+        ONEX_SETTINGS_STORE_PORT: ONEX_SETTINGS_STORE_PORT
+        ONEX_SETTINGS_STORE_DATABASE: ONEX_SETTINGS_STORE_DATABASE
+        ONEX_SETTINGS_STORE_KEY_PREFIX: ONEX_SETTINGS_STORE_KEY_PREFIX
+        ONEX_SETTINGS_STORE_LOGIN: ONEX_SETTINGS_STORE_LOGIN
+        ONEX_SETTINGS_STORE_PASSWORD: ONEX_SETTINGS_STORE_PASSWORD
+        OMNINODE_INTERNAL_DB_URL: H202_OMNINODE_INTERNAL_DB_URL
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       OMNIBASE_PATH: "{registry_root}"

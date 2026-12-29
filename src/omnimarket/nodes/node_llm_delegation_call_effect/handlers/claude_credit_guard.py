@@ -62,6 +62,7 @@ from omnimarket.models.claude_review_budget.model_review_budget_admission import
     ModelReviewInputBlock,
 )
 from omnimarket.models.overlay_documents.model_claude_api_credits_overlay import (
+    CREDIT_GUARD_PREFIX,
     CREDIT_PERSONA,
     OVERLAY_ID,
     ModelClaudeApiCreditsOverlay,
@@ -77,7 +78,7 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegatio
 logger = logging.getLogger(__name__)
 
 #: Every refusal of this guard starts with this, then its kind and the reason.
-GUARD_PREFIX = "claude_credit_"
+GUARD_PREFIX = CREDIT_GUARD_PREFIX
 LIMIT_REFUSAL = f"{GUARD_PREFIX}limit"
 UNAVAILABLE_REFUSAL = f"{GUARD_PREFIX}counter_unavailable"
 UNBOUNDED_REFUSAL = f"{GUARD_PREFIX}cost_not_bounded"

@@ -31,7 +31,7 @@ output_model:
 outputs:
   states:
     type: list
-    description: Each key's display name with funded, out_of_credit, refused or unreachable.
+    description: Each key's display name with funded, out_of_credit, refused, missing or unreachable.
   flips_written:
     type: int
     description: Ledger rows written for keys whose state changed since the last run.
@@ -58,7 +58,7 @@ dependencies:
     required: true
   - name: key_values
     dependency_type: protocol
-    description: The local credential store that resolves a key reference to its value.
+    description: The store the gateway reads a key's value from (the machine's declared secret store, else its local table).
     required: true
   - name: ledger_appender
     dependency_type: protocol

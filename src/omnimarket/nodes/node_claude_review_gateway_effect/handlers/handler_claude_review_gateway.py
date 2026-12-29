@@ -103,7 +103,13 @@ from omnimarket.models.delegation.prompt_text_block import (
     ModelPromptMessage,
     ModelPromptTextBlock,
 )
+from omnimarket.models.overlay_documents.model_claude_api_credits_overlay import (
+    CREDIT_GUARD_PREFIX,
+)
 from omnimarket.models.review_cost import ModelReviewCallProvenance
+from omnimarket.models.secret_store.model_secret_resolution_error import (
+    SecretResolutionError,
+)
 from omnimarket.nodes.node_claude_review_gateway_effect.handlers.review_prompt_cache import (
     load_prompt_cache,
 )
@@ -741,14 +747,21 @@ class ReviewKeyProbe:
     async def probe_keys(self, payload: Mapping[str, Any]) -> list[tuple[str, str]]:
         """One call per bound key, each key's display name with its credit state (OMN-24658).
 
-        States are ``funded``, ``out_of_credit``, ``refused`` (another key failure) and
-        ``unreachable`` (a failure that says nothing about the key). Nothing here sets a key
+        States are ``funded``, ``out_of_credit``, ``refused`` (another key failure), ``missing``
+        (no value where the key values are read, so nothing was sent) and ``unreachable`` (a
+        failure that says nothing about the key: an unanswering store, or a call our own credit
+        guard stopped before it was sent). Nothing here sets a key
         aside, publishes an event or returns a credential reference or a provider message.
         """
         states: list[tuple[str, str]] = []
         for key in _host_keys(self._catalog, self._request, self._clock()):
-            if not await self._key_values.get_secret(key.api_key_ref):
-                states.append((key.name, "refused"))
+            try:
+                value = await self._key_values.get_secret(key.api_key_ref)
+            except SecretResolutionError:
+                states.append((key.name, "unreachable"))
+                continue
+            if not value:
+                states.append((key.name, "missing"))
                 continue
             try:
                 outcome = await asyncio.to_thread(
@@ -759,7 +772,9 @@ class ReviewKeyProbe:
                 continue
             if outcome.success:
                 states.append((key.name, "funded"))
-            elif not _is_key_failure(outcome):
+            elif (outcome.error_message or "").startswith(
+                CREDIT_GUARD_PREFIX
+            ) or not _is_key_failure(outcome):
                 states.append((key.name, "unreachable"))
             elif (
                 _key_failure_cause(outcome)
