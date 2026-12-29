@@ -64,7 +64,8 @@ _STORE_GROWTH_FACTOR = 4
 
 # The loop bound: a coroutine that yields on every turn must see the loop come
 # back within this many seconds of CPU time while a refresh over _LARGE_STORE_RUNS
-# runs. CPU time, so what other processes do on the machine is not in it.
+# runs. CPU time, so what other processes do on the machine is not in it. A loop
+# that waits without using CPU, as in a blocking network call, is not seen either.
 # The synchronous fold of that fixture holds the loop for well over a second.
 _MAX_LOOP_GAP_SECONDS = 0.5
 _LARGE_STORE_RUNS = 40_000

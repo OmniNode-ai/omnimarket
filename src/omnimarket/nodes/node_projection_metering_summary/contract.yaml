@@ -131,7 +131,8 @@ config:
       default_min_interval_seconds: 0
     # OMN-21288: a refresh continues from the stored all row (its as_of is the
     # watermark, its summary_json the folded state) and folds only the runs created
-    # since, so its cost is the new runs and not the tenant's stored runs. Only a
+    # since, so the cost of the fold is the new runs and not the tenant's stored
+    # runs. The BYOK price fill before it still reads all of them (OMN-27499). Only a
     # command with one of these reasons folds every stored run again; a delegation
     # terminal's, and the schedule's, never do. A tenant with no stored all row, or
     # one folded at another pricing manifest or baseline, is folded whole because
