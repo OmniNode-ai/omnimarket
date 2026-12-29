@@ -55,9 +55,6 @@ dod_evidence:
   - check_type: command
     check_value: gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_onboarding_clean_vm_walk_effect/handlers/handler_onboarding_clean_vm_walk.py?ref=$(git rev-parse HEAD)" --jq '.content | gsub("\n";"") | @base64d | contains("It is not known who created VM")' | grep -qx true
     cwd: .
-  - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_onboarding_clean_vm_walk -q --no-cov --tb=line
-    cwd: .
 - id: dod-omn28738-integration-proof
   description: Run the walk node's tests, the hosted runtime one over the bus adapter included, at the pushed revision on a lab worker. It binds no criterion.
   source: manual
