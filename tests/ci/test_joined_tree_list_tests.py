@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The list tests run on the head joined with the base branch as it is now, and a red one stops the merge (OMN-28718).
 
-A list test reads a committed list against the tree. Two changes can each pass one alone and fail it together. The
+A list test reads a committed list against the tree; ``tests/ci/list_test_selection.py`` finds them. Two changes can each pass one alone and fail it together. The
 shell lines of the job are read out of ``.github/workflows/ci.yml`` and run in a small repository where that happens:
 the base branch gains a list test after the pull request's head was made, and the head adds a file the list lacks.
 """
@@ -31,6 +31,12 @@ from scripts.ci.ci_summary_gate import (
     STRICT_GATE_JOBS,
     evaluate,
 )
+from tests.ci.list_test_selection import (
+    is_list_file,
+    list_tests,
+    main,
+    tracked_files,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -39,6 +45,7 @@ _JOB_ID = "joined-tree-list-tests"
 _JOB_NAME = "Joined Tree List Tests"
 _JOIN_STEP = "Join the head with the base branch as it is now"
 _RUN_STEP = "List tests on the joined tree"
+_SELECTION = "tests/ci/list_test_selection.py"
 _PLANTED_TEST = "tests/test_planted_list.py"
 _PLANTED_TEST_SOURCE = """\
 from pathlib import Path
@@ -47,7 +54,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_every_item_is_listed() -> None:
-    listed = set((ROOT / "items.txt").read_text().split())
+    listed = set((ROOT / "item_list.txt").read_text().split())
     assert {p.name for p in (ROOT / "items").iterdir()} - listed == set()
 """
 
@@ -122,7 +129,12 @@ def _pull_request(
     origin = tmp_path / "origin"
     origin.mkdir()
     _git(origin, "init", "-q", "-b", "dev")
-    _commit(origin, {"items/a": "a\n", "items.txt": "a\n"}, "base")
+    selection = (_ROOT / _SELECTION).read_text(encoding="utf-8")
+    _commit(
+        origin,
+        {"items/a": "a\n", "item_list.txt": "a\n", _SELECTION: selection},
+        "base",
+    )
     _git(origin, "checkout", "-q", "-b", "change")
     head = _commit(origin, head_files, "head")
     _git(origin, "checkout", "-q", "dev")
@@ -135,9 +147,11 @@ def _pull_request(
 def _run_step(
     name: str, clone: Path, extra: Mapping[str, str]
 ) -> subprocess.CompletedProcess[str]:
-    """Run a step's script as the runner does, with ``uv run pytest`` answered by this interpreter."""
-    script = _step(name)["run"].replace(
-        "uv run pytest", f'"{sys.executable}" -m pytest'
+    """Run a step's script as the runner does, with ``uv run`` answered by this interpreter."""
+    script = (
+        _step(name)["run"]
+        .replace("uv run pytest", f'"{sys.executable}" -m pytest')
+        .replace("uv run python", f'"{sys.executable}"')
     )
     bash = shutil.which("bash")
     assert bash is not None
@@ -159,7 +173,10 @@ def _list_tests(pr: _PullRequest) -> subprocess.CompletedProcess[str]:
     return _run_step(
         _RUN_STEP,
         pr.clone,
-        {"LIST_TESTS": _PLANTED_TEST, "PYTEST_ADDOPTS": "-p no:cacheprovider"},
+        {
+            "RUNNER_TEMP": str(pr.clone.parent),
+            "PYTEST_ADDOPTS": "-p no:cacheprovider",
+        },
     )
 
 
@@ -167,7 +184,11 @@ def test_a_planted_list_clash_is_red_on_the_joined_tree_only(tmp_path: Path) -> 
     pr = _pull_request(
         tmp_path,
         head_files={"items/b": "b\n"},
-        base_files={_PLANTED_TEST: _PLANTED_TEST_SOURCE},
+        # A green list test that sorts first: every one found is run, not one of them.
+        base_files={
+            "tests/test_a_census.py": "def test_green() -> None:\n    pass\n",
+            _PLANTED_TEST: _PLANTED_TEST_SOURCE,
+        },
     )
     assert not (pr.clone / _PLANTED_TEST).exists(), "alone, the head has no list test"
     joined = _join(pr)
@@ -180,7 +201,7 @@ def test_a_planted_list_clash_is_red_on_the_joined_tree_only(tmp_path: Path) -> 
 def test_a_joined_tree_without_a_clash_passes(tmp_path: Path) -> None:
     pr = _pull_request(
         tmp_path,
-        head_files={"items/b": "b\n", "items.txt": "a\nb\n"},
+        head_files={"items/b": "b\n", "item_list.txt": "a\nb\n"},
         base_files={_PLANTED_TEST: _PLANTED_TEST_SOURCE},
     )
     joined = _join(pr)
@@ -192,8 +213,8 @@ def test_a_joined_tree_without_a_clash_passes(tmp_path: Path) -> None:
 def test_a_head_that_does_not_join_is_red(tmp_path: Path) -> None:
     pr = _pull_request(
         tmp_path,
-        head_files={"items.txt": "a\nhead\n"},
-        base_files={"items.txt": "a\nbase\n"},
+        head_files={"item_list.txt": "a\nhead\n"},
+        base_files={"item_list.txt": "a\nbase\n"},
     )
     assert _join(pr).returncode != 0
 
@@ -214,11 +235,109 @@ def test_the_job_runs_for_a_pull_request_after_the_long_jobs() -> None:
     assert env["HEAD_SHA"] == "${{ github.event.pull_request.head.sha }}"
 
 
-def test_every_listed_list_test_is_in_the_tree() -> None:
-    listed = _job()["env"]["LIST_TESTS"].split()
-    assert "tests/ci/test_code_written_limit_list.py" in listed
-    assert [p for p in listed if not (_ROOT / p).is_file()] == []
-    assert len(listed) == len(set(listed))
+def test_the_selection_fails_when_it_finds_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _git(tmp_path, "init", "-q")
+    monkeypatch.chdir(tmp_path)
+    assert main() == 1
+
+
+def test_a_tree_with_no_list_test_is_red(tmp_path: Path) -> None:
+    pr = _pull_request(tmp_path, head_files={"items/b": "b\n"}, base_files={"x": "x\n"})
+    assert _join(pr).returncode == 0
+    result = _list_tests(pr)
+    assert result.returncode != 0
+    assert "passed" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "a/x_allowlist.yaml",
+        "a/x_allow_list.yml",
+        "a/x_baseline.json",
+        "a/x_ceiling.toml",
+        "a/x_census.txt",
+        "docs/x_inventory.yaml",
+        "scripts/x-ownership.yaml",
+        "ratchet.yaml",
+        "a/code_limit_list.txt",
+        ".onex_ratchets/anything",
+        "tests/ci/steps_before.txt",
+    ],
+)
+def test_a_committed_list_file_is_seen(path: str) -> None:
+    assert is_list_file(path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "a/settings.yaml",
+        "a/x_baseline.py",
+        "a/x_baseline.yaml.bak",
+        "src/notes.txt",
+        "contracts/x_inventory.yaml",
+        "tests/fixtures/x_baseline.json",
+        ".github/x_baseline.yml",
+    ],
+)
+def test_another_file_is_not_a_list(path: str) -> None:
+    assert not is_list_file(path)
+
+
+def test_which_test_files_are_list_tests(tmp_path: Path) -> None:
+    naming = 'X = "scripts/x_baseline.txt"\n'
+    bare = 'X = "x_baseline.txt"\n'
+    plain = 'X = "other_x_baseline.txt"\n'
+    files = {
+        "scripts/x_baseline.txt": "",
+        "tests/a/test_by_path.py": naming,
+        "tests/test_by_name.py": bare,
+        "tests/test_longer_name.py": plain,
+        "tests/test_a_census.py": "",
+        "tests/test_an_inventory.py": "",
+        "tests/test_a_ratchet.py": "",
+        "tests/test_a_burndown.py": "",
+        "tests/inventory/test_other.py": "",
+        "tests/helper_ratchet.py": naming,
+        "src/test_in_src_ratchet.py": naming,
+        "tests/test_data_ratchet.json": "",
+    }
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    assert list_tests(tmp_path, list(files)) == [
+        "tests/a/test_by_path.py",
+        "tests/test_by_name.py",
+        "tests/test_a_census.py",
+        "tests/test_an_inventory.py",
+        "tests/test_a_ratchet.py",
+        "tests/test_a_burndown.py",
+    ]
+
+
+def test_the_tree_of_this_repository_yields_its_list_tests() -> None:
+    found = list_tests(_ROOT, tracked_files(_ROOT))
+    assert {
+        "tests/ci/test_check_unimported_handlers.py",
+        "tests/ci/test_code_written_limit_list.py",
+        "tests/ci/test_lint_split_omn24562.py",
+        "tests/ci/test_no_lab_values_in_product_source_omn19184.py",
+        "tests/delegation_golden/test_xfail_ratchet_omn19446.py",
+        "tests/unit/contracts/test_landing_workflow_inventory.py",
+        "tests/unit/scripts/test_tenant_schema_retired_omn17887.py",
+    } <= set(found)
+
+
+def test_the_selection_prints_one_file_a_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(_ROOT)
+    assert main() == 0
+    assert capsys.readouterr().out.split() == list_tests(_ROOT, tracked_files(_ROOT))
 
 
 def test_a_red_joined_run_turns_ci_summary_red() -> None:

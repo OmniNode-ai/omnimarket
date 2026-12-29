@@ -5,8 +5,8 @@ ticket_id: OMN-28718
 title: "Run the omnimarket list tests on the joined tree before a merge"
 summary: >-
   A CI job joins the pull request head with the base branch as it is when the job starts and runs the list tests there.
-  It waits for the suite and the lint, and CI Summary requires it. A merge that lands on the base after the job has read
-  it is not covered. AC2 stays open.
+  It takes the list tests from the joined tree, waits for the suite and the lint, and CI Summary requires it. It reads
+  the base once. AC2 stays open.
 delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
