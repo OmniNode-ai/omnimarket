@@ -81,6 +81,11 @@ gateway_row:
   checks: [C11, C12, C13, C14, C15, C16, C17, C28, C29, C30]
   gateway_only_checks: [C11, C12, C15, C16, C28, C29, C30]
   tenant_source_node: node_dev_proof_tenant_token_effect
+# The checks that carry the local ladder liveness clauses (OMN-18925): one gateway_ladder_backend_alive clause per local backend
+# of the responder ladder, failed when that backend does not answer. A check not listed here is judged on its own clauses. C16, C28
+# and C30 still read the chain for the tier their run must be served by.
+ladder_liveness:
+  checks: [C13, C14, C15]
 # The check targets (OMN-27115): the tick's --check-target picks which pair of store rows it reads; the default is the lab. A target's
 # rows are read only for that target, so running the checks against cloud dev never reads or changes the lab rows.
 check_targets:

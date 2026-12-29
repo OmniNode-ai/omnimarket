@@ -4,9 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC63: a delegation that runs in its caller's own process reads the customer-slot reserve from the
-  lane's snapshot store and names a slot outside it.
-delivers: ["AC63"]
+  This change delivers AC32: a host on battery stops itself by its own declared charge and runtime limits, read from the
+  settings store, and not by the low-battery flag of its UPS. It also delivers AC34: the net unit installer takes a GPU
+  power limit from the settings store over any number the units file carries.
+delivers: ["AC76"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -33,6 +34,16 @@ context:
         criterion_hash: 'sha256:c2d26173196106bd175b4a79d51cb65c43cc0187d6e0c98a29541f32a48f48cd'
         accepted_by: 'lane=q-rd9254-1955'
         accepted_at: '2026-12-27T23:44:15Z'
+    dod-omn28167-drain-every-lane:
+      - label: AC120
+        criterion_hash: 'sha256:8f5cc481c3018633026032c2ec3820fcc7e7a4f7e2881a8c6dc7d67a22c6ea8f'
+        accepted_by: 'lane=q-rd9514-2032'
+        accepted_at: '2026-12-28T21:43:20Z'
+    dod-omn28167-trim-consent:
+      - label: AC76
+        criterion_hash: 'sha256:120dc458213f86053f2bfd56790f9fa316e1b9f7d571e400d4a63d182756d692'
+        accepted_by: 'lane=q-fwreada9306-0741'
+        accepted_at: '2026-12-28T03:08:28Z'
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
@@ -130,6 +141,16 @@ requirements:
     acceptance:
       - id: "AC62"
         statement: "AC62: isolated: node_gpu_power_caps_effect takes each card's limit from the settings record gpu_power_limits, over any number the units file carries, and refuses a card with no stored limit before any write -- falsifier: uv run pytest tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-drain-reaches-every-lane"
+    statement: "A drain reaches every serve of a host, whichever bus lane that serve listens on."
+    acceptance:
+      - id: "AC120"
+        statement: "AC120: isolated: with a host whose serves listen on two bus lanes, one drain writes the mark to every lane the drain overlay declares, and a lane that does not read the mark ends drain_readback_failed and never reads SAFE -- falsifier: `uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q`"
+  - id: "req-omn28167-trim-consent"
+    statement: "A trim class on a consented root is not refused as a plain delete."
+    acceptance:
+      - id: "AC76"
+        statement: "AC76: isolated: a trim class on a root the archive consent names runs, and a class on that root that removes an entry without archiving is still refused -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_consent_omn28167.py -q --no-cov -p no:randomly in omnimarket fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -368,4 +389,22 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-drain-every-lane"
+    description: >-
+      Two buses carry two serves of one host: a drain marks both when the second lane is declared, and a lane that takes
+      no mark fails the command. The overlay key does not exist at the merge base.
+    source: "manual"
+    binds_ac: ["AC120"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-trim-consent"
+    description: "A trim class on a consented root is not refused as a plain delete."
+    source: "manual"
+    binds_ac: ["AC76"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_consent_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."

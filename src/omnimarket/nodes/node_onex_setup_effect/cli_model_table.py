@@ -49,6 +49,9 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
 
+#: Between two parts of a help line.
+_BETWEEN = tui_design().footer.separator.strip()
+
 
 def _table() -> ModelTuiModelTable:
     return tui_design().model_table
@@ -241,7 +244,7 @@ def keycaps(help_line: str) -> Text:
     the first word of each part is its key.
     """
     text = Text()
-    for position, part in enumerate(p.strip() for p in help_line.split("·")):
+    for position, part in enumerate(p.strip() for p in help_line.split(_BETWEEN)):
         key, _, action = part.partition(" ")
         if position:
             text.append("   ")

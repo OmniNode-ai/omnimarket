@@ -71,8 +71,13 @@ def _wait_members(
     return result
 
 
+def _no_cap(_host: str) -> int:
+    """These tests start real units on whatever host runs them; the cap has its own tests."""
+    return sys.maxsize
+
+
 def test_start_list_stop_leaves_no_background_child() -> None:
-    handler = HandlerLaneGuardUnit()
+    handler = HandlerLaneGuardUnit(cap_reader=_no_cap)
     run_id = f"unit-{time.time_ns()}"
     started = handler.handle(
         _req(
@@ -97,7 +102,7 @@ def test_start_list_stop_leaves_no_background_child() -> None:
 
 
 def test_stop_of_an_unknown_unit_is_confirmed_empty() -> None:
-    stopped = HandlerLaneGuardUnit().handle(
+    stopped = HandlerLaneGuardUnit(cap_reader=_no_cap).handle(
         _req(EnumLaneGuardOperation.STOP, f"never-{time.time_ns()}")
     )
     assert stopped.confirmed_empty is True
@@ -105,13 +110,15 @@ def test_stop_of_an_unknown_unit_is_confirmed_empty() -> None:
 
 
 def test_start_without_a_command_is_refused() -> None:
-    result = HandlerLaneGuardUnit().handle(_req(EnumLaneGuardOperation.START, "r1"))
+    result = HandlerLaneGuardUnit(cap_reader=_no_cap).handle(
+        _req(EnumLaneGuardOperation.START, "r1")
+    )
     assert result.refusal == "start needs a command"
     assert result.started_pid is None
 
 
 def test_start_past_the_hard_cap_is_refused() -> None:
-    result = HandlerLaneGuardUnit().handle(
+    result = HandlerLaneGuardUnit(cap_reader=_no_cap).handle(
         _req(
             EnumLaneGuardOperation.START,
             "r2",
@@ -125,7 +132,7 @@ def test_start_past_the_hard_cap_is_refused() -> None:
 
 
 def test_start_past_the_memory_ceiling_is_refused() -> None:
-    result = HandlerLaneGuardUnit().handle(
+    result = HandlerLaneGuardUnit(cap_reader=_no_cap).handle(
         _req(EnumLaneGuardOperation.START, "r3", command=("true",), mem_max="64G")
     )
     assert result.refusal
