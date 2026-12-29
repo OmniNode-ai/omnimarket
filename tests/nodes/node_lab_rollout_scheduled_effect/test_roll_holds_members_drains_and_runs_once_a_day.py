@@ -87,6 +87,7 @@ class Cluster:
         self.writer_fails = False
         self.writer_replicas = 1
         self.writer_containers: list[dict[str, str]] | None = None
+        self.writer_sidecars: dict[str, str] = {}
         self.apply_skips: set[str] = set()
         self.lacks_new_tag = "no-repository"
         self.status_fails = False
@@ -128,12 +129,18 @@ class Cluster:
         if name == WRITER:
             replicas = self.writer_replicas
             containers = self.writer_containers or containers
+        pod: dict[str, object] = {"containers": containers}
+        if name == WRITER and self.writer_sidecars:
+            pod["initContainers"] = [
+                {"name": sidecar, "restartPolicy": "Always", "image": reference}
+                for sidecar, reference in self.writer_sidecars.items()
+            ]
         return {
             "kind": "Deployment",
             "metadata": {"name": name},
             "spec": {
                 "replicas": replicas,
-                "template": {"spec": {"containers": containers}},
+                "template": {"spec": pod},
             },
             "status": {"readyReplicas": 1},
         }
@@ -184,9 +191,15 @@ class Cluster:
             out = self.log
         elif "set" in argv:
             self.changes.append(argv)
-            name = argv[-2].partition("/")[2]
-            image, _, tag = argv[-1].partition("=")[2].rpartition(":")
-            self.images[name] = (image, tag)
+            at = argv.index("image") + 1
+            name = argv[at].partition("/")[2]
+            for pair in argv[at + 1 :]:
+                container, _, reference = pair.partition("=")
+                if name == WRITER and container in self.writer_sidecars:
+                    self.writer_sidecars[container] = reference
+                    continue
+                image, _, tag = reference.rpartition(":")
+                self.images[name] = (image, tag)
         elif "rollout" in argv:
             if self.writer_fails and self.images[WRITER][1] != OLD:
                 code = 1
@@ -565,6 +578,115 @@ def test_only_the_declared_container_of_the_record_writer_moves(
 
     assert outcome == "completed", detail
     assert cluster.images[WRITER] == (FACTORY, NEW)
+
+
+@pytest.mark.parametrize("start", ["both-behind", "comes-back", "sidecar-behind"])
+def test_the_record_writers_sidecar_moves_with_it(tmp_path: Path, start: str) -> None:
+    """The writer as the lab runs it: one container and one init sidecar on one image, moved by one call."""
+    cluster = Cluster()
+    other = f"registry.example/lab/other:{OLD}"
+    cluster.writer_sidecars = {
+        "hook-emit-drainer": f"{FACTORY}:{OLD}",
+        "other-init": other,
+    }
+    cluster.writer_fails = start == "comes-back"
+    if start == "sidecar-behind":
+        cluster.images[WRITER] = (FACTORY, NEW)
+        cluster.writer_fails = False
+
+    outcome, detail = run_tick(cluster, tmp_path)
+
+    ends_on = OLD if start == "comes-back" else NEW
+    assert outcome == ("failed" if start == "comes-back" else "completed"), detail
+    assert cluster.tag_of(WRITER) == ends_on
+    assert cluster.writer_sidecars == {
+        "hook-emit-drainer": f"{FACTORY}:{ends_on}",
+        "other-init": other,
+    }
+    moves = [c for c in cluster.changes if f"deployment/{WRITER}" in c]
+    named = [
+        sorted(pair.partition("=")[0] for pair in c[c.index("image") + 2 :])
+        for c in moves
+    ]
+    expected = {
+        "both-behind": [["hook-emit-drainer", "work-ledger-serve"]],
+        "comes-back": [["hook-emit-drainer", "work-ledger-serve"]] * 2,
+        "sidecar-behind": [["hook-emit-drainer"]],
+    }
+    assert named == expected[start]
+    waited = [
+        argv
+        for argv in cluster.reads
+        if argv[-3:] == ("rollout", "status", f"deployment/{WRITER}")
+    ]
+    assert len(waited) == len(moves)
+    assert (f"is back on {OLD}:" in detail) == (start == "comes-back")
+
+
+class _FailedCheck(Cluster):
+    """The roll applies, then its check says no or does not run."""
+
+    def __init__(self, returncode: int) -> None:
+        super().__init__()
+        self.check_returncode = returncode
+
+    def run(
+        self,
+        argv: tuple[str, ...],
+        *,
+        env: Mapping[str, str],
+        stdin: str | None = None,
+    ) -> ModelCommandResult:
+        if argv[0] != "check-lab":
+            return super().run(argv, env=env, stdin=stdin)
+        self.reads.append(argv)
+        answer = {"signin_ok": False, "answer_ok": True, "detail": "x"}
+        return ModelCommandResult(
+            returncode=self.check_returncode, stdout=json.dumps(answer), stderr=""
+        )
+
+
+class _FailedApply(Cluster):
+    """The apply of the new build fails after it started; the apply of the old one works."""
+
+    def run(
+        self,
+        argv: tuple[str, ...],
+        *,
+        env: Mapping[str, str],
+        stdin: str | None = None,
+    ) -> ModelCommandResult:
+        if argv[0] != "apply-lab" or NEW not in " ".join(argv):
+            return super().run(argv, env=env, stdin=stdin)
+        self.reads.append(argv)
+        self.changes.append(argv)
+        return ModelCommandResult(
+            returncode=1, stdout="", stderr="error: a member did not become ready\n"
+        )
+
+
+def _the_day_is_kept(cluster: Cluster, state: Path) -> None:
+    run_tick(cluster, state)
+    assert (state / ROLL_DAY_FILE).exists()
+    assert any(argv[0] == "apply-lab" for argv in cluster.changes)
+    before = len(cluster.changes)
+    cluster.tags.append(NEWER)
+
+    _, detail = run_tick(cluster, state, NOW + timedelta(hours=2))
+
+    assert "already started" in detail
+    assert len(cluster.changes) == before
+
+
+@pytest.mark.parametrize("returncode", [0, 1], ids=["says-no", "does-not-run"])
+def test_a_roll_rolled_back_after_its_check_keeps_the_day(
+    tmp_path: Path, returncode: int
+) -> None:
+    _the_day_is_kept(_FailedCheck(returncode), tmp_path)
+
+
+def test_a_roll_rolled_back_after_its_apply_keeps_the_day(tmp_path: Path) -> None:
+    _the_day_is_kept(_FailedApply(), tmp_path)
 
 
 @pytest.mark.parametrize(

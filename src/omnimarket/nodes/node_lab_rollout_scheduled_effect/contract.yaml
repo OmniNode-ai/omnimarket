@@ -158,8 +158,9 @@ config:
   # directory of a member under member_prefix (overlay_dir_prefix plus the rest of its name, beside the apply script),
   # and the record writer is not moved. A hold on any other workload applies nothing. The roll waits while a Deployment
   # in drain_deployments has a delegation run in flight, starts at most once in each day's stored window, and after its
-  # check passed moves record_writer_deployment to the same build, alone. The window and how far back the drain reads
-  # are settings-store rows (settings_store below); an unset row applies nothing and names the key.
+  # check passed moves record_writer_deployment to the same build, alone: record_writer_container names the writer's image,
+  # and every container and init container of that Deployment on that image moves with it. The window and how far back the
+  # drain reads are settings-store rows (settings_store below); an unset row applies nothing and names the key.
   lab_roll_gate:
     member_prefix: omninode-runtime-dev-bus-
     overlay_dir_prefix: dev-bus-
