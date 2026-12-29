@@ -161,7 +161,6 @@ async def test_sprint_closer_schedule_carries_an_execution_timeout(
     plan = ModelSprintCloserPlan.model_validate(
         {
             "trigger": "schedule",
-            "project_id": "p",
             "owner_assignees": ["o"],
             "actor": "a",
         }

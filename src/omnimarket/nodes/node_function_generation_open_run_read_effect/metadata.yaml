@@ -1,0 +1,21 @@
+name: node_function_generation_open_run_read_effect
+version: "0.1.0"
+description: "Function generation loop open run reader"
+entry_points:
+  onex.nodes:
+    node_function_generation_open_run_read_effect: "omnimarket.nodes.node_function_generation_open_run_read_effect"
+capabilities:
+  standalone: false
+  full_runtime: true
+  requires_network: true
+  side_effect_class: database
+dependencies:
+  - "asyncpg"
+  - "omnibase-spi>=0.20.0"
+  - "omnibase_infra"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["code-generation", "effect"]
+pack: "generation"
+display_name: "Function Generation Open Run Reader"
+node_role: "effect"

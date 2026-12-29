@@ -3,9 +3,11 @@
 """The scheduled tick entry for the host retention node.
 
 A registry-module tick the host retention systemd unit runs on a timer. It
-prints one sorted-key JSON line and returns the exit code the unit records. The
-probe flag answers before anything is loaded; the overlay comes only from the
-deployment overlay, never from this module.
+prints one sorted-key JSON line for its pass and returns the exit code the unit
+records. The default pass (no ``--class``) then asks the list-only folder read once,
+which prints one more line; neither it nor a failure of the read changes the pass
+or its exit code. The probe flag answers before anything is loaded; the overlay
+comes only from the deployment overlay, never from this module.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import os
 import sys
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Never
@@ -28,12 +31,18 @@ from omnimarket.handlers.bus_binding.declared_broker_publisher import (
 )
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.tick_unit_arguments import write_tick_heartbeat
+from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_folder_read_report import (
+    HandlerHostFolderReadReport,
+)
 from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention import (
     HandlerHostRetention,
     RefusalError,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
     use_idle_io,
+)
+from omnimarket.nodes.node_host_retention_effect.models.model_host_folder_read import (
+    ModelHostFolderReadReportRequest,
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelHostRetentionRequest,
@@ -139,10 +148,9 @@ def _log_would_remove(class_name: str, path: str, size: int, action: str) -> Non
 
 
 def _merge_counts(counts: Iterable[Mapping[str, int]]) -> dict[str, int]:
-    merged: dict[str, int] = {}
+    merged: Counter[str] = Counter()
     for one in counts:
-        for reason, count in one.items():
-            merged[reason] = merged.get(reason, 0) + count
+        merged.update(one)
     return dict(sorted(merged.items()))
 
 
@@ -277,7 +285,7 @@ def main(
         sys.stderr.write(f"INDETERMINATE: {exc}\n")
         return EXIT_INDETERMINATE
     if args.probe:
-        sys.stdout.write(json.dumps({"status": "probe_ok"}, sort_keys=True) + "\n")
+        _log({"status": "probe_ok"})
         return 0
     host = args.host or os.environ.get("ONEX_HOST_NAME", "")
     if not host:
@@ -286,12 +294,13 @@ def main(
         raise_alarm(
             "", EXIT_INDETERMINATE, line, publisher or DeclaredBrokerPublisher(NODE)
         )
-        sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")
+        _log(line)
         return EXIT_INDETERMINATE
     if handler is None:
         use_idle_io()
     classes = tuple(args.classes) if args.classes else _DEFAULT_CLASSES
     lane_run_roots_only = not args.classes
+    started = time.monotonic()
     try:
         code, line = run_once(
             host_name=host,
@@ -319,9 +328,19 @@ def main(
         code = EXIT_INDETERMINATE
         line = {"status": "indeterminate", "detail": f"{type(exc).__name__}: {exc}"}
     write_tick_heartbeat(args.state_dir, code=code, line=line)
-    sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")
+    _log(line)
     if code != 0:
         raise_alarm(host, code, line, publisher or DeclaredBrokerPublisher(NODE))
+    # A caller that supplies its own pass handler reads no folder of this machine.
+    if handler is None and not args.classes:
+        report = HandlerHostFolderReadReport()
+        report.handle(
+            ModelHostFolderReadReportRequest(
+                host_name=host,
+                started=started,
+                entry_seconds=sum(_CLASS_BUDGET_SECONDS.values()),
+            )
+        )
     return code
 
 
