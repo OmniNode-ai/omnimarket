@@ -108,6 +108,9 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.project_files import (
     typed_name,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.system_programs import copy_text
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_settings_page import (
+    SignInShown,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_status import (
     ModelTuiStatus,
@@ -1377,6 +1380,10 @@ class OnexApp(ToastApp):
         else:
             self.set_timer(0.01, partial(self.cancel_task, running))
 
+    def kept_by_task(self) -> SignInShown | None:
+        """The environment and account the header names while a task runs; else None."""
+        return (self._environment[0], self._status.account) if self.busy() else None
+
     def _draw_who(self) -> None:
         """Draw the name, unless the header is not there: starting or leaving."""
         if not self.screen_stack:
@@ -1558,8 +1565,10 @@ class OnexApp(ToastApp):
         if not (self._cloud or cloud_saved()) or cloud_blocker() is not None:
             return ""
         badge = badge_for(self._environment[0])
-        where = _say("mode_cloud_where", badge=badge) if badge else ""
-        return _say("privacy_cloud", where=where)
+        return _say(
+            "privacy_cloud",
+            where=_say("mode_cloud_where", badge=badge) if badge else "",
+        )
 
     def leave_cloud(self) -> None:
         """The next task stays off OmniNode Cloud, typed here or asked in Claude Code."""

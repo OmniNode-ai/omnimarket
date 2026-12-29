@@ -8,7 +8,16 @@ from collections.abc import Mapping
 
 from pydantic import BaseModel, ConfigDict
 
-__all__ = ["ModelSetupSettingsPage", "ModelSetupSettingsRead", "ModelSetupSettingsSeen"]
+__all__ = [
+    "ModelSetupSettingsPage",
+    "ModelSetupSettingsRead",
+    "ModelSetupSettingsSeen",
+    "SignInShown",
+]
+
+
+#: An environment, and the account signed in there; None for nobody.
+SignInShown = tuple[str, str | None]
 
 
 class ModelSetupSettingsSeen(BaseModel):
@@ -17,8 +26,10 @@ class ModelSetupSettingsSeen(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    drawn: tuple[str, str | None] | None = None
-    followed: tuple[str, str | None] | None = None
+    drawn: SignInShown | None = None
+    followed: SignInShown | None = None
+    #: The page shows an environment that was switched to on this very page.
+    switched_here: bool = False
 
 
 class ModelSetupSettingsRead(BaseModel):
@@ -31,6 +42,8 @@ class ModelSetupSettingsRead(BaseModel):
     said: tuple[str, ...] = ()
     #: onex was started with --dev or --staging, which rules the whole run.
     team_run: bool
+    #: The read was a switch made on this very page.
+    switched_here: bool = False
 
 
 class ModelSetupSettingsPage(BaseModel):
@@ -48,3 +61,4 @@ class ModelSetupSettingsPage(BaseModel):
     others: tuple[str, ...]
     #: Above the panels: what a switch did to the sign-in.
     notes: tuple[str, ...]
+    switched_here: bool = False

@@ -13,10 +13,11 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_settings_page im
     ModelSetupSettingsPage,
     ModelSetupSettingsRead,
     ModelSetupSettingsSeen,
+    SignInShown,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 
-__all__ = ["HandlerSetupSettingsPage", "followed"]
+__all__ = ["HandlerSetupSettingsPage", "drew", "followed", "waits_for_task"]
 
 #: The log of the onex TUI, which these lines belong to.
 _LOG = logging.getLogger("omnimarket.nodes.node_onex_setup_effect.cli_tui")
@@ -28,6 +29,10 @@ _SIGNED_OUT_LINE: Final = re.compile(
     r" (\([^\s()]+@[^\s()]+\) first|on this machine; it is not available)\."
 )
 _UNCONFIRMED_LINE: Final = "The server-side sign-out could not be confirmed:"
+
+
+#: What a page that could not be read shows: no environment and nobody.
+_UNREAD: Final = ("", None)
 
 
 class HandlerSetupSettingsPage:
@@ -54,6 +59,7 @@ class HandlerSetupSettingsPage:
             if fixed
             else tuple(str(name) for name in listed if name != current),
             notes=tuple(note for line in read.said if (note := self._note(line))),
+            switched_here=read.switched_here,
         )
 
     @staticmethod
@@ -68,7 +74,7 @@ class HandlerSetupSettingsPage:
 
 
 def followed(
-    seen: ModelSetupSettingsSeen, now: tuple[str, str | None]
+    seen: ModelSetupSettingsSeen, now: SignInShown
 ) -> tuple[ModelSetupSettingsSeen, bool]:
     """Whether the page is read again when the environment and account are ``now``, and
     what is kept for the next time. Once for each change, so a read that fails is not
@@ -80,3 +86,29 @@ def followed(
     if now == seen.followed:
         return seen, False
     return seen.model_copy(update={"followed": now}), True
+
+
+def drew(
+    seen: ModelSetupSettingsSeen, page: ModelSetupSettingsPage | None
+) -> ModelSetupSettingsSeen:
+    """What is kept once ``page`` is shown; None for one that could not be read. A blank
+    page that showed something before is read again at whatever comes next."""
+    if page is None:
+        shown = _UNREAD if seen.drawn else None
+        return seen.model_copy(update={"drawn": shown, "switched_here": False})
+    return seen.model_copy(
+        update={
+            "drawn": (page.environment, page.account),
+            "switched_here": page.switched_here,
+        }
+    )
+
+
+def waits_for_task(seen: ModelSetupSettingsSeen, kept: SignInShown | None) -> bool:
+    """Whether the page says that the window follows another one later: a running task
+    has ``kept`` the header on the environment and account it was sent with, while the
+    page shows the stored ones, which its buttons change (AC13). Not for a blank page,
+    nor for a switch made on it."""
+    if kept is None or seen.switched_here or seen.drawn in (None, _UNREAD):
+        return False
+    return seen.drawn != kept

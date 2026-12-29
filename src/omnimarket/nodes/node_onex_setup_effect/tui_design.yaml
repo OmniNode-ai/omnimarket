@@ -1844,6 +1844,8 @@ words:
   privacy_not_kept: "Your choice could not be saved, so nothing has changed. Check that you may write in ~/.omninode, then try again."
   settings_read_failed: Your settings could not be read. Press esc, then open /settings again.
   settings_read_failed_again: Your settings still cannot be read. Press esc, type /quit, then run onex settings in your terminal to see why.
+  # OMN-27629 AC13: while a task runs and the header still names who it was sent as.
+  settings_waits_for_task: Changed in another window. This window follows when the task ends.
   settings_switch_failed: The environment could not be changed. Choose it again to retry.
   settings_sign_out_unconfirmed: The sign-in server did not confirm the sign-out. Check your connection before you sign in again.
   # AC7/AC97: saved models, routing eligibility and completed Claude Code reads on Home.

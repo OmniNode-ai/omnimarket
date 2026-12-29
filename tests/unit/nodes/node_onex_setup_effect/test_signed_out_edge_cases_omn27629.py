@@ -39,6 +39,11 @@ Failures these catch, one test each:
                     switched back, the same switch again is not shown
   other_window_switch_waits  the same while a task runs: the badge changes under the
                     task, which still runs where it was sent
+  other_window_settings_line  Settings opened during that task names the other person
+                    than the header and does not say why, or still says it once the
+                    header has followed: at the task's end, or by a status read
+  other_window_settings_no_line  Settings says so with no task, after its own switch, or
+                    when it cannot be read
   other_window_one_bad_look  one look that finds nobody, because the file is being
                     saved, takes the name and Cloud away
   other_window_mid_task_read  a status read during that task moved the badge, and a
@@ -146,6 +151,7 @@ SIGN_IN_REQUIRED = cli_tui.sign_in_required
 NAME = "person"
 NOT_SIGNED_IN = "Not signed in"
 NOBODY = NOT_SIGNED_IN.split()
+CHANGED_ELSEWHERE = "Changed in another window. This window follows when the task ends."
 CLOUD_ANSWER = "The cloud answered."
 _CLOUD_RUN = json.dumps(
     {
@@ -438,6 +444,16 @@ def _toasts(app: OnexTui) -> str:
 def _account(app: OnexTui) -> str:
     assert isinstance(app.screen, SettingsScreen)
     return str(app.screen.query_one("#saccount").render()).strip()
+
+
+def _waiting(app: OnexTui) -> bool:
+    """Settings says, on the screen, that this window follows another one later."""
+    return CHANGED_ELSEWHERE in " ".join(sup.screen_text(app).split())
+
+
+async def _open_settings(pilot: Pilot[int], app: OnexTui) -> None:
+    app.open_section("settings")
+    await _until(pilot, lambda: bool(app.screen.query("#saccount")))
 
 
 def _mode(app: OnexTui) -> str:
@@ -840,6 +856,109 @@ async def test_signed_out_edge_cases_other_window_switch_waits(
         await _until(pilot, lambda: len(app.screen_stack) == 1)
         await _until(pilot, lambda: _mode(app).startswith("Local"))
         assert CLOUD_ANSWER in " ".join(sup.screen_text(app).split())
+
+
+@pytest.mark.parametrize("header_moves", ["task_ends", "status_read"])
+@at_both_sizes
+async def test_signed_out_edge_cases_other_window_settings_line(
+    size: tuple[int, int],
+    header_moves: str,
+    world: _World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The header keeps who the task was sent as and Settings shows who is stored now;
+    one line says why, for as long as they differ."""
+    monkeypatch.setattr(cli_tui, "_GATE_SECONDS", 0.2)
+    world.work_locally()
+    world.sign_in("dev")
+    world.sign_in("staging", name="somebody")
+    app = world.app()
+    may_end = asyncio.Event()
+
+    async def other_task() -> None:
+        await may_end.wait()
+
+    async with app.run_test(size=size) as pilot:
+        await _ready(pilot, app)
+        app._start_task(other_task, verb="Working")
+        await _open_settings(pilot, app)
+        await _until(pilot, lambda: EMAIL in _account(app))
+        world.store.choose_environment("staging")
+        await pilot.pause(1)  # many looks: both still show the task's person
+        assert _who(app).split() == ["DEV", NAME], _who(app)
+        assert EMAIL in _account(app)
+        assert not _waiting(app)
+        await pilot.press("escape")
+        await _until(pilot, lambda: len(app.screen_stack) == 1)
+        await _open_settings(pilot, app)
+        await _until(pilot, lambda: "somebody@" in _account(app))
+        await _until(pilot, lambda: _waiting(app))
+        world.shoot(app, f"other_window_settings_line_{header_moves}")
+        await pilot.pause(1)
+        assert app.busy()
+        assert _who(app).split() == ["DEV", NAME], _who(app)
+        assert _waiting(app)
+        if header_moves == "status_read":
+            app.refresh_status_soon()
+            await _until(pilot, lambda: "STAGING" in _who(app))
+            await _until(pilot, lambda: not _waiting(app))
+            assert app.busy()
+        may_end.set()
+        await _until(pilot, lambda: _who(app).split() == ["STAGING", "somebody"])
+        await _until(pilot, lambda: not _waiting(app))
+        assert "somebody@" in _account(app)
+
+
+@pytest.mark.parametrize("why", ["no_task", "own_switch", "unreadable"])
+@at_both_sizes
+async def test_signed_out_edge_cases_other_window_settings_no_line(
+    size: tuple[int, int],
+    why: str,
+    world: _World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no task the header follows at the next look, a switch made on this very page
+    is not another window's, and a page that cannot be read shows nobody's sign-in."""
+    # Longer than the case: the header stays behind for all of it.
+    monkeypatch.setattr(cli_tui, "_GATE_SECONDS", 60)
+    world.work_locally()
+    world.sign_in("dev")
+    world.sign_in("staging", name="somebody")
+    app = world.app()
+    may_end = asyncio.Event()
+
+    async def other_task() -> None:
+        await may_end.wait()
+
+    async with app.run_test(size=size) as pilot:
+        await _ready(pilot, app)
+        monkeypatch.setattr(app, "refresh_status_soon", lambda *_a, **_k: None)
+        if why == "no_task":
+            world.store.choose_environment("staging")
+            await _open_settings(pilot, app)
+        else:
+            app._start_task(other_task, verb="Working")
+            await _open_settings(pilot, app)
+            await _until(pilot, lambda: bool(app.screen.query("#env-staging")))
+            if why == "own_switch":
+                app.screen.query_one("#env-staging", Button).press()
+            else:
+
+                def unreadable(*_args: object) -> dict[str, object]:
+                    raise OSError("cannot read")
+
+                monkeypatch.setattr(tui_settings, "settings_view", unreadable)
+                world.sign_in("dev", name="other")
+                app.sync_gate()
+        shown = "" if why == "unreadable" else "somebody@example.test"
+        await _until(pilot, lambda: _account(app) == shown)
+        for _ in range(10):
+            await pilot.pause(0.1)
+            header = "other" if why == "unreadable" else NAME
+            assert _who(app).split() == ["DEV", header], _who(app)
+            assert not _waiting(app)
+        may_end.set()
+        await _until(pilot, lambda: not app.busy())
 
 
 @pytest.mark.parametrize("staging", ["nobody", "somebody"])

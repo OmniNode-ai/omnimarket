@@ -51,11 +51,14 @@ from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import theme_label
 from omnimarket.nodes.node_onex_setup_effect.cli_welcome_motion import MotionSwitch
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page import (
+    drew,
     followed,
+    waits_for_task,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_settings_page import (
     ModelSetupSettingsRead,
     ModelSetupSettingsSeen,
+    SignInShown,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
@@ -295,7 +298,7 @@ class SettingsScreen(ModalScreen[None]):
     #settings-theme:hover, #settings-notify:hover, #settings-motion:hover, #settings-updates:hover, #settings-signout:hover, #senvs Button:hover { border: round $accent; background: transparent; }
     /* Three rows are left below the account in a low window. */
     SettingsScreen.-short #settings-updates { border: none; height: 1; padding: 0; min-width: 1; text-style: underline; }
-    #snote { height: auto; display: none; margin-bottom: 1; }
+    #snote, #swaits { height: auto; display: none; margin-bottom: 1; }
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
@@ -309,6 +312,7 @@ class SettingsScreen(ModalScreen[None]):
         # One title: the page's own, in the shell (Amendment 23, item 38).
         with Vertical(id="sboard"):
             yield Static("", id="snote")
+            yield Static(_say("settings_waits_for_task"), id="swaits")
             with Horizontal(id="spanels"):
                 with Panel(_say("settings_account_title"), id="saccount-panel"):
                     yield Static(
@@ -342,10 +346,16 @@ class SettingsScreen(ModalScreen[None]):
         self.on_resize()
         self._show_notifications()
         self.run_worker(self._read(None), exclusive=True, group="settings")
+        self.set_interval(0.5, self._show_waits)
 
     _seen = ModelSetupSettingsSeen()
 
-    def follow(self, now: tuple[str, str | None]) -> None:
+    def _show_waits(self) -> None:
+        """Say so while a task keeps the header on another sign-in than the page's."""
+        kept = cast("OnexApp", self.app).kept_by_task()
+        self.query_one("#swaits").display = waits_for_task(self._seen, kept)
+
+    def follow(self, now: SignInShown) -> None:
         """Read the page again when another window changed the environment or account
         it shows (OMN-27629 AC13); a read or switch under way ends first."""
         if any(
@@ -384,6 +394,7 @@ class SettingsScreen(ModalScreen[None]):
         return "\n".join(parts)
 
     async def _read(self, environment: str | None) -> None:
+        app = cast("OnexApp", self.app)
         said: list[str] = []
         try:
             view = await asyncio.to_thread(settings_view, environment, said.append)
@@ -392,21 +403,16 @@ class SettingsScreen(ModalScreen[None]):
             words = "settings_switch_failed"
             if environment is None:
                 self.query_one("#saccount", Static).update("")
-                if self._seen.drawn:  # blank now: whatever comes next is read
-                    self._draws(("", None))
+                self._seen = drew(self._seen, None)
                 words = "settings_read_failed"
-                if cast("OnexApp", self.app).sign_command_failed("settings"):
+                if app.sign_command_failed("settings"):
                     words += "_again"
             self._settings_note(Text(_say(words), style=_style("warning")))
             return
-        cast("OnexApp", self.app).sign_command_worked("settings")
-        await self._show(view, said)
+        app.sign_command_worked("settings")
+        await self._show(view, said, environment is not None)
         if environment is not None:
-            cast("OnexApp", self.app).refresh_status_soon()
-
-    def _draws(self, shown: tuple[str, str | None]) -> None:
-        """The page shows this environment and account now."""
-        self._seen = self._seen.model_copy(update={"drawn": shown})
+            app.refresh_status_soon()
 
     def _settings_note(self, text: Text) -> None:
         """A note above the panels, taking no row when there is none (item 38)."""
@@ -414,9 +420,13 @@ class SettingsScreen(ModalScreen[None]):
         note.update(text)
         note.display = bool(text.plain.strip())
 
-    async def _show(self, view: Mapping[str, object], said: list[str]) -> None:
+    async def _show(
+        self, view: Mapping[str, object], said: list[str], here: bool
+    ) -> None:
         page = cast("OnexApp", self.app).settings_page.handle(
-            ModelSetupSettingsRead(view=view, said=tuple(said), team_run=team_run())
+            ModelSetupSettingsRead(
+                view=view, said=tuple(said), team_run=team_run(), switched_here=here
+            )
         )
         account = page.account or _say("header_signed_out")
         self.query_one("#saccount", Static).update(
@@ -434,7 +444,7 @@ class SettingsScreen(ModalScreen[None]):
             _say("settings_cloud_ready" if ready else "settings_cloud_setup")
         )
         self.query_one("#settings-cloud", Button).display = not ready
-        self._draws((page.environment, page.account))
+        self._seen = drew(self._seen, page)
         # Signed out, the button signs in; signed in, it signs out.
         self._signed_out = not page.account
         set_button_words(
@@ -455,9 +465,9 @@ class SettingsScreen(ModalScreen[None]):
             await envs.mount_all(Button(name, id=f"env-{name}") for name in page.others)
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:
+        app = cast("OnexApp", self.app)
         button = event.button.id or ""
         if button == "settings-notify":
-            app = cast("OnexApp", self.app)
             wanted = not app.desktop_notifications
             if NotificationStore.save(wanted):
                 app.desktop_notifications = wanted
@@ -465,18 +475,16 @@ class SettingsScreen(ModalScreen[None]):
             else:
                 app.toast(_say("settings_notifications_unsaved"), "error")
         elif button == "settings-theme":
-            await cast("OnexApp", self.app).open_tab("themes")
+            await app.open_tab("themes")
         elif button == "settings-cloud":
             self.app.push_screen(
-                CloudSetupScreen(cast("OnexApp", self.app).runner_for_screens()),
+                CloudSetupScreen(app.runner_for_screens()),
                 self._cloud_set_up,
             )
         elif button == "settings-signout" and getattr(self, "_signed_out", False):
-            app = cast("OnexApp", self.app)
             self.dismiss(None)
             app.push_screen(SignInScreen(again=True, replaces=False))
         elif button == "settings-signout":
-            app = cast("OnexApp", self.app)
             self.dismiss(None)
             await app.sign_out()
         elif button.startswith("env-"):
