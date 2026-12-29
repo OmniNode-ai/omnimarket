@@ -56,5 +56,5 @@ context:
     - label: AC1
       criterion_hash: bb113b0f704f0dd4f1e1377711e49c6b639a9f24ec09e19732d0591acfcd11f0
       proposed_by: lane=q-fw3028341-1611
-      accepted_by: lane=q-rd9283-2312
-      accepted_at: '2026-12-29T00:24:24Z'
+      accepted_by: lane=q-rd9283-0300
+      accepted_at: '2026-12-29T13:07:49Z'
