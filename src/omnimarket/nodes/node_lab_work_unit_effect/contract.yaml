@@ -149,6 +149,14 @@ test_run:
     key: LAB_TEST_RUN_FILE_ENTRY_BUDGET
   budget_poll_seconds: 2
   budget_exceeded_reason: file-entry-budget-exceeded
+  # The lane census settings the hosted runner's setup action exports (OMN-28713). The census node's overlay is
+  # found as node_overlay_path finds it, with the workspace root read from workspace_root_env; its folder joins
+  # the unit's overlay roots and the file is the unit's registry. A value the unit's command assigns is kept.
+  lane_census:
+    workspace_root_env: OMNI_HOME
+    overlay_node: node_lane_census_effect
+    roots_env: ONEX_SKILL_OVERLAY_ROOTS
+    registry_env: LANE_CENSUS_REGISTRY
 # Which volume past its disk mark refuses which unit (OMN-28167). A host past its page mark used to refuse every unit,
 # whichever volume was marked. The serve process now reads, per beat, whether any marked volume holds a folder a unit
 # writes: its work root and these subfolders of it, these folders under HOME, these fixed folders, and the folders these

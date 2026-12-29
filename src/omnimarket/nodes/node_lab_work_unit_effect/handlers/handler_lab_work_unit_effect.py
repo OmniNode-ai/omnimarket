@@ -43,11 +43,13 @@ import logging
 import os
 import pwd
 import socket
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 
+from omnimarket.handlers.bus_binding.node_event_bus_overlay import node_overlay_path
 from omnimarket.handlers.delegation_scenario_settings import (
     ProtocolSettingStore,
     SecretStoreSettingsReader,
@@ -68,6 +70,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
     split_env_prefix,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
+    LabTestRunConfig,
     LocalShellLabWorkExecutor,
     ProtocolLabWorkRunner,
     load_test_run_config,
@@ -202,21 +205,54 @@ class HandlerLabWorkUnitEffect:
 
     @staticmethod
     def unit_environment(
-        request: ModelLabWorkUnitRequest, uv_python_install_dir: str
+        request: ModelLabWorkUnitRequest,
+        env: Mapping[str, str],
+        assigned: Mapping[str, str],
+        test_run: LabTestRunConfig,
+        tmp_dir: Path,
     ) -> dict[str, str]:
-        """Host-owned values applied after the command's environment assignments."""
-        if not uv_python_install_dir.strip():
+        """Host-owned values applied after the command's environment assignments.
+
+        ``env`` is the unit's environment so far and ``assigned`` is the part of
+        it the command set itself.
+        """
+        if not test_run.uv_python_install_dir.strip():
             raise ValueError("uv_python_install_dir must name a directory")
         # HOME can be temporary. Resolve the account's path, including any
         # shared uv directory reached through a symlink, before starting the unit.
         home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-        return {
-            "UV_PYTHON_INSTALL_DIR": str((home / uv_python_install_dir).resolve()),
+        values = {
+            "UV_PYTHON_INSTALL_DIR": str(
+                (home / test_run.uv_python_install_dir).resolve()
+            ),
             "LAB_WORK_UNIT_ID": request.work_unit_id,
             "LAB_WORK_SHA": request.commit_sha,
             "LAB_WORK_REPO": request.repo,
             "LAB_WORK_LANE": request.lane,
+            # pytest reads its own temp root before TMPDIR.
+            "TMPDIR": str(tmp_dir),
+            "PYTEST_DEBUG_TEMPROOT": str(tmp_dir),
+            "PYTEST_ADDOPTS": (
+                f"{env.get('PYTEST_ADDOPTS', '')} {test_run.pytest_addopts}".strip()
+            ),
         }
+        if not HandlerLabWorkUnitEffect._is_test_run(request):
+            return values
+        census = test_run.lane_census
+        workspace = env.get(census.workspace_root_env, "").strip()
+        overlay = node_overlay_path(
+            census.overlay_node, Path(workspace) if workspace else None, environ=env
+        )
+        if overlay is None or not overlay.is_file():
+            return values
+        if census.roots_env not in assigned:
+            roots = [r for r in env.get(census.roots_env, "").split(os.pathsep) if r]
+            values[census.roots_env] = os.pathsep.join(
+                dict.fromkeys([*roots, str(overlay.parent.parent)])
+            )
+        if not env.get(census.registry_env):
+            values[census.registry_env] = str(overlay)
+        return values
 
     async def handle(self, request: ModelLabWorkUnitRequest) -> ModelLabWorkUnitReceipt:
         refusal = self.refusal(request)

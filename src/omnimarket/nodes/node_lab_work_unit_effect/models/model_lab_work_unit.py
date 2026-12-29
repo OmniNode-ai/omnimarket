@@ -65,6 +65,17 @@ WorkKind = Literal["test", "build", "lint", "code_draft", "other"]
 _ENV_ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
 
 
+class ModelLabWorkLaneCensusSettings(BaseModel):
+    """The names the contract declares for a test unit's lane census settings."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    workspace_root_env: str
+    overlay_node: str
+    roots_env: str
+    registry_env: str
+
+
 def split_env_prefix(argv: list[str]) -> tuple[dict[str, str], list[str]]:
     """Split ``env NAME=value ... <command>`` into the assignments and the command.
 
