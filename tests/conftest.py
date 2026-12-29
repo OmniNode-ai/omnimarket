@@ -259,7 +259,7 @@ def operating_limits_store(monkeypatch: pytest.MonkeyPatch) -> LimitsStore:
     """No test reads the real settings store's operating limits (OMN-28340); a test edits ``records`` to change them."""
     store = LimitsStore()
     monkeypatch.setattr(
-        "omnimarket.handlers.operating_limits._process_store", lambda: store
+        "omnimarket.handlers.operating_limits._process_store", lambda **_: store
     )
     return store
 

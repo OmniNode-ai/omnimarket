@@ -35,6 +35,7 @@ Failure modes:
 
 from __future__ import annotations
 
+import importlib
 import os
 import stat
 from pathlib import Path
@@ -123,6 +124,10 @@ def rerun(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
                 plan=plan,
             )
 
+    # The CLI imports cli_workflow on first use. Import it, and the handlers it
+    # binds the workflow class into, before the class is stubbed: a first import
+    # under the stub would keep the stub after this test ends.
+    importlib.import_module("omnimarket.nodes.node_onex_setup_effect.cli_workflow")
     monkeypatch.setattr(handler_setup_workflow, "HandlerSetupWorkflow", Workflow)
     monkeypatch.setattr(
         setup_cli,

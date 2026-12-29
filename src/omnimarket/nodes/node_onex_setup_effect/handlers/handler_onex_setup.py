@@ -33,7 +33,7 @@ import stat
 import tempfile
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -234,6 +234,29 @@ def _refuse(
             retry=retry_command(request.workspace, request.install_path, retry_with),
         ),
     )
+
+
+def of_the_ten(
+    names: Iterable[str], refusal: str = "setup_provider_outside"
+) -> tuple[str, ...]:
+    """``names`` as onex stores them. The first one setup does not offer ends the
+    command (OMN-27629, OMN-26688 AC7) with the sentence called ``refusal``: call it
+    before a key is read."""
+    from omnimarket.handlers.model_provider_labels import _ALIASES, SHOWN_ADDABLE
+
+    typed = [name.strip().lower() for name in names]
+    named = tuple(_ALIASES.get(name, name) for name in typed)
+    outside = next((n for n in named if n and n not in SETUP_PROVIDERS), None)
+    if outside is not None:
+        from omnimarket.handlers import cli_failure
+
+        cli_failure.fail(
+            refusal,
+            command="setup",
+            provider=outside,
+            providers=", ".join(SHOWN_ADDABLE),
+        )
+    return named
 
 
 def refused_before_any_step(
@@ -790,6 +813,7 @@ __all__ = [
     "HandlerOnexSetup",
     "StepFailedError",
     "discard_key",
+    "of_the_ten",
     "park_key",
     "prove_model",
     "recorded_state",

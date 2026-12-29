@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -80,6 +80,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     is_read_only,
     public_lab_refusals,
     read_at,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
+    ModelQueuePlacesRequest,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.protocols.protocol_queue_places import (
+    ProtocolQueuePlaces,
 )
 
 
@@ -234,6 +240,8 @@ class ModelLaneQueueBounds(BaseModel):
     #: Starts the lab's own hosts refused (exit 75) in a row before the line is sent once a ``host_state_delay_seconds``, not once a pass.
     max_host_state_ends: int = Field(default=6, ge=1)
     host_state_delay_seconds: int = Field(default=1800, ge=1)
+    #: Places of each run for the oldest free lines not marked P0, ahead of the P0 ones; None is none. From the store.
+    ordinary_places: int | None = Field(default=None, ge=0)
 
 
 class ModelLaneQueueSettings(BaseModel):
@@ -657,36 +665,6 @@ def _carry_end(
     queue.put_document(lane, end_line(_line_of(queue, lane), note).raw)
 
 
-def _not_taken(
-    queue: HandlerFloorFillWorkQueue,
-    lane: str,
-    *,
-    unsettled: Collection[str],
-    full: bool,
-    room: int,
-    now: datetime,
-    held_draft: Collection[str] = (),
-) -> str:
-    """Why a plan did not lease a P0 line, read from the line's row as the plan left it."""
-    row = queue.row(lane) or {}
-    said = str(row.get("reason", ""))
-    if row.get("state") == STATE_REFUSED:
-        return said
-    if lane in held_draft:
-        return "not taken: the change it repairs is a draft, waits for the ready list"
-    if lane in unsettled:
-        return "not taken: a send of it was started and has not settled"
-    until = row.get("expires_at") or row.get("not_before")
-    if until and datetime.fromisoformat(str(until)) > now:
-        return said or f"not taken: another run holds its lease until {until}"
-    if full:
-        return f"not taken: no room left (room {room})"
-    with contextlib.suppress(LaneQueueError):
-        if second_lane_prs(_line_of(queue, lane).brief):
-            return "not taken: a live lane or line holds its pull request, or took its lease"
-    return "not taken: another lane or line holds its ticket, or took its lease"
-
-
 def _in_flight(
     row: Mapping[str, Any],
     placer: str,
@@ -785,6 +763,7 @@ def plan_tick(
     busy_tickets: Collection[str] = (),
     busy_prs: Collection[str] = (),
     draft_pr: DraftPrReader | None = None,
+    places: ProtocolQueuePlaces,
 ) -> ModelLaneQueuePlan:
     """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
 
@@ -803,7 +782,9 @@ def plan_tick(
     held by its pull request instead: by ``busy_prs``, the pull requests the running lanes' CLAIMs name, and by a line
     continuing it that is leased or on its way. ``draft_pr`` answers
     whether a pull request is an open draft: a repair line (``q-pr-``) continuing one is not leased and stays queued
-    until the change is ready again (OMN-27100).
+    until the change is ready again (OMN-27100). ``bounds.ordinary_places`` of this run's lines go to the oldest free
+    lines not marked P0, ahead of the P0 ones. A line held by its ticket or pull request carries that reason on its row,
+    with no attempt counted.
     """
     crashed = crashed or {}
     every_claim = set(claimed)
@@ -940,9 +921,23 @@ def plan_tick(
     held_draft: list[str] = []
     waiting = queue.pending(rows)
     marked = [lane for lane in (*gave_up, *waiting) if queue.is_p0(lane)]
-    for lane in waiting:
-        if lane in take:
+    order = places.handle(
+        ModelQueuePlacesRequest(
+            waiting=waiting,
+            marked=marked,
+            take=take,
+            places=bounds.ordinary_places,
+        )
+    )
+    ahead, judged = set(order.ahead), set[str]()
+    for lane, reserved in order.turns:
+        if (
+            lane in take
+            or lane in judged
+            or (reserved and len(ahead) >= (bounds.ordinary_places or 0))
+        ):
             continue
+        judged.add(lane)
         row = rows.get(lane) or {}
         if lane in claimed:
             if queue.lease(lane, placer) and queue.complete(lane, placer):
@@ -964,39 +959,58 @@ def plan_tick(
         if draft_pr is not None and _repairs_draft(queue, lane, draft_pr):
             held_draft.append(lane)
             continue
-        if len(take) >= room:
-            continue
+        full = len(take) >= room
         try:
             line = _line_of(queue, lane)
         except LaneQueueError as exc:
-            if queue.lease(lane, placer) and queue.refuse(lane, placer, str(exc)):
+            if (
+                not full
+                and queue.lease(lane, placer)
+                and queue.refuse(lane, placer, str(exc))
+            ):
                 _told(on_refused, queue, lane, str(exc))
                 malformed.append(lane)
             continue
         second = second_lane_prs(line.brief)
-        held = not prs.isdisjoint(second) if second else line.ticket in tickets
-        if held or not queue.lease(lane, placer):
+        if not prs.isdisjoint(second) if second else line.ticket in tickets:
+            places.say(
+                queue,
+                placer,
+                lane,
+                row,
+                places.held_pr if second else places.held_ticket,
+            )
+            continue
+        if full:
+            if row.get("reason") in (places.held_ticket, places.held_pr):
+                places.say(queue, placer, lane, row, "")
+            continue
+        if not queue.lease(lane, placer):
             continue
         if started is not None:
             queue.clear_started(lane, placer)
         take.append(lane)
+        if reserved:
+            ahead.add(lane)
         tickets.add(line.ticket)
         prs.update(named_prs(line.pr, line.brief), second)
     # A resumed lease of an ordinary line never starts ahead of a P0 one.
-    take.sort(key=lambda lane: lane not in marked)
+    # The ordinary places start first.
+    take.sort(key=lambda lane: (lane not in ahead, lane not in marked))
     # A line another lane claimed, or whose pull request merged, is finished rather than left unplaced.
     finished = {*take, *already, *pr_merged}
     p0_unplaced = tuple(
         ModelLaneQueueUnplaced(
             lane=lane,
-            reason=_not_taken(
+            reason=places.not_taken(
                 queue,
                 lane,
+                refused=STATE_REFUSED,
                 unsettled=unsettled,
+                held_draft=held_draft,
                 full=len(take) >= room,
                 room=room,
                 now=now,
-                held_draft=held_draft,
             ),
         )
         for lane in marked
@@ -1121,6 +1135,7 @@ def launch_tick(
     already_met: AlreadyMet | None = None,
     empty_endings: EmptyEndings | None = None,
     resend: ResendGuard | None = None,
+    attempt_noted: Callable[[str, int], None] | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
     uncounted. Lines start until ``fill`` are placed (every leased one when it is None), so a run may lease more lines than its
@@ -1222,6 +1237,9 @@ def launch_tick(
         if not queue.mark_started(lane, plan.placer):
             return said("lost-lease")
         started.append(lane)
+        if attempt_noted is not None:
+            with contextlib.suppress(Exception):
+                attempt_noted(lane, int(row.get("attempts", 0)) + 1)
         answer = place(line)
         if answer is None:
             return said("unsettled", "the placement gave no answer in its time")
@@ -1279,41 +1297,3 @@ def launch_tick(
             if p.lane in plan.p0_taken and p.outcome not in ("placed", ALREADY_MET)
         ),
     )
-
-
-def place_argv(
-    launch_prefix: Sequence[str],
-    python: str,
-    runner: str,
-    line: ModelLaneQueueLine,
-    task_file: str,
-    place_flags: Sequence[str],
-) -> list[str]:
-    """The remote-lane runner's ``place`` command for one line."""
-    argv = [
-        *launch_prefix,
-        python,
-        runner,
-        "place",
-        "--lane",
-        line.lane,
-        "--ticket",
-        line.ticket,
-        "--repo",
-        line.repo,
-        "--host",
-        line.host,
-        "--task-file",
-        task_file,
-        "--model",
-        line.model.partition(":")[0],
-        *place_flags,
-    ]
-    if line.pr != NO_PR:
-        argv += [
-            "--continues-pr",
-            line.pr,
-            "--start-arg=--pr",
-            f"--start-arg={line.pr}",
-        ]
-    return argv

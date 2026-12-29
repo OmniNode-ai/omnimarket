@@ -2611,22 +2611,29 @@ class HandlerPrLifecycleOrchestrator:
         """Evaluate the sole ARM/WITHHOLD decider for one merge-intent PR.
 
         Builds a ModelArmCandidate from genuine facts collected at inventory
-        time (never re-derived here) plus a live OCC-companion read-back, and
-        delegates the ARM/WITHHOLD call entirely to node_pr_arm_gate_compute.
+        time (never re-derived here) and delegates the ARM/WITHHOLD call to
+        node_pr_arm_gate_compute. Before that, a live read-back of the PR's
+        repository-evidence checks withholds on its own.
 
-        The OCC-companion read-back (a live gh/remote call) is skipped
+        The read-back (a live gh/remote call) is skipped
         whenever the policy alone already guarantees WITHHOLD (action_mode is
         not ENFORCE, or the kill switch is engaged) — report_only is the
         default posture and must cost zero extra external calls, not just
         zero mutation.
         """
         assert self._arm_gate is not None
-        occ_companion_verified: bool | None = None
         if policy.action_mode is EnumArmActionMode.ENFORCE and not policy.kill_switch:
-            occ_readback = await self._pr_evidence_readback.verify_fix_landed(
+            evidence = await self._pr_evidence_readback.verify_fix_landed(
                 pr.repo, pr.pr_number
             )
-            occ_companion_verified = occ_readback.verified
+            if not evidence.verified:
+                logger.info(
+                    "[PR-LIFECYCLE] arm withheld for %s#%s: %s",
+                    pr.repo,
+                    pr.pr_number,
+                    evidence.reason,
+                )
+                return EnumArmDecision.WITHHOLD
         candidate = ModelArmCandidate(
             repo=pr.repo,
             pr_number=pr.pr_number,
@@ -2639,7 +2646,6 @@ class HandlerPrLifecycleOrchestrator:
                 if pr_record is not None
                 else None
             ),
-            occ_companion_verified=occ_companion_verified,
         )
         raw_decision = await self._arm_gate.handle(
             ModelArmGateRequest(candidate=candidate, policy=policy)
@@ -3244,8 +3250,8 @@ class HandlerPrLifecycleOrchestrator:
                 # state: the orchestrator re-reads the ACTUAL pushed OCC companion
                 # PR + the product PR body (Piece-2 canonical parser) and counts
                 # the fix ONLY when the OCC stamp is confirmed landed. This never
-                # trusts the fix handler's self-reported fix_applied /
-                # occ_companion_verified flag (CLAUDE.md Rule 3). Arms that legit-
+                # trusts the fix handler's self-reported fix_applied or companion
+                # flag (CLAUDE.md Rule 3). Arms that legit-
                 # imately land no OCC stamp (a bare CI rerun, a dispatched-but-not-
                 # yet-landed polish) fail-closed to NOT counted — the safe under-
                 # count direction OMN-14174 requires ("do not treat dispatch as

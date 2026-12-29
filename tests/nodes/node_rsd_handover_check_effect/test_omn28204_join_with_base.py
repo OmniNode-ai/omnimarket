@@ -11,6 +11,9 @@ from pathlib import Path
 import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.nodes.node_rsd_handover_check_effect.handlers import (
+    handler_rsd_handover_check as handler_module,
+)
 from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check import (
     load_policy,
 )
@@ -27,6 +30,20 @@ from tests.nodes.node_rsd_handover_check_effect.test_handover_check import (
     _repo,
     _Ticket,
     _write,
+)
+from tests.nodes.node_rsd_handover_check_effect.test_handover_delivers_differs import (
+    HOST,
+    LANE,
+    ORIGIN,
+    OTHER,
+    OWN,
+    TWO,
+    _both_bound,
+    _claim,
+    _entries,
+    _passes_naming,
+    _says,
+    _Stored,
 )
 
 pytestmark = pytest.mark.unit
@@ -163,4 +180,37 @@ def test_criteria_drift_is_read_from_the_job_tree_when_the_base_moved(
     assert result.line == (
         "RSD-HANDOVER NOT-READY item=contracts/OMN-1.yaml:criteria-drift:added=AC2"
     ), result
+    assert any("merged with the base tip" in note for note in result.notes), result
+
+
+def test_the_delivers_list_is_read_from_the_job_tree_when_the_base_moved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job's own list is compared, and what it names elsewhere stays on the line."""
+    bound = 'binds_ac: ["AC1"]\n'
+    base = _both_bound('["AC1"]').replace(bound, bound + _entries(("AC2", OTHER)))
+    changed = base.replace("the value test passes", "the change")
+    root = _repo(
+        tmp_path,
+        base_files={"contracts/OMN-1.yaml": base},
+        change_files={"contracts/OMN-1.yaml": changed},
+    )
+    # Dev now delivers both, so the merged contract differs from the job's on this line.
+    listed = 'delivers: ["AC1"]'
+    _move_base(
+        root,
+        {"contracts/OMN-1.yaml": base.replace(listed, 'delivers: ["AC1", "AC2"]')},
+    )
+    _git(root, "remote", "set-url", "origin", ORIGIN)
+    monkeypatch.setenv("ONEX_LANE", LANE)
+    monkeypatch.setenv("ONEX_LEDGER_HOST_NAME", HOST)
+    monkeypatch.setattr(
+        handler_module,
+        "read_job_rows",
+        _Stored([_claim("AC1,AC2", stored=True, pr=OWN)]),
+    )
+
+    result = _check(root, ticket=_Ticket(*TWO))
+
+    _passes_naming(result, _says("AC2", OTHER))
     assert any("merged with the base tip" in note for note in result.notes), result

@@ -46,6 +46,7 @@ class EnumTicketOperation(StrEnum):
     REPLACE_CRITERION = "replace_criterion"
     REMOVE_CRITERION = "remove_criterion"
     LIST_COMMENTS = "list_comments"
+    READ_FIRST_TEXT = "read_first_text"
 
 
 def _is_utc_day(value: str) -> bool:
@@ -118,6 +119,38 @@ class ModelTicketBatchEntry(BaseModel):
         default=None,
         exclude_if=_unset,
         description="rate_limited: the UTC time Linear's allowance returns, when Linear named it.",
+    )
+
+
+class ModelTicketFirstText(BaseModel):
+    """One ticket's answer to read_first_text: the text at creation, or why there is none."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str
+    created_at: str = Field(
+        default="", description="As the tracker states it; empty when not read."
+    )
+    snapshot_at: str | None = Field(
+        default=None, description="The revision's own snapshot time, as stated."
+    )
+    comparison_text: str | None = Field(
+        default=None,
+        description="The first revision's comparison projection; it is not the markdown.",
+    )
+    text_form: Literal["rich_text_comparison_text"] = "rich_text_comparison_text"
+    reason: Literal[
+        "",
+        "ticket_unread",
+        "history_unread",
+        "no_revision_at_creation",
+        "revision_unreadable",
+        "conflicting_revisions",
+    ] = Field(default="", description="Why there is no text; empty when answered.")
+    retry_at: AwareDatetime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="Unread for a rate limit: the UTC time the tracker named.",
     )
 
 
@@ -206,7 +239,7 @@ class ModelCreateTicketRequest(BaseModel):
     )
     ticket_ids: list[str] = Field(
         default_factory=list,
-        description="Ticket identifiers to read in one request (read_batch).",
+        description="Ticket identifiers to read in one request (read_batch, read_first_text).",
     )
     readback_attempts: int = Field(
         default=_TICKET_IO_DEFAULTS["readback_attempts"],
@@ -384,20 +417,24 @@ class ModelCreateTicketRequest(BaseModel):
             raise ValueError(
                 "day and from_project are only valid with operation=repair_project"
             )
-        if self.ticket_ids and op is not EnumTicketOperation.READ_BATCH:
+        batched = (
+            EnumTicketOperation.READ_BATCH,
+            EnumTicketOperation.READ_FIRST_TEXT,
+        )
+        if self.ticket_ids and op not in batched:
             raise ValueError("ticket_ids is only valid with operation=read_batch")
-        if op is EnumTicketOperation.READ_BATCH:
+        if op in batched:
             if not self.ticket_ids or len(self.ticket_ids) > MAX_READ_BATCH:
                 raise ValueError(
-                    f"operation=read_batch requires 1 to {MAX_READ_BATCH} ticket_ids"
+                    f"operation={op.value} requires 1 to {MAX_READ_BATCH} ticket_ids"
                 )
             bad = [t for t in self.ticket_ids if not _TICKET_ID_RE.match(t)]
             if bad:
                 raise ValueError(
-                    f"operation=read_batch requires ticket_ids like OMN-1234, got {bad[0]!r}"
+                    f"operation={op.value} requires ticket_ids like OMN-1234, got {bad[0]!r}"
                 )
             if self.ticket_id:
-                raise ValueError("read_batch takes ticket_ids, not ticket_id")
+                raise ValueError(f"{op.value} takes ticket_ids, not ticket_id")
             return self
         if op is EnumTicketOperation.SEARCH:
             if not self.query.strip():
@@ -588,6 +625,11 @@ class ModelCreateTicketResult(BaseModel):
     batch: list[ModelTicketBatchEntry] = Field(
         default_factory=list,
         description="read_batch: one entry per requested ticket, in request order.",
+    )
+    first_texts: list[ModelTicketFirstText] | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="read_first_text: one entry per requested ticket, in request order.",
     )
     skipped: list[str] = Field(
         default_factory=list,

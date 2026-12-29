@@ -226,6 +226,8 @@ class HandlerLabPoolPlace:
         capacity_refused = False
         gate_causes: dict[str, EnumRefusalReason] = {}
         fresh_hosts: set[str] = set()
+        # OMN-21470: the requested host was refused for a drain, a capacity reading or full unit slots.
+        requested_overflowed = False
         for ad in newest_per_host(request.advertisements):
             age = (request.evaluated_at - ad.advertised_at).total_seconds()
             bound = timedelta(seconds=2 * ad.cadence_seconds).total_seconds()
@@ -248,6 +250,7 @@ class HandlerLabPoolPlace:
                 if ad.host_name in draining or (
                     until is not None and request.evaluated_at < until
                 ):
+                    requested_overflowed = only_host is not None
                     reason = (
                         "draining: the drain verb stopped placement on this host"
                         + (
@@ -348,6 +351,7 @@ class HandlerLabPoolPlace:
                         )
                     elif ad.running_units >= ad.max_units:
                         reason = f"all {ad.max_units} unit slots busy"
+                    requested_overflowed = only_host is not None and bool(reason)
             if reason.startswith("disk watermark:"):
                 gate_causes[ad.host_name] = EnumRefusalReason.DISK_WATERMARK
             elif reason.startswith("run root:"):
@@ -384,6 +388,10 @@ class HandlerLabPoolPlace:
                     age_seconds=0.0,
                 )
             )
+        if requested_overflowed and not (request.read_only or request.strict_host):
+            # A requested host is a preference: judge every host under the same bars and name the one given up.
+            rejudged = self.handle(request.model_copy(update={"only_host": None}))
+            return rejudged.model_copy(update={"replaced_from": only_host})
         detail = down_detail
         if eligible:
             best = min(

@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    STATE_REFUSED,
     HandlerFloorFillWorkQueue,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
@@ -28,6 +29,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import (
     gone_pr,
     lane_queue,
     queue_intake,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
 )
 from tests.nodes.node_lab_fill_temporal_effect.test_lane_queue_fill import (
     _ledger_row,
@@ -98,6 +102,7 @@ def _plan_of(
         ),
         busy_tickets=busy_tickets,
         **kwargs,
+        places=HandlerQueuePlaces(),
     )
 
 
@@ -290,8 +295,15 @@ def test_a_waiting_p0_line_says_which_of_the_two_holds_it() -> None:
 def test_a_line_whose_text_no_longer_parses_still_gets_a_reason() -> None:
     queue = _queue(_second("q-2", "omnimarket#7"))
     queue.put_document("q-2", "not a queue line")
-    reason = lane_queue._not_taken(
-        queue, "q-2", unsettled=(), full=False, room=6, now=T0
+    reason = HandlerQueuePlaces().not_taken(
+        queue,
+        "q-2",
+        refused=STATE_REFUSED,
+        unsettled=(),
+        held_draft=(),
+        full=False,
+        room=6,
+        now=T0,
     )
     assert reason == (
         "not taken: another lane or line holds its ticket, or took its lease"

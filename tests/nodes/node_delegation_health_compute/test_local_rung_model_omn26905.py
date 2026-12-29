@@ -1,12 +1,9 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-26905: delegation health is DEGRADED while the first ordinary local rung is not the ruled model.
+"""OMN-26905: delegation health is DEGRADED while a local rung does not serve the model its own route declares.
 
-RULING 2026-12-04T17:21:31Z ("Yes use it for real tasks") and RULING 2026-12-06T16:41:41Z ("yes everything should go
-to qwen 4 ... the goal is to remove Quinn and inkling") rule that ordinary local delegation is answered by
-Qwen4-35B-A3B. The routing model lives in the settings store, so the check reads the rendered routing's first local
-rung (the health node's ``expected_rungs``), not a file. The recorded 2026-11-02 rung named Qwen3.8-27B (the known bad
-answer); the same rung renamed to the ruled model is the known good one.
+The routing model lives in the settings store, so the check reads the rendered routing's local rungs (the health node's
+``expected_rungs``), not a file, and compares each with what its endpoint lists as served.
 """
 
 from __future__ import annotations
@@ -34,17 +31,17 @@ RULED = "Qwen4-35B-A3B"
 KIND = EnumDelegationHealthFindingKind.LOCAL_RUNG_WRONG_MODEL
 
 
-def _run(model: str, tier: str = "local") -> ModelDelegationHealthVerdict:
+def _run(served: str, tier: str = "local") -> ModelDelegationHealthVerdict:
     payload: dict[str, Any] = dict(json.loads(FIXTURE.read_text())["request"])
     payload["lanes_running"] = 0
-    payload["required_local_model"] = RULED
     payload["outcomes"] = None
     payload["expected_rungs"] = [
         {
             "tier": tier,
             "backend_id": "local-coder",
             "provider": "local",
-            "model": model,
+            "model": RULED,
+            "served_models": [served],
         }
     ]
     return HandlerDelegationHealth().handle(
@@ -63,16 +60,25 @@ def test_the_contract_declares_the_tier_and_never_a_model_literal() -> None:
     )
 
 
-def test_no_ruled_model_passed_is_said_in_the_verdict_not_judged_silently() -> None:
+def test_an_unread_local_rung_is_said_in_the_verdict_not_judged_silently() -> None:
     payload: dict[str, Any] = dict(json.loads(FIXTURE.read_text())["request"])
+    payload["expected_rungs"] = [
+        {
+            "tier": "local",
+            "backend_id": "local-coder",
+            "provider": "local",
+            "model": RULED,
+        }
+    ]
     verdict = HandlerDelegationHealth().handle(
         ModelDelegationHealthRequest.model_validate(payload)
     )
     assert [f for f in verdict.findings if f.kind == KIND] == []
-    assert any("ruled model" in line for line in verdict.not_judged)
+    assert verdict.unread_rungs == ("local-coder",)
+    assert any("local-coder" in line for line in verdict.not_judged)
 
 
-def test_a_local_rung_on_the_old_model_is_degraded_with_a_fix() -> None:
+def test_a_local_rung_serving_another_model_is_degraded_with_a_fix() -> None:
     verdict = _run("Qwen3.8-27B")
     findings = [f for f in verdict.findings if f.kind == KIND]
     assert len(findings) == 1
@@ -82,7 +88,7 @@ def test_a_local_rung_on_the_old_model_is_degraded_with_a_fix() -> None:
     assert verdict.exit_code == 1
 
 
-def test_a_local_rung_on_the_ruled_model_has_no_such_finding() -> None:
+def test_a_local_rung_serving_its_declared_model_has_no_such_finding() -> None:
     verdict = _run(RULED)
     assert [f for f in verdict.findings if f.kind == KIND] == []
     assert verdict.exit_code == 0
