@@ -134,6 +134,8 @@ event_bus:
     # later: the FSM sits in INFERENCE_COMPLETED waiting on a gate verdict whose
     # producer already gave up on the record.
     - "onex.evt.omnibase-infra.quality-gate-result-failed.v1"
+    # OMN-28711: a caller stopped the run; no further attempt is started.
+    - "onex.cmd.omnimarket.delegation-cancel.v1"
   publish_topics:
     - "onex.evt.omnibase-infra.delegation-completed.v1"
     - "onex.evt.omnibase-infra.delegation-failed.v1"
@@ -424,6 +426,17 @@ handler_routing:
   # payload_type_match path (handler_wiring.py typed-delivery branch), which keeps
   # resolving per-topic via event_model. PR2/PR3 are order-independent for safety.
   handlers:
+    - operation: "delegation.orchestrate.cancel"
+      message_category: "command"
+      handler:
+        name: "HandlerDelegationWorkflow"
+        module: "omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow"
+      event_model:
+        name: "ModelDelegationCancelRequest"
+        module: "omnimarket.models.delegation.wire.model_delegation_cancel_request"
+      event_type: "omnimarket.delegation-cancel"
+      topic: "onex.cmd.omnimarket.delegation-cancel.v1"
+      description: "Close a run its caller stopped, starting no further attempt (OMN-28711)."
     - operation: "delegation.orchestrate"
       message_category: "command"
       handler:
@@ -620,6 +633,9 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omniintelligence.llm-call-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-run-step.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-run-step.v1, operation: DESCRIBE}
+      # OMN-28711: the cancel request of a run its caller stopped.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-cancel.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-cancel.v1, operation: DESCRIBE}
 
 # OMN-19260: a failed record is delivered again. The reason names what removes the double.
 failed_delivery:

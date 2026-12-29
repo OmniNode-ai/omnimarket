@@ -104,16 +104,45 @@ handler_routing:
       handler:
         name: HandlerMcpToolCallDispatch
         module: omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_dispatch
+    # The same handler publishes this when the call's caller cancels it (OMN-28711).
+    - operation: cancel_tool_call
+      handler:
+        name: HandlerMcpToolCallDispatch
+        module: omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_dispatch
+      output_model:
+        name: ModelDelegationCancelRequest
+        module: omnimarket.models.delegation.wire.model_delegation_cancel_request
     - operation: read_registrations
       handler:
         name: HandlerMcpRegistryProjectionRows
         module: omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_registry_projection_rows
 
-# The tools/list slice declares no topic; command routes come from each
-# exposed node's own mcp block.
+# Command routes come from each exposed node's own mcp block. The one topic this node
+# publishes of its own is the cancel request for a tools/call its caller stopped
+# (OMN-28711).
 event_bus:
   subscribe_topics: []
-  publish_topics: []
+  publish_topics:
+    - onex.cmd.omnimarket.delegation-cancel.v1
+
+published_events:
+  - event_type: DelegationCancelRequest
+    topic: onex.cmd.omnimarket.delegation-cancel.v1
+    description: "Ask for the run of a cancelled tools/call to stop."
+
+# The runtime that serves the mount writes the cancel request (OMN-28711).
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-cancel.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-cancel.v1, operation: DESCRIBE}
+
+lab_proof_surface:
+  runs_by: command
+  reason: "An MCP client calls the runtime's HTTP mount; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host: the mounted server with an MCP cancel notification"
+    host_classes: [lab]
 runtime_dispatch:
   external_trigger: The MCP transport calls tools/list through this handler; nothing on the bus starts it in this slice.
   on_demand:

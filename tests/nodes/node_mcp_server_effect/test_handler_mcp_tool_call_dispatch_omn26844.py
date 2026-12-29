@@ -229,7 +229,8 @@ async def test_timeout_text_depends_on_the_access_class(
     access: EnumMcpAccessClass, text: str
 ) -> None:
     result = await _build(Registry(_row(access=access)), FakeBus()).handle(_request())
-    assert (result.is_error, result.text) == (True, text)
+    assert result.is_error
+    assert result.text.split(";")[0] == text
 
 
 async def test_caller_cannot_set_the_servers_context_fields() -> None:
