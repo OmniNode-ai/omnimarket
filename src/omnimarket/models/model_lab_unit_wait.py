@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, JsonValue
 
 
 class EnumLabUnitWaitStep(StrEnum):
@@ -28,7 +28,9 @@ class EnumLabUnitWaitSay(StrEnum):
 
     ASKING_AGAIN = "asking_again"
     CAPPED = "capped"
+    CEILING_ABSENT = "ceiling_absent"
     CEILING_UNREAD = "ceiling_unread"
+    NOT_ASKED = "not_asked"
     CEILING_NOT_USABLE = "ceiling_not_usable"
     WAITED = "waited"
     PLACEMENT = "placement"
@@ -41,6 +43,32 @@ class EnumLabUnitWaitExit(StrEnum):
     GAVE_UP = "gave_up"
     NOTHING_JUDGED = "nothing_judged"
     REFUSED = "refused"
+
+
+class EnumLabUnitCeilingSource(StrEnum):
+    """One closed set of the protocol."""
+
+    VALUE = "value"
+    ABSENT = "absent"
+    UNREAD = "unread"
+
+
+class EnumLabUnitWaitMark(StrEnum):
+    """One closed set of the protocol."""
+
+    ABSENT = "absent"
+    UNREAD = "unread"
+    UNUSABLE = "unusable"
+    NOT_ASKED = "not asked"
+
+
+class ModelLabUnitEffectiveWait(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    seconds: int | None
+    mark: EnumLabUnitWaitMark | None
 
 
 class ModelLabUnitHostReason(BaseModel):
@@ -92,7 +120,8 @@ class ModelNodeLabUnitWaitRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     wait_asked: int | None
-    ceiling: int | None
+    ceiling: JsonValue
+    ceiling_source: EnumLabUnitCeilingSource
     seen: tuple[ModelLabUnitReading, ...]
     heard: tuple[ModelLabUnitReading, ...]
     dry_run: bool
@@ -104,7 +133,6 @@ class ModelNodeLabUnitWaitRequest(BaseModel):
     host_reasons: tuple[ModelLabUnitHostReason, ...]
     need_tools: tuple[str, ...]
     held_reason: str
-    ceiling_unread: bool
     hosts_unjudged: bool
 
 

@@ -4,10 +4,15 @@
 
 from __future__ import annotations
 
+from pydantic import JsonValue
+
 from omnimarket.models.model_lab_unit_wait import (
+    EnumLabUnitCeilingSource,
     EnumLabUnitWaitExit,
+    EnumLabUnitWaitMark,
     EnumLabUnitWaitSay,
     EnumLabUnitWaitStep,
+    ModelLabUnitEffectiveWait,
     ModelLabUnitHostReason,
     ModelLabUnitReading,
     ModelLabUnitWaitAnswer,
@@ -27,6 +32,7 @@ class HandlerNodeLabUnitWait:
         effective_wait_value = effective_wait(
             wait_asked=request.wait_asked,
             ceiling=request.ceiling,
+            ceiling_source=request.ceiling_source,
         )
         newer_reading_value = newer_reading(
             seen=request.seen,
@@ -38,7 +44,7 @@ class HandlerNodeLabUnitWait:
             placed=request.placed,
             refusal=request.refusal,
             ceiling_read=request.ceiling_read,
-            effective_wait=effective_wait_value,
+            effective_wait=effective_wait_value.seconds,
             previous_deadline=request.previous_deadline,
             now=request.now,
             newer_reading=newer_reading_value,
@@ -63,14 +69,14 @@ class HandlerNodeLabUnitWait:
             held_reason=request.held_reason,
         )
         waited_seconds_value = waited_seconds(
-            effective_wait=effective_wait_value,
+            effective_wait=effective_wait_value.seconds,
             previous_deadline=request.previous_deadline,
             now=request.now,
         )
         said_value = said(
             next_step=next_step_value,
             previous_deadline=request.previous_deadline,
-            ceiling_unread=request.ceiling_unread,
+            mark=effective_wait_value.mark,
         )
         answer_value = answer(
             next_step=next_step_value,
@@ -93,12 +99,23 @@ class HandlerNodeLabUnitWait:
 
 def effective_wait(
     wait_asked: int | None,
-    ceiling: int | None,
-) -> int | None:
-    """Seconds the caller may wait. None, meaning no waiting, when wait_asked is None or not above zero, or ceiling is None or not above zero. Otherwise the smaller of wait_asked and ceiling."""
-    if wait_asked is None or wait_asked <= 0 or ceiling is None or ceiling <= 0:
-        return None
-    return min(wait_asked, ceiling)
+    ceiling: JsonValue,
+    ceiling_source: EnumLabUnitCeilingSource,
+) -> ModelLabUnitEffectiveWait:
+    """Return no seconds and exactly one mark for these cases in order. If wait_asked is None or nonpositive, NOT_ASKED regardless of the ceiling. If ceiling_source is ABSENT or UNREAD, the matching mark. For a VALUE, only a positive integer is usable. A boolean, float (even integral), string, null, array, object or nonpositive integer gives UNUSABLE. For a usable ceiling return the smaller of wait_asked and ceiling in seconds and no mark."""
+    if wait_asked is None or wait_asked <= 0:
+        return ModelLabUnitEffectiveWait(
+            seconds=None, mark=EnumLabUnitWaitMark.NOT_ASKED
+        )
+    if ceiling_source is EnumLabUnitCeilingSource.ABSENT:
+        return ModelLabUnitEffectiveWait(seconds=None, mark=EnumLabUnitWaitMark.ABSENT)
+    if ceiling_source is EnumLabUnitCeilingSource.UNREAD:
+        return ModelLabUnitEffectiveWait(seconds=None, mark=EnumLabUnitWaitMark.UNREAD)
+    if type(ceiling) is not int or ceiling <= 0:
+        return ModelLabUnitEffectiveWait(
+            seconds=None, mark=EnumLabUnitWaitMark.UNUSABLE
+        )
+    return ModelLabUnitEffectiveWait(seconds=min(wait_asked, ceiling), mark=None)
 
 
 def newer_reading(
@@ -222,18 +239,23 @@ def waited_seconds(
 def said(
     next_step: ModelLabUnitWaitVerdict,
     previous_deadline: float | None,
-    ceiling_unread: bool,
+    mark: EnumLabUnitWaitMark | None,
 ) -> tuple[EnumLabUnitWaitSay, ...]:
-    """What is told now, in this order, each only when its condition holds: asking_again when previous_deadline is None and the verdict has a deadline; capped when the verdict's capped is True; ceiling_unread when the step is not_waiting and ceiling_unread; ceiling_not_usable when the step is not_waiting and not ceiling_unread; waited when the step is give_up; placement when previous_deadline is not None and the step is send or end."""
+    """What is told now, in this order, each only when its condition holds: asking_again when previous_deadline is None and the verdict has a deadline; capped when the verdict's capped is True; only for the not_waiting step, tell one word from the mark alone (ABSENT gives CEILING_ABSENT, UNREAD gives CEILING_UNREAD, UNUSABLE gives CEILING_NOT_USABLE, NOT_ASKED gives NOT_ASKED, None gives no word); waited when the step is give_up; placement when previous_deadline is not None and the step is send or end."""
     result: list[EnumLabUnitWaitSay] = []
     if previous_deadline is None and next_step.deadline is not None:
         result.append(EnumLabUnitWaitSay.ASKING_AGAIN)
     if next_step.capped:
         result.append(EnumLabUnitWaitSay.CAPPED)
-    if next_step.step is EnumLabUnitWaitStep.NOT_WAITING and ceiling_unread:
-        result.append(EnumLabUnitWaitSay.CEILING_UNREAD)
-    if next_step.step is EnumLabUnitWaitStep.NOT_WAITING and not ceiling_unread:
-        result.append(EnumLabUnitWaitSay.CEILING_NOT_USABLE)
+    if next_step.step is EnumLabUnitWaitStep.NOT_WAITING:
+        if mark is EnumLabUnitWaitMark.ABSENT:
+            result.append(EnumLabUnitWaitSay.CEILING_ABSENT)
+        elif mark is EnumLabUnitWaitMark.UNREAD:
+            result.append(EnumLabUnitWaitSay.CEILING_UNREAD)
+        elif mark is EnumLabUnitWaitMark.UNUSABLE:
+            result.append(EnumLabUnitWaitSay.CEILING_NOT_USABLE)
+        elif mark is EnumLabUnitWaitMark.NOT_ASKED:
+            result.append(EnumLabUnitWaitSay.NOT_ASKED)
     if next_step.step is EnumLabUnitWaitStep.GIVE_UP:
         result.append(EnumLabUnitWaitSay.WAITED)
     if previous_deadline is not None and next_step.step in (

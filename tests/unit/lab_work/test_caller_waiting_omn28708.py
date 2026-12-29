@@ -171,32 +171,102 @@ def test_lab_unit_waits_for_a_place_past_a_hundred_seconds_when_asked(
     _sent_once(pool, done, "worker-a", 151)
 
 
-@pytest.mark.parametrize(
-    "document",
-    [
-        pytest.param(None, id="no_record"),
-        pytest.param({}, id="no_value"),
-        pytest.param({SETTING: 0}, id="zero"),
-        pytest.param({SETTING: -5}, id="negative"),
-        pytest.param({SETTING: "ten"}, id="text"),
-        pytest.param({SETTING: "600"}, id="digits_as_text"),
-        pytest.param({SETTING: 2.5}, id="not_whole"),
-        pytest.param({SETTING: None}, id="null"),
-        pytest.param(ConnectionError("store down"), id="unread"),
-    ],
-)
-def test_lab_unit_waits_for_a_place_not_at_all_without_a_stored_ceiling(
-    pool: Pool, document: object
-) -> None:
-    pool.settings.document = document
+PRIVATE_MARKER = "private-setting-witness"
+
+
+def _no_wait(pool: Pool, asked: int, why: str) -> None:
     _full(pool, "worker-a", "worker-b")
     plain = pool.run(wait=None)
-    done = pool.run()
+    assert pool.settings.reads == []
+    done = pool.run(wait=asked)
     assert pool.sent == [], done.result.output
     assert done.code == 75, done.result.output
     assert done.ended_at == FIRST_PLACEMENT, done.result.output
-    added = _added(done, plain)
-    assert any("wait" in line.lower() for line in added), done.result.stderr
+    assert PRIVATE_MARKER not in done.result.stdout
+    assert PRIVATE_MARKER not in done.result.stderr
+    assert done.result.stdout == plain.result.stdout == ""
+    assert _added(done, plain) == [f"lab-work: not waiting: {why}"], done.result.stderr
+
+
+@pytest.mark.parametrize(
+    ("document", "category"),
+    [
+        pytest.param(None, "absent", id="no_record"),
+        pytest.param({}, "absent", id="no_value"),
+        pytest.param({"other": PRIVATE_MARKER}, "absent", id="other_keys"),
+        pytest.param({SETTING: 0}, "unusable", id="zero"),
+        pytest.param({SETTING: -5}, "unusable", id="negative"),
+        pytest.param({SETTING: "ten"}, "unusable", id="text"),
+        pytest.param({SETTING: "600"}, "unusable", id="digits_as_text"),
+        pytest.param({SETTING: 2.5}, "unusable", id="not_whole"),
+        pytest.param({SETTING: 1.0}, "unusable", id="integer_float"),
+        pytest.param({SETTING: True}, "unusable", id="true"),
+        pytest.param({SETTING: False}, "unusable", id="false"),
+        pytest.param({SETTING: [1]}, "unusable", id="array"),
+        pytest.param({SETTING: {"key": PRIVATE_MARKER}}, "unusable", id="object"),
+        pytest.param({SETTING: None}, "unusable", id="null"),
+        pytest.param(ConnectionError(PRIVATE_MARKER), "unread", id="unread"),
+    ],
+)
+def test_lab_unit_waits_for_a_place_not_at_all_without_a_stored_ceiling(
+    pool: Pool, document: object, category: str
+) -> None:
+    pool.settings.document = document
+    _no_wait(pool, 100, f"stored ceiling {category}")
+
+
+def test_lab_unit_waits_for_a_place_but_a_record_without_a_document_is_unread(
+    pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def no_document(overlay_id: str) -> dict[str, object]:
+        pool.settings.reads.append(overlay_id)
+        return {}
+
+    monkeypatch.setattr(pool.settings, "read_current", no_document)
+    _no_wait(pool, 100, "stored ceiling unread")
+    assert pool.settings.reads == ["lab_unit_wait_limits"]
+
+
+@pytest.mark.parametrize("asked", [0, -1])
+@pytest.mark.parametrize(
+    "document",
+    [
+        pytest.param({SETTING: 7}, id="valid"),
+        pytest.param({SETTING: {"key": PRIVATE_MARKER}}, id="unusable"),
+        pytest.param(None, id="absent"),
+        pytest.param(ConnectionError(PRIVATE_MARKER), id="unread"),
+    ],
+)
+def test_lab_unit_wait_changes_nothing_else_when_not_asked(
+    pool: Pool, document: object, asked: int
+) -> None:
+    pool.settings.document = document
+    _no_wait(pool, asked, "not asked")
+
+
+@pytest.mark.parametrize(
+    ("asked", "seconds", "capped"),
+    [(3, 3, False), (7, 7, False), (10, 7, True)],
+    ids=["shorter", "equal", "longer"],
+)
+def test_lab_unit_waits_for_a_place_with_a_ceiling_beside_unknown_keys(
+    pool: Pool, asked: int, seconds: int, capped: bool
+) -> None:
+    pool.settings.document = {SETTING: 7, "other": PRIVATE_MARKER}
+    _opening_full(pool, "worker-a")
+    plain = pool.run(wait=None)
+    done = pool.run(wait=asked)
+    _gave_up(pool, done, FIRST_PLACEMENT + seconds)
+    assert done.ended_at == FIRST_PLACEMENT + seconds
+    assert done.result.stdout == ""
+    assert PRIVATE_MARKER not in done.result.stderr
+    expected = ["lab-work: the pool is full; asking again on newer advertisements"]
+    if capped:
+        expected.append("lab-work: --wait-seconds cut to the stored ceiling")
+    expected.append(
+        f"lab-work: waited {seconds}s for a place; last reasons: worker-a: all 1 unit slots busy"
+    )
+    assert _added(done, plain) == expected, done.result.stderr
 
 
 def _asked_at_31(pool: Pool, ends: float) -> None:

@@ -15,6 +15,8 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
+from pydantic import JsonValue
+
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
@@ -22,6 +24,7 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.model_lab_pool_place import ModelPlacement
 from omnimarket.models.model_lab_unit_wait import (
+    EnumLabUnitCeilingSource,
     EnumLabUnitWaitExit,
     EnumLabUnitWaitSay,
     EnumLabUnitWaitStep,
@@ -51,10 +54,10 @@ _SAID = {
         "lab-work: the pool is full; asking again on newer advertisements"
     ),
     EnumLabUnitWaitSay.CAPPED: "lab-work: --wait-seconds cut to the stored ceiling",
-    EnumLabUnitWaitSay.CEILING_UNREAD: "lab-work: not waiting: {unread}",
-    EnumLabUnitWaitSay.CEILING_NOT_USABLE: (
-        "lab-work: not waiting: --wait-seconds {asked}, stored {ceiling}"
-    ),
+    EnumLabUnitWaitSay.CEILING_ABSENT: "lab-work: not waiting: stored ceiling absent",
+    EnumLabUnitWaitSay.CEILING_UNREAD: "lab-work: not waiting: stored ceiling unread",
+    EnumLabUnitWaitSay.CEILING_NOT_USABLE: "lab-work: not waiting: stored ceiling unusable",
+    EnumLabUnitWaitSay.NOT_ASKED: "lab-work: not waiting: not asked",
     EnumLabUnitWaitSay.WAITED: (
         "lab-work: waited {waited:.0f}s for a place; last reasons: {reason}"
     ),
@@ -123,16 +126,16 @@ class HandlerLabUnitWaitEffect:
         echo(placement.describe())
         seen: tuple[ModelLabUnitReading, ...] = ()
         reason = ""
-        ceiling: int | None = None
+        ceiling: JsonValue = None
+        ceiling_source = EnumLabUnitCeilingSource.ABSENT
         ceiling_read = False
-        read_succeeded = True
-        unread = ""
         deadline: float | None = None
         while True:
             result = rule(
                 ModelNodeLabUnitWaitRequest(
                     wait_asked=request.wait_asked,
                     ceiling=ceiling,
+                    ceiling_source=ceiling_source,
                     seen=seen,
                     heard=_readings(caller),
                     dry_run=request.dry_run,
@@ -147,7 +150,6 @@ class HandlerLabUnitWaitEffect:
                     ),
                     need_tools=request.need_tools,
                     held_reason=reason,
-                    ceiling_unread=not read_succeeded,
                     hosts_unjudged=placement.refusal is not None
                     and placement.refusal.hosts_unjudged,
                 )
@@ -157,9 +159,6 @@ class HandlerLabUnitWaitEffect:
             for said in answer.said:
                 echo(
                     _SAID[said].format(
-                        unread=unread,
-                        asked=request.wait_asked,
-                        ceiling=ceiling,
                         waited=answer.waited_seconds,
                         reason=reason,
                         placement=placement.describe(),
@@ -170,7 +169,7 @@ class HandlerLabUnitWaitEffect:
                     placement=placement, step=answer.step, exit_word=result.exit_word
                 )
             if answer.step is EnumLabUnitWaitStep.READ_CEILING:
-                ceiling, read_succeeded, unread = _read_ceiling()
+                ceiling, ceiling_source = _read_ceiling()
                 ceiling_read = True
             elif answer.step is EnumLabUnitWaitStep.ASK_AGAIN:
                 placement = place()
@@ -225,13 +224,18 @@ def _readings(caller: LabWorkCaller) -> tuple[ModelLabUnitReading, ...]:
     )
 
 
-def _read_ceiling() -> tuple[int | None, bool, str]:
-    """The stored ceiling, whether the read succeeded, and why it did not."""
+def _read_ceiling() -> tuple[JsonValue, EnumLabUnitCeilingSource]:
+    """Report field presence and the raw JSON value, or a failed read."""
     try:
         store, _ = declared_source.resolve_declared_or_lane_store(WAIT_SETTING_RECORD)
         setting = load_store_setting(
-            WAIT_SETTING_RECORD, ModelLabUnitWaitSetting, store=store
+            WAIT_SETTING_RECORD,
+            ModelLabUnitWaitSetting,
+            store=store,
+            default=ModelLabUnitWaitSetting(),
         )
-    except NodeOverlayError as exc:
-        return None, False, str(exc)
-    return setting.lab_unit_longest_wait_seconds, True, ""
+    except NodeOverlayError:
+        return None, EnumLabUnitCeilingSource.UNREAD
+    if "lab_unit_longest_wait_seconds" not in setting.model_fields_set:
+        return None, EnumLabUnitCeilingSource.ABSENT
+    return setting.lab_unit_longest_wait_seconds, EnumLabUnitCeilingSource.VALUE

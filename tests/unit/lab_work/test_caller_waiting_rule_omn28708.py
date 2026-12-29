@@ -11,8 +11,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from pydantic import JsonValue
 
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.models import model_lab_unit_wait as wait_models
 from omnimarket.models.model_lab_pool_place import (
     EnumPlacementDecision,
     EnumRefusalReason,
@@ -26,6 +28,7 @@ from omnimarket.models.model_lab_unit_wait import (
 )
 from omnimarket.models.model_lab_unit_wait_setting import ModelLabUnitPlaceOutcome
 from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_unit_wait import (
+    HandlerNodeLabUnitWait,
     effective_wait,
     exit_word,
     next_step,
@@ -40,22 +43,91 @@ pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 
 @pytest.mark.parametrize(
-    ("asked", "ceiling", "seconds"),
+    ("asked", "ceiling", "seconds", "mark"),
     [
-        (None, 600, None),
-        (0, 600, None),
-        (-1, 600, None),
-        (100, None, None),
-        (100, 0, None),
-        (100, -5, None),
-        (100, 600, 100),
-        (600, 100, 100),
+        (None, 600, None, "not asked"),
+        (0, 600, None, "not asked"),
+        (-1, 600, None, "not asked"),
+        (100, None, None, "unusable"),
+        (100, 0, None, "unusable"),
+        (100, -5, None, "unusable"),
+        (100, 600, 100, None),
+        (600, 100, 100, None),
+        (100, 100, 100, None),
+        (100, True, None, "unusable"),
+        (100, 1.0, None, "unusable"),
+        (100, "600", None, "unusable"),
+        (100, [1], None, "unusable"),
+        (100, {"key": "private-setting-witness"}, None, "unusable"),
     ],
 )
 def test_lab_unit_waits_for_a_place_only_under_numbers_above_zero(
-    asked: int | None, ceiling: int | None, seconds: int | None
+    asked: int | None, ceiling: JsonValue, seconds: int | None, mark: str | None
 ) -> None:
-    assert effective_wait(asked, ceiling) == seconds
+    decision = effective_wait(
+        asked, ceiling, wait_models.EnumLabUnitCeilingSource.VALUE
+    )
+    assert (decision.seconds, decision.mark) == (seconds, mark)
+
+
+@pytest.mark.parametrize("source", ["unread", "absent"])
+@pytest.mark.parametrize("asked", [None, 0, -1, 100])
+def test_lab_unit_waits_for_a_place_only_with_a_read_value(
+    source: str, asked: int | None
+) -> None:
+    decision = effective_wait(asked, None, wait_models.EnumLabUnitCeilingSource(source))
+    assert decision.seconds is None
+    assert decision.mark == (source if asked == 100 else "not asked")
+
+
+@pytest.mark.parametrize(
+    ("document", "source", "raw"),
+    [
+        (None, "absent", None),
+        ({}, "absent", None),
+        (ConnectionError(), "unread", None),
+        ({SETTING: None}, "value", None),
+        ({SETTING: True}, "value", True),
+        ({SETTING: 1.0}, "value", 1.0),
+        ({SETTING: "600"}, "value", "600"),
+        ({SETTING: [1]}, "value", [1]),
+        (
+            {SETTING: {"key": "private-setting-witness"}},
+            "value",
+            {"key": "private-setting-witness"},
+        ),
+        ({SETTING: 7, "other": True}, "value", 7),
+    ],
+)
+def test_lab_unit_waits_for_a_place_with_the_raw_setting_at_the_rule(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    document: object,
+    source: str,
+    raw: JsonValue,
+) -> None:
+    requests: list[wait_models.ModelNodeLabUnitWaitRequest] = []
+    handle = HandlerNodeLabUnitWait.handle
+
+    def observe(
+        handler: HandlerNodeLabUnitWait,
+        request: wait_models.ModelNodeLabUnitWaitRequest,
+    ) -> wait_models.ModelNodeLabUnitWaitResult:
+        if request.ceiling_read:
+            requests.append(request)
+        return handle(handler, request)
+
+    monkeypatch.setattr(HandlerNodeLabUnitWait, "handle", observe)
+    pool = Pool(monkeypatch, tmp_path)
+    pool.settings.document = document
+    pool.opening("worker-a", FULL)
+    done = pool.run()
+    assert done.code == 75, done.result.output
+    assert pool.settings.reads == ["lab_unit_wait_limits"]
+    assert requests
+    assert type(requests[0].ceiling) is type(raw)
+    assert requests[0].ceiling == raw
+    assert requests[0].ceiling_source == source
 
 
 @pytest.mark.parametrize("stored", [0, -5])
@@ -127,7 +199,7 @@ def test_lab_unit_waits_for_a_place_not_when_a_failed_read_says_nothing(
     done = pool.run()
     assert pool.sent == [], done.result.output
     assert done.code == 75, done.result.output
-    assert "lab-work: not waiting: \n" in done.result.stderr, done.result.stderr
+    assert "lab-work: not waiting: stored ceiling unread\n" in done.result.stderr
     assert "stored None" not in done.result.stderr, done.result.stderr
 
 
@@ -166,6 +238,22 @@ def test_lab_unit_wait_changes_nothing_else_in_the_reasons_but_the_needed_words(
         "'alpha': missing tools ['<needed>', 'beta']; worker-b: alpha is busy"
     )
     assert reasons(host_reasons=(), need_tools=("alpha",)) == ""
+
+
+def test_lab_unit_wait_changes_nothing_else_when_a_needed_word_repeats() -> None:
+    said = reasons(
+        host_reasons=(
+            ModelLabUnitHostReason(host_name="worker-a", reason="'alpha' then 'alpha'"),
+            ModelLabUnitHostReason(
+                host_name="worker-b", reason="also 'alpha' and alpha"
+            ),
+        ),
+        need_tools=("alpha",),
+    )
+    assert (
+        said
+        == "worker-a: '<needed>' then '<needed>'; worker-b: also '<needed>' and alpha"
+    )
 
 
 @pytest.mark.parametrize("step", list(EnumLabUnitWaitStep))

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, JsonValue
 
 from omnimarket.models.model_lab_pool_place import ModelPlacement
 from omnimarket.models.model_lab_unit_wait import (
@@ -14,11 +14,11 @@ from omnimarket.models.model_lab_unit_wait import (
 
 
 class ModelLabUnitWaitSetting(BaseModel):
-    """The settings store's longest wait, in whole seconds. No default: an unread or absent value means no waiting."""
+    """The raw stored field. Its presence distinguishes an explicit null from a missing field."""
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
-    lab_unit_longest_wait_seconds: int = Field(strict=True)
+    lab_unit_longest_wait_seconds: JsonValue = None
 
 
 class ModelLabUnitPlaceRequest(BaseModel):

@@ -77,3 +77,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py -q --no-cov -n 0 -p no:randomly -k exits_by_when_the_same_unjudged_asking_ends
         cwd: .
+  - id: dod-omn28708-stored-ceiling
+    description: >-
+      The caller distinguishes an absent, unread or unusable ceiling without showing its value. A positive integer
+      beside unrelated fields limits the wait only when the caller asks for more.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py -q --no-cov -n 0 -p no:randomly -k "without_a_stored_ceiling or beside_unknown_keys or without_a_document"
+        cwd: .
