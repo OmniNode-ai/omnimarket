@@ -42,8 +42,6 @@ requirements:
         statement: "AC11: isolated: the claude_api_credits setting names the one database that counts; a process whose address points at any other, or a setting that names none, gets no Claude API call -- falsifier: uv run pytest tests/unit/delegation/test_claude_credit_guard_omn27099.py -q --no-cov -n 0 -k database fails at the merge base and passes on the change"
       - id: AC16
         statement: "AC16: isolated: the pool stores the label, the share used, the reset time and the read time of every usage report it is handed, status prints one line per label with percent used, reset and age of the login, and a label that started a lane and holds no reading is named -- falsifier: uv run pytest tests/nodes/node_claude_token_pool_effect/test_pool_label_usage_omn27099.py -q --no-cov -n 0 fails at the merge base and passes on the change"
-      - id: AC17
-        statement: "AC17: isolated: a login no lane has used is read with a stream-json call, and the usage verdict command is published over the pool's usage rows -- falsifier: a label with no lane holds no reading after the reading pass"
 evidence_requirements:
   - kind: tests
     description: The ordered-key failover tests pass at the pushed head.

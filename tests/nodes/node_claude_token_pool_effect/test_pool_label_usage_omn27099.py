@@ -11,6 +11,7 @@ Every token here is fake, assembled at run time so no scanner reads one in the s
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,6 +20,7 @@ import pytest
 from pydantic import SecretStr, ValidationError
 
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
+from omnimarket.models.model_pool_label_reading import ModelPoolLabelReading
 from omnimarket.nodes.node_claude_token_pool_effect import (
     runtime_claude_token_pool as cli,
 )
@@ -26,9 +28,15 @@ from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_claude_toke
     ClaudeTokenPoolRefusedError,
     HandlerClaudeTokenPool,
 )
+from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_command_line import (
+    HandlerPoolCommandLine,
+)
 from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool import (
     ModelClaudeTokenPoolRequest,
     ModelClaudeTokenPoolResult,
+)
+from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool_command_line import (
+    ModelPoolCommandLineRequest,
 )
 from omnimarket.nodes.node_pool_usage_verdict_compute.handlers.handler_pool_usage_verdict import (
     HandlerPoolUsageVerdict,
@@ -260,6 +268,7 @@ def test_the_command_line_records_and_prints_one_line_per_label(
     lines = capsys.readouterr().out.splitlines()
     assert [x.split()[2] for x in lines] == ["label=acct-a", "label=acct-b"]
     assert "weekly_used=42%" in lines[0]
+    assert "weekly_reset=2027-01-01T12:00:00Z" in lines[0]
     written = "".join(
         path.read_text(encoding="utf-8")
         for path in tmp.rglob("*.json")
@@ -267,3 +276,342 @@ def test_the_command_line_records_and_prints_one_line_per_label(
     )
     assert "acct-a" in written
     assert "sk-ant-" not in written + "\n".join(lines)
+
+    # a report that states neither share nor reset is stored all the same, holding
+    # neither, and the call is no refusal
+    bare = ["record-usage", "--label", "acct-b", "--window", "seven_day"]
+    assert cli.main(bare, handler=handler) == 0
+    bare_status = op(handler, "status")
+    reading = {r.label: r for r in bare_status.readings}["acct-b"]
+    assert reading.seven_day_utilization is None
+    assert reading.seven_day_resets_at is None
+    assert "weekly_used=unread weekly_reset=none" in line_of(bare_status, "acct-b")
+
+
+def reading_of(result: ModelClaudeTokenPoolResult, label: str) -> ModelPoolLabelReading:
+    return {r.label: r for r in result.readings}[label]
+
+
+def test_status_usage_without_a_handed_in_pool_prints_one_line_per_label(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    handler, _, _ = rig
+    record(handler, 0.42)
+
+    def overlay_status() -> None:
+        raise AssertionError("status --usage took the overlay status path")
+
+    monkeypatch.setattr(cli, "HandlerClaudeTokenPool", lambda **_kw: handler)
+    monkeypatch.setattr(cli, "run_status", overlay_status)
+
+    assert cli.main(["status", "--usage"]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert [x.split()[:3] for x in lines] == [
+        ["claude-pool-usage", "host=host-a", "label=acct-a"],
+        ["claude-pool-usage", "host=host-a", "label=acct-b"],
+    ]
+    assert "weekly_used=42%" in lines[0]
+
+
+def test_json_is_printed_when_both_json_and_usage_are_asked(
+    rig: Rig, capsys: pytest.CaptureFixture[str]
+) -> None:
+    handler, _, _ = rig
+    record(handler, 0.42)
+
+    assert cli.main(["status", "--usage", "--json"], handler=handler) == 0
+
+    printed = json.loads(capsys.readouterr().out)
+    assert [r["label"] for r in printed["readings"]] == ["acct-a", "acct-b"]
+
+
+def test_the_read_age_is_the_seconds_since_the_reading(rig: Rig) -> None:
+    handler, clock, _ = rig
+    record(handler, 0.42)
+    clock.at = T0 + timedelta(seconds=754)
+
+    status = op(handler, "status")
+
+    assert " read_age_s=754 " in line_of(status, "acct-a")
+    unreported = line_of(status, "acct-b")
+    assert " read_age_s=none " in unreported
+    assert "weekly_used=unread weekly_reset=none" in unreported
+    assert "five_hour_used=unread five_hour_reset=none" in unreported
+
+
+def test_the_oldest_share_dates_a_reading_of_two_windows(rig: Rig) -> None:
+    handler, clock, _ = rig
+    record(handler, 0.42)
+    clock.at = T0 + timedelta(minutes=5)
+
+    status = record(
+        handler, 0.07, window="five_hour", resets_at=T0 + timedelta(hours=4)
+    )
+
+    reading = reading_of(status, "acct-a")
+    assert reading.read_at == T0
+    assert " read_age_s=300 " in line_of(status, "acct-a")
+    assert reading.five_hour_utilization == 0.07
+    assert reading.five_hour_resets_at == T0 + timedelta(hours=4)
+
+
+def test_a_share_whose_window_reset_does_not_date_the_reading(rig: Rig) -> None:
+    handler, clock, _ = rig
+    record(handler, 0.42, resets_at=T0 + timedelta(hours=1))
+    clock.at = T0 + timedelta(hours=2)
+
+    status = record(
+        handler, 0.07, window="five_hour", resets_at=T0 + timedelta(hours=6)
+    )
+
+    assert reading_of(status, "acct-a").read_at == clock.at
+    assert "weekly_used=reset_passed" in line_of(status, "acct-a")
+
+
+@pytest.mark.parametrize("second_window", ["seven_day", "five_hour"])
+def test_with_no_share_the_newest_report_dates_the_reading(
+    rig: Rig, second_window: str
+) -> None:
+    handler, clock, _ = rig
+    record(handler, None)
+    clock.at = T0 + timedelta(minutes=5)
+
+    status = record(handler, None, window=second_window)
+
+    assert reading_of(status, "acct-a").read_at == clock.at
+    assert " read_age_s=0 " in line_of(status, "acct-a")
+
+
+def test_a_report_with_neither_share_nor_reset_keeps_both(rig: Rig) -> None:
+    handler, clock, _ = rig
+    record(handler, 0.42)
+    clock.at = T0 + timedelta(minutes=5)
+
+    status = record(handler, None, resets_at=None)
+
+    reading = reading_of(status, "acct-a")
+    assert (
+        reading.seven_day_utilization,
+        reading.seven_day_resets_at,
+        reading.read_at,
+    ) == (0.42, RESET, T0)
+    assert "weekly_reset=2027-01-01T12:00:00Z" in line_of(status, "acct-a")
+
+
+def test_a_reading_carries_the_limited_mark_until_it_passes(rig: Rig) -> None:
+    handler, clock, _ = rig
+    op(handler, "mark_limited", label="acct-a", seconds=3600)
+
+    marked = op(handler, "status")
+
+    assert reading_of(marked, "acct-a").limited_until == T0 + timedelta(hours=1)
+    assert reading_of(marked, "acct-b").limited_until is None
+
+    clock.at = T0 + timedelta(hours=1, seconds=1)
+    assert reading_of(op(handler, "status"), "acct-a").limited_until is None
+
+
+def test_a_reading_carries_the_revoked_mark(rig: Rig) -> None:
+    handler, _, _ = rig
+    op(handler, "mark_revoked", label="acct-a")
+
+    status = op(handler, "status")
+
+    assert reading_of(status, "acct-a").revoked is True
+    assert reading_of(status, "acct-b").revoked is False
+
+
+def test_a_report_without_a_window_is_refused(rig: Rig) -> None:
+    handler, _, _ = rig
+    with pytest.raises(ClaudeTokenPoolRefusedError):
+        op(handler, "record_usage", label="acct-a", utilization=0.42)
+
+
+def test_an_operation_that_asks_for_no_usage_answers_none(rig: Rig) -> None:
+    handler, _, _ = rig
+    record(handler, 0.42)
+
+    result = op(handler, "resolve")
+
+    assert result.readings == ()
+    assert result.usage_lines == ()
+
+
+def test_a_share_is_reset_passed_at_the_reset_instant(rig: Rig) -> None:
+    handler, clock, _ = rig
+    record(handler, 0.97)
+    clock.at = RESET
+
+    assert "weekly_used=reset_passed" in line_of(op(handler, "status"), "acct-a")
+
+
+def test_a_share_is_printed_as_the_nearest_percent(rig: Rig) -> None:
+    handler, _, _ = rig
+    status = record(handler, 0.29)
+
+    assert "weekly_used=29%" in line_of(status, "acct-a")
+
+
+def test_only_a_used_label_with_no_report_is_named_missing(rig: Rig) -> None:
+    handler, _, _ = rig
+    assert op(handler, "resolve").chosen == "acct-a"
+
+    before = line_of(op(handler, "status"), "acct-a")
+    assert before.endswith(" reading=missing lanes_started=1")
+
+    after = line_of(record(handler, 0.42), "acct-a")
+    assert "reading=missing" not in after
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"window": "seven_day", "utilization": -0.1},
+        {"window": "monthly", "utilization": 0.5},
+        {"window": "seven_day", "resets_at": datetime(2026, 12, 29, 12, 0)},
+    ],
+)
+def test_a_report_the_request_cannot_hold_is_refused(
+    fields: dict[str, object],
+) -> None:
+    with pytest.raises(ValidationError):
+        ModelClaudeTokenPoolRequest(operation="record_usage", label="acct-a", **fields)
+
+
+def parsed(*argv: str) -> dict[str, str | float | bool | None]:
+    return (
+        HandlerPoolCommandLine().handle(ModelPoolCommandLineRequest(argv=argv)).values
+    )
+
+
+STATUS_DEFAULTS = {
+    "verb": "status",
+    "json": False,
+    "show_labels": False,
+    "usage": False,
+    "entries": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("argv", "values"),
+    [
+        (("add", "--label", "l"), {"label": "l", "force": False}),
+        (("add", "--label", "l", "--force"), {"label": "l", "force": True}),
+        (("resolve",), {"drain_labels": "", "lanes": None}),
+        (
+            ("resolve", "--drain-labels", "a,b", "--lanes", "a=1"),
+            {"drain_labels": "a,b", "lanes": "a=1"},
+        ),
+        (("export", "--label", "l"), {"label": "l", "name": None}),
+        (("export", "--label", "l", "--name", "N"), {"label": "l", "name": "N"}),
+        (
+            ("mark-limited", "--label", "l", "--seconds", "5"),
+            {"label": "l", "actor": None, "seconds": 5.0, "exact": False},
+        ),
+        (
+            (
+                "mark-limited",
+                "--label",
+                "l",
+                "--seconds",
+                "5",
+                "--actor",
+                "who",
+                "--exact",
+            ),
+            {"label": "l", "actor": "who", "seconds": 5.0, "exact": True},
+        ),
+        (
+            ("record-usage", "--label", "l", "--window", "five_hour"),
+            {
+                "label": "l",
+                "window": "five_hour",
+                "utilization": None,
+                "resets_at": None,
+            },
+        ),
+        (
+            (
+                "record-usage",
+                "--label",
+                "l",
+                "--window",
+                "seven_day",
+                "--utilization",
+                "0.5",
+                "--resets-at",
+                "100",
+            ),
+            {
+                "label": "l",
+                "window": "seven_day",
+                "utilization": 0.5,
+                "resets_at": 100.0,
+            },
+        ),
+        (
+            ("mark-revoked", "--label", "l"),
+            {"label": "l", "actor": None, "evidence_stdin": False},
+        ),
+        (
+            ("mark-revoked", "--label", "l", "--actor", "who", "--evidence-stdin"),
+            {"label": "l", "actor": "who", "evidence_stdin": True},
+        ),
+        (("reorder", "--labels", "a,b"), {"labels": "a,b"}),
+        (("release",), {}),
+        (("tick", "--host", "h"), {"host": "h", "dry_run": False}),
+        (("tick", "--host", "h", "--dry-run"), {"host": "h", "dry_run": True}),
+        (
+            ("assign", "--host", "h", "--label", "l"),
+            {"host": "h", "label": "l", "dry_run": False},
+        ),
+        (
+            ("assign", "--host", "h", "--label", "l", "--dry-run"),
+            {"host": "h", "label": "l", "dry_run": True},
+        ),
+        (("login", "--host", "h"), {"host": "h", "record": False}),
+        (("login", "--host", "h", "--record"), {"host": "h", "record": True}),
+        (("status",), STATUS_DEFAULTS),
+        (
+            ("status", "--json", "--labels", "--usage", "--entries"),
+            {
+                "json": True,
+                "show_labels": True,
+                "usage": True,
+                "entries": True,
+            },
+        ),
+    ],
+)
+def test_each_verb_of_the_command_line_parses_to_its_values(
+    argv: tuple[str, ...], values: dict[str, object]
+) -> None:
+    assert parsed(*argv) == {"verb": argv[0], **values}
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        (),
+        ("add",),
+        ("export",),
+        ("mark-limited", "--seconds", "5"),
+        ("mark-limited", "--label", "l"),
+        ("record-usage", "--window", "seven_day"),
+        ("record-usage", "--label", "l"),
+        ("record-usage", "--label", "l", "--window", "monthly"),
+        ("mark-revoked",),
+        ("reorder",),
+        ("tick",),
+        ("assign", "--label", "l"),
+        ("assign", "--host", "h"),
+        ("login",),
+    ],
+)
+def test_a_call_the_command_line_cannot_parse_is_refused(
+    argv: tuple[str, ...],
+) -> None:
+    with pytest.raises(SystemExit):
+        parsed(*argv)
