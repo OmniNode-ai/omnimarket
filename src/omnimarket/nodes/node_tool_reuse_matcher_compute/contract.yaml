@@ -21,6 +21,22 @@ handler_routing:
       handler:
         name: HandlerToolReuseMatcher
         module: omnimarket.nodes.node_tool_reuse_matcher_compute.handlers.handler_tool_reuse_matcher
+    - operation: reuse_search
+      handler:
+        name: HandlerReuseSearch
+        module: omnimarket.nodes.node_tool_reuse_matcher_compute.handlers.handler_reuse_search
+      input_model: omnimarket.models.model_reuse_search.ModelReuseSearchRequest
+      output_model: omnimarket.models.function_generation.model_look_first.ModelSearchReceipt
+
+# OMN-28527: reuse_search reads no list and no setting itself. Its caller gives it the list of
+# node_code_graph_effect's contract_list and K from the settings store.
+settings:
+  record: node_tool_reuse_matcher_compute
+  keys:
+    - name: max_candidates
+      type: int
+      unit: candidates
+      description: "K, how many ranked candidates one reuse search keeps."
 
 handler:
   module: omnimarket.nodes.node_tool_reuse_matcher_compute.handlers.handler_tool_reuse_matcher
@@ -90,6 +106,12 @@ outputs:
     type: str
 
 terminal_event: onex.evt.omnimarket.tool-reuse-matched.v1
+
+# The generation consumer publishes the match command and awaits its verdict.
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.tool-reuse-match-requested.v1
+  callers:
+    - path: src/omnimarket/nodes/node_generation_consumer/handlers/handler_generation_consumer.py
 
 event_bus:
   subscribe_topics:

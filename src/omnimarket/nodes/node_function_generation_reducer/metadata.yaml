@@ -1,0 +1,16 @@
+name: node_function_generation_reducer
+version: "0.1.0"
+description: "Function generation loop reducer"
+entry_points:
+  onex.nodes:
+    node_function_generation_reducer: "omnimarket.nodes.node_function_generation_reducer"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+dependencies:
+  - "omnibase_infra"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["code-generation", "reducer"]
+node_role: "reducer"
