@@ -440,7 +440,6 @@ class HandlerSentLines:
             if (refused := runner_refused.get(lane)) is not None:
                 stamp, code, said = refused
                 proofs.append(ModelFailedProof(at=stamp, code=code, said=said))
-            proofs = [each for each in proofs if each.at > at]
             newest_at = max((each.at for each in proofs), default=None)
             # A stored reading that did not reach a proof cannot say what came after it: the next one can.
             if reading.upto and newest_at and newest_at > reading.upto:

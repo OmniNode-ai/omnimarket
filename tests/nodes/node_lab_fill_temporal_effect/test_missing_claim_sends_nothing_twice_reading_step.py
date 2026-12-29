@@ -113,7 +113,8 @@ class _Pass:
         store: InMemoryFloorStateStore | None = None,
     ) -> None:
         self.tmp_path, self.monkeypatch, self.capsys = tmp_path, monkeypatch, capsys
-        self.clock = [datetime.now(UTC).replace(microsecond=0)]
+        # A clock of its own, at noon: what a test sends and reads lies on the same days at every hour it is run.
+        self.clock = [datetime(2026, 12, 20, 12, 0, tzinfo=UTC)]
         clock = self.clock
 
         class _Clock(datetime):

@@ -67,6 +67,9 @@ NO_EVIDENCE = ModelStartEvidence(claim_at=None, end_at=None, failed_at=None)
 _LANES_A_READ = 100
 #: The queue store's name of the latest reading step; no lane name starts with ``@``.
 READING_STEP_KEY = "@reading-step"
+#: The queue store's name of what the second reading of kept days carries from one step to the next: whether it is
+#: owed, and when the read of a day last failed.
+KEPT_DAY_KEY = "@kept-day-reading"
 
 
 class HandlerRecordReading:
@@ -346,8 +349,9 @@ class HandlerRecordReading:
         marked as reaching the upper mark; one that could not be read whole keeps the days it did read. Every request is
         bound by ``deadline``.
 
-        A day kept as read whole is not final: each step also reads again the one day of each lane that was checked
-        longest ago. ``proofs`` names the lanes whose line may be started a second time, each by the proof it rests on:
+        A day kept as read whole is not final: after all parts, with the time that is left, each step reads again one
+        kept day (``read_kept_day``), which never decides whether a lane's reading is complete. A step that had no time
+        for it owes it, and the next step with no unread day reads it before the parts. ``proofs`` names the lanes whose line may be started a second time, each by the proof it rests on:
         for such a lane every day from its send is read again, in a record of its own that goes on where it stopped.
         """
         proofs = proofs or {}
@@ -417,22 +421,37 @@ class HandlerRecordReading:
             lanes[at : at + _LANES_A_READ] for at in range(0, len(lanes), _LANES_A_READ)
         ]
 
-        def again(lane: str) -> str:
-            """The one kept day of the lane whose last check is the oldest."""
-            kept = held.get(lane, {})
-            checked = kept.get("checked", {})
-            return min(
-                kept.get("days", ()),
-                key=lambda day: (checked.get(day, ""), day),
-                default="",
-            )
-
         def read_again(lane: str) -> Sequence[str]:
             """The days the full reading of this lane's proof already covers."""
             full = held.get(lane, {}).get("full", {})
             return full.get("days", ()) if full.get("id") == proofs.get(lane) else ()
 
-        turns = {lane: again(lane) for lane in sent}
+        def unread(lane: str) -> bool:
+            """Whether a day of this lane that can be kept as read whole is not kept yet."""
+            days = held.get(lane, {}).get("days", ())
+            since = sent[lane].astimezone(UTC).replace(microsecond=0)
+            return any(
+                mark - high >= seal and low.date().isoformat() not in days
+                for low, high in _spans(min(since, mark), mark)
+            )
+
+        def kept_day() -> bool:
+            return _read_kept_day(
+                queue,
+                {lane: each.get("days", ()) for lane, each in held.items()},
+                sent,
+                numbers,
+                config,
+                argv,
+                clock=clock,
+                remaining=remaining,
+                proofs=proofs,
+            )
+
+        second = json.loads(queue.document(KEPT_DAY_KEY) or "{}")
+        tried_first = bool(second.get("owed")) and not any(map(unread, sent))
+        if tried_first:
+            tried_first = kept_day()
         first = True
         while parts and remaining() > 0:
             part = parts.pop(0)
@@ -451,7 +470,6 @@ class HandlerRecordReading:
                         if sent[lane] <= high
                         and (
                             day not in held.get(lane, {}).get("days", ())
-                            or day == turns[lane]
                             or (lane in proofs and day not in read_again(lane))
                         )
                     ]
@@ -496,6 +514,107 @@ class HandlerRecordReading:
             if not first and (whole or remaining() > 0):
                 took_turn(part)
             first = False
+        if not tried_first:
+            kept_day()
+
+    @staticmethod
+    def read_kept_day(
+        queue: FloorFillQueue,
+        kept: Mapping[str, Sequence[str]],
+        sent: Mapping[str, datetime],
+        numbers: Mapping[str, int],
+        config: Mapping[str, Any],
+        argv: Sequence[str],
+        *,
+        clock: Callable[[], datetime],
+        remaining: Callable[[], float],
+        proofs: Mapping[str, str],
+    ) -> bool:
+        """Read again the one kept day whose last check is the oldest over all sent lanes, for every lane keeping it.
+
+        ``kept`` names each lane's days kept before this step, so a day is not read twice in one step.
+
+        A lane's check of the day moves only when its rows were read and saved. A day whose read failed waits until the
+        others had their turn, so it holds none of them back. False when the step had no time for it: it is owed then."""
+        stored = queue.readings(sent)
+        keeping: dict[str, list[str]] = {}
+        checked: dict[tuple[str, str], str] = {}
+        for lane, days in kept.items():
+            for day in days:
+                keeping.setdefault(day, []).append(lane)
+                checked[day, lane] = (
+                    stored.get(lane, {}).get("checked", {}).get(day, "")
+                )
+        state = json.loads(queue.document(KEPT_DAY_KEY) or "{}")
+        tried = {
+            day: at for day, at in state.get("tried", {}).items() if day in keeping
+        }
+
+        def due(day: str) -> tuple[str, str]:
+            oldest = min(checked[day, lane] for lane in keeping[day])
+            return max(oldest, tried.get(day, "")), day
+
+        owed = False
+        if keeping:
+            day = min(keeping, key=due)
+            lanes = sorted(keeping[day], key=lambda lane: (checked[day, lane], lane))
+            parts = [
+                lanes[at : at + _LANES_A_READ]
+                for at in range(0, len(lanes), _LANES_A_READ)
+            ]
+            while parts:
+                if remaining() <= 0:
+                    owed = True
+                    break
+                part = parts.pop(0)
+                start = datetime.fromisoformat(day).replace(tzinfo=UTC)
+                since = min(sent[lane] for lane in part).astimezone(UTC)
+                low = max(start, since.replace(microsecond=0))
+                high = start.replace(hour=23, minute=59, second=59)
+                try:
+                    rows = _send_rows(config, argv, part, low, high, remaining)
+                except _AnswerTooLargeError as exc:
+                    if len(part) > 1 and not exc.over_rows:
+                        half = len(part) // 2
+                        parts[:0] = [part[:half], part[half:]]
+                        continue
+                    sys.stderr.write(f"lane-rows: {day} not read again: {exc}\n")
+                    tried[day] = _stamp(clock())
+                    break
+                except LaneQueueInputError as exc:
+                    sys.stderr.write(f"lane-rows: {day} not read again: {exc}\n")
+                    if remaining() <= 0:
+                        owed = True
+                    else:
+                        tried[day] = _stamp(clock())
+                    break
+                unsaved = [
+                    lane
+                    for lane in part
+                    if not queue.keep_reading(
+                        lane,
+                        sent[lane].isoformat(),
+                        send_no=numbers[lane],
+                        rows=[r for r in rows if str(r.get("row_lane")) == lane],
+                        checked={day: _stamp(clock())},
+                        full=proofs.get(lane, ""),
+                        full_day=day,
+                    )
+                ]
+                if unsaved:
+                    sys.stderr.write(
+                        f"lane-rows: rows of {len(unsaved)} sent lanes were read again and not saved\n"
+                    )
+                    tried[day] = _stamp(clock())
+        fresh = {"owed": owed, "tried": tried}
+        if fresh != state:
+            try:
+                queue.put_document(KEPT_DAY_KEY, json.dumps(fresh))
+            except RuntimeError as exc:
+                sys.stderr.write(
+                    f"lane-rows: the kept-day turn was not stored: {exc}\n"
+                )
+        return not owed
 
     @staticmethod
     def stored_reader(queue: FloorFillQueue) -> SendReader:
@@ -632,6 +751,7 @@ _spans = HandlerRecordReading.spans
 _ends_at = HandlerRecordReading.ends_at
 _send_rows = HandlerRecordReading.send_rows
 read_sends = HandlerRecordReading.read_sends
+_read_kept_day = HandlerRecordReading.read_kept_day
 stored_reader = HandlerRecordReading.stored_reader
 read_line = HandlerRecordReading.read_line
 last_reading = HandlerRecordReading.last_reading

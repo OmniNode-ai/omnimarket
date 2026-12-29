@@ -193,3 +193,55 @@ def test_missing_claim_sends_nothing_twice_and_a_second_start_takes_no_ordinary_
         queue, placer="run-1", room=1, claimed=set(), now=now, bounds=bounds
     )
     assert plan.take == ("q-b",)
+
+
+def test_missing_claim_sends_nothing_twice_and_a_resumed_second_start_fills_no_ordinary_place() -> (
+    None
+):
+    now = datetime(2026, 12, 28, 4, 0, tzinfo=UTC)
+    queue = _one_waiting_line([now])
+    lines = (
+        ("q-p0", 2, "\\npriority: P0"),
+        ("q-first", 3, ""),
+    )
+    for lane, ticket, mark in lines:
+        queue.enqueue_documents(
+            lane_queue.read_lines(
+                f"{lane}\tOMN-{ticket}\tomnimarket\tlab\t-\tfix {lane}{mark}"
+                f"\\nticket-criteria: OMN-{ticket}\\n> AC1: c -- falsifier: f"
+                "\\nproves: AC1\tsonnet\n"
+            )
+        )
+    read = queue._store.load("workqueue:lease:q-a")
+    second = {"send_no": 1, "ground": "failed", "at": now.isoformat()}
+    assert queue._write(
+        "q-a",
+        read.version,
+        {
+            "state": "released",
+            "send_no": 1,
+            "start": "failed",
+            "started_at": (now - timedelta(hours=1)).isoformat(),
+            "second": {**second, "code": 75, "said": "no-host"},
+        },
+    )
+    # The run holds the second start from before: its repeated plan resumes that lease.
+    assert queue.lease("q-a", "run-1", send_no=1)
+    bounds = lane_queue.ModelLaneQueueBounds(
+        max_parallel=1,
+        max_attempts=3,
+        max_stop_answers_in_a_row=3,
+        pool_host="lab",
+        shortfall_percent=25,
+        settle_seconds=900,
+        claim_grace_seconds=900,
+        claim_lookback_seconds=10800,
+        max_restarts=1,
+        ordinary_places=1,
+    )
+    plan = plan_tick(
+        queue, placer="run-1", room=2, claimed=set(), now=now, bounds=bounds
+    )
+    assert plan.take == ("q-first", "q-a"), (
+        f"the ordinary place went to no first start: {plan.take}"
+    )
