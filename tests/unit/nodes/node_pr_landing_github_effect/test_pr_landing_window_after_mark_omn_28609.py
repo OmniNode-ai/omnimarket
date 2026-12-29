@@ -15,6 +15,9 @@ from typing import Any
 
 import pytest
 
+from omnimarket.models.pr_landing_window.enum_pr_landing_window_refusal import (
+    EnumPrLandingWindowRefusal as Refusal,
+)
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     ModelPrLandingGithubCompleted,
     ModelPrLandingGithubFailed,
@@ -87,14 +90,21 @@ def both(*changes: Callable[[Lab], None]) -> Callable[[Lab], None]:
     return change
 
 
+def ledger_freshness_bound() -> timedelta:
+    gate = load_contract_config().gate_facts
+    assert gate is not None
+    return gate.ledger_freshness_bound
+
+
 def stale_ledger(world: Lab) -> None:
-    bound = load_contract_config().gate_facts.ledger_freshness_bound
+    bound = ledger_freshness_bound()
     newest = world.at() - bound - timedelta(seconds=1)
     world.facts_change["ledger_newest_projected_at"] = newest
 
 
 def old_judgment(world: Lab) -> None:
     age = load_contract_config().goal_fact_max_age
+    assert age is not None
     world.advance(age.total_seconds() + 1)
 
 
@@ -188,6 +198,67 @@ async def test_target_or_admission_changes_before_send_after_mark_nothing_change
     assert row(lab.store).state.value == "reconciled"
 
 
+async def assert_unsent_for(lab: Lab, expected: Refusal) -> None:
+    result = await lab.run()
+    assert_nothing_entered(lab)
+    stored = row(lab.store)
+    assert stored.state.value == "unsent", stored
+    assert stored.reason == expected.value
+    assert isinstance(result, ModelPrLandingGithubFailed), result
+
+
+async def test_target_or_admission_changes_before_send_after_mark_hold_at_gate(
+    lab: Lab,
+) -> None:
+    """The gate must honor a hold added after the first admission snapshot."""
+
+    def add_hold() -> None:
+        lab.held = True
+
+    lab.hooks["landing_row"] = add_hold
+    await assert_unsent_for(lab, Refusal.HOLDS_PRESENT)
+
+
+async def test_target_or_admission_changes_before_send_after_mark_base_tip_during_admission(
+    lab: Lab,
+) -> None:
+    """A tip that moves during admission must fail the second branch comparison."""
+
+    def move_tip() -> None:
+        lab.tip = OTHER
+
+    lab.hooks["facts"] = move_tip
+    await assert_unsent_for(lab, Refusal.MISMATCH_BASE_SHA)
+
+
+async def test_target_or_admission_changes_before_send_after_mark_holds_unknown(
+    lab: Lab,
+) -> None:
+    """An unread ledger cannot establish that a hold is present."""
+    lab.facts_change["holds_state"] = EnumPrLandingFactState.UNKNOWN
+    await assert_unsent_for(lab, Refusal.HOLDS_UNREAD)
+
+
+async def test_target_or_admission_changes_before_send_after_mark_ticket_removed(
+    lab: Lab,
+) -> None:
+    """A title without a ticket leaves the ticket match unreadable."""
+
+    def remove_ticket() -> None:
+        lab.title = "a change"
+
+    lab.hooks["mark"] = remove_ticket
+    await assert_unsent_for(lab, Refusal.TICKET_UNREAD)
+
+
+async def test_target_or_admission_changes_before_send_after_mark_quota_blocks_read(
+    lab: Lab,
+) -> None:
+    """Exhausted quota prevents the pull request read from reaching the transport."""
+    lab.hooks["mark"] = cache(lab, 0)
+    await assert_unsent_for(lab, Refusal.QUOTA_FLOOR)
+
+
 @pytest.mark.parametrize(
     ("change", "names", "returned"),
     [case[1:] for case in CHANGES],
@@ -222,7 +293,7 @@ async def test_target_or_admission_changes_before_send_after_mark_late_facts(
     """The facts read takes longer than the ledger bound; the grant still holds."""
     world = Lab(monkeypatch)
     world.setting = world.grant_for(FAR)
-    bound = load_contract_config().gate_facts.ledger_freshness_bound
+    bound = ledger_freshness_bound()
     world.hooks["facts"] = lambda: world.advance(bound.total_seconds() + 1)
     result = await world.run()
     assert_withheld(world, result, (*HOLD, "ledger"))
@@ -242,10 +313,15 @@ async def test_target_or_admission_changes_before_send_after_mark_expiry_at_fina
     lab: Lab,
 ) -> None:
     """Equality is expired, judged again after the last load of the window row."""
-    expires = lab.setting.grant.expires_at.timestamp()
-    lab.hooks["final_load"] = setting_pinned(lab, expires)
+    lab.hooks["final_load"] = setting_pinned(lab, grant_expiry(lab))
     result = await lab.run()
     assert_withheld(lab, result, ("expired",))
+
+
+def grant_expiry(lab: Lab) -> float:
+    assert lab.setting is not None
+    assert lab.setting.grant is not None
+    return lab.setting.grant.expires_at.timestamp()
 
 
 def setting_pinned(world: Lab, moment: float) -> Callable[[], None]:
@@ -306,7 +382,9 @@ async def test_target_or_admission_changes_before_send_after_mark_quota(
         lab.hooks[cached_at] = cache(lab, 4000)
     result = await lab.run()
     assert_withheld(lab, result, ("quota",), UNDER_QUOTA)
-    assert ("quota_unread" in row(lab.store).reason) is unread, row(lab.store).reason
+    reason = row(lab.store).reason
+    assert reason is not None
+    assert ("quota_unread" in reason) is unread, reason
 
 
 async def test_target_or_admission_changes_before_send_after_mark_quota_rest_later(
@@ -334,8 +412,7 @@ async def test_target_or_admission_changes_before_send_after_mark_quota_and_expi
 ) -> None:
     """The floor is judged before the grant's expiry at the final load."""
     lab.headers = on_pull(remaining="1")
-    expires = lab.setting.grant.expires_at.timestamp()
-    lab.hooks["final_load"] = setting_pinned(lab, expires)
+    lab.hooks["final_load"] = setting_pinned(lab, grant_expiry(lab))
     result = await lab.run()
     assert_withheld(lab, result, ("quota",), UNDER_QUOTA)
 
@@ -391,7 +468,7 @@ async def test_target_or_admission_changes_before_send_after_mark_ending_not_wri
     lab: Lab,
 ) -> None:
     """The unsent ending fails: nothing is sent and nothing settles it as unsent."""
-    inner = lab.store.compare_and_set
+    inner: Callable[[str, int, int, str], bool] = lab.store.compare_and_set
 
     def lose(key: str, expected: int, new: int, payload: str) -> bool:
         if '"unsent"' in payload:

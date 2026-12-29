@@ -10,7 +10,7 @@ summary: >-
   writing part claims the number together with the open row in one transaction, reads the gates, the actual base tip and
   the document again and sends one squash at most once. The integrated run on a lab host (AC5) stays open and is not part
   of this change.
-delivers: [AC3]
+delivers: [AC1, AC2, AC3, AC4, AC6]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events]
