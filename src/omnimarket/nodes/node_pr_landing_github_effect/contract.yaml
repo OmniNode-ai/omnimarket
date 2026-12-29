@@ -161,6 +161,15 @@ settings:
 # a rest remains that no program here can close.
 landing_config:
   merge_lane: windowed
+  last_look:
+    description: >-
+      The effect calls this pure handler with the two admissions, the workflow versions, the sending identity's
+      quota and the final window read. Its first refusal withholds the squash.
+    handler:
+      name: HandlerPrLandingLastLook
+      module: omnimarket.nodes.node_pr_landing_github_effect.handlers.handler_pr_landing_github
+    input_model: omnimarket.nodes.node_pr_landing_github_effect.models.model_pr_landing_last_look.ModelPrLandingLastLookRequest
+    output_model: omnimarket.nodes.node_pr_landing_github_effect.models.model_pr_landing_last_look.ModelPrLandingLastLookResult
 
 # The window row, its kept copies and dispatch records live in the conditional-row
 # table omnibase_infra already ships; the "may be sent" mark is one transaction

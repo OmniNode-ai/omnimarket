@@ -167,6 +167,11 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
 from omnimarket.nodes.node_pr_landing_github_effect.models.model_github_check_run_fact import (
     job_attempts_from_jobs_body,
 )
+from omnimarket.nodes.node_pr_landing_github_effect.models.model_pr_landing_last_look import (
+    ModelLastLookFacts,
+    ModelPrLandingLastLookRequest,
+    ModelPrLandingLastLookResult,
+)
 from omnimarket.nodes.node_pr_landing_github_effect.protocols import (
     LandingIdentityRefusedError,
     ProtocolLandingMutationTransportSource,
@@ -175,6 +180,9 @@ from omnimarket.nodes.node_pr_landing_github_effect.protocols import (
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
     load_contract_config,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
+    PrLandingGateFactsConfig,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts import (
     decide_gate,
@@ -188,6 +196,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_admission 
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.mutation_gate import (
     GateFactsFactory,
     mutation_refusal,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
+    ProtocolPrLandingGateFacts,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     decode_row,
@@ -485,6 +496,74 @@ def _resource_of(request: ModelGithubHttpRequest) -> str:
     return "graphql" if request.path == GITHUB_GRAPHQL_PATH else "core"
 
 
+class HandlerPrLandingLastLook:
+    """Handler of the node."""
+
+    @staticmethod
+    def handle(
+        request: ModelPrLandingLastLookRequest,
+    ) -> ModelPrLandingLastLookResult:
+        refusal_value = refusal(
+            facts=request.facts,
+        )
+        return ModelPrLandingLastLookResult(
+            refusal=refusal_value,
+        )
+
+
+def refusal(
+    facts: ModelLastLookFacts,
+) -> str | None:
+    """Return the first refusal of the final admission, or None for one immediate squash."""
+    if facts.admission_refusal is not None:
+        return facts.admission_refusal
+    if facts.second_base is None or facts.second_base != facts.first_base:
+        return "mismatch_base_sha"
+    if (
+        facts.first_version != facts.mark_version
+        or facts.second_version is None
+        or facts.second_version != facts.mark_version
+        or facts.final_version is None
+        or facts.final_version != facts.mark_version
+    ):
+        return "row_version_changed"
+    if (
+        facts.quota_identity != facts.send_identity
+        or facts.quota_resource != "graphql"
+        or facts.quota_remaining is None
+        or facts.quota_reset is None
+        or facts.quota_floor is None
+        or facts.quota_reset <= facts.quota_checked_at
+    ):
+        return "quota_unread"
+    if facts.quota_remaining < facts.quota_floor:
+        return "quota_floor"
+    if facts.window_refusal is not None:
+        return facts.window_refusal
+    if facts.grant_expires_at <= facts.finished_at:
+        return "expired_grant"
+    if facts.quota_reset is not None and facts.quota_reset <= facts.finished_at:
+        return "quota_unread"
+    return None
+
+
+class _ProjectedGateReader[Fact]:
+    """Keep the gate's concrete reply type on its own side of the read port."""
+
+    def __init__(
+        self,
+        read: Callable[[str, int, str, datetime], Awaitable[Fact]],
+        project: Callable[[Fact], Fact],
+    ) -> None:
+        self._read = read
+        self._project = project
+
+    async def read(
+        self, repository: str, pr_number: int, head_sha: str, now: datetime
+    ) -> Fact:
+        return self._project(await self._read(repository, pr_number, head_sha, now))
+
+
 class _Exchange:
     """The requests one command sent, their statuses and the last quota reading."""
 
@@ -504,6 +583,9 @@ class _Exchange:
         self.sent: list[ModelGithubHttpRequest] = []
         self.statuses: list[int] = []
         self.quota: ModelGithubQuotaReading | None = None
+        # Bound to this exchange and this request path. A REST response can
+        # replace the event's last reading, never the policy read's evidence.
+        self.graphql_quota: ModelGithubQuotaReading | None = None
 
     def failed(
         self,
@@ -548,7 +630,11 @@ class _Exchange:
             )
 
     async def send(
-        self, request: ModelGithubHttpRequest, *, floor_checked: bool = False
+        self,
+        request: ModelGithubHttpRequest,
+        *,
+        floor_checked: bool = False,
+        window_read: bool = False,
     ) -> ModelGithubHttpResponse:
         """Send one request; raise :class:`_RefusedError` with the typed failure.
 
@@ -565,6 +651,8 @@ class _Exchange:
             ) from None
         self.sent.append(request)
         self.statuses.append(response.status)
+        if window_read:
+            self.graphql_quota = None
         try:
             reading = ModelGithubQuotaReading.from_response_headers(
                 response.headers, identity=self._identity
@@ -577,7 +665,11 @@ class _Exchange:
                 ) from None
         else:
             self.quota = reading
-            self._handler.quota_readings.record(reading)
+            if window_read:
+                self.graphql_quota = reading
+            # A mislabelled policy read cannot populate a branch read's cache.
+            if not window_read or reading.resource == _resource_of(request):
+                self._handler.quota_readings.record(reading)
         reason = classify_github_response(self.command.operation, response)
         if reason is not None:
             raise self.failed(
@@ -649,7 +741,11 @@ class HandlerPrLandingGithubEffect:
             [ModelPrLandingWindowSetting], ProtocolPrLandingWindowStore
         ] = _postgres_window_store,
         load_landing: LoadLanding = load_landing_row,
+        last_look: Callable[
+            [ModelPrLandingLastLookRequest], ModelPrLandingLastLookResult
+        ] = HandlerPrLandingLastLook.handle,
     ) -> None:
+        self._decide_last_look = last_look
         self._window_setting = window_setting
         # A merge reads the record strictly; an injected reader serves both.
         self._merge_setting = merge_setting or (
@@ -908,8 +1004,8 @@ class HandlerPrLandingGithubEffect:
     async def _window_merge(self, exchange: _Exchange) -> ModelPrLandingGithubCompleted:
         """One grant, one change, at most one squash, and an ending that is true.
 
-        The store calls block on purpose: nothing else of this process may run
-        between the "may be sent" mark and the send.
+        After the guarded mark, repeat admission. Only the owner can withhold
+        the unsent request. The final window read and send have no intervening await.
         """
         command = exchange.command
         number = command.window_number
@@ -1045,19 +1141,30 @@ class HandlerPrLandingGithubEffect:
             )
             raise _RefusedError(refused(command, reasons.MARK_LOST))
 
-        # The last step before the changing request: the record can vanish
-        # during the guarded write. What passes between this look and the
-        # request itself no program here can close.
-        late = self._last_look(
-            exchange.command, store, window_key, version + 1, execution, setting
-        )
-        if late is not None:
-            _settle_unsent_after_mark(
-                store, window_key, version + 1, execution, late.value
+        # Cancellation is known unsent only while collecting the final facts.
+        try:
+            await self._last_look(
+                exchange, store, window_key, version + 1, marked, setting, state, guard
             )
-            raise _RefusedError(refused(command, late))
+        except asyncio.CancelledError:
+            _settle_unsent_after_mark(
+                store, window_key, version + 1, execution, "admission_cancelled"
+            )
+            raise
+        except _RefusedError as stop:
+            _settle_unsent_after_mark(
+                store, window_key, version + 1, execution, stop.failed.detail
+            )
+            raise
 
-        commit = await self._send_window_merge(exchange, state)
+        try:
+            commit = await self._send_window_merge(exchange, state)
+        except _RefusedError as stop:
+            # Only the send's own pre-transport floor refusal escapes here.
+            _settle_unsent_after_mark(
+                store, window_key, version + 1, execution, stop.failed.reason.value
+            )
+            raise
         event = (
             EnumPrLandingWindowEvent.ANSWER_MERGED
             if commit
@@ -1130,6 +1237,10 @@ class HandlerPrLandingGithubEffect:
         reasons = EnumPrLandingWindowRefusal
         try:
             current = self._setting_for_merge()()
+            if current is not None and not isinstance(
+                current, ModelPrLandingWindowStoredSetting
+            ):
+                return reasons.SETTING_UNREADABLE
         except Exception:
             _log.exception("the landing_window setting cannot be read")
             return reasons.SETTING_UNREADABLE
@@ -1140,31 +1251,65 @@ class HandlerPrLandingGithubEffect:
         return None if current == setting else reasons.ADMISSION_CHANGED
 
     async def _window_admit(
-        self, exchange: _Exchange, setting: ModelPrLandingWindowStoredSetting
+        self,
+        exchange: _Exchange,
+        setting: ModelPrLandingWindowStoredSetting,
+        *,
+        after_mark: bool = False,
     ) -> tuple[ModelGithubPrMergeStateFact, int]:
-        """The decisions of the owner and the last reads, the workflow row last."""
+        """Read the same target and admission predicates on both sides of the mark."""
         command = exchange.command
         reasons = EnumPrLandingWindowRefusal
 
         def stop(reason: EnumPrLandingWindowRefusal) -> _RefusedError:
             return _RefusedError(self._window_refused(command, reason))
 
-        response = await exchange.send(command.to_http_requests()[0])
+        async def read(
+            request: ModelGithubHttpRequest, unread: EnumPrLandingWindowRefusal
+        ) -> ModelGithubHttpResponse:
+            try:
+                return await exchange.send(
+                    request,
+                    window_read=after_mark and request.path == GITHUB_GRAPHQL_PATH,
+                )
+            except Exception as exc:
+                if not after_mark:
+                    raise
+                if isinstance(exc, _RefusedError) and (
+                    exc.failed.reason is EnumPrLandingGithubFailureReason.QUOTA_FLOOR
+                ):
+                    raise stop(reasons.QUOTA_FLOOR) from None
+                if isinstance(exc, ValueError) and request.path == GITHUB_GRAPHQL_PATH:
+                    raise stop(reasons.QUOTA_UNREAD) from None
+                raise stop(unread) from None
+
+        response = await read(command.to_http_requests()[0], reasons.PULL_UNREAD)
         try:
             state = ModelGithubPrMergeStateFact.from_policy_read(response.body)
         except (GithubPrStateParseError, ValueError):
-            raise stop(reasons.ADMISSION_UNREAD) from None
-        if (
-            state.pr_number != command.pr_number
-            or state.pr_node_id != command.pr_node_id
-        ):
+            raise stop(
+                reasons.PULL_UNREAD if after_mark else reasons.ADMISSION_UNREAD
+            ) from None
+        if state.pr_number != command.pr_number:
+            raise stop(
+                reasons.MISMATCH_PR_NUMBER
+                if after_mark
+                else reasons.MISMATCH_PR_NODE_ID
+            )
+        if state.pr_node_id != command.pr_node_id:
             raise stop(reasons.MISMATCH_PR_NODE_ID)
-        branch = await exchange.send(branch_request(command.repository, state.base_ref))
+        branch = await read(
+            branch_request(command.repository, state.base_ref), reasons.BASE_UNREAD
+        )
         commit = branch.body.get("commit") if isinstance(branch.body, dict) else None
         tip = commit.get("sha") if isinstance(commit, dict) else None
         tickets = set(_TICKET.findall(state.title))
-        if not isinstance(tip, str) or len(tickets) != 1:
-            raise stop(reasons.ADMISSION_UNREAD)
+        if not isinstance(tip, str):
+            raise stop(reasons.BASE_UNREAD if after_mark else reasons.ADMISSION_UNREAD)
+        if len(tickets) != 1:
+            raise stop(
+                reasons.TICKET_UNREAD if after_mark else reasons.ADMISSION_UNREAD
+            )
         # The grant names the branch only; its tip must be the one this change sits on.
         if state.base_sha != tip:
             raise stop(reasons.MISMATCH_BASE_SHA)
@@ -1184,7 +1329,9 @@ class HandlerPrLandingGithubEffect:
         if why is not None:
             raise stop(why)
 
-        admission, guard = await self._window_admission(command, state, tip)
+        admission, guard = await self._window_admission(
+            command, state, tip, after_mark=after_mark
+        )
         refused = admission_refusal(admission)
         if refused is not None:
             # A goal refusal keeps its own name.
@@ -1194,82 +1341,183 @@ class HandlerPrLandingGithubEffect:
                     str(admission.goal_verdict),
                     pr_state=state,
                 )
+            if after_mark:
+                named = {
+                    "dispatch_pending": reasons.DISPATCH_NOT_PENDING,
+                    "mode": reasons.MODE_REFUSED,
+                    "holds": reasons.HOLDS_UNREAD
+                    if admission.holds is None
+                    else reasons.HOLDS_PRESENT,
+                }
+                raise stop(named.get(refused[1], refused[0]))
             raise stop(refused[0])
         # The base tip is read a second time, as late as a read may still await.
-        branch = await exchange.send(branch_request(command.repository, state.base_ref))
+        branch = await read(
+            branch_request(command.repository, state.base_ref), reasons.BASE_UNREAD
+        )
         commit = branch.body.get("commit") if isinstance(branch.body, dict) else None
         if (commit.get("sha") if isinstance(commit, dict) else None) != tip:
             raise stop(reasons.MISMATCH_BASE_SHA)
-        # Document and quota are read before the gate, whose last act is the
-        # second read of the workflow row: nothing follows it but the mark.
-        changed = self._read_again(setting)
-        if changed is not None:
-            raise stop(changed)
-        # A call the quota floor would refuse is known unsent, so ask before the mark.
-        if self.floor_refusal("graphql", exchange.identity) is not None:
-            raise stop(reasons.GATE_REFUSED)
+        # The first pass finishes with the guarded mark. The second checks
+        # quota and the document after the final pending check and row read.
+        if not after_mark:
+            changed = self._read_again(setting)
+            if changed is not None:
+                raise stop(changed)
+            if self.floor_refusal("graphql", exchange.identity) is not None:
+                raise stop(reasons.GATE_REFUSED)
+
+        def full_head_reader(
+            gate: PrLandingGateFactsConfig,
+        ) -> ProtocolPrLandingGateFacts:
+            # The shared arm gate may use shortened ledger readbacks. A window
+            # needs the full head even on this last read of the projection.
+            return _ProjectedGateReader(
+                self._gate_facts_factory(gate).read,
+                lambda facts: facts.model_copy(
+                    update={
+                        "lab_passes": tuple(
+                            p for p in facts.lab_passes if p.head_sha == facts.head_sha
+                        )
+                    }
+                ),
+            )
+
         # Kill switch, mode, served base, wave cap, ledger freshness, the
         # dispatch still pending, the row and the goal judgment it was sent on.
-        refusal_code, _holds = await mutation_refusal(
+        async def pending() -> PendingAnswer:
+            answer = await self._command_pending(command, state)
+            if after_mark and not isinstance(answer, PendingAnswer):
+                raise ValueError("the dispatch answer is unreadable")
+            return answer
+
+        refusal_code, holds = await mutation_refusal(
             command.repository,
             command.pr_number,
             command.required_head_sha(),
             clock=self._clock,
             operation=command.operation,
             base_ref=state.base_ref,
-            reader_factory=self._gate_facts_factory,
-            command_pending=lambda: self._command_pending(command, state),
+            reader_factory=full_head_reader if after_mark else self._gate_facts_factory,
+            command_pending=pending,
             title=state.title,
             labels=state.labels,
         )
         if refusal_code is not None:
             # A goal or row refusal keeps its own name; a policy one is the gate's.
-            if refusal_code.startswith("goal_") or ": " in refusal_code:
+            if after_mark or refusal_code.startswith("goal_") or ": " in refusal_code:
                 raise exchange.failed(
                     EnumPrLandingGithubFailureReason.GATE_WITHHELD,
                     refusal_code,
                     pr_state=state,
                 )
             raise stop(reasons.GATE_REFUSED)
+        if after_mark and any(hold.startswith("hold_row:") for hold in holds):
+            raise stop(reasons.HOLDS_PRESENT)
         return state, guard
 
-    def _last_look(
+    async def _last_look(
         self,
-        command: ModelPrLandingGithubRequest,
+        exchange: _Exchange,
         store: ProtocolPrLandingWindowStore,
         window_key: str,
         marked_version: int,
-        execution: str,
+        marked: ModelPrLandingWindowRow,
+        setting: ModelPrLandingWindowStoredSetting,
+        first: ModelGithubPrMergeStateFact,
+        guard: int,
+    ) -> None:
+        """Collect the final facts, keeping the first admission and the guarded version."""
+        command = exchange.command
+        reasons = EnumPrLandingWindowRefusal
+        grant = setting.grant
+        if grant is None:
+            raise _RefusedError(self._window_refused(command, reasons.NO_GRANT))
+        failure = None
+        second = None
+        second_version = None
+        final_version = None
+        try:
+            second, second_version = await self._window_admit(
+                exchange, setting, after_mark=True
+            )
+        except _RefusedError as stop:
+            failure = stop
+        except Exception:
+            _log.exception("the last admission cannot be read")
+            failure = _RefusedError(
+                self._window_refused(command, reasons.POLICY_UNREAD)
+            )
+        if failure is None:
+            try:
+                key = landing_key(command.repository, command.pr_number)
+                stored = await self._load_landing(key)
+                if stored is not None:
+                    payload, version = stored
+                    if type(version) is int and decode_row(payload).landing_key == key:
+                        final_version = version
+            except Exception:
+                _log.exception("the final workflow version cannot be read")
+
+        quota = exchange.graphql_quota
+        floor = self._floor.min_remaining.get("graphql")
+        checked_at = self._clock()
+        window = None
+        if failure is None:
+            window = self._marked_window_refusal(
+                store, window_key, marked_version, marked, setting
+            )
+        finished_at = self._clock()
+        facts = ModelLastLookFacts(
+            admission_refusal=failure.failed.detail if failure else None,
+            first_base=first.base_sha,
+            second_base=second.base_sha if second else None,
+            first_version=guard,
+            mark_version=guard,
+            second_version=second_version,
+            final_version=final_version,
+            send_identity=exchange.identity,
+            quota_identity=quota.identity if quota else None,
+            quota_resource=quota.resource if quota else None,
+            quota_remaining=quota.remaining if quota else None,
+            quota_reset=quota.reset if quota else None,
+            quota_floor=floor,
+            quota_checked_at=checked_at,
+            window_refusal=window,
+            grant_expires_at=grant.expires_at.timestamp(),
+            finished_at=finished_at,
+        )
+        reason = self._decide_last_look(
+            ModelPrLandingLastLookRequest(facts=facts)
+        ).refusal
+        if reason is not None:
+            if failure is not None and reason == failure.failed.detail:
+                raise failure
+            raise _RefusedError(self._window_refused(command, reasons(reason)))
+
+    def _marked_window_refusal(
+        self,
+        store: ProtocolPrLandingWindowStore,
+        window_key: str,
+        marked_version: int,
+        marked: ModelPrLandingWindowRow,
         setting: ModelPrLandingWindowStoredSetting,
     ) -> EnumPrLandingWindowRefusal | None:
-        """The document, the grant's expiry and the marked row, read once more after the mark."""
+        """Read the complete document, then the exact row written by this execution."""
         reasons = EnumPrLandingWindowRefusal
         changed = self._read_again(setting)
+        if changed is reasons.ADMISSION_CHANGED:
+            return reasons.GRANT_CHANGED
         if changed is not None:
             return changed
-        grant = setting.grant
-        misfit = self._misfit(
-            command,
-            setting,
-            base_ref=grant.base_ref if grant else "",
-            ticket=grant.ticket if grant else "",
-            head_sha=command.required_head_sha(),
-        )
-        if misfit is not None:
-            return misfit
         try:
             stored = store.load(window_key)
+            row = _parse_window_row(stored.payload)
+            if stored.version != marked_version or row != marked:
+                return reasons.MARK_LOST
         except Exception:
             _log.exception("the window store cannot be read")
             return reasons.STORE_UNREADABLE
-        row = _parse_window_row(stored.payload)
-        if (
-            row is None
-            or stored.version != marked_version
-            or row.execution_id != execution
-            or row.state is not EnumPrLandingWindowState.MAY_BE_SENT
-        ):
-            return reasons.MARK_LOST
         return None
 
     def _goal_verdict(self, payload: str, command: ModelPrLandingGithubRequest) -> str:
@@ -1292,23 +1540,40 @@ class HandlerPrLandingGithubEffect:
         command: ModelPrLandingGithubRequest,
         state: ModelGithubPrStateFact,
         base_sha: str,
+        *,
+        after_mark: bool,
     ) -> tuple[ModelPrLandingWindowAdmission, int]:
         """The admission facts read now, and the workflow row version they rest on."""
-        config = load_contract_config()
-        gate = config.gate_facts
-        if gate is None:
-            raise ValueError("the admission facts have no source")
-        head = command.required_head_sha()
-        started = datetime.fromtimestamp(self._clock(), UTC)
-        read = (command.repository, command.pr_number, head, started)
-        facts = await self._gate_facts_factory(gate).read(*read)
-        stored = await self._load_landing(
-            landing_key(command.repository, command.pr_number)
-        )
-        pending = await self._command_pending(command, state)
-        now = datetime.fromtimestamp(self._clock(), UTC)
-        if stored is None or not facts.matches_read(*read):
-            raise ValueError("the admission facts do not belong to this read")
+        reasons = EnumPrLandingWindowRefusal
+        unread = reasons.POLICY_UNREAD
+        try:
+            config = load_contract_config()
+            gate = config.gate_facts
+            unread = reasons.HOLDS_UNREAD
+            if gate is None:
+                raise ValueError("the admission facts have no source")
+            head = command.required_head_sha()
+            started = datetime.fromtimestamp(self._clock(), UTC)
+            read = (command.repository, command.pr_number, head, started)
+            facts = await self._gate_facts_factory(gate).read(*read)
+            if not facts.matches_read(*read):
+                raise ValueError("the admission facts do not belong to this read")
+            unread = reasons.ROW_UNREADABLE
+            stored = await self._load_landing(
+                landing_key(command.repository, command.pr_number)
+            )
+            if stored is None or (after_mark and type(stored[1]) is not int):
+                raise ValueError("the workflow row or its version is missing")
+            unread = reasons.DISPATCH_UNREAD
+            pending = await self._command_pending(command, state)
+            dispatch_pending = pending.refusal is None
+            now = datetime.fromtimestamp(self._clock(), UTC)
+            unread = reasons.GOAL_UNREAD
+            goal = self._goal_verdict(stored[0], command)
+        except Exception:
+            if not after_mark:
+                raise
+            raise _RefusedError(self._window_refused(command, unread)) from None
         decision = decide_gate(
             facts,
             now=now,
@@ -1325,13 +1590,12 @@ class HandlerPrLandingGithubEffect:
             (p.head_sha for p in facts.lab_passes if p.ref == decision.lab_pass_ref),
             "",
         )
-        goal = self._goal_verdict(stored[0], command)
         return (
             ModelPrLandingWindowAdmission(
                 head_sha=state.head_sha,
                 base_ref=state.base_ref,
                 base_sha=base_sha,
-                dispatch_pending=pending.refusal is None,
+                dispatch_pending=dispatch_pending,
                 goal_verdict=goal,
                 holds=holds,
                 kill_switch=config.arm_policy.kill_switch,
@@ -1347,12 +1611,13 @@ class HandlerPrLandingGithubEffect:
         """Send the one squash; the merge commit only when the change is shown merged."""
         command = exchange.command
         head = command.required_head_sha()
+        request = window_merge_at_head_request(state.pr_node_id, head)
+        # The floor can still refuse without entering the transport. Once it
+        # has been entered even a lost answer with an empty sent list is uncertain.
+        exchange.refuse_under_floor(request)
         try:
-            response = await exchange.send(
-                window_merge_at_head_request(state.pr_node_id, head)
-            )
+            response = await exchange.send(request, floor_checked=True)
         except Exception:
-            # After the mark every failure is uncertain, whatever its kind.
             _log.warning("the window's merge got no usable answer", exc_info=True)
             response = None
         if response is not None:
@@ -1703,6 +1968,7 @@ def _arm_refusal(
 
 __all__: list[str] = [
     "HandlerPrLandingGithubEffect",
+    "HandlerPrLandingLastLook",
     "admission_refusal",
     "read_window_setting",
     "window_allows",

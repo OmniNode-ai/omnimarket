@@ -6,6 +6,8 @@ summary: Executable evidence for approved package-installed endpoint-only onboar
   asserts no completion status.
 is_seam_ticket: true
 interface_change: true
+delivers:
+- AC6
 interfaces_touched:
 - public_api
 requirements:
@@ -352,7 +354,8 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_setup_plugins.py tests/unit/nodes/node_onex_setup_effect/test_setup_plugin_lifecycle.py
       tests/unit/nodes/node_onex_setup_effect/test_setup_legacy_hooks.py tests/e2e/test_setup_plugin_lifecycle_cli.py
-      tests/unit/nodes/node_onex_setup_effect/test_cli_delegation.py -q --no-cov -n 0 -p no:randomly
+      tests/unit/nodes/node_onex_setup_effect/test_cli_delegation.py tests/e2e/test_setup_plugin_callback_budget.py
+      -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23413-ac7-optional-components
   description: Selected local stack and tenant endpoint registration reconcile through their owners and

@@ -10,7 +10,7 @@ summary: >-
   writing part claims the number together with the open row in one transaction, reads the gates, the actual base tip and
   the document again and sends one squash at most once. The integrated run on a lab host (AC5) stays open and is not part
   of this change.
-delivers: [AC1, AC2, AC3, AC4, AC6]
+delivers: [AC3]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events]
@@ -140,6 +140,19 @@ dod_evidence:
           uv run --frozen pytest
           tests/unit/nodes/node_pr_landing_github_effect/test_pr_landing_window_after_mark_omn_28609.py
           tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_window_after_mark_omn_28609.py -q
+        cwd: .
+  - id: dod-omn28609-final-quota-and-ownership
+    description: >-
+      Check the sending identity's quota after admission, respect a concurrent recovery and keep a lost transport
+      answer separate from a refusal before sending. Independent review of this evidence is pending.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect/test_pr_landing_window_after_mark_omn_28609.py
+          -q -k 'after_mark_quota or after_mark_send_refused or after_mark_transport_error or after_mark_winner_stays'
         cwd: .
   - id: dod-omn28609-used-once
     description: Two workers, a lost answer, a crash and a repeat give at most one request and no untrue confirmation.

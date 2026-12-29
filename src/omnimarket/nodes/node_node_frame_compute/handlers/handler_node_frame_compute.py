@@ -11,27 +11,41 @@ Compute: the decisions run in declaration order; a parameter named like an earli
 other parameter is a field of the request, and a result no later method takes is a field of the result. Reducer: one
 decision ``(state, event)`` that returns one record holding the new state; the handler keeps nothing between calls.
 Records are imported by absolute package path.
+
+A record that declares ``model_config = ConfigDict(strict=True)`` is written strict, and the field forms
+``AwareDatetime`` and ``Annotated[str, Field(min_length=N)]`` are written as declared. With the stored bodies of all
+decisions the program also writes the complete handler module, taking each import a body needs from the protocol
+source. A declared ``versioned_reducer`` writes the reducer over row, row version and event, whose ``handle`` only
+dispatches by event kind, calls the decisions and assembles the result.
+
+Every name a written file uses, quoted types at every depth included, is bound in that file, imported, or a builtin
+that the protocol does not declare; anything else is refused by name and nothing is written.
 """
 
 from __future__ import annotations
 
 import ast
+import builtins
 import keyword
 import math
 import re
+import sys
 from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from pydantic import BaseModel
 
 from omnimarket.codegen.models import ModelGeneratedFile
+from omnimarket.handlers.python_names import bound_and_read
 from omnimarket.models.model_code_job import EnumCodeNodeKind
 from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute import (
+    ModelFrameBody,
     ModelFrameEnum,
     ModelFrameField,
     ModelFrameMethod,
     ModelFrameRecord,
     ModelFrameRefusal,
+    ModelFrameVersionedReducer,
     ModelNodeFrameComputeRequest,
     ModelNodeFrameComputeResult,
     ModelNodeFrameDecision,
@@ -56,7 +70,10 @@ _RESERVED_NAMES = frozenset(
 )
 _FRAME_IMPORTS = ("__future__", "typing", "enum", "pydantic", "datetime")
 # Names the written modules bind themselves; a protocol may not declare them.
-_CARRIED_NAMES = ("BaseModel", "ConfigDict", "StrEnum", "Protocol", "datetime")
+_CARRIED_NAMES = (
+    *("BaseModel", "ConfigDict", "StrEnum", "Protocol", "datetime"),
+    "NotImplementedError",
+)
 # Where each name the frame reads by itself comes from; an import from elsewhere rebinds it.
 _ORIGINS = {
     "int": ("builtins", "int"),
@@ -71,9 +88,26 @@ _ORIGINS = {
     "StrEnum": ("enum", "StrEnum"),
     "Protocol": ("typing", "Protocol"),
 }
+# Where the names of the strict record and constrained field forms must come from.
+_FORM_ORIGINS = {
+    "Annotated": "typing",
+    "AwareDatetime": "pydantic",
+    "ConfigDict": "pydantic",
+    "Field": "pydantic",
+}
+_RULE_ROLES = (
+    "row_fault",
+    "event_fault",
+    "first_refusal",
+    "result_row",
+    "intents",
+)
+_LINE_END = r"(?<=\n)|(?<=\r)(?!\n)"
 _ONLY = "only imports, records, enums and one protocol"
 _NOT_AN_ENUM = "an enum is a StrEnum of text values"
 _BAD_DOC = "a docstring the frame cannot carry"
+_OTHER_SIGNATURE = "a decision with another signature"
+_UNPLACED = "a name the frame cannot place"
 _SPDX = (
     "# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.\n# SPDX-License-Identifier: MIT\n"
 )
@@ -517,8 +551,149 @@ def read_method(node: ast.FunctionDef, known: frozenset[str]) -> ModelFrameMetho
     )
 
 
+def record_config(
+    statements: Sequence[ast.stmt], config_is_pydantic: bool
+) -> tuple[bool, str | None]:
+    """
+    Whether a record's model_config is the one strict ConfigDict form, or None.
+    In this order: no model_config assignment, the known form, otherwise unknown.
+    """
+
+    def is_model_config_target(target: ast.expr) -> bool:
+        return isinstance(target, ast.Name) and target.id == "model_config"
+
+    def is_model_config_assignment(statement: ast.stmt) -> bool:
+        if isinstance(statement, ast.Assign):
+            return any(is_model_config_target(target) for target in statement.targets)
+        if isinstance(statement, ast.AnnAssign):
+            return is_model_config_target(statement.target)
+        return False
+
+    if not any(is_model_config_assignment(statement) for statement in statements):
+        return (False, None)
+    if not config_is_pydantic or not statements:
+        return (False, "a record config the frame does not know")
+    first = statements[0]
+    if not isinstance(first, ast.Assign) or len(first.targets) != 1:
+        return (False, "a record config the frame does not know")
+    if not is_model_config_target(first.targets[0]):
+        return (False, "a record config the frame does not know")
+    if not isinstance(first.value, ast.Call):
+        return (False, "a record config the frame does not know")
+    if (
+        not isinstance(first.value.func, ast.Name)
+        or first.value.func.id != "ConfigDict"
+    ):
+        return (False, "a record config the frame does not know")
+    if first.value.args or len(first.value.keywords) != 1:
+        return (False, "a record config the frame does not know")
+    keyword = first.value.keywords[0]
+    if keyword.arg != "strict":
+        return (False, "a record config the frame does not know")
+    if not isinstance(keyword.value, ast.Constant) or keyword.value.value is not True:
+        return (False, "a record config the frame does not know")
+    if any(is_model_config_assignment(statement) for statement in statements[1:]):
+        return (False, "a record config the frame does not know")
+    return (True, None)
+
+
+def constrained_type(
+    node: ast.expr, means: frozenset[str]
+) -> tuple[str | None, str | None]:
+    """
+    Whether an annotation is a known constrained field form, or None.
+    In this order: AwareDatetime, Annotated[str, Field(min_length=N)],
+    then an unknown Annotated subscript, then no constraint.
+    """
+    x = node
+    if (
+        isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.BitOr)
+        and isinstance(node.right, ast.Constant)
+        and node.right.value is None
+    ):
+        x = node.left
+    if isinstance(x, ast.Name) and x.id == "AwareDatetime" and "AwareDatetime" in means:
+        return (ast.unparse(node), None)
+    if (
+        isinstance(x, ast.Subscript)
+        and isinstance(x.value, ast.Name)
+        and x.value.id == "Annotated"
+        and isinstance(x.slice, ast.Tuple)
+        and len(x.slice.elts) == 2
+        and isinstance(x.slice.elts[0], ast.Name)
+        and x.slice.elts[0].id == "str"
+        and isinstance(x.slice.elts[1], ast.Call)
+        and isinstance(x.slice.elts[1].func, ast.Name)
+        and x.slice.elts[1].func.id == "Field"
+        and not x.slice.elts[1].args
+        and len(x.slice.elts[1].keywords) == 1
+        and x.slice.elts[1].keywords[0].arg == "min_length"
+        and isinstance(x.slice.elts[1].keywords[0].value, ast.Constant)
+        and type(x.slice.elts[1].keywords[0].value.value) is int
+        and x.slice.elts[1].keywords[0].value.value >= 1
+        and "Annotated" in means
+        and "Field" in means
+    ):
+        return (ast.unparse(node), None)
+    for child in ast.walk(node):
+        if (
+            isinstance(child, ast.Subscript)
+            and isinstance(child.value, ast.Name)
+            and child.value.id == "Annotated"
+        ):
+            return (None, "a constraint the frame does not know")
+    return (None, None)
+
+
+def import_table(tree: ast.Module) -> dict[str, frozenset[tuple[int, str, str, str]]]:
+    """
+    For each name the top-level imports of the source bind, the different imports that bind it, each
+    (level, module, original name, alias). An `import x` statement has the module "". An alias equal to the
+    original name is "". `from __future__` binds no name a body may use.
+    """
+    table: dict[str, set[tuple[int, str, str, str]]] = {}
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom):
+            level, module = node.level, node.module or ""
+        elif isinstance(node, ast.Import):
+            level, module = 0, ""
+        else:
+            continue
+        if module == "__future__":
+            continue
+        for alias in node.names:
+            bound = alias.asname or (
+                alias.name if module or level else alias.name.split(".")[0]
+            )
+            renamed = alias.asname or ""
+            if renamed == alias.name:
+                renamed = ""
+            table.setdefault(bound, set()).add((level, module, alias.name, renamed))
+    return {name: frozenset(found) for name, found in table.items()}
+
+
+def form_names(
+    imports: Mapping[str, frozenset[tuple[int, str, str, str]]],
+    declared: frozenset[str],
+) -> frozenset[str]:
+    """
+    Those names of the constrained forms that mean pydantic's or typing's own object: bound by that one
+    absolute import and by no class of the source.
+    """
+    return frozenset(
+        name
+        for name, module in _FORM_ORIGINS.items()
+        if name not in declared
+        and imports.get(name) == frozenset({(0, module, name, "")})
+    )
+
+
 def read_record(
-    node: ast.ClassDef, known: frozenset[str], foreign: Mapping[str, str]
+    node: ast.ClassDef,
+    known: frozenset[str],
+    foreign: Mapping[str, str],
+    means: frozenset[str] = frozenset(),
 ) -> tuple[ModelFrameRecord | None, ModelFrameRefusal | None]:
     """
     Read a record class declared beside the protocol. It uses type_text, default_text and name_refusal of this module.
@@ -560,6 +735,11 @@ def read_record(
         and isinstance(statements[0].value.value, str)
     ):
         statements = statements[1:]
+    strict, config_reason = record_config(statements, "ConfigDict" in means)
+    if config_reason is not None:
+        return refuse("model_config", config_reason)
+    if strict:
+        statements = statements[1:]
     for statement in statements:
         if not isinstance(statement, ast.AnnAssign) or not isinstance(
             statement.target, ast.Name
@@ -577,7 +757,11 @@ def read_record(
         foreign_reason = foreign_use(statement.annotation, foreign)
         if foreign_reason is not None:
             return refuse(name, foreign_reason)
-        type_name = type_text(statement.annotation, known)
+        type_name, constraint_reason = constrained_type(statement.annotation, means)
+        if constraint_reason is not None:
+            return refuse(name, constraint_reason)
+        if type_name is None:
+            type_name = type_text(statement.annotation, known)
         if type_name is None:
             return refuse(name, "a type the tables do not know")
         default = None
@@ -587,7 +771,7 @@ def read_record(
                 return refuse(name, unwritable)
             default = default_text(statement.value)
         fields.append(ModelFrameField(name=name, type=type_name, default=default))
-    return ModelFrameRecord(name=node.name, fields=tuple(fields)), None
+    return ModelFrameRecord(name=node.name, fields=tuple(fields), strict=strict), None
 
 
 def read_enum(node: ast.ClassDef) -> ModelFrameEnum | None:
@@ -841,7 +1025,9 @@ def enum_text(enum: ModelFrameEnum) -> str:
     return "\n".join(lines) + "\n"
 
 
-def class_text(name: str, fields: Sequence[ModelFrameField], doc: str) -> str:
+def class_text(
+    name: str, fields: Sequence[ModelFrameField], doc: str, strict: bool = False
+) -> str:
     """
     A frozen model class, ending in one newline:
         class Name(BaseModel):
@@ -852,13 +1038,21 @@ def class_text(name: str, fields: Sequence[ModelFrameField], doc: str) -> str:
             a: int
             b: str = "x"
     A field whose default is not None is written `name: type = default` (the default is already source text).
+    A strict record also refuses a value of another type and revalidates a built instance of itself.
     """
     lines = [
         f"class {name}(BaseModel):",
         f'    """{doc}"""',
         "",
-        '    model_config = ConfigDict(frozen=True, extra="forbid")',
     ]
+    if strict:
+        lines.append("    model_config = ConfigDict(")
+        lines.append(
+            '        frozen=True, extra="forbid", strict=True, revalidate_instances="always"'
+        )
+        lines.append("    )")
+    else:
+        lines.append('    model_config = ConfigDict(frozen=True, extra="forbid")')
     if fields:
         lines.append("")
         for field in fields:
@@ -869,7 +1063,7 @@ def class_text(name: str, fields: Sequence[ModelFrameField], doc: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def models_header(body: str) -> str:
+def models_header(body: str, forms: frozenset[str] = frozenset()) -> str:
     """
     The import block of the generated models module for the class text `body`, ending in one newline:
         from __future__ import annotations
@@ -879,8 +1073,9 @@ def models_header(body: str) -> str:
 
         from pydantic import BaseModel, ConfigDict
     The datetime line only when `body` uses datetime as a whole word (use re with word boundaries); the StrEnum line
-    only when `body` holds "(StrEnum)". With neither, there is exactly one empty line between the __future__ line and
-    the pydantic line. Never two empty lines in a row.
+    only when `body` holds "(StrEnum)". `forms` are the names of the constrained field forms the records use. With
+    neither, there is exactly one empty line between the __future__ line and the pydantic line. Never two empty lines
+    in a row.
     """
     lines = ["from __future__ import annotations", ""]
     optional = []
@@ -888,11 +1083,20 @@ def models_header(body: str) -> str:
         optional.append("from datetime import datetime")
     if "(StrEnum)" in body:
         optional.append("from enum import StrEnum")
+    if "Annotated" in forms:
+        optional.append("from typing import Annotated")
     if optional:
         lines.extend(optional)
         lines.append("")
-    lines.append("from pydantic import BaseModel, ConfigDict")
+    pydantic_names = sorted({"BaseModel", "ConfigDict", *forms} - {"Annotated"})
+    lines.append(f"from pydantic import {', '.join(pydantic_names)}")
     return "\n".join(lines) + "\n"
+
+
+def listed_import_text(module: str, names: Sequence[str]) -> str:
+    """One `from` import with the names in the given order, one per line with a trailing comma."""
+    lines = "".join(f"    {name},\n" for name in names)
+    return f"from {module} import (\n{lines})\n"
 
 
 def records_import_text(module: str, names: Sequence[str]) -> str:
@@ -906,10 +1110,7 @@ def records_import_text(module: str, names: Sequence[str]) -> str:
     With no names: the empty string.
     """
     unique = sorted(set(names))
-    if not unique:
-        return ""
-    lines = "".join(f"    {name},\n" for name in unique)
-    return f"from {module} import (\n{lines})\n"
+    return listed_import_text(module, unique) if unique else ""
 
 
 def compute_handle_text(
@@ -1006,6 +1207,613 @@ def reducer_handle_text(class_name: str, request: str, method: ModelFrameMethod)
     return "\n".join(lines) + "\n"
 
 
+def used_forms(
+    records: Sequence[ModelFrameRecord], means: frozenset[str]
+) -> frozenset[str]:
+    """The names of the constrained forms the written records use."""
+    types = [field.type for record in records for field in record.fields]
+    used: set[str] = set()
+    if "AwareDatetime" in means and any(
+        text.split(" |")[0] == "AwareDatetime" for text in types
+    ):
+        used.add("AwareDatetime")
+    if any(text.startswith("Annotated[") for text in types):
+        used.update(("Annotated", "Field"))
+    return frozenset(used)
+
+
+def kind_coverage(
+    members: Sequence[tuple[str, str]], steps: Mapping[str, str]
+) -> tuple[str, str, str] | None:
+    """
+    Why a reducer does not cover every event kind, or None. In this order:
+    a kind without a decision, then a decision for no kind.
+    """
+    for _name, text in members:
+        if text not in steps:
+            return ("", text, "a kind without a decision")
+    texts = {text for _name, text in members}
+    for key, method in steps.items():
+        if key not in texts:
+            return (method, key, "a decision for no kind")
+    return None
+
+
+def signature_matches(
+    method: ModelFrameMethod, parameters: Sequence[tuple[str, str]], returns: str
+) -> bool:
+    """True when the method takes exactly these positional parameters without defaults and returns `returns`."""
+    actual = [(p.name, p.type, p.default, p.keyword_only) for p in method.parameters]
+    wanted = [(name, kind, None, False) for name, kind in parameters]
+    return actual == wanted and method.returns == returns
+
+
+def versioned_reducer_refusal(
+    spec: ModelFrameVersionedReducer,
+    methods: Sequence[ModelFrameMethod],
+    records: Sequence[ModelFrameRecord],
+    enums: Sequence[ModelFrameEnum],
+) -> ModelFrameRefusal | None:
+    """
+    Why the protocol cannot be the reducer over row, row version and event, or None. Every rule is a method the
+    request names; the program declares no condition of its own.
+    """
+    by_method = {method.name: method for method in methods}
+    by_record = {record.name: record for record in records}
+    enum_names = {enum.name: enum for enum in enums}
+
+    def refuse(method: str, parameter: str, reason: str) -> ModelFrameRefusal:
+        return ModelFrameRefusal(method=method, parameter=parameter, reason=reason)
+
+    roles = {role: str(getattr(spec, role)) for role in _RULE_ROLES}
+    for role, name in roles.items():
+        if not name:
+            return refuse("", role, "no decision for this rule")
+    for role, name in roles.items():
+        if name not in by_method:
+            return refuse(name, role, "no such method")
+    for name in spec.steps.values():
+        if name not in by_method:
+            return refuse(name, "steps", "no such method")
+
+    result = by_record.get(spec.result_record)
+    if result is None:
+        return refuse("", "result_record", "no such record")
+    held = {field.name: field.type for field in result.fields}
+    row, intents, reason = (held.get(name, "") for name in ("row", "intents", "reason"))
+    intent = intents.removeprefix("tuple[").removesuffix(", ...]")
+    if (
+        set(held) != {"row", "intents", "reason"}
+        or row not in by_record
+        or reason not in enum_names
+        or intents != f"tuple[{intent}, ...]"
+        or intent not in by_record
+    ):
+        return refuse(result.name, "", "a result holds row, intents and reason")
+
+    taken = by_method[roles["event_fault"]].parameters
+    event = by_record.get(taken[0].type) if len(taken) == 1 else None
+    if event is None:
+        return refuse(roles["event_fault"], "event_fault", _OTHER_SIGNATURE)
+    kind = next((f.type for f in event.fields if f.name == "kind"), "")
+    if kind not in enum_names:
+        return refuse(event.name, "kind", "an event declares its kind")
+    gap = kind_coverage(enum_names[kind].members, spec.steps)
+    if gap is not None:
+        return refuse(*gap)
+
+    optional = f"{reason} | None"
+    expected: dict[str, tuple[list[tuple[str, str]], str]] = {
+        "row_fault": ([("row", row)], optional),
+        "event_fault": ([("event", event.name)], optional),
+        "first_refusal": (
+            [("row_fault", optional), ("event_fault", optional)],
+            optional,
+        ),
+        "result_row": ([("row", row), ("stepped", row), ("reason", reason)], row),
+        "intents": (
+            [
+                ("row", row),
+                ("row_version", "str"),
+                ("event", event.name),
+                ("after", row),
+                ("reason", reason),
+            ],
+            intents,
+        ),
+    }
+    for role, (parameters, returns) in expected.items():
+        if not signature_matches(by_method[roles[role]], parameters, returns):
+            return refuse(roles[role], role, _OTHER_SIGNATURE)
+
+    step_names = [spec.steps[text] for _, text in enum_names[kind].members]
+    step = by_record.get(by_method[step_names[0]].returns)
+    if step is not None and {f.name: f.type for f in step.fields} != {
+        "row": row,
+        "reason": reason,
+    }:
+        return refuse(step.name, "", "a step holds row and reason")
+    for name in step_names:
+        if step is None or not signature_matches(
+            by_method[name], [("row", row), ("event", event.name)], step.name
+        ):
+            return refuse(name, "steps", _OTHER_SIGNATURE)
+
+    ruled = {*roles.values(), *spec.steps.values()}
+    for method in methods:
+        if method.name not in ruled:
+            return refuse(method.name, "", "a method without a rule")
+    return None
+
+
+def versioned_handle_text(
+    class_name: str,
+    request: str,
+    spec: ModelFrameVersionedReducer,
+    methods: Sequence[ModelFrameMethod],
+    records: Sequence[ModelFrameRecord],
+    enums: Sequence[ModelFrameEnum],
+) -> str:
+    """
+    The handler class of the reducer over row, row version and event, for a protocol that
+    versioned_reducer_refusal accepted. `handle` calls the decisions, dispatches by the event's kind and assembles
+    the result; it compares nothing but `is not None`.
+    """
+    result = next(r for r in records if r.name == spec.result_record)
+    event_name = (
+        next(m for m in methods if m.name == spec.event_fault).parameters[0].type
+    )
+    event = next(r for r in records if r.name == event_name)
+    kind = next(f.type for f in event.fields if f.name == "kind")
+    members = next(e for e in enums if e.name == kind).members
+    step = next(m for m in methods if m.name == spec.steps[members[0][1]]).returns
+
+    def call(indent: str, target: str, name: str, *pairs: tuple[str, str]) -> list[str]:
+        return [
+            f"{indent}{target} = {name}(",
+            *(f"{indent}    {key}={value}," for key, value in pairs),
+            f"{indent})",
+        ]
+
+    lines = [
+        f"class {class_name}:",
+        '    """Handler of the node; it keeps nothing between calls."""',
+        "",
+        "    def handle(",
+        "        self,",
+        f"        request: {request},",
+        f"    ) -> {result.name}:",
+        *call("        ", "row_fault_value", spec.row_fault, ("row", "request.row")),
+        *call(
+            "        ",
+            "event_fault_value",
+            spec.event_fault,
+            ("event", "request.event"),
+        ),
+        *call(
+            "        ",
+            "refusal_value",
+            spec.first_refusal,
+            ("row_fault", "row_fault_value"),
+            ("event_fault", "event_fault_value"),
+        ),
+        "        if refusal_value is not None:",
+        *call(
+            "            ",
+            "step_value",
+            step,
+            ("row", "request.row"),
+            ("reason", "refusal_value"),
+        ),
+        "        else:",
+        "            match request.event.kind:",
+    ]
+    seen: set[str] = set()
+    for member, text in members:
+        if text in seen:
+            continue
+        seen.add(text)
+        lines.append(f"                case {kind}.{member}:")
+        lines.extend(
+            call(
+                "                    ",
+                "step_value",
+                spec.steps[text],
+                ("row", "request.row"),
+                ("event", "request.event"),
+            )
+        )
+    lines.extend(
+        call(
+            "        ",
+            "after_value",
+            spec.result_row,
+            ("row", "request.row"),
+            ("stepped", "step_value.row"),
+            ("reason", "step_value.reason"),
+        )
+    )
+    lines.extend(
+        call(
+            "        ",
+            "intents_value",
+            spec.intents,
+            ("row", "request.row"),
+            ("row_version", "request.row_version"),
+            ("event", "request.event"),
+            ("after", "after_value"),
+            ("reason", "step_value.reason"),
+        )
+    )
+    lines.extend(
+        [
+            f"        return {result.name}(",
+            "            row=after_value,",
+            "            intents=intents_value,",
+            "            reason=step_value.reason,",
+            "        )",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def name_source(
+    name: str,
+    written: frozenset[str],
+    decisions: frozenset[str],
+    imports: Mapping[str, frozenset[tuple[int, str, str, str]]],
+) -> tuple[str, str | None]:
+    """
+    Where a name read by a handler comes from, or why it cannot be placed.
+    In this order: two meanings, no meaning, written, decisions, import.
+    """
+    name_imports = imports.get(name, frozenset())
+    meanings = len(name_imports) + (1 if name in written or name in decisions else 0)
+    if meanings > 1:
+        return ("", "a name with two meanings")
+    if meanings == 0:
+        return ("", _UNPLACED)
+    if name in written:
+        return ("models", None)
+    if name in decisions:
+        return ("decision", None)
+    level = next(iter(name_imports))[0]
+    if level > 0:
+        return ("", "a relative import")
+    return ("import", None)
+
+
+def body_form_refusal(
+    source: str, name: str, parameters: Sequence[tuple[str, str, bool]], returns: str
+) -> str | None:
+    """
+    Why a stored body is not exactly the decision function, or None.
+    """
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return "a body that does not parse"
+    if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
+        return "a body is one function named like its decision"
+    node = tree.body[0]
+    if node.name != name:
+        return "a body is one function named like its decision"
+    if node.decorator_list:
+        return "a body with another signature"
+    lines = re.split(_LINE_END, source)
+    outside = lines[: node.lineno - 1] + lines[node.end_lineno :]
+    if any(line.strip() for line in outside):
+        return "a body is one function named like its decision"
+    args = node.args
+    if (
+        args.posonlyargs
+        or args.vararg
+        or args.kwarg
+        or args.defaults
+        or node.type_params
+    ):
+        return "a body with another signature"
+    if any(default is not None for default in args.kw_defaults):
+        return "a body with another signature"
+    actual = []
+    for arg in args.args:
+        actual.append(
+            (
+                arg.arg,
+                ast.unparse(arg.annotation) if arg.annotation is not None else "",
+                False,
+            )
+        )
+    for arg in args.kwonlyargs:
+        actual.append(
+            (
+                arg.arg,
+                ast.unparse(arg.annotation) if arg.annotation is not None else "",
+                True,
+            )
+        )
+    if actual != list(parameters):
+        return "a body with another signature"
+    if (ast.unparse(node.returns) if node.returns is not None else "") != returns:
+        return "a body with another signature"
+    if any(isinstance(child, (ast.Import, ast.ImportFrom)) for child in ast.walk(node)):
+        return "a body that imports"
+    return None
+
+
+def body_text(source: str) -> str:
+    """The function of an accepted body, from its `def` line to its last line, unchanged, ending in a newline."""
+    function = ast.parse(source).body[0]
+    lines = re.split(_LINE_END, source)
+    return (
+        "".join(lines[function.lineno - 1 : function.end_lineno]).rstrip("\r\n") + "\n"
+    )
+
+
+def meant(node: ast.expr, forms: Mapping[str, str]) -> str:
+    """The dotted name an expression stands for, through the imports of the protocol; "" for any other expression."""
+    if isinstance(node, ast.Attribute):
+        return f"{meant(node.value, forms)}.{node.attr}"
+    return forms.get(node.id, node.id) if isinstance(node, ast.Name) else ""
+
+
+def quoted_names(
+    node: ast.AST, forms: Mapping[str, str], quoted: bool = False
+) -> set[str]:
+    """
+    The names written inside a text that stands where a type is written, at every depth, in the type expression
+    `node`. The values of a Literal and the notes of an Annotated are not types.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        try:
+            parsed = ast.parse(node.value, mode="eval")
+        except (SyntaxError, ValueError):
+            return set()
+        return quoted_names(parsed.body, forms, True)
+    if isinstance(node, ast.Name):
+        return {node.id} if quoted else set()
+    children = list(ast.iter_child_nodes(node))
+    if isinstance(node, ast.Subscript):
+        form = meant(node.value, forms).rpartition(".")[2]
+        if form == "Literal":
+            children = [node.value]
+        elif form == "Annotated" and isinstance(node.slice, ast.Tuple):
+            children = [node.value, *node.slice.elts[:1]]
+    return set().union(*(quoted_names(child, forms, quoted) for child in children))
+
+
+def names_read(
+    source: str, imports: Mapping[str, frozenset[tuple[int, str, str, str]]]
+) -> list[str] | None:
+    """
+    The names a piece of written Python reads and does not bind itself, also those quoted in an annotation or in the
+    type of a typing.cast, ordered by the first place they stand in the source. None when the compiler's symbol
+    tables refuse the source.
+    """
+    found = bound_and_read(source)
+    if found is None:
+        return None
+    forms = {
+        bound: ".".join(filter(None, (module, name)))
+        for bound, entries in imports.items()
+        for _, module, name, _ in entries
+    }
+    places: dict[str, tuple[int, int]] = {}
+    quoted: set[str] = set()
+    local: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ClassDef):
+            local.add(node.name)
+        if isinstance(node, ast.Name):
+            place = (node.lineno, node.col_offset)
+            places[node.id] = min(place, places.get(node.id, place))
+        written: ast.expr | None = None
+        if isinstance(node, ast.AnnAssign | ast.arg):
+            written = node.annotation
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            written = node.returns
+        elif isinstance(node, ast.Call) and meant(node.func, forms) == "typing.cast":
+            written = next(iter(node.args), None)
+        if written is not None:
+            for name in quoted_names(written, forms):
+                quoted.add(name)
+                place = (written.lineno, written.col_offset)
+                places[name] = min(place, places.get(name, place))
+    read = {
+        name
+        for name in found[1] | (quoted - local)
+        if not (name.startswith("__") and name.endswith("__"))
+    }
+    return sorted(read, key=lambda name: (places.get(name, (0, 0)), name))
+
+
+def unplaced_name(
+    files: Sequence[tuple[str, str]],
+    declared: frozenset[str],
+    imports: Mapping[str, frozenset[tuple[int, str, str, str]]],
+) -> str | None:
+    """
+    The first name a written file uses that it neither binds nor may take from the language, or None. A name the
+    protocol declares is never taken from the language. The files are read as written, their annotations included.
+    """
+    for _, content in files:
+        code = content.replace("from __future__ import annotations\n", "", 1)
+        bound = (bound_and_read(code) or (set(), set()))[0]
+        for name in names_read(code, imports) or []:
+            if name not in bound and (name in declared or not hasattr(builtins, name)):
+                return name
+    return None
+
+
+def import_key(name: str) -> tuple[int, list[tuple[int, str]], str]:
+    """The place of one imported name among others, as ruff orders them: constants, then classes, then the rest."""
+    if len(name) > 1 and name.isupper():
+        rank = 0
+    elif name[:1].isupper():
+        rank = 1
+    else:
+        rank = 2
+    return rank, natural_key(name), name
+
+
+def natural_key(text: str) -> list[tuple[int, str]]:
+    """Order text case-insensitively with each run of digits compared as a number."""
+    return [
+        (int(part), "") if part.isdigit() else (-1, part)
+        for part in re.split(r"(\d+)", text.lower())
+    ]
+
+
+def import_block(
+    imports: Mapping[str, tuple[int, str, str, str]],
+    models_module: str,
+    models: Sequence[str],
+) -> str:
+    """
+    The import statements of the complete module after the `__future__` line, each `from` import one name per line
+    so that the formatter keeps it at any length, in ruff's order: the standard
+    library, then other packages, then the package the models lie under. `imports` maps each bound name to the one
+    import of the source that binds it; `models` are the names taken from the written models module.
+    """
+    first_party = models_module.split(".")[0]
+
+    def section(module: str) -> int:
+        top = module.split(".")[0]
+        if top == first_party:
+            return 2
+        return 0 if top in sys.stdlib_module_names else 1
+
+    # The key: section, `import` before `from`, module order, module, order of the first name.
+    statements: list[
+        tuple[
+            tuple[
+                int,
+                int,
+                list[tuple[int, str]],
+                str,
+                tuple[int, list[tuple[int, str]], str],
+            ],
+            str,
+        ]
+    ] = []
+    grouped: dict[str, list[str]] = {}
+    for _, module, name, alias in imports.values():
+        if not module:
+            text = f"import {name} as {alias}" if alias else f"import {name}"
+            key = (section(name), 0, natural_key(name), name, import_key(alias))
+            statements.append((key, f"{text}\n"))
+        elif alias:
+            key = (section(module), 1, natural_key(module), module, import_key(name))
+            statements.append((key, f"from {module} import {name} as {alias}\n"))
+        else:
+            grouped.setdefault(module, []).append(name)
+    for module, names in grouped.items():
+        ordered = sorted(names, key=import_key)
+        text = listed_import_text(module, ordered)
+        key = (section(module), 1, natural_key(module), module, import_key(ordered[0]))
+        statements.append((key, text))
+    if models:
+        ordered = sorted(models, key=import_key)
+        key = (2, 1, natural_key(models_module), models_module, import_key(ordered[0]))
+        statements.append((key, listed_import_text(models_module, ordered)))
+    statements.sort()
+    blocks = (
+        "".join(text for key, text in statements if key[0] == number)
+        for number in range(3)
+    )
+    return "\n".join(block for block in blocks if block)
+
+
+def complete_module(
+    bodies: Sequence[ModelFrameBody],
+    methods: Sequence[ModelFrameMethod],
+    written: frozenset[str],
+    imports: Mapping[str, frozenset[tuple[int, str, str, str]]],
+    models_module: str,
+    handler_name: str,
+    handler_class: str,
+    stem: str,
+) -> tuple[str, ModelFrameRefusal | None]:
+    """
+    The handler module with every stored body in place of its decision, or the first fault of the bodies. `written`
+    are the classes of the written models module.
+    """
+
+    def refuse(
+        method: str, reason: str, parameter: str = ""
+    ) -> tuple[str, ModelFrameRefusal]:
+        return "", ModelFrameRefusal(method=method, parameter=parameter, reason=reason)
+
+    decisions = frozenset(method.name for method in methods)
+    given: dict[str, str] = {}
+    for body in bodies:
+        if body.name in given:
+            return refuse(body.name, "two bodies for one decision")
+        if body.name not in decisions:
+            return refuse(body.name, "a body for no decision")
+        given[body.name] = body.source
+    for method in methods:
+        if method.name not in given:
+            return refuse(method.name, "a decision without a body")
+        fault = body_form_refusal(
+            given[method.name],
+            method.name,
+            [(p.name, p.type, p.keyword_only) for p in method.parameters],
+            method.returns,
+        )
+        if fault is not None:
+            return refuse(method.name, fault)
+
+    table = dict(imports)
+    signature_types = [
+        text for m in methods for text in (m.returns, *(p.type for p in m.parameters))
+    ]
+    if any(re.search(r"\bdatetime\b", text) for text in signature_types):
+        # The frame brings `datetime` for a signature that names it.
+        supplied = frozenset({(0, "datetime", "datetime", "")})
+        table["datetime"] = table.get("datetime", frozenset()) | supplied
+
+    taken: dict[str, tuple[int, str, str, str]] = {}
+    models: set[str] = {
+        node.id
+        for node in ast.walk(ast.parse(handler_class))
+        if isinstance(node, ast.Name) and node.id in written
+    }
+    for method in methods:
+        names = names_read(given[method.name], table)
+        if names is None:
+            return refuse(method.name, "a body that does not parse")
+        for name in names:
+            found = table.get(name, frozenset())
+            from_builtins = all(entry[1] == "builtins" for entry in found)
+            if hasattr(builtins, name) and from_builtins and name not in written:
+                continue
+            source, reason = name_source(name, written, decisions, table)
+            if reason is None and source == "import" and name == handler_name:
+                reason = "a name with two meanings"
+            if reason is not None:
+                return refuse(method.name, reason, name)
+            if source == "models":
+                models.add(name)
+            elif source == "import":
+                taken[name] = next(iter(found))
+
+    block = import_block(taken, models_module, sorted(models))
+    code = "\n\n".join(
+        (handler_class, *(body_text(given[method.name]) for method in methods))
+    )
+    return (
+        f"{_SPDX}"
+        f'"""Handler of node_{stem}."""\n'
+        "\n"
+        "from __future__ import annotations\n"
+        "\n"
+        f"{block}"
+        "\n\n"
+        f"{code}"
+    ), None
+
+
 def _refused(*refusals: ModelFrameRefusal) -> ModelNodeFrameComputeResult:
     """A refused protocol: the refusals and no output at all."""
     return ModelNodeFrameComputeResult(refusals=refusals)
@@ -1020,6 +1828,14 @@ class HandlerNodeFrameCompute:
     def handle(
         self, request: ModelNodeFrameComputeRequest
     ) -> ModelNodeFrameComputeResult:
+        versioned = request.versioned_reducer
+        if versioned is not None and request.node_kind is not EnumCodeNodeKind.REDUCER:
+            return _refused(
+                ModelFrameRefusal(
+                    parameter="versioned_reducer",
+                    reason="a versioned reducer is of the kind reducer",
+                )
+            )
         refusal = kind_refusal(request.node_kind)
         if refusal is not None:
             return _refused(refusal)
@@ -1040,6 +1856,9 @@ class HandlerNodeFrameCompute:
         known: set[str] = set()
         protocol: ast.ClassDef | None = None
         foreign: dict[str, str] = {}
+        imports = import_table(tree)
+        declared = frozenset(n.name for n in tree.body if isinstance(n, ast.ClassDef))
+        means = form_names(imports, declared)
         for node in tree.body[1 if ast.get_docstring(tree) else 0 :]:
             if isinstance(node, ast.Import | ast.ImportFrom):
                 # An import is refused where its name is used; only a star import hides which names it takes.
@@ -1087,7 +1906,7 @@ class HandlerNodeFrameCompute:
                     )
                 enums.append(enum)
             else:
-                record, refusal = read_record(node, frozenset(known), foreign)
+                record, refusal = read_record(node, frozenset(known), foreign, means)
                 if refusal is not None or record is None:
                     return _refused(refusal or ModelFrameRefusal(reason=_ONLY))
                 records.append(record)
@@ -1142,7 +1961,27 @@ class HandlerNodeFrameCompute:
             )
 
         outputs: tuple[ModelFrameField, ...] = ()
-        if request.node_kind is EnumCodeNodeKind.REDUCER:
+        inputs: Sequence[ModelFrameField]
+        if versioned is not None:
+            refusal = versioned_reducer_refusal(versioned, methods, records, enums)
+            if refusal is not None:
+                return _refused(refusal)
+            event_name = (
+                next(m for m in methods if m.name == versioned.event_fault)
+                .parameters[0]
+                .type
+            )
+            result_record = next(
+                r for r in records if r.name == versioned.result_record
+            )
+            row_type = next(f.type for f in result_record.fields if f.name == "row")
+            inputs = (
+                ModelFrameField(name="row", type=row_type),
+                ModelFrameField(name="row_version", type="str"),
+                ModelFrameField(name="event", type=event_name),
+            )
+            result_name = result_record.name
+        elif request.node_kind is EnumCodeNodeKind.REDUCER:
             refusal = reducer_refusal(methods, records)
             if refusal is not None:
                 return _refused(refusal)
@@ -1160,7 +1999,9 @@ class HandlerNodeFrameCompute:
         handler_module = f"{request.package_root}.{package}.handlers.handler_{stem}"
         classes = [enum_text(enum) for enum in enums]
         classes += [
-            class_text(record.name, record.fields, "A record of the protocol.")
+            class_text(
+                record.name, record.fields, "A record of the protocol.", record.strict
+            )
             for record in records
         ]
         classes.append(
@@ -1171,10 +2012,13 @@ class HandlerNodeFrameCompute:
                 class_text(result_model, outputs, "The declared output of the node.")
             )
         body = "\n\n".join(classes)
-        models_source = (
-            f'{_SPDX}"""Models of {package}."""\n\n{models_header(body)}\n\n{body}'
-        )
-        if request.node_kind is EnumCodeNodeKind.REDUCER:
+        header = models_header(body, used_forms(records, means))
+        models_source = f'{_SPDX}"""Models of {package}."""\n\n{header}\n\n{body}'
+        if versioned is not None:
+            handler_class = versioned_handle_text(
+                handler_name, request_model, versioned, methods, records, enums
+            )
+        elif request.node_kind is EnumCodeNodeKind.REDUCER:
             handler_class = reducer_handle_text(handler_name, request_model, methods[0])
         else:
             handler_class = compute_handle_text(
@@ -1221,7 +2065,39 @@ class HandlerNodeFrameCompute:
             (f"{package}/models/__init__.py", f'{_SPDX}"""Models."""\n'),
             (models_path, models_source),
         )
+        complete: tuple[tuple[str, str], ...] = ()
+        if request.bodies:
+            written = {*known, request_model}
+            if request.node_kind is EnumCodeNodeKind.COMPUTE:
+                written.add(result_model)
+            module, refusal = complete_module(
+                request.bodies,
+                methods,
+                frozenset(written),
+                imports,
+                models_module,
+                handler_name,
+                handler_class,
+                stem,
+            )
+            if refusal is not None:
+                return _refused(refusal)
+            complete = tuple(
+                (path, module if path == handler_path else content)
+                for path, content in files
+            )
+        missing = unplaced_name(
+            (*files, *complete),
+            frozenset({*known, request_model, result_model}),
+            imports,
+        )
+        if missing is not None:
+            return _refused(ModelFrameRefusal(parameter=missing, reason=_UNPLACED))
         return ModelNodeFrameComputeResult(
+            complete_files=tuple(
+                ModelGeneratedFile(relative_path=path, content=content)
+                for path, content in complete
+            ),
             files=tuple(
                 ModelGeneratedFile(relative_path=path, content=content)
                 for path, content in files

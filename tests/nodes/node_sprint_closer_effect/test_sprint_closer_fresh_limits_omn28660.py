@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager
@@ -29,6 +30,12 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
 from omnimarket.nodes.node_sprint_closer_effect.handlers import (
     sprint_closer_sources,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_ticket_choice import (
+    HandlerSprintCloserTicketChoice,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_ticket_list_read import (
+    HandlerSprintCloserTicketListRead,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     BusTicketCall,
     DodVerifyCall,
@@ -43,6 +50,21 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     ModelSprintCloserTicketList,
 )
 from tests.helpers.operating_limits import CLOSER_LIMITS, limits
+from tests.nodes.node_linear_snapshot_effect.test_rate_limit_backoff import (
+    Clock,
+)
+from tests.nodes.node_linear_snapshot_effect.test_rate_limit_backoff import (
+    Script as ListScript,
+)
+from tests.nodes.node_linear_snapshot_effect.test_rate_limit_backoff import (
+    node as list_node,
+)
+from tests.nodes.node_linear_snapshot_effect.test_rate_limit_backoff import (
+    page as list_page,
+)
+from tests.nodes.node_linear_snapshot_effect.test_rate_limit_backoff import (
+    run as write_ticket_list,
+)
 from tests.nodes.node_sprint_closer_effect.closer_seam import (
     AllowingCloseout,
     approval_of,
@@ -451,7 +473,7 @@ def test_run_start_reads_store_fresh_only_at_a_start_not_on_the_other_paths(
     bus.store(B)
     sources.run_ticket(PLAN, "OMN-1")
     sources.run_ticket(PLAN, "OMN-2")
-    sources.list_ticket_ids(PLAN)
+    sources.list_tickets(PLAN)
     assert bus.listens == 1
     assert Dod.seen[0][0] == A["verify_timeout_s"]
 
@@ -486,7 +508,7 @@ def test_run_keeps_its_own_limits_while_another_run_starts(
     assert cast(Any, sources.limits).batch_width == B["batch_width"]
 
 
-def test_run_lists_with_its_own_limits_and_publishes_no_width(
+def test_run_lists_with_no_ticket_call_and_publishes_no_width(
     bus: Bus, linear: LinearBus, tmp_path: Path
 ) -> None:
     bus.store(A)
@@ -496,9 +518,10 @@ def test_run_lists_with_its_own_limits_and_publishes_no_width(
     started(sources)
     linear.calls.clear()
 
-    sources.list_ticket_ids(plan_a)
+    sources.list_tickets(plan_a)
 
-    assert linear.timeouts("list_open") == [A["ticket_call_timeout_s"]]
+    # The list step reads the hourly list, not a project: no ticket call, and a run's width stays the latest start's.
+    assert linear.calls == []
     assert cast(Any, sources.limits).batch_width == B["batch_width"]
 
 
@@ -613,3 +636,36 @@ def test_run_activities_share_the_comment_file_lock(
 
     stored = json.loads((tmp_path / sprint_closer_sources.STATE_FILE).read_text())
     assert sorted(stored) == ["OMN-1", "OMN-2"]
+
+
+LIST_SETTING = "sprint_closer_ticket_list"
+
+
+def test_ticket_list_unread_until_the_age_stored_after_the_worker_started_is_read(
+    bus: Bus, linear: LinearBus, tmp_path: Path
+) -> None:
+    """The age of the hourly list is read at each run from the store the limits are read from (OMN-28333)."""
+    folder = tmp_path / "plans"
+    path = Path(
+        write_ticket_list(
+            folder, ListScript(list_page([list_node(1)])), Clock(datetime.now(UTC))
+        ).path
+    )
+    read_ten_minutes_ago = datetime.now(UTC).timestamp() - 600
+    os.utime(path, (read_ten_minutes_ago, read_ten_minutes_ago))
+    bus.store(A)
+    sources = closer(
+        tmp_path,
+        ticket_list_dir=str(folder),
+        ticket_list=HandlerSprintCloserTicketListRead(),
+        ticket_choice=HandlerSprintCloserTicketChoice(),
+    )
+
+    assert "ticket_list_max_age_s" in (listed(sources).list_unread or "")
+
+    bus.records[LIST_SETTING] = {"ticket_list_max_age_s": 3600}
+    answered = listed(sources)
+    assert (answered.list_unread, answered.listed) == (None, 1)
+
+    bus.records[LIST_SETTING] = {"ticket_list_max_age_s": 60}
+    assert "stale" in (listed(sources).list_unread or "")
