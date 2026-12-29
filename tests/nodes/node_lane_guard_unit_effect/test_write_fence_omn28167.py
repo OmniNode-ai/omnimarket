@@ -366,6 +366,26 @@ def test_a_write_to_an_unnamed_memory_file_is_not_named(lab: Lab) -> None:
     assert record is None, record
 
 
+def test_a_trailing_slash_is_not_part_of_the_name(lab: Lab) -> None:
+    lab.fenced_host()
+    script = '"$PYTHON" -c \'import os; os.mkdir(os.environ["OUT"] + "/new/")\''
+    _done, record = lab.guard(_bash(lab, script))
+
+    assert record is not None
+    assert record.refused_writes == (str(lab.outside / "new"),)
+
+
+def test_links_that_go_in_a_circle_outside_are_not_named(lab: Lab) -> None:
+    (lab.outside / "a").symlink_to("b")
+    (lab.outside / "b").symlink_to("a")
+    lab.fenced_host()
+    done, record = lab.guard(_bash(lab, 'echo x > "$OUT/a"'))
+
+    assert done.returncode != 0, done.stderr
+    assert record is not None, done.stderr
+    assert record.refused_writes == ()
+
+
 async def test_the_settings_command_stores_the_row_the_guard_fences_with(
     lab: Lab,
 ) -> None:
