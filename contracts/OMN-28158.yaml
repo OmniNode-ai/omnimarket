@@ -12,6 +12,14 @@ delivers: ["AC5", "AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28158-served-handler-bound:
+      - label: AC6
+        criterion_hash: "sha256:60f44d9849c6bcd50c551fa12ef56d63757ff1689f609034ed0049dc83abbe7c"
+        proposed_by: "lane=q-probebound28158-0930"
+        accepted_by: "lane=q-rd9502-2105"
+        accepted_at: "2026-12-28T22:48:52Z"
 requirements:
   - id: "req-omn28158-real-terminal-and-injected-address"
     statement: >-
