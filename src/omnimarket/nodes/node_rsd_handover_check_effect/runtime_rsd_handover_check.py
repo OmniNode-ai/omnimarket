@@ -119,7 +119,8 @@ def build_request(
 
 
 def _cannot_check(why: str) -> int:
-    sys.stdout.write(f"RSD-HANDOVER CANNOT-CHECK why={' '.join(why.split())}\n")
+    said = " ".join(why.split())
+    sys.stdout.write(f"RSD-HANDOVER CANNOT-CHECK why={said} owed=not-selected\n")
     return _EXIT_CODES[EnumHandoverVerdict.CANNOT_CHECK]
 
 

@@ -24,12 +24,12 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatchcase
 from functools import partial
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, TypeGuard
 from uuid import uuid4
 
 import yaml
@@ -93,6 +93,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_c
     EnumHandoverVerdict,
     ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
+    ModelRsdOwedTest,
     ModelRsdRepositoryChecks,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_recorded_contract_read import (
@@ -134,7 +135,7 @@ from omnimarket.occ_contract_pin import canonical_ac_label
 # A part's name, its run and what it selects: a pass is remembered for exactly these.
 Part = tuple[str, Callable[[], list[Red]], Sequence[str]]
 # What the selection and the judging of a part mean; another one takes no earlier pass over.
-_SELECTION_VERSION = "selection-3"
+_SELECTION_VERSION = "selection-4"
 _NODES = "omnimarket.nodes."
 _RECORDED_READ_MODULE = (
     f"{_NODES}node_rsd_handover_check_effect.runtime_rsd_recorded_contract_read"
@@ -200,23 +201,70 @@ def recorded_seconds(root: Path, uncompleted: list[str]) -> dict[str, float]:
 
 
 def always_run(root: Path, changed: Sequence[str], uncompleted: list[str]) -> set[str]:
-    """The paths the selector's map runs for every change, and those a changed path triggers."""
+    """The paths the selector's map runs for every change, and those a changed path triggers.
+
+    Each entry is judged for itself: one that cannot be used is named and the others still pick.
+    """
     if not (root / ADJACENCY).is_file():
         return set()
     try:
-        document = yaml.safe_load((root / ADJACENCY).read_text(encoding="utf-8")) or {}
-        paths = set(document.get("always_selected_paths") or ())
-        for trigger in document.get("path_triggered_selected_paths") or ():
-            if any(
-                fnmatchcase(path, pattern)
-                for path in changed
-                for pattern in trigger["changed_globs"]
-            ):
-                paths |= set(trigger["selected_paths"])
-    except (OSError, ValueError, yaml.YAMLError, AttributeError, KeyError) as exc:
+        document = yaml.safe_load((root / ADJACENCY).read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         uncompleted.append(f"{ADJACENCY} was not read: {type(exc).__name__}")
         return set()
-    return paths
+    if not isinstance(document, dict) or not document:
+        uncompleted.append(f"{ADJACENCY} is empty or not a mapping")
+        return set()
+    key = "always_selected_paths"
+    entries = [(key, path) for path in _map_list(document, key, uncompleted)]
+    key = "path_triggered_selected_paths"
+    for number, trigger in enumerate(_map_list(document, key, uncompleted), 1):
+        found = trigger if isinstance(trigger, dict) else {}
+        globs, selected = found.get("changed_globs"), found.get("selected_paths")
+        if not (
+            isinstance(globs, list)
+            and globs
+            and all(isinstance(pattern, str) for pattern in globs)
+            and isinstance(selected, list)
+        ):
+            uncompleted.append(f"{ADJACENCY}: {key} entry {number} is malformed")
+        elif any(fnmatchcase(p, pattern) for p in changed for pattern in globs):
+            entries += [(f"{key} entry {number}", path) for path in selected]
+    return {
+        path for where, path in entries if _in_the_tree(path, root, where, uncompleted)
+    }
+
+
+def _map_list(
+    document: dict[object, object], key: str, uncompleted: list[str]
+) -> list[object]:
+    value = document.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        uncompleted.append(f"{ADJACENCY}: {key} is not a list")
+        return []
+    return value
+
+
+def _in_the_tree(
+    path: object, root: Path, where: str, uncompleted: list[str]
+) -> TypeGuard[str]:
+    """Whether a mapped path can be used; one that names no test is named."""
+    if (
+        not isinstance(path, str)
+        or not path.strip()
+        or not (root / path).resolve().is_relative_to(root.resolve())
+    ):
+        uncompleted.append(f"{ADJACENCY}: {where}: {path!r} is not a path of the tree")
+        return False
+    if (root / path).is_dir():
+        if not _files(root, {path}, uncompleted):
+            uncompleted.append(f"{ADJACENCY}: mapped folder {path} holds no test file")
+    elif not (root / path).is_file():
+        uncompleted.append(f"{ADJACENCY}: {path} is not in the tree")
+        return False
+    return True
 
 
 def _files(root: Path, paths: set[str], uncompleted: list[str]) -> set[str]:
@@ -258,16 +306,95 @@ def tests_naming(
 
 class ChosenTests(NamedTuple):
     """``every`` runs for every change, ``changed`` and ``direct`` for this one; ``left`` is left
-    to CI. A declared folder carries the files it was expanded to; ``uncompleted`` names each
-    read that did not complete and each declared entry that holds no test."""
+    to CI, and ``owed`` names the files of ``left`` that the map or an edited node picked. A
+    declared folder carries the files it was expanded to; ``uncompleted`` names each read that did
+    not complete and each declared or mapped entry that holds no test."""
 
     every: tuple[str, ...]
     changed: tuple[str, ...]
     direct: tuple[str, ...]
     left: tuple[str, ...]
+    owed: tuple[ModelRsdOwedTest, ...]
     folders: dict[str, tuple[str, ...]]
     cases: tuple[str, ...]
     uncompleted: tuple[str, ...]
+
+
+class Choice(NamedTuple):
+    """Which of the picked files run, which are left and which of those are owed."""
+
+    every: tuple[str, ...]
+    changed: tuple[str, ...]
+    direct: tuple[str, ...]
+    left: tuple[str, ...]
+    owed: tuple[str, ...]
+
+
+def choose_tests(
+    *,
+    mapped: Collection[str],
+    changed_tests: Collection[str],
+    naming: Collection[str],
+    node_tests: Collection[str],
+    declared: Collection[str],
+    seconds: Mapping[str, float],
+    direct_seconds: float,
+    heavy_seconds: float,
+    untimed_s: float,
+    import_s: float,
+) -> Choice:
+    """The choice among the picked files, from their recorded seconds and the direct budget.
+
+    The files that name a changed file are chosen first, quickest first; the files of an edited
+    node's folders take only what the accepted ones left of the same budget.
+    """
+    every = set(mapped) - set(declared)
+    edited = set(changed_tests) - every - set(declared)
+    named = {
+        path
+        for path in set(naming) - every - edited - set(declared)
+        if not path.startswith("tests/integration/")
+    }
+    node = set(node_tests) - every - edited - set(declared) - named
+
+    def time_of(path: str) -> float:
+        return seconds.get(path, untimed_s)
+
+    left = {
+        path
+        for path in every | edited | named | node
+        if time_of(path) > heavy_seconds or path.startswith("tests/integration/")
+    }
+    spent = 0.0
+    direct: list[str] = []
+    for group in (named, node):
+        accepted: list[str] = []
+        for path in sorted(group - left, key=lambda p: (time_of(p), p)):
+            cost = time_of(path) + import_s
+            if spent + cost > direct_seconds:
+                left.add(path)
+            else:
+                spent += cost
+                accepted.append(path)
+        direct += sorted(accepted)
+    return Choice(
+        every=tuple(sorted(every - left)),
+        changed=tuple(sorted(edited - left)),
+        direct=tuple(direct),
+        left=tuple(sorted(left)),
+        owed=tuple(sorted(left & (set(mapped) | set(node_tests)))),
+    )
+
+
+def node_test_folders(changed: Sequence[str]) -> set[str]:
+    """The two test folders of every node with a changed file."""
+    nodes = {
+        parts[3]
+        for parts in (path.split("/") for path in changed)
+        if len(parts) > 4 and parts[0] == "src" and parts[2] == "nodes"
+    }
+    tops = ("tests/nodes", "tests/unit/nodes")
+    return {f"{top}/{node}" for node in nodes for top in tops}
 
 
 def plan_tests(
@@ -297,36 +424,27 @@ def plan_tests(
         else:
             uncompleted.append(f"declared entry {entry} is not in the tree")
     declared = {*cases, *(path for files in folders.values() for path in files)}
-    every = _files(root, always_run(root, changed, uncompleted), uncompleted)
-    every -= declared
-    edited = _files(root, set(changed), uncompleted) - every - declared
-    named = {
-        path
-        for path in tests_naming(root, changed, uncompleted, time_limit_s)
-        - every
-        - edited
-        - declared
-        if not path.startswith("tests/integration/")
-    }
-    left = {
-        path
-        for path in every | edited | named
-        if seconds.get(path, _UNTIMED_S) > heavy_seconds
-        or path.startswith("tests/integration/")
-    }
-    direct: list[str] = []
-    spent = 0.0
-    for path in sorted(named - left, key=lambda p: (seconds.get(p, _UNTIMED_S), p)):
-        spent += seconds.get(path, _UNTIMED_S) + _IMPORT_S
-        if spent > direct_seconds:
-            left.add(path)
-        else:
-            direct.append(path)
+    choice = choose_tests(
+        mapped=_files(root, always_run(root, changed, uncompleted), uncompleted),
+        changed_tests=_files(root, set(changed), uncompleted),
+        naming=tests_naming(root, changed, uncompleted, time_limit_s),
+        node_tests=_files(root, node_test_folders(changed), uncompleted),
+        declared=declared,
+        seconds=seconds,
+        direct_seconds=direct_seconds,
+        heavy_seconds=heavy_seconds,
+        untimed_s=_UNTIMED_S,
+        import_s=_IMPORT_S,
+    )
     return ChosenTests(
-        every=tuple(sorted(every - left)),
-        changed=tuple(sorted(edited - left)),
-        direct=tuple(sorted(direct)),
-        left=tuple(sorted(left)),
+        every=choice.every,
+        changed=choice.changed,
+        direct=choice.direct,
+        left=choice.left,
+        owed=tuple(
+            ModelRsdOwedTest(path=path, seconds=seconds.get(path))
+            for path in choice.owed
+        ),
         folders=folders,
         cases=tuple(cases),
         uncompleted=tuple(dict.fromkeys(uncompleted)),
@@ -848,9 +966,11 @@ class HandlerRsdHandoverCheck:
         notes: list[str] = []
         verdict, item, why, tail = EnumHandoverVerdict.READY, "", "", ""
         unlisted: list[str] = []
+        # Holds the owed list once the tests are chosen; empty means they never were.
+        chosen: list[tuple[ModelRsdOwedTest, ...]] = []
         try:
             with dispatch_budget(request.time_limit_s) as budget:
-                self._check(request, budget, notes, unlisted)
+                self._check(request, budget, notes, unlisted, chosen)
         except NotReadyError as exc:
             verdict, item, tail = EnumHandoverVerdict.NOT_READY, exc.item, exc.tail
         except CannotCheckError as exc:
@@ -859,6 +979,7 @@ class HandlerRsdHandoverCheck:
             verdict = EnumHandoverVerdict.CANNOT_CHECK
             why = f"a checker raised {type(exc).__name__}: {exc}"
         seconds = time.monotonic() - started
+        owed = chosen[0] if chosen else None
         return ModelRsdHandoverCheckResult(
             correlation_id=request.correlation_id,
             verdict=verdict,
@@ -868,7 +989,8 @@ class HandlerRsdHandoverCheck:
             notes=tuple(notes),
             seconds=round(seconds),
             clause_report=_clause_report(request, seconds),
-            line=_last_line(verdict, item, " ".join(why.split()), unlisted),
+            owed=owed,
+            line=_last_line(verdict, item, " ".join(why.split()), unlisted, owed),
         )
 
     def _check(
@@ -877,6 +999,7 @@ class HandlerRsdHandoverCheck:
         budget: DispatchBudget,
         notes: list[str],
         unlisted: list[str],
+        chosen: list[tuple[ModelRsdOwedTest, ...]],
     ) -> None:
         root = Path(request.worktree).resolve()
         if not root.is_dir():
@@ -957,6 +1080,7 @@ class HandlerRsdHandoverCheck:
                         before,
                         notes,
                         uncompleted,
+                        chosen,
                     ),
                     request.workers,
                     passed,
@@ -978,6 +1102,7 @@ class HandlerRsdHandoverCheck:
         before: str | None,
         notes: list[str],
         uncompleted: list[str],
+        chosen: list[tuple[ModelRsdOwedTest, ...]],
     ) -> list[Part]:
         changed = runner.git(
             "diff", "--name-only", "--no-renames", base, "HEAD"
@@ -999,6 +1124,10 @@ class HandlerRsdHandoverCheck:
         if plan.left:
             notes.append(f"test files left to CI: {len(plan.left)}")
             notes.append(f"not run: {len(plan.left)} test files left to CI")
+        chosen.append(plan.owed)
+        for test in plan.owed:
+            took = "unrecorded" if test.seconds is None else f"{test.seconds} s"
+            notes.append(f"owed: {test.path} ({took}) not run here")
         run = ChangeRuns()
         found: list[Part] = [
             (name, partial(run.command, parts, name, argv), argv)
@@ -1655,14 +1784,22 @@ def repository_of(worktree: Path) -> str:
 
 
 def _last_line(
-    verdict: EnumHandoverVerdict, item: str, why: str, unlisted: list[str]
+    verdict: EnumHandoverVerdict,
+    item: str,
+    why: str,
+    unlisted: list[str],
+    owed: tuple[ModelRsdOwedTest, ...] | None,
 ) -> str:
-    """The line printed last. A READY line names what delivers lacks and another change holds."""
+    """The line printed last. A READY line names what delivers lacks and another change holds.
+
+    It ends with the count of owed tests, or says that the tests were never chosen.
+    """
+    tail = f" owed={'not-selected' if owed is None else len(owed)}"
     if verdict is EnumHandoverVerdict.NOT_READY:
-        return f"RSD-HANDOVER NOT-READY item={item}"
+        return f"RSD-HANDOVER NOT-READY item={item}{tail}"
     if verdict is EnumHandoverVerdict.CANNOT_CHECK:
-        return f"RSD-HANDOVER CANNOT-CHECK why={why}"
-    return "; ".join(("RSD-HANDOVER READY", *unlisted))
+        return f"RSD-HANDOVER CANNOT-CHECK why={why}{tail}"
+    return "; ".join(("RSD-HANDOVER READY", *unlisted)) + tail
 
 
 def _present_repository(origin_url: str) -> str:

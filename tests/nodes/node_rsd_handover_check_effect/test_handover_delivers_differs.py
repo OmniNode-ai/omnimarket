@@ -202,7 +202,10 @@ def _run(
 
 
 def _stops(result: ModelRsdHandoverCheckResult, missing: str) -> None:
-    assert result.line == f"RSD-HANDOVER NOT-READY item={ITEM}missing={missing}", result
+    assert (
+        result.line
+        == f"RSD-HANDOVER NOT-READY item={ITEM}missing={missing} owed=not-selected"
+    ), result
 
 
 def _also(result: ModelRsdHandoverCheckResult) -> list[str]:
@@ -210,7 +213,7 @@ def _also(result: ModelRsdHandoverCheckResult) -> list[str]:
 
 
 def _ready(result: ModelRsdHandoverCheckResult, note: str = "") -> None:
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert _also(result) == [], result.notes
     said = [n for n in result.notes if NOTE in n or "approval" in n or "labels" in n]
     if note:
@@ -246,7 +249,7 @@ def test_delivers_differs_names_an_added_label_and_does_not_stop(
         contract=_contract(delivers='["AC1", "AC7"]'),
     )
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert _also(result) == ["also delivers AC7, not given to this job"], result.notes
 
 
@@ -277,7 +280,7 @@ def test_delivers_differs_the_line_names_the_job_that_holds_an_extra_label(
         contract=_contract(delivers='["AC1", "AC7", "AC8"]'),
     )
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert _also(result) == [
         "also delivers AC7, AC8, not given to this job; AC7 is on the CLAIM of job-beta"
     ], result.notes
@@ -465,7 +468,7 @@ def test_delivers_differs_takes_a_real_incoming_approval(
     stored = _Stored([_claim("AC1,AC2", stored=True), _approval("AC1")])
     result = _run(tmp_path, monkeypatch, stored)
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert any("approval" in note for note in result.notes), result.notes
 
 
@@ -725,7 +728,9 @@ def _job(
 
 
 def _passes_naming(result: ModelRsdHandoverCheckResult, *clauses: str) -> None:
-    assert result.line == "; ".join(("RSD-HANDOVER READY", *clauses)), result
+    assert result.line == "; ".join(("RSD-HANDOVER READY", *clauses)) + " owed=0", (
+        result
+    )
     assert re.search(r"\bdelivered\b|merged", result.line) is None
 
 
@@ -927,7 +932,11 @@ def test_delivers_differs_delivered_by_a_self_reference_through_the_program(
     )
 
     assert code == 1
-    assert capsys.readouterr().out.rstrip().endswith(f"{ITEM}missing=AC2")
+    assert (
+        capsys.readouterr()
+        .out.rstrip()
+        .endswith(f"{ITEM}missing=AC2 owed=not-selected")
+    )
 
 
 def test_delivers_differs_delivered_by_not_judged_beside_a_missing_label_still_stops(

@@ -32,6 +32,12 @@ description: >
   label is not judged. Labels compare in the closing gate's spelling, and a delivers list that
   is malformed or names a label twice is not judged.
   A missing contract, a refused command and the time limit are CANNOT-CHECK, never READY.
+  Every test file that the selector's map or an edited node picks for the change and that is not run
+  here is owed: the answer names each by path and recorded seconds, and the verdict line ends with
+  their count (owed=not-selected when the check ended before the choice). Owed changes no verdict.
+  The rule of the reading texts and of the session is that a head with owed files is not called
+  ready until each was run and named. A map entry that names nothing in the tree is named as not
+  completed.
   Apart from the hand-over, its handler_rsd_first_look_record command records the first look at a
   complete contract; the hand-over does not call it.
 input_model:

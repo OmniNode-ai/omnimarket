@@ -97,6 +97,17 @@ class ModelRsdHandoverCheckRequest(BaseModel):
     )
 
 
+class ModelRsdOwedTest(BaseModel):
+    """A test file the map or an edited node picked for this change and the check did not run."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    path: str
+    seconds: float | None = Field(
+        default=None, description="Its recorded seconds; absent when none are recorded."
+    )
+
+
 class ModelRsdHandoverCheckResult(BaseModel):
     """One verdict. NOT-READY names a failing item; CANNOT-CHECK names what refused."""
 
@@ -113,10 +124,18 @@ class ModelRsdHandoverCheckResult(BaseModel):
         default=(), description="The clause-fault lines; they carry no verdict."
     )
 
+    owed: tuple[ModelRsdOwedTest, ...] | None = Field(
+        default=None,
+        description="Every test file picked for this change and not run here. It changes no "
+        "verdict: a head with owed files is not called ready until each was run and named. "
+        "Absent when the check ended before the tests were chosen.",
+    )
+
     line: str = Field(
         description="The last line printed: the verdict, the failing item or what refused. A READY "
         "line also names each given label that delivers lacks and delivered_by names. A "
-        "CANNOT-CHECK says nothing about the change.",
+        "CANNOT-CHECK says nothing about the change. It ends with owed=<count>, or "
+        "owed=not-selected.",
     )
 
 
