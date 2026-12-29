@@ -34,6 +34,8 @@ dod_evidence:
       - label: AC1
         criterion_hash: "99ff927f358ba05423e16be524194361a557cab5ccc7826db24cee90fe385aca"
         proposed_by: "lane=q-label28633-1401"
+        accepted_by: "lane=q-accept9414-1637"
+        accepted_at: "2026-12-29T06:22:39Z"
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_done_gate_compares_criterion_words.py -q --no-cov -n 0 -p no:randomly
