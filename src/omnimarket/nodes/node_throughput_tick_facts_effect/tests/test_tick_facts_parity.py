@@ -22,7 +22,11 @@ from typing import Any
 import pytest
 import yaml
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.node_overlay_reader import (
+    OVERLAY_ROOTS_ENV,
+    NodeOverlayError,
+    resolved_overlay_roots,
+)
 from omnimarket.models.model_ruling_register import (
     EnumRulingVerdict,
     ModelRulingRegisterResult,
@@ -48,6 +52,27 @@ _RAW = (Path(__file__).parent / "fixtures" / "recorded_facts_ticks.json").read_t
 )
 _N = len(json.loads(_RAW)["ticks"])
 RULING_STAMP = "2026-11-14T05:00:00Z"
+
+#: What points the overlay resolver at the running host's own settings (OMN-23734).
+_HOST_OVERLAY_ENV = (
+    OVERLAY_ROOTS_ENV,
+    "OMNIBASE_PATH",
+    "OMNI_HOME",
+    "ONEX_WORKSPACE_CONFIG_ROOT",
+    "ONEX_SETTINGS_STORE_KIND",
+)
+
+
+@pytest.fixture(autouse=True)
+def no_host_overlays(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Every read here sees only the overlay roots its request names, never the host's: a host root ranks ahead of them, so its register rows were read, and its commands run, in place of the test's."""
+    for name in _HOST_OVERLAY_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+
+def test_the_parity_reads_see_no_host_overlay_root() -> None:
+    assert resolved_overlay_roots() == ()
 
 
 @pytest.fixture

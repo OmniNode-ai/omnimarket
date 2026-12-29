@@ -14,6 +14,7 @@ from omnibase_core.cli.cli_user_config import user_config_path
 
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_setup import (
     _write_atomic,
+    of_the_ten,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_plugins import (
     HandlerSetupPlugins,
@@ -56,6 +57,15 @@ class HandlerSetupConfiguration:
         if isinstance(value, dict) and "schema_version" in value:
             return ModelSetupConfigurationProfile.model_validate(value).plan
         return ModelSetupPlan.model_validate(value)
+
+    @staticmethod
+    def load_offered_plan(source: Path) -> ModelSetupPlan:
+        """The plan to apply: one that needs a provider setup does not offer is refused
+        whole, before the key of any of them is read (OMN-26688 AC7)."""
+        plan = HandlerSetupConfiguration.load_plan(source)
+        if plan.action != "verify":
+            of_the_ten(selection.provider for selection in plan.providers)
+        return plan
 
     def _profile_path(self, name: str) -> Path:
         if self._home.is_symlink() or (self._home / "profiles").is_symlink():

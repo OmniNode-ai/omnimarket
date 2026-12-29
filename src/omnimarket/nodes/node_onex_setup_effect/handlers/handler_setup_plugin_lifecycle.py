@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import fcntl
 import os
+import selectors
 import signal
 import stat
 import subprocess
 import sys
 import tempfile
+from importlib import import_module
 from pathlib import Path
 
 from omnibase_core.cli.cli_user_config import render_user_config, user_config_path
@@ -63,33 +65,66 @@ class HandlerSetupPluginLifecycle:
             return
         # A process group gives cancellation an actual boundary. Plugin output is
         # untrusted and can contain secrets, so it never becomes a CLI diagnostic.
-        process = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "omnimarket.nodes.node_onex_setup_effect.cli_plugins",
-                "--lifecycle-worker",
-                plugin.id,
-                action,
-                str(self._home),
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        # The child's own start is bounded by the default lifecycle budget, not
+        # by this plugin's, so a small budget is not spent on onex's imports.
+        start_seconds = type(plugin.lifecycle).model_fields["timeout_seconds"].default
+        ready, ready_child = os.pipe()
         try:
-            status = process.wait(timeout=plugin.lifecycle.timeout_seconds)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait(timeout=5)
-            raise ValueError(
-                f"Plugin lifecycle timed out: {plugin.id}; inspect owned resources before retrying"
-            ) from None
+            try:
+                process = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-m",
+                        "omnimarket.nodes.node_onex_setup_effect.cli_plugins",
+                        "--lifecycle-worker",
+                        plugin.id,
+                        action,
+                        str(self._home),
+                        str(ready_child),
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    pass_fds=(ready_child,),
+                )
+            finally:
+                os.close(ready_child)
+            # The worker writes once it has started; a worker that ends first
+            # closes the pipe. The plugin's budget times only what follows.
+            try:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(ready, selectors.EVENT_READ)
+                    if not selector.select(timeout=start_seconds):
+                        raise subprocess.TimeoutExpired(process.args, start_seconds)
+                status = process.wait(timeout=plugin.lifecycle.timeout_seconds)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=5)
+                raise ValueError(
+                    f"Plugin lifecycle timed out: {plugin.id}; inspect owned resources before retrying"
+                ) from None
+        finally:
+            os.close(ready)
         if status:
             raise ValueError(
                 f"Plugin lifecycle failed: {plugin.id}; inspect owned resources before retrying"
             )
+
+    def run_callback(self, name: str, action: str, ready_fd: int) -> None:
+        """Run one plugin callback; this is the lifecycle worker process."""
+        plugin = self._registry.plugin(name)
+        if action not in ("enable", "disable"):
+            raise ValueError("Invalid lifecycle action")
+        reference = getattr(plugin.lifecycle, action)
+        if reference is None:
+            return
+        # Tell the parent the plugin's time budget starts here.
+        os.write(ready_fd, b"1")
+        os.close(ready_fd)
+        module, attribute = reference.split(":")
+        callback = getattr(import_module(module), attribute)
+        callback(onex_home=self._home)
 
     def handle(self, request: ModelSetupPluginAction) -> ModelSetupPluginActionResult:
         plugin = self._registry.plugin(request.plugin)
