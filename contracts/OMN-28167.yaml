@@ -4,14 +4,20 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC130: a test unit that writes only to a volume under its disk mark is not refused because a
-  different volume of the host is over its mark.
-delivers: ["AC130"]
+  This change delivers AC119: the file-entry budget of a lab test run is read from the settings store record the node
+  contract names, not from a folder of the secrets store.
+delivers: ["AC119"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn28167-budget-from-the-settings-record:
+      - label: AC119
+        criterion_hash: 'sha256:f5cb05a76975e4fe8a25313002736979d637de11b096258d4f5315af0975d7cd'
+        proposed_by: 'lane=q-budgetrecord28167-1345'
+        accepted_by: 'lane=q-rd9512-1535'
+        accepted_at: '2026-12-29T06:57:08Z'
     dod-omn28167-stall-alert-logs-once:
       - label: AC42
         criterion_hash: 'sha256:889b23ac797a1c49842c138052fd94b4cd4d26b98f30e117ef5c3a9f61226fdb'
@@ -160,6 +166,11 @@ requirements:
     acceptance:
       - id: "AC76"
         statement: "AC76: isolated: a trim class on a root the archive consent names runs, and a class on that root that removes an entry without archiving is still refused -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_consent_omn28167.py -q --no-cov -p no:randomly in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-budget-from-the-settings-record"
+    statement: "The file-entry budget of a lab test run is a setting of the settings store."
+    acceptance:
+      - id: "AC119"
+        statement: "AC119: isolated: the file-entry budget of a lab test run is read from the settings store record the node contract names and the settings command declares, not from a folder of the secrets store; a record without the key, or a store that cannot be read, runs the test and says which -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect/test_file_budget_settings_record_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
   - id: "req-omn28167-disk-mark-per-volume"
     statement: "A volume past its disk mark refuses only the units that write to it."
     acceptance:
@@ -428,6 +439,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_consent_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-budget-from-the-settings-record"
+    description: >-
+      The contract names the record and no secrets folder; a run over the recorded budget is ended; no record and no store
+      are each said; a budget set later reaches the next run; the settings command creates the record. Fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC119"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_work_unit_effect/test_file_budget_settings_record_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-disk-mark-per-volume"
     description: >-

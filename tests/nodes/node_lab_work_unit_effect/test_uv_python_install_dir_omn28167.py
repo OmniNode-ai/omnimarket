@@ -10,13 +10,15 @@ from importlib.resources import files
 from pathlib import Path
 from types import SimpleNamespace
 from typing import get_args
-from unittest.mock import AsyncMock
 
 import pytest
 import yaml
 
 from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect import (
     HandlerLabWorkUnitEffect,
+)
+from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_settings import (
+    ModelLabWorkSettings,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     ModelLabWorkUnitRequest,
@@ -73,13 +75,11 @@ async def test_unit_uses_host_python_dir(
     elif kind == "build":
         monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", str(tmp_path / "inherited"))
 
-    store = AsyncMock()
-    store.read.return_value = None
     handler = HandlerLabWorkUnitEffect(
         "host",
         LocalShellLabWorkExecutor(tmp_path / "work", url_base=url),
         allowed_executables=frozenset({Path(sys.executable).name}),
-        settings_store=store,
+        settings_reader=lambda _overlay_id: ModelLabWorkSettings(),
     )
     probe = """
 import os, sys

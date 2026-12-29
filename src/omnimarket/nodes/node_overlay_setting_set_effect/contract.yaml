@@ -108,6 +108,14 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.models.model_gpu_power_limits:ModelGpuPowerLimitsOverlay"
     first_document: {}
+  # OMN-28167: the most file entries the temp folder of one lab test run may hold. The lab work serve process of each pool
+  # host reads it before a test unit; no record holds no budget, and the first set creates the record.
+  - overlay_id: node_lab_work_unit_effect
+    loader_asserted: false
+    key: file_entry_budget
+    path: file_entry_budget
+    document_model: "omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_settings:ModelLabWorkSettings"
+    first_document: {}
   # OMN-17427: the Concord bridge's settings (namespace, images, delivery and reconnect times, backup). The node's contract
   # holds the defaults; the document holds only what differs from them.
   - overlay_id: node_concord_bridge_effect
