@@ -4,15 +4,24 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC32: a host on battery stops itself by its own declared charge and runtime limits, read from the
-  settings store, and not by the low-battery flag of its UPS. It also delivers AC34: the net unit installer takes a GPU
-  power limit from the settings store over any number the units file carries.
-delivers: ["AC76"]
+  This change delivers AC124: a placed lab test run writes its temp folder and package environment under the stored RAM
+  root, falls back to the drive with a word in its receipt, and keeps its work tree on the drive.
+delivers: ["AC124"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn28167-ram-lane-work:
+      - label: AC124
+        criterion_hash: 'sha256:58e0eec9955f332f0113f274671b2372593e30c3ddd86f598936d6360e3789ed'
+        proposed_by: 'lane=q-fix9524b-2210'
+        accepted_by: 'lane=q-rd9524-0305'
+        accepted_at: '2026-12-29T03:42:39Z'
+    dod-omn28167-budget-from-the-settings-record:
+      - label: AC119
+        criterion_hash: 'sha256:f5cb05a76975e4fe8a25313002736979d637de11b096258d4f5315af0975d7cd'
+        proposed_by: 'lane=q-budgetrecord28167-1345'
     dod-omn28167-stall-alert-logs-once:
       - label: AC42
         criterion_hash: 'sha256:889b23ac797a1c49842c138052fd94b4cd4d26b98f30e117ef5c3a9f61226fdb'
@@ -146,6 +155,16 @@ requirements:
     acceptance:
       - id: "AC120"
         statement: "AC120: isolated: with a host whose serves listen on two bus lanes, one drain writes the mark to every lane the drain overlay declares, and a lane that does not read the mark ends drain_readback_failed and never reads SAFE -- falsifier: `uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q`"
+  - id: "req-omn28167-budget-from-the-settings-record"
+    statement: "The file-entry budget of a lab test run is a setting of the settings store."
+    acceptance:
+      - id: "AC119"
+        statement: "AC119: isolated: the file-entry budget of a lab test run is read from the settings store record the node contract names and the settings command declares, not from a folder of the secrets store; a record without the key, or a store that cannot be read, runs the test and says which -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect/test_file_budget_settings_record_omn28167.py -q in omnimarket fails at the merge base and passes on the change"
+  - id: "req-omn28167-ram-lane-work"
+    statement: "The temp folders and package environments of a lab test run go to RAM, and nothing that is the only copy of work does."
+    acceptance:
+      - id: "AC124"
+        statement: "AC124: isolated: on the lab hosts that declare a RAM mount the test temp folders and package environments of a lab lane are written to a size-limited tmpfs that the declared host RAM unit mounts, a lane over its share falls back to disk with a word in its receipt, and no folder that holds the only copy of the work of a lane lies on tmpfs -- falsifier: uv run pytest tests/nodes/test_lab_host_ram_lane_work_omn28167.py -q"
   - id: "req-omn28167-trim-consent"
     statement: "A trim class on a consented root is not refused as a plain delete."
     acceptance:
@@ -399,6 +418,28 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-budget-from-the-settings-record"
+    description: >-
+      The contract names the record and no secrets folder; a run over the recorded budget is ended; no record and no store
+      are each said; a budget set later reaches the next run; the settings command creates the record. Fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC119"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_work_unit_effect/test_file_budget_settings_record_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-ram-lane-work"
+    description: >-
+      One RAM folder per run, removed however the run ends; root and share are stored settings; over share, no mount and
+      no room run on the drive and say so; the memory limit of the run's lane guard grows by the share, and a run with no
+      guard grows its own unit's limit or is refused; emptying the root keeps every commit; the receipt names the bytes.
+      The test file does not exist at the merge base, so the check fails there.
+    source: "manual"
+    binds_ac: ["AC124"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/test_lab_host_ram_lane_work_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-trim-consent"
     description: "A trim class on a consented root is not refused as a plain delete."

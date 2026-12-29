@@ -41,20 +41,30 @@ import asyncio
 import json
 import logging
 import socket
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import Any, Literal
 
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 
-from omnimarket.handlers.delegation_scenario_settings import (
-    ProtocolSettingStore,
-    SecretStoreSettingsReader,
+from omnimarket.handlers.overlay_store import declared_source
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.handlers.overlay_store.store_bus_snapshot import (
+    BusSnapshotOverlayStore,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output import (
     ModelLabWorkOutputCut,
     ModelLabWorkOutputCutRequest,
     ModelLabWorkReceiptOutputRequest,
     ModelProducerCeiling,
+)
+from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_settings import (
+    NODE_NAME,
+    ModelLabWorkRam,
+    ModelLabWorkSettings,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     MAX_TAIL_CHARS,
@@ -68,6 +78,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
     LocalShellLabWorkExecutor,
     ProtocolLabWorkRunner,
+    load_ram_run_config,
     load_test_run_config,
 )
 
@@ -133,8 +144,25 @@ DEFAULT_ALLOWED_EXECUTABLES: frozenset[str] = frozenset(
     }
 )
 
-#: Construction reads nothing; a read logs in through the host's own store identity.
-_STORE_READER = SecretStoreSettingsReader()
+
+def read_stored_settings(overlay_id: str = NODE_NAME) -> ModelLabWorkSettings:
+    """The settings store's record ``overlay_id``; no record holds no setting.
+
+    The store is the one this process declares, else the lane's snapshot store, which is listened to again on each
+    read because a serve process outlives a settings change. Raises ``NodeOverlayError`` when neither is named, or the
+    store does not answer, or its record cannot be used.
+    """
+    store, from_lane = declared_source.resolve_declared_or_lane_store(overlay_id)
+    if store is None:
+        raise NodeOverlayError(f"{overlay_id}: no settings store is named")
+    if from_lane and isinstance(store, BusSnapshotOverlayStore):
+        asyncio.run(store.refresh())
+    return load_store_setting(
+        overlay_id,
+        ModelLabWorkSettings,
+        store=store,
+        default=ModelLabWorkSettings(),
+    )
 
 
 class HandlerLabWorkUnitEffect:
@@ -147,7 +175,7 @@ class HandlerLabWorkUnitEffect:
         *,
         allowed_owners: frozenset[str] = DEFAULT_ALLOWED_OWNERS,
         allowed_executables: frozenset[str] = DEFAULT_ALLOWED_EXECUTABLES,
-        settings_store: ProtocolSettingStore = _STORE_READER,
+        settings_reader: Callable[[str], ModelLabWorkSettings] = read_stored_settings,
     ) -> None:
         # The pool name comes from the serve command line (a deployment fact);
         # a bare construction falls back to this machine's short host name.
@@ -155,7 +183,7 @@ class HandlerLabWorkUnitEffect:
         self._runner = runner or LocalShellLabWorkExecutor()
         self._owners = allowed_owners
         self._executables = allowed_executables
-        self._settings_store = settings_store
+        self._settings_reader = settings_reader
 
     @classmethod
     def serving(
@@ -202,41 +230,64 @@ class HandlerLabWorkUnitEffect:
         refusal = self.refusal(request)
         if refusal is not None:
             return refusal
-        if not self._is_test_run(request):
-            return await asyncio.to_thread(self._runner.run, request, self._host)
-        budget = await self._stored_budget()
-        if budget is None:
-            receipt = await asyncio.to_thread(self._runner.run, request, self._host)
-            detail = "; ".join(
-                part
-                for part in (receipt.detail, "file-entry budget not stored")
-                if part
-            )
-            return receipt.model_copy(update={"detail": detail})
-        return await asyncio.to_thread(
-            self._runner.run, request, self._host, file_entry_budget=budget
+        is_test = self.is_test_run(request)
+        restartable = request.code_draft is None and (
+            is_test or request.kind in load_ram_run_config().restartable_kinds
         )
+        record = await self._stored_record() if is_test or restartable else None
+        options: dict[str, Any] = {}
+        unheld = ""
+        if is_test:
+            budget, unheld = self._stored_budget(record)
+            if budget is not None:
+                options["file_entry_budget"] = budget
+        ram = self._stored_ram(record) if restartable else None
+        if ram is not None:
+            options["ram"] = ram
+        receipt = await asyncio.to_thread(
+            self._runner.run, request, self._host, **options
+        )
+        if not unheld:
+            return receipt
+        detail = "; ".join(part for part in (receipt.detail, unheld) if part)
+        return receipt.model_copy(update={"detail": detail[:2000]})
+
+    async def _stored_record(self) -> ModelLabWorkSettings | None:
+        """The node's settings record, read once per unit; ``None`` when unread."""
+        try:
+            overlay_id = load_test_run_config().file_entry_budget_setting.overlay_id
+            return await asyncio.to_thread(self._settings_reader, overlay_id)
+        except Exception as exc:
+            logger.warning("lab work settings not read: %s", type(exc).__name__)
+            return None
 
     @staticmethod
-    def _is_test_run(request: ModelLabWorkUnitRequest) -> bool:
+    def _stored_ram(record: ModelLabWorkSettings | None) -> ModelLabWorkRam | None:
+        """The stored RAM root and share; ``None`` when either is not held or
+        the store is not read, and the run then uses the drive as before."""
+        if record is None:
+            return None
+        config = load_ram_run_config()
+        root = getattr(record, config.root_key)
+        share = getattr(record, config.share_key)
+        if root is None or share is None:
+            return None
+        return ModelLabWorkRam(root=root, share_bytes=share)
+
+    @staticmethod
+    def is_test_run(request: ModelLabWorkUnitRequest) -> bool:
         return request.kind == "test" or any(
             PurePosixPath(word).name == "pytest" for word in request.argv
         )
 
-    async def _stored_budget(self) -> int | None:
-        try:
-            setting = load_test_run_config().file_entry_budget_setting
-            secret = await self._settings_store.read(setting.folder, setting.key)
-        except Exception as exc:
-            logger.warning("file-entry budget not read: %s", type(exc).__name__)
-            return None
-        if secret is None:
-            return None
-        try:
-            value = int(secret.get_secret_value().strip())
-        except ValueError:
-            return None
-        return value if value > 0 else None
+    @staticmethod
+    def _stored_budget(record: ModelLabWorkSettings | None) -> tuple[int | None, str]:
+        """The budget, or ``None`` with what the receipt says about why there is none; a run is never stopped for it."""
+        if record is None:
+            return None, "file-entry budget not read"
+        key = load_test_run_config().file_entry_budget_setting.key
+        budget: int | None = getattr(record, key)
+        return budget, "" if budget is not None else "file-entry budget not stored"
 
     def refusal(
         self, request: ModelLabWorkUnitRequest

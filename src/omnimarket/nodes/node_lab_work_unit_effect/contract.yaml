@@ -69,6 +69,10 @@ handler_routing:
       handler:
         name: "HandlerHostCapacityAdvertiseEffect"
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_host_capacity_advertise_effect"
+    - operation: "run_lab_work_process"
+      handler:
+        name: "HandlerLabWorkProcessEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_process_effect"
 # Where the lab can see this node run (OMN-28118).
 lab_proof_surface:
   runs_by: host_unit
@@ -137,16 +141,38 @@ published_events:
     topic: onex.evt.omnimarket.lab-host-capacity-advertised.v1
     description: "This host's cores, load1, available memory, tools and running units."
 # Test runs get a private TMPDIR, and a file-entry budget read from the settings
-# store (no budget number is declared here). pytest removes a passed test's folder
-# during the run. The count stays above 0: with 0 pytest puts no lock on its base
-# folder, and a pytest started by a test inside the suite removes it.
+# store record named here (no budget number is declared here). The store is the
+# one the serve process declares, else the lane's snapshot store; `onex settings
+# set` writes the key. pytest removes a passed test's folder during the run. The
+# count stays above 0: with 0 pytest puts no lock on its base folder, and a pytest
+# started by a test inside the suite removes it.
 test_run:
   pytest_addopts: "-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1"
   file_entry_budget_setting:
-    folder: "/shared/lab_work/"
-    key: LAB_TEST_RUN_FILE_ENTRY_BUDGET
+    overlay_id: node_lab_work_unit_effect
+    key: file_entry_budget
   budget_poll_seconds: 2
   budget_exceeded_reason: file-entry-budget-exceeded
+# A run's temp folder and package environment go under the host's RAM mount when
+# the settings record holds both the root and the share per run (OMN-28167). The
+# folder there is one per run and may be emptied at any moment: work trees, bare
+# caches, logs and state stay under the work root on the drive. A run over its
+# share, or a host without the mount, runs on the drive and its receipt says so.
+ram_run:
+  overlay_id: node_lab_work_unit_effect
+  root_key: ram_root
+  share_key: ram_share_bytes
+  folder: lab-work
+  # Kinds a second attempt on the drive is safe for; a pytest argv counts too.
+  restartable_kinds: [test, build, lint]
+  poll_seconds: 2
+  memory_set_timeout_seconds: 30
+  # A placed unit runs inside the lane guard, in a scope of its own that holds the
+  # command and the RAM files it writes: the guard's limit, the word after this
+  # flag, grows by the share. A unit with no guard grows this process's own limit.
+  guard_limit_flag: --mem-bytes
+  # How long the guard is given to end its scope when a RAM run is stopped.
+  guard_stop_seconds: 60
 metadata:
   transport_type: kafka
   description: "Lab work unit effect, hosted by a serve process on each pool host and reached over the bus"

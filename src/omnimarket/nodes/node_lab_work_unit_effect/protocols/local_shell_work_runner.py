@@ -30,10 +30,8 @@ import hashlib
 import json
 import os
 import shutil
-import signal
 import stat
 import subprocess
-import time
 import uuid
 from collections.abc import Iterator
 from importlib.resources import files
@@ -55,6 +53,11 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output imp
     ModelLabWorkReceiptOutputRequest,
     ModelProducerCeiling,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_settings import (
+    ModelLabWorkProcessRequest,
+    ModelLabWorkProcessResult,
+    ModelLabWorkRam,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     EnumLabWorkUnitStatus,
     ModelLabWorkUnitReceipt,
@@ -68,7 +71,7 @@ _GIT_TIMEOUT_SECONDS = 600
 
 class _TestRunBudgetSetting(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    folder: str
+    overlay_id: str
     key: str
 
 
@@ -80,10 +83,35 @@ class _TestRunConfig(BaseModel):
     budget_exceeded_reason: str
 
 
+class _RamRunConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    overlay_id: str
+    root_key: str
+    share_key: str
+    folder: str
+    restartable_kinds: tuple[str, ...]
+    poll_seconds: float
+    memory_set_timeout_seconds: float
+    guard_limit_flag: str
+    guard_stop_seconds: float
+
+
+def load_ram_run_config() -> _RamRunConfig:
+    contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
+    data = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    return _RamRunConfig.model_validate(data["ram_run"])
+
+
 def load_test_run_config() -> _TestRunConfig:
     contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
     data = yaml.safe_load(contract.read_text(encoding="utf-8"))
     return _TestRunConfig.model_validate(data["test_run"])
+
+
+class ProtocolLabWorkProcess(Protocol):
+    def handle(
+        self, request: ModelLabWorkProcessRequest
+    ) -> ModelLabWorkProcessResult: ...
 
 
 class ProtocolLabWorkRunner(Protocol):
@@ -93,6 +121,7 @@ class ProtocolLabWorkRunner(Protocol):
         host_name: str,
         *,
         file_entry_budget: int | None = None,
+        ram: ModelLabWorkRam | None = None,
     ) -> ModelLabWorkUnitReceipt: ...
 
 
@@ -131,7 +160,10 @@ class LocalShellLabWorkExecutor:
             "github.web_url"
         ),  # tests pass a file:// base
         ceiling: ModelProducerCeiling | None = None,  # None: never read
+        *,
+        process: ProtocolLabWorkProcess | None = None,  # None: this node's own
     ) -> None:
+        self._process = process
         self._ceiling = ceiling
         self._root = work_root or Path.home() / "lab-run"
         self._url_base = url_base.rstrip("/")
@@ -375,27 +407,6 @@ class LocalShellLabWorkExecutor:
         ]
 
     @staticmethod
-    def _count_entries(root: Path, budget: int) -> int:
-        count = 0
-        stack: list[Path] = [root]
-        while stack:
-            current = stack.pop()
-            try:
-                with os.scandir(current) as entries:
-                    for entry in entries:
-                        count += 1
-                        if count > budget:
-                            return count
-                        try:
-                            if entry.is_dir(follow_symlinks=False):
-                                stack.append(Path(entry.path))
-                        except OSError:
-                            continue
-            except OSError:
-                continue
-        return count
-
-    @staticmethod
     def _remove_tree(path: Path) -> None:
         """Remove a unit's temp folder, folders a test left read-only included."""
 
@@ -416,6 +427,7 @@ class LocalShellLabWorkExecutor:
         host_name: str,
         *,
         file_entry_budget: int | None = None,
+        ram: ModelLabWorkRam | None = None,
     ) -> ModelLabWorkUnitReceipt:
         env = _env()
         tmp_dir = (
@@ -431,7 +443,7 @@ class LocalShellLabWorkExecutor:
         log.parent.mkdir(parents=True, exist_ok=True)
         tree.parent.mkdir(parents=True, exist_ok=True)
         canonical_tags_failure = ""
-        process: subprocess.Popen[bytes] | None = None  # set once it has started
+        outcome: ModelLabWorkProcessResult | None = None  # set once it was asked to run
 
         def receipt(
             status: EnumLabWorkUnitStatus,
@@ -479,7 +491,7 @@ class LocalShellLabWorkExecutor:
                 ModelLabWorkReceiptOutputRequest(
                     receipt=built,
                     log=log,
-                    started=process is not None,
+                    started=outcome is not None and outcome.started,
                     requested_bytes=request.receipt_output_bytes,
                     ceiling=self._ceiling,
                 )
@@ -585,61 +597,33 @@ class LocalShellLabWorkExecutor:
                 *command,
                 *self._draft_argv(request, tree, state_dir)[len(request.argv) :],
             ]
-            started = time.monotonic()
-            with log.open("wb") as out:
-                process = subprocess.Popen(
-                    [exe, *argv[1:]],
-                    cwd=tree,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                    stdin=subprocess.DEVNULL,
+            from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_process_effect import (
+                HandlerLabWorkProcessEffect,
+            )
+
+            outcome = (self._process or HandlerLabWorkProcessEffect()).handle(
+                ModelLabWorkProcessRequest(
+                    argv=(exe, *argv[1:]),
+                    tree=tree,
                     env=env,
-                    start_new_session=True,
+                    drive_tmp=tmp_dir,
+                    log=log,
+                    work_root=self._root,
+                    kind=request.kind,
+                    code_draft=request.code_draft is not None,
+                    test_run=any(Path(word).name == "pytest" for word in request.argv),
+                    timeout_seconds=request.timeout_seconds,
+                    file_entry_budget=file_entry_budget,
+                    budget_poll_seconds=test_run.budget_poll_seconds,
+                    budget_exceeded_reason=test_run.budget_exceeded_reason,
+                    ram=ram,
                 )
-                deadline = started + request.timeout_seconds
-
-                def over_budget() -> bool:
-                    return (
-                        file_entry_budget is not None
-                        and self._count_entries(tmp_dir, file_entry_budget)
-                        > file_entry_budget
-                    )
-
-                code: int | None = None
-                ended_over_budget = False
-                while code is None and not ended_over_budget:
-                    remaining = max(0.0, deadline - time.monotonic())
-                    step = (
-                        remaining
-                        if file_entry_budget is None
-                        else min(test_run.budget_poll_seconds, remaining)
-                    )
-                    try:
-                        code = process.wait(timeout=step)
-                    except subprocess.TimeoutExpired:
-                        ended_over_budget = over_budget()
-                        if ended_over_budget or time.monotonic() >= deadline:
-                            os.killpg(process.pid, signal.SIGKILL)
-                            process.wait()
-                            if not ended_over_budget:
-                                return receipt(
-                                    EnumLabWorkUnitStatus.TIMED_OUT,
-                                    duration=time.monotonic() - started,
-                                    detail=f"killed after {request.timeout_seconds}s",
-                                )
-                if ended_over_budget or over_budget():
-                    return receipt(
-                        EnumLabWorkUnitStatus.INFRA_ERROR,
-                        duration=time.monotonic() - started,
-                        detail=(
-                            f"{test_run.budget_exceeded_reason}: the run's temp folder "
-                            f"passed {file_entry_budget} entries; ended"
-                        ),
-                    )
+            )
             return receipt(
-                EnumLabWorkUnitStatus.COMPLETED,
-                exit_code=code,
-                duration=time.monotonic() - started,
+                outcome.status,
+                exit_code=outcome.exit_code,
+                duration=outcome.duration_seconds,
+                detail=outcome.detail,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             return receipt(
