@@ -18,8 +18,14 @@ context:
       - label: AC1
         criterion_hash: "sha256:c996db1569df7e3033a8708e36130183c95e9400ba37ea74b76b0235c7c6088b"
         proposed_by: "lane=q-doublefix-1815"
-        accepted_by: "lane=q-doublereader-2110"
-        accepted_at: "2026-12-28T22:58:00Z"
+        accepted_by: "lane=q-doublereader2-0410"
+        accepted_at: "2026-12-29T04:21:02Z"
+    dod-omn28695-try-logged:
+      - label: AC3
+        criterion_hash: "sha256:2f20ef14b30f28d731f740c1edabdb41498a088a3885f833a333eaf4f9c78563"
+        proposed_by: "lane=q-doublefix-1815"
+        accepted_by: "lane=q-doublereader2-0410"
+        accepted_at: "2026-12-29T04:21:02Z"
 requirements:
   - id: req-omn28695-one-row-per-day
     statement: One judged disk day is one ledger row.
