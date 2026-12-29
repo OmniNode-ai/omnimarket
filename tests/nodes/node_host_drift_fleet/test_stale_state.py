@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: MIT
 """A converged host stops reading as drifted; a failed read is not served as current."""
 
+import asyncio
 import json
+import time
+from collections.abc import Callable
 from datetime import timedelta
 from typing import cast
 
@@ -123,9 +126,10 @@ async def test_failed_read_keeps_the_previous_view_and_says_so() -> None:
 class PartialFaultBus:
     """Delivers one valid heartbeat on the first topic, then fails on the second."""
 
-    def __init__(self) -> None:
+    def __init__(self, before_fault: Callable[[], None]) -> None:
         self._delivered: ModelHostDriftHeartbeatEvent | None = None
         self._first_topic = load_topics()[0]
+        self._before_fault = before_fault
 
     async def subscribe(
         self,
@@ -136,6 +140,8 @@ class PartialFaultBus:
         auto_offset_reset: str,
     ) -> object:
         if topic == self._first_topic:
+            # A slow machine: this subscription alone outlasts the 16 ms read window.
+            time.sleep(0.05)
             beat = heartbeat("host-b", checked_at=NOW + timedelta(seconds=5))
             self._delivered = beat
             await on_message(
@@ -153,13 +159,16 @@ class PartialFaultBus:
             async def stop() -> None: ...
 
             return stop
+        self._before_fault()
         raise ConnectionError("broker unreachable")
 
     async def subscribe_ungrouped(self, *args: object, **kwargs: object) -> object:
         raise ConnectionError("broker unreachable")
 
 
-async def test_partial_failed_read_keeps_the_folded_view_and_says_so() -> None:
+async def test_partial_failed_read_keeps_the_folded_view_and_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     earlier = fold_view(
         previous=None,
         events=[heartbeat("host-a")],
@@ -168,9 +177,16 @@ async def test_partial_failed_read_keeps_the_folded_view_and_says_so() -> None:
         consumer_group="g",
     )
     store = MemoryStore(earlier)
-    bus = PartialFaultBus()
+    # Both bounds of the read window stand still, so only the planted error can end the read, however slow the
+    # machine. The loop's clock runs again from the fault on, so a handler that swallowed it cannot wait forever.
+    loop = asyncio.get_running_loop()
+    frozen = loop.time()
+    monkeypatch.setattr(loop, "time", lambda: frozen)
+    bus = PartialFaultBus(before_fault=monkeypatch.undo)
     handler = HandlerHostDriftFleet(
-        bus=cast(ProtocolHostDriftFleetBus, bus), state_store=store
+        bus=cast(ProtocolHostDriftFleetBus, bus),
+        clock=lambda: NOW,
+        state_store=store,
     )
     result = await handler.handle(
         ModelHostDriftFleetRequest(

@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-17446
+title: "Two tests stop depending on the machine's clock and speed"
+summary: >-
+  The floor fill's scheduled-run tests give their Schedule an interval that puts the server's own next fire decades
+  ahead, so each run is one the test triggers. The fleet reader's partial-read test holds both bounds of its read
+  window still, so the planted error is what ends the read. Test files only. No criterion of the ticket is part of
+  this change, so no evidence item binds one; the two changed test files are the evidence.
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+evidence_requirements:
+  - kind: tests
+    description: Run the two changed test files.
+    command: uv run --frozen pytest tests/nodes/node_floor_fill_temporal_workflow/test_floor_fill_temporal_workflow.py tests/nodes/node_host_drift_fleet/test_stale_state.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence: []

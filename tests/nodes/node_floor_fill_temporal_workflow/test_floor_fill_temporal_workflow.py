@@ -20,7 +20,7 @@ import sys
 import uuid
 from collections import Counter
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -203,6 +203,23 @@ def test_schedule_overlap_skip_refuses_a_queueing_policy() -> None:
         build_schedule(cfg, cfg["task_queue"])
 
 
+# The server fires a Schedule by its own real clock, so the contract's 900 s interval starts an unasked run on every
+# quarter hour. An interval of a century puts the next such fire decades ahead: each run here is one the test triggers.
+_NO_OWN_FIRE_SECONDS = 100 * 365 * 24 * 3600
+
+
+async def _create_trigger_only_schedule(
+    client: Client, cfg: dict[str, Any], queue: str
+) -> ScheduleHandle:
+    cfg = {**cfg, "every_seconds": _NO_OWN_FIRE_SECONDS}
+    await schedule_action(client, cfg, "create", queue)
+    handle = client.get_schedule_handle(cfg["schedule_id"])
+    own_fires = (await handle.describe()).info.next_action_times
+    assert own_fires, "the server lists no next fire, so none can be ruled out"
+    assert own_fires[0] - datetime.now(UTC) > timedelta(days=365), own_fires[0]
+    return handle
+
+
 async def _wait_running(handle: ScheduleHandle, count: int) -> None:
     for _ in range(200):
         if len((await handle.describe()).info.running_actions) >= count:
@@ -222,8 +239,7 @@ async def test_schedule_overlap_skip_run_in_progress_is_skipped(
     cfg = _cfg(claim_window_seconds=6)
     queue = f"q-{uuid.uuid4().hex[:8]}"
     async with _worker(local_env.client, queue):
-        await schedule_action(local_env.client, cfg, "create", queue)
-        handle = local_env.client.get_schedule_handle(cfg["schedule_id"])
+        handle = await _create_trigger_only_schedule(local_env.client, cfg, queue)
         await handle.trigger()
         await _wait_running(handle, 1)
         await handle.trigger()  # the next fire while the first run is in progress
@@ -272,8 +288,7 @@ async def test_alarm_no_placement_two_scheduled_runs_in_a_row(
     cfg = _cfg()
     queue = f"q-{uuid.uuid4().hex[:8]}"
     async with _worker(local_env.client, queue):
-        await schedule_action(local_env.client, cfg, "create", queue)
-        handle = local_env.client.get_schedule_handle(cfg["schedule_id"])
+        handle = await _create_trigger_only_schedule(local_env.client, cfg, queue)
         first = await _scheduled_run(handle, local_env.client, 1)
         assert first.zero_streak == 1
         assert first.alarms == ()
@@ -302,8 +317,7 @@ async def test_no_alarm_when_free_slots_at_or_below_five(
     cfg = _cfg()
     queue = f"q-{uuid.uuid4().hex[:8]}"
     async with _worker(local_env.client, queue):
-        await schedule_action(local_env.client, cfg, "create", queue)
-        handle = local_env.client.get_schedule_handle(cfg["schedule_id"])
+        handle = await _create_trigger_only_schedule(local_env.client, cfg, queue)
         results = [await _scheduled_run(handle, local_env.client, n) for n in (1, 2)]
         await handle.delete()
     assert [r.zero_streak for r in results] == [0, 0]
