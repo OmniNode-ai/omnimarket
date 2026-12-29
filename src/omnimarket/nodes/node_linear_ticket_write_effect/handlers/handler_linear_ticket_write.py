@@ -42,15 +42,19 @@ from uuid import UUID, uuid5
 
 from omnibase_infra.handlers.done_write_receipt_guard import (
     VERDICT_FILE_DIRNAME,
+    DoneWriteReceiptGuard,
     DoneWriteRefusedError,
     is_done_state,
     process_state_dir,
+    run_dod_verify_command,
 )
 from omnibase_infra.utils.util_dlq_credential_redaction import (
     CREDENTIAL_VALUE_PATTERNS,
 )
 
 from omnimarket.handlers.handler_lane_intake import LaneIntakeRefusedError
+from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
+from omnimarket.handlers.process_environment import process_environment
 from omnimarket.handlers.ticket_read_batch_bound import read_batch_concurrency
 from omnimarket.inference.secret_store_resolver import SecretStoreConfigurationError
 from omnimarket.models.model_guarded_done import EnumGuardedAnswer
@@ -312,8 +316,31 @@ async def _read_first_texts(
     )
 
 
+def _done_write_guard() -> DoneWriteReceiptGuard:
+    """The Done-write gate whose verifier checks run under this node's declared limit."""
+    limit = load_node_timeouts("node_linear_ticket_write_effect").get(
+        "done_write_check_timeout_seconds"
+    )
+
+    async def run(
+        ticket_id: str, cwd: str, timeout: float
+    ) -> tuple[dict[str, object] | None, int, str]:
+        return await run_dod_verify_command(
+            ticket_id,
+            cwd,
+            timeout,
+            env={**process_environment(), "DOD_VERIFY_CHECK_TIMEOUT_S": str(limit)},
+        )
+
+    return DoneWriteReceiptGuard(run_dod_verify=run)
+
+
 def _handler(lane: str) -> HandlerCreateTicket:
-    return HandlerCreateTicket(lane_id=lane, require_description_stamp=True)
+    return HandlerCreateTicket(
+        lane_id=lane,
+        require_description_stamp=True,
+        done_write_guard=_done_write_guard(),
+    )
 
 
 def publish_written_event(
