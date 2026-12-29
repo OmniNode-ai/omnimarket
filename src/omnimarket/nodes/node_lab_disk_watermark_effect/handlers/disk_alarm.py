@@ -20,7 +20,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 import yaml
+from pydantic import ValidationError
 
+from omnimarket.handlers.bus_binding.node_event_bus_overlay import (
+    NODE_OVERLAYS_RELATIVE_PATH,
+)
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
     ProtocolAlarmChannel,
 )
@@ -38,6 +42,8 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     ModelDiskAlarm,
     ModelDiskAlarmDeclaration,
+    ModelInstallerDataVolumes,
+    ModelInstallerRamFilesystem,
     ModelSuddenDrop,
     ModelVolumeReading,
 )
@@ -51,6 +57,8 @@ CATEGORY = "host-disk"
 _POSTED, _ENDED = "posted ", "ended "
 #: Filesystems a writer can fill. A snap image is squashfs, and /boot is written by the system's own updates only.
 _DATA_FILESYSTEMS = frozenset({"ext4", "xfs", "btrfs"})
+#: The host installer's declarations under the workspace config root; the installer reads the same files.
+_INSTALLER_FOLDER = NODE_OVERLAYS_RELATIVE_PATH / "node_host_installer_effect"
 
 
 class DiskFault(NamedTuple):
@@ -229,21 +237,59 @@ def list_volume(path: str) -> None:
         next(entries, None)
 
 
+def installer_volumes(
+    config_root: str, host_name: str, home: Path
+) -> tuple[tuple[str, ...], list[DiskFault]]:
+    """The mount points the host installer declares for ``host_name``, and a fault per declaration that cannot be read.
+
+    A volume whose install never ran has no mount table line and no unit, so only the declaration names it. A blank
+    ``config_root`` declares nothing: the process has none of the installer's config.
+    """
+    documents: tuple[
+        tuple[str, type[ModelInstallerDataVolumes | ModelInstallerRamFilesystem]], ...
+    ] = (
+        ("data-volumes.yaml", ModelInstallerDataVolumes),
+        ("ram-filesystem.yaml", ModelInstallerRamFilesystem),
+    )
+    points: list[str] = []
+    faults: list[DiskFault] = []
+    for name, model in documents if config_root else ():
+        try:
+            text = (Path(config_root) / _INSTALLER_FOLDER / name).read_text(
+                encoding="utf-8"
+            )
+            document = model.model_validate(yaml.safe_load(text))
+            # The installer writes the running user's home as $HOME.
+            points += [
+                point.replace("$HOME", str(home), 1)
+                for point in document.mount_points(host_name)
+            ]
+        except (OSError, UnicodeError, yaml.YAMLError, ValidationError) as exc:
+            faults.append(
+                DiskFault(
+                    f"access:installer:{name}",
+                    f"the data volumes {name} declares for {host_name} cannot be read ({type(exc).__name__})",
+                )
+            )
+    return tuple(points), faults
+
+
 def access_faults(
     host_name: str,
     mounts: str,
     declared: Iterable[str],
     listing: Callable[[str], None] = list_volume,
     fstab: str = "",
+    installer: Iterable[str] = (),
 ) -> list[DiskFault]:
-    """A data volume that is read-only, cannot be listed, or is in the mount table and not mounted (OMN-28167).
+    """A data volume that is read-only, cannot be listed, or is declared and not mounted (OMN-28167).
 
     A disk that stops answering keeps its mount and its cached free space, so the byte share reads it as healthy. The
     mount options are those of the longest mount point holding the path. A folder this user may not read is not judged.
 
     An unmounted volume leaves its folder on the system disk, which lists and reads as healthy, so the data entries of
-    ``fstab`` are compared with the mounts. A ``noauto`` entry is not meant to be mounted, and no mounts reading judges
-    nothing.
+    ``fstab`` and the ``installer``'s mount points are compared with the mounts. A ``noauto`` entry is not meant to be
+    mounted, and no mounts reading judges nothing.
     """
     options: dict[str, set[str]] = {}
     devices: dict[str, str] = {}
@@ -265,8 +311,11 @@ def access_faults(
             and point not in options
         ):
             absent.add(point)
+    installed = {point.rstrip("/") or "/" for point in installer}
+    if options:
+        absent |= installed - options.keys()
     faults: list[DiskFault] = []
-    for path in sorted({*declared, *devices.values(), *absent}):
+    for path in sorted({*declared, *devices.values(), *installed, *absent}):
         holding = max(
             (
                 point
@@ -433,6 +482,7 @@ __all__ = [
     "alarm_row",
     "baseline_of",
     "grower",
+    "installer_volumes",
     "list_volume",
     "load_disk_alarm",
     "load_history",

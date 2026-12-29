@@ -15,6 +15,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.handlers.bus_binding.node_event_bus_overlay import (
+    NODE_OVERLAYS_RELATIVE_PATH,
+)
 from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers import (
     handler_lab_disk_watermark,
@@ -36,6 +39,12 @@ pytestmark = pytest.mark.unit
 GIB = 1024**3
 # Taken at import, before any fixture replaces the reader.
 REAL_FSTAB = handler_lab_disk_watermark._fstab
+
+
+@pytest.fixture(autouse=True)
+def _no_installer_declarations(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that declares no installer volume must not read the declarations of the host that runs it."""
+    monkeypatch.delenv("ONEX_WORKSPACE_CONFIG_ROOT", raising=False)
 
 
 class _Appender:
@@ -240,3 +249,138 @@ def test_a_dry_run_sends_no_alarm(
 
     assert rows == []
     assert channel.posts == []
+
+
+def _declare(root: Path, *, mount_path: Path | str, bind_path: str) -> None:
+    """The host installer's two declaration files under ``root``, each with one volume of pool-a."""
+    folder = root / NODE_OVERLAYS_RELATIVE_PATH / "node_host_installer_effect"
+    folder.mkdir(parents=True)
+    (folder / "data-volumes.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema": "data_volumes.v1",
+                "mount_options": ["defaults", "nofail"],
+                "hosts": {
+                    "pool-a": {
+                        "volumes": [{"label": "arc", "mount_path": str(mount_path)}]
+                    }
+                },
+            }
+        )
+    )
+    (folder / "ram-filesystem.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema": "ram_filesystem.v1",
+                "hosts": {
+                    "pool-a": {
+                        "mounts": [
+                            {
+                                "name": "clones",
+                                "path": bind_path,
+                                "backing": "disk",
+                                "source": "/mnt/second/clones",
+                                "kind": "data",
+                                "move_existing": True,
+                            },
+                            {"name": "scratch", "path": "/ram", "size_mib": 1},
+                        ]
+                    }
+                },
+            }
+        )
+    )
+
+
+def test_a_declared_installer_volume_never_installed_alarms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No mount table line and no mount: the folder lies on the system disk and lists as healthy."""
+    volume = tmp_path / "data"
+    volume.mkdir()
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    (tmp_path / "clones").mkdir()
+    _declare(tmp_path / "cfg", mount_path=archive, bind_path="$HOME/clones")
+    monkeypatch.setenv("ONEX_WORKSPACE_CONFIG_ROOT", str(tmp_path / "cfg"))
+
+    rows = _run(tmp_path, volume, monkeypatch, mounts=ROOT, fstab="")
+
+    text = "\n".join(rows)
+    assert f"{tmp_path / 'clones'} on pool-a is not mounted" in text
+    assert f"{archive} on pool-a is not mounted" in text
+    assert "/ram" not in text
+    assert len(rows) == 2
+
+
+def test_a_mounted_installer_volume_is_quiet_and_no_mounts_reading_judges_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    volume, archive, clones = (tmp_path / n for n in ("data", "archive", "clones"))
+    for folder in (volume, archive, clones):
+        folder.mkdir()
+    _declare(tmp_path / "cfg", mount_path=f"{archive}/", bind_path="$HOME/clones")
+    monkeypatch.setenv("ONEX_WORKSPACE_CONFIG_ROOT", str(tmp_path / "cfg"))
+    mounts = (
+        ROOT
+        + f"/dev/nvme0n1p2 {archive} ext4 rw 0 0\n"
+        + f"/dev/nvme0n1p2 {clones} ext4 rw 0 0\n"
+    )
+
+    assert _run(tmp_path, volume, monkeypatch, mounts=mounts, fstab="") == []
+    assert _run(tmp_path, volume, monkeypatch, mounts="", fstab="") == []
+
+
+def test_a_mounted_installer_volume_that_cannot_be_read_alarms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bind of a device mounted elsewhere: only the declaration names its path."""
+    volume, archive = tmp_path / "data", tmp_path / "archive"
+    volume.mkdir()
+    archive.mkdir()
+    _declare(tmp_path / "cfg", mount_path=archive, bind_path=str(tmp_path / "gone"))
+    monkeypatch.setenv("ONEX_WORKSPACE_CONFIG_ROOT", str(tmp_path / "cfg"))
+    mounts = (
+        ROOT
+        + f"/dev/nvme0n1p2 {archive} ext4 rw 0 0\n"
+        + f"/dev/nvme0n1p2 {tmp_path / 'gone'} ext4 rw 0 0\n"
+    )
+
+    (row,) = _run(tmp_path, volume, monkeypatch, mounts=mounts, fstab="")
+
+    assert f"{tmp_path / 'gone'} on pool-a cannot be listed" in row
+
+
+@pytest.mark.parametrize("name", ["data-volumes.yaml", "ram-filesystem.yaml"])
+@pytest.mark.parametrize(
+    ("content", "error"),
+    [
+        (None, "FileNotFoundError"),
+        ("hosts: [", "ParserError"),
+        ("schema: another.v2\nhosts: {}\n", "ValidationError"),
+    ],
+)
+def test_an_installer_declaration_that_cannot_be_read_alarms(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    content: str | None,
+    error: str,
+) -> None:
+    volume, archive, clones = (tmp_path / n for n in ("data", "archive", "clones"))
+    for folder in (volume, archive, clones):
+        folder.mkdir()
+    _declare(tmp_path / "cfg", mount_path=archive, bind_path=str(clones))
+    declared = next((tmp_path / "cfg").rglob(name))
+    if content is None:
+        declared.unlink()
+    else:
+        declared.write_text(content)
+    monkeypatch.setenv("ONEX_WORKSPACE_CONFIG_ROOT", str(tmp_path / "cfg"))
+
+    text = "\n".join(_run(tmp_path, volume, monkeypatch, mounts=ROOT, fstab=""))
+
+    assert f"{name} declares for pool-a cannot be read ({error})" in text
+    # The other declaration is still judged.
+    other = clones if name == "data-volumes.yaml" else archive
+    assert f"{other} on pool-a is not mounted" in text

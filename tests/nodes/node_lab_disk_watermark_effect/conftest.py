@@ -47,3 +47,9 @@ def _no_mounts(monkeypatch: pytest.MonkeyPatch) -> None:
 def _no_ledger_route(monkeypatch: pytest.MonkeyPatch) -> None:
     """On a host whose environment names the ledger route the command line would write rows and post alarms (OMN-28174)."""
     monkeypatch.delenv("ONEX_LEDGER_BUS_APPEND_COMMAND", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_installer_declarations(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that declares no installer volume must not read the declarations of the host that runs it (OMN-28167)."""
+    monkeypatch.delenv("ONEX_WORKSPACE_CONFIG_ROOT", raising=False)

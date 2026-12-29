@@ -461,8 +461,8 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn28167-volume-unmounted"
     description: >-
-      A declared volume that the host mount table names and that is not mounted, or that cannot be listed, appends one
-      alarm row naming the host and the volume. At the merge base the unmounted one raises nothing.
+      A declared volume that the host mount table or the host installer declares and that is not mounted, or that cannot
+      be listed, appends one alarm row naming the host and the volume. At the merge base the unmounted one raises nothing.
     source: "manual"
     binds_ac: ["AC127"]
     checks:

@@ -49,6 +49,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import 
     baseline_of,
     drop_faults,
     grower,
+    installer_volumes,
     list_volume,
     load_disk_alarm,
     raise_disk_alarms,
@@ -623,13 +624,20 @@ class HandlerLabDiskWatermark:
         )
 
     def _access_faults(self, row: ModelWatermarkHost) -> list[DiskFault]:
-        return access_faults(
+        points, unread = installer_volumes(
+            self.environ.get("ONEX_WORKSPACE_CONFIG_ROOT", ""),
+            row.name,
+            self.home,
+        )
+        faults = access_faults(
             row.name,
             self.mounts(),
             (volume.path for volume in row.volumes),
             self.listing,
             self.fstab(),
+            points,
         )
+        return [*faults, *unread]
 
     def _access_alarms(
         self, row: ModelWatermarkHost, reading_file: Path, route: _AlarmRoute
