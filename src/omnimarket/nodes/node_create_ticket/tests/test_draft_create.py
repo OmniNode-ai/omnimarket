@@ -45,6 +45,7 @@ from omnimarket.nodes.node_create_ticket.handlers.core_ticket_guard import (
 from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
     LinearTicketHttpGateway,
     ModelTicketGuardDecision,
+    _LinearGraphQLError,
 )
 from omnimarket.nodes.node_linear_ticket_write_effect.handlers import (
     HandlerLinearTicketWriteEffect,
@@ -138,6 +139,13 @@ class AssumedLinear(LinearTicketHttpGateway):
         self.created_descriptions: list[str] = []
 
     def _post(self, query: str, variables: dict[str, object]) -> Any:
+        # The real transport raises on any error list, so the fake does too.
+        response = self._answer(query, variables)
+        if response.get("errors"):
+            raise _LinearGraphQLError(response["errors"])
+        return response
+
+    def _answer(self, query: str, variables: dict[str, object]) -> Any:
         operation = query.split()[1].partition("(")[0]
         self.calls.append(operation)
         if operation == "GetTeamByName":
@@ -200,7 +208,18 @@ class AssumedLinear(LinearTicketHttpGateway):
             ):
                 issue["description"] += "\nA hand edit before the description write."
                 self.edit_before_write = False
-            return {"data": {"issue": dict(issue) if issue else None}}
+            if issue is None:
+                return {
+                    "errors": [
+                        {
+                            "message": "Entity not found: Issue",
+                            "path": ["issue"],
+                            "extensions": {"code": "INPUT_ERROR"},
+                        }
+                    ],
+                    "data": None,
+                }
+            return {"data": {"issue": dict(issue)}}
         assert issue is not None, (operation, variables)
         if operation == "GetIssueProject":
             return {"data": {"issue": dict(issue)}}
@@ -219,7 +238,10 @@ class AssumedLinear(LinearTicketHttpGateway):
                 issue["title"] += " "
             if self.edit_after_write:
                 description += "\nA hand edit after the description write."
-            issue["description"] = description
+            # Measured: Linear keeps only the language word of a fence info string.
+            issue["description"] = description.replace(
+                "```yaml onex-ticket-contract", "```yaml"
+            )
             if self.fail_after_write:
                 self.fail_after_write = False
                 return {"data": {"issueUpdate": {"success": False}}}
@@ -245,14 +267,19 @@ class RacingLinear(AssumedLinear):
     def _post(self, query: str, variables: dict[str, object]) -> Any:
         wait_for_peer = False
         with self._mutation_lock:
-            response = super()._post(query, variables)
             if "query ReadDraftIssue(" in query:
                 self._read_count += 1
                 wait_for_peer = self._read_count <= 2
-        if wait_for_peer:
-            assert response == {"data": {"issue": None}}
-            self._first_lookups.wait()
-        return response
+            try:
+                return super()._post(query, variables)
+            finally:
+                # The barrier is waited on outside the lock, below.
+                if wait_for_peer:
+                    self._mutation_lock.release()
+                    try:
+                        self._first_lookups.wait()
+                    finally:
+                        self._mutation_lock.acquire()
 
 
 class RecordingTransport(InMemoryTransport):
@@ -637,3 +664,81 @@ def test_draft_create_cli_reuses_draft_id_and_rotates_correlation(
     assert first.draft_id == second.draft_id
     assert first.correlation_id != second.correlation_id
     assert overridden.draft_id == _DRAFT_ID
+
+
+def test_draft_create_unknown_id_answer_creates_ticket() -> None:
+    linear = AssumedLinear()
+    result = linear.handler("example-lane").handle(
+        ModelCreateTicketRequest.model_validate(_request())
+    )
+    assert result.status == "created"
+    assert result.ticket_id == "OMN-90002"
+    assert linear.calls.count("CreateDraftIssue") == 1
+
+
+@pytest.mark.parametrize(
+    "errors",
+    [
+        [{"message": "Entity not found: Team", "extensions": {"code": "INPUT_ERROR"}}],
+        [{"message": "Authentication required"}],
+        [{"message": "Entity not found: Issue"}, {"message": "Internal error"}],
+    ],
+)
+def test_draft_read_unknown_id_is_the_only_error_read_as_absent(
+    errors: list[dict[str, Any]],
+) -> None:
+    class Refusing(AssumedLinear):
+        def _answer(self, query: str, variables: dict[str, object]) -> Any:
+            return {"errors": errors, "data": None}
+
+    with pytest.raises(_LinearGraphQLError):
+        Refusing().read_draft_issue(_DRAFT_ID)
+
+
+async def test_draft_create_refused_unknown_id_logs_error_codes_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    linear = AssumedLinear()
+    linear.refuse_create = True
+    bus = DraftBus(linear)
+    await bus.submit()
+    assert await bus.runtime.drain() == 1
+    (failed,) = bus.payloads(_FAILED)
+    assert failed["reason"] == "id_unreadable"
+    assert failed["finding_codes"] == ["linear:CONFLICT"]
+    assert "CONFLICT" in caplog.text
+    assert "duplicate id" not in caplog.text
+
+
+def test_draft_create_unknown_id_create_survives_linear_fence_rewrite() -> None:
+    linear = AssumedLinear()
+    result = linear.handler("example-lane").handle(
+        ModelCreateTicketRequest.model_validate(_request())
+    )
+    (issue,) = linear.issues.values()
+    assert "yaml onex-ticket-contract" not in issue["description"]
+    parsed = NodeTicketContractRenderCompute().handle(
+        ModelTicketContractRenderRequest(
+            operation=EnumTicketContractRenderOperation.PARSE,
+            body=issue["description"],
+        )
+    )
+    assert not parsed.findings
+    assert parsed.contract == result.contract
+
+
+def test_draft_create_plain_yaml_block_outside_contract_heading_is_not_the_block() -> (
+    None
+):
+    linear = AssumedLinear()
+    linear.handler("example-lane").handle(
+        ModelCreateTicketRequest.model_validate(_request())
+    )
+    (issue,) = linear.issues.values()
+    parsed = NodeTicketContractRenderCompute().handle(
+        ModelTicketContractRenderRequest(
+            operation=EnumTicketContractRenderOperation.PARSE,
+            body=issue["description"].replace("## Contract", "## Notes"),
+        )
+    )
+    assert parsed.contract is None

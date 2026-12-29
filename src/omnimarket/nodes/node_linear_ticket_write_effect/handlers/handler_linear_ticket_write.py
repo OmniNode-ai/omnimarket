@@ -388,6 +388,29 @@ def _refusal_cause(reason: str, tail: str) -> str:
     return f"{reason[:_CAUSE_LIMIT]}\n{tail}"
 
 
+def _graphql_codes(exc: BaseException) -> list[str]:
+    """The Linear GraphQL codes carried on ``exc`` or its chain, if any.
+
+    Only the codes are read, never the error text, so they are safe to log and
+    to name on a terminal. A refused draft create sits behind the gateway's own
+    refusal and the lookup after it, hence the walk over cause and context.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        codes = getattr(current, "graphql_codes", None)
+        if codes:
+            return list(codes)
+        current = current.__cause__ or current.__context__
+    return []
+
+
+def _log_linear_codes(codes: list[str]) -> None:
+    """Log the codes alone; exception text can carry adapter headers."""
+    _LOG.warning("linear ticket write: linear graphql codes %s", ",".join(codes))
+
+
 def _replay_key(request: ModelTicketWriteRequest) -> tuple[str, str, str, str]:
     return (
         request.team,
@@ -579,6 +602,10 @@ class HandlerLinearTicketWriteEffect:
                     "rate_limited", ["exception:InfraRateLimitedError"]
                 ).model_copy(update={"retry_at": exc.retry_at})
             except TicketDraftError as exc:
+                codes = _graphql_codes(exc)
+                if codes:
+                    _log_linear_codes(codes)
+                    return failed(exc.reason, [f"linear:{code}" for code in codes])
                 return failed(exc.reason)
             except TicketGuardRefusedError as exc:
                 return failed("guard_refused", exc.finding_codes)
@@ -603,6 +630,9 @@ class HandlerLinearTicketWriteEffect:
                     ),
                 )
             except Exception as exc:
+                codes = _graphql_codes(exc)
+                if codes:
+                    _log_linear_codes(codes)
                 # Exception text may contain HTTP headers or adapter credentials,
                 # so the log and the terminal carry the type name alone.
                 _LOG.warning(
@@ -610,7 +640,10 @@ class HandlerLinearTicketWriteEffect:
                 )
                 return failed(
                     "linear_error" if request.draft is not None else "operation_failed",
-                    [f"exception:{type(exc).__name__}"],
+                    [
+                        f"exception:{type(exc).__name__}",
+                        *[f"linear:{code}" for code in codes],
+                    ],
                 )
             if result.status == "refused":
                 return failed(result.refusal or "refused", result.finding_codes)

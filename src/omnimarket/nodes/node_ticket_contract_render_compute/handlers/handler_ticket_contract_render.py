@@ -160,10 +160,20 @@ def _refused(
 def _find_block(lines: list[str]) -> tuple[int, int] | ModelTicketContractRenderFinding:
     """The line range of the one contract block, or the finding that says why there is none."""
     opens = []
+    last_text = ""
     for index, line in enumerate(lines):
         match = _FENCE_OPEN.match(line)
-        if match and match.group(2) == BLOCK_INFO_STRING:
+        # Linear stores the fence with the language word alone, so a plain
+        # ``yaml`` fence right under the contract heading is the block too.
+        if match and (
+            match.group(2) == BLOCK_INFO_STRING
+            or (
+                match.group(2) == BLOCK_INFO_STRING.split()[0]
+                and last_text == CONTRACT_HEADING
+            )
+        ):
             opens.append((index, match.group(1)))
+        last_text = line.strip() or last_text
     if not opens:
         return _finding(
             _Finding.CONTRACT_BLOCK_MISSING,
