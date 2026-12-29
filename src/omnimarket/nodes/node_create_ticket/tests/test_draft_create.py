@@ -53,9 +53,6 @@ from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
 from omnimarket.nodes.node_linear_ticket_write_effect.handlers import (
     HandlerLinearTicketWriteEffect,
 )
-from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ticket_write import (
-    _graphql_codes,
-)
 from omnimarket.nodes.node_ticket_contract_render_compute import (
     NodeTicketContractRenderCompute,
 )
@@ -823,9 +820,14 @@ def test_linear_codes_are_read_along_cause_and_context_once() -> None:
     by_context.__context__ = linear_error
     first, second = RuntimeError("first"), RuntimeError("second")
     first.__cause__, second.__cause__ = second, first
-    assert _graphql_codes(by_cause) == ["CONFLICT"]
-    assert _graphql_codes(by_context) == ["CONFLICT"]
-    assert _graphql_codes(first) == []
+    # Imported here so that this file still loads over source without the helper.
+    from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ticket_write import (
+        _graphql_codes as read,
+    )
+
+    assert read(by_cause) == ["CONFLICT"]
+    assert read(by_context) == ["CONFLICT"]
+    assert read(first) == []
 
 
 @pytest.mark.parametrize(
