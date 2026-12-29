@@ -14,6 +14,8 @@ Failure modes, listed before the tests:
   M8  a row of the shared store changes in any way
   M9  ``by_model`` or a total changes, or a row stored before can no longer be read
   M10 ``--json`` no longer prints a row that a later version stored, as it did before
+  M11 the backend id reaches the pricing of a run: its spend changes, and each run of a
+      saved key is looked up in the price lists on every read (100 times slower)
 
 The runs are real local dispatches with only the provider's answer made here, and the
 command is the real ``onex metering`` on the store they were written to.
@@ -35,6 +37,7 @@ from click.testing import CliRunner
 
 from omnimarket.cli.cli_metering import metering_command
 from omnimarket.handlers import model_catalog
+from omnimarket.handlers.routing import byok_provider_backends
 from omnimarket.handlers.routing.local_byok_route import registered_local_model_routes
 from omnimarket.local_deployment import tenant_identity
 from omnimarket.nodes.node_metering_summary_compute import (
@@ -51,6 +54,7 @@ from omnimarket.nodes.node_projection_metering_summary import (
 from omnimarket.nodes.node_projection_metering_summary.metering_incremental_fold import (
     merge_summaries,
 )
+from omnimarket.pricing import resolve_baseline_model
 from omnimarket.projection import sqlite_metering_summary
 from omnimarket.projection.sqlite_metering_reader import read_metering_records
 from tests.unit.routing.test_omn26688_ten_providers import (
@@ -157,12 +161,20 @@ def test_ac3_one_model_through_two_providers_keeps_each_its_own_spend(
     lists: _Lists, local_server: str, state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """M2, M6: 11 tokens in and 22 out for each run; models.dev states one price for
-    Reflection AI and twice that for OpenCode, and none for the third."""
+    Reflection AI and twice that for OpenCode, and none for the third. The model is one
+    that metering has a named price for, so what each run cost is its spend."""
     index = _index({("reflection", _MODEL): 0.4, ("opencode", _MODEL): 0.8})
     monkeypatch.setattr(model_catalog, "pricing_models_dev_index", lambda: index)
     _add_all_ten(local_server)
     for provider in ("reflection", "opencode", "opencode", "openai_compatible"):
         _run(_route(provider).backend_id, state, monkeypatch)
+    with _records(state) as conn:
+        conn.execute(
+            "UPDATE delegation_events SET model_name = ?",
+            (resolve_baseline_model(overlay={}, store={}).model,),
+        )
+    _forget_providers(state)
+    _run(_route("gemini").backend_id, state, monkeypatch)
 
     row = _json(state)
     entries = {r["provider"]: r for r in row["by_provider"]}
@@ -170,6 +182,7 @@ def test_ac3_one_model_through_two_providers_keeps_each_its_own_spend(
         "reflection": 1,
         "opencode": 2,
         "openai_compatible": 1,
+        "gemini": 1,
     }
     assert Decimal(entries["reflection"]["spend_usd"]) == Decimal("0.0000132")
     assert Decimal(entries["opencode"]["spend_usd"]) == Decimal("0.0000528")
@@ -262,6 +275,45 @@ def test_ac3_runs_recorded_before_are_named_once_by_the_next_delegation(
     assert folded[1] is not None, "every row was rebuilt again"
 
 
+@pytest.mark.parametrize("list_price", [0.4, 0.0])
+def test_ac3_naming_the_provider_changes_no_figure(
+    list_price: float,
+    lists: _Lists,
+    local_server: str,
+    state: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M9, M11: every run reads the same as from a store that has no backend id, which
+    is what the version before this change read, and no price list is asked."""
+    index = _index({("reflection", _MODEL): list_price})
+    monkeypatch.setattr(model_catalog, "pricing_models_dev_index", lambda: index)
+    _add_all_ten(local_server)
+    for provider in ("reflection", "opencode"):
+        _run(_route(provider).backend_id, state, monkeypatch)
+    with _records(state) as conn:
+        conn.execute("UPDATE delegation_events SET cost_usd = 0.5")
+    asked: list[object] = []
+    price = byok_provider_backends.byok_model_price_with_source
+
+    def counted(*args: Any, **more: Any) -> Any:
+        asked.append(args)
+        return price(*args, **more)
+
+    monkeypatch.setattr(byok_provider_backends, "byok_model_price_with_source", counted)
+    named = read_metering_records(db_path=state / "records.sqlite")
+    assert {r.called_provider.provider for r in named if r.called_provider} == {
+        "reflection",
+        "opencode",
+    }
+
+    with _records(state) as conn:
+        conn.execute("ALTER TABLE delegation_events DROP COLUMN backend_id")
+    unnamed = read_metering_records(db_path=state / "records.sqlite")
+    assert len(unnamed) == 2
+    assert [r.model_copy(update={"called_provider": None}) for r in named] == [*unnamed]
+    assert asked == [], "a price list was asked while the store was read"
+
+
 def test_ac3_a_store_without_the_backend_column_is_still_read(
     lists: _Lists, local_server: str, state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -291,6 +343,17 @@ def test_ac3_json_prints_a_row_that_a_later_version_stored(
     stored = _json(state)
     assert stored["of_a_later_version"] == 7
     assert [entry["name"] for entry in stored["by_provider"]] == ["OpenAI"]
+
+    later = [{"provider": "openai"}, {"provider": 7, "backend_id": None, "new": 1}]
+    with _records(state) as conn:
+        conn.execute(
+            "UPDATE metering_summary SET summary_json = "
+            "json_set(summary_json, '$.by_provider', json(?))",
+            (json.dumps(later),),
+        )
+    printed = _json(state)["by_provider"]
+    assert [{k: v for k, v in e.items() if k != "name"} for e in printed] == later
+    assert printed[0]["name"] == "OpenAI"
 
 
 #: What the version before this change makes of the row below, byte for byte.

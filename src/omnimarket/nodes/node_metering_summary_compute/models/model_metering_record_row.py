@@ -50,7 +50,8 @@ METERING_SHARED_STORE_COLUMNS = (
 )
 #: OMN-27474 AC2: the local read takes the same columns where the store has them, so a
 #: run on the free_local route reaches priced_spend with its route. OMN-26688 AC3: and
-#: the backend id, which names the provider. The shared read does not take it.
+#: the backend id, which names the provider and prices nothing. The shared read does not
+#: take it.
 METERING_BACKEND_COLUMN = "backend_id"
 METERING_LOCAL_OPTIONAL_COLUMNS = (
     *METERING_SHARED_STORE_COLUMNS,

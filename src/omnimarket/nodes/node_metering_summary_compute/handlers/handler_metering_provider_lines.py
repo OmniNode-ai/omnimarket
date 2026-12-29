@@ -55,11 +55,16 @@ def _provider_of(backend_id: str) -> ModelMeteringProvider:
 
 
 def record_with_provider(row: Mapping[str, Any]) -> ModelMeteringRecord | None:
-    """A stored run with who it went to, unless its store has no backend id."""
-    if METERING_BACKEND_COLUMN not in row:
-        return metering_record_from_row(row)
-    called = _provider_of(str(row[METERING_BACKEND_COLUMN] or ""))
-    return metering_record_from_row({**row, "called_provider": called})
+    """A stored run with who it went to, unless its store has no backend id.
+
+    The backend id goes no further: ``priced_spend`` would price the run by it, which
+    changes the spend of ``by_model`` and looks each run up in the price lists.
+    """
+    rest = dict(row)
+    if METERING_BACKEND_COLUMN in rest:
+        backend_id = str(rest.pop(METERING_BACKEND_COLUMN) or "")
+        rest["called_provider"] = _provider_of(backend_id)
+    return metering_record_from_row(rest)
 
 
 class ProtocolStoredSummary(Protocol):
@@ -105,8 +110,8 @@ def with_provider_names(printed: Mapping[str, Any]) -> dict[str, Any]:
         {
             **entry,
             "name": shown_name(
-                ModelMeteringProvider(
-                    provider=entry["provider"], backend_id=entry["backend_id"]
+                ModelMeteringProvider.model_construct(
+                    provider=entry.get("provider"), backend_id=entry.get("backend_id")
                 )
             ),
         }
