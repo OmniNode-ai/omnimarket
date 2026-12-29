@@ -13,10 +13,14 @@ context:
       - label: AC38
         criterion_hash: "7abfbca3c0a4abe281936bece255396057efe80c2692fcff171fd5bc53345e13"
         proposed_by: "lane=q-localcoder18925-1953"
+        accepted_by: "lane=q-rd9583-1235"
+        accepted_at: "2026-12-29T13:47:15Z"
     dod-omn18925-named-rung-deploy:
       - label: AC38
         criterion_hash: "7abfbca3c0a4abe281936bece255396057efe80c2692fcff171fd5bc53345e13"
         proposed_by: "lane=q-localcoder18925-1953"
+        accepted_by: "lane=q-rd9583-1235"
+        accepted_at: "2026-12-29T13:47:15Z"
     dod-omn18925-ladder-clause-checks:
       - label: AC40
         criterion_hash: "44e1cc9f63b999ff37e6f511cd4339b70333e944252fde2abcd03da86a1d4a3c"
