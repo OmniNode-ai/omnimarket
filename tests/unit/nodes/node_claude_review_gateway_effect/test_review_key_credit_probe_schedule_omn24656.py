@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import plistlib
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -125,7 +126,11 @@ def test_the_schedule_is_declared_as_a_launchd_tick_with_a_bounded_run() -> None
 
 
 def test_the_unit_holds_none_of_the_nodes_settings_and_no_credential() -> None:
-    text = json.dumps(load_units()[UNIT])
+    unit = dict(load_units()[UNIT])
+    # store_environment names store keys only, never a value: each entry is a bare key name (OMN-27099).
+    names = unit.pop("store_environment")["names"]
+    assert all(re.fullmatch(r"[A-Z][A-Z0-9_]*", key) for key in names.values())
+    text = json.dumps(unit)
     for setting in ("tenant", "claude-", "api_key", "secret", "password"):
         assert setting not in text.lower()
 

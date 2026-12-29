@@ -35,6 +35,8 @@ from omnimarket.tenant_credential_ref import (
 OVERLAY_ID = "claude_api_credits"
 #: The persona every counted call is reserved under; the account limits decide, never a pace.
 CREDIT_PERSONA = "claude_api_credits"
+#: Every refusal of the credit guard starts with this: the call was stopped before it was sent.
+CREDIT_GUARD_PREFIX = "claude_credit_"
 
 # A provider reference (``llm.<provider>.<name>``) or a catalogued credential reference
 # (``cred_<tenant>_<provider>_<32 hex>``). A key value matches neither.

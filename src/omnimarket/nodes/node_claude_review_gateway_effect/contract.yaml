@@ -110,6 +110,13 @@ configuration:
     source: overlay
     description: Seconds from refusal until the next review may claim one retry; a repeated refusal starts a new interval.
 
+lab_proof_surface:
+  runs_by: command
+  reason: "The review-gateway command serves the gateway and a scheduled tick runs the key probe; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
 event_bus:
   subscribe_topics: []
   publish_topics:

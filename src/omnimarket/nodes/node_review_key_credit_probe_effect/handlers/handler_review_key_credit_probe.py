@@ -32,6 +32,7 @@ from pydantic import ValidationError
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
+from omnimarket.handlers.routing.gateway_key_values import gateway_key_values
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
 from omnimarket.nodes.node_review_key_credit_probe_effect.models.model_review_key_credit_probe import (
     ModelReviewKeyCreditProbeRequest,
@@ -231,7 +232,7 @@ def review_key_probe_command(
     """The ``models review-gateway-key-probe`` command, the body of the standing probe (OMN-24658).
 
     The CLI owns how this machine's lab host row, credential store and bus lane are found and
-    passes them in; the provider backend, the call effect and the ledger writer are imported on call.
+    passes them in; key values are read where the gateway reads them. The provider backend, the call effect and the ledger writer are imported on call.
     """
 
     @click.command("review-gateway-key-probe")
@@ -294,7 +295,7 @@ def review_key_probe_command(
         try:
             handler = HandlerReviewKeyCreditProbe(
                 catalog=SqliteDatabaseAdapter(store.db_path),
-                key_values=store,
+                key_values=gateway_key_values(store),
                 call=HandlerLlmDelegationCall(),
                 endpoint_url=backend.endpoint_url,
                 config=load_probe_config(),

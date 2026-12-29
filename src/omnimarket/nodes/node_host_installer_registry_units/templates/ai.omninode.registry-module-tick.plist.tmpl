@@ -4,6 +4,7 @@
      replaces every occurrence of one, and a value holding two hyphens in a row is not legal inside an XML comment): LABEL UNIT UV PYTHON PROJECT MODULE OMNI_HOME TICK_OMNI_HOME EVIDENCE_DIR
                    HOME USER STATE_DIR START_INTERVAL RUN_AT_LOAD PROCESS_TYPE ENVIRONMENT
                    TIMEOUT_ARGS (the run-limit wrapper's arguments when the unit declares run_timeout_s, else empty)
+                   STORE_READER (the host store reader's words when the unit declares store_environment, else empty)
      PROJECT is the canonical registry clone, or the project path override the install named. The agent
      runs the unit's module with the project's own environment, built on PYTHON (the brew interpreter, which holds the
      macOS Local Network grant a uv-managed CPython never gets), so nothing is copied.
@@ -19,7 +20,7 @@
 
   <key>ProgramArguments</key>
   <array>
-    __TIMEOUT_ARGS__<string>__UV__</string>
+    __TIMEOUT_ARGS____STORE_READER__<string>__UV__</string>
     <string>run</string>
     <string>--frozen</string>
     __TICK_SYNC_ARGS__

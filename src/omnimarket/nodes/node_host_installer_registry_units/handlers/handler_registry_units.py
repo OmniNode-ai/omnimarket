@@ -1283,6 +1283,13 @@ class HandlerRegistryUnits:
         text = text.replace("__ENVIRONMENT__", environment)
         text = text.replace("__TIMEOUT_ARGS__", timeout_args)
         text = text.replace(
+            "__STORE_READER__",
+            "".join(
+                f"<string>{escape(word)}</string>\n    "
+                for word in self.store_words(request, unit)
+            ),
+        )
+        text = text.replace(
             "__TICK_SYNC_ARGS__",
             "<string>--no-sync</string>" if unit.get("tick_no_sync") else "",
         )
@@ -1490,22 +1497,32 @@ class HandlerRegistryUnits:
     def store_reader(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
     ) -> str:
-        """The words that start the unit's program through the host store reader, else an empty string (OMN-27054).
+        """``store_words`` as the quoted words of a systemd ExecStart line, else an empty string."""
+        return "".join(
+            f'"{self.systemd_value(word)}" ' for word in self.store_words(request, unit)
+        )
+
+    def store_words(
+        self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
+    ) -> list[str]:
+        """The words that start the unit's program through the host store reader, else none (OMN-27054).
 
         A unit declaring ``store_environment`` takes the names it asks for from store keys under the host prefix and
         starts its program only when every name answers; it carries no value and no environment file, so one that
-        declares both is refused. The prefix is the request's ``host_name`` upper-cased, and an install naming none is
-        refused rather than guessed.
+        declares both is refused. The prefix is the request's ``host_name`` upper-cased; an install naming none is
+        refused rather than guessed when a key uses it (a unit of shared keys needs none).
         """
         store = unit.get("store_environment")
         if not store:
-            return ""
+            return []
         if unit.get("environment_file"):
             raise ValueError(
                 f"{unit['label']} declares store_environment and an environment_file; the store names replace the file"
             )
         prefix = re.sub(r"[^A-Z0-9]+", "_", request.host_name.upper()).strip("_")
-        if not prefix:
+        if not prefix and any(
+            "{host_prefix}" in str(k) for k in store["names"].values()
+        ):
             raise ValueError(
                 f"{unit['label']} reads its settings from store keys under the host prefix: the request names no host_name"
             )
@@ -1537,7 +1554,7 @@ class HandlerRegistryUnits:
             not NAME.fullmatch(w.split("=")[0]) for w in words[7:-1]
         ) or PLACEHOLDER.search(" ".join(words)):
             raise ValueError(f"{unit['label']} store_environment names are malformed")
-        return " ".join(f'"{self.systemd_value(w)}"' for w in words) + " "
+        return words
 
     def kill_mode(self, unit: dict[str, Any]) -> str:
         """The KillMode line of a systemd unit that declares one, else nothing.
