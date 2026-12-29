@@ -7,6 +7,14 @@ summary: >-
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28118-mac-power:
+    - label: AC21
+      criterion_hash: "sha256:83f7ddb1c259c4f4850497f003f9a2e0647cbb074da746c1a1fcf07991c3c1ee"
+      proposed_by: lane=q-macpower28118-1852
+      accepted_by: lane=q-rd9546-0803
+      accepted_at: "2026-12-29T08:17:39Z"
 requirements:
   - id: req-omn28118-surface
     statement: A node's contract says where the lab can see it run, the judge reads it, and a contract that does not say is refused before a lab slot is spent.
