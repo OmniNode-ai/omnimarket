@@ -1,0 +1,200 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""One environment's cloud on this computer: a real HTTP server with the three provider key routes.
+
+A save is judged by the hosted intake's own request model, so a body the cloud would refuse is
+refused here. The list and change answers follow onex-api's inference-credentials routes.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Self
+from urllib.parse import unquote
+
+from pydantic import ValidationError
+
+from omnimarket.models.model_inference_credential_create_request import (
+    ModelInferenceCredentialCreateRequest,
+)
+
+LIST_PATH = "/v1/tenants/me/inference-credentials"
+SAVE_PATH = "/v1/workflows/tenant-keys"
+_START = datetime(2026, 12, 1, tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class Heard:
+    """One request as it arrived."""
+
+    method: str
+    path: str
+    headers: str
+    body: str
+
+
+@dataclass
+class StandInCloud:
+    """What this environment holds, how it answers, and every request it heard."""
+
+    cloud_key: str
+    #: The server of 8 December: no models or version in the list, no change route.
+    old: bool = False
+    #: Do the write, then close the connection without an answer.
+    drop_after_write: bool = False
+    #: Close the connection without an answer and write nothing.
+    drop_before_write: bool = False
+    #: Answer this status and body to every write.
+    refuse_write: tuple[int, dict[str, Any]] | None = None
+    #: Answer this status and text to every list read.
+    list_answer: tuple[int, str] | None = None
+    #: List reads after a write that do not show it yet, as the real projection lags.
+    lag: int = 0
+    rows: list[dict[str, Any]] = field(default_factory=list)
+    heard: list[Heard] = field(default_factory=list)
+    _pending: list[dict[str, Any]] = field(default_factory=list)
+    _reads_left: int = 0
+    _server: ThreadingHTTPServer | None = None
+
+    @property
+    def url(self) -> str:
+        assert self._server is not None
+        return f"http://127.0.0.1:{self._server.server_address[1]}"
+
+    def heard_of(self, method: str) -> list[Heard]:
+        return [one for one in self.heard if one.method == method]
+
+    def add(
+        self, provider: str, models: list[str] | None, *, revoked: bool = False
+    ) -> dict[str, Any]:
+        """A stored key; each is newer than the one before."""
+        count = len(self.rows) + len(self._pending) + 1
+        when = _START + timedelta(hours=count)
+        row = {
+            "api_key_ref": f"cred_tenant_{provider}_{count}",
+            "name": provider,
+            "provider": provider,
+            "created_at": when.isoformat(),
+            "revoked_at": when.isoformat() if revoked else None,
+            "models": models,
+            "version": 1,
+        }
+        self.rows.append(row)
+        return row
+
+    def active(self, provider: str) -> list[dict[str, Any]]:
+        return [
+            r for r in self.rows if r["provider"] == provider and not r["revoked_at"]
+        ]
+
+    def listed(self) -> list[dict[str, Any]]:
+        """Newest first, revoked ones too."""
+        if self._pending:
+            if self._reads_left == 0:
+                self.rows += self._pending
+                self._pending = []
+            self._reads_left -= 1
+        rows = sorted(self.rows, key=lambda r: str(r["created_at"]), reverse=True)
+        if not self.old:
+            return rows
+        return [
+            {k: v for k, v in r.items() if k not in ("models", "version")} for r in rows
+        ]
+
+    def save(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        try:
+            asked = ModelInferenceCredentialCreateRequest.model_validate(body)
+        except ValidationError as exc:
+            said = "; ".join(e["msg"] for e in exc.errors(include_input=False))
+            return 422, {"detail": said}
+        row = self.add(asked.provider, asked.models)
+        if self.lag:
+            self.rows.remove(row)
+            self._pending.append(row)
+            self._reads_left = self.lag
+        shown = ("api_key_ref", "provider", "models")
+        return 201, {"plan": None, "tenant": "tenant"} | {k: row[k] for k in shown}
+
+    def change(self, ref: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        row = next(
+            (r for r in self.rows if r["api_key_ref"] == ref and not r["revoked_at"]),
+            None,
+        )
+        if row is None:
+            return 404, {"detail": "inference credential not found"}
+        if body.get("expected_version") != row["version"]:
+            return 409, {
+                "detail": {
+                    "code": "CREDENTIAL_MODELS_VERSION_CONFLICT",
+                    "message": "The models changed somewhere else; nothing was saved.",
+                }
+            }
+        row["models"] = body["models"]
+        row["version"] += 1
+        return 200, {"models": row["models"], "version": row["version"]}
+
+    def answer(self, method: str, path: str, body: str) -> tuple[int, str] | None:
+        """The status and text for one request; None closes the connection."""
+        if method == "GET" and path == LIST_PATH:
+            return self.list_answer or (200, json.dumps(self.listed()))
+        writes = {("POST", SAVE_PATH)}
+        ref = path.removeprefix(f"{LIST_PATH}/").removesuffix("/models")
+        if not self.old:
+            writes.add(("PATCH", f"{LIST_PATH}/{ref}/models"))
+        if (method, path) not in writes:
+            return 404, json.dumps({"detail": "Not Found"})
+        if self.drop_before_write:
+            return None
+        if self.refuse_write is not None:
+            return self.refuse_write[0], json.dumps(self.refuse_write[1])
+        asked = json.loads(body)
+        status, said = (
+            self.save(asked) if method == "POST" else self.change(unquote(ref), asked)
+        )
+        return None if self.drop_after_write else (status, json.dumps(said))
+
+    def __enter__(self) -> Self:
+        cloud = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def serve(self) -> None:
+                size = int(self.headers.get("content-length") or 0)
+                body = self.rfile.read(size).decode()
+                cloud.heard.append(
+                    Heard(self.command, self.path, str(self.headers), body)
+                )
+                if self.headers.get("x-api-key") != cloud.cloud_key:
+                    reply: tuple[int, str] | None = (
+                        401,
+                        json.dumps({"detail": "Unauthorized"}),
+                    )
+                else:
+                    reply = cloud.answer(self.command, self.path, body)
+                if reply is None:
+                    self.close_connection = True
+                    return
+                raw = reply[1].encode()
+                self.send_response(reply[0])
+                self.send_header("content-length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, format: str, *args: object) -> None:
+                """Quiet: the requests are in ``heard``."""
+
+        for method in ("GET", "POST", "PATCH", "DELETE"):
+            setattr(Handler, f"do_{method}", Handler.serve)
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(
+            target=self._server.serve_forever, args=(0.02,), daemon=True
+        ).start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        assert self._server is not None
+        self._server.shutdown()
+        self._server.server_close()
