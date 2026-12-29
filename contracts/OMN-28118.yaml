@@ -124,12 +124,6 @@ dod_evidence:
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC20]
-    ac_bindings:
-      - label: AC20
-        criterion_hash: "sha256:ab652bfe7c20342615b0917ba9d895170e8b59a17fb5eb757a10268253926401"
-        proposed_by: "lane=q-modelalarm28118-2006"
-        accepted_by: "lane=q-rd9532-0115"
-        accepted_at: "2026-12-29T02:30:18Z"
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_state_alarm_scheduled_effect/test_model_server_alarm.py -q --no-cov -n 0 -p no:randomly
