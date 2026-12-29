@@ -680,8 +680,8 @@ state_machine:
 # The other M4 repositories, each from its own facts (dev branch classic
 # protection and rules, and its workflows, read 2026-10-10 about 15:45Z):
 #   * omnibase_infra: its change-control callers are removed (no autobind
-#     caller; CI Summary is the one required context), so it is
-#     companion-exempt; its dev rules carry a merge queue, so it is a queue
+#     caller; CI Summary is the one required context); its dev rules carry a
+#     merge queue, so it is a queue
 #     repository and its arm is an enqueue; its dev branch requires no
 #     conversation resolution; the watcher prompts it. It stays dry_run: the
 #     landing controller lands a runtime-affecting omnibase_infra PR only with
@@ -689,15 +689,11 @@ state_machine:
 #     carries that proof (lab-proof-receipt is informational), and this
 #     workflow does not read it, so an enforce enqueue would queue an
 #     unproven runtime PR.
-#   * omnibase_core, omniclaude, omnidash: their change-control cut-over has
-#     not landed (call-occ-autobind.yml is on dev and occ-preflight /
-#     eligibility is a required context), so each needs a companion. Each stays
-#     dry_run: the repository's own autobind caller already sends every push's
-#     companion command to the same producer, so an enforce command from here
-#     would be a second live sender of that class (one owner per class), and a
-#     dry_run one is declined, so no PR of theirs reaches the arm from here. No
-#     dev branch of theirs requires conversation resolution. Their push prompts
-#     still start rows, so the watcher does not prompt them.
+#   * omnibase_core, omniclaude, omnidash: each stays dry_run. No dev branch of
+#     theirs requires conversation resolution. Their push prompts still start
+#     rows, so the watcher does not prompt them.
+# No companion is asked for anywhere (OMN-28627). A change-control context that
+# a repository still requires is a required check like any other, and blocks.
 # A lane's private overlay sets whether that lane acts (OMN-20867): the
 # canary's mode and the arm gate's action_mode are overlay references whose
 # inline default does not act (OMN-20866): a lane that binds neither sends
@@ -711,9 +707,6 @@ landing_config:
     - rerun_runs
     - update_branch
     - disarm
-  companion_exempt_repositories:
-    - OmniNode-ai/omnimarket
-    - OmniNode-ai/omnibase_infra
   queue_repositories:
     - OmniNode-ai/omnibase_infra
   # OMN-28628: only a draft or a grant holds a PR. A PR into main of a

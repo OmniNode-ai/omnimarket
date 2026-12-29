@@ -1,0 +1,213 @@
+Parsing file CiOverflow.tla
+Parsing file Naturals.tla
+Parsing file FiniteSets.tla
+Parsing file Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module CiOverflow
+Computing initial states...
+Error: Invariant NoOtherTerms is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ fresh = TRUE
+/\ firstRun = <<0, 0>>
+/\ nruns = <<0, 0>>
+/\ firstBl = <<"none", "none">>
+/\ floor = 0
+/\ viol = {}
+/\ refunded = <<FALSE, FALSE>>
+/\ load = "A"
+/\ mode = TRUE
+/\ dec = << [terms |-> 0, bl |-> "none", k |-> "none", since |-> "none", job |-> TRUE],
+   [terms |-> 0, bl |-> "none", k |-> "none", since |-> "none", job |-> TRUE] >>
+/\ gone = <<FALSE, FALSE>>
+/\ told = <<FALSE, FALSE>>
+/\ rec = << [ph |-> "none", bl |-> "none", res |-> 0, own |-> 0, oe |-> FALSE],
+   [ph |-> "none", bl |-> "none", res |-> 0, own |-> 0, oe |-> FALSE] >>
+/\ stray = <<"no", "no">>
+/\ expd = <<FALSE, FALSE>>
+/\ ans = <<{}, {}>>
+/\ rtTerms = 0
+/\ late = <<FALSE, FALSE>>
+/\ count = 0
+/\ claim = <<FALSE, FALSE>>
+/\ stTerms = 0
+/\ fin = <<FALSE, FALSE>>
+/\ today = 1
+/\ proven = <<FALSE, FALSE>>
+/\ starts = <<0, 0>>
+/\ runSt = <<"no", "no">>
+/\ gdays = <<0, 0>>
+/\ closed = <<FALSE, FALSE>>
+/\ budget = 2
+
+State 2: <AskUnknown line 177, col 5 to line 191, col 84 of module CiOverflow>
+/\ fresh = TRUE
+/\ firstRun = <<0, 0>>
+/\ nruns = <<0, 0>>
+/\ firstBl = <<"none", "none">>
+/\ floor = 0
+/\ viol = {}
+/\ refunded = <<FALSE, FALSE>>
+/\ load = "A"
+/\ mode = TRUE
+/\ dec = << [terms |-> 0, bl |-> "none", k |-> "none", since |-> "none", job |-> TRUE],
+   [terms |-> 0, bl |-> "none", k |-> "none", since |-> "none", job |-> TRUE] >>
+/\ gone = <<FALSE, FALSE>>
+/\ told = <<FALSE, FALSE>>
+/\ rec = << [ph |-> "ASKED", bl |-> "none", res |-> 0, own |-> 0, oe |-> FALSE],
+   [ph |-> "none", bl |-> "none", res |-> 0, own |-> 0, oe |-> FALSE] >>
+/\ stray = <<"no", "no">>
+/\ expd = <<FALSE, FALSE>>
+/\ ans = <<{}, {}>>
+/\ rtTerms = 0
+/\ late = <<FALSE, FALSE>>
+/\ count = 0
+/\ claim = <<FALSE, FALSE>>
+/\ stTerms = 0
+/\ fin = <<FALSE, FALSE>>
+/\ today = 1
+/\ proven = <<FALSE, FALSE>>
+/\ starts = <<0, 0>>
+/\ runSt = <<"no", "no">>
+/\ gdays = <<0, 0>>
+/\ closed = <<FALSE, FALSE>>
+/\ budget = 2
+
+State 3: <Step line 510, col 29 to line 510, col 49 of module CiOverflow>
+/\ fresh = TRUE
+/\ firstRun = <<0, 0>>
+/\ nruns = <<0, 0>>
+/\ firstBl = <<"quiet", "none">>
+/\ floor = 0
+/\ viol = {}
+/\ refunded = <<FALSE, FALSE>>
+/\ load = "A"
+/\ mode = TRUE
+/\ dec = << [terms |-> 0, bl |-> "none", k |-> "none", since |-> "none", job |-> TRUE],
+   [terms |-> 0, bl |-> "none", k |-> "none", since |-> "none", job |-> TRUE] >>
+/\ gone = <<FALSE, FALSE>>
+/\ told = <<FALSE, FALSE>>
+/\ rec = << [ph |-> "ASKED", bl |-> "quiet", res |-> 0, own |-> 0, oe |-> FALSE],
+   [ph |-> "none", bl |-> "none", res |-> 0, own |-> 0, oe |-> FALSE] >>
+/\ stray = <<"no", "no">>
+/\ expd = <<FALSE, FALSE>>
+/\ ans = <<{}, {}>>
+/\ rtTerms = 0
+/\ late = <<FALSE, FALSE>>
+/\ count = 0
+/\ claim = <<FALSE, FALSE>>
+/\ stTerms = 0
+/\ fin = <<FALSE, FALSE>>
+/\ today = 1
+/\ proven = <<FALSE, FALSE>>
+/\ starts = <<0, 0>>
+/\ runSt = <<"no", "no">>
+/\ gdays = <<0, 0>>
+/\ closed = <<FALSE, FALSE>>
+/\ budget = 2
+
+State 4: <Compute line 209, col 5 to line 220, col 43 of module CiOverflow>
+/\ fresh = TRUE
+/\ firstRun = <<0, 0>>
+/\ nruns = <<0, 0>>
+/\ firstBl = <<"quiet", "none">>
+/\ floor = 0
+/\ viol = {}
+/\ refunded = <<FALSE, FALSE>>
+/\ load = "A"
+/\ mode = TRUE
+/\ dec = << [terms |-> 0, bl |-> "quiet", k |-> "over", since |-> "A", job |-> TRUE],
+   [terms |-> 0, bl |-> "none", k |-> "none", since |-> "none", job |-> TRUE] >>
+/\ gone = <<FALSE, FALSE>>
+/\ told = <<FALSE, FALSE>>
+/\ rec = << [ph |-> "ASKED", bl |-> "quiet", res |-> 0, own |-> 0, oe |-> FALSE],
+   [ph |-> "none", bl |-> "none", res |-> 0, own |-> 0, oe |-> FALSE] >>
+/\ stray = <<"no", "no">>
+/\ expd = <<FALSE, FALSE>>
+/\ ans = <<{}, {}>>
+/\ rtTerms = 0
+/\ late = <<FALSE, FALSE>>
+/\ count = 0
+/\ claim = <<FALSE, FALSE>>
+/\ stTerms = 0
+/\ fin = <<FALSE, FALSE>>
+/\ today = 1
+/\ proven = <<FALSE, FALSE>>
+/\ starts = <<0, 0>>
+/\ runSt = <<"no", "no">>
+/\ gdays = <<0, 0>>
+/\ closed = <<FALSE, FALSE>>
+/\ budget = 2
+
+State 5: <TermsSet line 473, col 5 to line 475, col 35 of module CiOverflow>
+/\ fresh = TRUE
+/\ firstRun = <<0, 0>>
+/\ nruns = <<0, 0>>
+/\ firstBl = <<"quiet", "none">>
+/\ floor = 0
+/\ viol = {}
+/\ refunded = <<FALSE, FALSE>>
+/\ load = "A"
+/\ mode = TRUE
+/\ dec = << [terms |-> 0, bl |-> "quiet", k |-> "over", since |-> "A", job |-> TRUE],
+   [terms |-> 0, bl |-> "none", k |-> "none", since |-> "none", job |-> TRUE] >>
+/\ gone = <<FALSE, FALSE>>
+/\ told = <<FALSE, FALSE>>
+/\ rec = << [ph |-> "ASKED", bl |-> "quiet", res |-> 0, own |-> 0, oe |-> FALSE],
+   [ph |-> "none", bl |-> "none", res |-> 0, own |-> 0, oe |-> FALSE] >>
+/\ stray = <<"no", "no">>
+/\ expd = <<FALSE, FALSE>>
+/\ ans = <<{}, {}>>
+/\ rtTerms = 1
+/\ late = <<FALSE, FALSE>>
+/\ count = 0
+/\ claim = <<FALSE, FALSE>>
+/\ stTerms = 0
+/\ fin = <<FALSE, FALSE>>
+/\ today = 1
+/\ proven = <<FALSE, FALSE>>
+/\ starts = <<0, 0>>
+/\ runSt = <<"no", "no">>
+/\ gdays = <<0, 0>>
+/\ closed = <<FALSE, FALSE>>
+/\ budget = 1
+
+State 6: <Decided line 246, col 5 to line 258, col 69 of module CiOverflow>
+/\ fresh = TRUE
+/\ firstRun = <<0, 0>>
+/\ nruns = <<0, 0>>
+/\ firstBl = <<"quiet", "none">>
+/\ floor = 0
+/\ viol = {"terms"}
+/\ refunded = <<FALSE, FALSE>>
+/\ load = "A"
+/\ mode = TRUE
+/\ dec = << [terms |-> 0, bl |-> "quiet", k |-> "over", since |-> "A", job |-> TRUE],
+   [terms |-> 0, bl |-> "none", k |-> "none", since |-> "none", job |-> TRUE] >>
+/\ gone = <<FALSE, FALSE>>
+/\ told = <<FALSE, FALSE>>
+/\ rec = << [ph |-> "RESERVED", bl |-> "quiet", res |-> 1, own |-> 0, oe |-> FALSE],
+   [ph |-> "none", bl |-> "none", res |-> 0, own |-> 0, oe |-> FALSE] >>
+/\ stray = <<"no", "no">>
+/\ expd = <<FALSE, FALSE>>
+/\ ans = <<{}, {}>>
+/\ rtTerms = 1
+/\ late = <<FALSE, FALSE>>
+/\ count = 1
+/\ claim = <<FALSE, FALSE>>
+/\ stTerms = 0
+/\ fin = <<FALSE, FALSE>>
+/\ today = 1
+/\ proven = <<FALSE, FALSE>>
+/\ starts = <<1, 0>>
+/\ runSt = <<"no", "no">>
+/\ gdays = <<1, 0>>
+/\ closed = <<FALSE, FALSE>>
+/\ budget = 1
+
+14021 states generated, 4821 distinct states found, 3727 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 4 (minimum is 0, the maximum 17 and the 95th percentile is 12).
+exit=12

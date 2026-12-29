@@ -147,7 +147,7 @@ class Pass:
         monkeypatch.setattr(fill, "start_look", keep)
         monkeypatch.setattr(fill.subprocess, "Popen", self._popen)
         self.config = fill.load_queue_config(str(root))
-        plan = lane_queue.plan_tick(
+        plan = fill.plan_lines(
             self.queue,
             placer="run-1",
             room=len(briefs),
