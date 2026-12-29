@@ -23,7 +23,7 @@ import tempfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, closing
 from datetime import datetime
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -56,6 +56,9 @@ _DDL_ACTIVE_NAME_INDEX = (
     "CREATE UNIQUE INDEX uq_tenant_api_keys_tenant_id_name_active "
     "ON tenant_api_keys (tenant_id, name) WHERE is_active"
 )
+
+# The exit code the DoD verifier reads as "not run" (node_dod_verify contract.yaml).
+NO_DATABASE_EXIT_CODE = 86
 
 _cluster_dir: str | None = None
 _cluster_dsn: str | None = None
@@ -163,6 +166,26 @@ async def _reachable(dsn: str) -> bool:
         return False
     await conn.close()
     return True
+
+
+async def server_or_scratch_dsn(server_dsn: str | None) -> str:
+    """``server_dsn`` when it answers, else a throwaway cluster's; with neither, the run ends as not run.
+
+    The scratch DSN has no query string, so a caller may append its own.
+    """
+    if server_dsn is not None and await _reachable(server_dsn):
+        return server_dsn
+    try:
+        started = _start_cluster()
+    except (OSError, subprocess.SubprocessError):
+        started = None
+    if started is None or _cluster_dir is None:
+        pytest.exit(
+            "no database: no server answers and no throwaway one could be started, so these checks were not run",
+            returncode=NO_DATABASE_EXIT_CODE,
+        )
+    port = started.rsplit("port=", 1)[1]
+    return f"postgresql://postgres@{quote(_cluster_dir, safe='')}:{port}/postgres"
 
 
 async def _admin_dsn() -> str:

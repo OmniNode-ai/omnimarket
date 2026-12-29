@@ -215,6 +215,10 @@ class EnumEvidenceUnverifiableCause(StrEnum):
     # Set only after this process looks the tool up itself, never from the
     # command's output. Still blocks Done. The message names the tool.
     TOOL_NOT_AVAILABLE = "tool_not_available"
+
+    # OMN-21217: a database check, and no throwaway database could be started on
+    # this host, so the command was never run.
+    DATABASE_NOT_AVAILABLE = "database_not_available"
     # The gateway returned no usable check-run listing for the deciding head.
     # Set from the read result, never from a check's output. Still blocks Done.
     CHECK_RUN_READ_FAILED = "check_run_read_failed"
