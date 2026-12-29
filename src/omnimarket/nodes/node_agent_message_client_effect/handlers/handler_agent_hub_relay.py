@@ -14,6 +14,9 @@ whose sender proof fails (``rejections``); the peer list keeps the relay to regi
 
 The first pass relays nothing: it starts the room cursor at the room's latest message and the topic
 cursor at now, so history is never replayed into either side.
+
+A message dated ahead of the relay's clock does not move the topic cursor (OMN-28236). It is read again
+on each pass until its time comes, so its id is kept that long, outside the bound on the other ids.
 """
 
 from __future__ import annotations
@@ -153,7 +156,8 @@ class HandlerAgentHubRelay:
     ) -> ModelAgentHubRelayReport:
         cfg = self._checked(config)
         room_seq, room_to_bus = self._room_to_bus(cfg, state.room_seq)
-        bus_since = state.bus_since or self._clock()
+        now = self._clock()
+        bus_since = min(state.bus_since or now, now)
         result = self._runtime.read(
             ModelAgentMessageReadRequest(
                 to=cfg.bus_sender,
@@ -166,7 +170,6 @@ class HandlerAgentHubRelay:
         bus_to_room: list[int] = []
         skipped: list[str] = []
         for message in result.messages:
-            bus_since = max(bus_since, message.sent_at)
             if message.message_id in relayed or message.sender == cfg.bus_sender:
                 continue
             if message.sender not in cfg.bus_peers:
@@ -179,6 +182,7 @@ class HandlerAgentHubRelay:
             )
             bus_to_room.append(seq)
             relayed.append(message.message_id)
+        ahead = {m.message_id for m in result.messages if m.sent_at > now}
         return ModelAgentHubRelayReport(
             room_to_bus=tuple(room_to_bus),
             bus_to_room=tuple(bus_to_room),
@@ -187,8 +191,16 @@ class HandlerAgentHubRelay:
             rejections=len(result.rejections),
             state=ModelAgentHubRelayState(
                 room_seq=max([room_seq, *bus_to_room]),
-                bus_since=bus_since,
-                relayed_bus_ids=tuple(relayed[-_KEEP_IDS:]),
+                bus_since=max(
+                    [
+                        bus_since,
+                        *(m.sent_at for m in result.messages if m.sent_at <= now),
+                    ]
+                ),
+                relayed_bus_ids=(
+                    *[i for i in relayed if i not in ahead][-_KEEP_IDS:],
+                    *[i for i in relayed if i in ahead],
+                ),
             ),
         )
 

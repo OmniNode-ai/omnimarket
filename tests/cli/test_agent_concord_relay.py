@@ -794,3 +794,60 @@ def test_cli_refuses_missing_settings_with_exit_2(tmp_path: Path) -> None:
     for changes in ({"thread": ""}, {"state_file": ""}, {"interval_seconds": 120}):
         result = _run(_overlay(tmp_path, command, **changes), Topic(), "--passes", "1")
         assert result.exit_code == 2, result.output
+
+
+_YEAR = timedelta(days=365)
+_HALF_DAY = timedelta(hours=12)
+
+
+def _seconds(offset: timedelta) -> int:
+    return int(offset.total_seconds())
+
+
+def _posted_ids(relay: Relay) -> list[str]:
+    return sorted(key.split(":", 1)[1] for key in relay.concord.keys)
+
+
+@pytest.mark.parametrize(("sender", "ahead"), [("stranger", _YEAR), (PEER, _HALF_DAY)])
+def test_a_message_dated_ahead_does_not_hide_the_next_one(
+    sender: str, ahead: timedelta
+) -> None:
+    relay = Relay()
+    relay.run()
+    relay.node.hear(f"@{SESSION} odd", "evt-odd", sender=sender, at=_seconds(ahead))
+    _run_at(relay, timedelta(minutes=3))
+    later = timedelta(hours=5)
+    relay.node.hear(f"@{SESSION} next", "evt-next", at=_seconds(later))
+    first = _run_at(relay, later)
+    again = _run_at(relay, later + timedelta(minutes=5))
+    assert first.to_concord == ("evt-next",)
+    assert again.to_concord == ()
+    expected = ["evt-next", "evt-odd"] if sender == PEER else ["evt-next"]
+    assert _posted_ids(relay) == expected
+
+
+def test_a_saved_position_dated_ahead_comes_back_to_the_clock() -> None:
+    relay = Relay()
+    relay.run()
+    state = ModelConcordRelayState.model_validate_json(relay.saved)
+    relay._save(state.model_copy(update={"bus_since": FIXED_NOW + _YEAR}))
+    healed = _run_at(relay, timedelta(hours=1))
+    assert healed.state.bus_since is not None
+    assert healed.state.bus_since <= FIXED_NOW + timedelta(hours=1)
+    relay.node.hear(f"@{SESSION} next", "evt-next", at=_seconds(timedelta(hours=2)))
+    assert _run_at(relay, timedelta(hours=2)).to_concord == ("evt-next",)
+
+
+def test_a_waiting_message_dated_ahead_does_not_hide_the_next_one() -> None:
+    relay = Relay()
+    relay.concord.agents.clear()
+    relay.run()
+    relay.node.hear(f"@{SESSION} odd", "evt-odd", at=_seconds(_HALF_DAY))
+    waiting = _run_at(relay, timedelta(minutes=3))
+    assert waiting.waiting_recipients == ("evt-odd",)
+    relay.concord.agents.add(SESSION)
+    relay.node.hear(f"@{SESSION} next", "evt-next", at=_seconds(timedelta(hours=1)))
+    _run_at(relay, timedelta(hours=1))
+    _run_at(relay, timedelta(hours=2))
+    assert _posted_ids(relay) == ["evt-next", "evt-odd"]
+    assert len(relay.concord.posted) == 2

@@ -99,7 +99,8 @@ class ModelConcordRelayState(BaseModel):
 
     Concord to topic is keyed by the Concord message id (``sent_to_bus``). Topic to Concord is keyed
     by the bus message id (``handled_bus``, with its send time, pruned once the read can no longer
-    return it) and read from ``bus_since``, which never moves back and starts at ``started_at``.
+    return it) and read from ``bus_since``, which starts at ``started_at``, never passes the relay's
+    clock, and moves back only when a saved value is ahead of that clock.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")

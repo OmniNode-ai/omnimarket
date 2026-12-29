@@ -256,6 +256,7 @@ class HandlerConcordRelay:
         since = state.bus_since
         if since is None:
             raise ConcordRelayRefusalError("the relay state has no read position")
+        since = min(since, now)
         result = runtime.read(
             ModelAgentMessageReadRequest(
                 to=config.bus_sender,
@@ -266,12 +267,10 @@ class HandlerConcordRelay:
         )
         handled = dict(state.handled_bus)
         total = state.refused_total
-        newest = since
         posted: list[str] = []
         waiting: dict[str, datetime] = {}
         skipped = 0
         for message in result.messages:
-            newest = max(newest, message.sent_at)
             if message.message_id in handled:
                 continue
             if message.sender != config.bus_recipient:
@@ -311,12 +310,15 @@ class HandlerConcordRelay:
                 update={"handled_bus": dict(handled), "refused_total": total}
             )
             checkpoint(state)
-        # The next read starts at the oldest message still waiting, else the lookback before the
-        # newest one seen; it never moves back, so a pruned id can never be read again.
-        next_since = (
-            min(waiting.values())
-            if waiting
-            else max(since, newest - timedelta(seconds=config.lookback_seconds))
+        # The next read starts at the lookback before the newest message seen, or at the oldest one
+        # still waiting if that is earlier. A message dated ahead of this relay's clock is left out,
+        # or it would hide every later one until its date (OMN-28236); it is read again until then.
+        newest = max([since, *(m.sent_at for m in result.messages if m.sent_at <= now)])
+        next_since = min(
+            [
+                max(since, newest - timedelta(seconds=config.lookback_seconds)),
+                *waiting.values(),
+            ]
         )
         state = state.model_copy(
             update={
