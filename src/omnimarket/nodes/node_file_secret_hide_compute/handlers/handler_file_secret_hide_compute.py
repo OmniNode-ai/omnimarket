@@ -117,7 +117,7 @@ _PAIR = re.compile(r"\s*(?:- )?[\"']?[\w.-]{1,80}[\"']?\s{0,8}:(?:\s|$)")
 _CODE = re.compile(r"=>|[\w)]\s{0,8}\{|\s=\s|[^\s;]\s{0,8};\s{0,8}[^\s;]")
 #: What a line starts with that is all comment.
 _LEAD = re.compile(
-    r"[ \t]{0,200}(?:(?:\#+|//+|\*(?!/)|--(?!-))(?=\s)|<!--(?=[^\n]{0,400}-->\s*$))"
+    r"[ \t]{0,200}(?:(?:\#+|//+|\*(?!/)|--(?!-))(?=\s)|<!--(?=[^\n]{0,400}-->\s*\Z))"
 )
 #: A line that only parts what is above from what is below.
 _PARTS = re.compile(r"\s{0,80}(?:\.{3}|-{3,80})\s*")
@@ -170,7 +170,7 @@ _BOLD = re.compile(
 _ANSIBLE = re.compile(
     r"(?ai)(?<![A-Za-z0-9])ansible_(?:\w{0,40}_)?pass(?:word)?"
     r"(?=[\"']?\]?[ \t]{0,8}[=:]"
-    r"(?![ \t]{0,8}!vault[ \t]{0,8}(?:[|>]|$)))"
+    r"(?![ \t]{0,8}!vault[ \t]{0,8}(?:[|>]|\n?\Z)))"
 )
 #: ``apikey`` with a value that is not in quotes: a short one counts as a password would.
 _API_KEY = re.compile(
