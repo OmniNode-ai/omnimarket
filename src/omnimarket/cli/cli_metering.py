@@ -45,13 +45,14 @@ from omnimarket.models.model_metering_row_refusal import (
     ModelMeteringRowRefusal,
 )
 from omnimarket.nodes.node_metering_summary_compute.handlers.handler_metering_provider_lines import (
-    metering_tables,
+    HandlerMeteringProviderLines,
     unnamed_notice,
     with_provider_names,
 )
 from omnimarket.nodes.node_metering_summary_compute.models.model_metering_summary import (
     EnumBaselineState,
     ModelMeteringSummary,
+    ModelMeteringTablesRequest,
 )
 from omnimarket.nodes.node_metering_tenant_records_effect import read_tenant_records
 from omnimarket.nodes.node_projection_metering_summary.newest_baseline import (
@@ -132,11 +133,11 @@ def render_text(
     )
     lines.append("")
 
-    recon = summary.reconciliation
-    lines.extend(words.recorded_savings_lines(recon, _usd))
+    lines.extend(words.recorded_savings_lines(summary.reconciliation, _usd))
 
-    lines.extend(metering_tables(summary, top).lines)
-    return "\n".join(lines)
+    handler = HandlerMeteringProviderLines()
+    tables = handler.handle(ModelMeteringTablesRequest(summary=summary, top=top))
+    return "\n".join([*lines, *tables.lines])
 
 
 _METERING_CONTRACT = (
