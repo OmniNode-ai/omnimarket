@@ -55,11 +55,11 @@ dod_evidence:
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28743 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_frame_place_compute -q --no-cov -n 0 -p no:randomly'
         cwd: .
   - id: dod-omn28743-rule-edges
-    description: A statement or body on the closing line of a long header is refused, as not open or as no function.
+    description: A body on the closing line of a long header and a double underscore name without a binding are refused.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_frame_place_compute/test_rule_edges.py -q --no-cov -n 0 -p no:randomly -k long_header
+        check_value: uv run --frozen pytest tests/nodes/node_frame_place_compute/test_rule_edges.py -q --no-cov -n 0 -p no:randomly -k 'long_header or double_underscore'
         cwd: .

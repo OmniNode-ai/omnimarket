@@ -44,3 +44,25 @@ def test_alias_line_after_a_last_line_without_line_ending() -> None:
     wanted = models.ModelPlaceImport(module="m", name="B", alias="C")
     merged = handler.import_line_merged("from m import A", (wanted,))
     assert merged.splitlines() == ["from m import A", "from m import B as C"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def a() -> None:\n    __x__ = 1\n\n\ndef b() -> int:\n    return __x__\n",
+        "class A:\n    x = __x__\n",
+        "f = lambda: __x__\n",
+    ],
+    ids=["stored_in_another_function", "class_body", "lambda"],
+)
+def test_double_underscore_name_read_without_a_binding_is_refused(source: str) -> None:
+    refusal = importlib.import_module(HANDLER).module_refusal("src/pkg/a.py", source)
+    assert refusal is not None
+    assert (refusal.reason.value, refusal.name) == ("unresolved_name", "__x__")
+
+
+def test_double_underscore_name_a_function_binds_itself_is_accepted() -> None:
+    source = "def a() -> int:\n    __x__ = 1\n    return __x__\n"
+    assert (
+        importlib.import_module(HANDLER).module_refusal("src/pkg/a.py", source) is None
+    )

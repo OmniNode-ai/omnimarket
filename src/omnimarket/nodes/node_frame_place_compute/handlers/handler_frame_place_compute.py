@@ -796,39 +796,11 @@ def module_refusal(
         }
     )
     builtin_names: frozenset[str] = frozenset(dir(builtins))
-    function_bound: set[str] = set()
-    try:
-        tree = ast.parse(source)
-    except Exception:
-        tree = None
-    if tree is not None:
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-                function_bound.add(node.id)
-            elif isinstance(node, ast.arg):
-                function_bound.add(node.arg)
-            elif isinstance(
-                node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-            ):
-                function_bound.add(node.name)
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    function_bound.add(alias.asname or alias.name.split(".")[0])
-            elif isinstance(node, ast.ImportFrom):
-                for alias in node.names:
-                    if alias.name != "*":
-                        function_bound.add(alias.asname or alias.name)
-            elif isinstance(node, ast.ExceptHandler) and node.name is not None:
-                function_bound.add(node.name)
-            elif isinstance(node, ast.comprehension):
-                for target_node in ast.walk(node.target):
-                    if isinstance(target_node, ast.Name):
-                        function_bound.add(target_node.id)
     for name in sorted(read):
         if name in bound:
             continue
         if len(name) >= 4 and name.startswith("__") and name.endswith("__"):
-            if name in function_bound or name in allowed_dunder:
+            if name in allowed_dunder:
                 continue
             return ModelPlaceRefusal(
                 reason=EnumPlaceRefusal.UNRESOLVED_NAME,
