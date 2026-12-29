@@ -223,8 +223,22 @@ def _workflow_step(lines: int, keys: str = "") -> str:
 LONG_STEP = _workflow_step(21)
 PROGRAM_UNDER_A_KEY = "expression: |\n  def pick(rows):\n      return rows[:3]\n"
 FOLDED_STEP = LONG_STEP.replace("run: |", "run: >")
+# A program whose top level is one block and no def, class or loop.
+BLOCK_PROGRAMS = {
+    "if": "if rows:\n    print(sorted(rows))",
+    "with": "with open(path) as handle:\n    print(handle.read())",
+    "try": "try:\n    import yaml\n    yaml.safe_load(raw)\nexcept ValueError:\n    raise",
+    "try-star": "try:\n    run()\nexcept* ValueError:\n    pass",
+    "async-with": "async with client() as session:\n    await session.send()",
+    "async-for": "async for row in rows():\n    print(row)",
+    "match": "match kind:\n    case 1:\n        print(kind)",
+}
 BREAKS: dict[str, tuple[str, Callable[[Checkout], None]]] = {
     "code_in_yaml-program-under-a-contract-key": ("embedded-python", lambda c: c.replace(f"{NODE}/contract.yaml", "takes rows\n", "takes rows\n" + PROGRAM_UNDER_A_KEY)),
+    **{
+        f"code_in_yaml-{block}-block-under-a-contract-key": ("embedded-python", lambda c, source=source: c.replace(f"{NODE}/contract.yaml", "takes rows\n", "takes rows\nexpression: |\n" + _indented(source)))
+        for block, source in BLOCK_PROGRAMS.items()
+    },
     "code_in_yaml-long-shell-run-step": ("shell-script", _new(".github/workflows/x.yml", LONG_STEP)),
     "code_in_yaml-long-folded-run-step": ("shell-script", _new(".github/workflows/x.yml", FOLDED_STEP)),
     "file-named-test-in-handlers": ("helper-module", _new(f"{NODE}/handlers/test_helper.py")),
@@ -347,6 +361,7 @@ class ModelB(BaseModel):
 """
 ALLOWED: dict[str, Callable[[Checkout], None]] = {
     "code_in_yaml-prose-and-data-blocks": _new(f"{NODE}/commands.yaml", "notes: |\n  Takes rows for each run.\n  It returns them.\ndata: |\n  name: a\n  size: 3\n"),
+    "code_in_yaml-prose-that-reads-as-a-block": _new(f"{NODE}/commands.yaml", "a: 'if unsure: skip'\nb: 'with care: slowly'\nc: 'while_away: yes'\nd: |\n  if possible:\n      retry\n"),
     "code_in_yaml-run-step-at-the-line-limit": _new(".github/workflows/x.yml", _workflow_step(20)),
     "code_in_yaml-long-list-under-a-run-key-outside-steps": _new(f"{NODE}/commands.yaml", "run: |\n" + "  echo row\n" * 30),
     "new-handler-named-by-class": lambda c: _second_handler(c, HANDLER_B + LOGIC),

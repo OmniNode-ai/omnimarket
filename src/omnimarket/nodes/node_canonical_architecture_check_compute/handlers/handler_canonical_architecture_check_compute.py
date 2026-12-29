@@ -445,18 +445,44 @@ def python_in_text(text: str) -> list[tuple[int, str]]:
 
 
 def is_program(source: str) -> bool:
-    """Return whether a text is Python that defines or loops over something, as prose and plain data never do."""
+    """Return whether a text is Python code, as prose and plain data never are."""
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return False
-    return any(
-        isinstance(
+    for node in tree.body:
+        if isinstance(
             node,
             (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.For, ast.While),
-        )
-        for node in tree.body
-    )
+        ):
+            return True
+        if isinstance(
+            node,
+            (
+                ast.If,
+                ast.With,
+                ast.AsyncWith,
+                ast.AsyncFor,
+                ast.Try,
+                ast.TryStar,
+                ast.Match,
+            ),
+        ) and any(
+            isinstance(
+                inner,
+                (
+                    ast.Call,
+                    ast.Assign,
+                    ast.AugAssign,
+                    ast.Import,
+                    ast.ImportFrom,
+                    ast.Raise,
+                ),
+            )
+            for inner in ast.walk(node)
+        ):
+            return True
+    return False
 
 
 def python_in_yaml_values(text: str) -> list[tuple[int, str]]:
