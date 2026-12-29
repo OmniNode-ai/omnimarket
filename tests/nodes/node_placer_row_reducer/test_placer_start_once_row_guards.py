@@ -4,12 +4,34 @@
 
 from __future__ import annotations
 
+import typing
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 import yaml
+from omnibase_infra.protocols import ProtocolEventBusLike
+from omnibase_infra.runtime.auto_wiring.discovery import discover_contracts_from_paths
+from omnibase_infra.runtime.auto_wiring.handler_wiring import (
+    _node_kind_from_node_type,
+    _normalize_handler_result,
+    _select_dispatch_result_output_topic,
+)
+from omnibase_infra.runtime.event_bus_subcontract_wiring import (
+    load_published_events_map,
+)
+from omnibase_infra.runtime.service_dispatch_result_applier import (
+    build_contract_result_applier,
+)
 
+from omnimarket.nodes.node_placer_row_reducer.handlers.handler_placer_row_reducer import (
+    HandlerPlacerRowReducer,
+)
+from omnimarket.nodes.node_placer_row_reducer.models.model_placer_row import (
+    ModelPlacerRowRequest,
+)
 from tests.nodes.node_placer_row_reducer.placer_row_builders import (
     FACTS,
     assignment,
@@ -197,3 +219,45 @@ def test_placer_start_once_the_write_intent_of_a_mark_names_the_send_number_befo
     assert got["row"]["send_number"] == 5
     write = next(i for i in got["intents"] if i["kind"] == "write_row")
     assert write["send_number"] == 4
+
+
+async def test_placer_start_once_the_runtime_publishes_every_answer_of_the_node() -> (
+    None
+):
+    """The contract through the runtime's own publish decision and topic lookup, with every class ``handle`` returns."""
+    decided = "onex.evt.omnimarket.placer-row-decided.v1"
+    manifest = discover_contracts_from_paths([_CONTRACT])
+    assert not manifest.errors, manifest.errors
+    contract = manifest.contracts[0]
+    kind = _node_kind_from_node_type(contract.node_type)
+    names = frozenset(load_published_events_map(contract.contract_path))
+    applied, refused = (
+        HandlerPlacerRowReducer().handle(
+            ModelPlacerRowRequest.model_validate(
+                {"row": row(), "row_version": "version-a", "event": change}
+            )
+        )
+        for change in (_mark_event(), _mark_event(facts=None))
+    )
+    assert (applied.reason, refused.reason) == ("applied", "invalid_event")
+    returned = typing.get_type_hints(HandlerPlacerRowReducer.handle)["return"]
+    assert {type(applied), type(refused)} == set(
+        typing.get_args(returned) or (returned,)
+    )
+    for answer in (applied, refused):
+        result = _normalize_handler_result(answer, {}, None, kind, names)
+        assert result is not None
+        assert result.output_events == [answer], "the answer is not published"
+        assert not result.projection_intents, "the answer is taken as a projection"
+        bus = AsyncMock(spec=ProtocolEventBusLike)
+        applier = build_contract_result_applier(
+            event_bus=bus,
+            contract_path=contract.contract_path,
+            publish_topics=contract.event_bus.publish_topics,
+            output_topic=_select_dispatch_result_output_topic(contract),
+            output_topic_map=load_published_events_map(contract.contract_path),
+            allowed_output_topics=contract.event_bus.publish_topics,
+        )
+        await applier.apply(result, correlation_id=uuid4())
+        bus.publish_envelope.assert_awaited_once()
+        assert bus.publish_envelope.await_args.kwargs["topic"] == decided

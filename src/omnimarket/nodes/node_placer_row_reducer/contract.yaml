@@ -46,6 +46,11 @@ event_bus:
   publish_topics:
   - onex.evt.omnimarket.placer-row-decided.v1
 terminal_event: onex.evt.omnimarket.placer-row-decided.v1
+# The decision is an event somebody waits for. Without this map the runtime takes a reducer's bare model
+# return as a projection and publishes nothing.
+published_events:
+- event_type: PlacerRowDecision
+  topic: onex.evt.omnimarket.placer-row-decided.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.placer-row-decision-requested.v1
   on_demand:
