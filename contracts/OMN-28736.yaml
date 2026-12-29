@@ -2,22 +2,23 @@ schema_version: 1.0.0
 ticket_id: OMN-28736
 title: A task goes on with the customer's next chosen model when the provider does not offer one to their key
 summary: A model that the provider answered "not found" for ended a customer's task, so the models after it on the same key were never
-  tried. Now the task passes that model by and goes on with the next chosen one, in the cloud and on the user's own computer. Only
-  a model whose failure was temporary is asked again, within the same retry limit for the key. The final reason names every model tried.
+  tried. Now the task passes that model by and goes on with the next chosen one, in the cloud and on the user's own computer. Only a
+  model whose failure was temporary is asked again, within the same retry limit for the key. The final reason names every model tried.
   A model that this key may not use counts as not offered, whether the provider says so with a 404, with a 403 (OpenAI, OpenRouter),
   with a 400 or 429 (Z.AI), or with a 401 or 403 (a LiteLLM server). For OpenCode and OpenCode Go a 403 still ends the task, because
   their documents give no text that tells a refused model from a refused account. That is a known limit. A refused request (400) is
   sent once to each model. A refused key, a refused account and an empty balance end the task after one call, in the cloud and on the
-  user's own computer. One known limit to both. When onex may read the project's files, a call on the user's own computer that is
-  refused with a 400, 404 or 422 is sent a second time without the file tools. So a model that is not offered, a refused request, and
-  a key that is refused with a 400, as Google does it, are asked twice there. That second call is older than this change and is there
-  for models that refuse the tools. A key counts as refused by the provider's status, its error type or one of the known sentences for
-  a bad key, as Google sends one with HTTP 400. A number such as "401" or the word "key" somewhere in the text does not count. An
-  error inside a 200 answer follows the same rules when its code is an HTTP status. The key that was sent is cut out of its text. Both
-  walk the same list, with the same reasons, but not in the same order. The cloud goes through the whole list first and then asks the
-  busy models again, unless a saved limit holds them back. The user's own computer asks a busy model again before it goes on. So when
-  several models are busy, one of the two can get an answer where the other does not. That is a known limit. AC5 is a change of the
-  cloud API. AC6 needs the change on cloud dev.
+  user's own computer. One known limit to both. When onex may read the project's files, a call on the user's own computer that is refused
+  with a 400, 404 or 422 is sent a second time without the file tools. So a model that is not offered, a refused request, an empty balance
+  that is refused with a 400, and a key that is refused with a 400, as Google does it, are asked twice there. That second call is older
+  than this change and is there for models that refuse the tools. A key counts as refused by the provider's status, its error type or
+  one of the known sentences for a bad key, as Google sends one with HTTP 400. A number such as "401" or the word "key" somewhere in
+  the text does not count. An error inside a 200 answer whose code is an HTTP status follows the same rules, by its code and its sentence,
+  not by its error type. The key that was sent is cut out of what the server said, when it has 8 or more characters. Both walk the same
+  list, with the same reasons, but not in the same order. The cloud goes through the whole list first and then asks the busy models
+  again, unless a saved limit holds them back. The user's own computer asks a busy model again before it goes on. So when several models
+  are busy, one of the two can get an answer where the other does not. That is a known limit. AC5 is a change of the cloud API. AC6
+  needs the change on cloud dev.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -58,10 +59,11 @@ dod_evidence:
 - id: dod-omn28736-cloud-model-list
   description: The cloud workflow is driven with a provider that answers per model, and the models it called are read in order. The
     cases with an answered status go through the real call step first, also those with an error inside a 200 answer and those with the
-    answers from each provider's documents. One test has house models that could answer. The cases for a model not offered, for a
-    busy model asked again, for the final reasons and for a refused key fail at the merge base. There a refused key went on to the
-    second model, and now the task ends after one call. The cases for a refused account and an empty balance hold what was already so.
-    The cases with a made-up key of an unknown form fail if that key stands in the final reason or in the log.
+    answers from each provider's documents. One test has house models that could answer. The cases for a model not offered, for a busy
+    model asked again, for the final reasons and for a refused key fail at the merge base. There a refused key went on to the second
+    model, and now the task ends after one call. The cases for a refused account and an empty balance hold what was already so. The
+    cases with a made-up key fail if the key, or the part of it that no known form covers, stands in the final reason, in the log or
+    in the record of the limits.
   source: manual
   binds_ac:
   - AC1

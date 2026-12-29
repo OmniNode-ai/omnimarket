@@ -274,11 +274,11 @@ def provider_refusal_kind(
 
     ``billing`` (no credit or a spend cap), ``moderation``, ``subscription``,
     ``suspended``, ``refused`` (a 403 that names none of those: about the
-    account, not a bad key), ``bad_key`` (a 401, or a documented invalid-key
-    text), ``rate_limit`` (a throttle worth a short wait), ``daily_quota`` (a
-    429 that lasts until the provider's reset), ``not_offered`` (this key may not
-    use this model), ``too_long`` (the task does not fit the model), or ``None`` when
-    the status is not one of these. See the docs list above.
+    account, not a bad key), ``bad_key`` (a 401 that gives no other reason, or a
+    documented invalid-key text), ``rate_limit`` (a throttle worth a short wait),
+    ``daily_quota`` (a 429 that lasts until the provider's reset), ``not_offered``
+    (this key may not use this model), ``too_long`` (the task does not fit the model),
+    or ``None`` when the status is not one of these. See the docs list above.
     """
     text = detail or ""
     markers, metadata_keys = _body_markers(text)

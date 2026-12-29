@@ -1654,9 +1654,8 @@ class HandlerLlmDelegationCall:
         provider_error = provider_error_from_body(response_json)
         if provider_error is not None:
             # OMN-28736: a server can repeat the key, whatever form it has.
-            error_text = scrub_secrets(
-                provider_error.as_error_message(),
-                secrets_from_headers(outbound_headers),
+            error_text = provider_error.as_error_message(
+                secrets_from_headers(outbound_headers)
             )
             # OMN-20154: an aggregator's in-body refusal is a provider call
             # like any other; a rate-limit class inside a 200 is classified

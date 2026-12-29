@@ -48,6 +48,10 @@ from tests.test_omn20157_byok_model_discovery_and_typed_refusals import (
     _bind_effect,
     _row,
 )
+from tests.unit.delegation.test_customer_model_list_omn28736 import (
+    HALF_KNOWN_KEYS,
+    OUR_OWN_WORD,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -342,3 +346,45 @@ async def test_the_key_that_was_sent_is_never_shown(
     assert UNKNOWN_FORM not in caplog.text
     assert recorded
     assert UNKNOWN_FORM not in "".join(recorded)
+
+
+@pytest.mark.parametrize("code", [400, 401, 429, 502, None])
+@pytest.mark.parametrize(("key", "rest"), HALF_KNOWN_KEYS, ids=["dot", "slash"])
+async def test_no_part_is_left_of_a_key_that_begins_like_a_known_one(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    key: str,
+    rest: str,
+    code: int | None,
+) -> None:
+    limits: list[str] = []
+    monkeypatch.setattr(
+        port.EmitEffectQuotaObservationSink,
+        "emit",
+        lambda _self, seen: limits.append(seen.model_dump_json()),
+    )
+    said = _error(
+        f"Unknown key {key}, bad header Bearer {key}", code=code, type=f"bad_{key}"
+    )
+    response, _ = await _run(
+        monkeypatch, tmp_path, [(200, said)] * 9, (FIRST,), key=key
+    )
+
+    assert response.status == "failed"
+    assert rest not in response.model_dump_json()
+    assert limits
+    assert rest not in "".join(limits)
+    assert rest not in caplog.text
+
+
+async def test_a_key_that_is_a_word_of_our_own_sentence_changes_no_rule(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    refused = (200, _error("This model does not support this parameter.", code=400))
+    response, provider = await _run(
+        monkeypatch, tmp_path, [refused] * 9, (FIRST,), key=OUR_OWN_WORD
+    )
+
+    assert response.status == "failed"
+    assert _on_the_key(provider) == [FIRST]

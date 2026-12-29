@@ -34,6 +34,9 @@ from omnimarket.inference import provider_quota_state
 from omnimarket.inference.provider_finish_reason import (
     TRUNCATED_RESPONSE_ERROR_MESSAGE,
 )
+from omnimarket.inference.provider_quota_observation import (
+    ModelProviderQuotaObserved,
+)
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     HandlerDelegationWorkflow,
 )
@@ -69,6 +72,15 @@ TENANT = "a0ea038d-8538-494c-b004-4ceaf9677fac"
 #: The made-up key of every call. Its form is no provider's, so only the exact value
 #: tells that it is a key.
 KEY = "acme.customer.41f7c2d9e0"
+#: Two more, made of parts so that no line here looks like a real key, each with the
+#: part that is left when only a known key form is cut out of it: one begins like an
+#: OpenAI key and goes on after a dot, one has a slash in the middle.
+HALF_KNOWN_KEYS = [
+    ("sk" + "-" + "a1B2" * 5 + "." + "c3" * 5, "c3" * 5),
+    ("d4E5" * 4 + "/" + "f6G7" * 3 + "h8I", "f6G7" * 3 + "h8I"),
+]
+#: A made-up key that is also a word of the sentence that onex writes.
+OUR_OWN_WORD = "provider"
 
 NOT_OFFERED = (
     "provider_model_not_found: This model is no longer available to new users."
@@ -109,7 +121,7 @@ OPENAI_BAD_KEY: Answered = (
 
 
 def _through_the_call_step(
-    call: ModelInferenceIntent, answered: Answered
+    call: ModelInferenceIntent, answered: Answered, key: str
 ) -> ModelInferenceResponseData:
     """What the real call step sends on when the provider answers this."""
     client = MagicMock()
@@ -123,7 +135,7 @@ def _through_the_call_step(
         )
     with (
         patch.object(call_step.httpx, "Client", client),
-        patch.object(call_step, "_resolve_api_key", return_value=KEY),
+        patch.object(call_step, "_resolve_api_key", return_value=key),
     ):
         return call_step.HandlerInferenceIntent().handle(call)
 
@@ -139,12 +151,14 @@ class _Run:
         stored: Callable[[dict[str, Any], int], None] | None = None,
         knows_the_list: bool = True,
         backend: str = BACKEND,
+        key: str = KEY,
     ) -> None:
         self.backend = backend
         row = resolve_byok_backend_by_id(backend)
         assert row is not None
         self.url = row.endpoint_url
         self.called: list[str] = []
+        self.limits: list[str] = []
         self.answered_by: str | None = None
         self.ended: ModelDelegationResult | None = None
         self.asked_for_another_route = False
@@ -181,7 +195,7 @@ class _Run:
                 self.handler.workflows[self.id] = decode(json.dumps(row))
             events = list(
                 self.handler.handle_inference_response(
-                    _through_the_call_step(call, error)
+                    _through_the_call_step(call, error, key)
                     if not isinstance(error, str)
                     else ModelInferenceResponseData(
                         correlation_id=self.id,
@@ -197,6 +211,11 @@ class _Run:
                     )
                 )
             )
+            self.limits += [
+                e.model_dump_json()
+                for e in events
+                if isinstance(e, ModelProviderQuotaObserved)
+            ]
             self.asked_for_another_route |= any(
                 isinstance(e, ModelRoutingIntent) for e in events
             )
@@ -816,6 +835,32 @@ def test_the_key_that_was_sent_is_never_shown(
     assert KEY not in run.ended.model_dump_json()
     assert "HandlerInferenceIntent failed" in caplog.text
     assert KEY not in caplog.text
+
+
+@pytest.mark.parametrize("code", [400, 401, 429, 502, None])
+@pytest.mark.parametrize(("key", "rest"), HALF_KNOWN_KEYS, ids=["dot", "slash"])
+def test_no_part_is_left_of_a_key_that_begins_like_a_known_one(
+    key: str, rest: str, code: int | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    said = _in_a_200(
+        f"Unknown key {key}, bad header Bearer {key}", code=code, type=f"bad_{key}"
+    )
+    run = _Run(("a", "b"), _always(a=said, b=said), key=key)
+
+    assert run.ended is not None
+    assert rest not in run.ended.model_dump_json()
+    assert run.limits
+    assert rest not in "".join(run.limits)
+    assert "HandlerInferenceIntent failed" in caplog.text
+    assert rest not in caplog.text
+
+
+def test_a_key_that_is_a_word_of_our_own_sentence_changes_no_rule() -> None:
+    refused = _in_a_200("This model does not support this parameter.", code=400)
+    run = _Run(("a",), _always(a=refused), key=OUR_OWN_WORD)
+
+    assert run.called == ["a"]
+    assert run.ended is not None
 
 
 @pytest.mark.parametrize(

@@ -93,22 +93,22 @@ class ModelProviderResponseError(BaseModel):
     code: int | None = None
     error_type: str | None = None
 
-    def as_error_message(self) -> str:
+    def as_error_message(self, secrets: tuple[str, ...] = ()) -> str:
         """Compose the error text the delegation paths raise and classify.
 
-        The prefix names the shape explicitly, because "the provider failed"
-        and "the model answered with nothing" are different facts and a reader
-        of a terminal record must be able to tell which one happened. The
-        vendor's own words follow verbatim so the record is not a paraphrase.
+        The prefix says that the provider failed: that is not the same as "the model
+        answered with nothing", and a reader of a terminal record must see which. The
+        vendor's own words follow, without ``secrets``, the keys that were sent. Those
+        are cut out before the known key forms, never out of our own words (OMN-28736).
         """
         detail: list[str] = []
         if self.code is not None:
             detail.append(f"provider code {self.code}")
         if self.error_type:
-            detail.append(f"error_type={self.error_type}")
+            detail.append(f"error_type={scrub_secrets(self.error_type, secrets)}")
         detail.append(f"failure_class={self.failure_class.value}")
-        suffix = f" ({', '.join(detail)})"
-        return f"{IN_BODY_ERROR_MESSAGE_PREFIX}: {scrub_secrets(self.message)}{suffix}"
+        said = scrub_secrets(self.message, secrets)
+        return f"{IN_BODY_ERROR_MESSAGE_PREFIX}: {said} ({', '.join(detail)})"
 
     @property
     def failure_class(self) -> EnumDelegationFailureClass:
@@ -188,7 +188,7 @@ def failure_class_for_status(
       for billing words: Google's free-tier daily cap says "check your plan and
       billing details" on a 429, and that is a throttle with a reset, owned by
       the quota policy (OMN-16891).
-    * 404, or a 400, 403 or 429 that says this key may not use this model
+    * 404, or a 400, 401, 403 or 429 that says this key may not use this model
       (OMN-28736): ``PROVIDER_MODEL_NOT_FOUND``. Google sends 404 NOT_FOUND.
     * 400 whose text says the API key is not valid: ``PROVIDER_AUTH_FAILED``.
       Google answers a bad key with 400 INVALID_ARGUMENT, not 401.
