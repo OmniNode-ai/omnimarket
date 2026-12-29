@@ -17,6 +17,19 @@ class EnumHandoverVerdict(StrEnum):
     CANNOT_CHECK = "CANNOT-CHECK"
 
 
+class ModelRsdTestsOnChange(BaseModel):
+    """Tests run when a change touches one of the listed paths."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    changed_globs: tuple[str, ...] = Field(
+        min_length=1, description="Path globs that trigger these tests."
+    )
+    tests: tuple[str, ...] = Field(
+        min_length=1, description="Tests run when a changed path matches."
+    )
+
+
 class ModelRsdRepositoryChecks(BaseModel):
     """What runs in one repository beside its contract checks and the tests of the change."""
 
@@ -32,6 +45,10 @@ class ModelRsdRepositoryChecks(BaseModel):
     )
     tests: tuple[str, ...] = Field(
         default=(), description="Test files or single tests run for every change."
+    )
+    tests_on_change: tuple[ModelRsdTestsOnChange, ...] = Field(
+        default=(),
+        description="Tests run for a change that touches one of the paths.",
     )
     direct_test_seconds: float | None = Field(
         default=None, ge=0, description="This repository's own direct_test_seconds."

@@ -105,7 +105,7 @@ def test_overseer_flag_written_with_contract_path_and_active_phase(
     handler.handle(
         ModelOvernightCommand(
             correlation_id="test-flag-contents",
-            dry_run=True,
+            dry_run=False,
             overnight_contract=contract,
         )
     )
@@ -266,7 +266,7 @@ def test_dispatch_skill_on_halt_invokes_custom_action_handler(
     result = handler.handle(
         ModelOvernightCommand(
             correlation_id="test-dispatch-skill",
-            dry_run=True,
+            dry_run=False,
             overnight_contract=contract,
         )
     )
@@ -288,7 +288,7 @@ def test_tick_log_appended_for_each_phase(tmp_path: Path) -> None:
     handler.handle(
         ModelOvernightCommand(
             correlation_id="test-tick-log",
-            dry_run=True,
+            dry_run=False,
             overnight_contract=contract,
         )
     )

@@ -365,20 +365,31 @@ def _tick(
 
 
 def _append_command(tmp_path: Path, exit_code: int = 0) -> dict[str, str]:
-    """A stand-in for the bus append command: keeps what it was given and answers one receipt."""
+    """A stand-in for the bus append command: keeps what it was given and answers one receipt.
+
+    The receipt carries the request id the command was given; exit 65 is a refusal and says so."""
     script = tmp_path / "append.py"
+    receipt = {
+        "status": "refused" if exit_code == 65 else "accepted",
+        "exit_code": exit_code,
+        "message": "a stand-in answer",
+        "ledger_lines": [],
+        "ledger_host": "a-ledger-host",
+        "duration_ms": 1,
+    }
     script.write_text(
         "import json, pathlib, sys\n"
         f"kept = pathlib.Path({str(tmp_path / 'appended.jsonl')!r})\n"
         "with kept.open('a') as held:\n"
         "    held.write(json.dumps({'argv': sys.argv[1:], 'rows': sys.stdin.read()}) + '\\n')\n"
-        "print(json.dumps({'status': 'accepted'}))\n"
+        "asked = sys.argv[sys.argv.index('--request-id') + 1]\n"
+        f"print(json.dumps({receipt!r} | {{'request_id': asked}}))\n"
         f"sys.exit({exit_code})\n",
         encoding="utf-8",
     )
     return {
         "ONEX_LEDGER_BUS_APPEND_COMMAND": shlex.join([sys.executable, str(script)]),
-        "ONEX_HOST_NAME": "a-host",
+        "ONEX_LEDGER_HOST_NAME": "a-host",
     }
 
 
@@ -409,22 +420,19 @@ def test_handover_answers_reach_one_status_row_after_a_passing_tick(
     assert isinstance(argv, list)
     assert argv[argv.index("--lane") + 1] == "rsd-arm-outcomes"
     assert argv[argv.index("--host") + 1] == "a-host"
-    assert "rsd versions row written" in capsys.readouterr().err
+    assert "accepted" in capsys.readouterr().err
     assert "rsd versions row" not in printed
 
 
-def test_handover_answers_row_needs_a_declared_command_and_keeps_the_exit_code(
+def test_handover_answers_row_not_delivered_ends_the_tick_as_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     code, _ = _tick(tmp_path, monkeypatch, {})
-    assert code == 0
-    assert (
-        "rsd versions row not written: ONEX_LEDGER_BUS_APPEND_COMMAND is not set"
-        in capsys.readouterr().err
-    )
+    assert code == 1
+    assert "no_command" in capsys.readouterr().err
     code, _ = _tick(tmp_path, monkeypatch, _append_command(tmp_path, 65))
-    assert code == 0
-    assert "rsd versions row not written: append refused" in capsys.readouterr().err
+    assert code == 1
+    assert "refused" in capsys.readouterr().err
 
 
 def test_handover_answers_row_is_not_written_by_a_failed_run(

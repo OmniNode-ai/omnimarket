@@ -1111,7 +1111,7 @@ class HandlerRsdHandoverCheck:
         plan = plan_tests(
             runner.root,
             changed,
-            checks.tests,
+            _declared_tests(checks, changed),
             direct_seconds=(
                 request.direct_test_seconds
                 if checks.direct_test_seconds is None
@@ -1894,6 +1894,23 @@ def _judge_elsewhere(
             "on the CLAIM and no --pr",
         )
     return ((), "")
+
+
+def _declared_tests(
+    checks: ModelRsdRepositoryChecks, changed: list[str]
+) -> tuple[str, ...]:
+    """The tests declared for every change, then those a changed path triggers, once each."""
+    triggered = [
+        test
+        for entry in checks.tests_on_change
+        if any(
+            fnmatchcase(path, pattern)
+            for path in changed
+            for pattern in entry.changed_globs
+        )
+        for test in entry.tests
+    ]
+    return tuple(dict.fromkeys((*checks.tests, *triggered)))
 
 
 def _timed(part: Part) -> tuple[list[Red], float]:

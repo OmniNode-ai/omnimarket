@@ -106,6 +106,11 @@ class ModelLabAlarmDeliveryRequest(BaseModel):
     recovery_detail: str = ""
     #: Subjects whose episodes this run ends, for a condition whose subjects clear one at a time (OMN-23242).
     cleared_subjects: tuple[str, ...] = ()
+    #: Subject prefixes the run read in full: an open episode under one ends when its subject neither alarms nor is
+    #: held, so a subject that no longer exists ends too (OMN-28033).
+    cleared_scopes: tuple[str, ...] = ()
+    #: Subjects under ``cleared_scopes`` the run could not judge; their episodes stay open.
+    held_subjects: tuple[str, ...] = ()
     #: False delivers nothing and keeps nothing (a probe or a drill).
     write: bool = True
     #: The pool's recent placement attempts, for ``lab_wide_placement_outage`` only. The delivery derives the

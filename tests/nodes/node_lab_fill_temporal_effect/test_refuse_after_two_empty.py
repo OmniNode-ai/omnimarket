@@ -38,6 +38,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings import (
     HandlerQueueEmptyEndings,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_empty_endings import (
     ModelEmptyEndingsRequest,
     ModelEmptyEndingsSettings,
@@ -211,6 +214,7 @@ class _Run:
             claimed=tuple(old),
             now=NOW,
             bounds=BOUNDS,
+            places=HandlerQueuePlaces(),
         )
         assert plan.take == ("q-a",)
         self.plan = plan.model_dump_json()

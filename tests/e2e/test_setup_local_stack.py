@@ -27,6 +27,10 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_workflow imp
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
     ModelSetupPlan,
 )
+from tests.shipped_stack_guard import shipped_stack_guard
+
+# The guard stands before every test of this file.
+__all__ = ["shipped_stack_guard"]
 
 
 def _plan(tmp_path: Path) -> ModelSetupPlan:
