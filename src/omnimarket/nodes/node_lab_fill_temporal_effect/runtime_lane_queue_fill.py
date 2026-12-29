@@ -108,6 +108,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_ticket_refusals import (
+    HandlerQueueTicketRefusals,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
     BLOCKED_LANE_KEY,
@@ -132,7 +135,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines import (
     TicketReader,
-    command_ticket_reader,
     contract_clones,
     merged_deliveries,
     owed_criteria_lines,
@@ -159,10 +161,8 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     continues_change,
     controller_kept_out_reader,
     delivers_of,
-    doubled_label_refusals,
     head_delivers_of,
     head_delivers_reader,
-    is_read_only,
     open_labels,
     pass_umbrella_tickets,
     repo_checks_block,
@@ -204,6 +204,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings i
     ModelOwedReadingsRequest,
     ModelOwedReadingsSettings,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_ticket_refusals import (
+    ModelQueueTicketRefusalsRequest,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderDraft,
     ModelSecondReaderLimits,
@@ -238,6 +241,7 @@ SETTINGS_KEY = "@placement-settings"
 LOADED_AT_PREFIX = "@loaded-at/"
 #: Key prefix of a job's delivers list, a JSON list of criterion labels.
 DELIVERS_PREFIX = "@delivers/"
+_TICKET_REFUSALS = HandlerQueueTicketRefusals()
 #: The outcome of a job whose delivers list someone tried to change after its CLAIM.
 NEEDS_SPLIT = "needs-split"
 #: Key prefix of a merged change the owed-criteria read has answered.
@@ -1726,35 +1730,11 @@ def _ticket_reader(config: Mapping[str, Any], env: Mapping[str, str]) -> TicketR
     command_env = str(owed["command_env"])
     declared = config.get("step_environment") or {}
     return functools.cache(
-        command_ticket_reader(
+        _TICKET_REFUSALS.ticket_reader(
             env.get(command_env, "") or str(declared.get(command_env, "")),
             timeout_seconds=int(owed["read_timeout_seconds"]),
         )
     )
-
-
-def _refuse_doubled_labels(
-    read_ticket: TicketReader, lines: Mapping[str, str]
-) -> tuple[dict[str, str], list[ModelLineRefusal], list[str]]:
-    """The lines to keep, each line refused for a doubled label it proves (OMN-28357), and the lanes whose ticket was
-    not read, which are kept."""
-    kept = dict(lines)
-    refused: list[ModelLineRefusal] = []
-    unread: list[str] = []
-    for lane, raw in lines.items():
-        cells = raw.split("\t")
-        ticket, brief = cells[1], cells[5].replace("\\n", "\n")
-        if is_read_only(brief) or not delivers_of(brief):
-            continue
-        facts = read_ticket(ticket)
-        if facts is None:
-            unread.append(lane)
-        elif reasons := doubled_label_refusals(ticket, brief, facts.description):
-            del kept[lane]
-            refused.append(
-                ModelLineRefusal(lane=lane, ticket=ticket, reason="; ".join(reasons))
-            )
-    return kept, refused, unread
 
 
 def _refuse_patch_delivers(
@@ -1872,11 +1852,20 @@ def load_text(
         public_repos=config["public_repos"],
         umbrella_tickets=queue.umbrella_tickets,
     )
-    lines, doubled, labels_unread = _refuse_doubled_labels(
-        read_ticket or _ticket_reader(config, env), lines
+    checked = _TICKET_REFUSALS.handle(
+        ModelQueueTicketRefusalsRequest(
+            lines=lines,
+            read_ticket=read_ticket or _ticket_reader(config, env),
+            env=dict(env),
+        )
     )
+    lines = checked.lines
     lines, patched = _refuse_patch_delivers(at_base[0], lines)
-    refused = (*refused, *doubled, *patched)
+    refused = (
+        *refused,
+        *(ModelLineRefusal(**each.model_dump()) for each in checked.refused),
+        *patched,
+    )
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
     added = queue.enqueue_documents(
@@ -1906,8 +1895,10 @@ def load_text(
         answer["head_delivers"] = stored_from_head
     if head_unread:
         answer["head_delivers_unread"] = head_unread
-    if labels_unread:
-        answer["doubled_labels_unread"] = labels_unread
+    if checked.labels_unread:
+        answer["doubled_labels_unread"] = list(checked.labels_unread)
+    if checked.assignees_unread:
+        answer["assignees_unread"] = list(checked.assignees_unread)
     return answer, tuple(refused)
 
 
