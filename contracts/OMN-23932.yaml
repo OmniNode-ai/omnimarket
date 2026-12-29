@@ -6,6 +6,14 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 delivers: [AC4, AC5]
+context:
+  ac_binding_provenance:
+    dod-omn23932-ac5:
+    - label: AC5
+      criterion_hash: "sha256:8b03de6a6c2639a578b6b8c1373f94f67fb7e8fb82986a143ffcf720c28a7934"
+      proposed_by: lane=q-fix9418-2300
+      accepted_by: lane=q-rd9418-0900
+      accepted_at: "2026-12-29T14:38:00Z"
 requirements:
 - id: req-omn23932-moved
   statement: A node the runtime must register lives in omnimarket and is listed in the onex.nodes table, because the runtime discovers a contract only through that table and refuses nodes registered from core.
