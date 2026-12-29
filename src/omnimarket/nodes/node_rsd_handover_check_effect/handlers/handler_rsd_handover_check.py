@@ -686,33 +686,42 @@ class ChangeRuns:
         }
         if not asked:
             return set(), []
-        asked_files = {test.split("::")[0] for test in asked}
-        head_again = self._pytest(
-            parts,
-            [s for s in files if s.split("::")[0] in asked_files],
-            parts.runner.root,
-            parts.env,
-        )[2]
-        with parts.lock:
-            why, _, base_again = self._base_tests(
-                parts, [s for s in there if s.split("::")[0] in asked_files]
-            )
         same: set[str] = set()
         not_read: list[str] = []
-        for test in unlike:
-            if test not in asked:
-                continue
-            here, there_ = unlike[test]
-            here_again, there_again = (
-                self._assertion(parts, report, test)
-                for report in (head_again, base_again)
-            )
-            if here_again is None or there_again is None:
-                not_read.append(
-                    f"{test}: {why or 'its failure text was not read a second time'}"
+        # A second run that raises settles nothing and must lose no red that needed none.
+        try:
+            asked_files = {test.split("::")[0] for test in asked}
+            head_again = self._pytest(
+                parts,
+                [s for s in files if s.split("::")[0] in asked_files],
+                parts.runner.root,
+                parts.env,
+            )[2]
+            with parts.lock:
+                why, _, base_again = self._base_tests(
+                    parts, [s for s in there if s.split("::")[0] in asked_files]
                 )
-            elif _only_the_run(here, there_, here_again, there_again):
-                same.add(test)
+            for test in unlike:
+                if test not in asked:
+                    continue
+                here, there_ = unlike[test]
+                here_again, there_again = (
+                    self._assertion(parts, report, test)
+                    for report in (head_again, base_again)
+                )
+                if here_again is None or there_again is None:
+                    not_read.append(
+                        f"{test}: {why or 'its failure text was not read a second time'}"
+                    )
+                elif _only_the_run(here, there_, here_again, there_again):
+                    same.add(test)
+        except Exception as exc:
+            said = (
+                str(exc)
+                if isinstance(exc, CannotCheckError)
+                else f"a checker raised {type(exc).__name__}: {exc}"
+            )
+            return set(), [f"{test}: {said}" for test in unlike if test in asked]
         return same, not_read
 
     @staticmethod

@@ -187,3 +187,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_uncompleted_reads.py -q --no-cov -n 0 -p no:randomly -k "differs_by_run or another_red or stopped_early or hides_no_unrun or skipped_file or given_list"
         cwd: .
+  - id: dod-omn28559-second-run-keeps-a-red
+    description: >-
+      A second run that passes the time limit or raises leaves a confirmed red NOT-READY and names what it could not
+      settle; with no confirmed red the answer is CANNOT-CHECK. A part with a red is run again, and an unread failure
+      text, durations record, list comparison or base hook run is never a pass. No second worker has checked this
+      binding yet.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_uncompleted_reads.py -q --no-cov -n 0 -p no:randomly -k "second_run or not_remembered or not_read_twice or recorded_durations or comparison_that_raised or base_hook_that_did"
+        cwd: .

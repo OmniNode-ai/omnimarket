@@ -968,3 +968,187 @@ def test_handover_uncompleted_read_of_the_given_list_keeps_a_red(
     assert result.verdict is NOT_READY, result
     assert result.item == "tests/test_selected.py::test_it", result
     assert "not completed: authorised list not read" in _said(result), result
+
+
+# --- a second run that did not complete --------------------------------------------------------
+
+# Red on both trees with a text that changes by the run, so each tree is run a second time. The
+# file's runs are counted across both trees: the head, the base, the head again, the base again.
+TWICE = """import pathlib
+import time
+import uuid
+
+
+def test_old():
+    runs = pathlib.Path({counter!r})
+    number = int(runs.read_text()) + 1 if runs.exists() else 1
+    runs.write_text(str(number))
+    if number == {nth}:
+        {then}
+    assert False, f"run {{uuid.uuid4()}}"
+"""
+NEW_RED = """
+
+def test_new():
+    assert open("value.txt").read() == "1\\n"
+"""
+SECOND_RUNS = {"the head's second run": 3, "the base's second run": 4}
+
+
+def _second_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    ends: str,
+    nth: int,
+    new_red: bool,
+) -> ModelRsdHandoverCheckResult:
+    """One check whose ``nth`` run of the file passes the time limit, or raises."""
+    counter = str(tmp_path / "runs")
+    sleeps = ends == "limit"
+    body = TWICE.format(
+        counter=counter,
+        nth=nth if sleeps else 0,
+        then="time.sleep(600)",
+    ) + (NEW_RED if new_red else "")
+    root = _repo(tmp_path, contract=_contract(), base_files={GATE: body})
+    if not sleeps:
+        run = handler_module.ChangeRuns._pytest
+        seen: list[str] = []
+
+        def raises(parts: Any, tests: list[str], tree: Path, env: Any) -> Any:
+            if GATE in tests:
+                seen.append(str(tree))
+                if len(seen) == nth:
+                    raise RuntimeError("the fixture run raised")
+            return run(parts, tests, tree, env)
+
+        monkeypatch.setattr(handler_module.ChangeRuns, "_pytest", staticmethod(raises))
+    return _check(root, policy=_policy(time_limit_s=30.0) if sleeps else None)
+
+
+@pytest.mark.parametrize("nth", list(SECOND_RUNS.values()), ids=list(SECOND_RUNS))
+@pytest.mark.parametrize(
+    ("ends", "said"),
+    [("limit", "time limit passed"), ("raises", "the fixture run raised")],
+    ids=["limit passed", "an exception"],
+)
+def test_handover_uncompleted_read_a_second_run_keeps_a_confirmed_red(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ends: str, said: str, nth: int
+) -> None:
+    result = _second_run(tmp_path, monkeypatch, ends=ends, nth=nth, new_red=True)
+
+    assert result.verdict is NOT_READY, result
+    assert result.item == f"{GATE}::test_new", result
+    assert f"red: {GATE}::test_old" not in result.notes, result
+    assert any(
+        note.startswith("not completed: tests of every change")
+        and f"{GATE}::test_old: " in note
+        and said in note
+        for note in result.notes
+    ), result
+
+
+@pytest.mark.parametrize("nth", list(SECOND_RUNS.values()), ids=list(SECOND_RUNS))
+def test_handover_uncompleted_read_a_second_run_with_no_confirmed_red(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nth: int
+) -> None:
+    result = _second_run(tmp_path, monkeypatch, ends="raises", nth=nth, new_red=False)
+
+    assert result.verdict is CANNOT, result
+    assert f"{GATE}::test_old: " in result.why, result
+    assert "the fixture run raised" in result.why, result
+
+
+# --- what a later run of the same tree, and an unread value, may not become ------------------
+
+
+def test_handover_uncompleted_read_a_part_with_a_red_is_not_remembered(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path, contract=_contract(), selected_test=FAILS)
+
+    first = _check(root)
+    second = _check(root)
+
+    assert first.verdict is NOT_READY, first
+    assert second.verdict is NOT_READY, second
+    assert second.item == first.item, second
+
+
+# Passes on the given run of the file and is red, with a new text, on every other one.
+PASSES_ON = """import pathlib
+import uuid
+
+
+def test_it():
+    runs = pathlib.Path({counter!r})
+    number = int(runs.read_text()) + 1 if runs.exists() else 1
+    runs.write_text(str(number))
+    if number != {nth}:
+        assert False, f"run {{uuid.uuid4()}}"
+"""
+
+
+@pytest.mark.parametrize("nth", list(SECOND_RUNS.values()), ids=list(SECOND_RUNS))
+def test_handover_uncompleted_read_a_failure_not_read_twice_is_not_the_same_red(
+    tmp_path: Path, nth: int
+) -> None:
+    body = PASSES_ON.format(counter=str(tmp_path / "runs"), nth=nth)
+    root = _repo(tmp_path, contract=_contract(), base_files={GATE: body})
+
+    result = _check(root)
+
+    assert result.verdict is CANNOT, result
+    assert "its failure text was not read a second time" in result.why, result
+
+
+def test_handover_uncompleted_read_of_the_recorded_durations(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={"config/test_file_durations.json": "{"},
+    )
+
+    result = _check(root)
+
+    assert result.verdict is CANNOT, result
+    assert "test_file_durations.json was not read" in result.why, result
+
+
+def test_handover_uncompleted_read_of_a_comparison_that_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def raises(document: object) -> object:
+        raise RuntimeError("the fixture comparison raised")
+
+    monkeypatch.setattr(handler_module, "_delivered_by_claims", raises)
+    stored = _Stored([_claim("AC1", stored=True)])
+
+    result = _run(tmp_path, monkeypatch, stored)
+
+    assert result.verdict is CANNOT, result
+    assert "the comparison raised RuntimeError" in result.why, result
+
+
+def test_handover_uncompleted_read_a_base_hook_that_did_not_complete(
+    tmp_path: Path,
+) -> None:
+    # On the merge base, which lacks the new note, the hook's process kills pre-commit.
+    killed = SCAN.replace(
+        "import pathlib,sys; ",
+        "import os,pathlib,sys; "
+        "pathlib.Path('notes/new.txt').exists() or os.kill(os.getppid(), 9); ",
+    )
+    assert killed != SCAN
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={".pre-commit-config.yaml": killed, "notes/old.txt": "fine\n"},
+        change_files={"notes/new.txt": "forbidden\n"},
+    )
+
+    result = _check(root, policy=_policy(_checks(hooks=["no-bad-word"])))
+
+    assert result.verdict is CANNOT, result
+    assert "the run on the merge base did not complete" in result.why, result
