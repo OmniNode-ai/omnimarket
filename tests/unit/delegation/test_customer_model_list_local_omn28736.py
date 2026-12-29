@@ -147,3 +147,28 @@ async def test_a_refused_key_or_an_empty_balance_calls_no_second_model(
 
     assert response.status == "failed"
     assert _on_the_key(provider) == [FIRST]
+
+
+async def test_only_the_busy_model_uses_the_repeats(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The same end as in the cloud: too long, a refused request, then busy once."""
+    response, provider = await _run(
+        monkeypatch, tmp_path, [413, 400, 503, 200, 200, 200]
+    )
+
+    assert _on_the_key(provider)[:4] == [FIRST, SECOND, THIRD, THIRD]
+    assert [a.model_id for a in response.attempts][:3] == [FIRST, SECOND, THIRD]
+
+
+async def test_the_last_reason_uses_the_same_words_as_the_cloud(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    response, provider = await _run(monkeypatch, tmp_path, [400, 404, 413])
+
+    assert response.status == "failed"
+    assert _on_the_key(provider) == [FIRST, SECOND, THIRD]
+    reason = response.error_message or ""
+    assert f"{FIRST}: it refused this request" in reason
+    assert f"{SECOND}: not offered to this key" in reason
+    assert f"{THIRD}: the task is too long for it" in reason

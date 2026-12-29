@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from omnimarket.enums.enum_chosen_model_failure import EnumChosenModelFailure
 from omnimarket.enums.enum_delegation_failure_class import (
     EnumDelegationFailureClass,
 )
@@ -27,4 +28,5 @@ class ProtocolLocalTransportCause(Protocol):
         typed_refusal: bool,
         error_message: str = "",
         next_chosen_model_untried: bool = False,
+        chosen_model_failure: EnumChosenModelFailure | None = None,
     ) -> EnumEscalationCause: ...

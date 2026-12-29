@@ -124,6 +124,7 @@ from omnimarket.delegation.rubric.attempt_verdict import (
     record_attempt_rubric_verdict,
     rubric_check_error_verdict,
 )
+from omnimarket.enums.enum_chosen_model_failure import EnumChosenModelFailure
 from omnimarket.enums.enum_delegation_acceptance import (
     EnumDelegationAcceptanceDecision,
     EnumDelegationAcceptanceReason,
@@ -3126,7 +3127,7 @@ class DelegationWorkflowState:
     # no escalation event — retrying one responder is not climbing a ladder.
     customer_route_retry_count: int = 0
     # OMN-28736: why each of the customer's chosen models last gave no answer.
-    customer_model_failures: dict[str, EnumDelegationFailureClass] = field(
+    customer_model_failures: dict[str, EnumChosenModelFailure] = field(
         default_factory=dict
     )
     # OMN-26566: True once a call under the caller's output cut ended
@@ -4640,7 +4641,7 @@ class HandlerDelegationWorkflow:
             ):
                 workflow.customer_model_failures[
                     workflow.routing_decision.selected_model
-                ] = failure_class
+                ] = CUSTOMER_MODEL_LIST.why(failure_class, response.error_message)
 
             # OMN-18265: a customer-credentialed route has no lawful successor
             # tier, so its recovery is a bounded re-issue to the same responder.
@@ -6108,11 +6109,7 @@ class HandlerDelegationWorkflow:
             is_blocked=is_blocked,
             provider_said_do_not_retry=provider_said_do_not_retry,
             key_refused=key_refused,
-            refused_models={
-                model
-                for model, cause in workflow.customer_model_failures.items()
-                if cause is EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND
-            },
+            failures=workflow.customer_model_failures,
         )
         if retry is None:
             return None

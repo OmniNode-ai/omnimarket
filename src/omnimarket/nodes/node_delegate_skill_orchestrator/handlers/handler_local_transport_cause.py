@@ -7,6 +7,7 @@ It moved here from ``port_local_delegation_dispatch`` with OMN-28736.
 
 from __future__ import annotations
 
+from omnimarket.enums.enum_chosen_model_failure import EnumChosenModelFailure
 from omnimarket.enums.enum_delegation_failure_class import (
     EnumDelegationFailureClass,
 )
@@ -27,6 +28,7 @@ class HandlerLocalTransportCause:
         typed_refusal: bool,
         error_message: str = "",
         next_chosen_model_untried: bool = False,
+        chosen_model_failure: EnumChosenModelFailure | None = None,
     ) -> EnumEscalationCause:
         """Classify a failed provider call on the local port (OMN-21213).
 
@@ -36,13 +38,18 @@ class HandlerLocalTransportCause:
         fallback (INV-068). A house route names a timeout and a rate limit, and
         moves on any other retryable class once its retry budget of zero is spent.
         A task that is too long for a model is not sent to it again (OMN-26620 AC208).
-        Nor is it sent again to a model not offered to the customer's key, and the
-        next model they chose for that key is asked, when one is left (OMN-28736).
+        Nor is it sent again to a model that is not offered to the customer's key or
+        that refused the request, when the next model they chose for that key was
+        not asked yet: that one is asked, with the repeats still unspent (OMN-28736).
         """
         if (
             customer_route
             and next_chosen_model_untried
-            and failure_class is EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND
+            and chosen_model_failure
+            in (
+                EnumChosenModelFailure.NOT_OFFERED,
+                EnumChosenModelFailure.REQUEST_REFUSED,
+            )
         ):
             return EnumEscalationCause.RETRY_BUDGET_SPENT
         no_answer = (

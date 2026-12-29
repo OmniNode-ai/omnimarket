@@ -120,6 +120,7 @@ from omnimarket.delegation.rubric.attempt_verdict import (
 from omnimarket.delegation.structured_output import (
     provider_response_format_for_contract,
 )
+from omnimarket.enums.enum_chosen_model_failure import EnumChosenModelFailure
 from omnimarket.enums.enum_delegation_acceptance import (
     EnumDelegationAcceptanceDecision,
     EnumDelegationAcceptanceReason,
@@ -3008,7 +3009,7 @@ class LocalDelegationDispatchPort:
         # the key, not the model.
         tried_byok_models: set[tuple[str, str]] = set()
         # OMN-28736: why each model on the customer's own key last gave no answer.
-        customer_model_failures: dict[str, EnumDelegationFailureClass] = {}
+        customer_model_failures: dict[str, EnumChosenModelFailure] = {}
         # OMN-19215: a sibling hop must remember every exhausted quality
         # rejection, including when the intervening sibling fails transport.
         quality_rejected_model_ids: set[str] = set()
@@ -3890,8 +3891,8 @@ class LocalDelegationDispatchPort:
                 tried_byok_models.add((backend.backend_id, backend.model_id))
                 untried_chosen_model: ModelResolvedDelegationBackend | None = None
                 if customer_route:
-                    customer_model_failures[backend.model_id] = (
-                        transport_failure_class or EnumDelegationFailureClass.UNKNOWN
+                    customer_model_failures[backend.model_id] = CUSTOMER_MODEL_LIST.why(
+                        transport_failure_class, transport_failure_message
                     )
                     if model is None:
                         untried_chosen_model = next_chosen_model_route(
@@ -3907,6 +3908,7 @@ class LocalDelegationDispatchPort:
                     typed_refusal=typed_refusal,
                     error_message=transport_failure_message,
                     next_chosen_model_untried=untried_chosen_model is not None,
+                    chosen_model_failure=customer_model_failures.get(backend.model_id),
                 )
                 spent = byok_retry_counts.get(backend.backend_id, 0)
                 rung_retry_budget = 0

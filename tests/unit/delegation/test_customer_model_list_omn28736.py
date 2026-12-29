@@ -15,16 +15,19 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime
-from types import SimpleNamespace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import NAMESPACE_DNS, uuid4, uuid5
 
 import pytest
 from omnibase_core.models.delegation.wire import ModelInferenceIntent
 
-from omnimarket.handlers import hosted_model_retry
+from omnimarket.handlers.provider_no_retry_marker import NO_RETRY_MARKER
 from omnimarket.handlers.routing.byok_provider_backends import byok_backend_max_retries
+from omnimarket.inference import provider_quota_state
+from omnimarket.inference.provider_finish_reason import (
+    TRUNCATED_RESPONSE_ERROR_MESSAGE,
+)
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     HandlerDelegationWorkflow,
 )
@@ -59,6 +62,22 @@ BUSY = f"provider HTTP 503 Service Unavailable for {URL}"
 KEY_REFUSED = f"provider HTTP 401 Unauthorized for {URL}"
 ACCOUNT_REFUSED = "provider_account_refused: This account is suspended."
 NO_BALANCE = "The provider says this account has no balance left."
+TOO_LONG = (
+    f"provider HTTP 413 Request Entity Too Large for {URL}; response_body=too large"
+)
+TOO_LONG_400 = (
+    f"provider HTTP 400 Bad Request for {URL}; response_body="
+    '{"error": {"message": "This model\'s maximum context length is 8192 tokens."}}'
+)
+REQUEST_REFUSED = (
+    f"provider HTTP 400 Bad Request for {URL}; response_body="
+    '{"error": {"message": "This model does not support this parameter."}}'
+)
+#: A gateway's page is long, so the call step cuts it and says so.
+BAD_GATEWAY = (
+    f"provider HTTP 502 Bad Gateway for {URL}; response_body=<html>...[truncated]"
+)
+CUT_ANSWER = TRUNCATED_RESPONSE_ERROR_MESSAGE
 ANSWER = ""
 
 
@@ -71,6 +90,7 @@ class _Run:
         says: Callable[[str, int], str],
         *,
         stored: Callable[[dict[str, Any], int], None] | None = None,
+        knows_the_list: bool = True,
     ) -> None:
         self.called: list[str] = []
         self.answered_by: str | None = None
@@ -86,7 +106,10 @@ class _Run:
                 tenant_id=TENANT,
             )
         )
-        events = list(self.handler.handle_routing_decision(self._route(models)))
+        route = self._route(models)
+        if not knows_the_list:
+            route = route.model_copy(update={"model_candidates": ()})
+        events = list(self.handler.handle_routing_decision(route))
         for _ in range(20):
             calls = [e for e in events if isinstance(e, ModelInferenceIntent)]
             if not calls:
@@ -215,16 +238,92 @@ def test_when_all_are_busy_the_customers_first_choice_is_asked_again_first() -> 
 
 
 @pytest.mark.parametrize(
-    "refusal",
-    [KEY_REFUSED, ACCOUNT_REFUSED, NO_BALANCE],
-    ids=["key", "account", "balance"],
+    "refusal", [ACCOUNT_REFUSED, NO_BALANCE], ids=["account", "balance"]
 )
-def test_a_refused_key_account_or_balance_calls_no_second_model(refusal: str) -> None:
+def test_a_refused_account_or_an_empty_balance_ends_after_one_call(
+    refusal: str,
+) -> None:
     run = _Run(("a", "b"), _always(a=refusal, b=ANSWER))
 
-    # A refused key keeps its one repeat on the same model (OMN-25827's control).
-    assert set(run.called) == {"a"}
+    assert run.called == ["a"]
     assert run.ended is not None
+
+
+def test_a_refused_key_calls_no_second_model() -> None:
+    """The same model is still repeated, as OMN-25827's control test asks."""
+    run = _Run(("a", "b"), _always(a=KEY_REFUSED, b=ANSWER))
+
+    assert run.called == ["a"] * (1 + _budget())
+    assert run.ended is not None
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (TOO_LONG, REQUEST_REFUSED),
+        (TOO_LONG, TOO_LONG),
+        (TOO_LONG_400, REQUEST_REFUSED),
+    ],
+    ids=["too long, refused", "both too long", "too long as a 400, refused"],
+)
+def test_only_the_busy_model_is_asked_again(first: str, second: str) -> None:
+    """Asking the first two again cannot help, and it used up the busy one's turns."""
+
+    def says(model: str, nth: int) -> str:
+        return {"a": first, "b": second}.get(model, ANSWER if nth else BUSY)
+
+    run = _Run(("a", "b", "c"), says)
+
+    assert run.called == ["a", "b", "c", "c"]
+    assert run.answered_by == "c"
+
+
+def test_a_cut_answer_is_not_asked_for_again_before_a_busy_model() -> None:
+    def says(model: str, nth: int) -> str:
+        return CUT_ANSWER if model in "ab" else (ANSWER if nth else BUSY)
+
+    run = _Run(("a", "b", "c"), says)
+
+    assert run.called == ["a", "b", "c", "c"]
+    assert run.answered_by == "c"
+
+
+@pytest.mark.parametrize("error", [BAD_GATEWAY, "connection reset by peer"])
+def test_a_short_outage_is_asked_again(error: str) -> None:
+    run = _Run(
+        ("a", "b"),
+        lambda model, nth: NOT_OFFERED if model == "b" else (ANSWER if nth else error),
+    )
+
+    assert run.called == ["a", "b", "a"]
+    assert run.answered_by == "a"
+
+
+def test_a_task_too_long_for_the_only_model_is_sent_once() -> None:
+    """As onex on the user's own computer does (OMN-26620 AC208)."""
+    run = _Run(("a",), _always(a=TOO_LONG))
+
+    assert run.called == ["a"]
+    assert run.ended is not None
+
+
+def test_each_reason_is_the_true_one() -> None:
+    says = {
+        "model-a": TOO_LONG,
+        "model-b": TOO_LONG_400,
+        "model-c": CUT_ANSWER,
+        "model-d": REQUEST_REFUSED,
+        "model-e": BAD_GATEWAY,
+    }
+    run = _Run(tuple(says), lambda model, _nth: says[model])
+
+    assert run.ended is not None
+    reason = run.ended.failure_reason
+    assert "model-a: the task is too long for it" in reason
+    assert "model-b: the task is too long for it" in reason
+    assert "model-c: its answer was cut at the length limit" in reason
+    assert "model-d: it refused this request" in reason
+    assert "model-e: busy" in reason
 
 
 def test_a_saved_run_still_knows_which_model_was_not_offered() -> None:
@@ -243,7 +342,7 @@ def test_a_run_waiting_when_the_change_is_installed_goes_on() -> None:
 
     def saved_by_the_old_version(row: dict[str, Any], nth: int) -> None:
         if nth <= 2:
-            del row["customer_model_failures"]
+            row.pop("customer_model_failures", None)
 
     run = _Run(
         ("a", "b"),
@@ -262,47 +361,51 @@ def test_one_model_that_is_not_offered_ends_the_task_after_one_call() -> None:
     assert run.ended is not None
 
 
-def _next(
-    models: tuple[str, ...],
-    asked: str,
-    *,
-    refused: tuple[str, ...] = (),
-    blocked: tuple[str, ...] = (),
-    said_no: bool = False,
-) -> str | None:
-    workflow: Any = SimpleNamespace(
-        customer_route_retry_count=0,
-        customer_route_retry_backend_ref=None,
-        current_tier_name=TENANT_OVERLAY_TIER_NAME,
-        request=object(),
-        routing_decision=SimpleNamespace(
-            cost_tier="tenant_byok",
-            selected_backend_ref=BACKEND,
-            model_candidates=models,
-            selected_model=asked,
-            model_copy=lambda update: update,
-        ),
-    )
-    step: Any = hosted_model_retry.next_customer_retry(
-        workflow,
-        max_retries_for=lambda _b: 1,
-        is_blocked=lambda m: m in blocked,
-        provider_said_do_not_retry=said_no,
-        refused_models=refused,
-    )
-    return None if step is None else step["selected_model"]
-
-
 def test_do_not_retry_on_one_model_does_not_stop_the_next_model() -> None:
     """Anthropic sends ``x-should-retry: false`` with a 404 for one model."""
-    assert _next(("a", "b"), "a", refused=("a",), said_no=True) == "b"
-    assert _next(("a", "b"), "a", said_no=True) is None
+    run = _Run(("a", "b"), _always(a=f"{NOT_OFFERED} {NO_RETRY_MARKER}", b=ANSWER))
+
+    assert run.called == ["a", "b"]
+    assert run.answered_by == "b"
 
 
-def test_a_model_over_its_limit_is_passed_by_and_the_one_after_it_is_asked() -> None:
-    assert _next(("a", "b", "c"), "a", blocked=("b",)) == "c"
-    assert _next(("a", "b"), "a", blocked=("a", "b")) is None
+def test_do_not_retry_on_a_busy_model_still_ends_the_task() -> None:
+    run = _Run(("a", "b"), _always(a=f"{BUSY} {NO_RETRY_MARKER}", b=ANSWER))
+
+    assert run.called == ["a"]
+    assert run.ended is not None
+
+
+def _over_its_limit(model: str) -> provider_quota_state.ModelProviderQuotaBlock:
+    domain = provider_quota_state.quota_domain_for_endpoint(URL)
+    assert domain is not None
+    return provider_quota_state.ModelProviderQuotaBlock(
+        credential_ref=provider_quota_state.credential_ref_for(KEY_REF),
+        provider_id=domain,
+        model_scope=model,
+        disposition="cooldown",
+        blocked_until=datetime.now(UTC) + timedelta(hours=1),
+    )
+
+
+def test_a_model_over_its_limit_is_passed_by_and_the_one_after_it_is_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        provider_quota_state,
+        "resolve_provider_quota_reader",
+        lambda **_: provider_quota_state.StaticProviderQuotaReader(
+            (_over_its_limit("b"),)
+        ),
+    )
+    run = _Run(("a", "b", "c"), _always(a=BUSY, b=ANSWER, c=ANSWER))
+
+    assert run.called == ["a", "c"]
+    assert run.answered_by == "c"
 
 
 def test_a_run_from_before_model_lists_ends_on_a_model_not_offered() -> None:
-    assert _next((), "a", refused=("a",)) is None
+    run = _Run(("a",), _always(a=NOT_OFFERED), knows_the_list=False)
+
+    assert run.called == ["a"]
+    assert run.ended is not None

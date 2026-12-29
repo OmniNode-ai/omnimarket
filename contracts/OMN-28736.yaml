@@ -2,9 +2,12 @@ schema_version: 1.0.0
 ticket_id: OMN-28736
 title: A task goes on with the customer's next chosen model when the provider does not offer one to their key
 summary: A model that the provider answered "not found" for ended a customer's task, so the models after it on the same key were never
-  tried. Now the task passes that model by and goes on with the next chosen one, in the cloud and on the user's own computer. In the
-  cloud, a model that was only busy is asked again once the list is used up, within the same retry limit. The final reason names every
-  model tried. A refused key, a refused account and an empty balance still end the task. AC5 is a change of the cloud API. AC6 needs the change
+  tried. Now the task passes that model by and goes on with the next chosen one, in the cloud and on the user's own computer. Only
+  a model whose failure was temporary is asked again, within the same retry limit for the key. The final reason names every model tried.
+  A refused account and an empty balance still end the task after one call. A refused key calls no second model. The cloud and the
+  user's own computer walk the same list, with the same reasons, but not in the same order. The cloud goes through the whole list
+  first and then asks the busy models again. The user's own computer asks a busy model again before it goes on. In the cloud a refused
+  key is still repeated on the same model, on the user's own computer it is not. AC5 is a change of the cloud API. AC6 needs the change
   on cloud dev.
 is_seam_ticket: false
 interface_change: false
@@ -45,8 +48,8 @@ emergency_bypass:
 dod_evidence:
 - id: dod-omn28736-cloud-model-list
   description: The cloud workflow is driven with a provider that answers per model, and the models it called are read in order. The
-    cases for a model not offered, for a busy model asked again and for the final reason fail at the merge base. The cases for a
-    refused key, account and balance hold what was already so.
+    cases for a model not offered, for a busy model asked again, for the final reasons and for a refused key fail at the merge base.
+    There a refused key went on to the second model. The cases for a refused account and an empty balance hold what was already so.
   source: manual
   binds_ac:
   - AC1
@@ -57,8 +60,8 @@ dod_evidence:
     check_value: uv run pytest tests/unit/delegation/test_customer_model_list_omn28736.py -q
     cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn28736-local-model-list
-  description: A real local run on a stored key, on a ladder that has house models after the key. The two cases for a model not
-    offered fail at the merge base, and every case fails if the run leaves the customer's key.
+  description: A real local run on a stored key, on a ladder that has house models after the key. The cases for a model not offered
+    or that refused the request, and those for the final reasons, fail at the merge base, and every case fails if the run leaves the customer's key.
   source: manual
   binds_ac:
   - AC4

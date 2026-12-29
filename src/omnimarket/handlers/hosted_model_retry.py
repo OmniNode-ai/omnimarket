@@ -12,17 +12,18 @@ OMN-25827: only a customer's route is retried this way. A house overlay route
 here, so its failure reaches the escalation decision.
 
 OMN-28736: a model the provider does not offer to this key is passed by, not the
-end of the task. Once the list is used up, a model that was only busy is asked
-again, first choice first, within the same retry limit.
+end of the task. Once the list is used up, a model whose failure was temporary is
+asked again, first choice first, within the same retry limit.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Mapping
 from typing import Protocol
 
 from omnibase_core.models.delegation.wire import ModelRoutingIntent
 
+from omnimarket.enums.enum_chosen_model_failure import EnumChosenModelFailure
 from omnimarket.models.delegation.wire.model_routing_decision import (
     ModelRoutingDecision,
 )
@@ -64,13 +65,13 @@ def next_customer_retry(
     max_retries_for: Callable[[str], int | None],
     is_blocked: Callable[[str], bool],
     provider_said_do_not_retry: bool = False,
-    refused_models: Collection[str] = (),
+    failures: Mapping[str, EnumChosenModelFailure] | None = None,
     key_refused: bool = False,
 ) -> ModelRoutingDecision | ModelRoutingIntent | None:
     """Walk chosen models first; then ask the busy ones again, bounded.
 
-    ``refused_models`` are the ones this provider does not offer to this key;
-    none of them is asked twice (OMN-28736). A refused key is refused for every
+    ``failures`` holds why each model last gave no answer; only a temporary
+    failure is asked again (OMN-28736). A refused key is refused for every
     model, so ``key_refused`` never moves on to another one.
 
     An old decision with no candidates retains its original routing-intent
@@ -81,12 +82,15 @@ def next_customer_retry(
     # Reflection) means asking the same backend again cannot help. About a model
     # that is not offered to this key it says nothing of the next one.
     decision = workflow.routing_decision
+    failures = failures or {}
     if (
         workflow.current_tier_name != TENANT_OVERLAY_TIER_NAME
         or workflow.request is None
         or decision is None
         or (
-            provider_said_do_not_retry and decision.selected_model not in refused_models
+            provider_said_do_not_retry
+            and failures.get(decision.selected_model)
+            is not EnumChosenModelFailure.NOT_OFFERED
         )
     ):
         return None
@@ -106,7 +110,7 @@ def next_customer_retry(
     step = CUSTOMER_MODEL_LIST.handle(
         tuple(decision.model_candidates or (decision.selected_model,)),
         asked=decision.selected_model,
-        refused_models=refused_models,
+        failures=failures,
         key_refused=key_refused,
         is_blocked=is_blocked,
         retries_used=workflow.customer_route_retry_count,

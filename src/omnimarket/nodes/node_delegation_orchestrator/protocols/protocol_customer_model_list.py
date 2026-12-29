@@ -4,9 +4,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from typing import Protocol, runtime_checkable
 
+from omnimarket.enums.enum_chosen_model_failure import EnumChosenModelFailure
 from omnimarket.enums.enum_delegation_failure_class import (
     EnumDelegationFailureClass,
 )
@@ -21,13 +22,17 @@ class ProtocolCustomerModelList(Protocol):
         models: tuple[str, ...],
         *,
         asked: str,
-        refused_models: Collection[str],
+        failures: Mapping[str, EnumChosenModelFailure],
         key_refused: bool,
         is_blocked: Callable[[str], bool],
         retries_used: int,
         max_retries: int,
     ) -> tuple[str, int] | None: ...
 
+    def why(
+        self, failure_class: EnumDelegationFailureClass | None, error_message: str
+    ) -> EnumChosenModelFailure: ...
+
     def name_the_models_tried(
-        self, reason: str, failures: Mapping[str, EnumDelegationFailureClass]
+        self, reason: str, failures: Mapping[str, EnumChosenModelFailure]
     ) -> str: ...
