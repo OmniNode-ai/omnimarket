@@ -15,6 +15,12 @@ from pathlib import Path
 import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.nodes.node_migration_view_order_check_effect.handlers.handler_migration_view_order_check import (
+    HandlerMigrationViewOrderCheck,
+)
+from omnimarket.nodes.node_migration_view_order_check_effect.models.model_migration_view_order import (
+    ModelMigrationViewOrderRequest,
+)
 from scripts.ci.check_migration_base_before_view import main
 
 _DIR = "src/omnimarket/nodes/node_projection_savings/migrations"
@@ -159,3 +165,16 @@ def test_unreadable_base_ref_is_an_error(repo: Path) -> None:
 
     with pytest.raises(RuntimeError, match="merge-base"):
         main(["--repo-root", str(repo)])
+
+
+@pytest.mark.unit
+def test_node_result_carries_the_refusal_and_the_open_changes(repo: Path) -> None:
+    _land(repo, _BYOK, "landed")
+    _git(repo, "checkout", "-q", "one-tenant")
+
+    result = HandlerMigrationViewOrderCheck().handle(
+        ModelMigrationViewOrderRequest(repo_root=str(repo))
+    )
+
+    assert len(result.violations) == 1
+    assert any(note.startswith("open change #2 ") for note in result.notices)
