@@ -5,8 +5,8 @@ ticket_id: OMN-28608
 title: "A guarded Done request is consumed at the ticket handler's last step and never sent twice"
 summary: >-
   A transition to Done can name the issue id, state id and assignee id it was judged on. The writer reads the three
-  fields fresh, compares them and writes only for exactly these; an unread or changed field is refused before the
-  call. No caller sends the new field.
+  fields fresh, compares them and writes only for exactly these and one completed state named Done, read in the same
+  last request; an unread or changed field is refused before the call. No caller sends the new field.
 delivers: [AC6]
 is_seam_ticket: false
 interface_change: false
@@ -52,6 +52,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py -q --no-cov -n 0 -k "written_in_this_order or changed_during_the_gate or adapters_own_read"
+        cwd: .
+  - id: dod-omn28608-every-answer-and-one-last-read
+    description: Every remote answer is checked against what was asked, and the target state is in the last read before the write.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py -q --no-cov -n 0 -k "table_of_answers or whole_answer or target_state_changed or state_answer or rate_limit_at_the_last_read"
         cwd: .
   - id: dod-omn28608-integration-proof
     description: Run the ticket node and ticket write tests at the pushed revision on a lab worker. It binds no criterion.
