@@ -7,7 +7,7 @@ summary: >-
   The queue pass hands each finished job text to one look just before the runner starts. The look judges it with the
   early check's own rules, writes one row to a local file and can neither stop, delay nor change a start. It is off
   until a settings record switches it on. AC1 to AC3 were delivered by an earlier change. This change proposes the
-  evidence for AC4, a run of twenty invented jobs with a counting placer; no second worker has checked it yet.
+  evidence for AC4, a run of twenty invented jobs with a counting placer; a second worker has read it.
 delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
@@ -15,7 +15,8 @@ interfaces_touched: []
 # Second-worker readings of the acceptance records: AC3 at head 24dbc46042873722b49bc65c141ddd828590c83e, AC1 and AC2
 # at head 05a93ca5a8e72b57cc7f918d66c2d8402185eb0c. A third reading of AC1, AC2 and AC3, after the logic moved into
 # handler files, at head 08e3b493a69c73d9b0e488144b224bd81c82cdde. A later reading of AC1, AC2 and AC3, with the three
-# tests added after it, at head 380125ef847065777fe6f539c3aa4c29e5e5e8a9. AC4 is not read.
+# tests added after it, at head 380125ef847065777fe6f539c3aa4c29e5e5e8a9. AC4 read at head f6d478f7f80f0b96b305935e24b6a71b5a135aa7,
+# with that reader's own jobs run in the lab test runtime with and without the look.
 context:
   ac_binding_provenance:
     dod-omn28621-exact-inputs:
@@ -77,6 +78,12 @@ context:
         proposed_by: "lane=q-rsd-startjoin-0155"
         accepted_by: "lane=q-rsd-startthreereader2-0425"
         accepted_at: "2026-12-28T05:35:00Z"
+    dod-omn28621-counted-starts:
+      - label: AC4
+        criterion_hash: "fd200a377b6a2d8764ebf981767fb32924df428b2e89fecb52dcef4ebd045892"
+        proposed_by: "codex"
+        accepted_by: "lane=q-rsd-startreader-0015"
+        accepted_at: "2026-12-29T01:38:00Z"
 requirements:
   - id: req-omn28621-start-look
     statement: One look at the finished job text writes down what it saw and changes no start.
