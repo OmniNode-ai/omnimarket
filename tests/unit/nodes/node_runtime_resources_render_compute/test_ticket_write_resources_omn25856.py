@@ -114,6 +114,15 @@ def test_ticket_write_member_resources_from_store_empty_record_refuses() -> None
 
 
 @pytest.mark.unit
+def test_ticket_write_member_resources_from_store_other_node_only_refuses() -> None:
+    document = {
+        "lab": {"node_dod_verify": {"omninode-runtime": {"limits": {"memory": "6Gi"}}}}
+    }
+    with pytest.raises(RuntimeResourcesRefusedError):
+        _render(_manifest(), "lab", environ={}, store=_store(document))
+
+
+@pytest.mark.unit
 def test_ticket_write_member_resources_from_store_other_environment_refuses() -> None:
     document = {
         "dev": {
