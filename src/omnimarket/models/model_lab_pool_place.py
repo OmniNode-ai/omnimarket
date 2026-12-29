@@ -88,7 +88,7 @@ class ModelPlacement(BaseModel):
             for v in self.verdicts
         )
         if self.replaced_from:
-            lines.append(f"  re-placed: {self.replaced_from} reads down")
+            lines.append(f"  re-placed: {self.replaced_from} did not take the unit")
         if self.detail:
             lines.append(self.detail)
         return "\n".join(lines)
@@ -112,7 +112,12 @@ class ModelLabPoolPlaceRequest(BaseModel):
     #: The repository whose test environment the unit needs current on its host; empty states no need.
     test_environment_repo: str = ""
     need_tools: tuple[str, ...] = ()
+    #: The requested host. It is a preference (OMN-21470): when it reads down, or is refused for a drain, a capacity
+    #: reading or full unit slots, the unit is judged against every host and ``replaced_from`` names it. A down host is
+    #: given up whatever ``read_only`` and ``strict_host`` say.
     only_host: str | None = None
+    #: The unit may run on ``only_host`` and nowhere else: a drain, capacity or slot refusal there refuses the unit.
+    strict_host: bool = False
     #: Hosts the caller asked to be left alone (OMN-28225): no unit of this request is placed on them.
     avoid_hosts: tuple[str, ...] = ()
     #: The unit declares it writes nothing on the host (OMN-27399). Together with ``only_host`` it passes a host that

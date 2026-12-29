@@ -1,0 +1,65 @@
+---
+schema_version: "1.0.0"
+ticket_id: "OMN-15808"
+title: "A pinned lead backend is retried after a quality miss, and a routing refusal names the failed checks"
+summary: "A lead backend the caller pinned stays routable for the same-tier retry, and a routing refusal that follows a graded attempt names that attempt's failed checks in its failure reason."
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn15808-pinned-lead:
+      - label: AC1
+        criterion_hash: "80c374e0ebb1c5eaf398efbec545527fb561292ae0c873b28da29d50df41e2cd"
+        proposed_by: "lane=q-pinlead15808-0320"
+        accepted_by: "lane=q-rd9460-0322"
+        accepted_at: "2026-12-29T04:30:22Z"
+    dod-omn15808-pinned-lead-deploy:
+      - label: AC1
+        criterion_hash: "80c374e0ebb1c5eaf398efbec545527fb561292ae0c873b28da29d50df41e2cd"
+        proposed_by: "lane=q-pinlead15808-0320"
+        accepted_by: "lane=q-rd9460-0322"
+        accepted_at: "2026-12-29T04:30:22Z"
+requirements:
+  - id: "req-pinned-lead-and-refusal-names"
+    statement: |-
+      A pinned lead backend stays routable after a quality miss, and a later routing refusal keeps the failed check names.
+    acceptance:
+      - id: "AC1"
+        statement: |-
+          AC1: isolated: a lead backend the caller pinned is not excluded after a quality miss, and a routing refusal that follows a refused attempt keeps the names of that attempt's failed checks -- falsifier: `uv run pytest tests/unit/delegation/test_pinned_lead_after_quality_miss_omn15808.py -q` fails at the merge base
+evidence_requirements:
+  - kind: tests
+    description: "Run the pinned lead and routing refusal tests."
+    command: "uv run --frozen pytest tests/unit/delegation/test_pinned_lead_after_quality_miss_omn15808.py -q --no-cov -n 0 -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn15808-pinned-lead"
+    description: "The pinned lead retry and the named failed checks, each with a planted case and a control."
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_pinned_lead_after_quality_miss_omn15808.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn15808-pinned-lead-deploy"
+    description: "Deploy-gate evidence: the orchestrator handler the runtime builds and the in-process dispatch port, run at the checked-out head, retry the pinned lead and name the failed checks. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_pinned_lead_after_quality_miss_omn15808.py -q --no-cov -n 0 -p no:randomly -k 'pinned_lead or routing_refusal'"
+        cwd: "."
+  - id: "dod-omn15808-pinned-lead-integration-proof"
+    description: "The same tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-omn15808 --kind test -- uv run --frozen pytest tests/unit/delegation/test_pinned_lead_after_quality_miss_omn15808.py -q --no-cov -n 0 -p no:randomly"

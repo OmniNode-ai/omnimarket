@@ -47,6 +47,7 @@ from tests.nodes.node_sprint_closer_effect.closer_seam import (
     AllowingCloseout,
     stored_limits,
 )
+from tests.nodes.node_sprint_closer_effect.listed_seam import listed
 
 pytestmark = pytest.mark.unit
 
@@ -75,9 +76,6 @@ class FakeLinear:
         self.tickets = tickets  # id -> assignee
         self.comments: list[tuple[str, str]] = []
         self.states: list[str] = []
-
-    def open_issue_ids(self, project_id: str) -> list[str]:
-        return sorted(self.tickets)
 
     def read_issue(self, ticket_id: str) -> LinearIssue:
         return LinearIssue(
@@ -126,7 +124,6 @@ class FakeDod:
 
 def _plan(**kw: object) -> str:
     base: dict[str, object] = {
-        "project_id": "p",
         "owner_assignees": ("Owner",),
         "actor": "test (none)",
         "dry_run": False,
@@ -185,6 +182,7 @@ async def test_one_activity_per_ticket_retry_and_collaborator(
     sources = LiveSprintCloserSources(
         ticket_read_limits=stored_limits(),
         linear=cast(Any, linear),
+        **listed(sorted(linear.tickets)),
         dod=cast(Any, dod),
         closeout=AllowingCloseout(),
     )
@@ -221,8 +219,9 @@ async def test_repeatedly_failing_ticket_resumes_without_rerunning_finished(
     sources = LiveSprintCloserSources(
         ticket_read_limits=stored_limits(),
         linear=cast(Any, linear),
+        **listed(sorted(linear.tickets)),
         dod=cast(Any, dod),
-        limits_reader=lambda: limits(batch_width=1),
+        limits_reader=lambda _own: limits(batch_width=1),
         closeout=AllowingCloseout(),
     )
     wf_id = f"closer-{uuid.uuid4()}"
@@ -258,6 +257,7 @@ async def test_ticket_that_exhausts_its_retries_is_recorded_and_the_run_complete
     sources = LiveSprintCloserSources(
         ticket_read_limits=stored_limits(),
         linear=cast(Any, linear),
+        **listed(sorted(linear.tickets)),
         dod=cast(Any, dod),
         closeout=AllowingCloseout(),
     )
@@ -290,6 +290,7 @@ async def test_seen_running_signal_start_records_the_mark(
     sources = LiveSprintCloserSources(
         ticket_read_limits=stored_limits(),
         linear=cast(Any, linear),
+        **listed(sorted(linear.tickets)),
         dod=cast(Any, FakeDod({"OMN-1": FAIL})),
     )
     with ThreadPoolExecutor(max_workers=2) as pool:

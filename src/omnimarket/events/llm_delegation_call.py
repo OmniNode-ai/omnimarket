@@ -127,18 +127,15 @@ class ModelLlmDelegationCallRequest(BaseModel):
     response_format: dict[str, Any] | None = Field(default=None)
     """OMN-15482: caller-declared response-format directive (e.g.
     ``{"type": "json_object"}``), forwarded verbatim as a wire parameter on the
-    outbound chat-completions payload.
+    outbound chat-completions payload. ``None`` (the default) sends no such key.
 
-    Distinct from ``provider_request_options``, which carries backend-specific
-    inference-protocol shaping resolved by the routing layer: this field carries
-    the CONSUMER's own requirement, threaded from
-    ``ModelDelegateSkillRequest.response_format``. Keeping them separate is what
-    lets the routing layer reserve the ``response_format`` key against profile
-    overrides instead of two producers racing for it.
+    OMN-26688: the native Anthropic protocol has no such parameter. It takes only
+    ``{"type": "json_object"}``, on a plain prompt, as a sentence in the system prompt.
 
-    ``None`` (the default) omits the key from the payload entirely, byte-
-    preserving the pre-existing outbound request for every caller that does not
-    set one."""
+    Distinct from ``provider_request_options``, the backend-specific shaping the
+    routing layer resolves: this is the CONSUMER's own requirement, threaded from
+    ``ModelDelegateSkillRequest.response_format``. Keeping them apart lets the routing
+    layer reserve the key against profile overrides, so two producers never race."""
 
     secret_ref: str | None = Field(default=None)
     """Logical secret reference (e.g. ``llm.glm.api_key``) for the backend's API key.
@@ -224,10 +221,12 @@ class ModelLlmDelegationCallRequest(BaseModel):
                     )
                 if not self.messages:
                     raise ValueError("system_blocks need at least one message")
-            if self.response_format is not None:
+            if self.response_format is not None and (
+                native_fields or self.response_format != {"type": "json_object"}
+            ):
                 raise ValueError(
-                    "response_format is the OpenAI-compatible directive; the native "
-                    "protocol returns a schema through tool_schema and tool_choice"
+                    "the native protocol takes response_format json_object only, on a "
+                    "plain prompt; a schema goes through tool_schema and tool_choice"
                 )
             if self.tool_choice is not None and self.tool_schema is None:
                 raise ValueError("tool_choice needs tool_schema")

@@ -5,16 +5,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
 from omnimarket.handlers.operating_limits import LimitsUnreadError
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
+from omnimarket.nodes.node_sprint_closer_effect.handlers import sprint_closer_sources
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
-    BusTicketCall,
     DodVerifyCall,
-    LinearTicketNode,
     LiveSprintCloserSources,
     live_sources_from_env,
 )
@@ -27,12 +27,13 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
 )
 from tests.helpers.operating_limits import CLOSER_LIMITS, LimitsStore
 from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
+from tests.nodes.node_sprint_closer_effect.listed_seam import listed
 
 pytestmark = pytest.mark.unit
 
 RECORD = "sprint_closer_limits"
 PLAN = ModelSprintCloserPlan(
-    project_id="p", owner_assignees=("Owner",), actor="test (none)", dry_run=False
+    owner_assignees=("Owner",), actor="test (none)", dry_run=False
 )
 CHANGED: dict[str, object] = {
     "check_timeout_s": 11,
@@ -67,16 +68,6 @@ class Touched:
         raise AssertionError(f"the closer called {name}")
 
 
-def _enforced(sources: LiveSprintCloserSources) -> tuple[object, ...]:
-    dod = cast(DodVerifyCall, sources.dod)
-    call = cast(BusTicketCall, cast(LinearTicketNode, sources.linear).run)
-    return (
-        dod.timeout_seconds,
-        (dod.child_env or {}).get("DOD_VERIFY_CHECK_TIMEOUT_S"),
-        call.timeout_seconds,
-    )
-
-
 def test_closer_limits_from_store_are_read_at_each_run_and_no_other_value_counts(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -84,14 +75,42 @@ def test_closer_limits_from_store_are_read_at_each_run_and_no_other_value_counts
 ) -> None:
     for name in ENVIRONMENT:
         monkeypatch.setenv(name, "999")
+    given: list[tuple[object, ...]] = []
+
+    def ticket_call(*, bus_lane: str, timeout_s: float) -> Any:
+        def call(request: Any) -> Any:
+            given.append(("ticket_call", timeout_s))
+            result = {"ticket_id": request.ticket_id, "ticket_status": "In Review"}
+            return SimpleNamespace(
+                failed=False, payload={"outcome": "completed", "result": result}
+            )
+
+        return call
+
+    def verify(dod: DodVerifyCall, ticket_id: str, cwd: Path) -> tuple[int, None, str]:
+        check = (dod.child_env or {}).get("DOD_VERIFY_CHECK_TIMEOUT_S")
+        given.append(("verify", dod.timeout_seconds, check))
+        return 1, None, "no result"
+
+    monkeypatch.setattr(sprint_closer_sources, "bus_ticket_call", ticket_call)
+    monkeypatch.setattr(DodVerifyCall, "_run", verify)
+    monkeypatch.setenv("ONEX_SPRINT_CLOSER_BUS_LANE", "dev")
     sources = live_sources_from_env(tmp_path)
 
-    assert sources.start_run().model_dump() == CLOSER_LIMITS
-    assert _enforced(sources) == (900, "240", 90)
+    def enforced() -> tuple[dict[str, object], list[tuple[object, ...]]]:
+        stored = sources.start_run(own_reader=True)
+        given.clear()
+        plan = PLAN.model_copy(update={"dry_run": True, "limits": stored})
+        sources.run_ticket(plan, "OMN-1")
+        return stored.model_dump(), list(given)
+
+    assert enforced() == (
+        CLOSER_LIMITS,
+        [("ticket_call", 90), ("verify", 900, "240")],
+    )
 
     operating_limits_store.records[RECORD] = dict(CHANGED)
-    assert sources.start_run().model_dump() == CHANGED
-    assert _enforced(sources) == (12, "11", 13)
+    assert enforced() == (CHANGED, [("ticket_call", 13), ("verify", 12, "11")])
 
 
 def _without(key: str) -> dict[str, object]:
@@ -120,7 +139,7 @@ def test_closer_limits_unread_ends_the_run_before_any_ticket(
     activities = SprintCloserActivities(sources, cast(Any, None))
 
     for run in (
-        lambda: sources.list_ticket_ids(PLAN),
+        lambda: list(sources.list_tickets(PLAN).ticket_ids),
         lambda: sources.run_ticket(PLAN, "OMN-1"),
     ):
         with pytest.raises(LimitsUnreadError) as refused:
@@ -162,20 +181,17 @@ def test_closer_limits_from_store_travel_with_the_run(
 ) -> None:
     operating_limits_store.records[RECORD] = dict(CHANGED)
 
-    class Tracker:
-        def open_issue_ids(self, project_id: str) -> list[str]:
-            return ["OMN-1"]
-
     sources = LiveSprintCloserSources(
-        linear=cast(Any, Tracker()),
+        linear=cast(Any, object()),
         dod=cast(Any, object()),
+        **listed(["OMN-1"]),
         ticket_read_limits=stored_limits(),
     )
     raw = SprintCloserActivities(sources, cast(Any, None)).list_tickets(
         PLAN.model_dump_json()
     )
-    listed = ModelSprintCloserTicketList.model_validate_json(raw)
+    answered = ModelSprintCloserTicketList.model_validate_json(raw)
 
-    assert (listed.batch_width, listed.run_budget_seconds) == (2, 15)
-    assert listed.limits is not None
-    assert listed.limits.model_dump() == CHANGED
+    assert (answered.batch_width, answered.run_budget_seconds) == (2, 15)
+    assert answered.limits is not None
+    assert answered.limits.model_dump() == CHANGED
