@@ -45,9 +45,13 @@ name: node_pr_landing_github_effect
 #
 # 1.7.0 (OMN-20866): the final check uses the orchestrator contract's
 # landing_gate_facts and state_io blocks, including on recovered commands.
+# 1.9.0 (OMN-28609): the grant is the part `grant` of the landing_window document,
+# named by the document's revision, which the command carries as grant_revision.
+# The number is claimed together with the open row. No grant rows are read.
+#
 # 1.8.0 (OMN-28609): an arm may carry window_number and dispatch_id; the stored
 # setting landing_window closes every other write.
-contract_version: {major: 1, minor: 8, patch: 0}
+contract_version: {major: 1, minor: 9, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 
@@ -148,19 +152,20 @@ settings:
     fields:
       active: {type: boolean, unit: none}
       store_connect_timeout_seconds: {type: integer, unit: seconds}
+      grant: {type: object, unit: none}
 
 # Which merges this node sends, read from this contract alone. It governs every
 # operation that merges or lets GitHub merge later (arm_auto_merge, enqueue, and
 # any operation added later until it is listed as not). windowed: only a
-# numbered window command with an active, strictly read record and the exact
-# grant, asked at the entry and again after the guarded write that notes the
+# numbered window command with an active, strictly read record whose grant names
+# it, asked at the entry and again after the guarded write that notes the
 # request may be sent; any other word, or none, counts as windowed. ordinary:
 # an active window still binds. Between the last look and the request itself
 # a rest remains that no program here can close.
 landing_config:
   merge_lane: windowed
 
-# The window row, its grants and dispatch records live in the conditional-row
+# The window row, its kept copies and dispatch records live in the conditional-row
 # table omnibase_infra already ships; the "may be sent" mark is one transaction
 # with the version of the landing workflow's own row.
 window_store:

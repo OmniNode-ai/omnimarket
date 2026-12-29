@@ -140,33 +140,17 @@ class PostgresFloorStateStore:
         except psycopg2.Error as error:
             raise self._unreadable(error) from error
 
-    def load_prefix(self, prefix: str) -> tuple[str, ...]:
-        """The payloads of every row whose key starts with ``prefix``, in key order."""
-        try:
-            with closing(self._connect()) as connection, connection.cursor() as cursor:
-                cursor.execute(
-                    sql.SQL(
-                        "SELECT payload::text FROM {relation} WHERE starts_with(scope, %s) ORDER BY scope"
-                    ).format(relation=self._relation),
-                    (prefix,),
-                )
-                rows = cursor.fetchall()
-        except psycopg2.Error as error:
-            raise self._unreadable(error) from error
-        return tuple(row[0] for row in rows)
-
-    def first_act(
+    def claim_open(
         self,
         record_key: str,
-        won_payload: str,
-        lost_payload: str,
+        record_payload: str,
         key: str,
         expected_version: int,
-        payload: str | None,
+        payload: str,
     ) -> Literal["duplicate", "won", "lost"]:
-        """One transaction: insert the record if absent, then, only for the inserter, the conditional write.
+        """One transaction: insert the record and move the row, or neither.
 
-        The record stores which of the two it was. ``payload`` None writes no row and records the loss.
+        ``duplicate`` is a record already held; ``lost`` is a row no longer at ``expected_version``.
         """
         with closing(self._connect()) as connection:
             connection.autocommit = False
@@ -177,24 +161,17 @@ class PostgresFloorStateStore:
                             "INSERT INTO {relation} (scope, tenant_id, state, in_flight, payload, version) "
                             "VALUES (%s, '', '', FALSE, %s::jsonb, 1) ON CONFLICT (scope) DO NOTHING"
                         ).format(relation=self._relation),
-                        (record_key, lost_payload),
+                        (record_key, record_payload),
                     )
                     if cursor.rowcount != 1:
                         return "duplicate"
-                    if payload is None:
-                        return "lost"
                     cursor.execute(
                         self._update_statement(),
                         (payload, expected_version + 1, key, expected_version),
                     )
                     if cursor.rowcount != 1:
+                        connection.rollback()
                         return "lost"
-                    cursor.execute(
-                        sql.SQL(
-                            "UPDATE {relation} SET payload = %s::jsonb WHERE scope = %s"
-                        ).format(relation=self._relation),
-                        (won_payload, record_key),
-                    )
                     return "won"
             except psycopg2.Error as error:
                 raise self._unreadable(error) from error

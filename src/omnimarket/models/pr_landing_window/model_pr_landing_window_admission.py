@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The facts a window send rests on: stored with the grant at issue, read again before the send."""
+"""The facts a window send rests on, read by the code that sends."""
 
 from __future__ import annotations
 

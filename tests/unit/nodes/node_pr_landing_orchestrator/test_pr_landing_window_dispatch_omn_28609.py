@@ -30,17 +30,12 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
-from omnimarket.models.pr_landing_window.model_pr_landing_window_admission import (
-    ModelPrLandingWindowAdmission,
-)
-from omnimarket.models.pr_landing_window.model_pr_landing_window_grant import (
-    ModelPrLandingWindowGrant,
-)
 from omnimarket.models.pr_landing_window.model_pr_landing_window_row import (
     ModelPrLandingWindowRow,
 )
 from omnimarket.models.pr_landing_window.model_pr_landing_window_setting import (
     ModelPrLandingWindowSetting,
+    ModelPrLandingWindowStoredSetting,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.handler_pr_landing_github import (
     HandlerPrLandingGithubEffect,
@@ -94,8 +89,42 @@ COMMIT = "c" * 40
 NODE = "PR_7"
 TICKET = "OMN-19829"
 ROW_KEY = f"landing_window|row|{REPO}"
-ON = ModelPrLandingWindowSetting(active=True, store_connect_timeout_seconds=5)
-OFF = ModelPrLandingWindowSetting(active=False, store_connect_timeout_seconds=5)
+
+
+def document(
+    revision: int = 1,
+    *,
+    active: bool = True,
+    grant: bool = True,
+    **grant_over: object,
+) -> ModelPrLandingWindowStoredSetting:
+    """The stored ``landing_window`` with its one grant, as one read gives it."""
+    fields: dict[str, object] = {
+        "window_number": 1,
+        "repository": REPO,
+        "pr_number": PR,
+        "pr_node_id": NODE,
+        "head_sha": HEAD,
+        "base_ref": "dev",
+        "ticket": TICKET,
+        "method": "SQUASH",
+        "expires_at": datetime.now(UTC) + timedelta(hours=1),
+        "issuer": "person",
+        "reason": "one merge",
+    }
+    fields.update(grant_over)
+    return ModelPrLandingWindowStoredSetting.model_validate(
+        {
+            "active": active,
+            "store_connect_timeout_seconds": 5,
+            "grant": fields if grant else None,
+            "revision": revision,
+        }
+    )
+
+
+ON = document()
+OFF = document(2, active=False)
 DISPATCH = window_dispatch_id(KEY, 1, HEAD)
 
 
@@ -131,9 +160,6 @@ class WindowStore:
         payload, version = self.rows.get(key, (None, 0))
         return Stored(payload=payload, version=version)
 
-    def load_prefix(self, prefix: str) -> tuple[str, ...]:
-        return tuple(self.rows[k][0] for k in sorted(self.rows) if k.startswith(prefix))
-
     def compare_and_set(
         self, key: str, expected_version: int, new_version: int, payload: str
     ) -> bool:
@@ -142,24 +168,21 @@ class WindowStore:
         self.rows[key] = (payload, new_version)
         return True
 
-    def first_act(
+    def claim_open(
         self,
         record_key: str,
-        won_payload: str,
-        lost_payload: str,
+        record_payload: str,
         key: str,
         expected_version: int,
-        payload: str | None,
+        payload: str,
     ) -> str:
         if record_key in self.rows:
             return "duplicate"
-        won = (
-            payload is not None and self.rows.get(key, (None, 0))[1] == expected_version
-        )
-        if won:
-            self.rows[key] = (payload or "", expected_version + 1)
-        self.rows[record_key] = (won_payload if won else lost_payload, 1)
-        return "won" if won else "lost"
+        if self.rows.get(key, (None, 0))[1] != expected_version:
+            return "lost"
+        self.rows[key] = (payload, expected_version + 1)
+        self.rows[record_key] = (record_payload, 1)
+        return "won"
 
     def compare_and_set_guarded(
         self,
@@ -316,7 +339,7 @@ class World:
                 "number": PR,
                 "headRefOid": HEAD,
                 "baseRefName": "dev",
-                "baseRefOid": self.tip,
+                "baseRefOid": TIP,
                 "isDraft": False,
                 "title": f"feat({TICKET}): a change",
                 "labels": {"nodes": []},
@@ -369,57 +392,27 @@ class World:
     def open_window(
         self,
         *,
-        node: str = NODE,
-        state: str = "open",
-        row_window: int = 1,
-        grants: int = 1,
-        **over: object,
+        node: str | None = None,
+        state: str | None = None,
+        row_window: int | None = None,
+        **over: Any,
     ) -> None:
-        at_issue = ModelPrLandingWindowAdmission(
-            head_sha=HEAD,
-            base_ref="dev",
-            base_sha=TIP,
-            dispatch_pending=True,
-            goal_verdict="admitted",
-            holds=(),
-            kill_switch=False,
-            mode="enforce",
-            proof_head_sha=HEAD,
-        )
-        fields: dict[str, object] = {
-            "window_number": 1,
-            "repository": REPO,
-            "pr_number": PR,
-            "pr_node_id": NODE,
-            "head_sha": HEAD,
-            "base_ref": "dev",
-            "base_sha": TIP,
-            "ticket": TICKET,
-            "dispatch_id": DISPATCH,
-            "method": "SQUASH",
-            "issued_at": now() - timedelta(minutes=1),
-            "expires_at": now() + timedelta(hours=1),
-            "issuer": "person",
-            "admission": at_issue,
-            "admission_digest": ModelPrLandingWindowGrant.digest_of(at_issue),
-        }
-        fields.update(over)
-        for index in range(grants):
-            grant = ModelPrLandingWindowGrant.model_validate(
-                {**fields, "grant_id": f"g-{index}"}
-            )
-            self.store.put(
-                f"landing_window|grant|{REPO}|{fields['window_number']}|g-{index}",
-                grant.model_dump_json(),
-            )
+        """A person's event: the document with its grant.
+
+        The window row is made by the orchestrator; one is stored here only for a
+        case about a row that is already there.
+        """
+        self.setting = document(**over)
+        if node is None and state is None and row_window is None:
+            return
         self.store.put(
             ROW_KEY,
             ModelPrLandingWindowRow.model_validate(
                 {
-                    "window_number": row_window,
-                    "state": state,
+                    "window_number": row_window or 1,
+                    "state": state or "open",
                     "repository": REPO,
-                    "pr_node_id": node,
+                    "pr_node_id": node or NODE,
                 }
             ).model_dump_json(),
         )
@@ -603,18 +596,16 @@ async def test_dispatch_requires_one_exact_current_grant_setting_absent_is_uncha
 
 OTHER = "PR_8"
 WITHHELD: list[tuple[dict[str, Any], str]] = [
-    ({"grants": 0}, "window_not_granted: no_grant"),
-    ({"grants": 2}, "window_not_granted: second_grant"),
-    ({"issued_at": now() + timedelta(hours=2)}, "window_not_granted: future_grant"),
+    ({"grant": False}, "window_not_granted: no_grant"),
     ({"expires_at": now() - timedelta(seconds=1)}, "window_not_granted: expired_grant"),
-    ({"window_number": 2}, "window_not_granted: no_grant"),
+    # A grant for a number that is not the next one.
+    ({"window_number": 2}, "window_not_granted: number_not_next"),
     ({"repository": "OmniNode-ai/other"}, "window_not_granted: mismatch_repository"),
-    ({"pr_number": 8}, "window_not_granted: mismatch_pr_number"),
-    ({"pr_node_id": OTHER}, "window_not_granted: mismatch_pr_node_id"),
+    ({"pr_number": 8}, "window_not_this_change: mismatch_pr_number"),
+    ({"pr_node_id": OTHER}, "window_not_this_change: mismatch_pr_node_id"),
     ({"head_sha": "d" * 40}, "window_not_granted: mismatch_head_sha"),
     ({"base_ref": "main"}, "window_not_granted: mismatch_base_ref"),
     ({"ticket": "OMN-1"}, "window_not_granted: mismatch_ticket"),
-    ({"dispatch_id": "d-1"}, "window_not_granted: mismatch_dispatch_id"),
     # Another pull request with the same head: the row is open for that one.
     ({"node": OTHER}, "window_not_this_change: not_the_windows_change"),
     ({"state": "unsent"}, "window_not_granted: window_not_open"),
@@ -642,8 +633,7 @@ async def test_dispatch_requires_one_exact_current_grant_or_withholds(
 @pytest.mark.parametrize(
     ("broken", "reason"),
     [
-        ("grant", "window_not_granted: malformed_grant"),
-        ("row", "window_not_granted: binding_unreadable"),
+        ("row", "window_not_granted: row_unreadable"),
         ("setting", "window_not_granted: setting_unreadable"),
     ],
 )
@@ -652,9 +642,7 @@ async def test_dispatch_requires_one_exact_current_grant_unreadable(
 ) -> None:
     world = World()
     world.open_window()
-    if broken == "grant":
-        world.store.put(f"landing_window|grant|{REPO}|1|g-0", "{}")
-    elif broken == "row":
+    if broken == "row":
         world.store.put(ROW_KEY, "{}")
     else:
         world.setting_error = True
@@ -685,7 +673,7 @@ async def test_dispatch_requires_one_exact_current_grant_at_the_actual_tip() -> 
 
 async def test_dispatch_requires_one_exact_current_grant_no_other_write() -> None:
     world = World()
-    world.open_window(grants=0)
+    world.open_window(grant=False)
     emitted = await to_the_arm(world)
     emitted += await world.deliver(reconcile())
     assert [e for e in emitted if getattr(e, "dry_run", None) is False] == []
@@ -703,7 +691,7 @@ async def test_dispatch_requires_one_exact_current_grant_stripped_window_id(
     command = await granted_command(world)
     world.setting = setting
     fields = command.model_dump(exclude_unset=True)
-    del fields["window_number"], fields["dispatch_id"]
+    del fields["window_number"], fields["dispatch_id"], fields["grant_revision"]
     stripped = ModelPrLandingGithubRequest.model_validate(fields)
     assert stripped.correlation_id == command.correlation_id
     await world.run_effect(stripped)
@@ -883,7 +871,10 @@ async def test_dispatch_requires_one_exact_current_grant_mismatch_settles() -> N
     row = world.row()
     assert row.effect_in_flight is None
     assert row.window is not None
-    assert row.window.outcome == "refused"
+    assert row.window.outcome == "unsent"
+    # Nothing was claimed: the other change's window stays open and unused.
+    assert world.window_row().state.value == "open"
+    assert f"landing_window|dispatch|{REPO}|1" not in world.store.rows
 
 
 async def test_dispatch_requires_one_exact_current_grant_mismatch_wrong_operation() -> (
@@ -1038,8 +1029,7 @@ async def test_dispatch_requires_one_exact_current_grant_old_ending_after_reopen
     reply = await world.run_effect(command)
     await world.deliver(reply)
     before = world.state[KEY]
-    second = window_dispatch_id(KEY, 2, HEAD)
-    world.open_window(row_window=2, window_number=2, dispatch_id=second)
+    world.open_window(row_window=2, window_number=2, revision=2)
     assert await world.deliver(reply) == []
     assert world.state[KEY] == before
 
@@ -1070,23 +1060,10 @@ async def test_dispatch_requires_one_exact_current_grant_and_others_still_refuse
         world.quota_left = 10
     reply = await world.run_effect(command)
     assert isinstance(reply, ModelPrLandingGithubFailedIngress)
-    named = {"kill_switch": "kill_switch", "policy": "admission_changed"}
+    named = {"kill_switch": "kill_switch", "policy": "gate_refused"}
     assert reply.detail == named.get(refuser, "gate_refused")
     assert world.writes == []
     await world.deliver(reply)
-    assert outcome(world) == "unsent"
-
-
-async def test_dispatch_requires_one_exact_current_grant_for_that_tip() -> None:
-    """The issue snapshot matches the live tip; only the grant names another one."""
-    world = World()
-    world.open_window(base_sha="f" * 40)
-    (command,) = writes_of(await to_the_arm(world))
-    reply = await world.run_effect(command)
-    assert isinstance(reply, ModelPrLandingGithubFailedIngress)
-    assert reply.detail == "mismatch_base_sha"
-    await world.deliver(reply)
-    assert world.writes == []
     assert outcome(world) == "unsent"
 
 
@@ -1101,20 +1078,6 @@ async def test_dispatch_requires_one_exact_current_grant_no_credit_without_commi
     done = await world.deliver(reply)
     assert "ModelPrLandingMerged" not in kinds(done)
     assert outcome(world) == "uncertain"
-
-
-async def test_dispatch_requires_one_exact_current_grant_of_that_window() -> None:
-    """A grant filed with the open window that names another window."""
-    world = World()
-    world.open_window()
-    key = f"landing_window|grant|{REPO}|1|g-0"
-    grant = ModelPrLandingWindowGrant.model_validate_json(world.store.rows[key][0])
-    world.store.put(
-        key, grant.model_copy(update={"window_number": 2}).model_dump_json()
-    )
-    emitted = await to_the_arm(world)
-    assert writes_of(emitted) == []
-    assert reasons(emitted) == ["window_not_granted: no_grant"]
 
 
 async def test_dispatch_requires_one_exact_current_grant_uncertain_blocks_new_head() -> (
@@ -1149,24 +1112,18 @@ async def test_dispatch_requires_one_exact_current_grant_uncertain_blocks_new_he
 
 # --- the grant rules of the two halves ----------------------------------------
 
-_GRANT_KEY = f"landing_window|grant|{REPO}|1|g-0"
 
+def _grant(**changes: object) -> Callable[[World], None]:
+    """Another grant under the same revision, so both halves judge the words."""
 
-def _change_grant(world: World, changes: dict[str, object] | str | None) -> None:
-    """Rewrite the stored grant; None removes it, a string replaces it whole."""
-    stored, _ = world.store.rows[_GRANT_KEY]
-    if changes is None:
-        del world.store.rows[_GRANT_KEY]
-    elif isinstance(changes, str):
-        world.store.put(_GRANT_KEY, changes)
-    else:
-        world.store.put(_GRANT_KEY, json.dumps({**json.loads(stored), **changes}))
+    def change(world: World) -> None:
+        held = world.setting
+        assert held is not None
+        assert held.grant is not None
+        grant = held.grant.model_copy(update=changes)
+        world.setting = held.model_copy(update={"grant": grant})
 
-
-def _twin_grant(world: World) -> None:
-    stored, _ = world.store.rows[_GRANT_KEY]
-    twin = {**json.loads(stored), "grant_id": "g-1"}
-    world.store.put(f"landing_window|grant|{REPO}|1|g-1", json.dumps(twin))
+    return change
 
 
 async def _answer_of_the_orchestrator(change: Callable[[World], None]) -> str | None:
@@ -1178,8 +1135,7 @@ async def _answer_of_the_orchestrator(change: Callable[[World], None]) -> str | 
     if writes_of(emitted):
         return None
     (reason,) = reasons(emitted)
-    assert reason.startswith("window_not_granted: ")
-    return reason.removeprefix("window_not_granted: ")
+    return reason.split(": ", 1)[1]
 
 
 async def _answer_of_the_writing_part(change: Callable[[World], None]) -> str | None:
@@ -1200,45 +1156,46 @@ def _leave_as_is(world: World) -> None:
 
 
 def _remove_grant(world: World) -> None:
-    _change_grant(world, None)
+    held = world.setting
+    assert held is not None
+    world.setting = held.model_copy(update={"grant": None})
 
 
-def _break_grant(world: World) -> None:
-    _change_grant(world, "{")
-
-
-def _hours(offset: int) -> str:
-    return (now() + timedelta(hours=offset)).isoformat()
-
-
-def _grant(**changes: object) -> Callable[[World], None]:
-    return lambda world: _change_grant(world, changes)
+def _break_record(world: World) -> None:
+    world.setting_error = True
 
 
 # Each row is one stored grant and the one answer both halves must give to it.
 _SAME_ANSWER: dict[str, tuple[Callable[[World], None], str | None]] = {
     "exact": (_leave_as_is, None),
     "missing": (_remove_grant, "no_grant"),
-    "second": (_twin_grant, "second_grant"),
-    "malformed": (_break_grant, "malformed_grant"),
-    "other_method": (_grant(method="MERGE"), "malformed_grant"),
-    "future": (_grant(issued_at=_hours(1), expires_at=_hours(2)), "future_grant"),
-    "expired": (_grant(issued_at=_hours(-2), expires_at=_hours(-1)), "expired_grant"),
-    "other_window": (_grant(window_number=2), "no_grant"),
+    "malformed": (_break_record, "setting_unreadable"),
+    "expired": (
+        _grant(expires_at=now() - timedelta(hours=1)),
+        "expired_grant",
+    ),
     "repository": (_grant(repository="OmniNode-ai/other"), "mismatch_repository"),
     "number": (_grant(pr_number=PR + 1), "mismatch_pr_number"),
     "node_id": (_grant(pr_node_id="PR_8"), "mismatch_pr_node_id"),
     "head": (_grant(head_sha="d" * 40), "mismatch_head_sha"),
     "base_branch": (_grant(base_ref="main"), "mismatch_base_ref"),
     "ticket": (_grant(ticket="OMN-1"), "mismatch_ticket"),
-    "dispatch": (_grant(dispatch_id="other"), "mismatch_dispatch_id"),
 }
 
-# Two things only the writing part reads: the actual base tip and the digest.
+
+def _move_the_tip(world: World) -> None:
+    world.tip = "d" * 40
+
+
+def _issue_again(world: World) -> None:
+    world.setting = document(2)
+
+
+# Two things only the writing part sees: the branch tip and a later revision.
 # The orchestrator issues the command and the writing part refuses it.
 _ONLY_THE_WRITING_PART: dict[str, tuple[Callable[[World], None], str]] = {
-    "base_tip": (_grant(base_sha="d" * 40), "mismatch_base_sha"),
-    "digest": (_grant(admission_digest="0" * 64), "admission_digest_wrong"),
+    "base_tip": (_move_the_tip, "mismatch_base_sha"),
+    "issued_again": (_issue_again, "grant_changed"),
 }
 
 
@@ -1256,7 +1213,8 @@ async def test_dispatch_requires_one_exact_current_grant_read_only_at_the_send(
     name: str,
 ) -> None:
     change, expected = _ONLY_THE_WRITING_PART[name]
-    assert await _answer_of_the_orchestrator(change) is None
+    if name != "issued_again":
+        assert await _answer_of_the_orchestrator(change) is None
     assert await _answer_of_the_writing_part(change) == expected
 
 
@@ -1292,7 +1250,7 @@ async def test_dispatch_requires_one_exact_current_grant_setting_deleted(
 
     world.setting = back
     emitted = await next_pass(world, minutes=100)
-    assert outcome(world) == ("merged" if sent else "refused")
+    assert outcome(world) == ("merged" if sent else "unsent")
     assert len(world.writes) == writes
     assert world.merges == world.writes
     if sent:

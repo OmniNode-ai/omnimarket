@@ -33,9 +33,12 @@ Rules this handler enforces (knowledge-base#94, revision 1 of the plan):
 - **The one-target window (OMN-28609).** With the stored setting
   ``landing_window`` active, or unreadable, an enforced write without a window
   number is refused, asked again before each single write. A command with one
-  takes the window road: it takes the bound window row and its dispatch record
-  in one transaction, then matches exactly one current grant, reads the
-  admission facts and the grant again, marks "may be sent" in one transaction
+  takes the window road. Everything that can be judged without owning the
+  number is judged first, so that a refusal there leaves no record. It then
+  claims the number, the record together with the open row, in one transaction.
+  The grant is a part of the ``landing_window`` document and is named by that
+  document's revision; it says which change, and the gates read now say whether
+  now. It reads the document again, marks "may be sent" in one transaction
   with the workflow row's version, and sends one squash at most once. Merged is
   claimed only with the merge commit; anything else is uncertain. What it does
   not do: prove authority at the very moment of sending (the source host
@@ -64,7 +67,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
@@ -102,10 +105,10 @@ from omnimarket.handlers.floor_fill_state_store_postgres import (
     PostgresFloorStateStore,
 )
 from omnimarket.handlers.github_quota_readings import GithubQuotaReadings
-from omnimarket.handlers.overlay_store.customer_path_settings import (
-    load_store_setting,
+from omnimarket.handlers.pr_landing_window_rules import (
+    grant_fit,
+    read_window_document,
 )
-from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
 from omnimarket.inference.secret_store_resolver import resolve_api_key_async
 from omnimarket.models.model_github_pr_merge_state_fact import (
     ModelGithubPrMergeStateFact,
@@ -125,18 +128,13 @@ from omnimarket.models.pr_landing_window.enum_pr_landing_window_state import (
 from omnimarket.models.pr_landing_window.model_pr_landing_window_admission import (
     ModelPrLandingWindowAdmission,
 )
-from omnimarket.models.pr_landing_window.model_pr_landing_window_grant import (
-    ModelPrLandingWindowGrant,
-)
 from omnimarket.models.pr_landing_window.model_pr_landing_window_row import (
     ModelPrLandingWindowRow,
 )
 from omnimarket.models.pr_landing_window.model_pr_landing_window_setting import (
     ModelPrLandingWindowSetting,
+    ModelPrLandingWindowStoredSetting,
     ModelPrLandingWindowStrictSetting,
-)
-from omnimarket.models.pr_landing_window.model_pr_landing_window_target import (
-    ModelPrLandingWindowTarget,
 )
 from omnimarket.nodes.contract_topics import contract_secret_ref, contract_section
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.landing_app_transport_source import (
@@ -228,7 +226,6 @@ _READ_OPERATIONS = frozenset(
         EnumPrLandingGithubOperation.READ_PR_STATE,
     }
 )
-_WINDOW_SETTING_ID = "landing_window"
 # The goal answers that admit; every other one, however equal, does not.
 _AFFIRMATIVE_GOAL = frozenset({"admitted", "not_required"})
 _TICKET = re.compile(r"\bOMN-\d+\b")
@@ -237,7 +234,7 @@ _FULL_OID = re.compile(r"[0-9a-f]{40}")
 Result = ModelPrLandingGithubCompleted | ModelPrLandingGithubFailed
 # The workflow row of one change: its stored payload and version, or None.
 LoadLanding = Callable[[str], Awaitable[tuple[str, int] | None]]
-WindowSettingReader = Callable[[], ModelPrLandingWindowSetting | None]
+WindowSettingReader = Callable[[], ModelPrLandingWindowStoredSetting | None]
 
 
 def read_merge_lane() -> str | None:
@@ -249,65 +246,21 @@ def read_merge_lane() -> str | None:
     return word if isinstance(word, str) else None
 
 
-def read_merge_window_setting() -> ModelPrLandingWindowSetting | None:
+def read_merge_window_setting() -> ModelPrLandingWindowStoredSetting | None:
     """``landing_window`` for a merge: true or false and whole seconds, nothing coerced."""
-    try:
-        return load_store_setting(_WINDOW_SETTING_ID, ModelPrLandingWindowStrictSetting)
-    except NodeOverlayNotFoundError:
-        return None
+    return read_window_document(ModelPrLandingWindowStrictSetting)
 
 
-def read_window_setting() -> ModelPrLandingWindowSetting | None:
+def read_window_setting() -> ModelPrLandingWindowStoredSetting | None:
     """The stored ``landing_window``; None only when there is no such record.
 
     A store that does not answer or a malformed record raises, so that it is
     never read as "not set".
     """
-    try:
-        return load_store_setting(_WINDOW_SETTING_ID, ModelPrLandingWindowSetting)
-    except NodeOverlayNotFoundError:
-        return None
+    return read_window_document(ModelPrLandingWindowSetting)
 
 
 # --- the window's four decisions (pure) -------------------------------------
-
-
-def grant_matches(
-    grants: Sequence[ModelPrLandingWindowGrant | None],
-    target: ModelPrLandingWindowTarget,
-    now: datetime,
-) -> tuple[ModelPrLandingWindowGrant | None, EnumPrLandingWindowRefusal | None]:
-    """Return the matching grant or the first refusal reason."""
-    if not grants:
-        return None, EnumPrLandingWindowRefusal.NO_GRANT
-    if len(grants) > 1:
-        return None, EnumPrLandingWindowRefusal.SECOND_GRANT
-    grant = grants[0]
-    if grant is None:
-        return None, EnumPrLandingWindowRefusal.MALFORMED_GRANT
-    if grant.issued_at > now:
-        return None, EnumPrLandingWindowRefusal.FUTURE_GRANT
-    if grant.expires_at <= now:
-        return None, EnumPrLandingWindowRefusal.EXPIRED_GRANT
-    if grant.repository != target.repository:
-        return None, EnumPrLandingWindowRefusal.MISMATCH_REPOSITORY
-    if grant.pr_number != target.pr_number:
-        return None, EnumPrLandingWindowRefusal.MISMATCH_PR_NUMBER
-    if grant.pr_node_id != target.pr_node_id:
-        return None, EnumPrLandingWindowRefusal.MISMATCH_PR_NODE_ID
-    if grant.head_sha != target.head_sha:
-        return None, EnumPrLandingWindowRefusal.MISMATCH_HEAD_SHA
-    if grant.base_ref != target.base_ref:
-        return None, EnumPrLandingWindowRefusal.MISMATCH_BASE_REF
-    if grant.base_sha != target.base_sha:
-        return None, EnumPrLandingWindowRefusal.MISMATCH_BASE_SHA
-    if grant.ticket != target.ticket:
-        return None, EnumPrLandingWindowRefusal.MISMATCH_TICKET
-    if grant.dispatch_id != target.dispatch_id:
-        return None, EnumPrLandingWindowRefusal.MISMATCH_DISPATCH_ID
-    if grant.method != target.method:
-        return None, EnumPrLandingWindowRefusal.MISMATCH_METHOD
-    return grant, None
 
 
 def window_allows(
@@ -339,45 +292,24 @@ def window_allows(
     return None
 
 
-def admission_holds(
-    at_issue: ModelPrLandingWindowAdmission, now: ModelPrLandingWindowAdmission
+def admission_refusal(
+    facts: ModelPrLandingWindowAdmission,
 ) -> tuple[EnumPrLandingWindowRefusal, str] | None:
-    """Return refusal for a landing-window admission or None if still admitted."""
-    for name in (
-        "head_sha",
-        "base_ref",
-        "base_sha",
-        "dispatch_pending",
-        "goal_verdict",
-        "holds",
-        "kill_switch",
-        "mode",
-        "proof_head_sha",
-    ):
-        if getattr(now, name) is None:
+    """The first gate the fresh facts do not pass, by name; None when all admit."""
+    for name in type(facts).model_fields:
+        if getattr(facts, name) is None:
             return (EnumPrLandingWindowRefusal.ADMISSION_UNREAD, name)
-    if now.kill_switch is True:
-        return (EnumPrLandingWindowRefusal.KILL_SWITCH, "kill_switch")
-    if now.proof_head_sha != now.head_sha:
-        return (EnumPrLandingWindowRefusal.PROOF_MISSING, "proof_head_sha")
-    if now.dispatch_pending is False:
-        return (EnumPrLandingWindowRefusal.ADMISSION_CHANGED, "dispatch_pending")
-    for name in (
-        "head_sha",
-        "base_ref",
-        "base_sha",
-        "dispatch_pending",
-        "goal_verdict",
-        "holds",
-        "kill_switch",
-        "mode",
-        "proof_head_sha",
-    ):
-        if getattr(now, name) != getattr(at_issue, name):
-            return (EnumPrLandingWindowRefusal.ADMISSION_CHANGED, name)
-    # Two equal answers that do not admit are still no admission.
-    if now.goal_verdict not in _AFFIRMATIVE_GOAL:
-        return (EnumPrLandingWindowRefusal.GATE_REFUSED, "goal_verdict")
+    gates = (
+        ("kill_switch", facts.kill_switch is False, "KILL_SWITCH"),
+        ("proof_head_sha", facts.proof_head_sha == facts.head_sha, "PROOF_MISSING"),
+        ("dispatch_pending", facts.dispatch_pending is True, "ADMISSION_CHANGED"),
+        ("mode", facts.mode == "enforce", "GATE_REFUSED"),
+        ("holds", facts.holds == (), "GATE_REFUSED"),
+        ("goal_verdict", facts.goal_verdict in _AFFIRMATIVE_GOAL, "GATE_REFUSED"),
+    )
+    for name, passed, refusal in gates:
+        if not passed:
+            return (EnumPrLandingWindowRefusal[refusal], name)
     return None
 
 
@@ -469,62 +401,6 @@ def _settle_unsent_after_mark(
         return False
 
 
-def _one_grant(
-    store: ProtocolPrLandingWindowStore,
-    window_number: int,
-    target: ModelPrLandingWindowTarget,
-    now: datetime,
-) -> tuple[ModelPrLandingWindowGrant | None, EnumPrLandingWindowRefusal | None]:
-    """Read the window's grants and return the one that fits, or why none does."""
-    prefix = f"landing_window|grant|{target.repository}|{window_number}|"
-    grants: Sequence[ModelPrLandingWindowGrant | None] = tuple(
-        _parse_grant(payload) for payload in store.load_prefix(prefix)
-    )
-    found, why = grant_matches(grants, target, now)
-    if found is None:
-        return None, why or EnumPrLandingWindowRefusal.NO_GRANT
-    if found.window_number != window_number:
-        return None, EnumPrLandingWindowRefusal.NO_GRANT
-    if found.admission_digest != ModelPrLandingWindowGrant.digest_of(found.admission):
-        return None, EnumPrLandingWindowRefusal.ADMISSION_DIGEST_WRONG
-    return found, None
-
-
-def _misfit_of_command(
-    store: ProtocolPrLandingWindowStore,
-    row: ModelPrLandingWindowRow,
-    command: ModelPrLandingGithubRequest,
-    now: datetime,
-) -> EnumPrLandingWindowRefusal | None:
-    """Why this command is not the one the window's single grant names, else None.
-
-    Asked before the window is used up. Only what the command itself carries is
-    compared; the base, the ticket and the method are the grant's own here and
-    are judged against the change after the window is owned. A missing, second,
-    unreadable or timed-out grant is left to the owner, which names it.
-    """
-    prefix = f"landing_window|grant|{row.repository}|{row.window_number}|"
-    grants = tuple(_parse_grant(payload) for payload in store.load_prefix(prefix))
-    if len(grants) != 1 or grants[0] is None:
-        return None
-    grant = grants[0]
-    if row.grant_id not in (None, grant.grant_id):
-        return EnumPrLandingWindowRefusal.NOT_THE_WINDOWS_CHANGE
-    asked = ModelPrLandingWindowTarget(
-        repository=command.repository,
-        pr_number=command.pr_number,
-        pr_node_id=command.pr_node_id or "",
-        head_sha=command.required_head_sha(),
-        base_ref=grant.base_ref,
-        base_sha=grant.base_sha,
-        ticket=grant.ticket,
-        dispatch_id=command.dispatch_id or "",
-        method=command.merge_method,
-    )
-    why = grant_matches((grant,), asked, now)[1]
-    return why if why is not None and why.name.startswith("MISMATCH_") else None
-
-
 def _guard_names() -> tuple[str, str]:
     """The workflow table and key column the may-be-sent mark is guarded on."""
     return (
@@ -559,13 +435,6 @@ def _postgres_window_store(
         table_name=table,
         connect_timeout_seconds=setting.store_connect_timeout_seconds,
     )
-
-
-def _parse_grant(payload: str) -> ModelPrLandingWindowGrant | None:
-    try:
-        return ModelPrLandingWindowGrant.model_validate_json(payload)
-    except ValidationError:
-        return None
 
 
 def _parse_window_row(payload: str | None) -> ModelPrLandingWindowRow | None:
@@ -938,7 +807,7 @@ class HandlerPrLandingGithubEffect:
         self, command: ModelPrLandingGithubRequest
     ) -> EnumPrLandingWindowRefusal | None:
         """The entry look of an unnumbered merge, arm or enqueue."""
-        setting: ModelPrLandingWindowSetting | None = None
+        setting: ModelPrLandingWindowStoredSetting | None = None
         unreadable = False
         try:
             setting = await asyncio.to_thread(self._setting_for_merge())
@@ -1001,14 +870,29 @@ class HandlerPrLandingGithubEffect:
         async def loaded(key: str) -> tuple[str, int] | None:
             # Every read asks the store, and membership is judged on that row.
             stored = await self._load_landing(key)
-            if stored is not None and command.window_number is None:
-                member = decode_row(stored[0]).window
-                if (
-                    member is not None
-                    and member.correlation_id == command.correlation_id
-                ):
-                    return None
-            return stored
+            if stored is None:
+                return None
+            member = decode_row(stored[0]).window
+            if command.window_number is None:
+                if member is None or member.correlation_id != command.correlation_id:
+                    return stored
+                return None
+            # A numbered command is pending only as exactly this unsettled dispatch.
+            if member is None or member.outcome is not None:
+                return None
+            asked = (
+                command.correlation_id,
+                command.window_number,
+                command.grant_revision,
+                command.dispatch_id,
+            )
+            held = (
+                member.correlation_id,
+                member.window_number,
+                member.grant_revision,
+                member.dispatch_id,
+            )
+            return stored if asked == held else None
 
         return await is_command_pending(command, policy_read, load=loaded)
 
@@ -1034,7 +918,7 @@ class HandlerPrLandingGithubEffect:
         reasons = EnumPrLandingWindowRefusal
         refused = self._window_refused
         reader = self._setting_for_merge()
-        setting: ModelPrLandingWindowSetting | None = None
+        setting: ModelPrLandingWindowStoredSetting | None = None
         unreadable = False
         try:
             setting = reader()
@@ -1049,77 +933,85 @@ class HandlerPrLandingGithubEffect:
 
         guard_table, guard_column = _guard_names()
 
-        # First act: own the dispatch, and the bound window row, before any
-        # decision about the change.
+        # Before owning: what the command, the row and the document say. A
+        # refusal here leaves no record, so the right command still works.
         window_key = f"landing_window|row|{command.repository}"
-        record_key = f"landing_window|dispatch|{command.repository}|{number}|{command.dispatch_id}"
+        record_key = f"landing_window|dispatch|{command.repository}|{number}"
         execution = uuid4().hex
+        cause: EnumPrLandingWindowRefusal | None = None
         try:
             store = self._window_store(setting)
+            if store.load(record_key).payload is not None:
+                cause = reasons.NOT_MINE
             stored = store.load(window_key)
             row = _parse_window_row(stored.payload)
-            cause: EnumPrLandingWindowRefusal | None = None
-            misfit: EnumPrLandingWindowRefusal | None = None
-            consumed: ModelPrLandingWindowRow | None = None
-            if row is None:
-                cause = reasons.BINDING_UNREADABLE
-            elif (
-                window_step(row.state, EnumPrLandingWindowEvent.CONSUME) is None
-                or row.window_number != number
-                or row.repository != command.repository
-                or row.pr_node_id != command.pr_node_id
-            ):
-                cause = reasons.NOT_THE_WINDOWS_CHANGE
-            elif (
-                misfit := _misfit_of_command(
-                    store, row, command, datetime.fromtimestamp(self._clock(), UTC)
-                )
-            ) is None:
-                consumed = row.model_copy(
-                    update={
-                        "state": EnumPrLandingWindowState.CONSUMED,
+        except Exception:
+            _log.exception("the window store cannot be read")
+            raise _RefusedError(refused(command, reasons.STORE_UNREADABLE)) from None
+        if cause is not None:
+            raise _RefusedError(refused(command, cause))
+        if row is None:
+            raise _RefusedError(
+                self._window_not_this_change(command, reasons.BINDING_UNREADABLE)
+            )
+        if (
+            window_step(row.state, EnumPrLandingWindowEvent.CONSUME) is None
+            or row.window_number != number
+            or row.repository != command.repository
+            or row.pr_node_id != command.pr_node_id
+        ):
+            raise _RefusedError(
+                self._window_not_this_change(command, reasons.NOT_THE_WINDOWS_CHANGE)
+            )
+        grant = setting.grant
+        misfit = self._misfit(
+            command,
+            setting,
+            base_ref=grant.base_ref if grant else "",
+            ticket=grant.ticket if grant else "",
+            head_sha=command.required_head_sha(),
+        )
+        if misfit is not None:
+            raise _RefusedError(refused(command, misfit))
+
+        # The claim: the number's record and the open row, both or neither.
+        consumed = row.model_copy(
+            update={
+                "state": EnumPrLandingWindowState.CONSUMED,
+                "execution_id": execution,
+                "dispatch_id": command.dispatch_id,
+            }
+        )
+        try:
+            outcome = store.claim_open(
+                record_key,
+                json.dumps(
+                    {
+                        "outcome": "holds",
                         "execution_id": execution,
                         "dispatch_id": command.dispatch_id,
+                        "head_sha": command.required_head_sha(),
                     }
-                )
-            # A command the single grant does not name takes nothing: no
-            # dispatch record, and the window stays open for the one it names.
-            outcome = (
-                "misfit"
-                if misfit
-                else store.first_act(
-                    record_key,
-                    json.dumps({"outcome": "holds", "execution_id": execution}),
-                    json.dumps(
-                        {
-                            "outcome": "refused",
-                            "execution_id": execution,
-                            "reason": (cause or reasons.NOT_THE_WINDOWS_CHANGE).value,
-                        }
-                    ),
-                    window_key,
-                    stored.version,
-                    None if consumed is None else consumed.model_dump_json(),
-                )
+                ),
+                window_key,
+                stored.version,
+                consumed.model_dump_json(),
             )
         except Exception:
             # Unclear counts as not done: nothing is sent.
-            _log.exception("the window store cannot be read or written")
+            _log.exception("the window store cannot be written")
             raise _RefusedError(refused(command, reasons.STORE_UNREADABLE)) from None
-        if misfit is not None:
-            raise _RefusedError(refused(command, misfit))
         if outcome == "duplicate":
             raise _RefusedError(refused(command, reasons.NOT_MINE))
-        if outcome == "lost" or consumed is None:
-            why = cause or reasons.NOT_THE_WINDOWS_CHANGE
-            raise _RefusedError(self._window_not_this_change(command, why))
+        if outcome == "lost":
+            raise _RefusedError(
+                self._window_not_this_change(command, reasons.NOT_THE_WINDOWS_CHANGE)
+            )
 
         # The owner: every refusal from here to the mark ends the row unsent.
         version = stored.version + 1
         try:
-            state, guard, target, grant = await self._window_admit(
-                exchange, store, setting, consumed
-            )
+            state, guard = await self._window_admit(exchange, setting)
         except _RefusedError as stop:
             self._end_unsent(store, window_key, version, consumed, stop.failed.detail)
             raise
@@ -1157,7 +1049,7 @@ class HandlerPrLandingGithubEffect:
         # during the guarded write. What passes between this look and the
         # request itself no program here can close.
         late = self._last_look(
-            store, window_key, version + 1, execution, setting, target, grant
+            exchange.command, store, window_key, version + 1, execution, setting
         )
         if late is not None:
             _settle_unsent_after_mark(
@@ -1206,18 +1098,50 @@ class HandlerPrLandingGithubEffect:
         except Exception:
             _log.exception("the unsent ending could not be written")
 
-    async def _window_admit(
+    def _misfit(
         self,
-        exchange: _Exchange,
-        store: ProtocolPrLandingWindowStore,
-        setting: ModelPrLandingWindowSetting,
-        consumed: ModelPrLandingWindowRow,
-    ) -> tuple[
-        ModelGithubPrMergeStateFact,
-        int,
-        ModelPrLandingWindowTarget,
-        ModelPrLandingWindowGrant,
-    ]:
+        command: ModelPrLandingGithubRequest,
+        setting: ModelPrLandingWindowStoredSetting,
+        *,
+        base_ref: str,
+        ticket: str,
+        head_sha: str,
+    ) -> EnumPrLandingWindowRefusal | None:
+        """Why the grant of this reading of the document does not name the command."""
+        return grant_fit(
+            setting.grant,
+            revision_read=setting.revision,
+            revision_asked=command.grant_revision or 0,
+            window_number=command.window_number or 0,
+            repository=command.repository,
+            pr_number=command.pr_number,
+            pr_node_id=command.pr_node_id or "",
+            head_sha=head_sha,
+            base_ref=base_ref,
+            ticket=ticket,
+            method=command.merge_method,
+            now=datetime.fromtimestamp(self._clock(), UTC),
+        )
+
+    def _read_again(
+        self, setting: ModelPrLandingWindowStoredSetting
+    ) -> EnumPrLandingWindowRefusal | None:
+        """The document read once more: why it is not the one the dispatch was claimed on."""
+        reasons = EnumPrLandingWindowRefusal
+        try:
+            current = self._setting_for_merge()()
+        except Exception:
+            _log.exception("the landing_window setting cannot be read")
+            return reasons.SETTING_UNREADABLE
+        if current is None or not current.active:
+            return reasons.WRITE_OUTSIDE_WINDOW
+        if current.revision != setting.revision:
+            return reasons.GRANT_CHANGED
+        return None if current == setting else reasons.ADMISSION_CHANGED
+
+    async def _window_admit(
+        self, exchange: _Exchange, setting: ModelPrLandingWindowStoredSetting
+    ) -> tuple[ModelGithubPrMergeStateFact, int]:
         """The decisions of the owner and the last reads, the workflow row last."""
         command = exchange.command
         reasons = EnumPrLandingWindowRefusal
@@ -1241,32 +1165,16 @@ class HandlerPrLandingGithubEffect:
         tickets = set(_TICKET.findall(state.title))
         if not isinstance(tip, str) or len(tickets) != 1:
             raise stop(reasons.ADMISSION_UNREAD)
-        target = ModelPrLandingWindowTarget(
-            repository=command.repository,
-            pr_number=command.pr_number,
-            pr_node_id=state.pr_node_id,
-            head_sha=state.head_sha,
+        # The grant names the branch only; its tip must be the one this change sits on.
+        if state.base_sha != tip:
+            raise stop(reasons.MISMATCH_BASE_SHA)
+        why = self._misfit(
+            command,
+            setting,
             base_ref=state.base_ref,
-            base_sha=tip,
             ticket=tickets.pop(),
-            dispatch_id=command.dispatch_id or "",
-            method=command.merge_method,
-        )
-        window_number = command.window_number or 0
-
-        def one_grant() -> ModelPrLandingWindowGrant:
-            found, why = _one_grant(
-                store,
-                window_number,
-                target,
-                datetime.fromtimestamp(self._clock(), UTC),
-            )
-            if found is None:
-                raise stop(why or reasons.NO_GRANT)
-            return found
-
-        grant = one_grant()
-        why = window_allows(
+            head_sha=state.head_sha,
+        ) or window_allows(
             command.operation.value,
             command.merge_method,
             command.required_head_sha(),
@@ -1277,20 +1185,26 @@ class HandlerPrLandingGithubEffect:
             raise stop(why)
 
         admission, guard = await self._window_admission(command, state, tip)
-        differs = admission_holds(grant.admission, admission)
-        if differs is not None:
-            raise stop(differs[0])
+        refused = admission_refusal(admission)
+        if refused is not None:
+            # A goal refusal keeps its own name.
+            if refused[1] == "goal_verdict":
+                raise exchange.failed(
+                    EnumPrLandingGithubFailureReason.GATE_WITHHELD,
+                    str(admission.goal_verdict),
+                    pr_state=state,
+                )
+            raise stop(refused[0])
         # The base tip is read a second time, as late as a read may still await.
         branch = await exchange.send(branch_request(command.repository, state.base_ref))
         commit = branch.body.get("commit") if isinstance(branch.body, dict) else None
         if (commit.get("sha") if isinstance(commit, dict) else None) != tip:
             raise stop(reasons.MISMATCH_BASE_SHA)
-        # Grant, setting and quota are read before the gate, whose last act is
-        # the second read of the workflow row: nothing follows it but the mark.
-        if one_grant() != grant:
-            raise stop(reasons.ADMISSION_CHANGED)
-        if not setting.active or self._setting_for_merge()() != setting:
-            raise stop(reasons.ADMISSION_CHANGED)
+        # Document and quota are read before the gate, whose last act is the
+        # second read of the workflow row: nothing follows it but the mark.
+        changed = self._read_again(setting)
+        if changed is not None:
+            raise stop(changed)
         # A call the quota floor would refuse is known unsent, so ask before the mark.
         if self.floor_refusal("graphql", exchange.identity) is not None:
             raise stop(reasons.GATE_REFUSED)
@@ -1317,44 +1231,37 @@ class HandlerPrLandingGithubEffect:
                     pr_state=state,
                 )
             raise stop(reasons.GATE_REFUSED)
-        return state, guard, target, grant
+        return state, guard
 
     def _last_look(
         self,
+        command: ModelPrLandingGithubRequest,
         store: ProtocolPrLandingWindowStore,
         window_key: str,
         marked_version: int,
         execution: str,
-        setting: ModelPrLandingWindowSetting,
-        target: ModelPrLandingWindowTarget,
-        grant: ModelPrLandingWindowGrant,
+        setting: ModelPrLandingWindowStoredSetting,
     ) -> EnumPrLandingWindowRefusal | None:
-        """Setting, exact grant and the marked row, read once more after the mark."""
+        """The document, the grant's expiry and the marked row, read once more after the mark."""
         reasons = EnumPrLandingWindowRefusal
+        changed = self._read_again(setting)
+        if changed is not None:
+            return changed
+        grant = setting.grant
+        misfit = self._misfit(
+            command,
+            setting,
+            base_ref=grant.base_ref if grant else "",
+            ticket=grant.ticket if grant else "",
+            head_sha=command.required_head_sha(),
+        )
+        if misfit is not None:
+            return misfit
         try:
-            current = self._setting_for_merge()()
-        except Exception:
-            _log.exception("the landing_window setting cannot be read")
-            return reasons.SETTING_UNREADABLE
-        if current is None or not current.active:
-            return reasons.WRITE_OUTSIDE_WINDOW
-        if current != setting:
-            return reasons.ADMISSION_CHANGED
-        try:
-            found, why = _one_grant(
-                store,
-                grant.window_number,
-                target,
-                datetime.fromtimestamp(self._clock(), UTC),
-            )
             stored = store.load(window_key)
         except Exception:
             _log.exception("the window store cannot be read")
             return reasons.STORE_UNREADABLE
-        if found is None:
-            return why
-        if found != grant:
-            return reasons.ADMISSION_CHANGED
         row = _parse_window_row(stored.payload)
         if (
             row is None
@@ -1796,8 +1703,7 @@ def _arm_refusal(
 
 __all__: list[str] = [
     "HandlerPrLandingGithubEffect",
-    "admission_holds",
-    "grant_matches",
+    "admission_refusal",
     "read_window_setting",
     "window_allows",
     "window_step",

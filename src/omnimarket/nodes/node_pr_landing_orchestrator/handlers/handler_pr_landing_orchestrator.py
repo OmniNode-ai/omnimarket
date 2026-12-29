@@ -23,13 +23,15 @@ checked against before an arm are read from the lab projections
 
 OMN-28609, the one-target window: with the stored setting ``landing_window``
 active (or unreadable), the only enforced write a leg may emit is the one squash
-its window names, and only while exactly one current grant matches the change;
-every other arm is withheld with its reason and every other enforced write is
-dropped. The row remembers that dispatch in a field no stale recovery clears, and
-while it is unsettled no write for the change goes out. How it ended is read from
-the window row and the dispatch record, never from the flight field. The base tip
-is not judged here (this node reads no GitHub): the writing part reads the tip
-and compares it with the grant before it sends.
+its grant names. The grant is a part of that one document, and the dispatch
+carries the revision it was read at. This handler makes the window row from the
+grant: it ends the earlier row, keeps a copy of it, then opens the next number;
+an earlier number that is not settled is never replaced. Every other arm is
+withheld with its reason and every other enforced write is dropped. The row
+remembers the dispatch in a field no stale recovery clears, and while it is
+unsettled no write for the change goes out. How it ended is read from the window
+row, its kept copy and the number's record, never from the flight field. This
+node reads no GitHub: the writing part judges the branch tip and the gates.
 
 OMN-20127: the compose runtime calls :meth:`HandlerPrLandingOrchestrator.handle_async`
 (it prefers that entrypoint when the class declares it) and publishes the events
@@ -44,7 +46,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID, uuid4, uuid5
@@ -74,12 +76,16 @@ from omnimarket.events.pr_landing_github.enum_pr_landing_github_operation import
 from omnimarket.events.pr_landing_github.model_pr_landing_github_request import (
     ModelPrLandingGithubRequest,
 )
-from omnimarket.handlers.overlay_store.customer_path_settings import (
-    load_store_setting,
+from omnimarket.handlers.pr_landing_window_rules import (
+    grant_fit,
+    read_window_document,
+    window_row_step,
 )
-from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
 from omnimarket.models.pr_landing_window.enum_pr_landing_window_refusal import (
     EnumPrLandingWindowRefusal,
+)
+from omnimarket.models.pr_landing_window.enum_pr_landing_window_row_step import (
+    EnumPrLandingWindowRowStep,
 )
 from omnimarket.models.pr_landing_window.enum_pr_landing_window_state import (
     EnumPrLandingWindowState,
@@ -95,6 +101,7 @@ from omnimarket.models.pr_landing_window.model_pr_landing_window_row import (
 )
 from omnimarket.models.pr_landing_window.model_pr_landing_window_setting import (
     ModelPrLandingWindowSetting,
+    ModelPrLandingWindowStoredSetting,
 )
 from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import (
     HandlerPrArmGate,
@@ -160,7 +167,6 @@ from omnimarket.nodes.node_pr_landing_orchestrator.state_codec import (
 
 logger = logging.getLogger(__name__)
 
-_WINDOW_SETTING_ID = "landing_window"
 _READ_OPERATIONS = frozenset(
     {
         EnumPrLandingGithubOperation.READ_HEAD_CHECKS,
@@ -172,74 +178,18 @@ _UNSETTLED = (None, "uncertain")
 _SETTLE_STEPS = ("claim", "take_unsent", "take_uncertain", "read")
 _MERGED_SOURCE = "internal:pr-landing-window"
 
-WindowSettingReader = Callable[[], ModelPrLandingWindowSetting | None]
+WindowSettingReader = Callable[[], ModelPrLandingWindowStoredSetting | None]
 WindowStoreSource = Callable[
     [ModelPrLandingWindowSetting], ProtocolPrLandingWindowStore
 ]
 
 
-def read_window_setting() -> ModelPrLandingWindowSetting | None:
-    """The stored ``landing_window``; None only when there is no such record."""
-    try:
-        return load_store_setting(_WINDOW_SETTING_ID, ModelPrLandingWindowSetting)
-    except NodeOverlayNotFoundError:
-        return None
+def read_window_setting() -> ModelPrLandingWindowStoredSetting | None:
+    """The stored ``landing_window`` and its revision; None only when there is no such record."""
+    return read_window_document(ModelPrLandingWindowSetting)
 
 
-# --- the two decisions of this half (pure) ----------------------------------
-
-
-def window_issue_refusal(
-    row: ModelPrLandingWindowRow | None,
-    grants: Sequence[ModelPrLandingWindowGrant | None],
-    repository: str,
-    pr_number: int,
-    pr_node_id: str | None,
-    head_sha: str | None,
-    base_ref: str | None,
-    ticket: str | None,
-    dispatch_id: str,
-    now: datetime,
-) -> EnumPrLandingWindowRefusal | None:
-    """Return the first landing-window refusal, or None if issuance may proceed."""
-    if row is None:
-        return EnumPrLandingWindowRefusal.BINDING_UNREADABLE
-    if pr_node_id is None or head_sha is None or base_ref is None or ticket is None:
-        return EnumPrLandingWindowRefusal.ADMISSION_UNREAD
-    if row.repository != repository or row.pr_node_id != pr_node_id:
-        return EnumPrLandingWindowRefusal.NOT_THE_WINDOWS_CHANGE
-    if row.state is not EnumPrLandingWindowState.OPEN:
-        return EnumPrLandingWindowRefusal.WINDOW_NOT_OPEN
-    if len(grants) == 0:
-        return EnumPrLandingWindowRefusal.NO_GRANT
-    if len(grants) > 1:
-        return EnumPrLandingWindowRefusal.SECOND_GRANT
-    grant = grants[0]
-    if grant is None:
-        return EnumPrLandingWindowRefusal.MALFORMED_GRANT
-    if grant.issued_at > now:
-        return EnumPrLandingWindowRefusal.FUTURE_GRANT
-    if grant.expires_at <= now:
-        return EnumPrLandingWindowRefusal.EXPIRED_GRANT
-    if grant.window_number != row.window_number:
-        return EnumPrLandingWindowRefusal.NO_GRANT
-    if grant.repository != repository:
-        return EnumPrLandingWindowRefusal.MISMATCH_REPOSITORY
-    if grant.pr_number != pr_number:
-        return EnumPrLandingWindowRefusal.MISMATCH_PR_NUMBER
-    if grant.pr_node_id != pr_node_id:
-        return EnumPrLandingWindowRefusal.MISMATCH_PR_NODE_ID
-    if grant.head_sha != head_sha:
-        return EnumPrLandingWindowRefusal.MISMATCH_HEAD_SHA
-    if grant.base_ref != base_ref:
-        return EnumPrLandingWindowRefusal.MISMATCH_BASE_REF
-    if grant.ticket != ticket:
-        return EnumPrLandingWindowRefusal.MISMATCH_TICKET
-    if grant.dispatch_id != dispatch_id:
-        return EnumPrLandingWindowRefusal.MISMATCH_DISPATCH_ID
-    if grant.method != "SQUASH":
-        return EnumPrLandingWindowRefusal.MISMATCH_METHOD
-    return None
+# --- how a dispatch ended (pure) --------------------------------------------
 
 
 def window_settlement(
@@ -249,15 +199,19 @@ def window_settlement(
     same_dispatch: bool,
     has_commit: bool,
 ) -> str:
-    """Settle a window event by ordered rules."""
+    """Settle a window event by ordered rules.
+
+    ``same_dispatch`` without a record says the row is still open for this
+    member's change and number; with one, that the record is this dispatch's.
+    """
     if event == "not_mine":
         return "wait"
     if record_outcome is None:
-        return "claim"
-    if record_outcome == "refused":
+        # A claim writes record and row together, so without one nothing was sent.
+        open_for_me = row_state == "open" and same_dispatch
+        return "claim" if open_for_me and event == "recovery" else "ended"
+    if record_outcome == "refused" or not same_dispatch:
         return "refused"
-    if not same_dispatch:
-        return "uncertain"
     if row_state == "unsent":
         return "ended"
     if row_state == "reconciled":
@@ -276,10 +230,9 @@ def window_dispatch_id(key: str, window_number: int, head_sha: str) -> str:
     return f"{key}|window|{window_number}|{head_sha}"
 
 
-def _keys(repository: str) -> tuple[str, str, str]:
+def _keys(repository: str) -> tuple[str, str]:
     return (
         f"landing_window|row|{repository}",
-        f"landing_window|grant|{repository}|",
         f"landing_window|dispatch|{repository}|",
     )
 
@@ -289,13 +242,6 @@ def _parsed_row(payload: str | None) -> ModelPrLandingWindowRow | None:
         return None
     try:
         return ModelPrLandingWindowRow.model_validate_json(payload)
-    except ValidationError:
-        return None
-
-
-def _parsed_grant(payload: str) -> ModelPrLandingWindowGrant | None:
-    try:
-        return ModelPrLandingWindowGrant.model_validate_json(payload)
     except ValidationError:
         return None
 
@@ -407,7 +353,12 @@ class HandlerPrLandingOrchestrator:
                     and request.detail == EnumPrLandingWindowRefusal.NOT_MINE.value
                 )
                 return await self._settle_window(
-                    row, member, "not_mine" if not_mine else "answered"
+                    row,
+                    member,
+                    "not_mine" if not_mine else "answered",
+                    request.detail
+                    if isinstance(request, ModelPrLandingGithubFailedIngress)
+                    else None,
                 )
             if member.answered or row.effect_in_flight is None:
                 # An answer came that could not be settled, or a stale recovery
@@ -492,7 +443,7 @@ class HandlerPrLandingOrchestrator:
             return result
         member = row.window
         unsettled = member is not None and member.outcome in _UNSETTLED
-        setting: ModelPrLandingWindowSetting | None = None
+        setting: ModelPrLandingWindowStoredSetting | None = None
         unreadable = False
         try:
             setting = await asyncio.to_thread(self._window_setting)
@@ -562,49 +513,60 @@ class HandlerPrLandingOrchestrator:
         self,
         row: ModelPrLandingWorkflowRow,
         request: ModelPrLandingGithubRequest,
-        setting: ModelPrLandingWindowSetting,
+        setting: ModelPrLandingWindowStoredSetting,
     ) -> tuple[
         ModelPrLandingGithubRequest | None,
         ModelPrLandingWindowMembership | None,
         str,
     ]:
         """The window's merge command for this arm, or the named reason there is none."""
-        window_key, grants_prefix, _ = _keys(row.repository)
-        try:
-            store = self._window_store(setting)
-            window_row = _parsed_row(store.load(window_key).payload)
-            grants: tuple[ModelPrLandingWindowGrant | None, ...] = ()
-            if window_row is not None:
-                grants = tuple(
-                    _parsed_grant(payload)
-                    for payload in store.load_prefix(
-                        f"{grants_prefix}{window_row.window_number}|"
-                    )
-                )
-        except Exception:
-            logger.exception("the window store cannot be read")
-            return None, None, "window_not_granted: store_unreadable"
-        number = window_row.window_number if window_row is not None else 0
+        grant = setting.grant
         head = request.head_sha
-        dispatch_id = window_dispatch_id(row.landing_key, number, head or "")
         tickets = row.observed_ticket_ids or ()
-        refusal = window_issue_refusal(
-            window_row,
-            grants,
-            row.repository,
-            row.pr_number,
-            row.pr_node_id,
-            head,
-            row.base_ref,
-            tickets[0] if len(tickets) == 1 else None,
-            dispatch_id,
-            datetime.now(UTC),
-        )
-        if refusal is EnumPrLandingWindowRefusal.NOT_THE_WINDOWS_CHANGE:
+        refusal: EnumPrLandingWindowRefusal | None = None
+        if grant is None:
+            refusal = EnumPrLandingWindowRefusal.NO_GRANT
+        elif (
+            row.pr_node_id is None
+            or head is None
+            or row.base_ref is None
+            or len(tickets) != 1
+        ):
+            refusal = EnumPrLandingWindowRefusal.ADMISSION_UNREAD
+        else:
+            refusal = grant_fit(
+                grant,
+                revision_read=setting.revision,
+                revision_asked=setting.revision,
+                window_number=grant.window_number,
+                repository=row.repository,
+                pr_number=row.pr_number,
+                pr_node_id=row.pr_node_id,
+                head_sha=head,
+                base_ref=row.base_ref,
+                ticket=tickets[0],
+                method="SQUASH",
+                now=datetime.now(UTC),
+            )
+        if refusal is None and grant is not None:
+            try:
+                refusal = self._open_window_row(
+                    self._window_store(setting), row.repository, grant
+                )
+            except Exception:
+                logger.exception("the window store cannot be read or written")
+                return None, None, "window_not_granted: store_unreadable"
+        if refusal in (
+            EnumPrLandingWindowRefusal.MISMATCH_PR_NUMBER,
+            EnumPrLandingWindowRefusal.MISMATCH_PR_NODE_ID,
+            EnumPrLandingWindowRefusal.NOT_THE_WINDOWS_CHANGE,
+        ):
             return None, None, f"window_not_this_change: {refusal.value}"
-        if refusal is not None or head is None:
+        if refusal is not None or grant is None or head is None:
             why = refusal or EnumPrLandingWindowRefusal.ADMISSION_UNREAD
             return None, None, f"window_not_granted: {why.value}"
+        number = grant.window_number
+        dispatch_id = window_dispatch_id(row.landing_key, number, head)
         command = ModelPrLandingGithubRequest.model_validate(
             {
                 **request.model_dump(exclude_unset=True),
@@ -612,6 +574,7 @@ class HandlerPrLandingOrchestrator:
                 "merge_method": "SQUASH",
                 "window_number": number,
                 "dispatch_id": dispatch_id,
+                "grant_revision": setting.revision,
             }
         )
         member = ModelPrLandingWindowMembership(
@@ -619,14 +582,74 @@ class HandlerPrLandingOrchestrator:
             dispatch_id=dispatch_id,
             correlation_id=command.correlation_id,
             head_sha=head,
+            grant_revision=setting.revision,
         )
         return command, member, ""
+
+    def _open_window_row(
+        self,
+        store: ProtocolPrLandingWindowStore,
+        repository: str,
+        grant: ModelPrLandingWindowGrant,
+    ) -> EnumPrLandingWindowRefusal | None:
+        """Make the open row for the grant's number, or say why it may not be made.
+
+        Three writes in this order: the earlier row ends, its copy is kept, the
+        next number is opened. Each is conditional, so a lost one stops here and
+        a later leg takes up where it was left.
+        """
+        window_key, _ = _keys(repository)
+        stored = store.load(window_key)
+        current = _parsed_row(stored.payload)
+        step = window_row_step(stored.payload is not None, current, grant.window_number)
+        if isinstance(step, EnumPrLandingWindowRefusal):
+            return step
+        if step is EnumPrLandingWindowRowStep.KEEP:
+            assert current is not None
+            if current.pr_node_id != grant.pr_node_id:
+                return EnumPrLandingWindowRefusal.NOT_THE_WINDOWS_CHANGE
+            return None
+        version = stored.version
+        if step is EnumPrLandingWindowRowStep.RETIRE:
+            assert current is not None
+            current = current.model_copy(
+                update={"state": EnumPrLandingWindowState.CLOSED}
+            )
+            if not store.compare_and_set(
+                window_key, version, version + 1, current.model_dump_json()
+            ):
+                return EnumPrLandingWindowRefusal.EARLIER_NOT_SETTLED
+            version += 1
+        if current is not None:
+            kept_key = f"{window_key}|{current.window_number}"
+            # The same copy already there is a retry; it is compared as parsed.
+            if (
+                not store.compare_and_set(kept_key, 0, 1, current.model_dump_json())
+                and _parsed_row(store.load(kept_key).payload) != current
+            ):
+                return EnumPrLandingWindowRefusal.ARCHIVE_DIFFERS
+        opened = ModelPrLandingWindowRow(
+            window_number=grant.window_number,
+            state=EnumPrLandingWindowState.OPEN,
+            repository=repository,
+            pr_node_id=grant.pr_node_id,
+        )
+        # Another lander may move the row first: its row serves only if it is this one.
+        if (
+            not store.compare_and_set(
+                window_key, version, version + 1, opened.model_dump_json()
+            )
+            and _parsed_row(store.load(window_key).payload) != opened
+        ):
+            return EnumPrLandingWindowRefusal.EARLIER_NOT_SETTLED
+        return None
 
     async def _settle_window(
         self,
         row: ModelPrLandingWorkflowRow,
         member: ModelPrLandingWindowMembership,
         event: str,
+        detail: str | None = None,
     ) -> PrLandingStepResult:
         """Say how a window dispatch ended, from its record and the window row."""
         waiting = PrLandingStepResult(
@@ -643,7 +666,7 @@ class HandlerPrLandingOrchestrator:
             if setting is None:
                 return unread
             action, reason, commit = self._window_action(
-                self._window_store(setting), row.repository, member, event
+                self._window_store(setting), row, member, event
             )
         except Exception:
             logger.exception("the window store cannot be read or written")
@@ -696,7 +719,7 @@ class HandlerPrLandingOrchestrator:
         settled = released.model_copy(
             update={"window": member.model_copy(update={"outcome": outcome})}
         )
-        mismatch = reason in (
+        mismatch = (reason or detail) in (
             EnumPrLandingWindowRefusal.NOT_THE_WINDOWS_CHANGE.value,
             EnumPrLandingWindowRefusal.BINDING_UNREADABLE.value,
         )
@@ -713,23 +736,37 @@ class HandlerPrLandingOrchestrator:
     def _window_action(
         self,
         store: ProtocolPrLandingWindowStore,
-        repository: str,
+        row: ModelPrLandingWorkflowRow,
         member: ModelPrLandingWindowMembership,
         event: str,
     ) -> tuple[str, str | None, str | None]:
         """Read, and where the rule says so write, until the dispatch has one answer."""
-        window_key, _, records = _keys(repository)
-        record_key = f"{records}{member.window_number}|{member.dispatch_id}"
+        window_key, records = _keys(row.repository)
+        record_key = f"{records}{member.window_number}"
         for _step in _SETTLE_STEPS:
             payload = store.load(record_key).payload
             record = json.loads(payload) if payload is not None else {}
             stored = store.load(window_key)
             window_row = _parsed_row(stored.payload)
-            same = (
+            current = (
                 window_row is not None
                 and window_row.window_number == member.window_number
-                and window_row.dispatch_id == member.dispatch_id
             )
+            if window_row is not None and not current:
+                # A later number holds the row: read this one's kept copy, never change it.
+                window_row = _parsed_row(
+                    store.load(f"{window_key}|{member.window_number}").payload
+                )
+            if record:
+                same = record.get("dispatch_id") == member.dispatch_id and (
+                    window_row is None or window_row.dispatch_id == member.dispatch_id
+                )
+            else:
+                same = (
+                    current
+                    and window_row is not None
+                    and window_row.pr_node_id == row.pr_node_id
+                )
             commit = window_row.merge_commit_sha if window_row and same else None
             action = window_settlement(
                 event,
@@ -738,42 +775,44 @@ class HandlerPrLandingOrchestrator:
                 same,
                 commit is not None,
             )
+            if action not in ("claim", "take_unsent", "take_uncertain"):
+                return action, record.get("reason"), commit
+            if window_row is None or not current:
+                return "uncertain", None, None
+            unsent = action != "take_uncertain"
+            reason = (
+                EnumPrLandingWindowRefusal.NOT_MINE
+                if unsent
+                else EnumPrLandingWindowRefusal.OUTCOME_UNCERTAIN
+            ).value
+            execution = uuid4().hex
+            taken = window_row.model_copy(
+                update={
+                    "state": EnumPrLandingWindowState.UNSENT
+                    if unsent
+                    else EnumPrLandingWindowState.UNCERTAIN,
+                    "execution_id": execution,
+                    "dispatch_id": member.dispatch_id,
+                    "reason": reason,
+                }
+            ).model_dump_json()
+            # A lost write means the owner moved on: read again.
             if action == "claim":
-                # Own the dispatch first, so that a late command finds it taken.
+                # The number and the row together, so a late command finds both taken.
                 lost = json.dumps(
                     {
                         "outcome": "refused",
-                        "execution_id": uuid4().hex,
-                        "reason": EnumPrLandingWindowRefusal.NOT_MINE.value,
+                        "execution_id": execution,
+                        "dispatch_id": member.dispatch_id,
+                        "head_sha": member.head_sha,
+                        "reason": reason,
                     }
                 )
-                store.first_act(
-                    record_key, lost, lost, window_key, stored.version, None
-                )
-                continue
-            if action in ("take_unsent", "take_uncertain"):
-                assert window_row is not None
-                unsent = action == "take_unsent"
-                taken = window_row.model_copy(
-                    update={
-                        "state": EnumPrLandingWindowState.UNSENT
-                        if unsent
-                        else EnumPrLandingWindowState.UNCERTAIN,
-                        "execution_id": uuid4().hex,
-                        "reason": EnumPrLandingWindowRefusal.NOT_MINE.value
-                        if unsent
-                        else EnumPrLandingWindowRefusal.OUTCOME_UNCERTAIN.value,
-                    }
-                )
-                # A lost write means the owner moved on: read again.
+                store.claim_open(record_key, lost, window_key, stored.version, taken)
+            else:
                 store.compare_and_set(
-                    window_key,
-                    stored.version,
-                    stored.version + 1,
-                    taken.model_dump_json(),
+                    window_key, stored.version, stored.version + 1, taken
                 )
-                continue
-            return action, record.get("reason"), commit
         return "wait", None, None
 
     async def handle_async(

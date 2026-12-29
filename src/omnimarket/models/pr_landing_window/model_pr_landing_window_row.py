@@ -22,6 +22,5 @@ class ModelPrLandingWindowRow(BaseModel):
     pr_node_id: str
     execution_id: str | None = None
     dispatch_id: str | None = None
-    grant_id: str | None = None
     merge_commit_sha: str | None = None
     reason: str | None = None

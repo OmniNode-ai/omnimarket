@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The last look's refusals, each delivered through the real orchestrator (OMN-28609).
 
-The admission here comes from the test's own stored grant. Joined success on the
-real road is not shown until the stored grant exists.
+The grant is a part of the stored document the test world serves to both halves.
 """
 
 from __future__ import annotations

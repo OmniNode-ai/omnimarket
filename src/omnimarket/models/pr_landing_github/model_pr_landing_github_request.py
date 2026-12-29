@@ -163,7 +163,16 @@ class ModelPrLandingGithubRequest(BaseModel):
         default=None,
         min_length=1,
         exclude_if=lambda value: value is None,
-        description="arm_auto_merge only: the dispatch the window's grant names.",
+        description="arm_auto_merge only: the identity of the window's dispatch.",
+    )
+    grant_revision: int | None = Field(
+        default=None,
+        gt=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "arm_auto_merge only: the revision of the landing_window document the "
+            "grant was read at. Set with window_number."
+        ),
     )
 
     comment_body: str | None = Field(
@@ -253,8 +262,11 @@ class ModelPrLandingGithubRequest(BaseModel):
             raise ValueError(
                 f"frozen_base_ref and frozen_base_sha are not used by {op.value}"
             )
-        if (self.window_number is None) is not (self.dispatch_id is None):
-            raise ValueError("window_number and dispatch_id are set together")
+        window_fields = (self.window_number, self.dispatch_id, self.grant_revision)
+        if len({value is None for value in window_fields}) != 1:
+            raise ValueError(
+                "window_number, dispatch_id and grant_revision are set together"
+            )
         if self.window_number is not None and (
             op is not EnumPrLandingGithubOperation.ARM_AUTO_MERGE
             or self.merge_method != "SQUASH"

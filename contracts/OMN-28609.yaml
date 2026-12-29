@@ -4,13 +4,13 @@ schema_version: "1.0.0"
 ticket_id: OMN-28609
 title: "The replacement lander can be limited to one granted pull request at one head"
 summary: >-
-  The limited mode of the lander, off unless the stored setting landing_window is active. The orchestrator sends the one
-  squash its window names only while exactly one current grant matches the change, withholds every other arm with its
-  reason, sends no other enforced write, remembers the dispatch in a field no stale recovery clears and settles it from
-  the window row and the dispatch record. The writing part takes the window row and the dispatch record in one
-  transaction, reads the admission facts and the actual base tip again and sends one squash at most once. The integrated
-  run on a lab host (AC5) stays open and is not part of this change.
-delivers: [AC1, AC2, AC3, AC4]
+  The limited mode of the lander, off unless the stored setting landing_window is active. The grant for one merge is a
+  part of that one stored document, named by the document's revision. The orchestrator makes the window row from it and
+  sends the one squash it names; every other arm is withheld with its reason and no other enforced write is sent. The
+  writing part claims the number together with the open row in one transaction, reads the gates, the actual base tip and
+  the document again and sends one squash at most once. The integrated run on a lab host (AC5) stays open and is not part
+  of this change.
+delivers: [AC6]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events]
@@ -79,6 +79,9 @@ requirements:
       - id: AC4
         statement: >-
           AC4: a grant is used up in one step before the last reads, so that two workers, a lost answer, a restart and a repeat give at most one request, no grant that opens again and no confirmation that is not true -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_github_effect -q -k grant_survives_race_crash_and_replay` fails at the merge base
+      - id: AC6
+        statement: >-
+          AC6: the grant is a part of the one stored document of the landing window, bound to that document's revision, and is spent by the first dispatch that claims its number together with the open row; from an empty store and one set document exactly one squash is sent, a second dispatch, a cleared, restored, changed or expired document, a moved base tip and a goal answer that is not positive each send nothing, and an earlier window that is not settled is never replaced -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_github_effect -q -k grant_from_the_stored_window_document` fails at the merge base
 evidence_requirements:
   - kind: tests
     description: Run the writing part's tests.
@@ -156,6 +159,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_window_last_look_omn_28609.py -q
+        cwd: .
+  - id: dod-omn28609-grant-in-the-window-document
+    description: >-
+      From an empty store and one set document one squash is sent; a second dispatch, a changed or expired document, a
+      moved base tip and a goal answer that is not positive send nothing, and an unsettled earlier window stays.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q -k grant_from_the_stored_window_document
         cwd: .
   - id: dod-omn28609-deploy-head-content
     description: >-

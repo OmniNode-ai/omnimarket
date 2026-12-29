@@ -1,13 +1,11 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The four decisions of the lander's one-target window (OMN-28609).
+"""The decisions of the lander's one-target window (OMN-28609).
 
 The expected answers come from the written rules of the ticket's criteria.
 """
 
 from __future__ import annotations
-
-from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -23,15 +21,8 @@ from omnimarket.models.pr_landing_window.enum_pr_landing_window_state import (
 from omnimarket.models.pr_landing_window.model_pr_landing_window_admission import (
     ModelPrLandingWindowAdmission,
 )
-from omnimarket.models.pr_landing_window.model_pr_landing_window_grant import (
-    ModelPrLandingWindowGrant,
-)
-from omnimarket.models.pr_landing_window.model_pr_landing_window_target import (
-    ModelPrLandingWindowTarget,
-)
 from omnimarket.nodes.node_pr_landing_github_effect.handlers.handler_pr_landing_github import (
-    admission_holds,
-    grant_matches,
+    admission_refusal,
     window_allows,
     window_step,
 )
@@ -39,7 +30,6 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
     ModelGithubPrStateFact,
 )
 
-NOW = datetime(2026, 12, 28, 3, 0, tzinfo=UTC)
 HEAD = "a" * 40
 BASE = "b" * 40
 
@@ -58,85 +48,6 @@ def admission(**over: object) -> ModelPrLandingWindowAdmission:
     }
     facts.update(over)
     return ModelPrLandingWindowAdmission.model_validate(facts)
-
-
-def target(**over: object) -> ModelPrLandingWindowTarget:
-    facts: dict[str, object] = {
-        "repository": "OmniNode-ai/omnimarket",
-        "pr_number": 7,
-        "pr_node_id": "PR_7",
-        "head_sha": HEAD,
-        "base_ref": "dev",
-        "base_sha": BASE,
-        "ticket": "OMN-1",
-        "dispatch_id": "d-1",
-        "method": "SQUASH",
-    }
-    facts.update(over)
-    return ModelPrLandingWindowTarget.model_validate(facts)
-
-
-def grant(**over: object) -> ModelPrLandingWindowGrant:
-    at_issue = admission()
-    facts: dict[str, object] = {
-        **target().model_dump(),
-        "grant_id": "g-1",
-        "window_number": 1,
-        "issued_at": NOW - timedelta(minutes=5),
-        "expires_at": NOW + timedelta(minutes=5),
-        "issuer": "person",
-        "admission": at_issue,
-        "admission_digest": ModelPrLandingWindowGrant.digest_of(at_issue),
-    }
-    facts.update(over)
-    return ModelPrLandingWindowGrant.model_validate(facts)
-
-
-# --- (a) grant_matches ---------------------------------------------------------
-
-
-@pytest.mark.unit
-def test_dispatch_requires_one_exact_current_grant_matches() -> None:
-    one = grant()
-    assert grant_matches([one], target(), NOW) == (one, None)
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("grants", "reason"),
-    [
-        ([], Refusal.NO_GRANT),
-        ([grant(), grant(grant_id="g-2")], Refusal.SECOND_GRANT),
-        ([grant(), grant(grant_id="g-2", pr_number=8)], Refusal.SECOND_GRANT),
-        ([grant(), None], Refusal.SECOND_GRANT),
-        ([None], Refusal.MALFORMED_GRANT),
-        ([grant(issued_at=NOW + timedelta(seconds=1))], Refusal.FUTURE_GRANT),
-        ([grant(expires_at=NOW)], Refusal.EXPIRED_GRANT),
-        ([grant(expires_at=NOW - timedelta(seconds=1))], Refusal.EXPIRED_GRANT),
-        ([grant(repository="OmniNode-ai/other")], Refusal.MISMATCH_REPOSITORY),
-        ([grant(pr_number=8)], Refusal.MISMATCH_PR_NUMBER),
-        ([grant(pr_node_id="PR_8")], Refusal.MISMATCH_PR_NODE_ID),
-        ([grant(head_sha="c" * 40)], Refusal.MISMATCH_HEAD_SHA),
-        ([grant(base_ref="main")], Refusal.MISMATCH_BASE_REF),
-        ([grant(base_sha="c" * 40)], Refusal.MISMATCH_BASE_SHA),
-        ([grant(ticket="OMN-2")], Refusal.MISMATCH_TICKET),
-        ([grant(dispatch_id="d-2")], Refusal.MISMATCH_DISPATCH_ID),
-    ],
-)
-def test_dispatch_requires_one_exact_current_grant_refuses(
-    grants: list[ModelPrLandingWindowGrant | None], reason: Refusal
-) -> None:
-    assert grant_matches(grants, target(), NOW) == (None, reason)
-
-
-@pytest.mark.unit
-def test_dispatch_requires_one_exact_current_grant_method_and_issue_instant() -> None:
-    assert grant_matches([grant()], target(method="MERGE"), NOW) == (
-        None,
-        Refusal.MISMATCH_METHOD,
-    )
-    now_issued = grant(issued_at=NOW)
-    assert grant_matches([now_issued], target(), NOW) == (now_issued, None)
 
 
 # --- (b) window_allows ---------------------------------------------------------
@@ -231,12 +142,13 @@ def test_window_refuses_every_other_mutation_method_and_unreadable_arm() -> None
     )
 
 
-# --- (c) admission_holds -------------------------------------------------------
+# --- (c) admission_refusal -----------------------------------------------------
 
 
 @pytest.mark.unit
-def test_target_or_admission_changes_before_send_unchanged_holds() -> None:
-    assert admission_holds(admission(), admission()) is None
+def test_target_or_admission_changes_before_send_all_admit() -> None:
+    assert admission_refusal(admission()) is None
+    assert admission_refusal(admission(goal_verdict="not_required")) is None
 
 
 @pytest.mark.unit
@@ -255,7 +167,7 @@ def test_target_or_admission_changes_before_send_unchanged_holds() -> None:
     ],
 )
 def test_target_or_admission_changes_before_send_unread(name: str) -> None:
-    assert admission_holds(admission(), admission(**{name: None})) == (
+    assert admission_refusal(admission(**{name: None})) == (
         Refusal.ADMISSION_UNREAD,
         name,
     )
@@ -268,32 +180,16 @@ def test_target_or_admission_changes_before_send_unread(name: str) -> None:
         ({"kill_switch": True}, (Refusal.KILL_SWITCH, "kill_switch")),
         ({"proof_head_sha": "c" * 40}, (Refusal.PROOF_MISSING, "proof_head_sha")),
         ({"proof_head_sha": HEAD[:12]}, (Refusal.PROOF_MISSING, "proof_head_sha")),
-        ({"base_sha": "c" * 40}, (Refusal.ADMISSION_CHANGED, "base_sha")),
-        ({"base_ref": "main"}, (Refusal.ADMISSION_CHANGED, "base_ref")),
         ({"dispatch_pending": False}, (Refusal.ADMISSION_CHANGED, "dispatch_pending")),
-        ({"goal_verdict": "held"}, (Refusal.ADMISSION_CHANGED, "goal_verdict")),
-        ({"holds": ("hold_row:1",)}, (Refusal.ADMISSION_CHANGED, "holds")),
-        ({"mode": "dry_run"}, (Refusal.ADMISSION_CHANGED, "mode")),
-        (
-            {"base_sha": "c" * 40, "mode": "dry_run"},
-            (Refusal.ADMISSION_CHANGED, "base_sha"),
-        ),
+        ({"goal_verdict": "held"}, (Refusal.GATE_REFUSED, "goal_verdict")),
+        ({"holds": ("hold_row:1",)}, (Refusal.GATE_REFUSED, "holds")),
+        ({"mode": "dry_run"}, (Refusal.GATE_REFUSED, "mode")),
     ],
 )
-def test_target_or_admission_changes_before_send_differs(
+def test_target_or_admission_changes_before_send_withheld(
     over: dict[str, object], answer: tuple[Refusal, str]
 ) -> None:
-    assert admission_holds(admission(), admission(**over)) == answer
-
-
-@pytest.mark.unit
-def test_target_or_admission_changes_before_send_not_pending_at_issue() -> None:
-    """A dispatch that is not pending is refused even when issue said the same."""
-    before = admission(dispatch_pending=False)
-    assert admission_holds(before, before) == (
-        Refusal.ADMISSION_CHANGED,
-        "dispatch_pending",
-    )
+    assert admission_refusal(admission(**over)) == answer
 
 
 # --- (d) window_step -----------------------------------------------------------

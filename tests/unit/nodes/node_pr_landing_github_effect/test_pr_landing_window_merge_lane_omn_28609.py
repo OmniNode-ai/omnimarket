@@ -9,6 +9,7 @@ that reach the recording source host, by operation.
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -55,7 +56,7 @@ from .test_pr_landing_window_road_omn_28609 import (
     MemoryStore,
     World,
     command,
-    grant_key,
+    document,
     open_window,
     plain,
     refusal,
@@ -70,7 +71,7 @@ def _ordinary_merge_lane() -> None:
 
 SHIPPED = handler_module._CONTRACT_PATH
 DENIED = "mutation_not_authorized"
-RECORD_KEY = f"landing_window|dispatch|{REPO}|1|d-1"
+RECORD_KEY = f"landing_window|dispatch|{REPO}|1"
 GOVERNED = [("arm_auto_merge", {"pr_node_id": NODE}), ("enqueue", {"pr_node_id": NODE})]
 UNGOVERNED = [
     ("comment", {"comment_body": "x"}),
@@ -210,7 +211,9 @@ def stored_record(monkeypatch: pytest.MonkeyPatch, document: dict[str, object]) 
         lambda *_a, **_k: object(),
     )
     monkeypatch.setattr(
-        customer_path_settings, "document_from_store", lambda *_a, **_k: document
+        customer_path_settings,
+        "read_store_record",
+        lambda *_a, **_k: {"document": document, "revision": 3},
     )
 
 
@@ -284,22 +287,17 @@ def deactivate(world: World) -> None:
 
 
 def expire(world: World) -> None:
-    payload = json.loads(world.store.load(grant_key("g-1")).payload)
-    payload["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
-    world.store.put(grant_key("g-1"), json.dumps(payload))
+    """Time passes beyond the grant's expiry."""
+    time.sleep(1.1)
 
 
-def second_grant(world: World) -> None:
-    payload = json.loads(world.store.load(grant_key("g-1")).payload)
-    payload["grant_id"] = "g-2"
-    world.store.put(grant_key("g-2"), json.dumps(payload))
+def cleared(world: World) -> None:
+    world.setting = document(2, grant=False)
 
 
 def other_grant(world: World) -> None:
     """A different grant, valid on its own, in place of the admitted one."""
-    payload = json.loads(world.store.load(grant_key("g-1")).payload)
-    payload["issuer"] = "another person"
-    world.store.put(grant_key("g-1"), json.dumps(payload))
+    world.setting = document(2, issuer="another person")
 
 
 @pytest.mark.parametrize(
@@ -308,14 +306,16 @@ def other_grant(world: World) -> None:
         (withdraw, "write_outside_window"),
         (deactivate, "write_outside_window"),
         (expire, "expired_grant"),
-        (second_grant, "second_grant"),
-        (other_grant, "admission_changed"),
+        (cleared, "grant_changed"),
+        (other_grant, "grant_changed"),
     ],
 )
 async def test_window_refuses_every_other_mutation_change_during_the_mark(
     change: Any, reason: str
 ) -> None:
     world = opened()
+    if change is expire:
+        world.setting = document(expires_at=datetime.now(UTC) + timedelta(seconds=1))
     during_mark(world, after=lambda: change(world))
     result = await world.handler().handle(command())
     assert refusal(result) == reason
@@ -632,7 +632,7 @@ async def test_target_or_admission_changes_before_send_order_of_the_last_reads(
     real_config = load_contract_config
     real_section = handler_module.contract_section
     store = world.store
-    prefix, guarded = store.load_prefix, store.compare_and_set_guarded
+    guarded = store.compare_and_set_guarded
 
     def note(name: str, value: Any) -> Any:
         events.append(name)
@@ -650,7 +650,6 @@ async def test_target_or_admission_changes_before_send_order_of_the_last_reads(
             "load_contract_config",
             lambda: note("config", real_config()),
         )
-    store.load_prefix = lambda p: note("grant", prefix(p))
     store.compare_and_set_guarded = lambda *a, **k: note("mark", guarded(*a, **k))
     handler = handler_module.HandlerPrLandingGithubEffect(
         world,
@@ -680,7 +679,6 @@ async def test_target_or_admission_changes_before_send_order_of_the_last_reads(
     assert events[mark - 1] == "row", events
     between = events[mark + 1 : events.index("merge")]
     assert "setting" in between, events
-    assert "grant" in between, events
 
 
 @pytest.mark.parametrize("member", [True, False], ids=["window_dispatch", "other"])
@@ -701,6 +699,7 @@ async def test_window_refuses_every_other_mutation_stripped_number_ordinary_lane
                 dispatch_id="d-1",
                 correlation_id=arm.correlation_id,
                 head_sha=HEAD,
+                grant_revision=1,
             )
             stored = stored.model_copy(update={"window": noted})
         return encode_row(stored), version

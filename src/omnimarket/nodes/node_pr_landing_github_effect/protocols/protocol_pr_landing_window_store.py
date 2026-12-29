@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The conditional store of the window row, its grants and dispatch records (OMN-28609)."""
+"""The conditional store of the window row and dispatch records (OMN-28609)."""
 
 from __future__ import annotations
 
@@ -21,20 +21,17 @@ class ProtocolPrLandingWindowStore(Protocol):
 
     def load(self, key: str) -> ProtocolStoredRow: ...
 
-    def load_prefix(self, prefix: str) -> tuple[str, ...]: ...
-
     def compare_and_set(
         self, key: str, expected_version: int, new_version: int, payload: str
     ) -> bool: ...
 
-    def first_act(
+    def claim_open(
         self,
         record_key: str,
-        won_payload: str,
-        lost_payload: str,
+        record_payload: str,
         key: str,
         expected_version: int,
-        payload: str | None,
+        payload: str,
     ) -> Literal["duplicate", "won", "lost"]: ...
 
     def compare_and_set_guarded(

@@ -19,6 +19,7 @@ class ModelPrLandingWindowMembership(BaseModel):
     dispatch_id: str = Field(min_length=1)
     correlation_id: UUID
     head_sha: str
+    grant_revision: int = Field(gt=0)
     # None until the window row says how it ended. "uncertain" stays unsettled.
     outcome: Literal["merged", "unsent", "refused", "uncertain"] | None = None
     merge_commit_sha: str | None = None
