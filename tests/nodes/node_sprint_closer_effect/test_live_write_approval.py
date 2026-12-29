@@ -56,7 +56,7 @@ class Store:
             raise ConnectionError("no answer")
         if self.document is None:
             return None
-        return {"document": self.document}
+        return {"document": self.document, "revision": 1}
 
     def withdraw(self) -> None:
         self.document = None

@@ -4,11 +4,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import json
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 from omnimarket.models.closer_guard_facts import ModelCloserVerdictCounts
 from omnimarket.models.closer_run_verdict import (
@@ -346,6 +355,157 @@ class EnumLiveWriteRefusal(StrEnum):
     ANOTHER_TICKET = "approval_names_another_ticket"
     NUMBER_ONLY_IN_TEXT = "approval_only_contains_the_number"
     APPROVAL_UNREAD = "approval_unread"
+    NO_CLAIM = "no_claim"
+    CLAIM_NOT_HELD = "claim_not_held"
+    CLAIM_EXPIRED = "claim_expired"
+    REQUEST_ALREADY_SENT = "request_already_sent"
+
+
+class EnumApprovalEntryState(StrEnum):
+    APPROVED = "approved"
+    CLAIMED = "claimed"
+    # Written before the one request leaves; with no answer it stays, and nothing sends or frees it.
+    SENDING = "sending"
+    USED = "used"
+
+
+class EnumClaimRequest(StrEnum):
+    """What became of a claim's one request (OMN-28562)."""
+
+    # The claim ended and it is certain that nothing was sent.
+    NOT_SENT = "not_sent"
+    # Committed to send: the request went out or may have, and no answer is stored.
+    MAYBE_SENT = "maybe_sent"
+    ANSWERED = "answered"
+
+
+class ModelCloseFrozen(BaseModel):
+    """What a claim's one request was decided on, stored with the entry at the send's commit (OMN-28562)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str = Field(min_length=1)
+    ticket_state: str
+    assignee: str
+    verdict_digest: str
+    verdict_home: str
+    evidence_head: str
+    limits_revision: int = Field(ge=1)
+    # The grant is named by the record revision it was claimed on and the claim's write id; it has no id of its own.
+    grant_revision: int = Field(ge=1)
+    claim_write_id: str = Field(min_length=1)
+
+
+class ModelSprintCloserApprovalEntry(BaseModel):
+    """One ticket's grant: until when it holds and, once claimed, the one run that may send its one request."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    state: EnumApprovalEntryState
+    valid_until: AwareDatetime
+    grant_revision: int | None = Field(default=None, ge=1)
+    run_id: str | None = None
+    claim_write_id: str | None = None
+    claimed_at: AwareDatetime | None = None
+    # The revision of the stored limits the claim was taken under, and what its request was decided on.
+    limits_revision: int | None = Field(default=None, ge=1)
+    frozen: ModelCloseFrozen | None = None
+    # None on a claim that has not ended or sent, and on an entry stored before the field existed.
+    request: EnumClaimRequest | None = None
+
+    @model_validator(mode="after")
+    def _a_claim_is_whole(self) -> ModelSprintCloserApprovalEntry:
+        claim = (
+            self.grant_revision,
+            self.run_id,
+            self.claim_write_id,
+            self.claimed_at,
+        )
+        if self.state is EnumApprovalEntryState.APPROVED:
+            facts = (*claim, self.limits_revision, self.frozen, self.request)
+            if any(part is not None for part in facts):
+                raise ValueError("an approved entry holds no claim")
+        elif not all(claim):
+            raise ValueError("a claimed, sending or used entry names its whole claim")
+        return self
+
+    @property
+    def claim_unsent(self) -> bool:
+        """Claimed and certain that no request left: the one entry a run may send for, or end, or free."""
+        return self.state is EnumApprovalEntryState.CLAIMED and self.request in (
+            None,
+            EnumClaimRequest.NOT_SENT,
+        )
+
+
+class ModelCloseClaim(BaseModel):
+    """The claim one run holds: the one ticket it may send one request for, as the store holds it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str = Field(min_length=1)
+    run_id: str = Field(min_length=1)
+    write_id: str = Field(min_length=1)
+    grant_revision: int = Field(ge=1)
+    claimed_at: AwareDatetime
+    valid_until: AwareDatetime
+    limits_revision: int = Field(ge=1)
+
+
+class ModelCloseReport(BaseModel):
+    """What one claimed run did about its ticket, each fact apart."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    requested: bool = False
+    acknowledged: bool = False
+    changed_by_run: bool = False
+    observed_done: bool | None = None
+    unknown_outcome: bool = False
+    # A request went out and its end is not in the store.
+    not_recorded: bool = False
+    detail: str = ""
+
+
+class ModelCloseReady(BaseModel):
+    """A claimed run's answer that its ticket may close. It permits nothing: only the dispatch's own commit does."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ticket_id: str = Field(min_length=1)
+    ticket_state: str
+    # Empty when the ticket is unassigned.
+    assignee: str
+    verdict: ModelCloserVerdictCounts | None = None
+    verdict_home: str = Field(min_length=1)
+    evidence_head: str = ""
+
+
+def _raw(entry: object) -> str:
+    """An entry as stored: 1 and 1.0, or two spellings of one time, are not the same."""
+    return json.dumps(entry, sort_keys=True)
+
+
+def _entry_state(entry: object) -> object:
+    return entry.get("state") if isinstance(entry, Mapping) else None
+
+
+def _kept_as_stored(entry: object) -> str | None:
+    """Why a stored entry may not be replaced or removed; None when it may be.
+
+    A claim in use, or a used one whose request may have been sent: only a used entry that says its request was not
+    sent, or was answered, has ended.
+    """
+    state = _entry_state(entry)
+    if state in ("claimed", "sending"):
+        return "is in use and stands as stored"
+    if (
+        state == "used"
+        and isinstance(entry, Mapping)
+        and entry.get("request") not in ("not_sent", "answered")
+    ):
+        return "may have sent its request and stands as stored"
+    return None
 
 
 class ModelSprintCloserLiveApproval(BaseModel):
@@ -354,6 +514,52 @@ class ModelSprintCloserLiveApproval(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     approved_ticket_ids: tuple[str, ...]
+    entries: dict[str, ModelSprintCloserApprovalEntry] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _a_write_keeps_claims_in_use(cls, data: object, info: ValidationInfo) -> object:
+        """A settings write (OMN-28562): the context holds the stored document, and the raw entries are compared.
+
+        A claimed or sending entry, and a used one whose request may have been sent (maybe_sent, or no request value),
+        stands as stored, byte for byte. A new or changed entry is in state approved and replaces nothing, an approved
+        one or an ended used one. With no stored document in the context nothing is judged.
+        """
+        if not info.context or "live_document" not in info.context:
+            return data
+        if not isinstance(data, Mapping):
+            return data
+        proposed = data.get("entries", {})
+        if not isinstance(proposed, Mapping):
+            return data  # the field's own validation refuses it
+        live = info.context["live_document"]
+        held = live.get("entries") if isinstance(live, Mapping) else None
+        if not isinstance(held, Mapping):
+            held = {}
+        for ticket in sorted({*held, *proposed}):
+            before, after = held.get(ticket), proposed.get(ticket)
+            if ticket in held and ticket in proposed and _raw(before) == _raw(after):
+                continue
+            kept = _kept_as_stored(before) if ticket in held else None
+            if kept is not None:
+                state = _entry_state(before)
+                why = kept
+            elif ticket not in proposed:
+                continue
+            elif _entry_state(after) != "approved":
+                state = _entry_state(after)
+                why = "is written in state approved only"
+            elif ticket in held and _entry_state(before) not in ("approved", "used"):
+                state = _entry_state(before)
+                why = "is replaced only when approved or used"
+            else:
+                continue
+            raise PydanticCustomError(
+                "overlay_write_rule",
+                "entry {ticket} in state {state} {why}",
+                {"ticket": ticket, "state": str(state), "why": why},
+            )
+        return data
 
 
 class ModelLiveApprovalReading(BaseModel):
@@ -363,6 +569,20 @@ class ModelLiveApprovalReading(BaseModel):
 
     approved_ticket_ids: tuple[str, ...] | None = None
     unread_reason: str | None = None
+    # The store's revision of the record that answered, and which store was asked.
+    revision: int | None = None
+    source: str | None = None
+    entries: dict[str, ModelSprintCloserApprovalEntry] = Field(default_factory=dict)
+
+
+class ModelStrictApprovalReadRequest(BaseModel):
+    """One strict read of the approval: the highest revision seen before in the run, which the answer may not go below."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    floor_revision: int | None = Field(default=None, ge=1)
+    # The lane the command read; None leaves the lane to the loader's overlay, an empty one is unread.
+    bus_lane: str | None = None
 
 
 class ModelLiveWriteRequest(BaseModel):
@@ -373,6 +593,7 @@ class ModelLiveWriteRequest(BaseModel):
     dry_run: bool
     ticket_id: str
     approval: ModelLiveApprovalReading | None = None
+    claim_required: bool = False
 
 
 class ModelLiveWriteDecision(BaseModel):
@@ -432,6 +653,10 @@ class ModelTicketOutcome(BaseModel):
         description="Why a live run made no further write for this ticket; None when nothing was refused.",
     )
     write_refusal_detail: str | None = None
+    close_ready: ModelCloseReady | None = None
+    close_report: ModelCloseReport | None = Field(
+        default=None, description="Set for a claimed run only."
+    )
     integration_rows_error: str | None = Field(
         default=None,
         description="Error class of a refused or failed integration-rows read; the verdict rests on the other bases.",
@@ -459,10 +684,23 @@ class ModelSprintCloserPlan(BaseModel):
     activity_timeout_seconds: int = 1200
     activity_max_attempts: int = 3
     retry_initial_seconds: int = 10
+    claim: ModelCloseClaim | None = Field(
+        default=None,
+        description="The one claim a live run sends its one request under.",
+    )
     limits: ModelSprintCloserRunLimits | None = Field(
         default=None,
         description="The stored limits this run read; None before the list activity has read them.",
     )
+
+    @property
+    def unstartable_reason(self) -> str | None:
+        """Why no approval may be spent on a run of this plan; None when one may."""
+        if not any(o.strip() for o in self.owner_assignees):
+            return (
+                "owner_assignees is empty; every ticket would read as a collaborator's"
+            )
+        return None
 
 
 class ModelSprintCloserTicketList(BaseModel):

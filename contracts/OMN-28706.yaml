@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28706
+title: "The close command uses up its approval over the bus when its host has no settings store"
+summary: >-
+  Checks only, written before the build. With no declared store the close command reads the limits and the approval
+  strictly on its own lane and writes the approval over the bus once per step; a reply that is missing, malformed,
+  contradicting or read by a failing reader is an unknown outcome. The checks fail until the build lands. AC3 is open.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28706-claim-over-the-bus
+    statement: The close command claims and ends a stored approval over the bus.
+    acceptance:
+      - id: AC1
+        statement: "AC1: without a declared store the close command reads the limits and the approval by the strict read over its own lane and writes the approval over the bus exactly once per step; a declared store is asked alone, and one that cannot compare and write is refused by name"
+      - id: AC2
+        statement: "AC2: every reply that is missing, malformed, contradicting or read by a failing reader is an unknown outcome: no further write, no ticket request, its own word in the report and a nonzero end"
+evidence_requirements:
+  - kind: tests
+    description: Run the close command's bus claim checks.
+    command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_close_claim_bus_road.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28706-claim-over-the-bus
+    description: The road itself, through the command's real entry with a stand-in broker.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_close_claim_bus_road.py -q --no-cov -n 0 -p no:randomly -k close_claim_over_the_bus
+        cwd: .
+  - id: dod-omn28706-unknown-outcome
+    description: Each reply that cannot be taken ends the run with no further write.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_close_claim_bus_road.py -q --no-cov -n 0 -p no:randomly -k close_claim_unknown_outcome
+        cwd: .
+  - id: dod-omn28706-integration-proof
+    description: Run the bus claim checks at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28706 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_close_claim_bus_road.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
