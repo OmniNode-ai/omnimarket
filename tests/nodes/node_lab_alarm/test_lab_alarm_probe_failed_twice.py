@@ -11,7 +11,6 @@ reads the exposure the contract names, and the CLI verb reaches the handler and 
 
 from __future__ import annotations
 
-import argparse
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -28,6 +27,9 @@ from omnimarket.nodes.node_delegation_bus_probe_judge_effect.handlers.handler_de
 )
 from omnimarket.nodes.node_delegation_bus_probe_judge_effect.models import (
     ModelDelegationBusProbeTerminal,
+)
+from omnimarket.nodes.node_lab_alarm import (
+    runtime_lab_alarm,
 )
 from omnimarket.nodes.node_lab_alarm import (
     runtime_lab_alarm_conditions as conditions,
@@ -52,7 +54,6 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
 )
 from omnimarket.nodes.node_lab_alarm.protocols import ProbeVerdictsUnreadableError
 from omnimarket.nodes.node_lab_alarm.runtime_lab_alarm_conditions import (
-    add_condition_parsers,
     run_probe_failed_twice,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.inmemory_adapters import (
@@ -394,15 +395,18 @@ def test_the_verb_is_schedulable_and_reaches_the_handler(
 def test_the_cli_verb_is_parsed_and_dispatched(
     verb: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    parser = argparse.ArgumentParser()
-    add_condition_parsers(parser.add_subparsers(dest="verb"))
-    args = parser.parse_args([verb])
     called: list[str] = []
+    default_path: list[str] = []
+    overlay = cast(ModelLabAlarmOverlay, object())
+    monkeypatch.setattr(runtime_lab_alarm, "load_overlay", lambda: overlay)
+    monkeypatch.setattr(
+        runtime_lab_alarm, "run", lambda name, *_, **__: default_path.append(name) or 0
+    )
     monkeypatch.setattr(
         conditions,
         "run_probe_failed_twice",
         lambda name, **_: called.append(name) or 0,
     )
-    overlay = cast(ModelLabAlarmOverlay, object())
-    assert conditions.run_condition_verb(args.verb, args.fault, overlay=overlay) == 0
+    assert runtime_lab_alarm.main([verb]) == 0
+    assert default_path == []
     assert called == [verb]
