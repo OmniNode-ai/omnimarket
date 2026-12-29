@@ -20,8 +20,14 @@ from omnibase_core.container import ModelONEXContainer
 from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 
 from omnimarket.enums.enum_lane_open_claim import (
-    EnumLaneAdmission,
-    EnumLaneRowKind,
+    EnumLaneAction,
+    EnumLanePlanAction,
+    EnumLanePrepared,
+    EnumLanePrior,
+    EnumLaneRead,
+    EnumLaneReason,
+    EnumLaneSetting,
+    EnumLaneStorage,
 )
 from omnimarket.events.model_ledger_row_event import work_ledger_row_id
 from omnimarket.handlers import ledger_row_grammar as grammar
@@ -39,9 +45,21 @@ from omnimarket.handlers.relay_admission import (
     relay_rows,
 )
 from omnimarket.models.model_lane_open_claim import (
-    ModelLaneAdmissionFacts,
+    ModelLaneCheck,
+    ModelLaneCheckOutcome,
+    ModelLaneClose,
+    ModelLaneCompletion,
+    ModelLaneHistoryFact,
+    ModelLaneLedgerRow,
+    ModelLaneOpenClaimCompletionComputeRequest,
     ModelLaneOpenClaimComputeRequest,
-    ModelLaneRow,
+    ModelLaneOpenClaimHistoryComputeRequest,
+    ModelLaneOpenClaimPlanComputeRequest,
+    ModelLaneOrder,
+    ModelLanePlan,
+    ModelLanePrepared,
+    ModelLaneResolution,
+    ModelLaneStoredRow,
 )
 from omnimarket.models.model_ledger_fixture_row_policy import (
     ModelLedgerFixtureRowPolicy,
@@ -90,7 +108,12 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store 
 from omnimarket.nodes.node_work_ledger_append_effect.writer_principals import (
     WriterPrincipals,
 )
-from omnimarket.protocols.protocol_lane_open_claim import ProtocolLaneOpenClaim
+from omnimarket.protocols.protocol_lane_open_claim import (
+    ProtocolLaneOpenClaim,
+    ProtocolLaneOpenClaimCompletion,
+    ProtocolLaneOpenClaimHistory,
+    ProtocolLaneOpenClaimPlan,
+)
 from omnimarket.protocols.protocol_relay_admission import ProtocolRelayAdmission
 from omnimarket.protocols.protocol_work_ledger_judge_acceptance import (
     ProtocolJudgeAcceptanceRecorder,
@@ -170,10 +193,16 @@ def _via_stamped(text: str, cell: str, via_cell: str) -> str:
 
 # A Protocol is the container's service key; it is never instantiated here.
 LANE_OPEN_CLAIM_PROTOCOL: type[Any] = ProtocolLaneOpenClaim
-_LANE_RUNNER_ACTOR = "script:onex-remote-lane"
-_CLOUD_PLACE = "cloud"
-_REFUSE = "refuse"
+# The service key of each operation the decision node's contract routes.
+_LANE_OPEN_SERVICES: dict[str, type[Any]] = {
+    "admit": LANE_OPEN_CLAIM_PROTOCOL,
+    "plan_lane_checks": ProtocolLaneOpenClaimPlan,
+    "prepare_lane_history": ProtocolLaneOpenClaimHistory,
+    "complete_lane_admission": ProtocolLaneOpenClaimCompletion,
+}
 _DECISION_NODE = "node_lane_open_claim_compute"
+# The reasons of a bypass that an accepted answer states: nothing was judged.
+_NOT_JUDGED = (EnumLaneReason.SETTING_UNREAD, EnumLaneReason.NOT_JUDGED_HERE)
 
 
 def _stored_lane_open_claims() -> str | None:
@@ -182,20 +211,65 @@ def _stored_lane_open_claims() -> str | None:
 
 
 def _lane_open_claim_container() -> ModelONEXContainer:
-    """A container holding the one-open-claim decision, the handler its own node's contract names."""
+    """A container holding the one-open-claim decisions, the handlers their own node's contract names."""
     declared = yaml.safe_load(
         resources.files(f"omnimarket.nodes.{_DECISION_NODE}")
         .joinpath("contract.yaml")
         .read_text()
-    )["handler"]
-    handler = getattr(importlib.import_module(declared["module"]), declared["class"])
+    )["handler_routing"]["handlers"]
     container = ModelONEXContainer()
-    run_coro_sync(
-        container.service_registry.register_instance(
-            interface=LANE_OPEN_CLAIM_PROTOCOL, instance=handler()
+    for entry in declared:
+        handler = getattr(
+            importlib.import_module(entry["handler"]["module"]),
+            entry["handler"]["name"],
         )
-    )
+        run_coro_sync(
+            container.service_registry.register_instance(
+                interface=_LANE_OPEN_SERVICES[entry["operation"]], instance=handler()
+            )
+        )
     return container
+
+
+def _lane_row(row_id: int, row: grammar.Row | None) -> ModelLaneLedgerRow:
+    """The values of one parsed row as the decisions take them; a value the row does not carry is empty."""
+    return ModelLaneLedgerRow(
+        row_id=row_id,
+        row_type="" if row is None else row.row_type,
+        lane="" if row is None else row.token("lane") or "",
+        stamp="" if row is None else row.stamp,
+        run="" if row is None else row.value("run") or "",
+        actor="" if row is None else row.value("actor") or "",
+        host="" if row is None else row.value("host") or "",
+        parent_ticket="" if row is None else row.value("parent_ticket") or "",
+    )
+
+
+def _resolution(
+    order: ModelLaneOrder,
+    parsed: dict[int, grammar.Row | None],
+    lane: str,
+) -> ModelLaneResolution:
+    """Which CLAIM each closing row of ``order`` closes, as the existing resolver of the ledger says."""
+    resolver = grammar.ClaimIndex()
+    claim_ids: dict[int, int] = {}
+    closes: list[ModelLaneClose] = []
+    for row_id in order.row_ids:
+        row = parsed[row_id]
+        if row is None or row.token("lane") != lane:
+            continue
+        if row.row_type == "CLAIM":
+            resolver.fold(row)
+            claim_ids[id(row)] = row_id
+        elif row.row_type == "TERMINAL":
+            target = resolver.closed_by(row)
+            closes.append(
+                ModelLaneClose(
+                    closing_row_id=row_id,
+                    claim_row_id=None if target is None else claim_ids[id(target)],
+                )
+            )
+    return ModelLaneResolution(row_ids=order.row_ids, closes=tuple(closes))
 
 
 class HandlerWorkLedgerAppendEffect:
@@ -324,124 +398,173 @@ class HandlerWorkLedgerAppendEffect:
         self._container = container
         self._lane_open_setting = setting
 
-    def _lane_open_asked(self) -> bool:
-        """True when the setting says refuse; ``off`` and no value change nothing."""
-        return self._lane_open_setting() == _REFUSE
-
-    def _new_runner_claim(self, block: list[str]) -> grammar.Row | None:
-        """The row of ``block`` when it is a CLAIM the one-open-claim rule is asked about, else None."""
-        row = grammar.parse_row(block[0])
-        if row is None or row.row_type != "CLAIM":
-            return None
-        host = row.value("host")
-        if (
-            row.value("actor") != _LANE_RUNNER_ACTOR
-            or not row.value("run")
-            or not row.token("lane")
-            or host is None
-            or host.split(":")[0] == _CLOUD_PLACE
-            or row.value("parent_ticket")
-        ):
-            return None
-        return row
-
-    def _lane_open_refusal(self, stamped_rows: str, cell: str) -> str | None:
-        """The refusal ``lane-open`` for the first asked CLAIM of the request that the node refuses.
-
-        Called under the append step's lock. The rows of the request are judged in order, each with
-        the earlier ones standing after the stored history. The setting is read only when the request
-        holds a CLAIM the rule is asked about."""
-        blocks = _request_blocks(stamped_rows, cell)
-        if not any(self._new_runner_claim(block) for block in blocks):
-            return None
-        if not self._lane_open_asked():
-            return None
-        for index, block in enumerate(blocks):
-            asked = self._new_runner_claim(block)
-            if asked is None:
-                continue
-            lane = asked.token("lane") or ""
-            earlier = tuple(b[0] for b in blocks[:index])
-            refusal = self._judge_lane(lane, asked.value("run") or "", earlier)
-            if refusal is not None:
-                return refusal
-        return None
-
-    def _judge_lane(
-        self, lane: str, asked_run: str, earlier: tuple[str, ...]
-    ) -> str | None:
-        claims: dict[int, grammar.Row] = {}
-        rows: list[ModelLaneRow] = []
-        history_read = True
-        try:
-            lines = tuple(self._require_bus_store().lane_rows((lane,)).splitlines())
-        except LedgerStoreUnavailableError:
-            # The database did not answer: the request gets the retry receipt and nothing is written.
-            raise
-        except Exception:
-            logger.exception("work-ledger lane=%s: its history could not be read", lane)
-            lines, history_read = (), False
-        resolver = grammar.ClaimIndex()
-        positions: dict[int, int] = {}
-        for position, line in enumerate((*lines, *earlier), start=1):
-            row = grammar.parse_row(line)
-            if row is None or row.token("lane") != lane:
-                continue
-            closed: int | None = None
-            if row.row_type == "CLAIM":
-                kind = EnumLaneRowKind.CLAIM
-                resolver.fold(row)
-                positions[id(row)] = position
-                claims[position] = row
-            elif row.row_type == "TERMINAL":
-                kind = EnumLaneRowKind.CLOSING
-                target = resolver.closed_by(row)
-                closed = None if target is None else positions[id(target)]
-            else:
-                continue
-            rows.append(
-                ModelLaneRow(
-                    position=position,
-                    kind=kind,
-                    stamp=row.stamp,
-                    run=row.value("run") or "",
-                    is_runner=row.value("actor") == _LANE_RUNNER_ACTOR,
-                    is_child=bool(row.value("parent_ticket")),
-                    closed_position=closed,
-                )
-            )
+    def _lane_open_service(self, key: type[Any]) -> Any:
         if self._container is None:
             self._container = _lane_open_claim_container()
-        decision: ProtocolLaneOpenClaim = self._container.get_service(
-            LANE_OPEN_CLAIM_PROTOCOL
+        return self._container.get_service(key)
+
+    def _lane_open_plan(
+        self,
+        rows: tuple[ModelLaneLedgerRow, ...],
+        setting: EnumLaneSetting,
+        storage: EnumLaneStorage,
+        prior: EnumLanePrior,
+    ) -> ModelLanePlan:
+        planner: ProtocolLaneOpenClaimPlan = self._lane_open_service(
+            ProtocolLaneOpenClaimPlan
         )
-        answer = decision.handle(
-            ModelLaneOpenClaimComputeRequest(
-                facts=ModelLaneAdmissionFacts(
-                    rows=tuple(rows), asked_run=asked_run, history_read=history_read
+        return planner.handle(
+            ModelLaneOpenClaimPlanComputeRequest(
+                rows=rows, setting=setting, storage=storage, prior=prior
+            )
+        ).plan_lane_checks
+
+    def _read_lane_setting(self) -> EnumLaneSetting:
+        try:
+            value = self._lane_open_setting()
+        except NodeOverlayError as exc:
+            logger.warning("work-ledger: lane_open_claims could not be read: %s", exc)
+            return EnumLaneSetting.UNREAD
+        return EnumLaneSetting.ABSENT if value is None else EnumLaneSetting(value)
+
+    def _lane_open(
+        self,
+        stamped_rows: str,
+        cell: str,
+        storage: EnumLaneStorage,
+        refused: str | None,
+    ) -> tuple[str | None, str]:
+        """The refusal of the request, or None, and what an accepted answer adds (OMN-28694).
+
+        Called under the append step's lock. ``refused`` is what the step's judge already answered.
+        Every choice is a decision of the node; this reads, resolves and forwards."""
+        parsed: dict[int, grammar.Row | None] = {
+            index: grammar.parse_row(block[0])
+            for index, block in enumerate(_request_blocks(stamped_rows, cell))
+        }
+        rows = tuple(_lane_row(row_id, row) for row_id, row in parsed.items())
+        # The container is not built for a request with no CLAIM: building it opens a socket.
+        if not any(row.row_type == "CLAIM" for row in rows):
+            return refused, ""
+        prior = EnumLanePrior.NONE if refused is None else EnumLanePrior.REFUSED
+        plan = self._lane_open_plan(rows, EnumLaneSetting.NOT_READ, storage, prior)
+        if plan.action is EnumLanePlanAction.READ_SETTING:
+            plan = self._lane_open_plan(rows, self._read_lane_setting(), storage, prior)
+        if plan.action is EnumLanePlanAction.BYPASS:
+            return refused, plan.reason.value if plan.reason in _NOT_JUDGED else ""
+        if plan.action is not EnumLanePlanAction.CHECK:
+            # The plan keeps the answer the step already has.
+            return refused, ""
+        return self._judge_lanes(plan.checks, parsed, rows), ""
+
+    def _judge_lanes(
+        self,
+        checks: tuple[ModelLaneCheck, ...],
+        parsed: dict[int, grammar.Row | None],
+        rows: tuple[ModelLaneLedgerRow, ...],
+    ) -> str | None:
+        """Ask for each planned check until the completion decision needs no further read."""
+        known: dict[int, ModelLaneLedgerRow] = {row.row_id: row for row in rows}
+        outcomes: list[ModelLaneCheckOutcome] = []
+        unavailable: LedgerStoreUnavailableError | None = None
+        done: ModelLaneCompletion | None = None
+        for check in checks:
+            facts: tuple[ModelLaneHistoryFact, ...] = ()
+            read = EnumLaneRead.READ
+            try:
+                facts = self._require_bus_store().lane_history((check.lane,))
+            except LedgerStoreConnectionLostError:
+                # The step runs again from its lookup on a new connection.
+                raise
+            except LedgerStoreUnavailableError as exc:
+                unavailable, read = exc, EnumLaneRead.UNAVAILABLE
+            except ValueError:
+                logger.exception(
+                    "work-ledger lane=%s: its history could not be read", check.lane
+                )
+                read = EnumLaneRead.FAILED
+            stored: list[ModelLaneStoredRow] = []
+            for fact in facts:
+                row_id = len(known)
+                parsed[row_id] = grammar.parse_row(fact.text.split("\n", 1)[0])
+                known[row_id] = _lane_row(row_id, parsed[row_id])
+                stored.append(ModelLaneStoredRow(fact=fact, row=known[row_id]))
+            earlier = tuple(known[row_id] for row_id in check.earlier_row_ids)
+            prepared = self._prepare_lane(check, tuple(stored), earlier, read, ())
+            if prepared.state is EnumLanePrepared.RESOLVE:
+                resolved = tuple(
+                    _resolution(order, parsed, check.lane) for order in prepared.orders
+                )
+                prepared = self._prepare_lane(
+                    check, tuple(stored), earlier, read, resolved
+                )
+            decision: ProtocolLaneOpenClaim = self._lane_open_service(
+                LANE_OPEN_CLAIM_PROTOCOL
+            )
+            outcomes.append(
+                ModelLaneCheckOutcome(
+                    lane=check.lane,
+                    asked_run=check.asked_run,
+                    state=prepared.state,
+                    orders=prepared.orders,
+                    answers=tuple(
+                        decision.handle(
+                            ModelLaneOpenClaimComputeRequest(facts=admission)
+                        ).admit
+                        for admission in prepared.admissions
+                    ),
                 )
             )
-        ).admit
-        if answer.verdict is EnumLaneAdmission.ACCEPT:
+            completion: ProtocolLaneOpenClaimCompletion = self._lane_open_service(
+                ProtocolLaneOpenClaimCompletion
+            )
+            done = completion.handle(
+                ModelLaneOpenClaimCompletionComputeRequest(
+                    planned=len(checks),
+                    outcomes=tuple(outcomes),
+                    rows=tuple(known.values()),
+                )
+            ).complete_lane_admission
+            if done.action is not EnumLaneAction.READ_NEXT:
+                break
+        if done is None or done.action is EnumLaneAction.ACCEPT:
             return None
-        if not history_read:
-            return f"lane-open-unread: the history of lane={lane} could not be read; nothing was written"
-        unnamed = dict(claims)
-        named: list[str] = []
-        for run in reversed(answer.outstanding_runs):
-            for position in sorted(unnamed, reverse=True):
-                claim = unnamed[position]
-                if (claim.value("run") or "") == run:
-                    del unnamed[position]
-                    named.append(
-                        f"run={run} host={claim.value('host')} at={claim.stamp}"
-                    )
-                    break
+        if done.action is EnumLaneAction.RETRY and unavailable is not None:
+            # The step's own handling of an unavailable database answers it.
+            raise unavailable
+        if done.reason is EnumLaneReason.HISTORY_UNREAD:
+            return f"lane-open-unread: the history of lane={done.lane} could not be read; nothing was written"
+        named = "; ".join(
+            f"run={claim.run} host={claim.host} at={claim.stamp}"
+            for claim in done.claims
+        )
         # The receipt keeps the end of a long message, so the word and the lane stand last.
         return (
-            f"{'; '.join(reversed(named))} are open; lane-open: lane={lane} has "
-            f"{len(answer.outstanding_runs)} open runner CLAIM(s); nothing was written"
+            (f"{named} are open; " if named else "")
+            + f"lane-open: lane={done.lane} has {done.open_count} open runner CLAIM(s); nothing was written"
         )
+
+    def _prepare_lane(
+        self,
+        check: ModelLaneCheck,
+        stored: tuple[ModelLaneStoredRow, ...],
+        earlier: tuple[ModelLaneLedgerRow, ...],
+        read: EnumLaneRead,
+        resolved: tuple[ModelLaneResolution, ...],
+    ) -> ModelLanePrepared:
+        history: ProtocolLaneOpenClaimHistory = self._lane_open_service(
+            ProtocolLaneOpenClaimHistory
+        )
+        return history.handle(
+            ModelLaneOpenClaimHistoryComputeRequest(
+                stored=stored,
+                earlier=earlier,
+                lane=check.lane,
+                asked_run=check.asked_run,
+                read=read,
+                resolved=resolved,
+            )
+        ).prepare_lane_history
 
     def handle(
         self,
@@ -688,13 +811,6 @@ class HandlerWorkLedgerAppendEffect:
                 for held in held_rows:
                     self._hand_on(held)
             return answer
-        except NodeOverlayError as exc:
-            return receipt(
-                EnumWorkLedgerAppendStatus.RETRY,
-                75,
-                f"lane-open-unread: the setting lane_open_claims could not be read ({exc}); "
-                "nothing was written, send the same command again",
-            )
         except LedgerLockTimeoutError as exc:
             return receipt(EnumWorkLedgerAppendStatus.ERROR, 75, str(exc))
         except LedgerStoreUnavailableError as exc:
@@ -709,7 +825,8 @@ class HandlerWorkLedgerAppendEffect:
     def _recipient_rows(self, mode: EnumLedgerAppendMode, lanes: Sequence[str]) -> str:
         """The rows that say whether ``lanes`` have ended, from wherever this serve judges."""
         if mode is EnumLedgerAppendMode.BUS:
-            return self._require_bus_store().lane_rows(lanes)
+            history = self._require_bus_store().lane_history(lanes)
+            return "".join(row.text + "\n" for row in history)
         return self._require_reader().read_text()
 
     def _append_locked(
@@ -757,19 +874,11 @@ class HandlerWorkLedgerAppendEffect:
                 )
         if recipients.refusal is not None:
             return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, recipients.refusal)
-        if (
-            any(
-                self._new_runner_claim(block) is not None
-                for block in _request_blocks(stamped_rows, cell)
-            )
-            and self._lane_open_asked()
-        ):
-            return receipt(
-                EnumWorkLedgerAppendStatus.REFUSED,
-                65,
-                "lane-open-unread: the file path holds no database lock, so no new CLAIM of the lane "
-                "runner is taken while lane_open_claims is refuse; nothing was written",
-            )
+        lane_open, not_judged = self._lane_open(
+            stamped_rows, cell, EnumLaneStorage.FILE, None
+        )
+        if lane_open is not None:
+            return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, lane_open)
         for attempt in range(3):
             result = self._require_runner().append(stamped_rows)
             if result.exit_code != 75 or attempt == 2:
@@ -781,7 +890,9 @@ class HandlerWorkLedgerAppendEffect:
             # A non-zero exit after the rows landed (the stranded-clone signal, 78)
             # still appended them: the receipt says accepted and carries the text.
             self._record_acceptance(request, stamped_rows, cell)
-            message = "\n".join(part for part in (tail, recipients.note) if part)
+            message = "\n".join(
+                part for part in (tail, recipients.note, not_judged) if part
+            )
             return receipt(EnumWorkLedgerAppendStatus.ACCEPTED, 0, message, landed)
         status = (
             EnumWorkLedgerAppendStatus.REFUSED
@@ -940,18 +1051,18 @@ class HandlerWorkLedgerAppendEffect:
             stage("judge"),
         ):
             refusal = judge.refusal(stamped_rows)
+        refusal, not_judged = self._lane_open(
+            stamped_rows, cell, EnumLaneStorage.DATABASE, refusal
+        )
         if refusal is not None:
             return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, refusal)
-        lane_open = self._lane_open_refusal(stamped_rows, cell)
-        if lane_open is not None:
-            return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, lane_open)
         landed = store.append(request.request_id, len(rows), stamped_rows)
         self._record_bus_acceptance(request, stamped_rows, cell, landed)
         held_rows.append(landed)
         return receipt(
             EnumWorkLedgerAppendStatus.ACCEPTED,
             0,
-            recipients.note,
+            "\n".join(part for part in (recipients.note, not_judged) if part),
             seq=landed.ledger_seqs[0],
         )
 

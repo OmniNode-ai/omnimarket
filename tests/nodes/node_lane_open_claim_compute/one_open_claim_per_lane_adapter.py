@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The two places the builder of OMN-28694 wires into the checks: nothing else here states a behaviour.
+"""The places the builder of OMN-28694 wires into the checks: nothing else here states a behaviour.
 
 ``decide`` asks the node's handler. ``apply_setting`` hands the serve the value of ``lane_open_claims``
 (``off``, ``refuse``, or ``None`` for an absent setting).
@@ -44,3 +44,35 @@ def apply_setting(serve: Any, lane_open_claims: str | None) -> None:
     if bind is not None:
         local = importlib.import_module(_HANDLER)
         bind(local._lane_open_claim_container(), lambda: lane_open_claims)
+
+
+def apply_unreadable_setting(serve: Any) -> None:
+    """Give the serve a setting that cannot be read."""
+    errors = importlib.import_module("omnimarket.handlers.overlay_store.overlay_errors")
+
+    def unreadable() -> str | None:
+        raise errors.NodeOverlayError("work_ledger_serve_mode: unreadable")
+
+    local = importlib.import_module(_HANDLER)
+    serve.bind_lane_open_claim(local._lane_open_claim_container(), unreadable)
+
+
+def count_setting_reads(serve: Any, lane_open_claims: str | None) -> list[None]:
+    """As ``apply_setting``; the returned list grows by one at each read of the setting."""
+    reads: list[None] = []
+
+    def counted() -> str | None:
+        reads.append(None)
+        return lane_open_claims
+
+    local = importlib.import_module(_HANDLER)
+    serve.bind_lane_open_claim(local._lane_open_claim_container(), counted)
+    return reads
+
+
+def replace_history_reads(monkeypatch: Any, store: Any, read: Any) -> None:
+    """Intercept the shared store read with ``read(lane, original)``."""
+    history = store.lane_history
+    monkeypatch.setattr(
+        store, "lane_history", lambda lanes: read(lanes[0], lambda: history(lanes))
+    )

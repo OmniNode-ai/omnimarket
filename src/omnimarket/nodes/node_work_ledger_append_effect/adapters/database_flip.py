@@ -61,6 +61,7 @@ from omnimarket.handlers.node_overlay_reader import (
     load_structured_overlay,
 )
 from omnimarket.handlers.work_ledger_fold import fold_row
+from omnimarket.models.model_lane_open_claim import ModelLaneHistoryFact
 from omnimarket.models.model_work_ledger_fold_request import ModelWorkLedgerFoldRequest
 from omnimarket.models.overlay_documents.model_work_ledger_serve_mode_overlay import (
     ModelWorkLedgerServeModeOverlay,
@@ -553,17 +554,18 @@ class PostgresLedgerStore:
             seqs.append(seq)
         return seqs
 
-    def lane_rows(self, lanes: Sequence[str]) -> str:
-        """The CLAIM and TERMINAL rows of ``lanes`` in sequence order, rows the projection wrote included."""
+    def lane_history(self, lanes: Sequence[str]) -> tuple[ModelLaneHistoryFact, ...]:
+        """Read whole CLAIM and TERMINAL rows with their stored ordering keys."""
         records = self._read(
             "history",
-            f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 "
-            "AND row_type IN ('CLAIM', 'TERMINAL') AND row_lane = ANY($2::text[]) "
+            f"SELECT raw_row AS text, ledger_seq, row_ts AS db_time FROM {self._rows} "
+            "WHERE ledger_id = $1 AND row_type IN ('CLAIM', 'TERMINAL') "
+            "AND row_lane = ANY($2::text[]) "
             "ORDER BY ledger_seq NULLS FIRST, row_ts",
             self._ledger_id,
             list(lanes),
         )
-        return "".join(r["raw_row"] + "\n" for r in records)
+        return tuple(ModelLaneHistoryFact(**record) for record in records)
 
     def holds_cell(self, cell: str) -> bool:
         """True when one of the last ``REQUEST_LOOKUP_ROWS`` rows carries ``cell`` as a whole pipe cell."""

@@ -8,7 +8,7 @@ runtime_profiles: []
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: {major: 1, minor: 0, patch: 0}
 description: >-
-  Says whether a new CLAIM of one lane name may be written, from the lane's stored CLAIM and closing rows. Pure.
+  Says whether a new CLAIM of one lane name may be written, from the lane's stored CLAIM and closing rows, and what the append step does around that question. Pure.
 
 input_model:
   name: ModelLaneOpenClaimComputeRequest
@@ -23,6 +23,34 @@ handler:
   class: HandlerLaneOpenClaimCompute
   input_model: omnimarket.models.model_lane_open_claim.ModelLaneOpenClaimComputeRequest
   output_model: omnimarket.models.model_lane_open_claim.ModelLaneOpenClaimComputeResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_lane_open_claim_compute.handlers.handler_lane_open_claim_compute:HandlerLaneOpenClaimCompute
+  handlers:
+    - operation: admit
+      handler:
+        name: HandlerLaneOpenClaimCompute
+        module: omnimarket.nodes.node_lane_open_claim_compute.handlers.handler_lane_open_claim_compute
+      input_model: omnimarket.models.model_lane_open_claim.ModelLaneOpenClaimComputeRequest
+      output_model: omnimarket.models.model_lane_open_claim.ModelLaneOpenClaimComputeResult
+    - operation: plan_lane_checks
+      handler:
+        name: HandlerLaneOpenClaimPlanCompute
+        module: omnimarket.nodes.node_lane_open_claim_compute.handlers.handler_lane_open_claim_plan_compute
+      input_model: omnimarket.models.model_lane_open_claim.ModelLaneOpenClaimPlanComputeRequest
+      output_model: omnimarket.models.model_lane_open_claim.ModelLaneOpenClaimPlanComputeResult
+    - operation: prepare_lane_history
+      handler:
+        name: HandlerLaneOpenClaimHistoryCompute
+        module: omnimarket.nodes.node_lane_open_claim_compute.handlers.handler_lane_open_claim_history_compute
+      input_model: omnimarket.models.model_lane_open_claim.ModelLaneOpenClaimHistoryComputeRequest
+      output_model: omnimarket.models.model_lane_open_claim.ModelLaneOpenClaimHistoryComputeResult
+    - operation: complete_lane_admission
+      handler:
+        name: HandlerLaneOpenClaimCompletionCompute
+        module: omnimarket.nodes.node_lane_open_claim_compute.handlers.handler_lane_open_claim_completion_compute
+      input_model: omnimarket.models.model_lane_open_claim.ModelLaneOpenClaimCompletionComputeRequest
+      output_model: omnimarket.models.model_lane_open_claim.ModelLaneOpenClaimCompletionComputeResult
 event_bus:
   subscribe_topics: []
   publish_topics: []

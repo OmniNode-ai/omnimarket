@@ -33,6 +33,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store 
 from tests.nodes.node_lane_open_claim_compute.one_open_claim_per_lane_adapter import (
     apply_setting,
     decide,
+    replace_history_reads,
 )
 from tests.nodes.node_lane_open_claim_compute.one_open_claim_per_lane_rows import (
     claim_fact,
@@ -237,10 +238,10 @@ def test_one_open_claim_per_lane_cases_a_history_that_cannot_be_read_admits_noth
     ledger, lane = serves(), new_lane()
     store = ledger.stores[0]
 
-    def broken(asked: Any) -> str:
+    def broken(lane: str, original: Any) -> Any:
         raise error("no history")
 
-    monkeypatch.setattr(store, "lane_rows", broken)
+    replace_history_reads(monkeypatch, store, broken)
     answer = ledger.send(claim_row(lane, "rlane-a-1", "2026-12-01T10:00:00Z"))
     if error is ValueError:
         assert answer.status == "refused", (answer.status, answer.message)
@@ -256,10 +257,10 @@ def test_one_open_claim_per_lane_cases_off_reads_no_history(
 ) -> None:
     ledger, lane = serves("off"), new_lane()
 
-    def unwanted(asked: Any) -> str:
+    def unwanted(asked: str, original: Any) -> Any:
         raise AssertionError("the history was read with the setting off")
 
-    monkeypatch.setattr(ledger.stores[0], "lane_rows", unwanted)
+    replace_history_reads(monkeypatch, ledger.stores[0], unwanted)
     answer = ledger.send(claim_row(lane, "rlane-a-1", "2026-12-01T10:00:00Z"))
     assert answer.status == "accepted", answer.message
 
@@ -290,11 +291,9 @@ class _FileJudge:
         return self.text
 
 
-@pytest.mark.parametrize(
-    ("setting", "status"), [(None, "accepted"), ("refuse", "refused")]
-)
-def test_one_open_claim_per_lane_cases_the_file_path_takes_no_new_claim(
-    setting: str | None, status: str
+@pytest.mark.parametrize("setting", [None, "refuse"])
+def test_one_open_claim_per_lane_cases_the_file_path_cannot_judge(
+    setting: str | None,
 ) -> None:
     ledger = _FileJudge()
     handler = HandlerWorkLedgerAppendEffect(
@@ -314,10 +313,10 @@ def test_one_open_claim_per_lane_cases_the_file_path_takes_no_new_claim(
         requested_at="2026-12-01T10:00:00Z",
     )
     answer = handler.handle(request, writer_principal="developer")
-    assert answer.status == status, answer.message
-    assert ("rlane-a-1" in ledger.text) is (status == "accepted")
+    assert answer.status == "accepted", answer.message
+    assert "rlane-a-1" in ledger.text
     if setting == "refuse":
-        assert "lane-open-unread" in answer.message
+        assert "not-judged-here" in answer.message
 
 
 @pytest.mark.parametrize(
@@ -340,7 +339,7 @@ def test_one_open_claim_per_lane_cases_an_unbound_serve_reads_the_stored_value(
     assert second.status == status, second.message
 
 
-def test_one_open_claim_per_lane_cases_an_unreadable_setting_admits_no_new_claim(
+def test_one_open_claim_per_lane_cases_an_unreadable_setting_turns_nothing_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def broken(*_: Any) -> Any:
@@ -352,9 +351,9 @@ def test_one_open_claim_per_lane_cases_an_unreadable_setting_admits_no_new_claim
     handler.bind_bus(store, InMemoryBusLedgerJudge(), None)
     lane = new_lane()
     answer = _send(handler, claim_row(lane, "rlane-a-1", "2026-12-01T10:00:00Z"))
-    assert answer.status == "retry", (answer.status, answer.message)
-    assert "lane-open-unread" in answer.message
-    assert lane not in store.text()
+    assert answer.status == "accepted", (answer.status, answer.message)
+    assert "setting-unread" in answer.message
+    assert lane in store.text()
 
 
 def test_one_open_claim_per_lane_cases_setting_takes_only_off_and_refuse() -> None:

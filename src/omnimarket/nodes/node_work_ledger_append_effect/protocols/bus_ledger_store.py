@@ -9,6 +9,7 @@ from contextlib import AbstractContextManager
 from typing import Protocol
 from uuid import UUID
 
+from omnimarket.models.model_lane_open_claim import ModelLaneHistoryFact
 from omnimarket.models.work_ledger_append import ModelBusAppend
 
 
@@ -48,11 +49,13 @@ class ProtocolBusLedgerStore(Protocol):
         """Every row the store holds, in sequence order, as ledger text."""
         ...
 
-    def lane_rows(self, lanes: Sequence[str]) -> str:
-        """The CLAIM and TERMINAL rows of ``lanes``, as ledger text (OMN-21090).
+    def lane_history(self, lanes: Sequence[str]) -> tuple[ModelLaneHistoryFact, ...]:
+        """Read whole CLAIM and TERMINAL rows for the lanes, without a window.
 
-        In the store's sequence order, the whole history and never a window: a later row is one the store
-        took later, and a row with no sequence stands before the numbered ones (OMN-28694)."""
+        Rows without a sequence come first in database time order, then numbered
+        rows in sequence order. An invalid record raises ValueError. A database
+        that cannot answer raises LedgerStoreUnavailableError.
+        """
         ...
 
     def holds_cell(self, cell: str) -> bool:

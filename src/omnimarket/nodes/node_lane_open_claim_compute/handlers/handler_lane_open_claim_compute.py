@@ -64,13 +64,15 @@ def admit(
     itself is a REFUSE as well: asking again gives no right to start.
 
     outstanding_runs lists the run of each outstanding CLAIM, one entry per
-    CLAIM, in order of position, the earliest first. When history_read is
-    false it is empty.
+    CLAIM, in order of position, the earliest first. outstanding_positions
+    lists the position of each of those CLAIMs, in the same order. When
+    history_read is false both are empty.
     """
     if not facts.history_read:
         return ModelLaneAdmissionResult(
             verdict=EnumLaneAdmission.REFUSE,
             outstanding_runs=(),
+            outstanding_positions=(),
         )
 
     closing_rows = [row for row in facts.rows if row.kind == EnumLaneRowKind.CLOSING]
@@ -95,4 +97,5 @@ def admit(
             EnumLaneAdmission.ACCEPT if not outstanding else EnumLaneAdmission.REFUSE
         ),
         outstanding_runs=tuple(row.run for row in outstanding),
+        outstanding_positions=tuple(row.position for row in outstanding),
     )

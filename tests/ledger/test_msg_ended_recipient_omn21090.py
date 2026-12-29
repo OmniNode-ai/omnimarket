@@ -16,6 +16,7 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.models.model_lane_open_claim import ModelLaneHistoryFact
 from omnimarket.models.work_ledger_append import (
     EnumLedgerAppendMode,
     EnumWorkLedgerAppendStatus,
@@ -58,7 +59,7 @@ _HISTORY = (
 
 
 class _UnreadableStore(InMemoryBusLedgerStore):
-    def lane_rows(self, lanes: Sequence[str]) -> str:
+    def lane_history(self, lanes: Sequence[str]) -> tuple[ModelLaneHistoryFact, ...]:
         raise RuntimeError("read is down")
 
 
@@ -267,8 +268,8 @@ class _DatabaseReads(InMemoryBusLedgerStore):
             connect=_Table().connect,
         )
 
-    def lane_rows(self, lanes: Sequence[str]) -> str:
-        return self.database.lane_rows(lanes)
+    def lane_history(self, lanes: Sequence[str]) -> tuple[ModelLaneHistoryFact, ...]:
+        return self.database.lane_history(lanes)
 
 
 @pytest.mark.parametrize(

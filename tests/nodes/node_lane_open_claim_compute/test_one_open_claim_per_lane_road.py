@@ -29,6 +29,11 @@ from omnimarket.models.work_ledger_append import (
     EnumLedgerAppendMode,
     ModelWorkLedgerAppendRequest,
 )
+from omnimarket.nodes.node_lane_open_claim_compute.handlers import (
+    HandlerLaneOpenClaimCompletionCompute,
+    HandlerLaneOpenClaimHistoryCompute,
+    HandlerLaneOpenClaimPlanCompute,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.adapters import (
     InMemoryBusLedgerJudge,
     InMemoryBusLedgerStore,
@@ -56,6 +61,11 @@ from omnimarket.nodes.node_work_ledger_runtime_append_effect.handlers.handler_wo
 from omnimarket.nodes.node_work_ledger_runtime_append_effect.protocols.protocol_runtime_ledger_appender import (
     ProtocolRuntimeLedgerAppender,
     ProtocolRuntimeWriterPrincipal,
+)
+from omnimarket.protocols.protocol_lane_open_claim import (
+    ProtocolLaneOpenClaimCompletion,
+    ProtocolLaneOpenClaimHistory,
+    ProtocolLaneOpenClaimPlan,
 )
 from tests.nodes.node_lane_open_claim_compute.one_open_claim_per_lane_rows import (
     claim_row,
@@ -154,7 +164,9 @@ class _Decision:
         self.seen.locks_at_decision.append(self.store.locks_held())
         return ModelLaneOpenClaimComputeResult(
             admit=ModelLaneAdmissionResult(
-                verdict=EnumLaneAdmission.ACCEPT, outstanding_runs=()
+                verdict=EnumLaneAdmission.ACCEPT,
+                outstanding_runs=(),
+                outstanding_positions=(),
             )
         )
 
@@ -171,7 +183,14 @@ def _append_handler(store: Any, judge: Any, seen: _Seen) -> Any:
         bus_judge=judge,
     )
     handler.bind_lane_open_claim(
-        _Services({LANE_OPEN_CLAIM_PROTOCOL: _Decision(seen, store)}),
+        _Services(
+            {
+                LANE_OPEN_CLAIM_PROTOCOL: _Decision(seen, store),
+                ProtocolLaneOpenClaimPlan: HandlerLaneOpenClaimPlanCompute(),
+                ProtocolLaneOpenClaimHistory: HandlerLaneOpenClaimHistoryCompute(),
+                ProtocolLaneOpenClaimCompletion: HandlerLaneOpenClaimCompletionCompute(),
+            }
+        ),
         lambda: "refuse",
     )
     return handler
