@@ -42,6 +42,7 @@ class MachineHost:
         self.clone_creates = clone_creates
         self.list_exit = list_exit
         self.verbs: list[str] = []
+        self.list_argv: list[str] = []
 
     def run(self, argv: Sequence[str], *, timeout_seconds: float) -> ModelRunnerResult:
         verb = argv[1]
@@ -50,6 +51,7 @@ class MachineHost:
         if verb != "--version":
             self.verbs.append(verb)
         if verb == "list":
+            self.list_argv = list(argv[1:])
             exit_code = self.list_exit
             stdout = "".join(f"{name}\n" for name in sorted(self.machines))
         elif verb == "clone":
@@ -83,6 +85,8 @@ def test_clone_exit_origin_unknown(answer: int | None, creates: bool) -> None:
 
     assert receipt.outcome == EnumWalkOutcome.FAILED
     assert f"It is not known who created VM {VM}" in failure
+    reply = "gave no reply" if answer is None else f"exit {answer}"
+    assert f"ended without success ({reply})" in failure
     assert "was not created by this walk" not in failure
     assert receipt.vm_deleted is False
     assert receipt.vm_spec.vm_name == VM
@@ -117,3 +121,20 @@ def test_an_unreadable_machine_list_clones_nothing() -> None:
     assert host.verbs == ["list"]
     assert receipt.vm_deleted is False
     assert "It is not known" not in (receipt.failure_text or "")
+
+
+def test_only_the_exact_name_counts_as_already_there() -> None:
+    host = MachineHost({f"{VM}-old"}, clone_answer=1, clone_creates=False)
+
+    failure = _walk(host).failure_text or ""
+
+    assert f"It is not known who created VM {VM}" in failure
+    assert "was not created by this walk" not in failure
+
+
+def test_the_machine_list_reads_local_names_only() -> None:
+    host = MachineHost(set(), clone_answer=1, clone_creates=False)
+
+    _walk(host)
+
+    assert host.list_argv == ["list", "--source", "local", "--quiet"]
