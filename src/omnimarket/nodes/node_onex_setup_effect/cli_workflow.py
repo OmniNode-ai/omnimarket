@@ -196,7 +196,7 @@ def run_workflow_cli(
                 or completion_name is not None
             ):
                 raise ValueError("Plan and inline selections conflict")
-            plan = HandlerSetupConfiguration.load_plan(plan_file)
+            plan = HandlerSetupConfiguration.load_offered_plan(plan_file)
             if set_aside:
                 plan = plan.model_copy(update={"set_aside": True})
         else:

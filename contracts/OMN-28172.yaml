@@ -2,10 +2,18 @@ schema_version: "1.0.0"
 ticket_id: OMN-28172
 title: "Every cache and work folder on a lab host has a size limit that is enforced"
 summary: The runner work class skipped every runner that was running a job, so on a busy pool the declared folder limits did nothing. The pass now measures a busy runner's folders while the job runs, waits for the gap after the job, moves the excess aside by one rename and then removes it. The Docker upkeep node also holds each running dedicated image builder to a declared cache size.
-delivers: [AC16]
+delivers: [AC18]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28172-nested-pytest-temp-folder:
+      - label: AC18
+        criterion_hash: "93c12256006cdbb2b523fad714cfab9e3d104100d3aec1c817e2d599d6efaa63"
+        proposed_by: "lane=q-tmplock28172-1635"
+        accepted_by: "lane=q-rd9535-2112"
+        accepted_at: "2026-12-28T22:03:11Z"
 requirements:
   - id: req-omn28172-busy-runner-limit
     statement: A runner that is never idle for long still ends at its declared folder limits, and no job loses a file it uses.
@@ -42,6 +50,11 @@ requirements:
     acceptance:
       - id: AC16
         statement: "AC16: isolated: a lab test run passes pytest retention none and count 0 by its contract, has a file-entry budget read from the settings store, is ended with that named reason when it passes it, and its test copies are removed at its end also when it fails -- falsifier: `uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_lab_run_file_budget_omn28167.py -q` fails at the merge base"
+  - id: req-omn28172-nested-pytest-temp-folder
+    statement: A pytest started by a test inside a lab test run does not remove that run's temp folder.
+    acceptance:
+      - id: AC18
+        statement: "AC18: isolated: in a lab test run, a pytest started by a test inside the suite does not remove the running suite's temp folder; this replaces the retention values AC16 names, and a passed test's folder is still removed during the run -- falsifier: a test in tests/nodes/node_lab_disk_hygiene_effect that runs, under the contract's pytest options, a suite whose second test starts a nested pytest and whose third test uses tmp_path fails with FileNotFoundError at the merge base and passes with this change"
 evidence_requirements:
   - kind: tests
     description: The two nodes' tests pass; at the merge base the new cases fail.
@@ -111,12 +124,20 @@ dod_evidence:
         check_value: uv run pytest tests/nodes/node_temp_retention_effect -q -k var_tmp --no-cov -p no:cacheprovider
         cwd: .
   - id: dod-omn28172-lab-test-run-budget
-    description: A lab test run gets retention none and count 0, is ended with the named reason over its stored budget and leaves no temp folder; at the merge base the cases fail.
+    description: A lab test run gets the retention options of the unit contract (AC18 replaces the values AC16 names), is ended with the named reason over its stored budget and leaves no temp folder.
     source: manual
     binds_ac: [AC16]
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_lab_run_file_budget_omn28167.py -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28172-nested-pytest-temp-folder
+    description: A suite whose second test starts a pytest of its own still has its temp folder in the third test; at the merge base it fails with FileNotFoundError.
+    source: manual
+    binds_ac: [AC18]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_lab_run_file_budget_omn28167.py -k nested_pytest -q --no-cov -p no:cacheprovider
         cwd: .
   - id: dod-omn28172-lab-test-run-integration-proof
     description: On the lab host named by LAB_HOST, the serve process has made its unit temp root and holds no unit temp folder older than the longest unit. It reads that host's disk, which a hosted runner cannot, so only the local Done gate runs it and it binds no criterion.

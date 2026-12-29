@@ -39,7 +39,6 @@ from pydantic import ValidationError
 from omnimarket.nodes.node_pr_landing_orchestrator.models import (
     EnumPrLandingArmMethod,
     EnumPrLandingCompanionOutcome,
-    EnumPrLandingCompanionStatus,
     EnumPrLandingIntentKind,
     EnumPrLandingObservationKind,
     EnumPrLandingState,
@@ -77,10 +76,19 @@ _K = EnumPrLandingObservationKind
 _S = EnumPrLandingState
 _I = EnumPrLandingIntentKind
 _ARMS = frozenset({_I.GITHUB_ARM, _I.GITHUB_ENQUEUE})
-_COMMANDS = frozenset({_I.COMPANION_DERIVE, _I.COMPANION_REGENERATE})
-_WAITING = frozenset(
-    {_S.COMPANION_PENDING, _S.COMPANION_OPEN, _S.CHECKS_PENDING, _S.READY}
+_COMMANDS = frozenset(
+    {_I.COMPANION_DERIVE, _I.COMPANION_REGENERATE, _I.COMPANION_VERIFY}
 )
+_COMPANION_FACTS = frozenset(
+    {
+        _K.COMPANION_OUTCOME,
+        _K.COMPANION_MERGED,
+        _K.COMPANION_CONFLICTING,
+        _K.COMPANION_CLOSED,
+    }
+)
+_OLD_WAITS = frozenset({_S.COMPANION_PENDING, _S.COMPANION_OPEN})
+_WAITING = frozenset({_S.CHECKS_PENDING, _S.READY})
 _TERMINAL = frozenset({_S.MERGED, _S.CLOSED})
 _CHECKS = ("ci", "lint", "change-control")
 
@@ -97,8 +105,6 @@ class _Walk:
     next_seq: int = 1
     event: int = 0
     reruns: set[tuple[str, str]] = field(default_factory=set)
-    commands: set[str] = field(default_factory=set)
-    answered: set[str] = field(default_factory=set)
     terminals: dict[int, int] = field(default_factory=dict)
 
 
@@ -189,7 +195,7 @@ def _outcome(walk: _Walk, row: ModelPrLandingState) -> ModelPrLandingObservation
     outcome = rng.choice(list(EnumPrLandingCompanionOutcome))
     command = row.companion.command_id
     if command is None or rng.random() < 0.25:
-        command = rng.choice(sorted(walk.commands) or ["never-issued"])
+        command = "never-issued"
     fields: dict[str, Any] = {"command_id": command, "companion_outcome": outcome}
     if outcome is EnumPrLandingCompanionOutcome.MINTED:
         fields |= {
@@ -209,7 +215,6 @@ def _draw(walk: _Walk, row: ModelPrLandingState) -> ModelPrLandingObservation | 
         return _obs(
             walk,
             _K.EVALUATION,
-            companion_required=rng.random() < 0.5,
             base_served=rng.random() < 0.95,
         )
     if row.state is _S.READY and rng.random() < 0.5:
@@ -326,25 +331,11 @@ def _check(
             assert key not in walk.reruns, key
             walk.reruns.add(key)
 
-    # P3 and CompTracked: one command in flight, each id issued once and tracked.
-    commands = [i for i in emitted if i.kind in _COMMANDS]
-    assert len(commands) <= 1
-    if obs.kind is _K.COMPANION_OUTCOME and obs.command_id == pre.companion.command_id:
-        walk.answered.add(str(obs.command_id))
-    for command in commands:
-        answering = (
-            obs.kind is _K.COMPANION_OUTCOME
-            and obs.command_id == pre.companion.command_id
-        )
-        assert pre.companion.command_id is None or answering
-        assert command.command_id not in walk.commands
-        assert row.companion.command_id == command.command_id
-        walk.commands.add(str(command.command_id))
-    pending = row.companion.status is EnumPrLandingCompanionStatus.PENDING
-    assert pending == (row.companion.command_id is not None)
-    if pending:
-        assert row.companion.command_id in walk.commands
-        assert row.companion.command_id not in walk.answered
+    # OMN-28627: no companion command goes out, no companion fact moves a row
+    # and no row enters a companion wait.
+    assert not [i for i in emitted if i.kind in _COMMANDS]
+    assert obs.kind not in _COMPANION_FACTS
+    assert pre.state in _OLD_WAITS or row.state not in _OLD_WAITS
 
     # P4: one terminal per (PR, episode).
     entered_terminal = row.state in _TERMINAL and (
@@ -369,17 +360,14 @@ def _check(
     )
     assert row.state_entry_generation == pre.state_entry_generation + int(moved)
 
-    # P7: a row in COMPANION_PENDING has its command in flight, and entering a
-    # waiting state (or answering a verdict there) leaves something in flight.
-    if row.state is _S.COMPANION_PENDING:
-        assert row.companion.command_id is not None
+    # P7: entering a waiting state (or answering a verdict there) leaves
+    # something in flight.
     trigger = str(out.trigger)
     if row.state in _WAITING and (
         row.state is not pre.state or trigger.startswith("verdict_")
     ):
         sanctioned = trigger == "disarmed"  # row 35 lists no intent
-        in_flight = bool(emitted) or row.state is _S.COMPANION_OPEN
-        assert in_flight or row.companion.command_id is not None or sanctioned, trigger
+        assert bool(emitted) or sanctioned, trigger
 
 
 def _run_walk(seed: int) -> dict[str, int]:
@@ -451,18 +439,7 @@ class TestSafetyPropertiesOverRandomWalks:
             "pushed",
             "reopened",
             "evaluated_parked",
-            "evaluated_companion_required",
-            "evaluated_companion_in_flight",
-            "evaluated_companion_open",
             "evaluated_checks_required",
-            "companion_minted",
-            "companion_declined",
-            "companion_error_budget_left",
-            "companion_error_budget_spent",
-            "companion_outcome_recorded",
-            "companion_merged",
-            "companion_conflicting_budget_left",
-            "companion_closed_unmerged",
             "converted_to_draft",
             "hold_applied",
             "ready_for_review",
@@ -470,8 +447,6 @@ class TestSafetyPropertiesOverRandomWalks:
             "title_edited",
             "verdict_stale_attempt",
             "verdict_green",
-            "verdict_change_control_open_companion_merged",
-            "verdict_change_control_open_companion_not_merged",
             "verdict_change_control_stale_budget_left",
             "verdict_rerunnable_budget_left",
             "verdict_update_branch",
@@ -484,7 +459,7 @@ class TestSafetyPropertiesOverRandomWalks:
             "completion_bound_expired",
             *CLOSED_EPISODE_TRIGGERS.values(),
             "drop:2",
-            "drop:14",
+            "drop:companion",
             "drop:43",
             "drop:head_match",
             "drop:terminal",
@@ -494,22 +469,32 @@ class TestSafetyPropertiesOverRandomWalks:
 
 
 # Edges a walk from first sight cannot take, with the handed-in row and the
-# observation that takes each one. A pending companion only ever sits in
-# COMPANION_PENDING, PARKED, NEEDS_AGENT or OBSERVED here (companion merged
-# clears it), and a CHECKS_PENDING row is never draft or held (see row 26
-# above), so these start from the row the table names.
+# observation that takes each one. No walk enters a companion wait, so the ways
+# out of a stored one start from that row, and a CHECKS_PENDING row is never
+# draft or held (see row 26 above).
+def _way_out(state: str, trigger: str, to: str) -> dict[str, tuple[Any, Any]]:
+    spec: dict[str, Any] = {"kind": trigger, "seq": 2}
+    if trigger == "pushed":
+        spec["head"] = "h2"
+    companion = (
+        {"status": "pending", "command_id": "c1"}
+        if state == "COMPANION_PENDING"
+        else {"status": "open"}
+    )
+    start = {"state": state, "head": "h1", "seq": 1, "companion": companion}
+    return {f"edge:{state}|{trigger}|{to}": (start, spec)}
+
+
 _HANDED_IN_EDGES: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
     **{
-        f"edge:{state}|companion_outcome_recorded|{state}": (
-            {
-                "state": state,
-                "head": "h1",
-                "seq": 1,
-                "companion": {"status": "pending", "command_id": "c1"},
-            },
-            {"kind": "companion_outcome", "command_id": "c1", "outcome": "MINTED"},
+        edge: case
+        for state in ("COMPANION_PENDING", "COMPANION_OPEN")
+        for trigger, to in (
+            ("pushed", "OBSERVED"),
+            ("closed", "CLOSED"),
+            ("merged", "MERGED"),
         )
-        for state in ("COMPANION_OPEN", "CHECKS_PENDING", "READY", "ARMED")
+        for edge, case in _way_out(state, trigger, to).items()
     },
     # The orchestrator correlates this writer response outside the walk.
     "edge:READY|gate_withheld|CHECKS_PENDING": (
@@ -521,6 +506,15 @@ _HANDED_IN_EDGES: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
         {"kind": "head_checks", "head": "h1", "verdict": "green"},
     ),
 }
+
+
+def _is_retired(edge: str) -> bool:
+    """A declared companion edge the handler no longer takes (OMN-28627)."""
+    source, trigger, _to = edge.removeprefix("edge:").split("|")
+    if "companion" in trigger:
+        return True
+    old = EnumPrLandingState(source) in _OLD_WAITS
+    return old and trigger not in ("pushed", "closed", "merged")
 
 
 def _contract_edges() -> set[str]:
@@ -541,7 +535,7 @@ def _contract_edges() -> set[str]:
 
 
 class TestEveryEdgeOfTheTable:
-    """AC1: the handler takes every one of the contract's 93 edges."""
+    """AC1: every one of the contract's 93 edges is taken or retired."""
 
     def test_the_walks_and_the_handed_in_rows_take_every_contract_edge(self) -> None:
         taken: set[str] = set()
@@ -558,15 +552,14 @@ class TestEveryEdgeOfTheTable:
             taken.add(took)
         edges = _contract_edges()
         assert len(edges) == 93
-        assert not edges - taken, sorted(edges - taken)
+        retired = {e for e in edges if _is_retired(e)}
+        assert edges - taken == retired, sorted((edges - taken) ^ retired)
         assert (
             not {e for e in taken if e.startswith("edge:")}
             - edges
             - {
                 f"edge:CLOSED|{t}|{to}"
                 for t, to in (
-                    (CLOSED_EPISODE_TRIGGERS["13"], "CLOSED"),
-                    (CLOSED_EPISODE_TRIGGERS["16"], "CLOSED"),
                     (CLOSED_EPISODE_TRIGGERS["39"], "OBSERVED"),
                     (CLOSED_EPISODE_TRIGGERS["40"], "CLOSED"),
                     (CLOSED_EPISODE_TRIGGERS["41"], "MERGED"),
