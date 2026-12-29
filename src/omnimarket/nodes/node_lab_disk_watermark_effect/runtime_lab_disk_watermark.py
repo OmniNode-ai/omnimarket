@@ -24,6 +24,7 @@ from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_host_disk_reading import (
     ModelHostDiskReadFailed,
 )
+from omnimarket.models.model_volume_floor import VolumeFloorsReader
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.runtime_adapters import (
     ChannelFromSlackApi,
 )
@@ -35,6 +36,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_drill import 
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
     HandlerLabDiskWatermark,
     WatermarkRefusalError,
+    drill_floors,
     host_row,
     load_overlay,
     load_schedule,
@@ -118,20 +120,23 @@ def main(argv: Sequence[str]) -> int:
 
 
 def _read(
-    request: ModelLabDiskWatermarkRequest,
+    request: ModelLabDiskWatermarkRequest, floors: VolumeFloorsReader | None = None
 ) -> ModelLabDiskWatermarkGrowthReading:
     """One reading with the real alert channel, for the scheduled run and the drill."""
-    return HandlerLabDiskWatermark(open_channel=ChannelFromSlackApi).handle(request)
+    return HandlerLabDiskWatermark(
+        open_channel=ChannelFromSlackApi, floors=floors
+    ).handle(request)
 
 
 def _drill(args: argparse.Namespace) -> int:
+    settings = load_drill()
+
     def alarms(host_name: str, overlay_file: str) -> tuple[ModelDiskAlarm, ...]:
         request = ModelLabDiskWatermarkRequest(
             host_name=host_name, overlay_file=overlay_file
         )
-        return _read(request).disk_alarms
+        return _read(request, drill_floors(host_name, settings.floor_mib)).disk_alarms
 
-    settings = load_drill()
     row = host_row(load_overlay(args.overlay), args.host)
     result = DiskAlarmDrill(settings, alarms, runner(settings)).drill(row)
     sys.stdout.write(result.model_dump_json() + "\n")
@@ -157,15 +162,13 @@ def _run(args: argparse.Namespace) -> int:
     # Every fault is reported: a full volume used to hide a dead cleanup unit behind it (OMN-28171).
     code = 0
     if reading.paged:
-        worst = max(reading.volumes, key=lambda v: v.used_percent)
+        worst = min(reading.volumes, key=lambda v: v.free_bytes)
         sys.stderr.write(
-            f"PAGE {reading.host_name}: {worst.path} {worst.used_percent}% used, "
-            f"page mark {worst.page_percent}%, {worst.free_bytes} bytes free\n"
+            f"PAGE {reading.host_name}: {worst.path} {worst.free_bytes} bytes free, "
+            f"below the {reading.free_floor_gb:g} GiB free space floor\n"
         )
         code = EXIT_PAGE
     if reading.growth_paged:
-        overlay = load_overlay(args.overlay)
-        floor = host_row(overlay, args.host).admission_floor_gb
         timed = [
             (item.hours_to_floor, item)
             for item in reading.growth
@@ -175,7 +178,7 @@ def _run(args: argparse.Namespace) -> int:
         sys.stderr.write(
             f"PAGE-GROWTH {reading.host_name}: {volume.path} loses "
             f"{volume.free_gb_per_hour:.1f} GB an hour, {volume.hours_to_floor:.1f} "
-            f"hours to the {floor:g} GB floor\n"
+            f"hours to the {reading.free_floor_gb:g} GiB floor\n"
         )
         code = EXIT_PAGE
     if reading.inode_alarms:

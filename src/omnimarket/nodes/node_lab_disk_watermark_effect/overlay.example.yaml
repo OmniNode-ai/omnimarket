@@ -7,7 +7,7 @@ hosts:
     reading_file: $HOME/.local/state/onex/lab-disk-watermark/host-a.json
     admission_floor_gb: 10
     volumes:
-      - {path: /, warn_percent: 80, page_percent: 90}
+      - {path: /}  # judged against the host's free space floor in the settings store (lab_volume_floors)
     class_roots:
       - {name: uv_cache, path: /var/lib/host-a/uv-cache, entries_subdir: archive-v0}
       - {name: worktrees, path: /var/lib/host-a/worktrees}

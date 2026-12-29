@@ -31,6 +31,8 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.runtime_lab_disk_watermark 
 
 FIRST = datetime(2026, 11, 9, 20, 0, 0, tzinfo=UTC)
 GIB = 1024**3
+#: The free space floor the growth is measured against.
+STORED_FLOOR_GB = 5.0
 
 
 def _overlay(tmp_path: Path, growth: dict[str, object] | None) -> Path:
@@ -38,7 +40,7 @@ def _overlay(tmp_path: Path, growth: dict[str, object] | None) -> Path:
         "name": "pool-a",
         "scheduler": "systemd-user",
         "reading_file": "$HOME/state/pool-a.json",
-        "admission_floor_gb": 5,
+        "admission_floor_gb": 4,
         "volumes": [{"path": "/", "warn_percent": 80, "page_percent": 90}],
     }
     if growth is not None:
@@ -127,7 +129,7 @@ def test_disk_growth_rate_overlay_refuses_a_zero_horizon() -> None:
                 "name": "pool-a",
                 "scheduler": "systemd-user",
                 "reading_file": "$HOME/x.json",
-                "admission_floor_gb": 5,
+                "admission_floor_gb": 4,
                 "volumes": [{"path": "/", "warn_percent": 80, "page_percent": 90}],
                 "growth": {"page_hours_to_floor": 0, "min_span_minutes": 30},
             }

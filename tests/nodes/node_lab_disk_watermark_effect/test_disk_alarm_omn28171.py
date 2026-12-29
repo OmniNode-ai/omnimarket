@@ -40,6 +40,8 @@ pytestmark = pytest.mark.unit
 
 START = datetime(2026, 12, 21, 11, 0, 0, tzinfo=UTC)
 GIB = 1024**3
+#: These volumes are 1000 GiB, so the floor stands where 85 percent used stood.
+STORED_FLOOR_GB = 150.0
 
 
 class _Appender:
@@ -126,7 +128,7 @@ def test_disk_alarm_a_full_volume_writes_one_row_until_it_clears(
     assert "| FRICTION |" in row
     assert f"owner={load_disk_alarm().owner}" in row
     assert "host=pool-a" in row
-    assert "/ on pool-a is 87.0% used, past its 85% mark, 130 GiB free" in row
+    assert "/ on pool-a has 130 GiB free, below the 150 GiB free space floor" in row
     # gone for less than the quiet hours and back: the same row; gone for longer and back: a new one
     host.tick(hours=1, used=800)
     host.tick(hours=1, used=870)
@@ -145,7 +147,10 @@ def test_disk_alarm_a_volume_that_fills_within_three_days_alarms_before_its_mark
     (alarm,) = host.tick(hours=13, used=740).disk_alarms
     assert alarm.key == "growth:/"
     assert alarm.written
-    assert "passes its 85% mark in 28 hours: it lost 100 GiB in 25 hours" in alarm.text
+    assert (
+        "falls to its 150 GiB free space floor in 28 hours: it lost 100 GiB in 25 hours"
+        in alarm.text
+    )
 
 
 def test_disk_alarm_a_dead_cleanup_unit_writes_one_row(tmp_path: Path) -> None:

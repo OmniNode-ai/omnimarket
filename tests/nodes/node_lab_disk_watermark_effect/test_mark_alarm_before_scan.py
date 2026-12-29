@@ -123,9 +123,9 @@ def test_a_scan_that_never_returns_leaves_the_alarm_of_a_volume_past_its_mark(
     host.cut_tick()
 
     (row,) = host.appender.rows
-    assert "95.0% used, past its 90% mark" in row
+    assert "has 5 GiB free, below the 10.5 GiB free space floor" in row
     (post,) = host.channel.posts
-    assert "past its 90% mark" in post
+    assert "below the 10.5 GiB free space floor" in post
 
 
 def test_a_completed_run_raises_the_fault_once_and_reports_it(tmp_path: Path) -> None:

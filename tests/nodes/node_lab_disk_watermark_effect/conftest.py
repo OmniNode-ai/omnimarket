@@ -46,3 +46,19 @@ def _no_mounts(monkeypatch: pytest.MonkeyPatch) -> None:
 def _no_ledger_route(monkeypatch: pytest.MonkeyPatch) -> None:
     """On a host whose environment names the ledger route the command line would write rows and post alarms (OMN-28174)."""
     monkeypatch.delenv("ONEX_LEDGER_BUS_APPEND_COMMAND", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _stored_floor(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The free space floor the settings store holds for the test's host (OMN-28167), never the real store.
+
+    A module whose volumes are another size names its own ``STORED_FLOOR_GB``.
+    """
+    floor = getattr(request.module, "STORED_FLOOR_GB", 10.5)
+    monkeypatch.setattr(
+        handler_lab_disk_watermark.HandlerLabDiskWatermark,
+        "_floor_gb",
+        lambda _self, _host: floor,
+    )

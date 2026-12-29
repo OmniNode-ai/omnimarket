@@ -26,6 +26,10 @@ from omnimarket.handlers.node_overlay_reader import (
     load_structured_overlay,
 )
 from omnimarket.handlers.overlay_store.bus_opener import workspace_root
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    declared_store_from_inputs,
+    load_store_setting,
+)
 from omnimarket.handlers.overlay_store.snapshot_document import (
     StoreSnapshotUnusableError,
     read_snapshot_overlay,
@@ -36,6 +40,12 @@ from omnimarket.models.model_host_disk_reading import (
     ModelHostDiskRead,
     ModelHostDiskReadFailed,
     ModelHostDiskVolume,
+)
+from omnimarket.models.model_volume_floor import (
+    VOLUME_FLOOR_SETTING,
+    VOLUME_FLOORS_OVERLAY_ID,
+    ModelVolumeFloorsOverlay,
+    VolumeFloorsReader,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
     ProtocolAlarmChannel,
@@ -91,14 +101,12 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_water
     ModelHostDiskReadingSettings,
     ModelLabDiskWatermarkGrowthReading,
     ModelLabDiskWatermarkOverlay,
-    ModelLabDiskWatermarkReading,
     ModelLabDiskWatermarkRequest,
     ModelLabDiskWatermarkSchedule,
     ModelVolumeGrowth,
     ModelVolumeReading,
     ModelWatermarkGrowth,
     ModelWatermarkHost,
-    ModelWatermarkVolume,
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ProtocolReadingAppender,
@@ -113,6 +121,31 @@ LEVEL_ORDER: tuple[Level, ...] = ("ok", "warn", "page")
 
 class WatermarkRefusalError(ValueError):
     """The overlay lacks the host, or is unreadable."""
+
+
+def read_volume_floors() -> ModelVolumeFloorsOverlay:
+    """The free space floors, from the settings store only: the declared store, else its snapshot topic."""
+    from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_settings_source import (
+        live_store_document,
+    )
+
+    store = declared_store_from_inputs(VOLUME_FLOORS_OVERLAY_ID)
+    return load_store_setting(
+        VOLUME_FLOORS_OVERLAY_ID,
+        ModelVolumeFloorsOverlay,
+        explicit=live_store_document(VOLUME_FLOORS_OVERLAY_ID)
+        if store is None
+        else None,
+        store=store,
+    )
+
+
+def drill_floors(host_name: str, floor_mib: int) -> VolumeFloorsReader:
+    """The floor of the drill's own few-MiB volume, from the contract and never the host's stored one."""
+    floors = ModelVolumeFloorsOverlay.model_validate(
+        {"hosts": [{"name": host_name, "free_floor_gb": floor_mib / 1024}]}
+    )
+    return lambda: floors
 
 
 class Usage(NamedTuple):
@@ -193,23 +226,17 @@ def host_row(overlay: ModelLabDiskWatermarkOverlay, name: str) -> ModelWatermark
     return rows[0]
 
 
-def level_of(used_percent: float, volume: ModelWatermarkVolume) -> Level:
-    if used_percent >= volume.page_percent:
-        return "page"
-    if used_percent >= volume.warn_percent:
-        return "warn"
-    return "ok"
+def level_of(free_bytes: int, floor_gb: float) -> Level:
+    """``page`` when the volume has less free space than the host's floor, whatever share of it that is."""
+    return "page" if free_bytes < floor_gb * _GIB else "ok"
 
 
-def check_page_mark_above_floor(
-    row: ModelWatermarkHost, volume: ModelWatermarkVolume, usage: Usage
-) -> None:
-    """Refuse a page mark that is not above the host's admission floor: the page must come first."""
-    free_at_page_gb = usage.total * (100 - volume.page_percent) / 100 / 1024**3
-    if free_at_page_gb <= row.admission_floor_gb:
+def check_floor_above_admission(row: ModelWatermarkHost, floor_gb: float) -> None:
+    """Refuse a free space floor that is not above the host's admission floor: the page must come first."""
+    if floor_gb <= row.admission_floor_gb:
         raise WatermarkRefusalError(
-            f"{row.name}: {volume.path} page mark {volume.page_percent}% leaves "
-            f"{free_at_page_gb:.1f} GB free, not above the {row.admission_floor_gb:g} GB admission floor"
+            f"{row.name}: the free space floor of {floor_gb:g} GiB is not above the "
+            f"{row.admission_floor_gb:g} GB admission floor"
         )
 
 
@@ -257,25 +284,37 @@ def read_level(
     raise WatermarkRefusalError(f"{target} holds no level of ok, warn or page")
 
 
+def _floor_file(reading_file: Path) -> Path:
+    """Beside the reading file, whose shape is the contract's own model: the floor that reading was judged against."""
+    return reading_file.with_name(f"{reading_file.name}.floor-gb")
+
+
 def read_paged_volumes(
     host_name: str, environ: Mapping[str, str] | None = None, home: Path | None = None
 ) -> tuple[str, ...]:
-    """One line per volume of the host's reading file that is past its page mark: the mount, what is free, what
-    is needed to get back under the mark, and the setting that holds the mark (OMN-28162)."""
+    """One line per volume of the host's reading file that reads page: the mount, what is free, what is needed to
+    get back to the free space floor, and the setting that holds the floor (OMN-28162, OMN-28167)."""
     found = _read_reading_file(host_name, environ, home)
     if found is None:
         return ()
     listed = found[1].get("volumes")
+    try:
+        floor = float(_floor_file(found[0]).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        floor = None
     lines: list[str] = []
     for item in listed if isinstance(listed, list) else []:
         volume = ModelVolumeReading.model_validate(item)
         if volume.level != "page":
             continue
-        total, over = volume.total_bytes, volume.used_percent - volume.page_percent
+        free = volume.free_bytes / _GIB
+        why = (
+            f"below the {floor:g} GiB free space floor, needs {max(0.0, floor - free):.1f} GiB more free"
+            if floor is not None
+            else "paged by an earlier reading that holds no free space floor"
+        )
         lines.append(
-            f"{volume.path} has {volume.free_bytes / _GIB:.1f} GiB free, {volume.used_percent:.1f}% used of "
-            f"{total / _GIB:.1f} GiB, limit {volume.page_percent}%, needs {max(0.0, over) / 100 * total / _GIB:.1f} GiB "
-            f"more free (setting {NODE_NAME} hosts[{host_name}].volumes[{volume.path}].page_percent)"
+            f"{volume.path} has {free:.1f} GiB free, {why} (setting {VOLUME_FLOOR_SETTING.format(host=host_name)})"
         )
     return tuple(lines)
 
@@ -351,6 +390,7 @@ class HandlerLabDiskWatermark:
         | None = None,
         open_channel: OpenChannel = lambda _timeout: None,
         mounts: Callable[[], str] | None = None,
+        floors: VolumeFloorsReader | None = None,
     ) -> None:
         self.usage = usage if usage is not None else (lambda path: disk_usage(path))
         self.now = now
@@ -366,6 +406,24 @@ class HandlerLabDiskWatermark:
         # The command line gives the real alert channel; a caller that gives none posts nothing.
         self.open_channel = open_channel
         self.mounts = mounts if mounts is not None else _mounts
+        # The stored free space floor of each host's volumes (OMN-28167); read when a reading is taken.
+        self.floors = floors if floors is not None else (lambda: read_volume_floors())
+
+    def _floor_gb(self, host_name: str) -> float:
+        """The host's stored free space floor; with none stored, or a store that cannot be read, no reading is taken."""
+        setting = VOLUME_FLOOR_SETTING.format(host=host_name)
+        try:
+            stored = {h.name: h.free_floor_gb for h in self.floors().hosts}
+        except Exception as exc:  # any read failure is one fact: no floor to judge by
+            raise WatermarkRefusalError(
+                f"{setting} could not be read from the settings store ({type(exc).__name__}: {exc})"
+            ) from None
+        floor_gb = stored.get(host_name)
+        if floor_gb is None:
+            raise WatermarkRefusalError(
+                f"host {host_name} has no free space floor: set {setting} in the settings store"
+            )
+        return floor_gb
 
     def _dead_units(
         self, reading_file: Path, persist: bool
@@ -388,6 +446,8 @@ class HandlerLabDiskWatermark:
     ) -> ModelLabDiskWatermarkGrowthReading:
         overlay = load_overlay(request.overlay_file)
         row = host_row(overlay, request.host_name)
+        floor_gb = self._floor_gb(row.name)
+        check_floor_above_admission(row, floor_gb)
         reading_file = expand(row.reading_file, self.home)
         settings = overlay.reading
         correlation_id = request.correlation_id or self.new_id()
@@ -406,7 +466,6 @@ class HandlerLabDiskWatermark:
                         f"{volume.path} unreadable ({type(exc).__name__})",
                     )
                 raise
-            check_page_mark_above_floor(row, volume, usage)
             usages.append((volume.path, usage))
             percent = 100.0 * usage.used / usage.total if usage.total else 0.0
             volumes.append(
@@ -417,7 +476,7 @@ class HandlerLabDiskWatermark:
                     used_percent=round(percent, 2),
                     warn_percent=volume.warn_percent,
                     page_percent=volume.page_percent,
-                    level=level_of(percent, volume),
+                    level=level_of(usage.free, floor_gb),
                 )
             )
         worst = max((v.level for v in volumes), key=LEVEL_ORDER.index)
@@ -425,7 +484,7 @@ class HandlerLabDiskWatermark:
         growth_paged = False
         if row.growth is not None:
             growth, growth_paged = self._growth(
-                row, row.growth, reading_file, usages, not request.dry_run
+                row, row.growth, reading_file, usages, not request.dry_run, floor_gb
             )
         declaration = load_inode_alarm()
         inode_readings, inodes_unread = read_inodes(
@@ -448,6 +507,7 @@ class HandlerLabDiskWatermark:
             level=worst,
             paged=worst == "page",
             volumes=tuple(volumes),
+            free_floor_gb=floor_gb,
             reading_file=str(reading_file),
             written=not request.dry_run,
             growth=growth,
@@ -468,7 +528,7 @@ class HandlerLabDiskWatermark:
             # Before the class scan, so a run the start timeout ends inside it has still raised a volume past its mark
             # (OMN-28174). With no scan declared the one alarm call below is already ahead of nothing.
             if settings is not None:
-                early = self._mark_alarms(row, reading, reading_file, route)
+                early = self._mark_alarms(row, reading, reading_file, route, floor_gb)
             # Before the class scan: the start timeout ends a run inside the scan, and such a run must still count in its
             # day and judge the day before (OMN-28174).
             self._disk_day(row, reading, reading_file, route)
@@ -476,7 +536,13 @@ class HandlerLabDiskWatermark:
             return reading.model_copy(
                 update={
                     "disk_alarms": self._disk_alarms(
-                        row, reading, None, reading_file, not request.dry_run, route
+                        row,
+                        reading,
+                        None,
+                        reading_file,
+                        not request.dry_run,
+                        route,
+                        floor_gb,
                     )
                 }
             )
@@ -504,6 +570,7 @@ class HandlerLabDiskWatermark:
                         reading_file,
                         not request.dry_run,
                         route,
+                        floor_gb,
                     ),
                     early,
                 ),
@@ -532,6 +599,7 @@ class HandlerLabDiskWatermark:
         reading_file: Path,
         persist: bool,
         route: _AlarmRoute,
+        floor_gb: float,
     ) -> tuple[ModelDiskAlarm, ...]:
         """One ledger row per fault of this run: a full volume, a volume about to be full, a dead cleanup unit (OMN-28171)."""
         declared, now = route.declared, self.now()
@@ -556,6 +624,7 @@ class HandlerLabDiskWatermark:
                 now,
                 declared.horizon_hours,
                 grower(baseline_of(folders, now, span), sizes, unread),
+                floor_gb,
             ),
             *drop_faults(
                 row.name,
@@ -600,8 +669,9 @@ class HandlerLabDiskWatermark:
         reading: ModelLabDiskWatermarkGrowthReading,
         reading_file: Path,
         route: _AlarmRoute,
+        floor_gb: float,
     ) -> tuple[ModelDiskAlarm, ...]:
-        """The alarms of the volumes past their page mark, naming folders from the last completed scan (OMN-28174)."""
+        """The alarms of the volumes under their floor, naming folders from the last completed scan (OMN-28174)."""
         declared, now = route.declared, self.now()
         folders = load_history(
             reading_file.with_name(f"{reading_file.name}.class-history.json")
@@ -624,6 +694,7 @@ class HandlerLabDiskWatermark:
             now,
             declared.horizon_hours,
             folder,
+            floor_gb,
         )
         return raise_disk_alarms(
             row.name,
@@ -800,8 +871,9 @@ class HandlerLabDiskWatermark:
         reading_file: Path,
         usages: list[tuple[str, Usage]],
         persist: bool,
+        floor_gb: float,
     ) -> tuple[tuple[ModelVolumeGrowth, ...], bool]:
-        """The growth of each volume against the host's admission floor, read from a baseline at least min-span old.
+        """The growth of each volume against the host's free space floor, read from a baseline at least min-span old.
 
         The reading file is overwritten on every tick, so the previous tick is often younger than the declared minimum
         span and would never make a rate. The history file beside it keeps the newest reading that is at least that old
@@ -819,7 +891,7 @@ class HandlerLabDiskWatermark:
             for entry in entries
             if now - entry[0] >= timedelta(minutes=settings.min_span_minutes)
         ]
-        floor_bytes = row.admission_floor_gb * 1024**3
+        floor_bytes = floor_gb * _GIB
         growth: list[ModelVolumeGrowth] = []
         if old_enough:
             baseline = max(old_enough, key=lambda entry: entry[0])
@@ -850,12 +922,15 @@ class HandlerLabDiskWatermark:
         )
         return tuple(growth), growth_paged
 
-    def _write(self, target: Path, reading: ModelLabDiskWatermarkReading) -> None:
+    def _write(self, target: Path, reading: ModelLabDiskWatermarkGrowthReading) -> None:
         # The growth fields are the run's result and never part of the file: the file is the contract's own model.
+        if reading.free_floor_gb is not None:
+            self._write_text(_floor_file(target), f"{reading.free_floor_gb}\n")
         text = json.dumps(
             reading.model_dump(
                 exclude={
                     "host_disk",
+                    "free_floor_gb",
                     "growth",
                     "growth_paged",
                     "inodes",

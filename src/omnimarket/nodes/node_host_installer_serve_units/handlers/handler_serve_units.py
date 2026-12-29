@@ -25,17 +25,27 @@ import yaml
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    declared_store_from_inputs,
+    load_store_setting,
+)
 from omnimarket.handlers.work_root_volume_bar import (
     VolumeReader,
     WorkRootVolumeError,
     read_live_volume,
-    refuse_work_root_over_bar,
+    refuse_work_root_under_floor,
 )
 from omnimarket.handlers.worktree_root_link import (
     WorktreeRootPlan,
     WorktreeRootRefusalError,
     apply_worktree_root,
     plan_worktree_root,
+)
+from omnimarket.models.model_volume_floor import (
+    VOLUME_FLOOR_SETTING,
+    VOLUME_FLOORS_OVERLAY_ID,
+    ModelVolumeFloorsOverlay,
+    VolumeFloorsReader,
 )
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_serve_units.models.model_serve_units import (
@@ -77,6 +87,23 @@ def load_node_overlay() -> ModelServeUnitsOverlay:
     """This node's overlay, found under ``ONEX_SKILL_OVERLAY_ROOTS``; there is no packaged fallback."""
     return load_structured_overlay(
         "node_host_installer_serve_units", ModelServeUnitsOverlay
+    )
+
+
+def read_volume_floors() -> ModelVolumeFloorsOverlay:
+    """The free space floors, from the settings store only: the declared store, else its snapshot topic."""
+    from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_settings_source import (
+        live_store_document,
+    )
+
+    store = declared_store_from_inputs(VOLUME_FLOORS_OVERLAY_ID)
+    return load_store_setting(
+        VOLUME_FLOORS_OVERLAY_ID,
+        ModelVolumeFloorsOverlay,
+        explicit=live_store_document(VOLUME_FLOORS_OVERLAY_ID)
+        if store is None
+        else None,
+        store=store,
     )
 
 
@@ -156,12 +183,14 @@ class HandlerServeUnits:
         user: Callable[[], str] = getpass.getuser,
         contract_path: Path | None = None,
         volume: VolumeReader = read_live_volume,
+        floors: VolumeFloorsReader = read_volume_floors,
         uid: Callable[[], int] = os.getuid,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._sleep = sleep
         self._volume = volume
+        self._floors = floors
         self._uid = uid
         self._clock = clock
         self._run = run
@@ -376,11 +405,16 @@ class HandlerServeUnits:
                 )
         kb_path = self._knowledge_base(request, row, declared)
         lane_values = self._lane_values(row, request.registry_root, declared)
-        work_root = self._work_root(request, row)
-        lane_roots = self._lane_roots(row)
+        floor_gb = self._floor_gb(row)
+        work_root = self._work_root(request, row, floor_gb)
+        lane_roots = self._lane_roots(row, floor_gb)
         try:
             worktrees = plan_worktree_root(
-                request.registry_root, row.lab_worktree_root, volume=self._volume
+                request.registry_root,
+                row.lab_worktree_root,
+                admit=lambda root: refuse_work_root_under_floor(
+                    root, floor_gb=floor_gb, reader=self._volume
+                ),
             )
         except WorktreeRootRefusalError as exc:
             raise RefusalError(exc.code, exc.reason, str(exc)) from exc
@@ -418,30 +452,54 @@ class HandlerServeUnits:
             )
         return self._write(request, declared, texts, work_root, worktrees)
 
-    def _work_root(self, request: ModelServeUnitsRequest, row: ModelLabHostRow) -> Path:
-        """The serve unit's lane work root: the host row's declared root, else the home directory's, refused above the volume bar."""
+    def _floor_gb(self, row: ModelLabHostRow) -> float:
+        """The host's stored free space floor; with none stored, or a store that cannot be read, nothing is installed."""
+        setting = VOLUME_FLOOR_SETTING.format(host=row.name)
+        try:
+            stored = {h.name: h.free_floor_gb for h in self._floors().hosts}
+        except Exception as exc:  # any read failure is one fact: no floor to judge by
+            raise RefusalError(
+                2,
+                "volume-floor-missing",
+                f"{setting} could not be read from the settings store ({type(exc).__name__}: {exc})",
+            ) from exc
+        floor_gb = stored.get(row.name)
+        if floor_gb is None:
+            raise RefusalError(
+                2,
+                "volume-floor-missing",
+                f"host {row.name} has no free space floor: set {setting} in the settings store",
+            )
+        return floor_gb
+
+    def _work_root(
+        self, request: ModelServeUnitsRequest, row: ModelLabHostRow, floor_gb: float
+    ) -> Path:
+        """The serve unit's lane work root: the host row's declared root, else the home directory's, refused under the floor."""
         root = (
             Path(row.lab_work_root)
             if row.lab_work_root
             else Path(request.home) / str(self._unit["work_directory"])
         )
         try:
-            refuse_work_root_over_bar(root, reader=self._volume)
+            refuse_work_root_under_floor(root, floor_gb=floor_gb, reader=self._volume)
         except WorkRootVolumeError as exc:
-            raise RefusalError(75, "work-root-volume-over-bar", str(exc)) from exc
+            raise RefusalError(75, "work-root-volume-under-floor", str(exc)) from exc
         return root
 
-    def _lane_roots(self, row: ModelLabHostRow) -> list[str]:
-        """The serve environment lines for the row's declared temp and cache roots, each refused above the volume bar."""
+    def _lane_roots(self, row: ModelLabHostRow, floor_gb: float) -> list[str]:
+        """The serve environment lines for the row's declared temp and cache roots, each refused under the floor."""
         lines: list[str] = []
         for key, declared, reason in (
-            ("TMPDIR", row.lab_tmp_root, "tmp-root-volume-over-bar"),
-            ("XDG_CACHE_HOME", row.lab_cache_root, "cache-root-volume-over-bar"),
+            ("TMPDIR", row.lab_tmp_root, "tmp-root-volume-under-floor"),
+            ("XDG_CACHE_HOME", row.lab_cache_root, "cache-root-volume-under-floor"),
         ):
             if declared is None:
                 continue
             try:
-                refuse_work_root_over_bar(Path(declared), reader=self._volume)
+                refuse_work_root_under_floor(
+                    Path(declared), floor_gb=floor_gb, reader=self._volume
+                )
             except WorkRootVolumeError as exc:
                 raise RefusalError(75, reason, str(exc)) from exc
             lines.append(f"{key}={declared}")

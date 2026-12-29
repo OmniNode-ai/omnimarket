@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC130: a test unit that writes only to a volume under its disk mark is not refused because a
-  different volume of the host is over its mark.
-delivers: ["AC130"]
+  This change delivers AC138: the serve unit installer and the disk watermark judge the free space of a volume against
+  one floor per host read from the settings store, and a host with no stored floor is refused by name.
+delivers: ["AC138"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -170,6 +170,11 @@ requirements:
     acceptance:
       - id: "AC128"
         statement: "AC128: isolated: every lab work unit sets UV_PYTHON_INSTALL_DIR to the host's real uv Python folder, so a command that runs under a temporary HOME cannot rewrite the Python version links -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect/test_uv_python_install_dir_omn28167.py -q fails at the merge base, where the unit sets no such variable, and passes on the change"
+  - id: "req-omn28167-free-space-floor"
+    statement: "A volume is judged by its free space against the host's stored floor."
+    acceptance:
+      - id: "AC138"
+        statement: "AC138: isolated: the installer, the serve and the disk watermark judge the free space of a volume against one floor per host read from the settings store, with no percent bar or default in code and a refusal by name when the value is missing -- falsifier: uv run pytest tests/unit/handlers/test_work_root_volume_bar.py -q -k free_space_floor fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -449,4 +454,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_work_unit_effect/test_uv_python_install_dir_omn28167.py -q"
+        cwd: "."
+  - id: "dod-omn28167-free-space-floor"
+    description: >-
+      A big volume at 92 percent used with room is admitted and a small one at 80 percent without room is refused by the
+      installer and the watermark; the serve line names the floor and its setting; a host with no stored floor is refused
+      by name. The file does not import at the merge base.
+    source: "manual"
+    binds_ac: ["AC138"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/handlers/test_work_root_volume_bar.py -q --no-cov -p no:randomly -k free_space_floor"
         cwd: "."

@@ -13,8 +13,8 @@ class ModelDiskDrillSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     size_mib: int = Field(gt=0, le=1024)
-    warn_percent: int = Field(gt=0, lt=100)
-    page_percent: int = Field(gt=0, lt=100)
+    #: The free space floor of the drill's own volume; the full-volume fault leaves less than this free.
+    floor_mib: int = Field(gt=0)
     state_folder: str = Field(min_length=1)
     unit_folder: str = Field(min_length=1)
     command_timeout_seconds: int = Field(gt=0)

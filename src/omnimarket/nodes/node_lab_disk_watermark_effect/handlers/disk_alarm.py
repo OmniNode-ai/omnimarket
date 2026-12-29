@@ -4,7 +4,7 @@
 
 A page used to be a line in the host's own journal and an exit code: on 2026-12-22 two lab hosts had paged for hours and
 over a day, and no row, message or repair followed. Three faults now write a row on the route the inode alarm uses: a
-volume past its page mark, a volume that at its growth over the declared span passes its mark within the declared
+volume under its free space floor, a volume that at its growth over the declared span falls to it within the declared
 horizon, and a cleanup unit that is dead. A volume's row names the folder class that grew most over the span, or says
 which classes could not be measured, so its reader knows where to look first.
 """
@@ -118,8 +118,9 @@ def volume_faults(
     now: datetime,
     horizon_hours: float,
     folder: str,
+    floor_gb: float,
 ) -> list[DiskFault]:
-    """A volume past its mark, else one that reaches the mark within the horizon at its growth since the baseline."""
+    """A volume under the free space floor, else one that falls to it within the horizon at its growth since the baseline."""
     faults: list[DiskFault] = []
     for volume in volumes:
         free = volume.free_bytes / _GIB
@@ -127,8 +128,8 @@ def volume_faults(
             faults.append(
                 DiskFault(
                     f"mark:{volume.path}",
-                    f"{volume.path} on {host_name} is {volume.used_percent}% used, past its {volume.page_percent}% mark, "
-                    f"{free:.0f} GiB free; {folder}",
+                    f"{volume.path} on {host_name} has {free:.0f} GiB free, below the {floor_gb:g} GiB free space floor; "
+                    f"{folder}",
                 )
             )
             continue
@@ -136,17 +137,12 @@ def volume_faults(
             continue
         hours = (now - baseline[0]).total_seconds() / 3600
         rate = (baseline[1][volume.path] - volume.free_bytes) / _GIB / hours
-        room = (
-            (volume.page_percent - volume.used_percent)
-            / 100
-            * volume.total_bytes
-            / _GIB
-        )
+        room = free - floor_gb
         if rate > 0 and room / rate <= horizon_hours:
             faults.append(
                 DiskFault(
                     f"growth:{volume.path}",
-                    f"{volume.path} on {host_name} passes its {volume.page_percent}% mark in {room / rate:.0f} hours: it lost "
+                    f"{volume.path} on {host_name} falls to its {floor_gb:g} GiB free space floor in {room / rate:.0f} hours: it lost "
                     f"{rate * hours:.0f} GiB in {hours:.0f} hours and has {free:.0f} GiB free; {folder}",
                 )
             )

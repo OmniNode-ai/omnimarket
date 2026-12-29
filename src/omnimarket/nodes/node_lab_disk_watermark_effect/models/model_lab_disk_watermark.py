@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -23,14 +23,9 @@ class _Frozen(BaseModel):
 
 class ModelWatermarkVolume(_Frozen):
     path: NonEmptyStr
-    warn_percent: int = Field(gt=0, le=100)
-    page_percent: int = Field(gt=0, le=100)
-
-    @model_validator(mode="after")
-    def warn_is_below_page(self) -> Self:
-        if self.warn_percent >= self.page_percent:
-            raise ValueError("warn_percent must be below page_percent")
-        return self
+    #: Accepted so that a stored row written before the free space floor keeps loading; nothing judges them (OMN-28167).
+    warn_percent: int | None = Field(default=None, gt=0, le=100)
+    page_percent: int | None = Field(default=None, gt=0, le=100)
 
 
 FilesystemClassName = Literal[
@@ -169,8 +164,9 @@ class ModelVolumeReading(_Frozen):
     total_bytes: int
     free_bytes: int
     used_percent: float
-    warn_percent: int
-    page_percent: int
+    #: The stored row's old marks, written through for a serve process that still runs the earlier code.
+    warn_percent: int | None = None
+    page_percent: int | None = None
     level: Level
 
 
@@ -210,7 +206,7 @@ class ModelDiskAlarmDeclaration(_Frozen):
 
     #: The growth of a volume is read against a reading at least this old, so one busy hour is not a trend.
     min_span_minutes: int = Field(gt=0)
-    #: A volume that reaches its page mark within these hours at that growth alarms before it is full.
+    #: A volume that falls to its free space floor within these hours at that growth alarms before it gets there.
     horizon_hours: float = Field(gt=0)
     #: A fault that clears and returns within these hours writes no second row.
     quiet_hours: float = Field(gt=0)
@@ -281,6 +277,9 @@ class ModelLabDiskWatermarkGrowthReading(ModelLabDiskWatermarkReading):
     The growth is a result of the run and never part of the ``host-disk-read`` event, so it sits beside the contract's
     output model and leaves that model, which the bus-model seam check pairs with the event's consumer, unchanged.
     """
+
+    #: The stored free space floor the volumes were judged against, in GiB; None in a reading written before it.
+    free_floor_gb: float | None = None
 
     growth: tuple[ModelVolumeGrowth, ...] = ()
     growth_paged: bool = False

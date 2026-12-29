@@ -14,9 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from omnimarket.handlers.work_root_volume_bar import (
-    VolumeReader,
+    VolumeAdmit,
     WorkRootVolumeError,
-    refuse_work_root_over_bar,
 )
 
 WORKTREES_DIRECTORY = "omni_worktrees"
@@ -49,7 +48,7 @@ class WorktreeRootPlan:
 
 
 def plan_worktree_root(
-    registry_root: str, declared: str | None, *, volume: VolumeReader
+    registry_root: str, declared: str | None, *, admit: VolumeAdmit
 ) -> WorktreeRootPlan:
     """Read the registry root and the declared root; write nothing."""
     link = Path(registry_root) / WORKTREES_DIRECTORY
@@ -57,10 +56,10 @@ def plan_worktree_root(
         return WorktreeRootPlan(None, link, "undeclared")
     target = Path(declared)
     try:
-        refuse_work_root_over_bar(target, reader=volume)
+        admit(target)
     except WorkRootVolumeError as exc:
         raise WorktreeRootRefusalError(
-            75, "work-root-volume-over-bar", str(exc)
+            75, "work-root-volume-under-floor", str(exc)
         ) from exc
     if link.is_symlink():
         if link.resolve() == target.resolve():
