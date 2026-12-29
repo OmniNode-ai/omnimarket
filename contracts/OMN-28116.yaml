@@ -2,13 +2,12 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: "OMN-28116"
-title: "A fill-tick pass leases only what it can still start before the job's deadline"
+title: "Live ledger read shapes are replayed against a proposed query runtime beside the running one"
 summary: >-
-  The CronJob counts activeDeadlineSeconds from the job's start; the pass counted 540 s from its own, about 115 s later,
-  and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
-  stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
-  submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC31"]
+  The query node's counting line records the length of the window each read asked for. Pure rules read those lines into
+  shapes (reader, window, kind and request flags, no row content), ask each shape of the running query runtime and of a
+  proposed one, and stop the proposal, naming the reader and window, on a refusal only the proposed one gives.
+delivers: ["AC36"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -112,6 +111,11 @@ requirements:
     acceptance:
       - id: "AC31"
         statement: "AC31: isolated: a rollout that finds no room on any node raises a lab alarm that names the deployment and the resource that is short -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_rollout_no_room_omn28116.py -q fails at the merge base"
+  - id: "req-omn28116-ac36"
+    statement: "a refusal only a proposed ledger query runtime gives to a live read shape stops the proposal"
+    acceptance:
+      - id: "AC36"
+        statement: "AC36: isolated: before a lab dev image of the ledger query runtime is proposed, the read shapes live callers sent in the last hours (reader, window, kind only, no row content) are replayed against the new query runtime beside the old one, and a refusal the old one does not give stops the proposal and names the reader and window -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_live_read_replay_gate_omn28116.py -q` fails at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -371,4 +375,25 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac31 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_rollout_no_room_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac36-live-read-replay"
+    description: >-
+      A refusal only the proposed runtime gives stops the replay and names the reader and window; one both give does
+      not; nothing compared or an unreadable window never passes. A read counts only after the running runtime
+      answered it, and a window it fails stops the replay. The file fails to import at the merge base.
+    source: "manual"
+    binds_ac: ["AC36"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_live_read_replay_gate_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac36-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the replay gate test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac36 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_live_read_replay_gate_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
