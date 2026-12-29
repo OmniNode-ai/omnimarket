@@ -21,10 +21,16 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
+from omnimarket.nodes.node_dod_verify.models.model_ticket_criteria_read import (
+    ModelTicketCriteriaRead,
+)
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     M4_REPOSITORIES,
     contract_prerequisite,
     missing_contract_message,
+)
+from omnimarket.nodes.node_dod_verify.services.criteria_ticket_read import (
+    BusTicketReader,
 )
 from omnimarket.nodes.node_github_repo_write_effect.handlers.handler_github_repo_write import (
     HandlerGithubRepoWriteEffect,
@@ -68,6 +74,29 @@ def _contract() -> str:
                 }
             ],
         }
+    )
+
+
+@pytest.fixture(autouse=True)
+def _ticket_carries_the_criterion(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The open step reads the live ticket (OMN-25856); it carries AC1 here."""
+    monkeypatch.setattr(
+        BusTicketReader,
+        "read",
+        lambda _self, ticket_id: ModelTicketCriteriaRead(
+            ticket_id=ticket_id, description="- [ ] AC1: Refuse missing contracts"
+        ),
+    )
+
+
+def _absent_base_contract(
+    repo: str,
+) -> tuple[ModelGithubHttpRequest, ModelGithubHttpResponse]:
+    """The base read that tells which requirements labels the change adds."""
+    path = f"/repos/{repo}/contents/contracts/{TICKET}.yaml?ref=dev"
+    return (
+        ModelGithubHttpRequest(method="GET", path=path),
+        _response({"message": "Not Found"}, 404),
     )
 
 
@@ -149,6 +178,7 @@ async def test_pr_create_valid_contract_allows_creation(repo: str) -> None:
     handler, request, transport = _setup(repo, _contract())
     transport.exchanges.extend(
         [
+            _absent_base_contract(request.repo),
             (
                 git_ref_request(request.repo, "lane"),
                 _response({"object": {"sha": SHA}}),
@@ -174,11 +204,14 @@ async def test_pr_create_valid_contract_allows_creation(repo: str) -> None:
 
 async def test_pr_create_refuses_head_moving_during_validation() -> None:
     handler, request, transport = _setup("omnimarket", _contract())
-    transport.exchanges.append(
-        (
-            git_ref_request(request.repo, "lane"),
-            _response({"object": {"sha": "b" * 40}}),
-        )
+    transport.exchanges.extend(
+        [
+            _absent_base_contract(request.repo),
+            (
+                git_ref_request(request.repo, "lane"),
+                _response({"object": {"sha": "b" * 40}}),
+            ),
+        ]
     )
     result = await handler.handle(request)
     assert isinstance(result, ModelRepoWriteFailed)
@@ -201,6 +234,7 @@ async def test_pr_create_title_without_ticket_is_refused() -> None:
 async def test_pr_create_checks_every_title_ticket() -> None:
     handler, request, transport = _setup("omnimarket", _contract())
     request = request.model_copy(update={"title": TITLE + " and OMN-20865"})
+    transport.exchanges.append(_absent_base_contract(request.repo))
     transport.exchanges.append(
         (
             ModelGithubHttpRequest(

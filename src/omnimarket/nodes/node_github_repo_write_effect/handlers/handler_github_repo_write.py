@@ -95,6 +95,7 @@ Rules this handler enforces:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -114,6 +115,7 @@ from urllib.parse import quote
 import yaml
 from pydantic import SecretStr
 
+from omnimarket.enums.enum_criteria_drift_kind import EnumCriteriaDriftKind
 from omnimarket.events.pr_landing_github.model_github_quota_reading import (
     ModelGithubQuotaHeadersMissingError,
     ModelGithubQuotaReading,
@@ -162,6 +164,7 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     pinned_overlay_root,
 )
+from omnimarket.models.model_criteria_pins import ModelCriteriaPins
 from omnimarket.models.model_github_quota_floor import ModelGithubQuotaFloor
 from omnimarket.nodes.contract_topics import contract_secret_ref
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
@@ -170,6 +173,13 @@ from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     cited_tickets,
     contract_prerequisite,
     needs_base_contract,
+)
+from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
+    compare_criteria,
+    extract_criteria_pins,
+)
+from omnimarket.nodes.node_dod_verify.services.criteria_ticket_read import (
+    contract_ticket_reader,
 )
 from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
     load_parent_tickets,
@@ -1417,11 +1427,8 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
         text = await _read_contract(run, ticket, sha)
         # A known gated repository costs the base read only when the refusal
         # depends on which items are this change's own.
-        base_text = (
-            await _read_contract(run, ticket, base)
-            if text is not None and (gated or needs_base_contract(text))
-            else None
-        )
+        base_read = text is not None and (gated or needs_base_contract(text))
+        base_text = await _read_contract(run, ticket, base) if base_read else None
         failure = contract_prerequisite(
             ticket,
             text,
@@ -1432,6 +1439,14 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
         )
         if failure:
             raise run.refused(EnumRepoWriteRefusal.CONTRACT_REQUIRED, failure)
+        head_pins = _contract_pins(text)
+        if head_pins is None or not any(head_pins.declared_labels):
+            continue
+        if not base_read:
+            base_text = await _read_contract(run, ticket, base)
+        unread = await _refuse_labels_not_on_ticket(run, ticket, head_pins, base_text)
+        if unread is not None:
+            notes += (unread,)
     # A branch can move while the content reads run. Refuse before creation.
     latest = (await run.send(git_ref_request(c.repo, head))).body or {}
     if _str_at(latest, "object", "sha") != sha:
@@ -1439,6 +1454,61 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
             EnumRepoWriteRefusal.HEAD_MOVED, "PR head moved during contract preflight"
         )
     return notes
+
+
+def _contract_pins(text: str | None) -> ModelCriteriaPins | None:
+    """The criteria a contract text records, or None when it records none."""
+    try:
+        raw = yaml.safe_load(text or "")
+    except yaml.YAMLError:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    return extract_criteria_pins(raw, raw.get("dod_evidence") or ())
+
+
+async def _refuse_labels_not_on_ticket(
+    run: _Run, ticket: str, head: ModelCriteriaPins, base_text: str | None
+) -> str | None:
+    """Refuse a requirements label this change adds and the live ticket lacks.
+
+    A label the base contract already claims is not judged, and the ticket is read
+    only when a label is added. Returns the note for a ticket that could not be
+    read: its labels are unjudged, not absent, and the Done write still judges them.
+    """
+    base = _contract_pins(base_text)
+    added = [
+        label
+        for label in head.declared_labels
+        if label and (base is None or label not in base.declared_labels)
+    ]
+    if not added:
+        return None
+    reader = contract_ticket_reader(_CONTRACT_PATH)
+    read = await asyncio.to_thread(reader.read, ticket)
+    if read.description is None:
+        return (
+            f"{ticket} unread ({read.unavailable_reason}): requirements label(s) "
+            f"{', '.join(added)} were not checked against the live ticket"
+        )
+    drift, _ = compare_criteria(head, ticket, read.description)
+    missing = [
+        d.label
+        for d in drift
+        if d.kind is EnumCriteriaDriftKind.DELETED and d.label in added
+    ]
+    if not missing:
+        return None
+    commands = "; ".join(
+        f"onex ticket append-criteria {ticket} --label {label} --line-file <file>"
+        for label in missing
+    )
+    raise run.refused(
+        EnumRepoWriteRefusal.CONTRACT_REQUIRED,
+        f"contracts/{ticket}.yaml: this change adds requirements label(s) "
+        f"{', '.join(missing)} that the live ticket {ticket} does not carry. Append "
+        f"each to the ticket first, or drop it from the contract: {commands}",
+    )
 
 
 async def _read_contract(run: _Run, ticket: str, ref: str) -> str | None:

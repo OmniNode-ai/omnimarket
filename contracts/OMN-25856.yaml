@@ -2,12 +2,16 @@ schema_version: 1.0.0
 ticket_id: OMN-25856
 title: A timed-out DoD verify command check kills its whole process tree
 summary: The evidence collector runs each command check in its own process group and kills the group when the check times out, so a check's uv and pytest children no longer outlive it inside the runtime container.
-delivers: [AC23]
+delivers: [AC27]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn25856-ac27-claim-labels:
+      - label: AC27
+        criterion_hash: "632c9dbd25136df4e1e622dd2a91d86c523ad5a7d6eb287203a2177bd36ed7f7"
+        proposed_by: lane=q-claimlabels-1345
     dod-omn25856-ac23-wrapper-env:
       - label: AC23
         criterion_hash: "814a6236ec79e1f1601c544d9195d6229a03a85dfcdcee8aedb93c9d99e75e7a"
@@ -72,6 +76,11 @@ requirements:
   acceptance:
   - id: AC23
     statement: 'AC23: isolated: a contract check that runs onex lab-work through the canonical wrapper path is handed the verifier''s bus lane and workspace root -- falsifier: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_25856_onex_check_routed_through_wrapper.py -q fails at the merge base and passes on the change'
+- id: req-omn25856-open-step-claim-labels
+  statement: A contract cannot claim a criterion its ticket does not carry past the pull request open step.
+  acceptance:
+  - id: AC27
+    statement: 'AC27: isolated: the pull request open step refuses a change that adds a requirements label to a ticket''s contract when the live ticket does not carry that label, naming the label and the append-criteria command; labels already in the base contract are not judged, and an unread ticket is reported as unread -- falsifier: uv run pytest tests -q -k open_step_refuses_label_not_on_ticket fails at the merge base and passes on the change'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
@@ -533,3 +542,19 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 ${OMNI_HOME:?}/omnibase_infra/scripts/onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-wrapper --kind test -- uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_25856_onex_check_routed_through_wrapper.py -q --no-cov -n 0 -p no:randomly
+- id: dod-omn25856-ac27-claim-labels
+  description: The open step refuses a new or changed contract whose added requirements label the live ticket lacks, naming the label and the append-criteria command; a base label is not judged and an unread ticket is reported as unread. The tests fail on a handler that opens the pull request without reading the ticket.
+  source: manual
+  binds_ac:
+  - AC27
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_github_repo_write_effect/test_open_step_refuses_label_not_on_ticket_omn25856.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac27-claim-labels-integration-proof
+  description: Run the same tests on a lab host at the pushed head. Hosted CI cannot place it on the lab, so only the local Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 ${OMNI_HOME:?}/omnibase_infra/scripts/onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-claim-labels --kind test -- uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_open_step_refuses_label_not_on_ticket_omn25856.py -q --no-cov -n 0 -p no:randomly
