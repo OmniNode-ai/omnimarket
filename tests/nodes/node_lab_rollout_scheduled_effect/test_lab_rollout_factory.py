@@ -44,6 +44,9 @@ OPTIONAL_KEYS = {
     "merged_max_age_hours",
     "runtime_merged_max_age_hours",
     "alarm_repeat_minutes",
+    # Read only by the scheduled roll's gate, which the factory builds with a day record.
+    "roll_window",
+    "drain_log_since_seconds",
 }
 
 _KUBECONFIG_B64 = base64.b64encode(b"kubeconfig-placeholder").decode()

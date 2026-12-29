@@ -34,6 +34,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_
     create_handler,
     load_lab_rollout_keys,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_roll_gate import (
+    ROLL_DAY_FILE,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled import (
     HandlerLabRolloutScheduled,
 )
@@ -1081,3 +1084,12 @@ def test_the_gate_takes_the_day_from_the_declared_zone_not_the_askers() -> None:
     )
 
     assert _gate(lab).handle(request).missing == ()
+
+
+def test_a_held_backup_does_not_use_up_the_days_one_start(tmp_path: Path) -> None:
+    held = ClusterRunner()
+    create_handler(reader=_production_store(), runner=held, records=tmp_path).handle(
+        tick(T0)
+    )
+    assert held.applied == []
+    assert not (tmp_path / ROLL_DAY_FILE).exists()
