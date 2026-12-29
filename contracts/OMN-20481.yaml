@@ -11,7 +11,10 @@ summary: >-
   so AC2 is not listed here: its test passes without this change. AC1
   (the emitter) and AC4 (a dev-lane round trip) are not listed here because this change does not prove them; they stay
   open on the ticket.
-delivers: [AC3, AC5]
+  A later change adds the attempts cell to the delegation STATUS row the work ledger mirror writes: each attempt's
+  model, class (its routing tier) and serving host, in ladder order. It delivers AC7, the isolated form of AC6; AC6
+  stays open. The AC3 and AC5 entries below are kept from the earlier change.
+delivers: [AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -26,10 +29,18 @@ requirements:
     acceptance:
       - id: AC3
         statement: "AC3: secret redaction still runs before storage, so a prompt that contains a credential-shaped string is stored with that string redacted -- falsifier: a pytest that projects a prompt with a planted credential and asserts the stored text and blob contain no trace of it"
+  - id: req-omn20481-row-names-every-attempt
+    statement: The delegation STATUS row names every attempted model with its class and serving host.
+    acceptance:
+      - id: AC7
+        statement: "AC7: isolated: the delegation mirror handler projects every attempt of request.attempts with model, class and serving host -- falsifier: uv run pytest tests/nodes -k delegation_mirror_names_every_attempt"
 evidence_requirements:
   - kind: tests
     description: The full-text and redaction cases pass at the pushed head.
     command: uv run pytest tests/unit/nodes/node_projection_delegation/test_omn20481_full_prompt_kept.py tests/test_delegation_full_prompt_roundtrip.py -q --no-cov
+  - kind: tests
+    description: The every-attempt cases of the delegation mirror pass at the pushed head.
+    command: uv run pytest tests/nodes/node_work_ledger_delegation_mirror -k delegation_mirror_names_every_attempt -q --no-cov
 emergency_bypass:
   enabled: false
   justification: ""
@@ -57,4 +68,19 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20481 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_projection_delegation tests/test_delegation_full_prompt_roundtrip.py -q --no-cov
+        cwd: .
+  - id: dod-omn20481-ac7-every-attempt-named
+    description: "AC7: the mirror handler writes one attempts cell with model, class and host of every attempt, in ladder order. The cases that expect the cell fail at the merge base."
+    source: manual
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_work_ledger_delegation_mirror -k delegation_mirror_names_every_attempt -q --no-cov -p no:randomly
+        cwd: .
+  - id: dod-omn20481-ac7-deploy-probe
+    description: "Deploy probe, runnable on the hosted runner with no lab route: the pushed head carries the attempts step of the mirror handler, which the merge base does not."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: grep -qF 'def _attempts(' src/omnimarket/nodes/node_work_ledger_delegation_mirror/handlers/handler_work_ledger_delegation_mirror.py
         cwd: .
