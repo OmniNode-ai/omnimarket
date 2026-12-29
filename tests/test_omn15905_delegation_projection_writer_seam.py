@@ -164,7 +164,7 @@ def _real_delegation_completed_payload(
     """The real ``onex.evt.omnibase-infra.delegation-completed.v1`` shape.
 
     Field vocabulary verified against the live emitter
-    (``omnibase_infra/src/omnibase_infra/runtime/service_delegation_dispatch_port.py``,
+    (``omnibase_infra.handlers.handler_delegation_dispatch_port``,
     which threads ``tenant_id`` and resolves ``cost_tier_name`` /
     ``cumulative_attempt_cost``/``final_attempt_cost`` onto the terminal
     result payload) and against the accepted "real producer" fixtures in

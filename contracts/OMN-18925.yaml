@@ -3,12 +3,16 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC40"]
+delivers: ["AC36"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn18925-dispatch-port-deploy:
+      - label: AC36
+        criterion_hash: "472c17846debaa028ff9432099436c43642b2400aeb86a38dd909ab73e980cf7"
+        proposed_by: "lane=q-move7076-0522"
     dod-omn18925-ladder-clause-checks:
       - label: AC40
         criterion_hash: "44e1cc9f63b999ff37e6f511cd4339b70333e944252fde2abcd03da86a1d4a3c"
@@ -259,6 +263,13 @@ requirements:
       - id: "AC40"
         statement: |-
           AC40: isolated: the node_delegation_check_probe_effect contract declares which delegation checks carry the local ladder liveness clauses, C13, C14 and C15, so a silent local backend leaves C16, C28 and C30 judged on their own clauses and still turns C15 red naming its address -- falsifier: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q fails at the merge base and passes on the change
+  - id: "req-deployed-dispatch-port"
+    statement: |-
+      The delegate skill uses the dispatch node and terminal handler that the runtime wires.
+    acceptance:
+      - id: "AC36"
+        statement: |-
+          AC36: isolated: the deployed delegation dispatch port, bound as a node, refuses model, probe_ladder and named tests it cannot carry with dispatch_option_unsupported before it publishes, and auto-wiring builds it with its terminal handler passed in -- falsifier: uv run pytest tests/integration/delegation -q -k 'deployed_port_refuses_uncarried_option or dispatch_port_wired_at_runtime_startup' fails at the merge base and passes on the change
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -748,3 +759,23 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-ladder-clause-omn18925 --kind test -- uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-dispatch-port-deploy"
+    description: "Require the installed dispatch handler, verify its node and terminal wiring, and check typed refusals before the bus publishes."
+    source: "manual"
+    binds_ac: ["AC36"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen python -c 'from omnibase_infra.handlers.handler_delegation_dispatch_port import RuntimeDelegationDispatchPort'"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/integration/delegation/test_dispatch_port_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-dispatch-port-integration-proof"
+    description: "Run the delegate skill and injected dispatch port checks at the pushed revision in the lab."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-dispatch-port-omn18925 --kind test -- uv run --frozen pytest tests/integration/delegation/test_dispatch_port_omn18925.py -q --no-cov -n 0 -p no:randomly'
+        cwd: "."

@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from inspect import getmodule
+from types import ModuleType
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -18,6 +21,9 @@ from omnibase_core.models.delegation.wire import (
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.event_bus.models.model_event_message import ModelEventMessage
+from omnibase_infra.runtime.auto_wiring.handler_wiring import (
+    _materialize_known_handler_dependencies,
+)
 
 from omnimarket.handlers import task_context
 from omnimarket.handlers.task_context import (
@@ -25,6 +31,9 @@ from omnimarket.handlers.task_context import (
     ChosenFile,
     Exchange,
     TaskContext,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
+    HandlerDelegateSkill,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.models import (
     ModelRuntimeDelegationDispatchConfig,
@@ -80,6 +89,29 @@ class _CapturingEventBus:
             return None
 
         return unsubscribe
+
+
+def _wired_dispatch_port(event_bus: object) -> Any:
+    """Let the installed runtime supply the port and its terminal handler."""
+    name = HandlerDelegateSkill.__name__
+    dependencies = _materialize_known_handler_dependencies(
+        handler_name=name,
+        handler_cls=HandlerDelegateSkill,
+        materialized_explicit_dependencies=None,
+        event_bus=event_bus,
+        container=None,
+        ownership_query=None,
+    )
+    assert dependencies is not None
+    return dependencies[name]["dispatch_port"]
+
+
+def _wired_dispatch_module() -> ModuleType:
+    """Find the wire encoder and route discovery where the injected port uses them."""
+    port = _wired_dispatch_port(_CapturingEventBus())
+    module = getmodule(type(port))
+    assert module is not None
+    return module
 
 
 def _runtime_dispatch_config() -> ModelRuntimeDelegationDispatchConfig:

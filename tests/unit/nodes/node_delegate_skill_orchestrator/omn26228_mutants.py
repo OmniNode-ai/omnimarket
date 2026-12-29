@@ -151,18 +151,20 @@ def pytest_configure(config):
         module._run_step_topic = wrapper
 
         try:
-            port_module = importlib.import_module(
-                "omnibase_infra.runtime.service_delegation_dispatch_port"
+            from tests.unit.nodes.node_delegate_skill_orchestrator.test_runtime_dispatch_port import (
+                _wired_dispatch_module,
             )
+
+            port_module = _wired_dispatch_module()
         except ImportError as exc:
             raise pytest.UsageError(
-                f"target module omnibase_infra.runtime.service_delegation_dispatch_port is missing: {exc}"
+                f"cannot load the runtime dispatch port: {exc}"
             ) from exc
         try:
             route_original = port_module.discover_runtime_local_ingress_routes
         except AttributeError as exc:
             raise pytest.UsageError(
-                "target attribute discover_runtime_local_ingress_routes is missing on omnibase_infra.runtime.service_delegation_dispatch_port"
+                f"target attribute discover_runtime_local_ingress_routes is missing on {port_module.__name__}"
             ) from exc
 
         # Route discovery parses every installed contract; the long-lived production port caches it (OMN-21271), and the guarded test runs it outside its deadline, so one discovery per process serves every repeat without changing what the deadline times.
@@ -178,12 +180,9 @@ def pytest_configure(config):
                 _ROUTE_RESULTS[key] = route_original(*args, **kwargs)
             return dict(_ROUTE_RESULTS[key])
 
-        _ORIGINALS[
-            (
-                "omnibase_infra.runtime.service_delegation_dispatch_port",
-                "discover_runtime_local_ingress_routes",
-            )
-        ] = route_original
+        _ORIGINALS[(port_module.__name__, "discover_runtime_local_ingress_routes")] = (
+            route_original
+        )
         port_module.discover_runtime_local_ingress_routes = route_wrapper
 
     elif mode == "no_terminal":

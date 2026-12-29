@@ -22,9 +22,6 @@ from omnibase_infra.handlers import (
 from omnibase_infra.runtime.contract_topic_router import (
     build_topic_router_from_contract,
 )
-from omnibase_infra.runtime.service_delegation_dispatch_port import (
-    RuntimeDelegationDispatchPort as DeployedRuntimeDispatchPort,
-)
 
 from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
@@ -45,6 +42,9 @@ from omnimarket.nodes.node_delegation_orchestrator.handlers import (
 )
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
+)
+from tests.unit.nodes.node_delegate_skill_orchestrator.test_runtime_dispatch_port import (
+    _wired_dispatch_port,
 )
 
 pytestmark = pytest.mark.unit
@@ -103,12 +103,9 @@ async def test_real_handler_terminal_reaches_the_waiter_on_its_declared_topic(
             config.topics.command, on_message=on_command, group_id="chain"
         )
         cid = uuid4()
-        port = (
-            DeployedRuntimeDispatchPort(event_bus=bus, package_names=("omnimarket",))
-            if port_kind == "runtime"
-            else RuntimeDelegationDispatchPort(event_bus=bus, config=config)
-        )
-        if isinstance(port, DeployedRuntimeDispatchPort):
+        if port_kind == "runtime":
+            monkeypatch.setenv("ONEX_ACTIVE_RUNTIME_PACKAGES", "omnimarket")
+            port = _wired_dispatch_port(bus)
             # The runtime port's first route discovery parses every installed
             # node contract (about 5 s cold under coverage on a loaded host).
             # Run that real discovery here, outside the terminal wait, so the
@@ -137,6 +134,8 @@ async def test_real_handler_terminal_reaches_the_waiter_on_its_declared_topic(
                     else real_run_step_topic(_routes, package_name)
                 ),
             )
+        else:
+            port = RuntimeDelegationDispatchPort(event_bus=bus, config=config)
         result = await asyncio.wait_for(
             port.dispatch(
                 prompt="Write a PR body from facts.",

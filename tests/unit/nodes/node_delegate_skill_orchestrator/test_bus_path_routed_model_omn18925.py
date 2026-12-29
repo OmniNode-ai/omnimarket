@@ -26,9 +26,6 @@ import yaml
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.event_bus.models.model_event_message import ModelEventMessage
-from omnibase_infra.runtime.service_delegation_dispatch_port import (
-    RuntimeDelegationDispatchPort as InjectedRuntimePort,
-)
 
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
@@ -48,6 +45,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delegation_dispatch import (
     RuntimeDelegationDispatchPort,
     load_runtime_delegation_dispatch_config,
+)
+from tests.unit.nodes.node_delegate_skill_orchestrator.test_runtime_dispatch_port import (
+    _wired_dispatch_port,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
@@ -260,11 +260,12 @@ async def test_the_injected_deployed_port_names_the_routed_model(
         await bus.publish(_routing_topic(), None, _decision(request.correlation_id))
 
     await bus.subscribe(config.topics.command, None, on_command, group_id="consumer")
-    port = InjectedRuntimePort(bus, package_names=("omnimarket",))
-    # A running runtime has read its routes; a cold read can outlast the budget.
-    await port._resolved_routes()
-    handler = HandlerDelegateSkill(dispatch_port=port)
+    monkeypatch.setenv("ONEX_ACTIVE_RUNTIME_PACKAGES", "omnimarket")
     try:
+        port = _wired_dispatch_port(bus)
+        # A running runtime has read its routes; a cold read can outlast the budget.
+        await port._resolved_routes()
+        handler = HandlerDelegateSkill(dispatch_port=port)
         terminal = await asyncio.wait_for(handler.handle(request), timeout=30)
     finally:
         await bus.close()
