@@ -48,3 +48,17 @@ def test_the_rule_row(facts: tuple[bool, ...], expected: dict[str, str]) -> None
         result.request_noop.model_dump(exclude_none=True, mode="json", by_alias=True)
         == expected
     )
+
+
+@pytest.mark.parametrize(
+    "left_out",
+    ["is_request", "projected", "has_tenant", "has_run_id", "has_prompt", "held"],
+)
+def test_no_fact_of_a_delivery_has_a_default(left_out: str) -> None:
+    # Reason: a fact nobody read must be refused, never assumed.
+    models = importlib.import_module("omnimarket.models.model_projection_request_noop")
+    facts = dict.fromkeys(models.ModelRequestNoopFacts.model_fields, True)
+    assert models.ModelRequestNoopFacts(**facts).held is True
+    del facts[left_out]
+    with pytest.raises(ValueError, match=left_out):
+        models.ModelRequestNoopFacts(**facts)

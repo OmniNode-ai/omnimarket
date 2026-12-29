@@ -12,6 +12,7 @@ runtime's own reader of the declared reason.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import threading
@@ -32,6 +33,16 @@ from omnibase_infra.handlers.projection_noop_classification import (
     read_attested_noop_reason,
 )
 
+from omnimarket.enums.enum_projection_noop_reason import EnumProjectionNoopReason
+from omnimarket.models.model_projection_request_noop import (
+    ModelProjectionRequestNoopComputeRequest,
+    ModelProjectionRequestNoopComputeResult,
+    ModelRequestNoopFacts,
+    ModelRequestNoopFields,
+)
+from omnimarket.nodes.node_projection_delegation.handlers import (
+    handler_runtime_writer as writer_module,
+)
 from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
     CLOUD_RUN_PROMPTS,
 )
@@ -449,3 +460,215 @@ def test_the_synchronous_writer_still_returns_its_own_result_for_a_request() -> 
     )
     assert result == ModelProjectionResult().model_dump(mode="json")
     assert CLOUD_RUN_PROMPTS.get(_TENANT, command["correlation_id"]) == _PROMPT
+
+
+class _Recording:
+    """The node's own decision, keeping the facts of every time it is asked."""
+
+    def __init__(self) -> None:
+        self.asked: list[ModelRequestNoopFacts] = []
+
+    def handle(
+        self, request: ModelProjectionRequestNoopComputeRequest
+    ) -> ModelProjectionRequestNoopComputeResult:
+        self.asked.append(request.facts)
+        return HandlerProjectionRequestNoopCompute().handle(request)
+
+
+@pytest.fixture
+def recorded() -> Iterator[tuple[DelegationProjectionWriter, _Recording]]:
+    """A writer whose container holds a recording decision service."""
+    spy = _Recording()
+    container = ModelONEXContainer(enable_service_registry=True)
+    registry = container.service_registry
+    assert registry is not None
+    # Typed as a plain class, as the writer does: a protocol is abstract.
+    interface: type = ProtocolProjectionRequestNoop
+    asyncio.run(registry.register_instance(interface, spy))
+    built = _resolved_writer(container)
+    yield built, spy
+    built.close()
+
+
+def _capture_then_raise(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every delivery fail after the runner has captured the request."""
+    real = HandlerCloudRunPrompt.project_event
+
+    async def raising(self: HandlerCloudRunPrompt, *args: Any) -> bool:
+        await real(self, *args)
+        raise RuntimeError("after the capture")
+
+    monkeypatch.setattr(HandlerCloudRunPrompt, "project_event", raising)
+
+
+def test_a_request_the_runner_reports_as_written_carries_no_reason(
+    writer: DelegationProjectionWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Reason: "wrote nothing" is what the runner answered, never assumed for a
+    # request. Today's runner answers False for every request, so the stand-in
+    # that answers True is the only way to reach this.
+    real = HandlerCloudRunPrompt.project_event
+
+    async def capture_then_written(self: HandlerCloudRunPrompt, *args: Any) -> bool:
+        await real(self, *args)
+        return True
+
+    monkeypatch.setattr(HandlerCloudRunPrompt, "project_event", capture_then_written)
+    assert _deliver(writer, _REQUEST_TOPIC, _request()) == {"projected": True}
+
+
+@pytest.mark.parametrize("failing", ["look-up", "call"])
+def test_the_fallback_answers_when_the_look_up_or_the_call_fails(
+    writer: DelegationProjectionWriter,
+    monkeypatch: pytest.MonkeyPatch,
+    failing: str,
+) -> None:
+    # Reason: both are "the decision gave no answer", so both publish what the
+    # one fallback says; a marked fallback shows whether it was asked.
+    def marked() -> ModelRequestNoopFields:
+        return ModelRequestNoopFields(reason=EnumProjectionNoopReason.SKIPPED)
+
+    def look_up(self: ModelONEXContainer, *_a: object) -> object:
+        if failing == "look-up":
+            raise RuntimeError("registry down")
+        return _Raising()
+
+    monkeypatch.setattr(writer_module, "unavailable_request_noop", marked)
+    monkeypatch.setattr(ModelONEXContainer, "get_service", look_up)
+    _skipped(_deliver(writer, _REQUEST_TOPIC, _request()))
+
+
+def test_each_request_delivery_asks_the_decision_exactly_once(
+    recorded: tuple[DelegationProjectionWriter, _Recording],
+) -> None:
+    # Reason: one delivery, one decision; a second ask could answer differently.
+    writer, spy = recorded
+    command = _request()
+    _skipped(_deliver(writer, _REQUEST_TOPIC, command))
+    assert len(spy.asked) == 1
+    _skipped(_deliver(writer, _REQUEST_TOPIC, command))
+    assert len(spy.asked) == 2
+
+
+@pytest.mark.parametrize(
+    ("tenant", "has_tenant"), [(_TENANT, True), (None, False)], ids=["held", "none"]
+)
+def test_the_decision_is_given_the_facts_of_the_delivery_unchanged(
+    recorded: tuple[DelegationProjectionWriter, _Recording],
+    tenant: str | None,
+    has_tenant: bool,
+) -> None:
+    # Reason: the decision can only be right about the facts that are true.
+    writer, spy = recorded
+    _deliver(writer, _REQUEST_TOPIC, _request(tenant_id=tenant))
+    assert spy.asked == [
+        ModelRequestNoopFacts(
+            is_request=True,
+            projected=False,
+            has_tenant=has_tenant,
+            has_run_id=True,
+            has_prompt=True,
+            held=has_tenant,
+        )
+    ]
+
+
+@pytest.mark.parametrize("prompt", [None, "  ", 7], ids=["absent", "blank", "number"])
+def test_a_request_without_a_prompt_text_is_not_said_to_have_one(
+    recorded: tuple[DelegationProjectionWriter, _Recording], prompt: object
+) -> None:
+    # Reason: a blank or a number is a request that lacks its prompt.
+    writer, spy = recorded
+    _nothing_said(_deliver(writer, _REQUEST_TOPIC, _request(prompt=prompt)))
+    assert [facts.has_prompt for facts in spy.asked] == [False]
+
+
+def test_the_prompt_is_held_exactly_as_it_was_sent(
+    writer: DelegationProjectionWriter,
+) -> None:
+    # Reason: the terminal row is given the held text, which dev keeps unaltered.
+    sent = f"  \n{_PROMPT}\n  "
+    command = _request(prompt=sent)
+    _skipped(_deliver(writer, _REQUEST_TOPIC, command))
+    assert CLOUD_RUN_PROMPTS.get(_TENANT, command["correlation_id"]) == sent
+
+
+@pytest.mark.parametrize("failing", ["look-up", "call"])
+def test_the_prompt_stays_held_when_the_decision_gives_no_answer(
+    writer: DelegationProjectionWriter,
+    monkeypatch: pytest.MonkeyPatch,
+    failing: str,
+) -> None:
+    # Reason: holding the prompt is dev's behaviour and does not wait on a label.
+    def look_up(self: ModelONEXContainer, *_a: object) -> object:
+        if failing == "look-up":
+            raise RuntimeError("registry down")
+        return _Raising()
+
+    monkeypatch.setattr(ModelONEXContainer, "get_service", look_up)
+    command = _request()
+    _nothing_said(_deliver(writer, _REQUEST_TOPIC, command))
+    assert CLOUD_RUN_PROMPTS.get(_TENANT, command["correlation_id"]) == _PROMPT
+
+
+def test_the_prompt_stays_held_when_the_delivery_fails_after_the_capture(
+    writer: DelegationProjectionWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Reason: the command is redelivered or its terminal still arrives, and dev
+    # keeps what it held.
+    _capture_then_raise(monkeypatch)
+    command = _request()
+    with pytest.raises(RuntimeError, match="after the capture"):
+        _deliver(writer, _REQUEST_TOPIC, command)
+    assert CLOUD_RUN_PROMPTS.get(_TENANT, command["correlation_id"]) == _PROMPT
+
+
+def test_only_a_request_delivery_looks_the_decision_up(
+    writer: DelegationProjectionWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Reason: every other delivery is left as dev leaves it, decision untouched.
+    looked_up: list[object] = []
+    real = ModelONEXContainer.get_service
+
+    def counting(self: ModelONEXContainer, wanted: type, *args: Any) -> object:
+        looked_up.append(wanted)
+        return real(self, wanted, *args)
+
+    async def nothing(self: DelegationProjectionRunner, *_a: object) -> bool:
+        return False
+
+    monkeypatch.setattr(ModelONEXContainer, "get_service", counting)
+    boundary = {
+        "correlation_id": str(uuid4()),
+        "status": "failed",
+        "failure_code": "ONEX_CORE_095",
+        "failure_reason": "handler refused the command",
+    }
+    assert _deliver(writer, _FAILED_TOPIC, boundary) == {"projected": True}
+    with monkeypatch.context() as inner:
+        inner.setattr(DelegationProjectionRunner, "project_event", nothing)
+        for topic in (_COMPLETED_TOPIC, _FAILED_TOPIC):
+            terminal = {"correlation_id": str(uuid4()), "tenant_id": _TENANT}
+            _nothing_said(_deliver(writer, topic, terminal))
+    assert looked_up == []
+    _skipped(_deliver(writer, _REQUEST_TOPIC, _request()))
+    assert looked_up == [ProtocolProjectionRequestNoop]
+
+
+@pytest.mark.parametrize("raises", [False, True], ids=["returns", "raises"])
+def test_a_delivery_leaves_no_slot_behind_in_its_callers_context(
+    writer: DelegationProjectionWriter,
+    monkeypatch: pytest.MonkeyPatch,
+    raises: bool,
+) -> None:
+    # Reason: what one delivery captured belongs to that delivery alone. No
+    # answer or row shows a leftover slot, so the variable itself is read.
+    if raises:
+        _capture_then_raise(monkeypatch)
+    caller = contextvars.Context()
+    if raises:
+        with pytest.raises(RuntimeError, match="after the capture"):
+            caller.run(_deliver, writer, _REQUEST_TOPIC, _request())
+    else:
+        _skipped(caller.run(_deliver, writer, _REQUEST_TOPIC, _request()))
+    assert caller.run(writer_module._CAPTURED.get) is None

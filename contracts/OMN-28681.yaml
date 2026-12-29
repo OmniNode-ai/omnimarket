@@ -66,6 +66,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes -q --no-cov -n 0 -p no:randomly -k request_noop_runtime_entry
         cwd: .
+  - id: dod-omn28681-decision-facts
+    description: >-
+      The decision file alone: the rows of the rule, and that no fact of a delivery has a default.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_projection_request_noop_compute/test_request_noop_decision.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn28681-writer-faults
     description: >-
       Deliveries through the writer's real entry, twice in a row, from two threads and after an exception, with the
