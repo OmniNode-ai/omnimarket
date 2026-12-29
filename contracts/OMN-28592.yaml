@@ -18,6 +18,50 @@ delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28592-missing-claim:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-lategen-1700"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
+    dod-omn28592-named-handlers:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-heldmove-2035"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
+    dod-omn28592-send-keys:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-heldfix-2100"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
+    dod-omn28592-old-lines:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-heldrepair-0420"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
+    dod-omn28592-reading-step:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-heldrepair2-0645"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
+    dod-omn28592-second-start-guards:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-heldrepair4-1815"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
+    dod-omn28592-kept-days:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-heldrepair5-0225"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
 requirements:
   - id: req-omn28592-held-not-resent
     statement: A sent job whose claim has not been read is held, reported and never sent again without proof.
