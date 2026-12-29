@@ -1585,7 +1585,8 @@ redraw_all() {
 # Keys that were typed before a menu is there answer nothing.
 # set_typed NAME COUNT: what was typed in the last fifth of a second, as hexadecimal numbers.
 set_typed() {
-    dd bs="$2" count=1 2>/dev/null </dev/tty | od -An -v -tx1 >"$TMP_DIR/typed" || on_interrupt
+    dd bs="$2" count=1 2>/dev/null </dev/tty | od -An -v -tx1 >"$TMP_DIR/typed" &
+    wait $! || on_interrupt
     IFS= read -r -d '' "$1" <"$TMP_DIR/typed" || true
 }
 
@@ -1603,7 +1604,8 @@ flush_keys() {
 read_key() {
     local raw byte now
     while :; do
-        stty size >"$TMP_DIR/size" 2>/dev/null </dev/tty || on_interrupt
+        stty size >"$TMP_DIR/size" 2>/dev/null </dev/tty &
+        wait $! || on_interrupt
         read -r _ now <"$TMP_DIR/size" || now=""
         case "$now" in
             "" | 0 | *[!0-9]*) now=80 ;;

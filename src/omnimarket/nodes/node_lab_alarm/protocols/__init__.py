@@ -20,6 +20,9 @@ from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
 from omnimarket.models.work_ledger_query.model_work_ledger_query import (
     ModelWorkLedgerLateWriter,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts import (
+    ModelPodContainerRead,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_db_standby import (
     ModelDbPrimaryReading,
     ModelDbStandbySettings,
@@ -51,6 +54,16 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_node_unreachable imp
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
     ModelDevImageReadings,
 )
+
+
+class RolloutPodsUnreadableError(Exception):
+    """The cluster's pods could not be read; the message names the cause."""
+
+
+class ProtocolRolloutPodReader(Protocol):
+    def read_pods(self, kubectl_command: Sequence[str], timeout: float) -> str:
+        """``kubectl get pods --all-namespaces -o json``, or raise RolloutPodsUnreadableError."""
+        ...
 
 
 class ManifestUnreadableError(Exception):
@@ -357,6 +370,15 @@ class ProtocolContainerRestartReader(Protocol):
         ...
 
 
+class PodsUnreadableError(Exception):
+    """kubectl could not read a namespace's pods, or its answer is not a pod list with containers."""
+
+
+class ProtocolPodRestartReader(Protocol):
+    def read(self, namespace: str, timeout: float) -> tuple[ModelPodContainerRead, ...]:
+        """Every container of the namespace's pods, or raise PodsUnreadableError; never an empty tuple."""
+
+
 class JobsUnreadableError(Exception):
     """The cluster could not answer for a namespace, or the answer is not a Kubernetes Job list."""
 
@@ -378,6 +400,14 @@ class ProtocolJobReader(Protocol):
 
     def read_cronjob(self, namespace: str, cronjob: str, timeout: float) -> str:
         """One CronJob as ``kubectl get cronjob -o json``; empty when it does not exist, or raise JobsUnreadableError."""
+        ...
+
+    def read_namespaces(self, timeout: float) -> str:
+        """The cluster's namespaces as ``kubectl get namespaces -o json``, or raise JobsUnreadableError."""
+        ...
+
+    def read_workloads(self, namespace: str, timeout: float) -> str:
+        """The namespace's Deployments, StatefulSets and DaemonSets as one JSON list, or raise JobsUnreadableError."""
         ...
 
 
@@ -552,6 +582,7 @@ __all__ = [
     "NodeKubeletUnreadableError",
     "NotReadyBoundUnreadableError",
     "OpenPrsUnreadableError",
+    "PodsUnreadableError",
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
     "ProtocolCanaryRunSource",
@@ -584,9 +615,11 @@ __all__ = [
     "ProtocolManifestSource",
     "ProtocolNodeKubeletReader",
     "ProtocolOpenPrReader",
+    "ProtocolPodRestartReader",
     "ProtocolProjectionNewestReader",
     "ProtocolQueuedJobReader",
     "ProtocolRestartBoundSource",
+    "ProtocolRolloutPodReader",
     "ProtocolRouteLadderReader",
     "ProtocolRunRecordReader",
     "ProtocolRunRecordStore",
@@ -600,6 +633,7 @@ __all__ = [
     "ReceiptMalformedError",
     "ReceiptSurfaceUnreadableError",
     "RestartBoundsUnreadableError",
+    "RolloutPodsUnreadableError",
     "RouteLadderUnreadableError",
     "RunRecordUnreadableError",
     "RunRecordUnwritableError",

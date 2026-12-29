@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""One timer tick of the local rung ruling check, the unit the host installer renders (OMN-26905).
+"""One timer tick of the local rung model check, the unit the host installer renders (OMN-26905).
 
-RULING 2026-12-04T17:21:31Z rules that ordinary local delegation is answered by the ruled local model, a name the settings
-store holds. The delegation-health node judges that (finding ``local_rung_wrong_model``) over the rendered routing's
-rungs; this tick is what runs it. It reads the routing overlay's local endpoints and the ruled model, asks the node and,
-when the first ordinary local rung names another model, appends one STATUS row whose ``actor=`` is the tick's own unit.
+Each local route of the routing overlay declares the model it serves. This tick reads those rows and each endpoint's
+model list, asks the delegation-health node (finding ``local_rung_wrong_model``) and, when a rung does not serve the
+model its route declares or a route declares none, appends one STATUS row whose ``actor=`` is the tick's own unit.
 
-Exit codes: 0 the local rung names the ruled model; 1 it does not (the row is appended and the unit shows failed);
-2 the routing overlay names no local rung or the ruled model is empty, so nothing can be judged (never read as OK).
+Exit codes: 0 every local rung serves its declared model; 1 one does not (the row is appended and the unit shows
+failed); 2 the routing overlay names no local rung or a rung's model list was not read, so it cannot be judged (never
+read as OK); stderr, which the unit appends to its error log, names the unread input.
 The evidence file ``<state-dir>/last-run.json`` is written for every code.
 """
 
@@ -28,6 +28,7 @@ from omnimarket.handlers.ledger_append_via_node import (
     append_row_via_bus,
     request_id_for,
 )
+from omnimarket.handlers.routing.responder_json_read import read_responder_json
 from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
 )
@@ -45,36 +46,34 @@ from omnimarket.nodes.node_delegation_health_compute.models.model_delegation_hea
     ModelDelegationHealthVerdict,
     ModelRung,
 )
-from omnimarket.nodes.node_overlay_store_read_effect.runtime_overlay_store_read import (
-    read_overlay,
-)
 
 EXIT_OK = 0
 EXIT_WRONG_MODEL = 1
 EXIT_UNREADABLE = 2
 
 EVIDENCE_FILE = "last-run.json"
-#: The settings-store document (and overlay node id) that holds the ruled local model.
-RULED_MODEL_OVERLAY_ID = "node_delegation_health_compute"
 #: The ``actor=`` the ledger row carries: the host unit's own label, so the ruling audit derives it from the unit.
 ACTOR = "timer:onex-local-rung-ruling"
 ROW_TICKET = "OMN-26905"
 CELL_SEPARATOR = " | "
 LANE = "local-rung-ruling-tick"
+#: The routing input as stderr and the evidence file name it when it holds no local rung.
+ROUTING_INPUT = "local rung (delegation routing overlay, local_endpoints backends)"
 ROW_NAMESPACE = uuid.UUID("6f1c1e0e-5b3a-5d0e-9d6a-26905a0c1e01")
 
 
-def read_ruled_model() -> str:
-    """The ruled local model the settings store's document names; empty when the store holds none (read as UNREADABLE)."""
-    try:
-        document = read_overlay(RULED_MODEL_OVERLAY_ID).document
-    except Exception:
-        return ""
-    return str(document.get("required_local_model") or "")
+def _say_unread(detail: str) -> None:
+    """One line on stderr naming the input the tick could not read."""
+    sys.stderr.write(
+        f"local rung ruling tick: unread input: {' '.join(detail.split())}\n"
+    )
 
 
-def local_rungs(overlay: ModelDelegationRoutingOverlay) -> tuple[ModelRung, ...]:
-    """The overlay's local endpoints as the node's expected rungs, in declared order."""
+def local_rungs(
+    overlay: ModelDelegationRoutingOverlay,
+    read_models: Callable[[str], object | None],
+) -> tuple[ModelRung, ...]:
+    """The overlay's local endpoints as the node's expected rungs, in declared order, each with what it serves."""
     rows = overlay.local_endpoint_backend_rows()
     return tuple(
         ModelRung(
@@ -82,21 +81,25 @@ def local_rungs(overlay: ModelDelegationRoutingOverlay) -> tuple[ModelRung, ...]
             backend_id=str(row["backend_id"]),
             provider=str(row.get("provider") or ""),
             model=str(row.get("model_name") or ""),
+            served_models=HandlerDelegationHealth.served_model_ids(
+                read_models(
+                    HandlerDelegationHealth.models_url(
+                        str(row.get("endpoint_url") or "")
+                    )
+                )
+            ),
         )
         for row in rows
-        if row.get("tier") and row.get("provider") and row.get("model_name")
+        if row.get("tier") and row.get("provider")
     )
 
 
-def judge(
-    overlay: ModelDelegationRoutingOverlay, ruled_model: str, now: datetime
-) -> ModelDelegationHealthVerdict:
-    """Ask the delegation-health node whether the overlay's local rung names the ruled model.
+def judge(rungs: tuple[ModelRung, ...], now: datetime) -> ModelDelegationHealthVerdict:
+    """Ask the delegation-health node whether each local rung serves the model its route declares.
 
     The caller read no delegation counts: ``total_rows`` is the rung count (the one fact read) and no lane is
-    running, so the node judges the ruled model alone and says what else it did not judge.
+    running, so the node judges the rung models alone and says what else it did not judge.
     """
-    rungs = local_rungs(overlay)
     stamp = now.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
     return HandlerDelegationHealth().handle(
         ModelDelegationHealthRequest(
@@ -104,7 +107,6 @@ def judge(
             quiet_minutes=1,
             total_rows=max(len(rungs), 1),
             expected_rungs=rungs,
-            required_local_model=ruled_model,
             lanes_running=0,
         )
     )
@@ -118,7 +120,7 @@ def _text(value: str) -> str:
 def ledger_row(
     verdict: ModelDelegationHealthVerdict, now: datetime, *, lane: str
 ) -> str | None:
-    """The STATUS row for a wrong-model finding, or None when the local rung names the ruled model."""
+    """The STATUS row for a wrong-model finding, or None when there is none."""
     wrong = [
         f
         for f in verdict.findings
@@ -143,32 +145,36 @@ def ledger_row(
 def run_tick(
     *,
     overlay: ModelDelegationRoutingOverlay,
-    ruled_model: str,
+    read_models: Callable[[str], object | None],
     now: datetime,
     state_dir: Path,
     append: Callable[[str], None],
     lane: str = LANE,
 ) -> int:
-    """Judge once, append the row when the rung is wrong, write the evidence file, return the exit code."""
+    """Judge once, append the row when a rung is wrong, write the evidence file, return the exit code."""
     reading: dict[str, object] = {"at": now.astimezone(UTC).isoformat()}
     row: str | None = None
-    if not ruled_model.strip():
+    rungs = local_rungs(overlay, read_models)
+    if not rungs:
         code, reading["verdict"] = EXIT_UNREADABLE, "UNREADABLE"
-        reading["reason"] = "the settings store names no ruled local model"
-    elif not local_rungs(overlay):
-        code, reading["verdict"] = EXIT_UNREADABLE, "UNREADABLE"
-        reading["reason"] = "the routing overlay declares no local rung"
+        reading["reason"] = f"no value read for the {ROUTING_INPUT}"
     else:
-        verdict = judge(overlay, ruled_model, now)
+        verdict = judge(rungs, now)
         reading["verdict"] = verdict.verdict.value
         reading["summary"] = verdict.summary
         row = ledger_row(verdict, now, lane=lane)
-        code = (
-            EXIT_OK
-            if verdict.verdict is EnumDelegationHealthVerdict.OK
-            else EXIT_WRONG_MODEL
-        )
+        if verdict.verdict is not EnumDelegationHealthVerdict.OK:
+            code = EXIT_WRONG_MODEL
+        elif verdict.unread_rungs:
+            code, reading["verdict"] = EXIT_UNREADABLE, "UNREADABLE"
+            reading["reason"] = (
+                f"no model list read for {', '.join(verdict.unread_rungs)}"
+            )
+        else:
+            code = EXIT_OK
     reading["exit_code"] = code
+    if code == EXIT_UNREADABLE:
+        _say_unread(str(reading["reason"]))
     if row is not None:
         append(row)
         reading["row"] = row
@@ -214,10 +220,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.state_dir is None:
         parser.error("--state-dir is required")
     faulthandler.enable()
-    ruled = read_ruled_model()
+    timeout_s = load_rules().served_model_read_timeout_seconds
     return run_tick(
         overlay=load_delegation_routing_overlay(),
-        ruled_model=ruled,
+        read_models=lambda url: read_responder_json(url, timeout_s),
         now=datetime.now(UTC),
         state_dir=args.state_dir,
         append=bus_appender(),

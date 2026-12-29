@@ -31,20 +31,22 @@ from pathlib import Path
 from typing import Any
 
 from omnimarket.config.service_endpoints import LINEAR_GRAPHQL_URL
-from omnimarket.nodes.node_linear_snapshot_effect import (
-    snapshot_publication as publication,
-)
-from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
-    ModelLinearPage,
+from omnimarket.models.model_linear_snapshot import (
+    STATE_FILE,
     ModelLinearSnapshot,
-    ModelLinearSnapshotRequest,
-    ModelLinearSnapshotResult,
     ModelLinearSnapshotState,
     ModelSnapshotAncestor,
     ModelSnapshotAttachment,
     ModelSnapshotIssue,
 )
-from omnimarket.nodes.node_linear_snapshot_effect.snapshot_publication import STATE_FILE
+from omnimarket.nodes.node_linear_snapshot_effect import (
+    snapshot_publication as publication,
+)
+from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
+    ModelLinearPage,
+    ModelLinearSnapshotRequest,
+    ModelLinearSnapshotResult,
+)
 
 KEY_ENV = "LINEAR_API_KEY"
 HTTP_TIMEOUT_S = 60.0

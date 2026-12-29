@@ -139,7 +139,8 @@ class SprintCloserActivities:
     @activity.defn(name=LIST_ACTIVITY)
     def list_tickets(self, plan_json: str) -> str:
         try:
-            limits = self._sources.start_run()
+            # A reader of this run's own, so a limit stored since the worker started counts.
+            limits = self._sources.start_run(own_reader=True)
         except LimitsUnreadError as exc:
             # Nothing of any ticket has been read: the run ends here, naming the unread keys.
             raise ApplicationError(
@@ -148,9 +149,11 @@ class SprintCloserActivities:
         # Read before the list, so a value that is not stored refuses before any ticket is read.
         ticket_limits = self._sources.ticket_read_limits()
         plan = ModelSprintCloserPlan.model_validate_json(plan_json)
-        ids = self._sources.list_ticket_ids(plan.model_copy(update={"limits": limits}))
+        selection = self._sources.list_tickets(
+            plan.model_copy(update={"limits": limits})
+        )
         return ModelSprintCloserTicketList(
-            ticket_ids=tuple(ids),
+            **selection.model_dump(),
             batch_width=limits.batch_width,
             run_budget_seconds=limits.run_budget_s,
             publish_max_attempts=self._sources.publish_max_attempts,
@@ -201,6 +204,19 @@ class SprintCloserWorkflow:
             result_type=str,
         )
         listed = ModelSprintCloserTicketList.model_validate_json(listed_raw)
+        if listed.list_unread:
+            # Nothing of any ticket has been read, and no list of owed readings replaces the last one.
+            raise ApplicationError(
+                f"sprint closer run failed: ticket list unread: {listed.list_unread}",
+                ModelSprintCloserRunResult(
+                    workflow_id=workflow.info().workflow_id,
+                    trigger=plan.trigger,
+                    seen_running_marks=tuple(self._marks),
+                    list_unread=listed.list_unread,
+                ).model_dump_json(),
+                type=RUN_FAILED_TYPE,
+                non_retryable=True,
+            )
         ids = list(listed.ticket_ids)
         if listed.limits is not None:
             plan_json = plan.model_copy(
@@ -340,6 +356,9 @@ class SprintCloserWorkflow:
             seen_running_marks=tuple(self._marks),
             outcomes=tuple(outcomes),
             not_reached=tuple(not_reached),
+            listed=listed.listed,
+            left_out=listed.left_out,
+            list_read_at=listed.list_read_at,
             readings_owed=owed,
             readings_owed_publish_error=publish_error,
             readings_owed_not_sent_reason=not_sent,

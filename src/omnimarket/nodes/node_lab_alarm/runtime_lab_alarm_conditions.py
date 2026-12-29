@@ -91,10 +91,16 @@ from omnimarket.nodes.node_lab_alarm.adapters.receipt_adapters import (
     HttpDeliveredShaSource,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.restart_adapters import (
+    InMemoryPodRestartReader,
     InMemoryRestartBounds,
     InMemoryRestartReader,
+    KubectlPodRestartReader,
     SshDockerRestartReader,
     YamlLaneManifestBounds,
+)
+from omnimarket.nodes.node_lab_alarm.adapters.rollout_pod_adapters import (
+    InMemoryRolloutPodReader,
+    KubectlRolloutPodReader,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.routed_delivery_adapters import (
     build_routed_delivery,
@@ -266,6 +272,15 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_onex_dev_image_stale impor
 from omnimarket.nodes.node_lab_alarm.handlers.handler_onex_dev_image_stale import (
     load_topics as onex_dev_image_stale_load_topics,
 )
+from omnimarket.nodes.node_lab_alarm.handlers.handler_rollout_no_room import (
+    HandlerRolloutNoRoom,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_rollout_no_room import (
+    events_for as rollout_no_room_events_for,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_rollout_no_room import (
+    load_topics as rollout_no_room_load_topics,
+)
 from omnimarket.nodes.node_lab_alarm.handlers.handler_stale_indeterminate import (
     HandlerStaleIndeterminate,
 )
@@ -344,6 +359,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale
     EnumOnexDevImageStaleOutcome,
     ModelOnexDevImageStaleCommand,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_rollout_no_room import (
+    EnumRolloutNoRoomOutcome,
+    ModelRolloutNoRoomCommand,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_stale_indeterminate import (
     EnumStaleIndeterminateFault,
     EnumStaleIndeterminateOutcome,
@@ -366,6 +385,7 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelLaneCensusSettings,
     ModelNodeUnreachableSettings,
     ModelOnexDevImageStaleSettings,
+    ModelPodRestartSettings,
     ModelStaleIndeterminateSettings,
     load_deployment_not_ready_bound,
 )
@@ -383,8 +403,10 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolK3sDatastoreReader,
     ProtocolLabHostTable,
     ProtocolNodeKubeletReader,
+    ProtocolPodRestartReader,
     ProtocolQueuedJobReader,
     ProtocolRestartBoundSource,
+    ProtocolRolloutPodReader,
     ProtocolRouteLadderReader,
     ProtocolRunnerReader,
     ProtocolServedModelReader,
@@ -429,6 +451,7 @@ __all__ = [
     "run_lane_census",
     "run_loaded_code_sha",
     "run_onex_dev_image_stale",
+    "run_rollout_no_room",
     "run_stale_indeterminate",
 ]
 
@@ -744,7 +767,37 @@ def build_container_restarts_handler(
         bounds=bounds,
         reader=reader,
         delivery=_delivery_for(overlay),
+        pods=_pod_restart_reader(overlay, settings),
     )
+
+
+def _inmemory_pod_restart_reader(
+    settings: ModelPodRestartSettings,
+) -> ProtocolPodRestartReader:
+    return InMemoryPodRestartReader()
+
+
+def _runtime_pod_restart_reader(
+    settings: ModelPodRestartSettings,
+) -> ProtocolPodRestartReader:
+    return KubectlPodRestartReader(settings.kubectl_command)
+
+
+_POD_RESTART_READERS: dict[
+    str, Callable[[ModelPodRestartSettings], ProtocolPodRestartReader]
+] = {
+    "inmemory": _inmemory_pod_restart_reader,
+    "runtime": _runtime_pod_restart_reader,
+}
+
+
+def _pod_restart_reader(
+    overlay: ModelLabAlarmOverlay, settings: ModelContainerRestartsSettings
+) -> ProtocolPodRestartReader | None:
+    """None when the settings declare no cluster; else the reader of the overlay's backend."""
+    if settings.kubernetes is None:
+        return None
+    return _POD_RESTART_READERS[overlay.bus.backend](settings.kubernetes)
 
 
 def _inmemory_job_reader(settings: ModelFailedJobsSettings) -> ProtocolJobReader:
@@ -1283,6 +1336,74 @@ def run_node_unreachable(
     if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
         return _NODE_UNREACHABLE_EXIT[EnumNodeUnreachableOutcome.ALARM]
     return _NODE_UNREACHABLE_EXIT[result.outcome]
+
+
+def _inmemory_rollout_pod_reader() -> ProtocolRolloutPodReader:
+    return InMemoryRolloutPodReader()
+
+
+def _runtime_rollout_pod_reader() -> ProtocolRolloutPodReader:
+    return KubectlRolloutPodReader()
+
+
+_ROLLOUT_POD_READERS: dict[str, Callable[[], ProtocolRolloutPodReader]] = {
+    "inmemory": _inmemory_rollout_pod_reader,
+    "runtime": _runtime_rollout_pod_reader,
+}
+
+
+_ROLLOUT_NO_ROOM_EXIT: dict[EnumRolloutNoRoomOutcome, int] = {
+    EnumRolloutNoRoomOutcome.OK: 0,
+    EnumRolloutNoRoomOutcome.ALARM: 2,
+    EnumRolloutNoRoomOutcome.INDETERMINATE: 3,
+}
+
+
+def run_rollout_no_room(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    handler: HandlerRolloutNoRoom | None = None,
+    out: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    """One rollout-no-room tick."""
+    settings = overlay.rollout_no_room
+    if settings is None:
+        sys.stderr.write(
+            "LAB-ALARM-REFUSED rollout_no_room: the overlay has no rollout_no_room block; "
+            "the other verbs do not need it\n"
+        )
+        return 1
+    if handler is None:
+        handler = HandlerRolloutNoRoom(
+            settings=settings,
+            reader=_ROLLOUT_POD_READERS[overlay.bus.backend](),
+            clock=lambda: datetime.now(UTC),
+            delivery=_delivery_for(overlay),
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelRolloutNoRoomCommand(
+            correlation_id=f"lab-alarm-rollout-no-room-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    for topic, body in rollout_no_room_events_for(
+        result, rollout_no_room_load_topics()
+    ):
+        out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    out(
+        f"ROLLOUT-NO-ROOM outcome={result.outcome.value} alarms={len(result.alarms)} "
+        f"reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    out(f"EVIDENCE {result.evidence}\n")
+    for alarm in result.alarms:
+        out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        out(f"DELIVERY {entry}\n")
+    if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
+        return _ROLLOUT_NO_ROOM_EXIT[EnumRolloutNoRoomOutcome.ALARM]
+    return _ROLLOUT_NO_ROOM_EXIT[result.outcome]
 
 
 def _no_fixture_host_table() -> ProtocolLabHostTable:
@@ -2039,6 +2160,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "k3s-datastore-probe",
     "node-unreachable",
     "node-unreachable-probe",
+    "rollout-no-room",
+    "rollout-no-room-probe",
     "deployment-not-ready",
     "deployment-not-ready-probe",
     "host-down",
@@ -2123,6 +2246,10 @@ def add_condition_parsers(
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
+    for verb in ("rollout-no-room", "rollout-no-room-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     for verb in ("deployment-not-ready", "deployment-not-ready-probe"):
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
@@ -2204,6 +2331,8 @@ def run_condition_verb(
         )
     if base == "node-unreachable":
         return run_node_unreachable(verb, overlay=overlay)
+    if base == "rollout-no-room":
+        return run_rollout_no_room(verb, overlay=overlay)
     if base == "deployment-not-ready":
         return run_deployment_not_ready(verb, overlay=overlay)
     if base == "host-down":

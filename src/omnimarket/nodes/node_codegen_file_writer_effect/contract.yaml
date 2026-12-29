@@ -9,14 +9,14 @@ input_model: omnimarket.codegen.models.ModelFileWriteCommand
 description: >
   Codegen factory file-writer step (tier-4a). An EFFECT that owns the filesystem
   I/O: it writes each generated file under the command's target_root (refusing
-  any path that escapes the root) and returns the written paths recorded on the
-  pipeline state.
+  any path that escapes the root), reads each file back after the last write and
+  returns the paths with the digest of what it read.
 
 handler:
   module: omnimarket.nodes.node_codegen_file_writer_effect.handlers.handler_codegen_file_writer
   class: HandlerCodegenFileWriter
   input_model: omnimarket.codegen.models.ModelFileWriteCommand
-  output_model: omnimarket.codegen.models.ModelFileWriteResult
+  output_model: omnimarket.models.codegen_file_write.model_file_write_result.ModelFileWriteResult
 
 handler_routing:
   routing_strategy: operation_match
@@ -59,8 +59,28 @@ outputs:
     type: array
     items:
       type: str
+  entries:
+    type: array
+    items:
+      type: object
+    description: One per file - relative path, absolute path, SHA-256 of the bytes read back (empty if unreadable).
+  asked_spec_root:
+    type: str
+    description: The spec's target_root as asked, unresolved.
+  resolved_root:
+    type: str
+    description: The command's target_root as resolved by the writer.
+  resolved_spec_root:
+    type: str
+    description: The spec's target_root as resolved by the writer.
 
 terminal_event: onex.evt.omnimarket.codegen-files-written.v1
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.codegen-file-write.v1
+  # The orchestrator publishes this command.
+  callers:
+    - path: src/omnimarket/nodes/node_hybrid_codegen_orchestrator/contract.yaml
 
 event_bus:
   subscribe_topics:

@@ -208,6 +208,9 @@ from omnimarket.inference.task_class_authority import (
     resolve_task_class_execution_required,
 )
 from omnimarket.models.delegation.delegation_attempt_lineage import endpoint_host
+from omnimarket.models.delegation.delegation_failed_check_names import (
+    failed_check_names,
+)
 from omnimarket.models.delegation.llm_cost_routing.model_llm_delegation_escalation_triggered_event import (
     ModelLlmDelegationEscalationTriggeredEvent,
 )
@@ -3238,11 +3241,7 @@ class HandlerDelegationWorkflow:
         # grades code on the same evidence.
         self._named_test_runner: Callable[
             [ModelNamedTestRunRequest], ModelNamedTestRunResult
-        ] = (
-            named_test_runner
-            if named_test_runner is not None
-            else HandlerNamedTestRun().handle
-        )
+        ] = HandlerNamedTestRun().counted(named_test_runner)
         # OMN-20154: the escalation decision reads provider quota state from
         # the durable projection (the orchestrator owns the routing-contract
         # I/O). Resolved lazily so construction does no I/O.
@@ -4145,6 +4144,16 @@ class HandlerDelegationWorkflow:
         # verbatim is what makes the caller's answer the configuration error
         # instead of ``dispatch_timeout``.
         failure_reason = terminal.failure_reason
+        # OMN-15808: a routing request that follows a graded attempt exists only
+        # because the gate refused it, so the reason also names the checks that
+        # attempt failed. This terminal shape has no quality-rule field.
+        if not leg.routing_decision_present and workflow.gate_result is not None:
+            names = failed_check_names(
+                rule_evaluations=workflow.gate_result.rule_evaluations,
+                failure_reasons=workflow.gate_result.failure_reasons,
+            )
+            if names:
+                failure_reason = f"{failure_reason}; failed_checks={','.join(names)}"
         # ``terminal_failure_reason`` is the MACHINE-readable half the
         # projections group on, so it carries the class (+ ONEX code when the
         # boundary recovered one) without the free-text tail.
@@ -6157,6 +6166,8 @@ class HandlerDelegationWorkflow:
         # OMN-23329: a lead rung (the small local model placed first in its tier)
         # that missed the quality gate is not retried on itself. Excluding it for
         # the rest of this workflow lands the retry on the tier's next rung.
+        # OMN-15808: a lead rung the caller pinned stays routable, because the
+        # pinned run has no other rung to land on.
         decision_in_flight = workflow.routing_decision
         missed_ref = (
             decision_in_flight.selected_backend_ref
@@ -6167,6 +6178,7 @@ class HandlerDelegationWorkflow:
             cause is EnumEscalationCause.QUALITY_GATE_REFUSED
             and missed_ref
             and missed_ref in lead_backend_refs()
+            and missed_ref != _pinned_backend_ref(workflow)
             and missed_ref not in workflow.transport_failed_backend_refs
         ):
             workflow.transport_failed_backend_refs = (

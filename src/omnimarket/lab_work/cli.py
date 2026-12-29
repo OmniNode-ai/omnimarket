@@ -175,13 +175,6 @@ def serve_command(
     )
     from omnimarket.nodes.node_lab_work_unit_effect import protocols
 
-    work = HandlerLabWorkUnitEffect(
-        host_name,
-        protocols.LocalShellLabWorkExecutor(work_root),
-        allowed_owners=frozenset(allowed_owners),
-        allowed_executables=frozenset(allowed_executables),
-    )
-
     async def main() -> None:
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
@@ -196,7 +189,13 @@ def serve_command(
         ) as opened:
             host = LabWorkHost(
                 opened,
-                work,
+                HandlerLabWorkUnitEffect.serving(
+                    opened,
+                    host_name,
+                    work_root,
+                    allowed_owners=allowed_owners,
+                    allowed_executables=allowed_executables,
+                ),
                 HandlerHostCapacityAdvertiseEffect(),
                 max_units=max_units,
                 rank_penalty=rank_penalty,
@@ -285,7 +284,7 @@ def hosts_command(
 @click.option("--need", "need_tools", multiple=True, help="A tool the host must have.")
 @_avoid_host_option
 @click.option(
-    "--host", "only_host", default=None, help="Only this pool host (bar still applies)."
+    "--host", "only_host", default=None, help="Preferred pool host (bar still applies)."
 )
 @click.option("--read-only", is_flag=True, help="The unit writes nothing on the host.")
 @click.option("--max-load-per-core", type=float)

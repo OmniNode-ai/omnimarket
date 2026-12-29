@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28661
+title: "The code-edit loop writes nothing from an answer that its own checks refused"
+summary: >-
+  The delegated code-edit loop acts on a model answer only when one reading of the run's receipt shows that the text is
+  the answer of this run: every run and correlation id agrees, the text equals the graded response after one strict
+  UTF-8 decoding, and the live delegate process exited 0. A refused answer writes nothing, keeps its reason and token
+  counts and is fed back as an unusable reply. A refusal by a quality check is recorded on the turn as refused_by and
+  acts as before. AC2 of the ticket, the count over recorded runs of one week, is not delivered and stays open, so it is not listed below.
+delivers: [AC1, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28661-refused-answer:
+    - label: "AC1"
+      criterion_hash: "sha256:e4f5977dacc168ec7735572bf696e7e87fb39a7fefc1e6cdab21227b920d0955"
+      proposed_by: "lane=q-rsd-editveto-0115"
+      accepted_by: "lane=q-rsd-vetoreader2-0810"
+      accepted_at: "2026-12-28T09:03:25Z"
+    dod-omn28661-ungraded-receipt-refused:
+    - label: "AC1"
+      criterion_hash: "sha256:e4f5977dacc168ec7735572bf696e7e87fb39a7fefc1e6cdab21227b920d0955"
+      proposed_by: "lane=q-rsd-vetofix-0600"
+      accepted_by: "lane=q-rsd-vetoreader2-0810"
+      accepted_at: "2026-12-28T09:03:25Z"
+    dod-omn28661-loop-ends-right:
+    - label: "AC3"
+      criterion_hash: "sha256:e5fbd136be13e4d80aacb96548b3de8105c193d215ccd08ea0727d76957addce"
+      proposed_by: "lane=q-rsd-editveto-0115"
+      accepted_by: "lane=q-rsd-vetoreader2-0810"
+      accepted_at: "2026-12-28T09:03:25Z"
+requirements:
+  - id: req-omn28661-answer-proof
+    statement: A turn acts only on an answer proven to be the graded answer of its own run.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a turn acts only on an answer whose own run ended with a passing verdict and whose text is exactly the graded text; any other answer writes nothing, and its reason and token counts are kept for the next question"
+      - id: AC3
+        statement: "AC3: integrated: on a lab host one real code-edit run whose first answer is refused writes nothing in that turn and ends right in a later one"
+evidence_requirements:
+  - kind: tests
+    description: Run the refused-answer tests.
+    command: uv run --frozen pytest tests/unit/delegated_code_edit -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28661-refused-answer
+    description: A replaced, foreign, unproven or failed-exit answer writes nothing and keeps its reason and token counts.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/delegated_code_edit/test_refused_answer.py -q --no-cov -n 0 -p no:randomly -k refused_answer_writes_nothing
+        cwd: .
+  - id: dod-omn28661-ungraded-receipt-refused
+    description: >-
+      Through the code-edit command, a receipt without a graded response is refused by name and the file is left
+      as it was.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/cli/test_cli_code_edit.py -q --no-cov -n 0 -p no:randomly -k without_a_graded_response
+        cwd: .
+  - id: dod-omn28661-loop-ends-right
+    description: >-
+      The loop over a real worktree: a refused first answer writes nothing in its turn and a later answer ends the
+      job right. The same was run on a lab host with a planted replaced text.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/delegated_code_edit/test_refused_answer.py -q --no-cov -n 0 -p no:randomly -k loop_ends_right
+        cwd: .
+  - id: dod-omn28661-integration-proof
+    description: Run the edit loop's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28661 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegated_code_edit tests/nodes/node_delegated_code_edit_orchestrator -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28661-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries
+      the answer decision the loop runs.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegated_code_edit_orchestrator/handlers/handler_delegate_answer.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def judge_delegate_answer(' > /dev/null"
+        cwd: .

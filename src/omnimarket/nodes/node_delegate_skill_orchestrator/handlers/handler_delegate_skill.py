@@ -126,6 +126,7 @@ from omnimarket.models.delegation.wire.model_quality_gate_record import (
 from omnimarket.models.delegation.wire.model_response_source_attempt import (
     ModelResponseSourceAttempt,
 )
+from omnimarket.models.delegation.wire.model_tests_outcome import ran_untested
 from omnimarket.models.model_delegation_split_recombine import EnumDelegationSizeBand
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     budget_cancelled_result,
@@ -1246,6 +1247,63 @@ def _handback_text(port_stop_reason: str | None) -> str | None:
         return None
 
 
+def _ladder_end_text(result: Mapping[str, object]) -> str:
+    """Why no further model was asked, and each rung passed over (OMN-23108).
+
+    Both are the port's own words: the ladder's stop reason and its
+    ``skipped_rungs`` rows, each with its rule where the row names one. Carried
+    in the message because the terminal's ``terminal_failure_reason`` is a
+    closed list. Nothing is added for a fact the port did not state.
+    """
+    parts: list[str] = []
+    stop = str(result.get("terminal_failure_reason") or "")
+    if stop:
+        parts.append(f"no further model asked: {stop}")
+    rows = result.get("skipped_rungs")
+    passed_over: list[str] = []
+    for row in rows if isinstance(rows, list) else []:
+        rule = f" ({row['rule']})" if row.get("rule") else ""
+        passed_over.append(
+            f"{row.get('tier')}/{row.get('backend_id')}{rule}: {row.get('reason')}"
+        )
+    if passed_over:
+        parts.append(f"rungs passed over: {' | '.join(passed_over)}")
+    return "".join(f"; {part}" for part in parts)
+
+
+def _caller_reply(
+    response: ModelDelegateSkillResponse,
+) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
+    """The terminal the caller is sent, saying what the stored row says (OMN-28293).
+
+    A completed code answer that no test ran stays accepted, with no pass flag
+    and no score.
+    """
+    terminal = delegate_skill_terminal_from_response(response)
+    if not (
+        isinstance(terminal, ModelDelegateSkillCompleted)
+        and terminal.quality_gate_passed
+        and ran_untested(terminal.rule_evaluations)
+    ):
+        return terminal
+    return terminal.model_copy(
+        update={
+            "quality_gate_passed": None,
+            "quality_score": None,
+            "required_quality_bar": None,
+            "score_vs_required_bar": None,
+        }
+    )
+
+
+def _last_refusal_reasons(result: dict[str, object]) -> list[str]:
+    """Return the quality check's reasons on the last escalation history row."""
+    history = result.get("escalation_history")
+    if isinstance(history, list | tuple) and history and isinstance(history[-1], dict):
+        return _as_str_list(history[-1].get("failure_reasons"))
+    return []
+
+
 def _response_from_result(
     request: ModelDelegateSkillRequest,
     result: dict[str, object],
@@ -1275,6 +1333,18 @@ def _response_from_result(
         result.get("quality_gate_passed", result.get("quality_passed", False))
     )
     attempts = _attempt_records(result)
+    # OMN-18925: a bus terminal whose retry never answered carries no check
+    # fields of its own; the refused rung's history row holds the check's reasons.
+    if (
+        status_value == "failed"
+        and "quality_gates_failed" not in result
+        and not result.get("rule_evaluations")
+        and not result.get("failed_acceptance_criteria")
+        and attempts
+        and attempts[-1].failure_class
+        == EnumDelegationFailureClass.QUALITY_GATE_FAILED.value
+    ):
+        quality_failures = _last_refusal_reasons(result) or quality_failures
     # OMN-19436: the accepted rung decides the terminal's stop reason, else the
     # last recorded rung. A completed terminal whose history holds no accepted
     # rung (history from before OMN-16932 lists rejected rungs only) names none,
@@ -1398,6 +1468,7 @@ def _response_from_result(
         handback_text = _handback_text(port_stop_reason)
         if handback_text:
             error_message = f"{error_message}; {handback_text}"
+        error_message += _ladder_end_text(result)
     score_vs_required_bar = _as_quality_score_comparison(
         result.get("score_vs_required_bar")
     )
@@ -1551,6 +1622,9 @@ def _response_from_result(
         else _as_optional_float(result.get("required_quality_bar")),
         score_vs_required_bar=None if pre_dispatch_refusal else score_vs_required_bar,
         failed_acceptance_criteria=failed_acceptance_criteria,
+        # OMN-28293: the per-rule record says whether a code answer was tested;
+        # without it the projection stored an untested answer as passed.
+        rule_evaluations=result.get("rule_evaluations") or (),
         terminal_failure_cause=terminal_failure_cause,
         terminal_failure_reason=returned_reason or refusal_reason,
         response_contract_evidence=result.get("response_contract_evidence"),
@@ -2400,7 +2474,7 @@ class HandlerDelegateSkill:
                 "timeout",
                 f"handler execution budget expired at stage={cancelled_stage}",
             )
-            return delegate_skill_terminal_from_response(
+            return _caller_reply(
                 _response_from_result(
                     request,
                     budget_cancelled_result(
@@ -2479,7 +2553,7 @@ class HandlerDelegateSkill:
         result = drop_saving_priced_elsewhere(
             result, request, session_token is not None
         )
-        return delegate_skill_terminal_from_response(
+        return _caller_reply(
             _response_from_result(
                 request,
                 result,
