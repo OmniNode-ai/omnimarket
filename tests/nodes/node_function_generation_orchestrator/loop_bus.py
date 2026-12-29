@@ -64,6 +64,7 @@ def limits() -> ModelFunctionGenerationOverlay:
         max_tries_without_progress=3,
         max_unserved_calls=2,
         max_call_wait_seconds=60,
+        max_test_wait_seconds=600,
     )
 
 

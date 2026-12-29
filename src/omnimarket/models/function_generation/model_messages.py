@@ -37,6 +37,7 @@ from omnimarket.models.function_generation.model_contract import (
 )
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
+    ModelFunctionGenerationRunLimits,
 )
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
@@ -363,6 +364,13 @@ class ModelPendingCall(BaseModel):
         default=None,
         description="When the call left the loop; its deadline is counted from here.",
     )
+    first_asked_at: datetime | None = Field(
+        default=None,
+        description=(
+            "Test commands only: when this command was first asked, kept when it is asked again. "
+            "Without a time at the asking, the first later message that carries one."
+        ),
+    )
 
 
 class ModelRepairOrigin(BaseModel):
@@ -397,7 +405,7 @@ class ModelGenerationState(BaseModel):
     emitted_at: datetime = Field(
         description="The latest time seen: of the run command, then of each runtime tick."
     )
-    limits: ModelFunctionGenerationOverlay
+    limits: ModelFunctionGenerationRunLimits
     part_index: int = 0
     sent: int = 0
     records: tuple[str, ...] = Field(

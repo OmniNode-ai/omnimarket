@@ -22,7 +22,11 @@ The same rule serves every level (the level is a field of a gate):
 8. every call has the stored time from the moment it left the loop: a tick that finds it past that, and a reply
    that arrives past it, end it as a call without an answer. The reducer reads no clock: the send time and
    the arrival time come with their events (OMN-28637). A call with no send time, stored before that or with
-   its receipt still on the way, has the stored time from the first tick that saw it.
+   its receipt still on the way, has the stored time from the first tick that saw it;
+9. a test command nobody answered is asked again and uses up no such call, until the stored longest test
+   wait, counted from its first asking, is over: then the run closes as unserved. Calls found past their
+   time in one step are taken together: an ending one first, by the smallest key, and nothing is sent;
+   else each is asked again in the order of its key (OMN-28727).
 
 The reducer keeps one stored row per run: a bus message is applied to it by the rule above, the next
 row is staged, and the returned state event names what to send; the runtime writes both together, so a
@@ -193,20 +197,6 @@ def counts_from(call: ModelPendingCall) -> datetime | None:
     the wait. A run stored without either counts from the first tick that saw the call.
     """
     return call.sent_at or call.asked_at or call.waiting_since
-
-
-def overdue_calls(
-    waiting: Mapping[str, datetime | None], now: datetime, limit_seconds: int
-) -> tuple[list[str], list[str]]:
-    """Calls a tick sees for the first time, and calls unanswered for the stored time."""
-    to_stamp: list[str] = []
-    expired: list[str] = []
-    for waiting_id, value in waiting.items():
-        if value is None:
-            to_stamp.append(waiting_id)
-        elif ran_out(value, now, limit_seconds):
-            expired.append(waiting_id)
-    return (to_stamp, expired)
 
 
 def choose_blame(
@@ -1162,6 +1152,7 @@ class StateIoCodec:
 
 # --- the handler ---
 
+_REASKED_TEST = "asked again, no answer from a test runner"
 _WORKFLOW = "workflow"
 _IMPORTS = "imports"
 _FRAME = "frame"
@@ -1198,6 +1189,7 @@ class _Run:
         self.origins = dict(state.origins)
         self.gates = dict(state.gates)
         self.pending = dict(state.pending)
+        self.stamp_first_asked()
         self.outcome = state.outcome
         self.tries = state.tries
         self.tokens_in = state.tokens_in
@@ -1215,6 +1207,14 @@ class _Run:
             | ModelGenerationVerdict
             | ModelGenerationEnded
         ] = []
+
+    def stamp_first_asked(self) -> None:
+        """A test command asked at no known time is counted from the first message that carries one."""
+        if self.at is None:
+            return
+        for key, call in self.pending.items():
+            if call.test_run is not None and call.first_asked_at is None:
+                self.pending[key] = call.model_copy(update={"first_asked_at": self.at})
 
     def refuse_silent_wait(self, gate: str) -> None:
         """After every event: a run is closed, or some call of it is waited for."""
@@ -1288,7 +1288,7 @@ class _Run:
             emitted_at=self.now,
         )
         self.pending[str(correlation_id)] = call.model_copy(
-            update={"delegation": request, "asked_at": self.at}
+            update={"delegation": request, "asked_at": self.at, "first_asked_at": None}
         )
         # A whole ask names no function: its part is the one whose functions it asks for.
         part = self.part_of(function or self.whole_names()[0])
@@ -1338,7 +1338,11 @@ class _Run:
             type_sources=types,
         )
         self.pending[str(correlation_id)] = call.model_copy(
-            update={"test_run": request, "asked_at": self.at}
+            update={
+                "test_run": request,
+                "asked_at": self.at,
+                "first_asked_at": self.at,
+            }
         )
         self.emissions.append(request)
 
@@ -1369,6 +1373,7 @@ class _Run:
             imports=True,
             test_run=request,
             asked_at=self.at,
+            first_asked_at=self.at,
         )
         self.emissions.append(request)
 
@@ -2412,7 +2417,7 @@ class _Run:
             calls[part.name] = {self.part_of(name) for name in used} - {part.name}
         return waits_for(calls)
 
-    def unserved(self, call: ModelPendingCall, reason: str) -> None:
+    def verdict_of_none(self, call: ModelPendingCall, reason: str) -> None:
         level, item = call.gate.split(":", 1)
         self.emissions.append(
             ModelGenerationVerdict(
@@ -2424,21 +2429,29 @@ class _Run:
                 unserved=reason,
             )
         )
-        count = call.unserved_calls + 1
-        if count >= self.base.limits.max_unserved_calls:
-            others = ", ".join(f"{c.gate} {k}" for k, c in sorted(self.pending.items()))
-            self.close(
-                EnumRunOutcome.UNSERVED,
-                level=EnumGenerationLevel(level),
-                item=item,
-                function=call.function,
-                error=f"{reason}; calls cancelled: {others}" if others else reason,
-            )
-            return
+
+    def give_up(self, call: ModelPendingCall, reason: str) -> None:
+        """Close the run over one call, naming every other call it cancels."""
+        level, item = call.gate.split(":", 1)
+        others = ", ".join(f"{c.gate} {k}" for k, c in sorted(self.pending.items()))
+        self.close(
+            EnumRunOutcome.UNSERVED,
+            level=EnumGenerationLevel(level),
+            item=item,
+            function=call.function,
+            error=f"{reason}; calls cancelled: {others}" if others else reason,
+        )
+
+    def send_again(self, call: ModelPendingCall, unserved_calls: int) -> None:
         again = call.model_copy(
-            update={"unserved_calls": count, "waiting_since": None, "sent_at": None}
+            update={
+                "unserved_calls": unserved_calls,
+                "waiting_since": None,
+                "sent_at": None,
+            }
         )
         if call.delegation is not None:
+            self.now = self.at or self.now
             self.send_delegation(call.function, call.delegation.prompt, again)
         elif call.test_run is not None:
             correlation_id = self._next_id()
@@ -2450,35 +2463,73 @@ class _Run:
             )
             self.emissions.append(request)
 
+    def unserved(self, call: ModelPendingCall, reason: str) -> None:
+        self.verdict_of_none(call, reason)
+        count = call.unserved_calls + 1
+        if count >= self.base.limits.max_unserved_calls:
+            self.give_up(call, reason)
+            return
+        self.send_again(call, count)
+
+    def test_wait_over(self, call: ModelPendingCall, at: datetime | None) -> bool:
+        """Whether a test command has had its whole wait, however often it was asked."""
+        limit = self.base.limits.max_test_wait_seconds
+        return bool(
+            call.test_run is not None
+            and call.first_asked_at
+            and at
+            and limit is not None
+            and ran_out(call.first_asked_at, at, limit)
+        )
+
+    def missed(self, call: ModelPendingCall, at: datetime | None) -> bool:
+        """Whether a call has no time left at ``at``, whatever any tick saw."""
+        since = counts_from(call)
+        limit = self.base.limits.max_call_wait_seconds
+        return bool(since and at and ran_out(since, at, limit)) or self.test_wait_over(
+            call, at
+        )
+
+    def ends_run(self, call: ModelPendingCall) -> bool:
+        """Whether a call past its time closes the run instead of being asked again."""
+        if call.test_run is not None:
+            return self.test_wait_over(call, self.at)
+        return call.unserved_calls + 1 >= self.base.limits.max_unserved_calls
+
+    def lapse(self, call: ModelPendingCall) -> None:
+        """One call past its time. A silent test uses up no unanswered call."""
+        silent = f"no answer within {self.base.limits.max_call_wait_seconds} seconds"
+        if call.test_run is None:
+            self.unserved(call, silent)
+        elif self.test_wait_over(call, self.at):
+            whole = self.base.limits.max_test_wait_seconds
+            reason = f"no answer from a test runner within {whole} seconds"
+            self.verdict_of_none(call, reason)
+            self.give_up(call, reason)
+        else:
+            self.verdict_of_none(call, _REASKED_TEST)
+            self.send_again(call, call.unserved_calls)
+
+    def lapse_overdue(self) -> None:
+        """Every call past its time at this step: an ending one alone and first, else all by key."""
+        overdue = sorted(k for k, c in self.pending.items() if self.missed(c, self.at))
+        ending = [k for k in overdue if self.ends_run(self.pending[k])]
+        for key in ending[:1] or overdue:
+            if self.outcome is not None:
+                return
+            self.lapse(self.pending.pop(key))
+
     def on_tick(self, now: datetime) -> None:
         """End the wait of the calls past the stored time; stamp those with no send time."""
         self.now = self.at = now
-        limit = self.base.limits.max_call_wait_seconds
-        to_stamp, expired = overdue_calls(
-            {key: counts_from(c) for key, c in self.pending.items()},
-            now,
-            limit,
-        )
+        self.stamp_first_asked()
+        to_stamp = [k for k, c in self.pending.items() if counts_from(c) is None]
+        self.lapse_overdue()
         for key in to_stamp:
-            self.pending[key] = self.pending[key].model_copy(
-                update={"waiting_since": now}
-            )
-        # A call with no tries left ends the run, so it comes before any other is sent again.
-        last = self.base.limits.max_unserved_calls - 1
-        run_out = [k for k in expired if self.pending[k].unserved_calls >= last]
-        if run_out:
-            expired = [min(run_out)]
-        for key in expired:
-            if self.outcome is not None:
-                return
-            call = self.pending.pop(key)
-            self.unserved(call, f"no answer within {limit} seconds")
-
-    def missed(self, call: ModelPendingCall, arrived_at: datetime | None) -> bool:
-        """Whether a reply came after the deadline of its call, whatever any tick saw."""
-        since = counts_from(call)
-        limit = self.base.limits.max_call_wait_seconds
-        return bool(since and arrived_at and ran_out(since, arrived_at, limit))
+            if key in self.pending:
+                self.pending[key] = self.pending[key].model_copy(
+                    update={"waiting_since": now}
+                )
 
     def on_answer(self, call: ModelPendingCall, result: ModelDelegationResult) -> None:
         self.tokens_in += result.prompt_tokens or 0
@@ -2676,8 +2727,12 @@ class HandlerFunctionGenerationReducer:
         self, request: ModelGenerationReduceInput
     ) -> ModelGenerationReduceOutput:
         state, message = request.state, request.message
-        if state is not None and state.outcome is None and (reason := state.distrust()):
-            return self._refuse_stored(state, reason)
+        if state is not None and state.outcome is None:
+            reason = state.distrust()
+            if not reason and state.limits.max_test_wait_seconds is None:
+                reason = "the stored limits hold no longest wait for a test"
+            if reason:
+                return self._refuse_stored(state, reason)
         if isinstance(message, ModelGenerationRunRequest):
             return self._start(state, message, request.limits, request.arrived_at)
         if state is None or state.outcome is not None:
@@ -2720,17 +2775,20 @@ class HandlerFunctionGenerationReducer:
         elif call.delegation is None:
             return ModelGenerationReduceOutput(state=state, dropped="not a model call")
         run = _Run(state, request.arrived_at)
-        del run.pending[str(message.correlation_id)]
+        key = str(message.correlation_id)
+        call = run.pending[key]
         if run.missed(call, request.arrived_at):
+            # Not taken as a reply: the call lapses with every other call past its time.
             if isinstance(message, ModelDelegationResult):
                 run.tokens_in += message.prompt_tokens or 0
                 run.tokens_out += message.completion_tokens or 0
-            limit = state.limits.max_call_wait_seconds
-            run.unserved(call, f"no answer within {limit} seconds")
-        elif isinstance(message, ModelDelegationResult):
-            run.on_answer(call, message)
+            run.lapse_overdue()
         else:
-            run.on_tests(call, message)
+            del run.pending[key]
+            if isinstance(message, ModelDelegationResult):
+                run.on_answer(call, message)
+            else:
+                run.on_tests(call, message)
         run.refuse_silent_wait(call.gate)
         return ModelGenerationReduceOutput(
             state=run.state(), emissions=tuple(run.emissions)
@@ -2744,9 +2802,10 @@ class HandlerFunctionGenerationReducer:
         call = state.pending.get(key)
         if receipt.run_id != state.run_id or call is None or call.sent_at:
             return ModelGenerationReduceOutput(state=state, dropped="no call to time")
+        run = _Run(state, receipt.sent_at)
         pending = {
-            **state.pending,
-            key: call.model_copy(update={"sent_at": receipt.sent_at}),
+            **run.pending,
+            key: run.pending[key].model_copy(update={"sent_at": receipt.sent_at}),
         }
         return ModelGenerationReduceOutput(
             state=state.model_copy(update={"pending": pending})
@@ -3062,7 +3121,6 @@ __all__ = [
     "module_source",
     "one_test",
     "oscillates",
-    "overdue_calls",
     "proven_by",
     "ran_out",
     "reaching",

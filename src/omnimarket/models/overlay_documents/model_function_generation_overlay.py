@@ -7,7 +7,9 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class ModelFunctionGenerationOverlay(BaseModel):
+class ModelFunctionGenerationRunLimits(BaseModel):
+    """The limits a stored run holds. A run stored before the test wait carries none and is not trusted."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     max_tries_without_progress: int = Field(ge=1)
@@ -17,6 +19,16 @@ class ModelFunctionGenerationOverlay(BaseModel):
     max_call_wait_seconds: int = Field(
         ge=1, description="Time a sent command may stay unanswered before it counts."
     )
+    max_test_wait_seconds: int | None = Field(default=None, ge=1)
 
 
-__all__ = ["ModelFunctionGenerationOverlay"]
+class ModelFunctionGenerationOverlay(ModelFunctionGenerationRunLimits):
+    """The stored settings as a start reads them: every one is required."""
+
+    max_test_wait_seconds: int = Field(
+        ge=1,
+        description="Longest time a test command is asked again, counted from its first asking.",
+    )
+
+
+__all__ = ["ModelFunctionGenerationOverlay", "ModelFunctionGenerationRunLimits"]

@@ -55,6 +55,8 @@ from tests.nodes.node_function_generation_reducer.generation_fixtures import (
 LIMIT = 60
 QUEUE = 10
 RAN_OUT = f"no answer within {LIMIT} seconds"
+# A silent test is asked again under its own words and uses up no unanswered call.
+LAPSED = (RAN_OUT, "asked again, no answer from a test runner")
 
 Kind = Literal["model", "test"]
 
@@ -104,7 +106,7 @@ class Loop:
         return [
             m
             for m in self.sent
-            if isinstance(m, ModelGenerationVerdict) and m.unserved == RAN_OUT
+            if isinstance(m, ModelGenerationVerdict) and m.unserved in LAPSED
         ]
 
     def stored(self) -> ModelGenerationRow:
@@ -181,15 +183,19 @@ def test_own_deadline_per_call_refuses_a_late_answer_with_or_without_a_tick(
 
     loop.reply(call, late)
 
-    assert len(loop.ran_out()) == before + 1
-    if which == "replacement":
-        # The second unanswered call of one task closes the run.
+    # The second unanswered model call of one task closes the run; a silent test never does.
+    ends_now = which == "replacement" and kind == "model"
+    # A late reply is one step: every call past its time lapses with it, unless one ends the run.
+    assert len(loop.ran_out()) == before + (1 if ends_now else len(calls))
+    if ends_now:
         (end,) = [m for m in loop.sent if isinstance(m, ModelGenerationEnded)]
         assert end.outcome is EnumRunOutcome.UNSERVED
         assert RAN_OUT in end.error
         return
-    (again,) = loop.calls(kind)[pending_calls:]
-    assert loop.pending(again)
+    replacements = loop.calls(kind)[pending_calls:]
+    assert len(replacements) == len(calls)
+    assert all(loop.pending(c) for c in replacements)
+    again = replacements[-1]
     if early_tick:
         return
     # The delayed tick: nothing more runs out, and the replacement keeps its full own time.
@@ -211,11 +217,11 @@ def test_own_deadline_per_call_is_not_moved_by_a_late_or_repeated_tick(
         loop.tick_at(sent + timedelta(seconds=seconds))
     assert loop.ran_out() == []
     # A tick late by a long way ends the calls; their replacements count from their own sending.
-    loop.tick_at(sent + timedelta(seconds=900))
+    loop.tick_at(sent + timedelta(seconds=500))
     assert len(loop.ran_out()) == len(calls)
     again = loop.calls(kind)[len(calls) :]
     assert all(loop.pending(c) for c in again)
-    loop.tick_at(sent + timedelta(seconds=900))
+    loop.tick_at(sent + timedelta(seconds=500))
     loop.tick_at(min(loop.sent_at(c) for c in again) + timedelta(seconds=LIMIT - 1))
     assert all(loop.pending(c) for c in again)
 
@@ -298,7 +304,12 @@ def test_own_deadline_per_call_answer_to_an_untimed_call_is_judged_from_its_stam
     seen = AT + timedelta(seconds=1000)
     stamped = {
         k: c.model_copy(
-            update={"sent_at": None, "asked_at": None, "waiting_since": seen}
+            update={
+                "sent_at": None,
+                "asked_at": None,
+                "first_asked_at": None,
+                "waiting_since": seen,
+            }
         )
         for k, c in row.run.pending.items()
     }
@@ -308,7 +319,7 @@ def test_own_deadline_per_call_answer_to_an_untimed_call_is_judged_from_its_stam
 
     loop.reply(calls[0], seen + timedelta(seconds=LIMIT + 1))
 
-    assert len(loop.ran_out()) == 1
+    assert len(loop.ran_out()) == len(calls)
 
 
 # -- the send receipt is not there: not yet, or never ------------------------
@@ -356,7 +367,8 @@ def test_own_deadline_per_call_refuses_a_late_answer_that_beats_its_receipt(
 
     loop.reply(call, loop.sent_at(call) + timedelta(seconds=LIMIT + 1))
 
-    assert len(loop.ran_out()) == before + 1
+    ends_now = kind == "model" and how == "tick"
+    assert len(loop.ran_out()) == before + (1 if ends_now else len(calls))
     # Nothing was judged: what left is the lapse, a replacement or the end.
     assert not [
         m

@@ -4,8 +4,8 @@ schema_version: "1.0.0"
 ticket_id: OMN-28727
 title: A test command that nobody answers no longer uses up a round of a generation run
 summary: >-
-  Regression checks for unanswered tests, deterministic ordering and admission with stored limits.
-  These checks are expected to fail until the reducer and the settings model change. AC4 remains open.
+  A silent test command is asked again without using up a round, until the stored longest test wait is over.
+  Calls past their time are taken in the order of their keys, an ending one first. AC4 remains open.
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
@@ -55,4 +55,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_function_loop_flow.py -q --no-cov -n 0 -p no:randomly -k start_needs_the_test_wait
+        cwd: .
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_function_generation_orchestrator/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'max_test_wait_seconds' > /dev/null"
+        cwd: .
+  - id: dod-omn28727-integration-proof
+    description: >-
+      Run the function generation tests at the pushed revision on a lab worker. It does not exercise a deployed
+      runtime, so AC4 stays open.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28727 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_function_generation_reducer tests/nodes/node_function_generation_orchestrator tests/nodes/node_function_generation_test_effect -q --no-cov -n 0 -p no:randomly'
         cwd: .
