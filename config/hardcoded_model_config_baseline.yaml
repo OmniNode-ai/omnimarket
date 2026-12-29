@@ -14301,12 +14301,6 @@ entries:
   - path: src/omnimarket/nodes/node_slack_publish_effect/handlers/handler_slack_publish_effect.py
     family: O
     content_sha1: ee1bce34238d01c0627cdd3e543360f847a72425
-  - path: src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_sources.py
-    family: O
-    content_sha1: 9768befc35e6cdf183a434b02ebe7c58b1b71e01
-  - path: src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_sources.py
-    family: O
-    content_sha1: fd5f083183b4ceef24cfc7b778d8915df01580e0
   - path: src/omnimarket/nodes/node_sprint_closer_effect/handlers/temporal_sprint_closer.py
     family: O
     content_sha1: b8f7bc2dff25d51584e0f9389ab51ddf13e37068
@@ -20225,9 +20219,6 @@ entries:
     content_sha1: f1256cc3beb5f2eba64a70d6eb31c7cb0c1b5ecb
   - path: tests/nodes/node_delegation_health_compute/test_delegation_health_verdict.py
     family: M
-    content_sha1: 25a765c751e5f09c2d8d4e1bb922d927889474d5
-  - path: tests/nodes/node_delegation_health_compute/test_delegation_health_verdict.py
-    family: M
     content_sha1: 640a8667647477a823426e6d1ebe0cbdc86206c7
   - path: tests/nodes/node_delegation_health_compute/test_delegation_health_verdict.py
     family: M
@@ -20247,12 +20238,6 @@ entries:
   - path: tests/nodes/node_delegation_health_compute/test_local_rung_model_omn26905.py
     family: M
     content_sha1: 6c8903316a6aa2b32d800025cfb34da5bfa33249
-  - path: tests/nodes/node_delegation_health_compute/test_local_rung_ruling_tick_omn26905.py
-    family: M
-    content_sha1: 57644b132ad9f5a085a5589ed6038c419f32d17d
-  - path: tests/nodes/node_delegation_health_compute/test_local_rung_ruling_tick_omn26905.py
-    family: M
-    content_sha1: f5d1ae52329ac87b4d1eeafbc3a091663613559a
   - path: tests/nodes/node_delegation_replay_route_compute/test_replay_route.py
     family: M
     content_sha1: 1345061d5232d6a1ae7c528bd0ebadf7eccf4e86
@@ -29523,21 +29508,6 @@ entries:
   - path: tests/unit/nodes/node_llm_delegation_call_effect/test_transport_verbatim_url.py
     family: M
     content_sha1: 939f091ac55409496c995837739addd37b30cbcb
-  - path: tests/unit/nodes/node_llm_delegation_projection/test_handler_llm_delegation_projection.py
-    family: M
-    content_sha1: 4ae47d48041c7519145afa56be68bcfaf7de5e02
-  - path: tests/unit/nodes/node_llm_delegation_projection/test_handler_llm_delegation_projection.py
-    family: M
-    content_sha1: 81144b324fa721d511ecd8740fe8af57a5fd77dc
-  - path: tests/unit/nodes/node_llm_delegation_projection/test_handler_llm_delegation_projection.py
-    family: M
-    content_sha1: ba9e4cceb27b92f09f293638afccff25758a8306
-  - path: tests/unit/nodes/node_llm_delegation_projection/test_handler_llm_delegation_projection.py
-    family: M
-    content_sha1: dcc98bcd81ded92db0fc985166806f5fbe3c24d7
-  - path: tests/unit/nodes/node_llm_delegation_projection/test_handler_llm_delegation_projection.py
-    family: M
-    content_sha1: ea84a18654636eeac45aa404746a745539dd13bf
   - path: tests/unit/nodes/node_model_router/test_declared_output_parity_omn18159.py
     family: M
     content_sha1: a5e23375aa8fbf084b766d64616e607a43bc81ee

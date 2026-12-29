@@ -36,7 +36,7 @@ from tests.chains.pr_handoff import _builders as b
 
 pytestmark = pytest.mark.unit
 
-LANDING_SCOPE = ModelPrHandoffLandingScopeReading(repos=(b.REPO,))
+LANDING_SCOPE = ModelPrHandoffLandingScopeReading(scope=b.landing_scope())
 
 
 def _with_orchestrator(

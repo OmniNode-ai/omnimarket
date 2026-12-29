@@ -72,8 +72,8 @@ jobs:
             head_sha="${{ github.event.merge_group.head_sha }}"
           fi
           # Ensure both endpoints are present locally (base may be unfetched).
-          git fetch --no-tags --depth=1 origin "$base_sha" 2>/dev/null || true
-          git fetch --no-tags --depth=1 origin "$head_sha" 2>/dev/null || true
+          git cat-file -e "$base_sha^{commit}" 2>/dev/null || git fetch --no-tags origin "$base_sha" 2>/dev/null || true
+          git cat-file -e "$head_sha^{commit}" 2>/dev/null || git fetch --no-tags origin "$head_sha" 2>/dev/null || true
           # Restrict to receipt files (matches the omnibase_core pre-commit
           # hook's `files: drift/dod_receipts/.*\.yaml$` filter).
           changed=$(git diff --name-only --diff-filter=d "$base_sha" "$head_sha" \

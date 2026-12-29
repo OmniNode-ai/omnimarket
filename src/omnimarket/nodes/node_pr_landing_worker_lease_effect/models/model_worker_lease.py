@@ -49,6 +49,10 @@ class ModelWorkerLeaseRequest(BaseModel):
         default="", description="Non-empty defers the start to the next tick"
     )
     rebuild_key: str = ""
+    cloned_repos: list[str] | None = Field(
+        default=None,
+        description="Repository names, without owner, that the worker's target holds a clone of; None when not read",
+    )
 
 
 class ModelWorkerLeaseRow(BaseModel):

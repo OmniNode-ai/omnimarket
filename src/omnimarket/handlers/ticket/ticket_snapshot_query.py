@@ -245,6 +245,7 @@ def snapshot_from(
         description=str(issue.get("description") or ""),
         ticket_status=str(state.get("name") or state.get("type") or "unknown"),
         assignee=str(assignee.get("name") or assignee.get("id") or ""),
+        assignee_id=str(assignee.get("id") or ""),
         chain_read=chain_read,
         chain_unread_reason="" if chain_read else "LookupError",
         parent_id=str(parent.get("identifier") or ""),

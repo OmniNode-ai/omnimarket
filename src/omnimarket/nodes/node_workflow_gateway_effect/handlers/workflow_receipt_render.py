@@ -20,7 +20,10 @@ from omnimarket.models.delegation.wire import ModelTierCost
 from omnimarket.models.delegation.wire.model_tests_outcome import (
     tests_outcome_from_rules,
 )
-from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_ROUTE
+from omnimarket.models.model_tenant_machine_model import (
+    OWN_MACHINE_AWAY_RULE,
+    OWN_MACHINE_ROUTE,
+)
 from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_envelope import (
     ModelWorkflowReceipt,
 )
@@ -183,6 +186,18 @@ def render_workflow_receipt(
         ).hexdigest()
 
     own_machine = row.status == "completed" and row.terminal_route == OWN_MACHINE_ROUTE
+    own_machine_away = (
+        next(
+            (
+                evaluation.detail
+                for evaluation in rule_evaluations
+                if evaluation.rule == OWN_MACHINE_AWAY_RULE
+            ),
+            None,
+        )
+        if row.status == "completed"
+        else None
+    )
     return ModelWorkflowReceipt(
         workflow_id=row.workflow_id,
         tenant_id=row.tenant_id,
@@ -198,6 +213,7 @@ def render_workflow_receipt(
         provider=row.terminal_provider,
         answering_backend="customer_local" if own_machine else None,
         target_runtime_id=row.terminal_provider if own_machine else None,
+        own_machine_away=own_machine_away,
         credential_source=row.terminal_credential_source,
         prompt_tokens=row.terminal_prompt_tokens,
         completion_tokens=row.terminal_completion_tokens,

@@ -162,19 +162,25 @@ class ModelCiWatchResult(BaseModel):
 class HandlerCiWatch:
     """CI status handler.
 
-    Wraps ``gh pr checks`` and ``gh run view --log-failed`` to classify
+    Wraps ``gh pr view`` and ``gh run view --log-failed`` to classify
     terminal CI state. It sends no repair: ``auto_fix=True`` with failed
     checks ends ``failed`` with a ``repair_not_sent`` status.
 
     dry_run=True returns a synthetic passed result for golden chain tests.
     """
 
-    # gh `pr checks --json bucket` categorizes each check's `state` into one of
-    # pass | fail | pending | skipping | cancel. A failing-terminal check is in
-    # the `fail` or `cancel` bucket. Keying on `bucket` is provider-agnostic and
-    # avoids the gh-version-specific `conclusion`/`state` enumeration that
-    # triggered the OMN-12428 "Unknown JSON field" path.
-    FAILED_BUCKETS = frozenset({"fail", "cancel"})
+    # A check's state is its conclusion once a run is COMPLETED (its status
+    # until then), or the state of a commit status. These are the failing ones.
+    FAILED_STATES = frozenset(
+        {
+            "ACTION_REQUIRED",
+            "CANCELLED",
+            "ERROR",
+            "FAILURE",
+            "STARTUP_FAILURE",
+            "TIMED_OUT",
+        }
+    )
 
     def handle(self, command: ModelCiWatchCommand) -> ModelCiWatchResult:
         """Primary handler protocol entry point."""
@@ -682,64 +688,62 @@ class HandlerCiWatch:
     def _fetch_ci_status(self, repo: str, pr_number: int) -> ModelCiStatusFetch:
         """Fetch CI check status via gh CLI.
 
-        Returns a ``ModelCiStatusFetch``. A gh CLI / transport / parse failure
-        sets ``query_error`` (non-None) — the caller MUST treat that as an
-        UNKNOWN/ERROR terminal state, never as a green PASS. An empty
-        ``failed_checks`` with ``query_error is None`` is the only true green.
+        Reads ``gh pr view --json statusCheckRollup``. ``gh pr checks --json``
+        is not used: the gh packaged by the runtime image's distribution
+        rejects that flag, so no deployed run could read a check (OMN-28358).
+
+        Returns a ``ModelCiStatusFetch``. A gh CLI / transport / parse failure,
+        or a head with no checks, sets ``query_error`` (non-None) — the caller
+        MUST treat that as an UNKNOWN/ERROR terminal state, never as a green
+        PASS. An empty ``failed_checks`` with ``query_error is None`` is the
+        only true green.
         """
         result = subprocess.run(
             [
                 "gh",
                 "pr",
-                "checks",
+                "view",
                 str(pr_number),
                 "--repo",
                 repo,
                 "--json",
-                "name,state,bucket,link",
+                "statusCheckRollup",
             ],
             capture_output=True,
             text=True,
         )
 
         if result.returncode != 0:
-            error_text = f"gh pr checks error: {result.stderr.strip()[:200]}"
-            logger.warning(
-                "gh pr checks failed for %s#%d: %s",
-                repo,
-                pr_number,
-                result.stderr.strip(),
-            )
-            return ModelCiStatusFetch(
-                failed_checks=[],
-                failure_summary=error_text,
-                query_error=error_text,
-            )
+            return self._query_error(repo, pr_number, result.stderr.strip()[:200])
 
         try:
-            checks = json.loads(result.stdout)
+            data = json.loads(result.stdout)
         except json.JSONDecodeError as exc:
-            error_text = f"gh pr checks JSON parse error: {exc}"
-            logger.warning("failed to parse gh pr checks output: %s", exc)
-            return ModelCiStatusFetch(
-                failed_checks=[],
-                failure_summary=error_text,
-                query_error=error_text,
-            )
+            return self._query_error(repo, pr_number, f"JSON parse error: {exc}")
+
+        rollup = data.get("statusCheckRollup") if isinstance(data, dict) else None
+        if not isinstance(rollup, list) or not all(
+            isinstance(entry, dict) for entry in rollup
+        ):
+            return self._query_error(repo, pr_number, "no check rollup in the reply")
+        if not rollup:
+            return self._query_error(repo, pr_number, "no checks reported on head")
 
         failed: list[ModelFailedCheck] = []
-        for check in checks:
-            # gh 2.68.x `pr checks --json bucket` categorizes each check's
-            # `state` into pass | fail | pending | skipping | cancel. There is
-            # no `conclusion` field at this level — querying it raises "Unknown
-            # JSON field" (the original OMN-12428 trigger). Key on `bucket`.
-            bucket = (check.get("bucket") or "").lower()
-            if bucket in self.FAILED_BUCKETS:
+        for check in _latest_checks(rollup):
+            if check.get("status") not in (None, "COMPLETED"):
+                continue
+            state = str(check.get("conclusion") or check.get("state") or "").upper()
+            if state in self.FAILED_STATES:
                 failed.append(
                     ModelFailedCheck(
-                        name=check.get("name", "unknown"),
-                        conclusion=(check.get("state") or bucket).lower(),
-                        url=check.get("link", ""),
+                        name=str(
+                            check.get("name") or check.get("context") or "unknown"
+                        ),
+                        conclusion=state.lower(),
+                        url=str(
+                            check.get("detailsUrl") or check.get("targetUrl") or ""
+                        ),
                     )
                 )
 
@@ -751,6 +755,18 @@ class HandlerCiWatch:
             failed_checks=failed,
             failure_summary=failure_summary,
             query_error=None,
+        )
+
+    def _query_error(
+        self, repo: str, pr_number: int, detail: str
+    ) -> ModelCiStatusFetch:
+        """An unreadable check state, which is never green."""
+        error_text = f"gh pr view error: {detail}"
+        logger.warning("gh check read failed for %s#%d: %s", repo, pr_number, detail)
+        return ModelCiStatusFetch(
+            failed_checks=[],
+            failure_summary=error_text,
+            query_error=error_text,
         )
 
     def _fetch_failure_log(self, repo: str, pr_number: int) -> str:
@@ -813,6 +829,26 @@ class HandlerCiWatch:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _latest_checks(rollup: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Keep the latest run of each check, as ``gh pr checks`` does.
+
+    The rollup also carries the runs a rerun or a concurrency cancel replaced.
+    A check is a commit status context, or a job name within one workflow.
+    """
+    latest: dict[tuple[str, str], dict[str, object]] = {}
+    for check in rollup:
+        key = (
+            str(check.get("workflowName") or ""),
+            str(check.get("name") or check.get("context") or ""),
+        )
+        seen = latest.get(key)
+        if seen is None or str(check.get("startedAt") or "") >= str(
+            seen.get("startedAt") or ""
+        ):
+            latest[key] = check
+    return list(latest.values())
 
 
 def _safe_segment(value: str) -> str:

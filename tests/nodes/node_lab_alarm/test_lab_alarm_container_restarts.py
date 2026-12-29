@@ -11,6 +11,7 @@ into the subject the delivery keys on; the real adapters read a lane manifest fi
 
 from __future__ import annotations
 
+import json
 import stat
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,8 +20,10 @@ import pytest
 import yaml
 
 from omnimarket.nodes.node_lab_alarm.adapters.restart_adapters import (
+    InMemoryPodRestartReader,
     InMemoryRestartBounds,
     InMemoryRestartReader,
+    KubectlPodRestartReader,
     SshDockerRestartReader,
     YamlLaneManifestBounds,
 )
@@ -34,13 +37,17 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts i
     EnumContainerRestartsFault,
     EnumContainerRestartsOutcome,
     ModelContainerRestartsCommand,
+    ModelPodContainerRead,
 )
 from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelContainerRestartsSettings,
     ModelLabAlarmOverlay,
+    ModelPodRestartNamespace,
+    ModelPodRestartSettings,
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
     ContainerUnreadableError,
+    PodsUnreadableError,
     RestartBoundsUnreadableError,
 )
 from omnimarket.nodes.node_lab_alarm.runtime_lab_alarm_conditions import (
@@ -89,7 +96,12 @@ def _command(
 
 class _Rig:
     def __init__(
-        self, bounds: dict[str, int] | None = None, *, deliver: bool = True
+        self,
+        bounds: dict[str, int] | None = None,
+        *,
+        deliver: bool = True,
+        settings: ModelContainerRestartsSettings | None = None,
+        pods: InMemoryPodRestartReader | None = None,
     ) -> None:
         self.bounds = InMemoryRestartBounds(_BOUNDS if bounds is None else bounds)
         self.reader = InMemoryRestartReader()
@@ -107,9 +119,10 @@ class _Rig:
             clock=lambda: _CLOCK,
         )
         self.handler = HandlerContainerRestarts(
-            settings=_settings(),
+            settings=settings or _settings(),
             bounds=self.bounds,
             reader=self.reader,
+            pods=pods,
             delivery=delivery if deliver else None,
         )
 
@@ -321,7 +334,9 @@ def test_container_restarts_verb_refuses_an_overlay_without_the_block(
 
 
 def _example_overlay() -> ModelLabAlarmOverlay:
+    """The example overlay reading docker alone; the Kubernetes block has its own tests below."""
     raw = yaml.safe_load((_NODE / "overlay.example.yaml").read_text(encoding="utf-8"))
+    del raw["container_restarts"]["kubernetes"]
     return ModelLabAlarmOverlay.model_validate(raw)
 
 
@@ -331,7 +346,9 @@ def test_container_restarts_cli_exit_codes_follow_the_outcome() -> None:
     assert settings is not None
     bounds = InMemoryRestartBounds({"runtime": 5})
     reader = InMemoryRestartReader()
-    handler = HandlerContainerRestarts(settings=settings, bounds=bounds, reader=reader)
+    handler = HandlerContainerRestarts(
+        settings=settings, bounds=bounds, reader=reader, pods=None
+    )
     lines: list[str] = []
     reader.readings["runtime"] = (6, "running")
     assert (
@@ -564,6 +581,7 @@ def test_container_restarts_real_adapters_read_a_manifest_and_a_docker_end_to_en
         settings=_settings(),
         bounds=YamlLaneManifestBounds(str(path), "dev", {}),
         reader=SshDockerRestartReader(command),
+        pods=None,
     )
     result = handler.handle(_command())
     assert result.outcome is EnumContainerRestartsOutcome.ALARM
@@ -617,3 +635,268 @@ def test_alarm_fix_cause_ssh_reader_reads_the_crash_line_from_the_logs(
     )
     reader = SshDockerRestartReader(command)
     assert reader.crash_line("broker", 5.0) == "Segmentation fault at 0x0"
+
+
+# --- the Kubernetes half (AC4): the declared namespaces' containers -------------------------------------------------
+
+
+def _kube_settings(*namespaces: str) -> ModelContainerRestartsSettings:
+    return _settings().model_copy(
+        update={
+            "kubernetes": ModelPodRestartSettings(
+                namespaces=tuple(
+                    ModelPodRestartNamespace(
+                        namespace=name,
+                        restart_bound=3,
+                        container_bounds={"writer": 0},
+                    )
+                    for name in namespaces or ("ns-a",)
+                ),
+                kubectl_command=("kubectl",),
+                timeout_seconds=30,
+            )
+        }
+    )
+
+
+def _pod(
+    container: str = "query", restarts: int = 0, reason: str = "", pod: str = "api-0"
+) -> ModelPodContainerRead:
+    return ModelPodContainerRead(
+        pod=pod, container=container, restarts=restarts, termination_reason=reason
+    )
+
+
+class _KubeRig(_Rig):
+    def __init__(self, *namespaces: str) -> None:
+        self.pods = InMemoryPodRestartReader()
+        self.pods.pods = {"ns-a": (_pod(),)}
+        super().__init__(settings=_kube_settings(*namespaces), pods=self.pods)
+        self.healthy()
+
+
+def test_kubernetes_a_healthy_namespace_is_ok_and_raises_nothing() -> None:
+    rig = _KubeRig()
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumContainerRestartsOutcome.OK
+    assert result.alarms == ()
+    assert "ns-a: 1 containers read" in result.evidence
+    assert rig.channel.posts == []
+
+
+def test_kubernetes_a_container_killed_for_memory_is_named_at_once() -> None:
+    rig = _KubeRig()
+    rig.pods.pods = {"ns-a": (_pod(restarts=1, reason="OOMKilled"),)}
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumContainerRestartsOutcome.ALARM
+    assert result.alarms == (
+        "ns-a/api-0/query: container query of pod api-0 in namespace ns-a was killed "
+        "for its memory limit (OOMKilled); restarted 1 times, declared bound 3",
+    )
+    assert result.delivery == (
+        f"{CONDITION}:ns-a/api-0/query channel=delivered ledger=delivered",
+    )
+
+
+def test_kubernetes_a_memory_kill_that_never_restarted_is_named() -> None:
+    rig = _KubeRig()
+    rig.pods.pods = {"ns-a": (_pod(reason="OOMKilled"),)}
+    assert rig.handler.handle(_command()).outcome is EnumContainerRestartsOutcome.ALARM
+
+
+def test_kubernetes_restarts_past_the_declared_bound_are_named_and_equal_is_not() -> (
+    None
+):
+    rig = _KubeRig()
+    rig.pods.pods = {
+        "ns-a": (
+            _pod("query", 3, "Error"),
+            _pod("relay", 4, "Error"),
+            _pod("writer", 1),
+        )
+    }
+    result = rig.handler.handle(_command(write=False))
+    assert [line.partition(": ")[0] for line in result.alarms] == [
+        "ns-a/api-0/relay",
+        "ns-a/api-0/writer",
+    ]
+    assert "restarted 4 times, past its declared bound of 3" in result.alarms[0]
+    assert "past its declared bound of 0" in result.alarms[1]
+
+
+def test_kubernetes_an_unreadable_namespace_is_indeterminate_never_healthy() -> None:
+    rig = _KubeRig()
+    rig.pods.unreadable["ns-a"] = "kubectl get pods -n ns-a exited 1: forbidden"
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumContainerRestartsOutcome.INDETERMINATE
+    assert result.reasons == ("unreadable:ns-a",)
+    assert "forbidden" in result.evidence
+    assert rig.channel.posts == []
+
+
+def test_kubernetes_a_memory_kill_is_named_when_another_source_is_unreadable() -> None:
+    rig = _KubeRig("ns-a", "ns-b")
+    rig.pods.pods = {"ns-a": (_pod(restarts=1, reason="OOMKilled"),)}
+    rig.pods.unreadable["ns-b"] = "gone"
+    rig.reader.unreadable["broker"] = "no such container"
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumContainerRestartsOutcome.ALARM
+    assert [line.partition(": ")[0] for line in result.alarms] == ["ns-a/api-0/query"]
+    assert result.reasons == ("unreadable:broker", "unreadable:ns-b")
+    assert len(rig.channel.posts) == 1
+
+
+def test_kubernetes_is_still_read_when_the_docker_bounds_cannot_be_read() -> None:
+    rig = _KubeRig()
+    rig.bounds.unreadable = "manifest gone"
+    result = rig.handler.handle(_command(write=False))
+    assert result.outcome is EnumContainerRestartsOutcome.INDETERMINATE
+    assert result.reasons == ("bounds-unreadable",)
+    rig.pods.pods = {"ns-a": (_pod(reason="OOMKilled"),)}
+    assert (
+        rig.handler.handle(_command(write=False)).outcome
+        is EnumContainerRestartsOutcome.ALARM
+    )
+
+
+def test_kubernetes_declared_with_no_pod_reader_is_indeterminate() -> None:
+    rig = _Rig()
+    rig.healthy()
+    handler = HandlerContainerRestarts(
+        settings=_kube_settings(), bounds=rig.bounds, reader=rig.reader, pods=None
+    )
+    result = handler.handle(_command())
+    assert result.outcome is EnumContainerRestartsOutcome.INDETERMINATE
+    assert result.reasons == ("unreadable:ns-a",)
+
+
+def _pod_list(*statuses: dict[str, object], key: str = "containerStatuses") -> str:
+    return json.dumps(
+        {"items": [{"metadata": {"name": "api-0"}, "status": {key: list(statuses)}}]}
+    )
+
+
+def _kubectl(tmp_path: Path, document: str) -> tuple[str, ...]:
+    (tmp_path / "pods.json").write_text(document, encoding="utf-8")
+    return _docker(
+        tmp_path,
+        f'printf "%s " "$@" > {tmp_path / "argv.txt"}; cat {tmp_path / "pods.json"}',
+    )
+
+
+def test_kubernetes_kubectl_reader_reads_restarts_and_the_last_termination_reason(
+    tmp_path: Path,
+) -> None:
+    command = _kubectl(
+        tmp_path,
+        _pod_list(
+            {
+                "name": "query",
+                "restartCount": 2,
+                "state": {"running": {}},
+                "lastState": {"terminated": {"reason": "OOMKilled"}},
+            },
+            {
+                "name": "job",
+                "restartCount": 0,
+                "state": {"terminated": {"reason": "OOMKilled"}},
+                "lastState": {},
+            },
+        ),
+    )
+    assert KubectlPodRestartReader(command).read("ns-a", 5.0) == (
+        _pod("query", 2, "OOMKilled"),
+        _pod("job", 0, "OOMKilled"),
+    )
+    assert (tmp_path / "argv.txt").read_text(encoding="utf-8").split() == [
+        "get",
+        "pods",
+        "-n",
+        "ns-a",
+        "-o",
+        "json",
+    ]
+
+
+def test_kubernetes_an_error_end_after_a_memory_kill_is_named_memory_killed(
+    tmp_path: Path,
+) -> None:
+    command = _kubectl(
+        tmp_path,
+        _pod_list(
+            {
+                "name": "query",
+                "restartCount": 2,
+                "state": {"terminated": {"reason": "Error"}},
+                "lastState": {"terminated": {"reason": "OOMKilled"}},
+            }
+        ),
+    )
+    rig = _KubeRig()
+    rig.pods.pods = {"ns-a": KubectlPodRestartReader(command).read("ns-a", 5.0)}
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumContainerRestartsOutcome.ALARM
+    assert result.alarms == (
+        "ns-a/api-0/query: container query of pod api-0 in namespace ns-a was killed "
+        "for its memory limit (OOMKilled); restarted 2 times, declared bound 3",
+    )
+
+
+def test_kubernetes_kubectl_reader_reads_init_containers(tmp_path: Path) -> None:
+    command = _kubectl(
+        tmp_path,
+        _pod_list({"name": "init", "restartCount": 7}, key="initContainerStatuses"),
+    )
+    assert KubectlPodRestartReader(command).read("ns-a", 5.0) == (_pod("init", 7),)
+
+
+@pytest.mark.parametrize(
+    ("document", "message"),
+    [
+        ("", "not a pod list"),
+        ("SECRET-VALUE {", "not a pod list"),
+        ("[]", "not a pod list"),
+        ('{"items": []}', "no container"),
+        (_pod_list({"name": "query"}), "not a pod list"),
+    ],
+)
+def test_kubernetes_kubectl_reader_refuses_what_it_cannot_read(
+    tmp_path: Path, document: str, message: str
+) -> None:
+    command = _kubectl(tmp_path, document)
+    with pytest.raises(PodsUnreadableError, match=message) as caught:
+        KubectlPodRestartReader(command).read("ns-a", 5.0)
+    assert "SECRET-VALUE" not in str(caught.value), "the answer is never echoed"
+
+
+def test_kubernetes_kubectl_reader_names_a_refused_a_missing_and_a_slow_kubectl(
+    tmp_path: Path,
+) -> None:
+    refused = _docker(tmp_path, 'echo "pods is forbidden" >&2; exit 1')
+    with pytest.raises(PodsUnreadableError, match="exited 1: pods is forbidden"):
+        KubectlPodRestartReader(refused).read("ns-a", 5.0)
+    with pytest.raises(PodsUnreadableError, match="FileNotFoundError"):
+        KubectlPodRestartReader((str(tmp_path / "absent"),)).read("ns-a", 5.0)
+    with pytest.raises(PodsUnreadableError, match="TimeoutExpired"):
+        KubectlPodRestartReader(_docker(tmp_path, "sleep 5")).read("ns-a", 0.2)
+
+
+def test_kubernetes_inmemory_reader_refuses_a_namespace_it_has_no_fixture_for() -> None:
+    with pytest.raises(PodsUnreadableError):
+        InMemoryPodRestartReader().read("ns-a", 1.0)
+
+
+def test_kubernetes_block_is_optional_and_wires_the_backend_reader() -> None:
+    raw = yaml.safe_load((_NODE / "overlay.example.yaml").read_text(encoding="utf-8"))
+    raw["bus"]["backend"] = "runtime"
+    overlay = ModelLabAlarmOverlay.model_validate(raw)
+    settings = overlay.container_restarts
+    assert settings is not None
+    assert settings.kubernetes is not None
+    handler = build_container_restarts_handler(overlay, settings)
+    assert isinstance(handler._pods, KubectlPodRestartReader)
+    del raw["container_restarts"]["kubernetes"]
+    overlay = ModelLabAlarmOverlay.model_validate(raw)
+    assert overlay.container_restarts is not None
+    handler = build_container_restarts_handler(overlay, overlay.container_restarts)
+    assert handler._pods is None

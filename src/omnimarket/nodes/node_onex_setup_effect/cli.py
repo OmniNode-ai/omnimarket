@@ -38,6 +38,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_choices import (
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_setup import (
     KEYLESS_PROVIDERS,
     discard_key,
+    of_the_ten,
     park_key,
     recorded_state,
 )
@@ -192,6 +193,9 @@ def _read_key(provider: str | None, interactive: bool) -> SecretStr | None:
     """
     if provider is None or provider.lower() in KEYLESS_PROVIDERS:
         return None
+    # Every path of setup reads its key here (OMN-26688 AC7). A name a person gave was
+    # checked before, so one refused here is from a setup that an older build saved.
+    of_the_ten([provider], "setup_saved_outside")
     if sys.stdin.isatty():
         if not interactive:
             return None
@@ -450,26 +454,7 @@ def setup_command(
     if provider:
         # OMN-27629 (YES PROVIDERS-10-A): setup offers the ten /config offers, on
         # every path, and refuses any other name before a key is read.
-        from omnimarket.handlers.model_provider_labels import _ALIASES, SHOWN_ADDABLE
-        from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_setup import (
-            SETUP_PROVIDERS,
-        )
-
-        named = [
-            _ALIASES.get(n.strip().lower(), n.strip().lower())
-            for n in provider.split(",")
-        ]
-        outside = next((n for n in named if n and n not in SETUP_PROVIDERS), None)
-        if outside is not None:
-            from omnimarket.handlers import cli_failure
-
-            cli_failure.fail(
-                "setup_provider_outside",
-                command="setup",
-                provider=outside,
-                providers=", ".join(SHOWN_ADDABLE),
-            )
-        provider = ",".join(named)
+        provider = ",".join(of_the_ten(provider.split(",")))
     if not json_output:
         click.echo(
             ModelSetupBanner.build(
@@ -607,6 +592,18 @@ def setup_command(
                     # Only the added provider changes: every saved choice stays,
                     # the workspace too unless --workspace names another.
                     added_to = saved
+                    # Before anything is asked: a saved provider that would need its key.
+                    of_the_ten(
+                        (
+                            one.provider
+                            for one in (saved.providers if saved else ())
+                            if not one.connection_id
+                            and not stored_key_for_unchanged_provider(
+                                saved, one.provider, one.url
+                            )
+                        ),
+                        "setup_saved_outside",
+                    )
                     if (
                         saved is not None
                         and ctx.get_parameter_source("workspace")
@@ -640,6 +637,8 @@ def setup_command(
     ):
         # OMN-24455: the unattended delegation setup is the node's command on the
         # local runtime, which records it; HandlerOnexSetup runs this same workflow.
+        # It takes one provider, so a list of them is refused here by its own name.
+        of_the_ten([provider or ""])
         _setup_through_runtime(
             ctx,
             ModelOnexSetupRequest(

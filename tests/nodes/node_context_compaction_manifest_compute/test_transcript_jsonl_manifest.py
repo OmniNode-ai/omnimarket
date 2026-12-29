@@ -169,7 +169,7 @@ def request(
 ) -> ModelTranscriptManifestRequest:
     values: dict[str, Any] = {
         "transcripts": transcripts,
-        "ledger_files": [{"name": "ROLLING_WORK_LEDGER.md", "content": LEDGER}],
+        "ledger_files": [{"name": "work-ledger-rows", "content": LEDGER}],
         "summary_pins": pins(),
         "obligation_counts": tuple(
             ModelObligationCount(boundary_uuid=f"b{i}", must_survive_items=5)
@@ -342,7 +342,7 @@ def test_ledger_unpinnable_without_a_row_before_the_boundary() -> None:
     result = HandlerTranscriptManifest().handle(
         request(
             (transcript(three_boundary_transcript()),),
-            ledger_files=[{"name": "ROLLING_WORK_LEDGER.md", "content": late}],
+            ledger_files=[{"name": "work-ledger-rows", "content": late}],
         )
     )
     assert result.cases == ()
@@ -481,7 +481,7 @@ def test_env_driven_run_reads_transcripts_and_writes_the_manifest(
         "ONEX_TRANSCRIPT_ROOT": str(transcripts),
         "ONEX_CONTEXT_REPLAY_ROOT": str(replay),
     }
-    ledger = (ModelLedgerFile(name="ROLLING_WORK_LEDGER.md", content=LEDGER),)
+    ledger = (ModelLedgerFile(name="work-ledger-rows", content=LEDGER),)
     result = bundle_io.build_transcript_manifest_from_env(
         env,
         ledger_files=ledger,

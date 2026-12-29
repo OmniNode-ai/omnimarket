@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from omnimarket.models.claude_review_budget.claude_review_budget_math import (
@@ -14,8 +15,10 @@ from omnimarket.models.claude_review_budget.claude_review_budget_math import (
 from omnimarket.models.claude_review_budget.model_review_budget_admission import (
     ModelReviewBudgetCommand,
     ModelReviewBudgetDecision,
+    ModelReviewBudgetPolicy,
     ModelReviewBudgetReduction,
     ModelReviewBudgetReservation,
+    ModelReviewBudgetState,
     ModelReviewBudgetTransition,
 )
 
@@ -35,6 +38,62 @@ def _fingerprint(command: ModelReviewBudgetCommand) -> str:
     return hashlib.sha256(identity.encode()).hexdigest()
 
 
+_OPEN = frozenset({"reserved", "started"})
+
+
+def _utc_day(as_of: datetime) -> date:
+    return as_of.astimezone(UTC).date()
+
+
+def _charge(
+    state: ModelReviewBudgetState, key: str, day: date | None, amount: Decimal
+) -> None:
+    """Add ``amount`` to what ``key`` spent on ``day``; no day means no daily limit."""
+    if day is None:
+        return
+    days = state.day_settled_usd.setdefault(key, {})
+    days[day] = days.get(day, Decimal(0)) + amount
+
+
+def _close_earlier_days(
+    state: ModelReviewBudgetState,
+    policy: ModelReviewBudgetPolicy,
+    as_of: datetime,
+    call_id: str,
+) -> ModelReviewBudgetState:
+    """Settle what an earlier day left open on the keys with a daily limit (OMN-27099).
+
+    A call that was sent and never reported its usage is charged at its worst cost on
+    the day it was reserved, so a lost worker can only make the counter read high. A
+    call that was never sent costs nothing, and ``started`` refuses it from then on.
+    Ended calls of a key with a daily limit leave the state; the day totals stay for
+    the key's running cycle.
+    """
+    today = _utc_day(as_of)
+    aggregate = state.aggregate_settled_usd
+    for item_id, item in list(state.reservations.items()):
+        if item.reserved_on is None:
+            continue
+        if item.status in _OPEN and item.reserved_on >= today:
+            continue
+        if item.status == "started":
+            _charge(state, item.api_key_ref, item.reserved_on, item.maximum_usd)
+            state.settled_usd[item.api_key_ref] = (
+                state.settled_usd.get(item.api_key_ref, Decimal(0)) + item.maximum_usd
+            )
+            aggregate += item.maximum_usd
+        elif item.status != "reserved" and item_id == call_id:
+            continue  # A repeated settle or release still reads its own outcome.
+        del state.reservations[item_id]
+    for key, days in list(state.day_settled_usd.items()):
+        cycle = state.key_cycle_started_at.get(key)
+        if cycle is not None and key in policy.key_limits:
+            state.day_settled_usd[key] = {
+                day: spent for day, spent in days.items() if day >= _utc_day(cycle)
+            }
+    return state.model_copy(update={"aggregate_settled_usd": aggregate})
+
+
 class HandlerClaudeReviewBudgetReducer:
     """Deterministic state reduction. No clock, store, network or key values."""
 
@@ -51,12 +110,17 @@ class HandlerClaudeReviewBudgetReducer:
 
         def result(admitted: bool, reason: str) -> ModelReviewBudgetReduction:
             outstanding = {key: Decimal(0) for key in policy.key_limits}
+            today = _utc_day(request.as_of)
+            day_committed = state.day_settled_usd.get(ref, {}).get(today, Decimal(0))
             for reservation in state.reservations.values():
-                if reservation.status in {"reserved", "started"}:
+                if reservation.status in _OPEN:
                     outstanding[reservation.api_key_ref] = (
                         outstanding.get(reservation.api_key_ref, Decimal(0))
                         + reservation.maximum_usd
                     )
+                    if reservation.api_key_ref == ref:
+                        day_committed += reservation.maximum_usd
+            ref_limit = policy.key_limits.get(ref)
             committed = dict(state.settled_usd)
             for key, amount in outstanding.items():
                 committed[key] = committed.get(key, Decimal(0)) + amount
@@ -71,6 +135,9 @@ class HandlerClaudeReviewBudgetReducer:
                     + sum(outstanding.values(), Decimal(0)),
                     reserved_usd=sum(outstanding.values(), Decimal(0)),
                     policy_version=policy.version,
+                    key_day_committed_usd=day_committed
+                    if ref_limit is not None and ref_limit.daily_limit_usd is not None
+                    else None,
                 ),
             )
 
@@ -97,6 +164,7 @@ class HandlerClaudeReviewBudgetReducer:
                 state.key_cycle_started_at[key] = key_started
                 state.settled_usd[key] = Decimal(0)
         state = state.model_copy(update={"last_as_of": request.as_of})
+        state = _close_earlier_days(state, policy, request.as_of, call_id)
         fingerprint = _fingerprint(command)
         existing = state.reservations.get(call_id)
         if existing is not None:
@@ -122,9 +190,7 @@ class HandlerClaudeReviewBudgetReducer:
             if limit is None:
                 return result(False, "unknown_key")
             if existing is not None:
-                return result(
-                    existing.status in {"reserved", "started"}, existing.status
-                )
+                return result(existing.status in _OPEN, existing.status)
             cost = request.worst_case_usd
             if cost is None:
                 return result(False, "model_not_priced")
@@ -134,6 +200,12 @@ class HandlerClaudeReviewBudgetReducer:
                 > limit.allowance_usd - limit.reserve_usd
             ):
                 return result(False, "key_limit")
+            if (
+                limit.daily_limit_usd is not None
+                and (totals.key_day_committed_usd or Decimal(0)) + cost
+                > limit.daily_limit_usd
+            ):
+                return result(False, "key_day_limit")
             if totals.aggregate_committed_usd + cost > policy.aggregate_limit_usd:
                 return result(False, "aggregate_limit")
             elapsed = Decimal(str((request.as_of - started).total_seconds()))
@@ -160,6 +232,9 @@ class HandlerClaudeReviewBudgetReducer:
                 mode=command.mode,
                 maximum_usd=cost,
                 status="reserved",
+                reserved_on=_utc_day(request.as_of)
+                if limit.daily_limit_usd is not None
+                else None,
             )
             return result(True, "reserved")
 
@@ -193,7 +268,8 @@ class HandlerClaudeReviewBudgetReducer:
             state.settled_usd[ref] = amount
             for resolved_id in command.resolved_call_ids:
                 item = state.reservations[str(resolved_id)]
-                if item.status in {"reserved", "started"}:
+                if item.status in _OPEN:
+                    _charge(state, ref, item.reserved_on, item.maximum_usd)
                     state.reservations[str(resolved_id)] = item.model_copy(
                         update={"status": "reconciled"}
                     )
@@ -237,6 +313,7 @@ class HandlerClaudeReviewBudgetReducer:
             state.settled_usd[ref] = (
                 state.settled_usd.get(ref, Decimal(0)) + request.measured_usd
             )
+            _charge(state, ref, existing.reserved_on, request.measured_usd)
             state.reservations[call_id] = existing.model_copy(
                 update={
                     "status": "settled",
@@ -247,7 +324,7 @@ class HandlerClaudeReviewBudgetReducer:
         if command.operation == "release":
             if existing.status == "started" and not command.zero_charge_evidence:
                 return result(False, "charge_unknown")
-            if existing.status in {"reserved", "started"}:
+            if existing.status in _OPEN:
                 state.reservations[call_id] = existing.model_copy(
                     update={"status": "released"}
                 )

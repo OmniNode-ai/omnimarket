@@ -47,7 +47,6 @@ descriptor:
   node_archetype: effect
   purity: effectful
   idempotent: true
-  timeout_ms: 30000
 
 input_subscriptions:
   - topic: "onex.intent.platform.runtime-tick.v1"

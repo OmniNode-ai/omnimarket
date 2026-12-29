@@ -56,6 +56,10 @@ from omnimarket.handlers.routing.customer_key_terminus import (
     is_customer_attributed,
 )
 from omnimarket.handlers.routing.eval_arm_backends import append_eval_arm_backends
+from omnimarket.handlers.routing.local_endpoint_bindings import (
+    declared_endpoint_source,
+    with_local_endpoint_provenance,
+)
 from omnimarket.inference.delegation_config_provenance import (
     resolve_bifrost_path_binding,
 )
@@ -273,6 +277,15 @@ class ModelResolvedDelegationBackend(BaseModel):
             "of only the literal. Empty when the caller supplied a pre-merged "
             "backend list, in which case there is no merge to attribute — an "
             "honest blank, never a fabricated path."
+        ),
+    )
+    endpoint_source: str = Field(
+        default="",
+        description=(
+            "OMN-21313: the declaration that supplied ``endpoint_ref`` "
+            "(``local_endpoints``, ``bifrost_overlay`` or "
+            "``committed_contract``), carried onto the rung's receipt. Empty "
+            "when there is no merge record to attribute it from."
         ),
     )
     substituted_from_backend_id: str | None = Field(
@@ -625,11 +638,15 @@ def _record_overlay_provenance(
     sibling loader module, so one input class produces one outcome no matter
     which loader a caller reached for (the OMN-16903 precedent).
     """
-    provenance = build_overlay_field_provenance(
-        committed_backends,
-        overlay_backends,
-        contract_source=contract_source,
-        overlay_source=overlay_source,
+    # OMN-21313: append_eval_arm_backends binds the routing overlay's local
+    # endpoints over every merge recorded here, so the record names them.
+    provenance = with_local_endpoint_provenance(
+        build_overlay_field_provenance(
+            committed_backends,
+            overlay_backends,
+            contract_source=contract_source,
+            overlay_source=overlay_source,
+        )
     )
     # The WARN fires on EVERY load that routes, whether or not anybody asked for
     # the record — that is AC2, and it is why this is not gated on ``sink``.
@@ -907,7 +924,11 @@ def resolve_delegation_backend(
     # file, so three lanes re-derived the resolution path by hand to find an
     # untracked overlay in ``$HOME`` that no repository grep can see.
     model_id_source = ""
+    endpoint_source = ""
     if provenance is not None:
+        endpoint_source = declared_endpoint_source(
+            provenance, resolved_backend_id, endpoint_url
+        )
         record = provenance.source_for(resolved_backend_id, "model_name")
         if record is not None:
             model_id_source = record.describe()
@@ -943,6 +964,7 @@ def resolve_delegation_backend(
             backend.get("supports_response_format_json_schema", False)
         ),
         model_id_source=model_id_source,
+        endpoint_source=endpoint_source,
     )
 
 

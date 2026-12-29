@@ -23,9 +23,9 @@ requirements:
     statement: A held pull request is read again without a new event about it.
     acceptance:
       - id: AC1
-        statement: "AC1: a pull request held for a reason that has ended is read again with no new event about it and reaches ready; one whose reason holds stays held with it"
+        statement: "AC1: a pull request that waits for a reason that has ended is read again without any new event about it and reaches ready, and a pull request whose reason still holds stays held with that reason"
       - id: AC2
-        statement: "AC2: a finished pull request is never read again, and two ticks at the same moment ask for one reading"
+        statement: "AC2: a finished pull request is never read again, and two ticks at the same moment ask for one reading only"
       - id: AC3
         statement: "AC3: the time between two readings comes from the settings store, and a missing value is refused with its name"
       - id: AC4
@@ -40,7 +40,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn28437-released-hold
-    description: A released hold reaches ready on a tick; a hold that stays keeps its reason.
+    description: A reason that ends lets the pull request reach ready on a tick; one that stays keeps its reason.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC1]

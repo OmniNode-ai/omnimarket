@@ -377,9 +377,16 @@ from omnimarket.models.model_harness_backend_call import (
     ModelHarnessBackendCallResult,
 )
 from omnimarket.models.model_usage_call_event import ModelUsageCallEvent
+from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_files_read import (
+    FILES_READ,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     current_dispatch_progress,
     dispatch_stage,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_files_read import (
+    file_tool_attempt_fields,
+    file_tool_calls_summary,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_named_test_run import (
     HandlerNamedTestRun,
@@ -1049,41 +1056,6 @@ def _record_run_step_calls(
     )
 
 
-def file_tool_calls_summary(result: ModelLlmDelegationCallResult) -> str | None:
-    """OMN-19998: the receipt line naming each read-only file tool call and its outcome."""
-    if not result.file_tool_calls:
-        return None
-    return "file tools: " + "; ".join(
-        f"{c['name']}({c['arguments'].get('path', '')}) "
-        + ("ok" if c["ok"] else f"refused: {c['error']}")
-        for c in result.file_tool_calls
-    )
-
-
-def file_tool_attempt_fields(result: ModelLlmDelegationCallResult) -> dict[str, Any]:
-    """OMN-26043: the POSTs a rung sent and each read-only file tool call it made.
-
-    ``inference_posts`` is the number of chat-completion POSTs the call sent, so
-    a reader of the receipt can account for a second POST that is a tool round
-    and tell it from a call nothing recorded. A result that sent none adds no
-    key: absent is "not measured", never a zero to compare against.
-    """
-    if not result.inference_posts:
-        return {}
-    return {
-        "inference_posts": result.inference_posts,
-        "file_tool_calls": [
-            {
-                "name": str(call.get("name", "")),
-                "path": (call.get("arguments") or {}).get("path"),
-                "ok": bool(call.get("ok")),
-                "error": call.get("error"),
-            }
-            for call in result.file_tool_calls
-        ],
-    }
-
-
 def _is_local_ladder_rung(backend_id: str) -> bool:
     """Whether ``backend_id`` is a rung of the routing ladder's local tier."""
     return tier_for_backend(backend_id) == "local"
@@ -1224,6 +1196,21 @@ def _record_transition(
     attempt["acceptance_detail"] = f"{detail} {stamp}".strip()
 
 
+def _record_endpoint_source(
+    attempt: dict[str, object], backend: ModelResolvedDelegationBackend
+) -> None:
+    """Name on ``attempt`` which declaration supplied the endpoint it called.
+
+    Stamped into ``acceptance_detail`` as ``endpoint_source=<name>``, as
+    :func:`_record_transition` does: the released consumer refuses a key it
+    does not know, and accepts ``endpoint_source`` only once its pin moves.
+    """
+    if backend.endpoint_source:
+        detail = str(attempt.get("acceptance_detail") or "")
+        stamp = f"endpoint_source={backend.endpoint_source}"
+        attempt["acceptance_detail"] = f"{detail} {stamp}".strip()
+
+
 def _local_rung_attempt(
     backend: ModelResolvedDelegationBackend,
     result: ModelLlmDelegationCallResult,
@@ -1234,7 +1221,7 @@ def _local_rung_attempt(
     size_band: object,
 ) -> dict[str, object]:
     """The attempt record of a local model whose call failed (OMN-21211)."""
-    return {
+    record: dict[str, object] = {
         "tier": _routing_tier_name(backend),
         "backend_id": backend.backend_id,
         "model_id": backend.model_id,
@@ -1259,6 +1246,8 @@ def _local_rung_attempt(
         # OMN-27099: the key slots tried, by name (never a value).
         **slot_receipt_fields(backend.credential_refs, result),
     }
+    _record_endpoint_source(record, backend)
+    return record
 
 
 def _is_retryable_transport_failure(
@@ -1754,6 +1743,7 @@ def _start_in_flight_attempt(
         "provider_id": _attempt_provider_id(backend.endpoint_ref),
         "host": endpoint_host(backend.endpoint_ref),
     }
+    _record_endpoint_source(progress.in_flight_attempt, backend)
     progress.in_flight_endpoint_ref = backend.endpoint_ref
     progress.in_flight_secret_ref = backend.secret_ref
     progress.in_flight_calls = []
@@ -2109,10 +2099,8 @@ class LocalDelegationDispatchPort:
         # runner, so a request that names tests has them run wherever this port
         # is built. Before, nothing passed a runner anywhere, and every code
         # answer was refused as INSUFFICIENT whatever its tests said.
-        self._named_test_runner: _NamedTestRunner = (
+        self._named_test_runner: _NamedTestRunner = HandlerNamedTestRun().counted(
             named_test_runner
-            if named_test_runner is not None
-            else HandlerNamedTestRun().handle
         )
         # OMN-19987: where each numbered step of a run is published. By default
         # the same emit effect the terminal uses (spool, then the bus).
@@ -4151,6 +4139,7 @@ class LocalDelegationDispatchPort:
                         ),
                     }
                 )
+                _record_endpoint_source(attempts[-1], backend)
 
                 _record_transition(
                     attempts[-1],
@@ -4597,6 +4586,7 @@ class LocalDelegationDispatchPort:
                         ),
                     }
                 )
+                _record_endpoint_source(attempts[-1], backend)
             gate_record = build_quality_gate_record(
                 gate_result=gate_result,
                 task_type=task_type,
@@ -4660,6 +4650,7 @@ class LocalDelegationDispatchPort:
                     "reasoning_preamble": gate_result.reasoning_preamble,
                 }
             )
+            _record_endpoint_source(attempts[-1], backend)
             # OMN-19987: the gate's verdict on that call, timed from the answer.
             run_steps.quality_gate(
                 backend_id=backend.backend_id,
@@ -4847,6 +4838,7 @@ class LocalDelegationDispatchPort:
                     attempt_usage=attempt_usage,
                     actual_score=gate_result.quality_score,
                     required_bar=_declared_required_bar(task_type),
+                    rule_evaluations=gate_result.rule_evaluations,
                 )
                 run_steps.terminal(
                     succeeded=True,
@@ -4891,6 +4883,9 @@ class LocalDelegationDispatchPort:
                     "model_name": attributed_model_id,
                     "quality_gate_passed": True,
                     "quality_score": gate_result.quality_score,
+                    "rule_evaluations": [
+                        e.model_dump(mode="json") for e in gate_result.rule_evaluations
+                    ],
                     "quality_gates_failed": list(gate_result.failure_reasons),
                     "delegation_latency_ms": result.latency_ms,
                     "input_tokens": result.tokens_in,
@@ -6649,6 +6644,7 @@ class LocalDelegationDispatchPort:
                 task_type=task_type,
                 prompt=prompt,
                 grounding_source=stated_prompt,
+                files_read=FILES_READ.handle(result),
                 content=gate_content
                 if gate_content is not None
                 else (result.content or ""),
@@ -6807,6 +6803,7 @@ class LocalDelegationDispatchPort:
         reasoning_stripped_chars: int = 0,
         output_tokens_spent: int = 0,
         grounding_source: str | None = None,
+        files_read: tuple[str, ...] = (),
         named_test_run: ModelNamedTestRun | None = None,
         named_tests_requested: bool = False,
     ) -> ModelQualityGateResult:
@@ -6871,6 +6868,7 @@ class LocalDelegationDispatchPort:
             grounding_source=grounding_source
             if grounding_source is not None
             else prompt,
+            files_read=files_read,
             finish_reason=finish_reason,
             reasoning_stripped_chars=reasoning_stripped_chars,
             output_tokens_spent=output_tokens_spent,
@@ -7076,6 +7074,7 @@ class LocalDelegationDispatchPort:
         queue_wait_ms: int | None = None,
         started_monotonic: float | None = None,
         provenance: ModelDelegationProvenance | None = None,
+        rule_evaluations: tuple[ModelQualityRuleEvaluation, ...] = (),
     ) -> None:
         """Materialize a delegation_events row via the canonical projection.
 
@@ -7213,6 +7212,11 @@ class LocalDelegationDispatchPort:
             payload["provenance"] = provenance.model_dump(mode="json")
         # OMN-19448: accepted runs mirror the runtime's completed/usable pair.
         # OMN-19448: failed runs need gate-branch evidence this payload lacks.
+        # OMN-28293: the row reads whether a code answer's tests ran.
+        if rule_evaluations:
+            payload["rule_evaluations"] = [
+                e.model_dump(mode="json") for e in rule_evaluations
+            ]
         if quality_passed:
             payload["operational_outcome"] = (
                 EnumDelegationOperationalOutcome.COMPLETED.value
@@ -7885,11 +7889,15 @@ class _LocalShrinkPorts:
         self._response_format = response_format
         self._size_band = size_band
         self.whole_gate_result: ModelQualityGateResult | None = None
+        # OMN-28676: the files read for the unit answers that are in the whole.
+        self._files_read: tuple[str, ...] = ()
 
     async def _run(
         self,
         backend: ModelResolvedDelegationBackend,
         unit: ModelDelegationSplitUnit,
+        *,
+        stands_if_refused: bool = False,
     ) -> ModelShrinkUnitOutcome:
         unit_prompt = self._caps.prompt_for(unit_slice_text(unit))
         outcome = await self._run_attempt(
@@ -7919,6 +7927,7 @@ class _LocalShrinkPorts:
         result, gate = outcome.result, outcome.gate_result
         if result is None or gate is None:
             attempt["error_message"] = outcome.failure_message or "no answer"
+            _record_endpoint_source(attempt, backend)
             return ModelShrinkUnitOutcome(answer="", passed=False, attempt=attempt)
         verdict = record_attempt_rubric_verdict(
             task_class=self._task_type,
@@ -7927,6 +7936,8 @@ class _LocalShrinkPorts:
         )
         gate = apply_measured_rubric(gate, verdict, task_class=self._task_type)
         passed = self._is_accepted(self._task_type, gate)
+        if (passed or stands_if_refused) and (result.content or "").strip():
+            self._files_read += FILES_READ.handle(result)
         attempt.update(
             {
                 "quality_gate_passed": passed,
@@ -7944,6 +7955,7 @@ class _LocalShrinkPorts:
                 "rubric_verdict": verdict.model_dump(mode="json"),
             }
         )
+        _record_endpoint_source(attempt, backend)
         return ModelShrinkUnitOutcome(
             answer=result.content or "", passed=passed, attempt=attempt
         )
@@ -7967,8 +7979,8 @@ class _LocalShrinkPorts:
             # No other responder may be asked: the unit's answer from this model
             # stands unaccepted and the whole check below decides. A part keeps to
             # the same rules as the whole task (OMN-26620 AC201).
-            return await self._run(self._backend, unit)
-        return await self._run(next_backend, unit)
+            return await self._run(self._backend, unit, stands_if_refused=True)
+        return await self._run(next_backend, unit, stands_if_refused=True)
 
     async def check_whole(self, answer: str) -> ModelShrinkWholeCheck:
         gate = await self._evaluate_gate(
@@ -7976,6 +7988,7 @@ class _LocalShrinkPorts:
             task_type=self._task_type,
             prompt=self._prompt,
             content=answer,
+            files_read=self._files_read,
             quality_contract_mode=self._quality_contract_mode,
             acceptance_criteria=self._acceptance_criteria,
         )

@@ -23,6 +23,7 @@ does not carry chooses no key. No clock (``as_of`` is in the request), no I/O.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from decimal import Decimal
 from importlib.resources import files
 
@@ -48,6 +49,7 @@ from omnimarket.nodes.node_claude_review_budget_compute.models.model_claude_revi
     ModelClaudeReviewKeyBudget,
 )
 
+_PER_MILLION = Decimal(1_000_000)
 _NODE_PACKAGE = "omnimarket.nodes.node_claude_review_budget_compute"
 
 
@@ -72,21 +74,40 @@ class HandlerClaudeReviewBudget:
         *,
         config: ModelClaudeReviewBudgetConfig | None = None,
         pricing_table: ModelPricingTable | None = None,
+        declared_prices: Mapping[str, tuple[Decimal, Decimal]] | None = None,
     ) -> None:
+        """``declared_prices`` holds (input, output) USD per million tokens (OMN-27099).
+
+        It prices a model the manifest does not carry; it never replaces the manifest.
+        """
         self._config = config if config is not None else load_budget_config()
         self._table = (
             pricing_table
             if pricing_table is not None
             else ModelPricingTable.from_yaml()
         )
+        self._declared = declared_prices if declared_prices is not None else {}
 
     def _prices(self, model_id: str) -> ModelClaudeReviewTokenPrices | None:
-        return prices_from_manifest(
+        cfg = self._config
+        listed = prices_from_manifest(
             self._table,
             model_id,
-            cache_write_input_multiplier=self._config.cache_write_input_multiplier,
-            cache_read_input_multiplier=self._config.cache_read_input_multiplier,
-            cache_write_1h_input_multiplier=self._config.cache_write_1h_input_multiplier,
+            cache_write_input_multiplier=cfg.cache_write_input_multiplier,
+            cache_read_input_multiplier=cfg.cache_read_input_multiplier,
+            cache_write_1h_input_multiplier=cfg.cache_write_1h_input_multiplier,
+        )
+        if listed is not None or model_id not in self._declared:
+            return listed
+        input_usd, output_usd = (p / _PER_MILLION for p in self._declared[model_id])
+        return ModelClaudeReviewTokenPrices(
+            model_id=model_id,
+            input_usd=input_usd,
+            cache_write_usd=input_usd * cfg.cache_write_input_multiplier,
+            cache_write_1h_usd=input_usd * cfg.cache_write_1h_input_multiplier,
+            cache_read_usd=input_usd * cfg.cache_read_input_multiplier,
+            output_usd=output_usd,
+            source="declared by the caller's settings",
         )
 
     def quote(self, request: ModelReviewBudgetQuote) -> Decimal | None:

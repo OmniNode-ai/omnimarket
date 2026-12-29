@@ -77,6 +77,7 @@ class _Lander:
         self.reads = 0
         # What GitHub answers a PR read with; None is "not modified".
         self.snapshot = None
+        self.emitted: list = []
 
     async def _rows(self) -> list[dict[str, object]]:
         from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
@@ -130,11 +131,20 @@ class _Lander:
                 )
                 more = await self.handler.handle(reply)
             elif request.operation.value == "read_head_checks":
-                more = await self.handler.handle(answer(request))
+                # The head has not changed: a read that sends the last etag is
+                # answered "not modified".
+                more = await self.handler.handle(
+                    answer(
+                        request,
+                        not_modified=request.etag is not None,
+                        etag=request.etag,
+                    )
+                )
             else:
                 continue
             emitted += more
             pending += requests_in(more)
+        self.emitted += emitted
         return emitted
 
     async def run(
@@ -171,17 +181,42 @@ class _Lander:
         await admit_goal(self.handler, REPO, PR, HEAD_1)
         for request in requests_in(emitted):
             emitted += await self.handler.handle(answer(request))
+        self.emitted += emitted
         return emitted
 
+    async def row(self):
+        row, _ = await self.store.load(KEY)
+        assert row is not None
+        return row
 
-def _hold() -> FixedGateFacts:
-    from tests.unit.nodes.node_pr_landing_orchestrator.test_pr_landing_gate_facts_omn_20866 import (
-        _hold as hold,
-    )
+    def reasons(self) -> list[str]:
+        """The reason on every transition that left the pull request waiting."""
+        return [
+            str(event.withheld_reason)
+            for event in self.emitted
+            if getattr(event, "to_state", None) == "CHECKS_PENDING"
+            and getattr(event, "trigger", None) != "pr_opened"
+            and event.withheld_reason is not None
+        ]
 
-    return FixedGateFacts(
-        holds=(hold(f"omnimarket#{PR}", repo="omnimarket"),), pass_every_head=True
-    )
+
+def _unproven() -> FixedGateFacts:
+    """A reason that keeps a pull request waiting: no lab proof for its head."""
+    return FixedGateFacts()
+
+
+class _StoredSeconds:
+    """A settings store that holds one stored interval."""
+
+    def __init__(self, seconds: int) -> None:
+        self.document = {"reading_interval_seconds": seconds}
+
+    async def write_version(self, record: object) -> bool:
+        raise AssertionError("a reader never writes the store")
+
+    async def read_current(self, overlay_id: str) -> dict[str, object] | None:
+        assert overlay_id == "pr_landing_reading"
+        return {"document": self.document}
 
 
 def _stored_row(payload: dict, number: int, state: str) -> tuple[str, str, bool, str]:
@@ -202,9 +237,9 @@ async def test_released_hold_is_read_again_from_the_stored_rows(
         HandlerPrLandingReread,
     )
 
-    waiting = _Lander(_hold())
+    waiting = _Lander(_unproven())
     await waiting.observe()
-    parked = _Lander(_hold())
+    parked = _Lander(_unproven())
     await parked.observe(pr_fact(draft=True))
     ((waiting_row,), (parked_row,)) = (await waiting._rows(), await parked._rows())
     held = json.loads(str(waiting_row["payload_json"]))
@@ -281,7 +316,7 @@ async def test_released_hold_is_read_again_over_the_declared_route() -> None:
     command_model = _imported(route["event_model"])
     assert command_model is _imported(effect["output_model"])
 
-    lander = _Lander(_hold())
+    lander = _Lander(_unproven())
     await lander.observe()
     assert isinstance(lander.handler, _imported(route["handler"]))
     node = _imported(effect["handler"], "class")(
@@ -307,11 +342,15 @@ async def test_released_hold_is_read_again_for_a_parked_row() -> None:
 
 @pytest.mark.parametrize("released", [True, False])
 async def test_released_hold_is_read_again(released: bool) -> None:
-    lander = _Lander(_hold())
+    lander = _Lander(_unproven())
     await lander.observe()
     assert await lander.state() is EnumPrLandingState.CHECKS_PENDING
+    # The waiting head keeps no etag, so the next read is a full one.
+    assert (await lander.row()).head_checks_etag is None
+    (reason,) = lander.reasons()
+    assert reason.startswith("lab_pass_missing: ")
     if released:
-        lander.facts.holds = ()
+        lander.facts.pass_every_head = True
     # Nothing but time passes: two intervals of ticks.
     commands = await lander.run([lander.copy()], 0, 2)
     assert commands
@@ -319,10 +358,14 @@ async def test_released_hold_is_read_again(released: bool) -> None:
         assert await lander.state() is EnumPrLandingState.READY
     else:
         assert await lander.state() is EnumPrLandingState.CHECKS_PENDING
+        assert (await lander.row()).head_checks_etag is None
+        # Each reading names it again.
+        assert len(lander.reasons()) > 1
+        assert set(lander.reasons()) == {reason}
 
 
 async def test_one_reading_per_tick_ten_intervals_give_ten_commands() -> None:
-    lander = _Lander(_hold())
+    lander = _Lander(_unproven())
     await lander.observe()
     # The orchestrator is busy: each command waits half a minute for it.
     commands = await lander.run([lander.copy()], 0, 10, slow=30)
@@ -332,14 +375,14 @@ async def test_one_reading_per_tick_ten_intervals_give_ten_commands() -> None:
 
 
 async def test_one_reading_per_tick_two_copies_one_command_per_interval() -> None:
-    lander = _Lander(_hold())
+    lander = _Lander(_unproven())
     await lander.observe()
     commands = await lander.run([lander.copy(), lander.copy()], 0, 3)
     assert len(commands) == 3
 
 
 async def test_one_reading_per_tick_two_ticks_at_one_moment_ask_once() -> None:
-    lander = _Lander(_hold())
+    lander = _Lander(_unproven())
     await lander.observe()
     at = FIRST + SECOND / 5
     (first,) = await lander.tick(lander.copy(), at)
@@ -352,7 +395,7 @@ async def test_one_reading_per_tick_two_ticks_at_one_moment_ask_once() -> None:
 
 async def test_one_reading_per_tick_stopped_five_intervals_gives_one_command() -> None:
     """The stopped runtime starts again and is handed every tick it missed."""
-    lander = _Lander(_hold())
+    lander = _Lander(_unproven())
     await lander.observe()
     node = lander.copy()
     lander.clock = FIRST + 5 * INTERVAL - SECOND
@@ -363,7 +406,7 @@ async def test_one_reading_per_tick_stopped_five_intervals_gives_one_command() -
 
 async def test_one_reading_per_tick_a_backlog_of_commands_is_one_reading() -> None:
     """The orchestrator alone was stopped: five commands wait, one reading is asked."""
-    lander = _Lander(_hold())
+    lander = _Lander(_unproven())
     await lander.observe()
     node = lander.copy()
     waiting = []
@@ -381,7 +424,7 @@ async def test_one_reading_per_tick_a_new_group_over_old_ticks_asks_once_per_row
     None
 ):
     """A consumer group that never existed starts at the oldest tick kept."""
-    lander = _Lander(_hold())
+    lander = _Lander(_unproven())
     await lander.observe()
     reads = []
 
@@ -403,7 +446,7 @@ async def test_one_reading_per_tick_a_new_group_over_old_ticks_asks_once_per_row
 
 @pytest.mark.parametrize("state", ["MERGED", "CLOSED"])
 async def test_one_reading_per_tick_never_a_finished_row(state: str) -> None:
-    lander = _Lander(_hold())
+    lander = _Lander(_unproven())
     await lander.observe()
 
     async def finished() -> list[dict[str, object]]:
@@ -486,7 +529,7 @@ def test_interval_is_a_setting_named_without_a_value(node: str) -> None:
 async def test_interval_is_a_setting_unread_asks_nothing() -> None:
     from omnimarket.handlers.pr_landing_reading_setting import load_reading_interval
 
-    lander = _Lander(_hold())
+    lander = _Lander(_unproven())
     await lander.observe()
     node = lander.copy(lambda: load_reading_interval({}))
     assert await lander.run([node], 0, 2) == []
@@ -503,7 +546,7 @@ async def test_interval_is_a_setting_missing_refuses_the_reconcile_by_name(
         reading_interval,
     )
 
-    stored, unset = _Lander(_hold()), _Lander(_hold())
+    stored, unset = _Lander(_unproven()), _Lander(_unproven())
     await stored.observe()
     await unset.observe()
     # With the setting, this command asks for a reading.
@@ -521,6 +564,77 @@ async def test_interval_is_a_setting_missing_refuses_the_reconcile_by_name(
     emitted = await unset.handler.handle(reconcile(FIRST + 5 * INTERVAL))
     assert requests_in(emitted) == []
     assert "pr_landing_reading.reading_interval_seconds" in caplog.text
+
+
+STORED = timedelta(seconds=300)
+
+
+def _store_holds_300(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real loader, over a store whose number is not the two minutes of old."""
+    from omnimarket.handlers import pr_landing_reading_setting
+    from omnimarket.handlers.overlay_store import customer_path_settings
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration import (
+        reading_interval,
+    )
+
+    monkeypatch.setattr(
+        customer_path_settings,
+        "declared_store_from_inputs",
+        lambda *_args, **_kwargs: _StoredSeconds(300),
+    )
+    # Takes off the fixed interval the autouse fixture puts on the orchestrator.
+    monkeypatch.setattr(
+        reading_interval,
+        "load_reading_interval",
+        pr_landing_reading_setting.load_reading_interval,
+    )
+
+
+def test_interval_is_a_setting_the_stored_number_is_loaded() -> None:
+    from omnimarket.handlers.pr_landing_reading_setting import load_reading_interval
+
+    assert load_reading_interval({}, store=_StoredSeconds(300)) == STORED
+
+
+async def test_interval_is_a_setting_the_stored_number_spaces_the_ticks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnimarket.nodes.node_pr_landing_reread_effect.handlers.handler_pr_landing_reread import (
+        HandlerPrLandingReread,
+    )
+
+    _store_holds_300(monkeypatch)
+    lander = _Lander(_unproven())
+    await lander.observe()
+    # No injected interval: the node reads the store itself.
+    node = HandlerPrLandingReread(rows=lander._rows, clock=lambda: lander.clock)
+    start = _EPOCH + ((FIRST - _EPOCH) // STORED + 1) * STORED
+    asked = []
+    for number in range(int(3 * STORED / SECOND)):
+        asked += await lander.tick(node, start + number * SECOND + SECOND / 5)
+    assert [command.requested_at for command in asked] == [
+        start,
+        start + STORED,
+        start + 2 * STORED,
+    ]
+
+
+async def test_interval_is_a_setting_the_stored_number_spaces_the_readings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _store_holds_300(monkeypatch)
+    lander = _Lander(_unproven())
+    await lander.observe()
+    # A moment both two and five minute slots start on.
+    both = timedelta(minutes=10)
+    start = _EPOCH + ((FIRST - _EPOCH) // both + 1) * both
+    await lander.work_off(reconcile(start))
+    assert lander.reads == 1
+    # Three minutes on: a new two-minute slot, the same five-minute one.
+    await lander.work_off(reconcile(start + timedelta(minutes=3), "tick-2"))
+    assert lander.reads == 1
+    await lander.work_off(reconcile(start + STORED, "tick-3"))
+    assert lander.reads == 2
 
 
 def test_interval_is_a_setting_no_config_holds_a_value() -> None:
@@ -550,13 +664,12 @@ def test_the_reconcile_topic_is_published_and_subscribed() -> None:
     ("snapshot", "code"),
     [
         ({"draft": True}, "draft"),
-        ({"labels": ("do-not-merge",)}, "held_by_label"),
         ({"title": "a change with no ticket"}, "no_ticket"),
         ({"base_ref": "release"}, "base_not_served"),
     ],
 )
 async def test_parked_names_its_reason(snapshot: dict, code: str) -> None:
-    lander = _Lander(_hold())
+    lander = _Lander(_unproven())
     base = snapshot.pop("base_ref", None)
     fact = pr_fact(**snapshot)
     if base:

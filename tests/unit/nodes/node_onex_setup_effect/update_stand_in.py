@@ -107,6 +107,8 @@ class Updater:
         self.cleared = 0
         #: A task that runs with this onex in another window.
         self.other_task = False
+        #: Another onex that a terminal starts when onex is typed.
+        self.first: Path | None = None
         # What the plan holds.
         self.exact = True
         self.size = 33 * MB
@@ -124,6 +126,11 @@ class Updater:
         self.ahead_ends.set()
         #: What the quiet load ends with instead, once each.
         self.ahead_refused: list[Exception] = []
+
+    launcher = Path("/opt/you/.local/bin/onex")
+
+    def comes_first(self) -> Path | None:
+        return self.first
 
     def say(self, *steps: ModelOnexUpdateStep | Exception) -> None:
         """The next steps of the running update, or what it ends with."""

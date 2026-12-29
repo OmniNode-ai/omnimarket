@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26044
 title: The published customer install line gives a CLI that has onex delegate, onex info and onex local, or the C17 customer-surface probe is corrected to match what the line ships
 summary: 'The guide install line gives a CLI with onex delegate, onex info and onex local, each help exiting 0 (read on a clean uv tool install of omnimarket 0.4.324). The C17 probe still fails its parameter_audit clause: onex setup --workspace binds and names OMNI_HOME, and onex repo-state unit install and render name $OMNI_HOME in --omni-root help. The customer option surface drops the registry-root variable; the probe is unchanged.'
-delivers: [AC9]
+delivers: [AC15, AC16, AC17, AC18]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -27,10 +27,58 @@ requirements:
     acceptance:
       - id: AC9
         statement: "AC9: every integration case of the golden delegation corpus builds a command whose tenant_id is the house tenant slug -- falsifier: tests/delegation_golden/test_runner_command_declares_tenant_omn26044.py fails at the merge base and passes at the change head"
+  - id: req-omn26044-run-folder-trim
+    statement: A finished lane run folder on a lab host keeps only its result files, and a run holding work found nowhere else is left whole.
+    acceptance:
+      - id: AC15
+        statement: "AC15: the declared host retention step trims a finished lane run folder in place to its result files (RULING 2026-12-16T17:13:06Z point 5): the output, exit code and prompt stay, the git copy and the ledger snapshot go, and a run with an uncommitted change, a nested repository or a commit on no remote is left whole -- falsifier: tests/nodes/node_host_retention_effect/test_host_retention_trim_omn26044.py fails at the merge base or fails at the change head"
+      - id: AC16
+        statement: "AC16: isolated: the trim step of the host retention node leaves a run that is still running, and never follows or removes anything through a link that leads out of the run folder -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_omn26044.py -q fails at the merge base and passes on the change"
+      - id: AC17
+        statement: "AC17: isolated: the run folder trim removes nothing when any folder on the path from the filesystem root to a run is swapped for a link after the survey -- falsifier: uv run pytest tests -q -k trim_refuses_a_swapped_parent fails at the merge base and passes on the change"
+      - id: AC18
+        statement: "AC18: isolated: the run folder trim removes nothing when a folder above a run is swapped for a link after the survey -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_omn26044.py -q -k trim_refuses_a_swapped_parent fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The customer-surface test fails at origin/dev and passes at the pushed head.
     command: uv run pytest tests/nodes/node_onex_setup_effect/test_customer_surface_no_omni_home_omn26044.py -q --no-cov -p no:cacheprovider
+# OMN-26044: acceptance of the run folder trim bindings by lane q-trimrepair9136-0915, for the checks it did not write:
+# the trim tests of lane runfolders-0730 and those lane q-accept9136trim-0851 added (links out, hidden changes, tag and
+# reflog commits, bare repositories). The two checks this lane added (a clone with linked worktrees, a hard-linked
+# trim record) and their repairs were accepted by lane q-accept9136links-1033, which did not write them: each of their
+# tests fails with its repair removed. The checks that lane added (a run that changes between the survey and the removal)
+# and their repair are its own, not accepted here, and have had no second lane.
+context:
+  ac_binding_provenance:
+    dod-omn26044-run-folder-trim:
+    - label: AC15
+      criterion_hash: ca1d7f8b6b38da4c02a26ad7d8036b5465c788d22f880704f66480855db43691
+      proposed_by: lane=runfolders-0730
+      accepted_by: lane=q-trimrepair9136-0915
+      accepted_at: '2026-12-26T09:55:37Z'
+    dod-omn26044-run-trim-swapped-parent:
+    - label: AC17
+      criterion_hash: 86a6ebee22cf5932d9c92a50a62af7b09c1089ac06d153a5633310e9148c577e
+      proposed_by: lane=q-swaprepair9136-1225
+      accepted_by: lane=bringin-1445
+      accepted_at: '2026-12-26T16:23:33Z'
+    dod-omn26044-run-trim-swap-put-back:
+    - label: AC18
+      criterion_hash: f1e88ff4768d87f06b5632faf7a1110c4644851ed6f20af0b074f4aaac526ff3
+      proposed_by: lane=q-swapfix9136-1445
+      accepted_by: lane=bringin-1445
+      accepted_at: '2026-12-26T16:23:33Z'
+    dod-omn26044-run-trim-isolation:
+    - label: AC16
+      criterion_hash: 6738e3554230e9652bacf581b138d5e0d4ddef5f2d65531a69b2a26f699b1adf
+      proposed_by: lane=orchestrator-31d9-swarm
+      accepted_by: lane=q-trimrepair9136-0915
+      accepted_at: '2026-12-26T09:55:37Z'
+    - label: AC16
+      criterion_hash: 6738e3554230e9652bacf581b138d5e0d4ddef5f2d65531a69b2a26f699b1adf
+      proposed_by: lane=q-trimrepair9136-0915
+      accepted_by: lane=q-accept9136links-1033
+      accepted_at: '2026-12-26T11:01:48Z'
 emergency_bypass:
   enabled: false
   justification: ""
@@ -251,4 +299,40 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k onex_008_local_routing -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26044-run-folder-trim
+    description: "AC15: the trim step of the host retention node over real git copies: a finished pushed run keeps its results and loses the copy and the snapshot; a dry run removes nothing; a run with an uncommitted change, a nested repository, a commit on no remote, an open claim, a live process or no end marker is kept whole. The test file does not exist at the merge base, so the check fails there and passes at the head."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC15]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_omn26044.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26044-run-trim-isolation
+    description: "AC16: a run a live process holds or with no end marker is left; a link leading out of the run folder is neither followed nor removed through, including the trim record name. The test file does not exist at the merge base, so the check fails there and passes at the head."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC16]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_omn26044.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26044-run-trim-swap-put-back
+    description: "AC18: a folder above a run swapped for a link to a twin after the survey and put back before the last name check, over an uncommitted edit, removes nothing: both judgments read the held folders. The test file does not exist at the merge base, so the check fails there and passes at the head."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC18]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_omn26044.py -k trim_refuses_a_swapped_parent -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26044-run-trim-swapped-parent
+    description: "AC17: a folder on the path to a run (above the root, the root, the run copy or its context folder) swapped for a link to a twin, at the size read or during removal, loses nothing from the twin, and a swap at the size read leaves the moved run whole. The test file does not exist at the merge base, so the check fails there and passes at the head."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC17]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_trim_omn26044.py -k trim_refuses_a_swapped_parent -q --no-cov -n 0 -p no:randomly
         cwd: .
