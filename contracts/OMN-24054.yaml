@@ -6,6 +6,20 @@ delivers: [AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24054-ac7:
+      - label: AC7
+        criterion_hash: "0b9ac7377891e2695f44715e5cbd399c15c70728bfb9d73dfd6fa89af76ddc48"
+        proposed_by: lane=q-rsd-hostlisttests-0045
+        accepted_by: lane=q-rsd-hostlistpoint-0300
+        accepted_at: "2026-12-29T03:58:41Z"
+    dod-omn24054-ac7-scheduled:
+      - label: AC7
+        criterion_hash: "0b9ac7377891e2695f44715e5cbd399c15c70728bfb9d73dfd6fa89af76ddc48"
+        proposed_by: lane=q-rsd-hostlisttests-0045
+        accepted_by: lane=q-rsd-hostlistpoint-0300
+        accepted_at: "2026-12-29T03:58:41Z"
 requirements:
 - id: req-omn24054-host-retention-node
   statement: The node lists and removes aged entries per path class from overlay values, guarded by live processes, lanes, container mounts, unit files and runner state.
