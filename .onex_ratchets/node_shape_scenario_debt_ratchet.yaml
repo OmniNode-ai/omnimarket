@@ -1047,6 +1047,18 @@ entries:
   - path: src/omnimarket/nodes/node_full_triage_orchestrator/contract.yaml
     rule: scenario_debt
     text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_function_generation_open_run_read_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_function_generation_orchestrator/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_function_generation_reducer/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
+  - path: src/omnimarket/nodes/node_function_generation_test_effect/contract.yaml
+    rule: scenario_debt
+    text: declares no golden case or no error case
   - path: src/omnimarket/nodes/node_gap_analyzer_compute/contract.yaml
     rule: scenario_debt
     text: declares no golden case or no error case

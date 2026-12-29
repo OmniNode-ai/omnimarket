@@ -15,15 +15,17 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
-    ModelGenerationProof,
+from omnimarket.models.model_linear_snapshot import (
+    STATE_FILE,
     ModelLinearSnapshot,
     ModelLinearSnapshotState,
+)
+from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
+    ModelGenerationProof,
 )
 
 SNAPSHOT_FILE = re.compile(r"^linear-(\d{4}-\d{2}-\d{2})\.json$")
 PROOF_FILE = ".linear-generation-v1.json"
-STATE_FILE = "linear-snapshot-state.json"
 
 
 def file_signature(path: Path) -> tuple[int, ...]:
