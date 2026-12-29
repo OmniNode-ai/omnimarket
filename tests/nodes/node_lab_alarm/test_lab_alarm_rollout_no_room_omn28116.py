@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.node_lab_alarm import runtime_lab_alarm as runtime
 from omnimarket.nodes.node_lab_alarm import runtime_lab_alarm_conditions as conditions
 from omnimarket.nodes.node_lab_alarm.adapters.rollout_pod_adapters import (
     KubectlRolloutPodReader,
@@ -303,6 +304,33 @@ def test_the_scheduled_verb_posts_through_the_handler_it_builds(
         conditions, "_delivery_for", lambda _: vars(rig.handler)["_delivery"]
     )
     conditions.run_condition_verb("rollout-no-room", "", overlay=overlay)
+    assert len(rig.channel.posts) == 1
+
+
+def test_the_verbs_on_the_runtime_backend_read_the_cluster_and_only_the_run_posts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From the command line: the overlay picks the reader; only kubectl and the channel stand in."""
+    pod_list = tmp_path / "pods.json"
+    pod_list.write_text(_pods(_pod("web", age=365 * 24 * 3600)), encoding="utf-8")
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text('#!/bin/sh\ncat "$(dirname "$0")/pods.json"\n', encoding="utf-8")
+    kubectl.chmod(kubectl.stat().st_mode | stat.S_IXUSR)
+    raw = yaml.safe_load(
+        (_SRC / "node_lab_alarm/overlay.example.yaml").read_text(encoding="utf-8")
+    )
+    raw["bus"]["backend"] = "runtime"
+    raw["rollout_no_room"]["kubectl_command"] = [str(kubectl)]
+    overlay = ModelLabAlarmOverlay.model_validate(raw)
+    rig = _Rig(None)
+    monkeypatch.setattr(runtime, "load_overlay", lambda: overlay)
+    monkeypatch.setattr(
+        conditions, "_delivery_for", lambda _: vars(rig.handler)["_delivery"]
+    )
+
+    assert runtime.main(["rollout-no-room-probe"]) == 2
+    assert rig.channel.posts == []
+    assert runtime.main(["rollout-no-room"]) == 2
     assert len(rig.channel.posts) == 1
 
 
