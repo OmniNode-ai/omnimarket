@@ -7,6 +7,14 @@ delivers:
 - AC1
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23169-ac1-tests:
+    - label: AC1
+      criterion_hash: "sha256:6b2033866c206df5a356efcf7bce0069dc1b9d604732f3c930a0690ea6b98ea8"
+      proposed_by: lane=q-sprint-omn-23169
+      accepted_by: lane=q-rd8856-1110
+      accepted_at: '2026-12-29T01:23:21Z'
 requirements:
 - id: req-omn23169-synthetic-excluded-from-totals
   statement: A synthetic run leaves run, token, spend and savings totals unchanged on Postgres and on SQLite and is still listed on Runs.
