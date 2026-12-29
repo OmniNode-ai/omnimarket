@@ -100,6 +100,15 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_function_generation_open_runs_overlay:ModelFunctionGenerationOpenRunsOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28167: the free space the volume a lab test unit writes to must keep, in GiB, by host. It never judges the host's
+  # system drive. The serve unit installer and the disk watermark read it; with no value for a host both refuse it by name.
+  # No file and no code holds this floor.
+  - overlay_id: lab_volume_floors
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.models.model_volume_floor:ModelVolumeFloorsOverlay"
+    first_document: {}
   # OMN-28167: the power limit of each GPU of a lab host, by host and card name. The net unit installer writes it into the
   # boot unit that applies the limits; no file of record holds it.
   - overlay_id: gpu_power_limits

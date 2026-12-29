@@ -57,3 +57,19 @@ def _no_volume_floor(monkeypatch: pytest.MonkeyPatch) -> None:
         "_volume_floor",
         lambda *_a: ([], ()),
     )
+
+
+@pytest.fixture(autouse=True)
+def _stored_floor(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The free space floor the settings store holds for the test's host (OMN-28167), never the real store.
+
+    A module whose volumes are another size names its own ``STORED_FLOOR_GB``.
+    """
+    floor = getattr(request.module, "STORED_FLOOR_GB", 10.5)
+    monkeypatch.setattr(
+        handler_lab_disk_watermark.HandlerLabDiskWatermark,
+        "_floor_gb",
+        lambda _self, _host: floor,
+    )

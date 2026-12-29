@@ -4,14 +4,21 @@
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
 
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers import (
+    handler_lab_disk_watermark,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
     HandlerLabDiskWatermark,
     LaneCapSettingsStore,
@@ -267,3 +274,80 @@ def test_a_run_with_no_ledger_route_lowers_nothing(tmp_path: Path) -> None:
     host.appender = None
     host.tick(data=31)
     assert host.store.writes == []
+
+
+class _SettingsTable:
+    """The settings table a host process reads, holding one lab_hosts record."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    async def read_current(self, overlay_id: str) -> dict[str, Any]:
+        self.asked.append(overlay_id)
+        return {
+            "revision": 7,
+            "document": {"hosts": [{"name": "host-a", "cap": 16}]},
+        }
+
+
+def test_the_default_read_takes_the_cap_from_the_settings_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    table = _SettingsTable()
+    monkeypatch.setattr(
+        "omnimarket.handlers.settings.settings_cli.open_live_settings_table",
+        lambda: (table, None),
+    )
+    assert LaneCapSettingsStore().read("host-a") == LaneCap(cap=16, revision=7)
+    assert table.asked == ["lab_hosts"]
+
+
+@pytest.mark.parametrize("code", [0, 3])
+def test_the_default_setter_runs_the_command_and_reports_its_exit(
+    tmp_path: Path, code: int
+) -> None:
+    marker = tmp_path / "ran"
+    script = (
+        f"import pathlib, sys; pathlib.Path({str(marker)!r}).touch(); sys.exit({code})"
+    )
+    done = handler_lab_disk_watermark._run_setter([sys.executable, "-c", script], 60)
+    assert marker.exists()
+    assert done.returncode == code
+
+
+def test_the_default_setter_arguments_are_taken_by_the_setters_own_parser(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The command the store runs names a module that exists, and that module's parser takes every argument."""
+    argvs: list[list[str]] = []
+
+    def record(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        argvs.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(handler_lab_disk_watermark.subprocess, "run", record)
+    LaneCapSettingsStore().set("host-a", 12, 7)
+    monkeypatch.undo()
+    ((python, flag, module, *arguments),) = argvs
+    assert (python, flag) == (sys.executable, "-m")
+    assert importlib.util.find_spec(f"{module}.__main__") is not None
+    setter = importlib.import_module(f"{module}.runtime_overlay_setting_set")
+    requests: list[Any] = []
+
+    async def run(request: Any, *_args: Any) -> Any:
+        requests.append(request)
+        return SimpleNamespace(model_dump_json=lambda: "{}")
+
+    monkeypatch.setattr(setter, "load_structured_overlay", lambda *_a, **_k: None)
+    monkeypatch.setattr(setter, "_run", run)
+    assert setter.main(arguments) == 0
+    (request,) = requests
+    assert (request.overlay_id, request.key, request.value) == (
+        "lab_hosts",
+        "hosts.host-a.cap",
+        12,
+    )
+    assert (request.expected_revision, request.actor) == (
+        7,
+        "node_lab_disk_watermark_effect",
+    )

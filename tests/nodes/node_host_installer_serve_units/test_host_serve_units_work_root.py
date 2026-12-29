@@ -86,8 +86,8 @@ def test_work_root_volume_bar_refuses_an_install_on_a_volume_above_the_bar(
         hosts=_table_with_root(host, data_root), volume=_volume_at(860)
     ).handle(host.request(mode="install"))
     assert result.status == "refused"
-    assert result.reason == "work-root-volume-over-bar"
-    assert "86.0 percent used" in result.stderr
+    assert result.reason == "work-root-volume-under-floor"
+    assert "140.0 GiB free, below the 150 GiB free space floor" in result.stderr
     assert not (tmp_path / "data").exists()
     assert not any(argv[0] == "systemctl" for argv in host.commands)
 
@@ -107,7 +107,7 @@ def test_work_root_volume_bar_judges_the_home_directory_root_too(
     host = Host(tmp_path)
     result = host.handler(volume=_volume_at(910)).handle(host.request())
     assert result.status == "refused"
-    assert result.reason == "work-root-volume-over-bar"
+    assert result.reason == "work-root-volume-under-floor"
 
 
 @pytest.mark.parametrize("mode", ["dry-run", "install"])
@@ -119,4 +119,4 @@ def test_work_root_volume_bar_reads_the_live_volume_by_default(
     result = host.handler().handle(host.request(mode=mode))
     assert result.status in {"success", "refused"}
     if result.status == "refused":
-        assert result.reason == "work-root-volume-over-bar"
+        assert result.reason == "work-root-volume-under-floor"

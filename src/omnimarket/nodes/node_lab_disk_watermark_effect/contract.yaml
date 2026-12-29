@@ -7,12 +7,14 @@ lifecycle: experimental
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: "1.0.0"
 description: >-
-  Read the used share of each volume a pool host declares, write the reading to the host's declared reading file, and
-  page when a volume is past its page mark. A full root volume on h053 stopped every merge-queue job on that host's
-  runners on 2026-11-09 with nothing reading it. A reading below the warn mark is `ok`, between the warn and page marks
-  `warn`, and at or past the page mark `page`: a page is the service exiting with status 2, a PAGE line in the journal
-  and the reading file's `level`, which the automation-liveness watchdog and the floor read. Every host, volume and mark
-  is a row of the node overlay, never of this node.
+  Read each volume a pool host declares, write the reading to the host's declared reading file, and page when a volume
+  has less free space than the host's floor in the settings store (lab_volume_floors, OMN-28167). The floor judges the
+  volume a lab test unit writes to and never the host's system drive, mounted at /: that one reads ok here, is judged
+  by volume_floor below, and its growth is projected against that floor. A full root volume once stopped every merge-queue job on one host's
+  runners with nothing reading it. A volume with the floor or more free is `ok` and one with less is `page`,
+  whatever share of it that is: a page is the service exiting with status 2, a PAGE line in the journal and the reading
+  file's `level`, which the automation-liveness watchdog and the floor read. A host with no stored floor is refused by
+  name. Every host and volume is a row of the node overlay and every floor a record of the store, never of this node.
 
   OMN-23865: when the overlay declares `reading`, each run also measures the consumers of the host's disk by class (the
   lane package cache grouped by package and revision with size and last-use age, docker images, build cache, volumes and
@@ -87,7 +89,7 @@ inode_alarm:
   repeat_minutes: 60
   ledger_append_command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
   ledger_append_timeout_seconds: 60
-# OMN-28171: a volume past its page mark, a volume that passes it within the horizon at its growth over the span, and a dead
+# OMN-28171: a volume under its free space floor, a volume that falls to it within the horizon at its growth over the span, and a dead
 # cleanup unit each append one FRICTION row naming the owner and the folder class that grew most, once until the fault clears.
 # The page used to reach only the host's own journal: on 2026-12-22 one host had paged for over 24 hours unseen. The horizon is
 # three days, the longest a weekend leaves a row unread; the span is one day, so the nightly builds do not read as a trend.
@@ -131,8 +133,7 @@ disk_day:
 # are those of a real one. Its state and its unit files are removed when it ends.
 disk_drill:
   size_mib: 64
-  warn_percent: 80
-  page_percent: 85
+  floor_mib: 16
   state_folder: ~/.local/state/onex/disk-drill
   unit_folder: ~/.config/systemd/user
   command_timeout_seconds: 120

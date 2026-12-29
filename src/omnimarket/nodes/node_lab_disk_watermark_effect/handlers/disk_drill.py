@@ -83,16 +83,13 @@ class DiskAlarmDrill:
                 update={
                     "volumes": (
                         *row.volumes,
-                        ModelWatermarkVolume(
-                            path=str(volume),
-                            warn_percent=self._settings.warn_percent,
-                            page_percent=self._settings.page_percent,
-                        ),
+                        ModelWatermarkVolume(path=str(volume)),
                     )
                 }
             )
             filler = volume / "filler"
-            size = self._settings.size_mib * self._settings.page_percent // 100
+            # Leave less than the drill's floor free.
+            size = self._settings.size_mib - self._settings.floor_mib
             self._run(["fallocate", "-l", f"{size}M", str(filler)])
             full = self._step("a full volume", f"mark:{volume}", name, declared)
             filler.unlink()
@@ -129,7 +126,7 @@ class DiskAlarmDrill:
             update={
                 "name": name,
                 "reading_file": str(self._folder / "reading.json"),
-                # The floor is a share of the drill's own small volume, not the host's.
+                # The placement bar is far under the drill's own floor, not the host's.
                 "admission_floor_gb": 0.001,
                 "class_roots": (),
                 "docker": None,

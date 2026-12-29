@@ -107,8 +107,8 @@ def test_temp_cache_roots_declared_the_cache_alone_leaves_temp_unset(
 @pytest.mark.parametrize(
     ("key", "reason"),
     [
-        ("lab_tmp_root", "tmp-root-volume-over-bar"),
-        ("lab_cache_root", "cache-root-volume-over-bar"),
+        ("lab_tmp_root", "tmp-root-volume-under-floor"),
+        ("lab_cache_root", "cache-root-volume-under-floor"),
     ],
 )
 def test_temp_cache_roots_volume_bar_refuses_a_root_above_the_bar(

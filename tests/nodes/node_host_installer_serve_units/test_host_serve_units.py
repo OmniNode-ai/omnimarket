@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from omnimarket.handlers.work_root_volume_bar import ModelVolumeReading
+from omnimarket.models.model_volume_floor import ModelVolumeFloorsOverlay
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_serve_units.handlers.handler_serve_units import (
     NODE_DIR,
@@ -38,6 +39,13 @@ def _quiet_volume(path: Path) -> ModelVolumeReading:
     """A volume at 30 percent used, so a test's outcome does not depend on the runner's own disk."""
     return ModelVolumeReading(
         path=str(path), used_bytes=300 * GIB, available_bytes=700 * GIB
+    )
+
+
+def _floors() -> ModelVolumeFloorsOverlay:
+    """The stored free space floor of the test host's volume."""
+    return ModelVolumeFloorsOverlay.model_validate(
+        {"hosts": [{"name": "pool-a", "free_floor_gb": 150}]}
     )
 
 
@@ -143,6 +151,9 @@ class Host:
 
     def wiring(self, **kw: Any) -> dict[str, Any]:
         return {
+            "floors": _floors,
+            # The test host's lab folders sit on a data drive, whatever drive the runner of this test has.
+            "system_drive": lambda _path: False,
             "run": self.run,
             "hosts": kw.pop("hosts", self.table),
             "overlay": kw.pop("overlay", lambda: _overlay(self.roots)),
@@ -401,6 +412,7 @@ def test_host_command_failure_ends_the_run_with_its_status(tmp_path: Path) -> No
         overlay=lambda: _overlay(host.roots),
         user=lambda: "lab",
         volume=_quiet_volume,
+        floors=_floors,
     ).handle(host.request(mode="install"))
     assert result.status == "failure"
     assert result.exit_code == 5
