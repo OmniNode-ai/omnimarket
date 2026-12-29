@@ -26,17 +26,9 @@ handler:
   class: HandlerImageLabelsRead
   input_model: omnimarket.models.image_labels.model_image_labels.ModelImageLabelsReadRequest
   output_model: omnimarket.models.image_labels.model_image_labels.ModelImageRead
-handler_routing:
-  routing_strategy: operation_match
-  default_handler: omnimarket.nodes.node_image_labels_read_effect.handlers.handler_image_labels_read:HandlerImageLabelsRead
-  handlers:
-    - operation: image_labels_read
-      handler:
-        name: HandlerImageLabelsRead
-        module: omnimarket.nodes.node_image_labels_read_effect.handlers.handler_image_labels_read
-        handler_type: HTTP
-      input_model: omnimarket.models.image_labels.model_image_labels.ModelImageLabelsReadRequest
-      output_model: omnimarket.models.image_labels.model_image_labels.ModelImageRead
+# No handler_routing: the node subscribes to no topic and the sprint closer builds the handler in process, through
+# ProtocolImageLabels. This is the shape node_delegation_completion_rate_effect declares for a handler the bus never reaches.
+
 # The time one registry answer is waited for, held only in the settings store: this names the record, the key, its type
 # and unit. A value that is not stored leaves the image unread and names the key.
 stored_limits:
