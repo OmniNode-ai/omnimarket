@@ -56,6 +56,8 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_factory_floor_publish_effect/test_join_j0_step.py -q --no-cov
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_factory_floor_publish_effect/test_join_j0_step.py -q --no-cov -k golden_assertion_fails
 - id: dod-omn23747-j0-integrated-ac3
   description: After install on the publisher from the branch and one publish cycle the served floor reads join:J0; the read is recorded in the pull request comment that names the installed head.
   source: manual
