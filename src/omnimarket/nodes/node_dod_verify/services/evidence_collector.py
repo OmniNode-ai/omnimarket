@@ -96,8 +96,14 @@ from omnimarket.models.model_local_done_gate_receipt_store import (
     missing_receipt_reason,
     receipt_reads_verified,
 )
+from omnimarket.nodes.contract_topics import contract_section
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
     SCM_CACHE_DIR_ENV,
+)
+from omnimarket.nodes.node_dod_verify.handlers.handler_check_database import (
+    DATABASE_NOT_AVAILABLE_MARKER,
+    DATABASE_NOT_RUN_EXIT,
+    HandlerCheckDatabase,
 )
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effect import (
     HandlerDodEvidenceGithubEffect,
@@ -106,6 +112,9 @@ from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effec
 )
 from omnimarket.nodes.node_dod_verify.handlers.handler_missing_tool import (
     missing_declared_tool,
+)
+from omnimarket.nodes.node_dod_verify.models.model_check_database import (
+    ModelCheckDatabaseRequest,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_acceptance_summary import (
     ModelDodAcceptanceSummary,
@@ -933,6 +942,22 @@ _BARE_PYTHON_INVOCATION_RE = re.compile(
 _VERIFIER_ENV_FAILURE_MARKER = "VERIFIER_ENVIRONMENT:"
 # OMN-28460: a declared external tool is absent, so the check was not run.
 _TOOL_NOT_AVAILABLE_MARKER = "TOOL_NOT_AVAILABLE:"
+_CHECK_DATABASE = HandlerCheckDatabase()
+_NOT_RUN_CAUSES = (
+    (
+        _HERMETIC_ENV_FAILURE_MARKER,
+        EnumEvidenceUnverifiableCause.HERMETIC_ENV_UNAVAILABLE,
+    ),
+    (_TOOL_NOT_AVAILABLE_MARKER, EnumEvidenceUnverifiableCause.TOOL_NOT_AVAILABLE),
+    (
+        _VERIFIER_ENV_FAILURE_MARKER,
+        EnumEvidenceUnverifiableCause.VERIFIER_ENVIRONMENT,
+    ),
+    (
+        DATABASE_NOT_AVAILABLE_MARKER,
+        EnumEvidenceUnverifiableCause.DATABASE_NOT_AVAILABLE,
+    ),
+)
 
 # Reads a candidate module name OUT of a failure. Extraction only -- never the
 # deciding fact. See ``_verifier_environment_reason``.
@@ -5174,81 +5199,35 @@ class EvidenceCollector:
                             proof_class=item_proof_class,
                             product_clones=tuple(clones),
                         )
+                    # Not run, so not FAILED: each marker is written by this
+                    # process before or around the command, from what it read
+                    # itself, and never grepped out of a check's output, which a
+                    # product under test could forge. Still blocks a Done-flip.
+                    not_run = next(
+                        (
+                            cause
+                            for marker, cause in _NOT_RUN_CAUSES
+                            if msg.startswith(marker)
+                        ),
+                        None,
+                    )
+                    if not_run is not None:
+                        logger.error(
+                            "Recording %s as unverifiable: %s", evidence_id, msg
+                        )
+                        return ModelEvidenceCheckResult(
+                            evidence_id=evidence_id,
+                            description=description,
+                            status=EnumEvidenceCheckStatus.SKIPPED,
+                            unverifiable_cause=not_run,
+                            message=msg,
+                            proof_class=item_proof_class,
+                            product_clones=tuple(clones),
+                        )
                     # OMN-16846 D1/AC3: the OMN-15620 venv-purity gate fires
                     # in ``pytest_configure`` — the command exits non-zero
-                    # having collected nothing and imported no test module, so
-                    # it made no statement about the product at all. Recording
-                    # it FAILED asserts a defect nothing looked for, and reads
-                    # in the receipt exactly like a real one; run 33194402437
-                    # recorded all three OMN-16759 behaviour checks that way
-                    # (behavior_proving=0) purely because of a venv shape.
-                    # Still blocking, never counted verified — the change is in
-                    # HOW the block is recorded, not WHETHER it blocks.
-                    # OMN-16846 D1/AC3, applied to the local path's own
-                    # setup failure: the lock-exact environment could not be
-                    # built, so the command never executed and made no
-                    # statement about the product. Positively identified from
-                    # this process's own marker, emitted by
-                    # ``_ensure_hermetic_uv_env`` -- never grepped out of a
-                    # check's output, which a product under test could forge.
-                    if msg.startswith(_HERMETIC_ENV_FAILURE_MARKER):
-                        logger.error(
-                            "Recording %s as unverifiable: the lock-exact "
-                            "behaviour-check environment could not be built, "
-                            "so the check never executed. %s",
-                            evidence_id,
-                            msg,
-                        )
-                        return ModelEvidenceCheckResult(
-                            evidence_id=evidence_id,
-                            description=description,
-                            status=EnumEvidenceCheckStatus.SKIPPED,
-                            unverifiable_cause=(
-                                EnumEvidenceUnverifiableCause.HERMETIC_ENV_UNAVAILABLE
-                            ),
-                            message=msg,
-                            proof_class=item_proof_class,
-                            product_clones=tuple(clones),
-                        )
-                    # OMN-28460: from this process's own marker, written only
-                    # after it looked the tool up itself. Still blocks Done.
-                    if msg.startswith(_TOOL_NOT_AVAILABLE_MARKER):
-                        return ModelEvidenceCheckResult(
-                            evidence_id=evidence_id,
-                            description=description,
-                            status=EnumEvidenceCheckStatus.SKIPPED,
-                            unverifiable_cause=(
-                                EnumEvidenceUnverifiableCause.TOOL_NOT_AVAILABLE
-                            ),
-                            message=msg,
-                            proof_class=item_proof_class,
-                            product_clones=tuple(clones),
-                        )
-                    # OMN-18756, the interpreter sibling of the marker branch
-                    # above and carried on the same terms: emitted by
-                    # ``_run_command_check``, which is the only frame that
-                    # knows it re-pointed the interpreter, and never grepped
-                    # out of a check's output.
-                    if msg.startswith(_VERIFIER_ENV_FAILURE_MARKER):
-                        logger.error(
-                            "Recording %s as unverifiable: the check was "
-                            "routed to this verifier's own interpreter, which "
-                            "cannot import a module the command needs, so the "
-                            "command made no statement about the product. %s",
-                            evidence_id,
-                            msg,
-                        )
-                        return ModelEvidenceCheckResult(
-                            evidence_id=evidence_id,
-                            description=description,
-                            status=EnumEvidenceCheckStatus.SKIPPED,
-                            unverifiable_cause=(
-                                EnumEvidenceUnverifiableCause.VERIFIER_ENVIRONMENT
-                            ),
-                            message=msg,
-                            proof_class=item_proof_class,
-                            product_clones=tuple(clones),
-                        )
+                    # having collected nothing, so it made no statement about
+                    # the product. Still blocking, never counted verified.
                     if self._is_venv_purity_refusal(msg):
                         logger.error(
                             "Recording %s as unverifiable: the OMN-15620 "
@@ -7628,7 +7607,22 @@ class EvidenceCollector:
                 self._last_check_budget_exceeded = budget_exceeded
                 return ok, message
         outcome = self._execute_command_check(
-            cmd_str, run_cwd, run_env, timeout_s, interpreter_routed
+            cmd_str,
+            run_cwd,
+            run_env,
+            timeout_s,
+            interpreter_routed,
+            _CHECK_DATABASE.handle(
+                ModelCheckDatabaseRequest.model_validate(
+                    {
+                        **cast(
+                            "dict[str, object]",
+                            contract_section(_CONTRACT_PATH, "check_database"),
+                        ),
+                        "command": cmd_str,
+                    }
+                )
+            ).script,
         )
         if outcome_key is not None and not budget_exhausted():
             self._command_outcomes[outcome_key] = (
@@ -7646,6 +7640,7 @@ class EvidenceCollector:
         run_env: dict[str, str] | None,
         timeout_s: float,
         interpreter_routed: bool,
+        script: str,
     ) -> tuple[bool, str]:
         """Run one resolved command and classify its outcome (OMN-26927 split)."""
         start = time.monotonic()
@@ -7655,7 +7650,7 @@ class EvidenceCollector:
             # fails the whole check instead of being masked by the last
             # stage's exit code.
             result = _run_in_process_group(
-                ["bash", "-o", "pipefail", "-c", cmd_str],
+                ["bash", "-o", "pipefail", "-c", script],
                 timeout=timeout_s,
                 cwd=run_cwd,
                 env=run_env,
@@ -7676,6 +7671,9 @@ class EvidenceCollector:
 
         if result.returncode != 0:
             detail = "\n".join(part for part in (stdout, stderr) if part)
+            # OMN-28680: only the wrapping script prints before the command does.
+            if script != cmd_str and result.returncode == DATABASE_NOT_RUN_EXIT:
+                return False, _with_command(detail, cmd_str)
             self._last_command_failure = command_failure(
                 result.returncode, stdout, stderr
             )

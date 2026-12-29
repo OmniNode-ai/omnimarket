@@ -85,6 +85,20 @@ missing_tool:
     - uv
     - uvx
 
+# OMN-28680: a command check whose test file reads <variable_prefix>PASSWORD asks
+# for a Postgres. It runs on a named one that answers, else on a throwaway cluster
+# started with initdb and pg_ctl (search path, then these folders) that listens on
+# server_host; a host with neither records it as not run (cause database_not_available), not failed.
+check_database:
+  handler:
+    module: omnimarket.nodes.node_dod_verify.handlers.handler_check_database
+    class: HandlerCheckDatabase
+  variable_prefix: INTEGRATION_POSTGRES_
+  server_host: 127.0.0.1
+  server_directories:
+    - /usr/lib/postgresql/*/bin
+    - /opt/homebrew/opt/postgresql@*/bin
+
 # OMN-28460: an item recorded tool_not_available is sent, as a lab work unit of
 # node_lab_work_unit_effect, to a pool host that has the tool; only the receipt
 # answering that unit counts. job_argv runs in a checkout of the contract's
