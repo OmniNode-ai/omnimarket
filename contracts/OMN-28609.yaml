@@ -20,8 +20,20 @@ context:
       - label: AC3
         criterion_hash: "sha256:533b714df51667d327ffed3fc2f4d43ed517f00ea79f1ede7e122eac9f2caca4"
         proposed_by: lane=q-rsd-windowfinish-0745
-        accepted_by: lane=q-rsd-windowreader-1030
-        accepted_at: "2026-12-28T12:45:20Z"
+        accepted_by: lane=q-rsd-landerfivereader-1340r2
+        accepted_at: "2026-12-29T19:01:11Z"
+    dod-omn28609-change-after-mark:
+      - label: AC3
+        criterion_hash: "sha256:533b714df51667d327ffed3fc2f4d43ed517f00ea79f1ede7e122eac9f2caca4"
+        proposed_by: lane=q-rsd-landerlastchecks-0530
+        accepted_by: lane=q-rsd-landerfivereader-1340r2
+        accepted_at: "2026-12-29T19:01:11Z"
+    dod-omn28609-final-quota-and-ownership:
+      - label: AC3
+        criterion_hash: "sha256:533b714df51667d327ffed3fc2f4d43ed517f00ea79f1ede7e122eac9f2caca4"
+        proposed_by: lane=q-rsd-landerlastbuild-0630
+        accepted_by: lane=q-rsd-landerfivereader-1340r2
+        accepted_at: "2026-12-29T19:01:11Z"
     dod-omn28609-one-current-grant:
       - label: AC1
         criterion_hash: "sha256:1dd71bcbf50deb66f3d04cec74b3f897ba93a8528cf312b341ce1bd2a4809ed5"
@@ -129,8 +141,7 @@ dod_evidence:
   - id: dod-omn28609-change-after-mark
     description: >-
       A fact changed, withdrawn, unread, late or expired after the may-be-sent mark, a second execution and a
-      cancellation send no request and leave the reason in the row, also answered through the orchestrator. No second
-      worker has checked this criterion yet.
+      cancellation send no request and leave the reason in the row, also answered through the orchestrator.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC3]
@@ -144,7 +155,7 @@ dod_evidence:
   - id: dod-omn28609-final-quota-and-ownership
     description: >-
       Check the sending identity's quota after admission, respect a concurrent recovery and keep a lost transport
-      answer separate from a refusal before sending. Independent review of this evidence is pending.
+      answer separate from a refusal before sending.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC3]
