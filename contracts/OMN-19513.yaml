@@ -354,3 +354,9 @@ context:
         proposed_by: lane=q-tablesilence19513-1440
         accepted_by: lane=q-rd9404-2035
         accepted_at: '2026-12-28T23:08:27Z'
+    dod-omn19513-ac15-alarm-reads-declared-database:
+      - label: AC15
+        criterion_hash: sha256:fd0136a67b3163395f43b304ff7e8c5f7236912c454595bea4c79a588f735963
+        proposed_by: lane=quietalarm-1450
+        accepted_by: lane=q-rd9038-0712
+        accepted_at: '2026-12-29T14:10:40Z'
