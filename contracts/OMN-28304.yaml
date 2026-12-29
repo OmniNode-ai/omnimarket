@@ -71,7 +71,7 @@ dod_evidence:
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k 'queue_load_check or queue_load_msg' --no-cov -p no:randomly"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect tests/nodes/node_lane_fill_tick_effect/test_lane_fill_tick.py -q -k 'queue_load_check or queue_load_msg' --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28304-deploy-load-check"
     description: >-
@@ -91,6 +91,15 @@ dod_evidence:
       - check_type: "command"
         check_value: "grep -F 'resend=resend_reader(' src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py"
         cwd: "."
+  - id: "dod-omn28304-deploy-fill-tick-msg"
+    description: >-
+      Deploy-gate evidence: the lane fill tick keeps the loader notices of the lines it closes, and no topic, migration or image is
+      added. Reads the checked-out head.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'LedgerRowBatch(config, env, clock, queue=queue)' src/omnimarket/nodes/node_lane_fill_tick_effect/runtime_fill_tick.py"
+        cwd: "."
   - id: "dod-omn28304-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the change's test files run through the lab work unit. It binds no acceptance
@@ -99,5 +108,5 @@ dod_evidence:
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28304 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_place_resend_store.py tests/nodes/node_lab_fill_temporal_effect/test_queue_load_check_and_loader_msg.py -q --no-cov -p no:randomly"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28304 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_place_resend_store.py tests/nodes/node_lab_fill_temporal_effect/test_queue_load_check_and_loader_msg.py tests/nodes/node_lane_fill_tick_effect/test_lane_fill_tick.py -q --no-cov -p no:randomly"
         cwd: "."
