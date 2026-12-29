@@ -317,7 +317,11 @@ def _jobs(rows: Sequence[_Row], recipient: str, binding: _Binding) -> list[_Job]
             job = by_row[binding.ends[index]]
             job.ended_at, job.end = row.at, row.cells
         elif row.kind == "MSG" and row.cells.get("to") == recipient and by_lane[lane]:
-            job = by_lane[lane][-1]
+            # a lane launched twice has two claims; a hand-off is the newest one still open, else the newest
+            of_lane = by_lane[lane]
+            job = next(
+                (j for j in reversed(of_lane) if j.ended_at is None), of_lane[-1]
+            )
             job.handed_off = True
             for key in _prs_named(row.cells.get("pr", "")):
                 job.handoffs.setdefault(key, row.at)

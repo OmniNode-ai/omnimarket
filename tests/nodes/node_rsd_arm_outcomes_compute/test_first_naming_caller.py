@@ -21,6 +21,7 @@ from tests.nodes.first_naming_tick_harness import (
     Run,
     before,
     run_tick,
+    stamp,
 )
 
 pytestmark = pytest.mark.unit
@@ -292,3 +293,45 @@ def test_first_naming_publication_ready_stays_with_the_earliest_hand_off(
     run = tick(tmp_path, monkeypatch, jobs, [Pr(7)])
     assert run.figure("1.1", "ready_prs") == "1"
     assert run.figure("2", "ready_prs") == "0"
+
+
+@pytest.mark.parametrize("duplicate_version", ["1.1", "2"])
+def test_first_naming_publication_a_hand_off_is_the_still_open_claim_of_its_lane(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duplicate_version: str
+) -> None:
+    """A lane launched twice: the duplicate closes at once, and the first run hands the change over later."""
+
+    def run_of(version: str, claimed: float, ended: float, pr: str) -> Job:
+        return Job(
+            lane="twice",
+            version=version,
+            claimed=before(claimed),
+            ended=before(ended),
+            end_pr=pr,
+            end_extra=[f"closes-CLAIM={stamp(before(claimed))}"],
+        )
+
+    worker = run_of("2", 900, 100, CHANGE)
+    worker.handoffs = [(before(300), CHANGE)]
+    duplicate = run_of(duplicate_version, 800, 700, "")
+    other = claims("other", "1.1", 200)
+    run = tick(tmp_path, monkeypatch, [worker, duplicate, other], [Pr(7)])
+    assert counts(run) == ("0", "0", "1")
+
+
+def test_first_naming_publication_a_hand_off_after_every_claim_closed_is_the_latest_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs = [
+        Job(lane="again", version="2", claimed=before(900), ended=before(800)),
+        Job(
+            lane="again",
+            version="1.1",
+            claimed=before(700),
+            ended=before(600),
+            handoffs=[(before(500), CHANGE)],
+        ),
+        claims("other", "2", 100),
+    ]
+    run = tick(tmp_path, monkeypatch, jobs, [Pr(7)])
+    assert counts(run) == ("0", "1", "0")
