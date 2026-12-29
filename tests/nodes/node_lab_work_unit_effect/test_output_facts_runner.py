@@ -6,6 +6,7 @@ through the real runner on a local repository, and for one that does not."""
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import json
 import os
 import subprocess
@@ -332,6 +333,35 @@ def test_two_jobs_at_once_keep_their_own_logs(origin: tuple[Path, str]) -> None:
     with ThreadPoolExecutor(max_workers=2) as pool:
         got = list(pool.map(lambda r: runner.run(r, "h1"), requests))
     assert [item.output_tail for item in got] == ["first", "second"]
+
+
+def test_the_shared_cache_is_locked_while_a_worktree_is_written(
+    origin: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Jobs started together share one cache, and git fails an add while another
+    job adds or removes a worktree there (20 of 1000 adds, measured)."""
+    root, sha = origin
+    runner = executor(root, ceiling=ceiling())
+    real = runner._git
+    seen: list[tuple[str, bool]] = []
+
+    def git(*args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        if "worktree" in args:
+            bare = Path(args[args.index("-C") + 1])
+            with bare.with_suffix(".lock").open("a") as other:
+                try:
+                    fcntl.flock(other.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    held = False
+                except BlockingIOError:
+                    held = True
+            seen.append((args[args.index("worktree") + 1], held))
+        return real(*args, env=env)
+
+    monkeypatch.setattr(runner, "_git", git)
+    got = runner.run(unit(sha, writes(b"one"), 100), "h1")
+
+    assert got.output_tail == "one", got.detail
+    assert seen == [("add", True), ("prune", True)]
 
 
 # --- the serve command of a pool host, through its own entry point ---
