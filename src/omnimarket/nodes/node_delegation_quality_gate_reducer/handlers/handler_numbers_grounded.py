@@ -8,6 +8,8 @@ also read the files the model was shown.
 
 from __future__ import annotations
 
+import re
+
 from omnimarket.delegation.content_grounding import (
     evaluate_numeric_grounding,
     resolve_numeric_grounding_policy,
@@ -41,13 +43,18 @@ class HandlerNumbersGrounded:
         Its numbers count as given too. It decides nothing else: whether the
         check runs, and which counts of a list are honest, is read from
         ``grounding_source`` alone, so a file can turn a refusal into a pass and
-        never the reverse.
+        never the reverse. In a file, ``30_000`` is also read as ``30000``.
         """
+        policy = resolve_numeric_grounding_policy()
+        joined = tuple(
+            re.sub(policy.file_grouped_pattern, lambda m: m[0].replace("_", ""), text)
+            for text in files_read
+        )
         verdict = evaluate_numeric_grounding(
             content=content,
             grounding_source=grounding_source,
-            policy=resolve_numeric_grounding_policy(),
-            files_read=files_read,
+            policy=policy,
+            files_read=files_read + joined,
         )
         if not verdict.evaluated:
             return None, False, ()

@@ -291,7 +291,15 @@ class HandlerLabAlarmDeliver:
                 del active[key]
                 cleared.append(key)
 
-        for subject in request.cleared_subjects:
+        kept = {a.subject for a in request.alarms} | set(request.held_subjects)
+        gone = [
+            subject
+            for subject in (
+                k.removeprefix(prefix) for k in active if k.startswith(prefix)
+            )
+            if subject.startswith(request.cleared_scopes) and subject not in kept
+        ]
+        for subject in (*request.cleared_subjects, *gone):
             key = f"{prefix}{subject}"
             if key in active:
                 del active[key]
