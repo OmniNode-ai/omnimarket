@@ -20,6 +20,12 @@ context:
         proposed_by: "lane=q-labfloor-sitederive-1615c"
         accepted_by: "landing-L68894"
         accepted_at: "2026-12-22T19:52:47Z"
+    dod-omn28116-ac41-refused-apply-untouched:
+      - label: "AC41"
+        criterion_hash: "6b2bad1adfb1649cf28b682eee6b086e43a791058fe0086000aa87d35a380df4"
+        proposed_by: "lane=q-rolluntouched28116-2345"
+        accepted_by: "lane=q-rd9574-0803"
+        accepted_at: "2026-12-29T09:25:51Z"
 requirements:
   - id: "req-omn28116-ac3"
     statement: "queued lines each reach a running worker because a pass ends before its deadline"
