@@ -7,8 +7,10 @@ summary: >-
   A new compute node, node_node_frame_compute, writes from one protocol with full types and a few declared fields the
   models, the handler and one plain typed decision without a body for each method, for the kinds compute and reducer.
   The same request gives the same bytes. What it cannot express is refused by method and parameter and nothing is
-  written; the kind effect is refused as not built yet. The other criteria of the ticket stay open and are not listed.
-delivers: [AC1]
+  written; the kind effect is refused as not built yet. With the stored bodies of all decisions it also writes the
+  complete handler module, with strict records, the imports a body needs and the reducer over row, row version and
+  event. The other criteria of the ticket stay open and are not listed.
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,12 +22,35 @@ context:
         proposed_by: "lane=q-rsd-nodeframe-1725"
         accepted_by: "lane=q-rsd-framereader2-2350"
         accepted_at: "2026-12-28T00:40:00Z"
+    dod-omn28641-whole-module-checks:
+      - label: AC5
+        criterion_hash: "7707e0d8f7fc2fa8a924dd6527add6f253401b71d4283244beaa61677b74b942"
+        proposed_by: "lane=q-rsd-framechecks-1200"
+        accepted_by: "lane=q-rsd-framepoint-0240"
+        accepted_at: "2026-12-29T02:51:26Z"
+    dod-omn28641-whole-module-rules:
+      - label: AC5
+        criterion_hash: "7707e0d8f7fc2fa8a924dd6527add6f253401b71d4283244beaa61677b74b942"
+        proposed_by: "lane=q-rsd-framebuild-1500"
+        accepted_by: "lane=q-rsd-framepoint-0240"
+        accepted_at: "2026-12-29T02:51:26Z"
+    dod-omn28641-names-of-every-file:
+      - label: AC5
+        criterion_hash: "7707e0d8f7fc2fa8a924dd6527add6f253401b71d4283244beaa61677b74b942"
+        proposed_by: "lane=q-rsd-framefix4-2050"
+        accepted_by: "lane=q-rsd-framepoint-0240"
+        accepted_at: "2026-12-29T02:51:26Z"
 requirements:
   - id: req-omn28641-protocol-frame
     statement: A program writes the frame of a compute or reducer node from its one protocol.
     acceptance:
       - id: AC1
         statement: "AC1: from a protocol with full types and the declared fields a compute node writes models, handler and plain typed decisions without a body for the kinds compute and reducer, the same bytes on every run, and refuses by method and parameter a protocol it cannot express"
+  - id: req-omn28641-whole-module
+    statement: A program writes the complete handler module from one request and the stored bodies of all decisions.
+    acceptance:
+      - id: AC5
+        statement: "AC5: from one request file and the stored bodies of all decisions the program writes the complete module, with records declared strict refusing a word for an enum, a time without a zone, an empty name and an invalid finished instance, with every name a body uses imported or refused by name, and with a reducer over row, row version and event whose handle holds only dispatch, calls and assembly, while the present two-argument form stays byte for byte"
 evidence_requirements:
   - kind: tests
     description: Run the frame node's tests.
@@ -45,6 +70,42 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly -k 'frame_from_protocol or refused_protocol'
+        cwd: .
+  - id: dod-omn28641-whole-module-checks
+    description: >-
+      The complete module written from one request and the stored bodies is imported from an empty folder, strictly
+      type checked and decides as the hand-written cases say; strict records refuse, unplaced names and missing rules
+      are refused by name, and the present examples keep their bytes. Written before the program change.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly -k whole_module_from_answers
+        cwd: .
+  - id: dod-omn28641-whole-module-rules
+    description: >-
+      Each rule of the whole module that the first checks leave open is held by a refusal or by the written module:
+      record configs and field forms, the form and names of a body, the import order judged by ruff, and the reducer
+      roles, kinds and record shapes.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute/test_whole_module_from_answers_rules.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28641-names-of-every-file
+    description: >-
+      One case for each kind of name a body or a signature can use, a class named like a builtin and a quoted type at
+      any depth included: the written package is imported from an empty folder and strictly type checked, and a name
+      that nothing imports is refused by name.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute/test_whole_module_from_answers_names.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn28641-integration-proof
     description: Run the frame node tests at the pushed revision on a lab worker. It binds no criterion.
