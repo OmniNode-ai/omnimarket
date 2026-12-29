@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -499,6 +501,7 @@ BYOK_CASES: dict[str, tuple[str, str, Decimal, str, str, str | None, int]] = {
         0,
     ),
     # A model alone does not name a price: another provider does not list this one.
+    # The pair of the provider that does is in the table by then, see the test.
     "priced_by_another_provider_only": (
         BYOK_BACKEND,
         BYOK_PRICED[1],
@@ -603,16 +606,19 @@ async def _byok_run(
 
 async def _refresh_through_the_writer(
     writer: MeteringSummaryProjectionWriter,
-    tenant: uuid.UUID,
+    tenant: uuid.UUID | None,
     reason: EnumMeteringRefreshReason = EnumMeteringRefreshReason.DELEGATION_TERMINAL,
 ) -> dict[str, Any]:
-    """One refresh of the tenant as a delegation terminal asks for it, fills included."""
+    """One refresh of the tenant as a delegation terminal asks for it, fills included.
+
+    With no tenant, a refresh that names none, as the schedule sends it.
+    """
     writer._coalescer = MeteringRefreshCoalescer(timedelta(0))
     return await writer._refresh(
         ModelMeteringSummaryRefreshRequested(
             refresh_id=str(uuid.uuid4()),
             reason=reason,
-            tenant_ids=(str(tenant),),
+            tenant_ids=None if tenant is None else (str(tenant),),
             days=None,
             requested_at=WHEN,
         )
@@ -625,6 +631,13 @@ async def test_a_byok_run_is_priced_alike_by_the_view_and_the_refresh(
 ) -> None:
     *run, expected = BYOK_CASES[case]
     tenant = uuid.uuid4()
+    if (run[0], run[1]) != BYOK_PRICED:
+        # Another tenant's fill has stored a priced pair, so a view that matches
+        # this run on part of the pair finds it and reads the run as priced.
+        other = uuid.uuid4()
+        await _byok_run(store, other, *BYOK_PRICED, _CENTS)
+        await _refresh_through_the_writer(_real_writer(store), other)
+        assert await _view_count(store, other) == 0, "control: the pair is stored"
     await _byok_run(store, tenant, *run)
     result = await _refresh_through_the_writer(_real_writer(store), tenant)
     assert result["tenants_refreshed"] == [str(tenant)], "control: the run was folded"
@@ -789,14 +802,31 @@ async def test_runs_folded_with_no_price_readable_stay_counted_until_a_backfill(
 
 class _WriterRoleReads(_Reads):
     """The writer's adapter surface as the shared lanes run it: the tenant in the
-    row-level-security setting for one transaction, and no tenant where none is named."""
+    row-level-security setting for one transaction, and the lane's own, if it has one,
+    where none is named."""
+
+    def __init__(self, conn, lane_tenant: uuid.UUID | None = None):
+        super().__init__(conn)
+        self._lane_tenant = "" if lane_tenant is None else str(lane_tenant)
 
     async def execute(self, query, *params, tenant=None):
         async with self._conn.transaction():
             await self._conn.execute(
-                "SELECT set_config('app.tenant_id', $1, true)", tenant or ""
+                "SELECT set_config('app.tenant_id', $1, true)",
+                tenant or self._lane_tenant,
             )
             return await super().execute(query, *params, tenant=tenant)
+
+
+@asynccontextmanager
+async def _under_the_writer_role(conn: asyncpg.Connection) -> AsyncIterator[None]:
+    schema = await conn.fetchval("SELECT current_schema()")
+    await conn.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO tenant_projection_writer')
+    await conn.execute("SET ROLE tenant_projection_writer")
+    try:
+        yield
+    finally:
+        await conn.execute("RESET ROLE")
 
 
 async def test_the_byok_fill_works_under_the_writer_role_and_row_level_security(
@@ -805,16 +835,69 @@ async def test_the_byok_fill_works_under_the_writer_role_and_row_level_security(
     """The writer sees a tenant's runs only under that tenant, so a fill that names none reads nothing."""
     tenant = uuid.uuid4()
     await _byok_run(store, tenant, *BYOK_PRICED, _CENTS)
-    schema = await store.fetchval("SELECT current_schema()")
-    await store.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO tenant_projection_writer')
     writer = _real_writer(store)
     writer._db = cast(Any, _WriterRoleReads(store))
-    await store.execute("SET ROLE tenant_projection_writer")
-    try:
+    async with _under_the_writer_role(store):
         result = await _refresh_through_the_writer(writer, tenant)
-    finally:
-        await store.execute("RESET ROLE")
     assert result["tenants_refreshed"] == [str(tenant)]
+    assert await _view_count(store, tenant) == 0
+
+
+async def test_a_scheduled_refresh_prices_the_runs_of_a_late_tenant(
+    store: asyncpg.Connection,
+) -> None:
+    """A tenant is late when its terminal refresh ran before its run was stored. The next
+    refresh that names no tenant folds it, so the fill must read its pairs too."""
+    tenant = uuid.uuid4()
+    writer = _real_writer(store)
+    writer._db = cast(Any, _WriterRoleReads(store))
+    async with _under_the_writer_role(store):
+        early = await _refresh_through_the_writer(writer, tenant)
+    assert early["tenants_without_runs"] == [str(tenant)]
+    await _byok_run(store, tenant, *BYOK_PRICED, _CENTS)
+    assert await _view_count(store, tenant) == 1, "control: no fill has read the pair"
+    async with _under_the_writer_role(store):
+        result = await _refresh_through_the_writer(
+            writer, None, EnumMeteringRefreshReason.SCHEDULE
+        )
+    assert result["tenants_refreshed"] == [str(tenant)]
+    assert await _view_count(store, tenant) == await _stored_count(store, tenant) == 0
+
+
+async def test_a_scheduled_refresh_prices_the_runs_of_the_lanes_own_tenant(
+    store: asyncpg.Connection,
+) -> None:
+    """A read that names no tenant runs under the lane's own, so the fill sees its runs."""
+    tenant = uuid.uuid4()
+    await _byok_run(store, tenant, *BYOK_PRICED, _CENTS)
+    assert await _view_count(store, tenant) == 1, "control: no fill has read the pair"
+    writer = _real_writer(store)
+    writer._db = cast(Any, _WriterRoleReads(store, lane_tenant=tenant))
+    async with _under_the_writer_role(store):
+        result = await _refresh_through_the_writer(
+            writer, None, EnumMeteringRefreshReason.SCHEDULE
+        )
+    assert result["tenants_refreshed"] == [str(tenant)]
+    assert await _view_count(store, tenant) == await _stored_count(store, tenant) == 0
+
+
+async def test_a_fold_command_prices_the_byok_runs_of_its_tenant(
+    store: asyncpg.Connection,
+) -> None:
+    """The command that carries its runs fills the pairs its tenant's stored runs name."""
+    tenant = uuid.uuid4()
+    await _byok_run(store, tenant, *BYOK_PRICED, _CENTS)
+    assert await _view_count(store, tenant) == 1, "control: no fill has read the pair"
+    run = ModelMeteringRecord(
+        correlation_id=str(uuid.uuid4()),
+        occurred_at=WHEN,
+        model=BYOK_PRICED[1],
+        tokens_in=10,
+        tokens_out=10,
+        spend_usd=_CENTS,
+    )
+    result = await _real_writer(store)._project(_fold(tenant, (run,)))
+    assert result["rows_upserted"] > 0, "control: the fold wrote its rows"
     assert await _view_count(store, tenant) == 0
 
 

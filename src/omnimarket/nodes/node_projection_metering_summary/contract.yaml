@@ -74,7 +74,7 @@ dod_evidence:
   - test: tests/nodes/node_projection_metering_summary/test_omn17427_store_refresh.py::test_named_tenant_and_day_refolds_that_day_once_the_all_row_exists
     description: A delegation terminal's refresh refolds its day and the all-time row only
   - test: tests/nodes/node_projection_metering_summary/test_omn21288_incremental_refresh.py::test_cost_of_a_terminal_refresh_does_not_grow_with_stored_runs
-    description: One terminal's refresh folds and reads the new run only, whatever the tenant has stored
+    description: One terminal's refresh folds the new run only, whatever the tenant has stored; the BYOK price fill before the fold still reads all the tenant's stored runs
   - test: tests/nodes/node_projection_metering_summary/test_omn21288_incremental_refresh.py::test_the_refresh_does_not_hold_the_loop_over_a_large_store
     description: A coroutine on the refresh's loop keeps ticking while a refresh folds a large store
   - test: tests/nodes/node_projection_metering_summary/test_omn21288_incremental_refresh.py::test_incremental_history_equals_a_full_rebuild_on_demand
