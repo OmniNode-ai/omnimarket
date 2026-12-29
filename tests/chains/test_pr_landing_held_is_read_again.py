@@ -41,6 +41,9 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     reconcile,
     requests_in,
 )
+from tests.unit.nodes.node_pr_landing_orchestrator.test_pr_landing_gate_facts_omn_20866 import (
+    _hold,
+)
 
 INTERVAL = timedelta(minutes=2)
 SECOND = timedelta(seconds=1)
@@ -362,6 +365,22 @@ async def test_released_hold_is_read_again(released: bool) -> None:
         # Each reading names it again.
         assert len(lander.reasons()) > 1
         assert set(lander.reasons()) == {reason}
+
+
+async def test_hold_row_needs_no_release() -> None:
+    """A HOLD row stops nothing: a reading alone takes the waiting head to ready."""
+    lander = _Lander(FixedGateFacts(holds=(_hold(f"omnimarket#{PR}"),)))
+    await lander.observe()
+    assert await lander.state() is EnumPrLandingState.CHECKS_PENDING
+    (reason,) = lander.reasons()
+    assert reason.startswith("lab_pass_missing: ")
+    lander.facts.pass_every_head = True
+    await lander.run([lander.copy()], 0, 2)
+    assert await lander.state() is EnumPrLandingState.READY
+    (ready,) = [
+        event for event in lander.emitted if getattr(event, "to_state", None) == "READY"
+    ]
+    assert ready.holds_without_force == ("hold_row:2026-10-10T16:00:00Z-some-lane",)
 
 
 async def test_one_reading_per_tick_ten_intervals_give_ten_commands() -> None:

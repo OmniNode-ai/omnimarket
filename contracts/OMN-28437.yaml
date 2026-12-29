@@ -5,8 +5,8 @@ ticket_id: OMN-28437
 title: "The landing workflow reads a held pull request again when the reason for holding it ends"
 summary: >-
   A tick-driven node asks once per stored interval for one reading of each unfinished landing row that was not read
-  in that interval, the orchestrator judges the same rule on the row, and a parked row names why. AC5 stays open.
-delivers: [AC1, AC2, AC3, AC4]
+  in that interval, the orchestrator judges the same rule on the row, and a parked row names why.
+delivers: [AC1, AC2, AC3, AC4, AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -30,6 +30,8 @@ requirements:
         statement: "AC3: the time between two readings comes from the settings store, and a missing value is refused with its name"
       - id: AC4
         statement: "AC4: every parked pull request carries its reason in the event, a draft included"
+      - id: AC5
+        statement: "AC5: a HOLD row keeps no pull request waiting: a recorded pull request under a HOLD row that waits for its lab proof reaches ready on a second reading once the proof is there, with no RELEASE row and no observation sent by hand, and the record of the decision names the HOLD row as one that stops nothing"
 evidence_requirements:
   - kind: tests
     description: Run the held pull request reading tests.
@@ -74,6 +76,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/chains/test_pr_landing_held_is_read_again.py -q --no-cov -n 0 -p no:randomly -k parked_names_its_reason
+        cwd: .
+  - id: dod-omn28437-hold-row
+    description: A pull request under a HOLD row reaches ready on a reading alone, and the decision names the row.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/chains/test_pr_landing_held_is_read_again.py -q --no-cov -n 0 -p no:randomly -k hold_row_needs_no_release
         cwd: .
   - id: dod-omn28437-integration-proof
     description: Run the reading tests at the pushed revision on a lab worker. It binds no criterion.
