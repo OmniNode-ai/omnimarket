@@ -267,6 +267,36 @@ def test_a_volume_that_cannot_be_read_still_refuses(host: Path) -> None:
     assert not _spared(ad)
 
 
+@pytest.mark.parametrize(
+    "lines",
+    [
+        (),
+        ("disk-watermark-volume:a volume is full",),
+        ("disk-watermark-volume:data has 1 GiB free",),
+    ],
+)
+def test_a_page_mark_that_names_no_mount_still_refuses(
+    host: Path, lines: tuple[str, ...]
+) -> None:
+    handler = HandlerHostCapacityAdvertiseEffect(
+        reader=_Reader(),
+        now=lambda: NOW,
+        watermark=lambda _name: (DISK_WATERMARK_PAGE_TOOL, *lines),
+        work_root=lambda: host / "work" / "lab-run",
+        device_of=_device_of(host),
+    )
+    ad = handler.handle(
+        ModelHostCapacityProbeRequest(
+            host_name="pool-a",
+            tools=[],
+            running_units=0,
+            max_units=2,
+            cadence_seconds=10,
+        )
+    )
+    assert not _spared(ad)
+
+
 def test_an_advertiser_that_runs_no_unit_says_nothing_about_unit_volumes(
     host: Path,
 ) -> None:

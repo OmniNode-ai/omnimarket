@@ -82,26 +82,23 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runne
 _SPARE_TOOL_PREFIX = "disk-watermark-spare:"
 
 
-def _watermark(host_name: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """The disk watermark pseudo-tools of this host's reading file and the mounts past their page mark: both empty below
-    the page mark (or with no watermark deployed, OMN-23390), else the page flag and one line per volume past its mark
-    (OMN-28162)."""
+def _watermark_tools(host_name: str) -> tuple[str, ...]:
+    """The disk watermark pseudo-tools of this host's reading file: none below the page mark (or with no watermark deployed,
+    OMN-23390), else the page flag and one line per volume past its mark (OMN-28162)."""
     from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
-        paged_volume_readings,
         read_level,
         read_paged_volumes,
     )
 
     if read_level(host_name) != "page":
-        return (), ()
-    tools = (
+        return ()
+    return (
         DISK_WATERMARK_PAGE_TOOL,
         *(
             f"{DISK_WATERMARK_VOLUME_TOOL_PREFIX}{line}"
             for line in read_paged_volumes(host_name)
         ),
     )
-    return tools, tuple(volume.path for volume in paged_volume_readings(host_name))
 
 
 def _served_work_root() -> Path | None:
@@ -130,16 +127,24 @@ def _device_of(path: Path) -> int | None:
 
 def _spare_tool(
     work_root: Path,
-    paged: tuple[str, ...],
+    mark: tuple[str, ...],
     environ: Mapping[str, str],
     device_of: Callable[[Path], int | None],
 ) -> str | None:
-    """The spare pseudo-tool when each mount in ``paged`` was read and holds no folder of the node contract's
-    ``disk_mark``; None refuses the whole host."""
-    rule = yaml.safe_load(CONTRACT_PATH.read_text())["disk_mark"]
+    """The spare pseudo-tool when each volume line of ``mark`` names a mount that was read and holds no folder of the
+    node contract's ``disk_mark``; None refuses the whole host."""
+    # Each line begins with its mount: "<mount> has <n> GiB free, ..." (read_paged_volumes, OMN-28162).
+    lines = [
+        tool.removeprefix(DISK_WATERMARK_VOLUME_TOOL_PREFIX).partition(" has ")
+        for tool in mark
+        if tool.startswith(DISK_WATERMARK_VOLUME_TOOL_PREFIX)
+    ]
     home = environ.get("HOME")
-    if not paged or not home:
+    if not home or not lines:
         return None
+    if not all(found and mount.startswith("/") for mount, found, _ in lines):
+        return None
+    rule = yaml.safe_load(CONTRACT_PATH.read_text())["disk_mark"]
     folders = (
         work_root,
         *(work_root / name for name in rule["unit_work_folders"]),
@@ -151,7 +156,7 @@ def _spare_tool(
             if (v := environ.get(name))
         ),
     )
-    marked = {device_of(Path(path)) for path in paged}
+    marked = {device_of(Path(mount)) for mount, _, _ in lines}
     written = {device_of(folder) for folder in folders}
     if None in marked | written or marked & written:
         return None
@@ -166,9 +171,7 @@ class HandlerHostCapacityAdvertiseEffect:
         reader: ProtocolHostReader | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         limits: Callable[[], ModelHostCapacityBars] = load_host_capacity_limits,
-        watermark: Callable[
-            [str], tuple[tuple[str, ...], tuple[str, ...]]
-        ] = _watermark,
+        watermark: Callable[[str], tuple[str, ...]] = _watermark_tools,
         run_root: Callable[[], Path] = default_run_root,
         registry_root: Callable[[], Path | None] = default_registry_root,
         work_root: Callable[[], Path | None] = _served_work_root,
@@ -199,10 +202,10 @@ class HandlerHostCapacityAdvertiseEffect:
         declared = load_lane_toolchain_table().advertised
         reading = self._reader.read(sorted({*request.tools, *declared}))
         tools = set(reading.tools)
-        mark, paged = self._watermark(request.host_name)
+        mark = self._watermark(request.host_name)
         tools.update(mark)
-        if paged and (root := self._work_root()) is not None:
-            spare = _spare_tool(root, paged, unit_environment(), self._device_of)
+        if mark and (root := self._work_root()) is not None:
+            spare = _spare_tool(root, mark, unit_environment(), self._device_of)
             if spare:
                 tools.add(spare)
         writable = read_run_root_writable(self._run_root())
