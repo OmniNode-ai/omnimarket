@@ -151,7 +151,11 @@ def _line(
             "check passes at the head and fails on the merge base, and one fault for each clause of the criterion and "
             "one for each caller, planted on a line the change added or edited, turns a test red. Refuse only for a "
             "defect present at the head, or a fault that stays green on a changed line a real caller can reach, with "
-            "one sentence saying what a user or a program would see. A head that has moved since is read as it is now.",
+            "one sentence saying what a user or a program would see. A head that has moved since is read as it is now. "
+            "After the acceptance is recorded and pushed, run the lab proof at the pushed head "
+            "and write its Lab line into the change text, starting `Lab: head=<full 40-character sha of the pushed head>`, "
+            "with the results of tests/ci and tests/contracts among them, where the repository has those folders; "
+            "a run that does not finish is written as unfinished.",
             f"proves: {', '.join(labels)}",
         )
     )

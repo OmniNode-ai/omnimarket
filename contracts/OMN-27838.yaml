@@ -18,6 +18,10 @@ context:
       proposed_by: lane=q-readerlines27838-0552
       accepted_by: lane=q-rd9363-1020
       accepted_at: '2026-12-27T11:16:00Z'
+    dod-omn27838-ac6-lab-proof-step:
+    - label: AC6
+      criterion_hash: sha256:8feb149bd2d895d8b32b95919da210291177217e74788a6292e1d20f0e3c8049
+      proposed_by: lane=q-readerproof27838-2150
 requirements:
 - id: req-omn27838-second-reader-lines
   statement: A request for a second reader becomes a queued line without a session writing it.
@@ -52,4 +56,15 @@ dod_evidence:
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
       --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27838 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_lines_omn27838.py -q --no-cov -n 0 -p no:randomly'
+    cwd: .
+- id: dod-omn27838-ac6-lab-proof-step
+  description: The stored line tells the reader to run the lab proof at the pushed head and write its Lab line.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_lines_omn27838.py
+      -q -k lab_proof --no-cov -n 0 -p no:randomly
     cwd: .
