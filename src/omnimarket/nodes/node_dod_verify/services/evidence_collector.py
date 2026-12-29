@@ -107,6 +107,9 @@ from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effec
 from omnimarket.nodes.node_dod_verify.handlers.handler_missing_tool import (
     missing_declared_tool,
 )
+from omnimarket.nodes.node_dod_verify.handlers.handler_onex_command import (
+    HandlerOnexCommand,
+)
 from omnimarket.nodes.node_dod_verify.models.model_dod_acceptance_summary import (
     ModelDodAcceptanceSummary,
 )
@@ -137,6 +140,9 @@ from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import 
     ModelRepoEvidenceCheckRun,
     ModelRepoEvidenceVerdict,
     ModelTicketMergedPr,
+)
+from omnimarket.nodes.node_dod_verify.models.model_onex_command import (
+    ModelOnexCommandRequest,
 )
 from omnimarket.nodes.node_dod_verify.models.model_repo_contract_dod_item import (
     ModelRepoContractDodItem,
@@ -871,7 +877,10 @@ _PNPM_INVOCATION_RE = re.compile(
 # default ``dev``).
 # OMN-25856: the head is the bare word or the canonical ``.../scripts/onex`` wrapper path, which
 # may close a quote. ``uv run onex`` is rewritten to that path before these patterns are read.
-_ONEX_HEAD: Final[str] = r"(?:(?<![\w./-])onex|/scripts/onex[\x22\x27]?)"
+# OMN-26451: ``omnibase_core.cli.cli_commands`` is the form ``onex`` is rewritten to.
+_ONEX_HEAD: Final[str] = (
+    r"(?:(?<![\w./-])onex|/scripts/onex[\x22\x27]?|omnibase_core\.cli\.cli_commands)"
+)
 _LAB_WORK_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(
     _ONEX_HEAD + r"\s+lab-work(?![\w-])"
 )
@@ -7426,22 +7435,18 @@ class EvidenceCollector:
             )
             run_cwd = str(node_stage_path)
 
-        # OMN-26878: a check that runs ``onex`` finds it where the verifier's own
-        # interpreter lives. The verifier runs under a minimal PATH on some hosts (the
-        # integration proof failed on h201 with ``onex`` unresolvable), and the console
-        # script is installed beside the interpreter that runs this code. Bound before the
-        # shape guard so the guard and the command resolve against the same PATH; a PATH
-        # that already resolves ``onex`` is left alone.
+        # OMN-26878, OMN-26451: a check that runs ``onex`` gets one that resolves, before the
+        # shape guard, so the guard and the run read the same command and search path.
         if _ONEX_INVOCATION_RE.search(cmd_str) is not None:
-            base_path = (
-                staged_path if staged_path is not None else os.environ.get("PATH", "")
+            onex = HandlerOnexCommand.handle(
+                ModelOnexCommandRequest(
+                    command=cmd_str,
+                    staged_path=staged_path,
+                    interpreter=sys.executable,
+                    cwd=run_cwd,
+                )
             )
-            onex_bin = Path(sys.executable).parent
-            if (
-                shutil.which("onex", path=base_path) is None
-                and (onex_bin / "onex").is_file()
-            ):
-                staged_path = os.pathsep.join([str(onex_bin), base_path])
+            cmd_str, staged_path = onex.command, onex.staged_path
 
         # OMN-15382: reject prose masquerading as a command BEFORE ever
         # shelling out (see module-level comment above

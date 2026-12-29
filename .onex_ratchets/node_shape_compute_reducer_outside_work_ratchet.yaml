@@ -1226,9 +1226,6 @@ entries:
     rule: env_read
     text: os.environ.get(...)
   - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
-    rule: env_read
-    text: os.environ.get(...)
-  - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py
     rule: file_read
     text: manifest.read_text(...)
   - path: src/omnimarket/nodes/node_dod_verify/services/evidence_collector.py

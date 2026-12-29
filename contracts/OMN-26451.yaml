@@ -6,6 +6,7 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: [AC1]
 requirements:
   - id: req-omn26451-clean-setup
     statement: onex setup on a clean machine finishes and writes its configuration, and a declared hosted bus that fails is still reported as a failure.
@@ -48,6 +49,22 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect -q --no-cov -k clean_setup_2026_11_22
+        cwd: .
+  - id: dod-omn26451-closing-command-by-name
+    description: A closing check that calls onex setup by name, run by the evidence collector where no onex script is installed, exits 0 under env -i on an empty home and an empty workspace and writes its configuration.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/e2e/node_onex_setup_effect/test_onex_setup_closing_command.py -q --no-cov
+        cwd: .
+  - id: dod-omn26451-deploy-onex-command
+    description: The handler that makes onex runnable for a check is in the dod-verify node at the pushed head.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_dod_verify/handlers/handler_onex_command.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "class HandlerOnexCommand" > /dev/null'
         cwd: .
   - id: dod-omn26451-integration-proof
     description: The installed onex command runs setup with an empty home and an empty workspace and exits 0, writing its configuration; on the base revision the same command exits 1 with the runtime bus forwarder's missing overlay.
