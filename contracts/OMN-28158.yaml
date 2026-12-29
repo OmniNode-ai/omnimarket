@@ -8,10 +8,18 @@ summary: >-
   lags are 1.0, 12.9, 63.8 and 92.3 seconds, so it scored correct refusals of case I8 as timeouts. The wait is now a
   declared 185 seconds, twice the longest, and the job budget counts it. Every lane but dev takes its broker and
   database address from the environment and refuses to run without them; its transport stays the lane table's. Delivers AC1, AC2 and AC3; AC4, the run on the lab, stays unbound.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC5", "AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28158-served-handler-bound:
+      - label: AC6
+        criterion_hash: "sha256:60f44d9849c6bcd50c551fa12ef56d63757ff1689f609034ed0049dc83abbe7c"
+        proposed_by: "lane=q-probebound28158-0930"
+        accepted_by: "lane=q-rd9502-2105"
+        accepted_at: "2026-12-28T22:48:52Z"
 requirements:
   - id: "req-omn28158-real-terminal-and-injected-address"
     statement: >-
@@ -23,6 +31,10 @@ requirements:
         statement: "AC2: a case whose timeout row is never superseded still fails as a timeout, and the wait is a declared number with the measurement it was sized from beside it -- falsifier: uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -k never"
       - id: "AC3"
         statement: "AC3: a lane declared as taking its address from the environment refuses to run without one, naming the variable, and never falls back to a committed address -- falsifier: uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -k address"
+      - id: "AC5"
+        statement: "AC5: a process running under pytest with no spool folder declared writes nothing to the shared emit spool and publishes nothing, with no conftest loaded -- falsifier: a child pytest run with --noconftest and an empty environment leaves a file in the default spool folder"
+      - id: "AC6"
+        statement: "AC6: isolated: when the measured lane holds a handler bound longer than the contract one, the probe deadline for a case is no shorter than that bound, and a missing row names the bound used and its source -- falsifier: uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -k served_bound"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -38,4 +50,38 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28158-test-run-spool-refusal"
+    description: >-
+      A child pytest run with --noconftest and no declared spool folder leaves no file in the default folder and hands
+      nothing to the publish adapter; the same child with a declared folder stores its events there.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_event_emit_effect/test_default_spool_refused_under_pytest.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28158-served-handler-bound"
+    description: >-
+      A lane reading of 540 seconds gives a deadline over 600 seconds, no reading keeps the contract deadline, and a
+      missing row names the bound and its source.
+
+      must-fail-control: impossible (test-only): the code under test, tests/delegation_golden/runner.py, counts as a
+      test file by its path, and the hand-over check cannot repeat this shell command on the base; the command restores
+      the committed runner before pytest, so repo-evidence / dod-verify reads the earlier runner on the merge base.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "command"
+        check_value: "git show HEAD:tests/delegation_golden/runner.py > tests/delegation_golden/runner.py && uv run pytest tests/delegation_golden/test_runner_superseded_terminal_wait.py -k served_bound -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28158-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the child-process test runs through the lab work unit. It binds no acceptance
+      criterion; the Lab line of the pull request carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28158 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_default_spool_refused_under_pytest.py -q --no-cov -p no:randomly"
         cwd: "."
