@@ -37,6 +37,12 @@ context:
       proposed_by: lane=q-rsd-armfix-1130
       accepted_by: lane=q-rsd-armreader2-1305
       accepted_at: '2026-12-27T13:58:24Z'
+    dod-omn28582-row-delivery:
+    - label: AC4
+      criterion_hash: 41ee53275e3f614cc84af0a997d3ac6d945a997177ed372c02bcf1fd56f824d5
+      proposed_by: lane=q-rsd-rowbuild2-2010
+      accepted_by: lane=q-rsd-rowreader-2325
+      accepted_at: '2026-12-29T02:33:00Z'
 requirements:
   - id: req-omn28582-claim-binding
     statement: A closing row is credited to the start it belongs to, once.
