@@ -1,0 +1,159 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28609
+title: "The replacement lander can be limited to one granted pull request at one head"
+summary: >-
+  The limited mode of the lander, off unless the stored setting landing_window is active. The orchestrator sends the one
+  squash its window names only while exactly one current grant matches the change, withholds every other arm with its
+  reason, sends no other enforced write, remembers the dispatch in a field no stale recovery clears and settles it from
+  the window row and the dispatch record. The writing part takes the window row and the dispatch record in one
+  transaction, reads the admission facts and the actual base tip again and sends one squash at most once. The integrated
+  run on a lab host (AC5) stays open and is not part of this change.
+delivers: [AC1, AC2, AC3, AC4]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: [events]
+context:
+  ac_binding_provenance:
+    dod-omn28609-change-before-send:
+      - label: AC3
+        criterion_hash: "sha256:533b714df51667d327ffed3fc2f4d43ed517f00ea79f1ede7e122eac9f2caca4"
+        proposed_by: lane=q-rsd-windowfinish-0745
+        accepted_by: lane=q-rsd-windowreader-1030
+        accepted_at: "2026-12-28T12:45:20Z"
+    dod-omn28609-one-current-grant:
+      - label: AC1
+        criterion_hash: "sha256:1dd71bcbf50deb66f3d04cec74b3f897ba93a8528cf312b341ce1bd2a4809ed5"
+        proposed_by: lane=q-rsd-windowbuild3-0505
+        accepted_by: lane=q-rsd-windowreader2-1840
+        accepted_at: "2026-12-28T19:48:00Z"
+    dod-omn28609-last-look-joined:
+      - label: AC1
+        criterion_hash: "sha256:1dd71bcbf50deb66f3d04cec74b3f897ba93a8528cf312b341ce1bd2a4809ed5"
+        proposed_by: lane=q-rsd-windowmerge-1325
+        accepted_by: lane=q-rsd-windowreader2-1840
+        accepted_at: "2026-12-28T19:48:00Z"
+    dod-omn28609-other-writes-refused:
+      - label: AC2
+        criterion_hash: "sha256:7735c467fa793e388c02fefc85de18575f1b2c81790c533a42e091902b4f7b08"
+        proposed_by: lane=q-rsd-windowbuild2-0145
+        accepted_by: lane=q-rsd-windowreader2-1840
+        accepted_at: "2026-12-28T19:48:00Z"
+    dod-omn28609-merge-lane:
+      - label: AC2
+        criterion_hash: "sha256:7735c467fa793e388c02fefc85de18575f1b2c81790c533a42e091902b4f7b08"
+        proposed_by: lane=q-rsd-windowmerge-1325
+        accepted_by: lane=q-rsd-windowreader2-1840
+        accepted_at: "2026-12-28T19:48:00Z"
+requirements:
+  - id: req-omn28609-limited-writes
+    statement: The lander can be limited to one granted change at one head.
+    acceptance:
+      - id: AC1
+        statement: >-
+          AC1: in the limited mode a merge is sent out only while exactly one current grant matches repository, number, node id, full head, base branch, actual tip of the base, ticket, dispatch and method; a missing, second, malformed, future or expired grant and another pull request with the same head send nothing, and the kill switch, policy and quota can still refuse -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_orchestrator -q -k dispatch_requires_one_exact_current_grant` fails at the merge base
+      - id: AC2
+        statement: >-
+          AC2: in the limited mode the writing part allows one immediate squash of a clean, unarmed and unqueued pull request at the expected head and refuses every other write, also for a direct or repeated command: arming, queueing, reruns, branch updates and companion work -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_github_effect -q -k window_refuses_every_other_mutation` fails at the merge base
+      - id: AC3
+        statement: >-
+          AC3: at the moment of sending the base tip, the grant, the dispatch, the stored row, the goal, the holds and the passing receipt for the full head are read again, and a change, an unreadable value, a withdrawal or an expiry sends nothing and names its reason -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_github_effect -q -k target_or_admission_changes_before_send` fails at the merge base
+      - id: AC4
+        statement: >-
+          AC4: a grant is used up in one step before the last reads, so that two workers, a lost answer, a restart and a repeat give at most one request, no grant that opens again and no confirmation that is not true -- falsifier: `uv run pytest tests/unit/nodes/node_pr_landing_github_effect -q -k grant_survives_race_crash_and_replay` fails at the merge base
+evidence_requirements:
+  - kind: tests
+    description: Run the writing part's tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28609-one-current-grant
+    description: >-
+      A merge goes out only while exactly one current grant matches; a missing, second, malformed, future or expired
+      grant and another change with the same head send nothing, and the kill switch, policy and quota still refuse.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator -q -k dispatch_requires_one_exact_current_grant
+        cwd: .
+  - id: dod-omn28609-other-writes-refused
+    description: One immediate squash is allowed and every other write is refused, direct and repeated commands included.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q -k window_refuses_every_other_mutation
+        cwd: .
+  - id: dod-omn28609-change-before-send
+    description: A changed, unreadable, withdrawn or expired fact sends nothing and is named.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q -k target_or_admission_changes_before_send
+        cwd: .
+  - id: dod-omn28609-used-once
+    description: Two workers, a lost answer, a crash and a repeat give at most one request and no untrue confirmation.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q -k grant_survives_race_crash_and_replay
+        cwd: .
+  - id: dod-omn28609-read-back-compared
+    description: >-
+      After a lost answer one independent read confirms the merge only when it shows the granted number and head as
+      merged with a full merge commit; anything else is left uncertain and nothing is sent again.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect -q -k grant_survives_race_crash_and_replay_read_back_must_match
+        cwd: .
+  - id: dod-omn28609-merge-lane
+    description: >-
+      Under the contract's merge lane an unnumbered merge, arm or enqueue is refused, and the record, the exact grant
+      and the marked row are read once more after the may-be-sent mark.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2, AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_github_effect/test_pr_landing_window_merge_lane_omn_28609.py -q
+        cwd: .
+  - id: dod-omn28609-last-look-joined
+    description: The last look's refusals, each delivered through the orchestrator, and the policy refusal on the window road.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator/test_pr_landing_window_last_look_omn_28609.py -q
+        cwd: .
+  - id: dod-omn28609-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      window road.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_pr_landing_github_effect/handlers/handler_pr_landing_github.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'async def _window_merge(' > /dev/null"
+        cwd: .
+  - id: dod-omn28609-integration-proof
+    description: Run both parts' tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28609 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_github_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

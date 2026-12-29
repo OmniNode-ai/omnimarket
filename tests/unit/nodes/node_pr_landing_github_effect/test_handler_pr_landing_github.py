@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
@@ -51,6 +52,7 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     load_scenario,
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    bound,
     passing_gate_facts,
     pending_command,
 )
@@ -72,18 +74,20 @@ def _cmd(**kw: object) -> ModelPrLandingGithubRequest:
         "head_sha": _HEAD,
     }
     data.update(kw)
-    return ModelPrLandingGithubRequest.model_validate(data)
+    return bound(ModelPrLandingGithubRequest.model_validate(data))
 
 
 def _scenario_cmd(name: str) -> ModelPrLandingGithubRequest:
     scenario = load_scenario(name)
-    return ModelPrLandingGithubRequest.model_validate(
-        {
-            **scenario.command,
-            "correlation_id": _CORRELATION,
-            "operation": scenario.operation,
-            "mode": EnumPrLandingGithubMode.ENFORCE,
-        }
+    return bound(
+        ModelPrLandingGithubRequest.model_validate(
+            {
+                **scenario.command,
+                "correlation_id": _CORRELATION,
+                "operation": scenario.operation,
+                "mode": EnumPrLandingGithubMode.ENFORCE,
+            }
+        )
     )
 
 
@@ -440,14 +444,24 @@ async def test_the_floor_is_per_resource() -> None:
         clock=lambda: 1_000.0,
         gate_facts_factory=lambda _: passing_gate_facts(),
         command_pending=pending_command(
-            _cmd(
-                operation=EnumPrLandingGithubOperation.ARM_AUTO_MERGE, pr_node_id=_NODE
-            )
+            bound(
+                _cmd(
+                    operation=EnumPrLandingGithubOperation.ARM_AUTO_MERGE,
+                    pr_node_id=_NODE,
+                ),
+                datetime.fromtimestamp(1_000.0, UTC),
+            ),
+            judged_at=datetime.fromtimestamp(1_000.0, UTC),
         ),
     )
     await handler.handle(_cmd(operation=EnumPrLandingGithubOperation.UPDATE_BRANCH))
     armed = await handler.handle(
-        _cmd(operation=EnumPrLandingGithubOperation.ARM_AUTO_MERGE, pr_node_id=_NODE)
+        bound(
+            _cmd(
+                operation=EnumPrLandingGithubOperation.ARM_AUTO_MERGE, pr_node_id=_NODE
+            ),
+            datetime.fromtimestamp(1_000.0, UTC),
+        )
     )
     assert isinstance(armed, ModelPrLandingGithubCompleted)
 
