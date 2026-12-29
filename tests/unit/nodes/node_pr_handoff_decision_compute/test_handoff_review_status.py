@@ -48,7 +48,7 @@ def _decide(
         ModelPrHandoffDecisionRequest(
             request=b.request(CID),
             observation=b.observation(b.at(60)).observation(),
-            landing_scope=(b.REPO,),
+            landing_scope=b.landing_scope(),
             review_status=review_status,
             now=b.at(60),
         )

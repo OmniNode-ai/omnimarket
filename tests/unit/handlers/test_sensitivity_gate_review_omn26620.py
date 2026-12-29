@@ -12,6 +12,10 @@ import json
 import pytest
 
 from omnimarket.handlers.prompt_screening.sensitivity_gate import SensitivityGate
+from tests.unit.handlers.gate_growth_timing import (
+    SIZE_STEP,
+    assert_time_grows_in_step,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -73,10 +77,10 @@ def test_reviewed_ordinary_prompt_is_not_sensitive(name: str) -> None:
     assert not result.is_sensitive, (name, result.reasons)
 
 
-def test_backslashes_and_set_verbs_are_checked_quickly() -> None:
-    import time
+def test_backslashes_and_set_verbs_time_grows_in_step() -> None:
+    def text(backslashes: int, sets: int) -> str:
+        return "\\" * backslashes + "set the password for a " * sets
 
-    text = "\\" * 20000 + "set the password for a " * 2000
-    started = time.monotonic()
-    SensitivityGate().check(text)
-    assert time.monotonic() - started < 2.0
+    assert_time_grows_in_step(
+        text(20000 // SIZE_STEP, 2000 // SIZE_STEP), text(20000, 2000)
+    )

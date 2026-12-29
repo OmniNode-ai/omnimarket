@@ -82,6 +82,10 @@ from omnimarket.models.delegation.wire.model_quality_gate_record import (
 from omnimarket.models.delegation.wire.model_response_source_attempt import (
     ModelResponseSourceAttempt,
 )
+from omnimarket.models.model_answer_limit_facts import (
+    ANSWER_LIMIT_WIRE_KEYS,
+    ModelAnswerLimitFacts,
+)
 from omnimarket.models.model_delegation_split_recombine import EnumDelegationSizeBand
 
 # OMN-19436 first accepted ``finish_reason`` and ``truncated`` on attempts,
@@ -194,6 +198,19 @@ def _without_forthcoming_keys(data: Any, keys: frozenset[str]) -> Any:
     if not isinstance(data, dict) or keys.isdisjoint(data):
         return data
     return {key: value for key, value in data.items() if key not in keys}
+
+
+def _accept_answer_limit_facts(data: Any, declared: Mapping[str, object]) -> Any:
+    """Check the two answer-limit facts, then drop the ones this class does not declare.
+
+    OMN-28664, consumer first: no producer writes them yet, and a consumer released
+    before this one forbids them. A bad or half pair is refused, never dropped.
+    """
+    if not isinstance(data, Mapping) or ANSWER_LIMIT_WIRE_KEYS.isdisjoint(data):
+        return data
+    ModelAnswerLimitFacts.model_validate(dict(data))
+    undeclared = ANSWER_LIMIT_WIRE_KEYS - declared.keys()
+    return {key: item for key, item in data.items() if key not in undeclared}
 
 
 #: The terminal key that carries the ticket a delegation worked (OMN-19514).
@@ -459,6 +476,7 @@ class ModelDelegateSkillAttemptRecord(BaseModel):
     @classmethod
     def accept_forthcoming_keys(cls, data: Any) -> Any:
         """Decode an attempt from a producer one release ahead (OMN-19436)."""
+        data = _accept_answer_limit_facts(data, cls.model_fields)
         return _without_forthcoming_keys(data, _FORTHCOMING_ATTEMPT_KEYS)
 
     @property
@@ -681,7 +699,8 @@ class ModelDelegateSkillResponse(BaseModel):
             {key: value for key, value in data.items() if key != "response_reasoning"}
         ).retain_response_reasoning(reasoning)
 
-    quality_gate_passed: bool = Field(default=False)
+    # OMN-28293: None is a completed code answer that no test ran.
+    quality_gate_passed: bool | None = Field(default=False)
     # None means the terminal was never scored. A terminal whose construction
     # failed carries None on purpose: a graded zero would read as a measured
     # failing score (OMN-19013).
@@ -1093,6 +1112,7 @@ class ModelDelegateSkillResponse(BaseModel):
     @classmethod
     def accept_forthcoming_keys(cls, data: Any) -> Any:
         """Decode a terminal from a producer one release ahead (OMN-19436)."""
+        data = _accept_answer_limit_facts(data, cls.model_fields)
         return _without_forthcoming_keys(data, _FORTHCOMING_TERMINAL_KEYS)
 
     @model_validator(mode="before")
@@ -1502,6 +1522,14 @@ _INFERENCE_TIMEOUT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# OMN-21370: the words every settings reader raises when its store is silent.
+_SETTINGS_STORE_UNANSWERED_PATTERN = re.compile(r"\bsettings store did not answer\b")
+
+
+def names_unanswered_settings_store(text: str) -> bool:
+    """Whether ``text`` reports that the settings store did not answer (OMN-21370)."""
+    return _SETTINGS_STORE_UNANSWERED_PATTERN.search(text) is not None
+
 
 # OMN-18696: the escalation taxonomy (``EnumDelegationFailureClass``) and the
 # terminal cause vocabulary (``EnumDelegationTerminalFailureCause``) are two
@@ -1627,6 +1655,8 @@ def resolve_terminal_failure_cause(
        3 and read as ``PROVIDER_ERROR``, and a real 429 on the last rung of a
        gate-refused ladder used to name the whole run quota-exhausted. That
        429 stays on its own rung's record.
+    0c. **The settings store was silent (OMN-21370).** The outer error or the
+        last rung says so: ``SETTINGS_STORE_UNAVAILABLE``, no provider failed.
     1. **Typed evidence.** An attempt whose ``failure_class`` equals a known
        enum value is authoritative, so a port that learns to classify its own
        failures takes precedence over text matching without a change here.
@@ -1658,6 +1688,11 @@ def resolve_terminal_failure_cause(
         return None
     if _gate_decided(attempts):
         return EnumDelegationTerminalFailureCause.QUALITY_GATE_REFUSED
+    # OMN-21370: the run's own report, or its last rung's, says the settings store
+    # was silent. That ended the run; an earlier rung's refusal did not.
+    last_error = attempts[-1].error_message if attempts else ""
+    if any(map(names_unanswered_settings_store, (error_message, last_error))):
+        return EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE
 
     observed = [
         text
@@ -1708,6 +1743,7 @@ NOT_AN_EXHAUSTED_LADDER = frozenset(
         EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN,
         EnumDelegationTerminalFailureCause.NO_TERMINAL,
         EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH,
+        EnumDelegationTerminalFailureCause.SETTINGS_STORE_UNAVAILABLE,
     }
 )
 
@@ -1786,7 +1822,7 @@ def _authoritative_attempt_ladder_verdict(
     return any(attempt.quality_gate_passed for attempt in response.attempts)
 
 
-def _evidence_indicates_success(response: ModelDelegateSkillResponse) -> bool:
+def _evidence_indicates_success(response: ModelDelegateSkillResponse) -> bool | None:
     """Status-independent success evidence for validating failed terminals."""
     if (
         response.operational_outcome
@@ -2099,6 +2135,7 @@ __all__ = [
     "delegate_skill_terminal_from_response",
     "failed_acceptance_reason",
     "ladder_is_handed_back",
+    "names_unanswered_settings_store",
     "provider_failure_reason",
     "resolve_end_of_ladder_reason",
     "resolve_terminal_failure_cause",

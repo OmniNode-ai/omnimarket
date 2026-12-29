@@ -8,7 +8,9 @@ rollout decision, applies the one roll it returns, checks sign-in and answer, ro
 writes one STATUS row (from-tag, to-tag, verdict). While a branch deploy's pin is in force the run rolls nothing and says
 which branch holds the namespace until when; a lapsed pin is removed and the run rolls as usual. The applier moves a runtime
 workload the overlay does not carry along with the roll. A roll that still leaves a workload on another tag is a failed run and is held: the same roll is not applied again until the newest tag or the running tags
-change, because each apply restarts the namespace's sign-in server and API for nothing (OMN-27834). Unbound settings (cadence, namespace and maximum age, from the settings store) log once and return nothing; an unbound port,
+change, because each apply restarts the namespace's sign-in server and API for nothing (OMN-27834). An apply refused
+before its first change (the contract's apply_refused_before_change) is not rolled back or held: the next due run tries
+again (OMN-28116). Unbound settings (cadence, namespace and maximum age, from the settings store) log once and return nothing; an unbound port,
 an unreadable source, a failed roll or an alarm is a failed run event that names it, never a silent skip.
 
 A roll whose check passed records its tag as the namespace's proven build. A namespace that follows another one's
@@ -38,10 +40,13 @@ failed run (OMN-27589).
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from importlib import resources
 from typing import Literal
 
+import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.lab_rollout_decision import (
@@ -636,11 +641,10 @@ class HandlerLabRolloutScheduled:
         except LabRolloutBundleMissingError as exc:
             # Raised while the images are resolved, before the apply command runs: nothing changed, so
             # there is nothing to roll back.
-            detail = f"the roll to {roll.to_tag} was refused before it applied: {exc}; nothing was changed"
-            if not self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail):
-                detail += "; the STATUS row was not written"
-            return self._event(request, "failed", detail)
+            return self._refused_untouched(request, overlay, roll, exc)
         except Exception as exc:
+            if self._refused_before_change(exc):
+                return self._refused_untouched(request, overlay, roll, exc)
             return self._rolled_back(
                 request,
                 overlay,
@@ -712,6 +716,32 @@ class HandlerLabRolloutScheduled:
                 f"{detail}; the STATUS row was not written: {type(exc).__name__}",
             )
         return self._event(request, "completed", detail)
+
+    @staticmethod
+    def _refused_before_change(exc: Exception) -> bool:
+        """True when the apply command's own words say it refused before its first change (OMN-28116)."""
+        if not isinstance(exc, LabRolloutCommandError):
+            return False
+        contract = yaml.safe_load(
+            resources.files(f"omnimarket.nodes.{NODE_NAME}")
+            .joinpath("contract.yaml")
+            .read_text()
+        )
+        pattern = contract["config"]["apply_refused_before_change"]["error_pattern"]
+        return re.search(pattern, str(exc)) is not None
+
+    def _refused_untouched(
+        self,
+        request: ModelRuntimeTick,
+        overlay: ModelLabRolloutSettings,
+        roll: ModelRoll,
+        exc: Exception,
+    ) -> ModelScheduleRunEvent:
+        """Write the row of an apply that changed nothing: no roll back and no hold, so the next due run tries again."""
+        detail = f"the roll to {roll.to_tag} was refused before it applied: {exc}; nothing was changed"
+        if not self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail):
+            detail += "; the STATUS row was not written"
+        return self._event(request, "failed", detail)
 
     @staticmethod
     def _admissible(

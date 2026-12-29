@@ -14,6 +14,7 @@ import pytest
 from pydantic import JsonValue
 
 from omnimarket.handlers.ticket.ticket_cli import load_ticket_topics
+from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.scm import ModelScmBusReceipt, ModelScmTerminal
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
@@ -28,10 +29,13 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     EnumCloserAction,
     EnumCloserVerdict,
     ModelTicketOutcome,
+    ModelTicketSelection,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
     TicketBusCallError,
 )
+from tests.helpers.operating_limits import limits
+from tests.nodes.node_sprint_closer_effect.closer_seam import approval_of
 
 pytestmark = pytest.mark.unit
 
@@ -53,8 +57,6 @@ class RecordingRunner:
     def __call__(self, payload: dict[str, object]) -> dict[str, object]:
         self.requests.append(payload)
         op = payload["operation"]
-        if op == "list_open":
-            return {"candidate_ids": ["OMN-2", "OMN-1"]}
         if op == "read":
             return {
                 "ticket_id": payload["ticket_id"],
@@ -71,19 +73,16 @@ def test_activities_call_nodes_every_linear_call_is_a_node_request(
 ) -> None:
     runner = RecordingRunner()
     client = LinearTicketNode(runner, tmp_path)
-    assert client.open_issue_ids("proj") == ["OMN-1", "OMN-2"]
     issue = client.read_issue("OMN-7")
     assert (issue.state, issue.assignee, issue.closed) == ("In Review", "Owner", False)
     client.comment("OMN-7", "actor: x\nbody")
     client.set_done("OMN-7")
     assert [r["operation"] for r in runner.requests] == [
-        "list_open",
         "read",
         "comment",
         "transition",
     ]
-    assert runner.requests[0]["project"] == "proj"
-    assert runner.requests[3]["state"] == "Done"
+    assert runner.requests[2]["state"] == "Done"
     assert all(str(r["idempotency_key"]) for r in runner.requests)
 
 
@@ -156,7 +155,7 @@ def test_a_failed_terminal_raises_with_the_nodes_reason_and_codes() -> None:
         )
     )
     with pytest.raises(RuntimeError, match=r"guard_refused.*\['x'\]"):
-        BusTicketCall(call=fake)(
+        BusTicketCall(call=fake, approval=approval_of("OMN-7"))(
             {
                 "operation": "transition",
                 "ticket_id": "OMN-7",
@@ -189,7 +188,9 @@ def test_the_default_call_binds_the_dev_lane_and_the_timeout(
         )
 
     monkeypatch.setattr(sources, "bus_ticket_call", fake_bus_ticket_call)
-    BusTicketCall()({"operation": "read", "ticket_id": "OMN-7", "idempotency_key": "k"})
+    BusTicketCall(timeout_seconds=90.0)(
+        {"operation": "read", "ticket_id": "OMN-7", "idempotency_key": "k"}
+    )
     assert seen == {"bus_lane": "dev", "timeout_s": 90.0}
 
 
@@ -211,8 +212,11 @@ def test_the_closer_carries_no_direct_linear_access() -> None:
 class FailingFirstTicketSources:
     """The first ticket's close attempt raises (a refused Done write, a failed terminal); the second closes."""
 
-    def list_ticket_ids(self, plan: object) -> list[str]:
-        return ["OMN-1", "OMN-2"]
+    def start_run(self, *, own_reader: bool = False) -> ModelSprintCloserRunLimits:
+        return limits()
+
+    def list_tickets(self, plan: object) -> ModelTicketSelection:
+        return ModelTicketSelection(ticket_ids=("OMN-1", "OMN-2"))
 
     def run_ticket(self, plan: object, ticket_id: str) -> ModelTicketOutcome:
         if ticket_id == "OMN-1":

@@ -988,9 +988,10 @@ class RunCard:
 
     def _line(self, width: int) -> Text:
         """The facts in one row, for a small window (OMN-26620 AC199). What has no
-        room is left out, the run's name first; then the names are cut in their middle,
-        the model's before the server's. Where the text went is never left out
-        (AC218)."""
+        room is left out: the run's name, then what was saved, and the tokens only when
+        the shortest name of the model makes no room for them (AC251). Then the names are
+        cut in their middle, the model's before the server's. Where the text went is never
+        left out (AC218)."""
         facts = {word: (value, role) for _, word, value, role in self._facts()}
         model, _ = facts.get(_say("card_model"), ("", ""))
         tokens, _ = facts.get(_say("card_tokens"), ("", ""))
@@ -1006,10 +1007,10 @@ class RunCard:
         parts = [
             (f"{tui_design().glyphs.done} {_say('card_done')}", "success", 0),
             (model, "info", 0),
-            (_say("run_tokens", tokens=tokens) if tokens else "", "foreground", 2),
+            (_say("run_tokens", tokens=tokens) if tokens else "", "foreground", 3),
             (_say("run_seconds", seconds=took) if took else "", "foreground", 0),
             (cost, paid, 0),
-            (_say("line_saved", saved=saved) if saved else "", gain, 3),
+            (_say("line_saved", saved=saved) if saved else "", gain, 2),
             (where, "accent", 0),
             (_say("card_run", run=run) if run else "", "muted", 1),
         ]
@@ -1017,14 +1018,14 @@ class RunCard:
         shown = [part for part in parts if part[0]]
 
         def over() -> int:
-            words = sum(cell_len(part[0]) for part in shown)
-            return words + cell_len(between) * (len(shown) - 1) - width
+            return cell_len(between.join(part[0] for part in shown)) - width
 
-        for turn in range(1, 4):
-            if over() > 0:
+        spare = max(cell_len(model) - self._NAME, 0)
+        for turn, room in enumerate((0, 0, spare), start=1):
+            if over() > room:
                 shown = [part for part in shown if part[2] != turn]
         for name in (model, where):  # each keeps its two ends
-            if name and (cut := over()) > 0:
+            if (cut := over()) > 0:
                 room = max(cell_len(name) - cut, min(cell_len(name), self._NAME))
                 shown = [
                     (cut_middle(Text(name), room).plain, *part[1:])

@@ -52,6 +52,7 @@ SourceKind = Literal[
     "broker_lag",
     "overlay_store",
     "deploy_agent",
+    "model_server",
 ]
 
 

@@ -1,0 +1,157 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract: node_canonical_architecture_facts_effect (OMN-28642)
+---
+name: node_canonical_architecture_facts_effect
+lifecycle: experimental
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  Reads the facts of the architecture check from the git history of one checkout and writes them as the input file of
+  node_canonical_architecture_check_compute. For a change it reads each changed file that can hold code at the merge
+  base and at the head, each with the contract its node had on that side; a symbolic link is read as the file it
+  points to. For a changed handler file it also reads the modules of the repository its classes inherit from. Without a head it reads the staged files. The policy comes from this contract as the merge base holds it,
+  so a change cannot loosen the rule that judges it; a key the merge base does not have yet comes from the change. It also says
+  when the change was opened: the time the caller gives, or that of its oldest commit. For a repair
+  share it reads the repair commits since a date. A revision that cannot be read ends the run as failed; it is never
+  read as an empty change.
+
+inputs:
+  root: {type: string, required: false, default: "."}
+  base: {type: string, required: false, default: origin/dev}
+  head: {type: string, required: false, default: ""}
+  since: {type: string, required: false, default: ""}
+  # When the change was opened; empty means the oldest commit of the change says it.
+  opened_at: {type: string, required: false, default: ""}
+  output: {type: string, required: false, default: .onex_state/canonical_architecture/facts.json}
+
+outputs:
+  status: {type: enum, enum: [completed, failed], required: true}
+  output: {type: string, required: true}
+  merge_base: {type: string, required: true}
+  changes_read: {type: integer, required: true}
+  commits_read: {type: integer, required: true}
+  error_message: {type: string, required: true}
+
+config:
+  architecture_facts:
+    git_timeout_seconds: 300
+    repair_subject_pattern: '^(fix|hotfix|bug)(\([^)]*\))?!?:'
+    # Where logic may live. The facts file carries these to the check node, which reads nothing itself.
+    policy:
+      # The day the check goes live, one value. A change opened before it is not refused, its findings are only named. As with
+      # the rest of the policy, the value the merge base holds is the one that counts.
+      go_live_at: ['2026-12-28T05:00:00Z']
+      # A file with one of these names in a node package only wires the node; it holds no logic.
+      shell_files: [node.py, __init__.py, __main__.py, plugin.py]
+      # A file below one of these folders, or with one of these name prefixes, declares typed data and holds no logic.
+      data_dirs: [models, enums, protocols]
+      data_prefixes: [model_, enum_, protocol_]
+      # Proof is not product code: everything below the top folder with one of these names, and in a node's own folder
+      # of that name the files with one of these name prefixes. Nothing else is left out by its name.
+      ignored_dirs: [tests]
+      ignored_prefixes: [test_, conftest]
+      # A method of a class with one of these decorators states a limit of a typed field, which is part of the
+      # declaration, as long as it touches nothing outside. The check of a dataclass (__post_init__) is the same thing.
+      field_rule_decorators:
+        - pydantic.field_validator
+        - pydantic.model_validator
+        - pydantic.field_serializer
+        - pydantic.model_serializer
+      dataclass_decorators: [dataclasses.dataclass, pydantic.dataclasses.dataclass]
+      # A lambda given straight to one of these calls states a default or a limit of a typed field.
+      field_calls:
+        - pydantic.Field
+        - dataclasses.field
+        - pydantic.AfterValidator
+        - pydantic.BeforeValidator
+        - pydantic.PlainValidator
+        - pydantic.PlainSerializer
+      # What counts as touching something outside: a built-in call, a method call by its name, a dotted name.
+      effect_builtins: [open, exec, eval, compile, __import__, input]
+      effect_methods:
+        - read_text
+        - write_text
+        - read_bytes
+        - write_bytes
+        - iterdir
+        - glob
+        - rglob
+        - unlink
+        - mkdir
+        - rmdir
+        - touch
+        - stat
+        - exists
+        - is_file
+        - is_dir
+        - isfile
+        - isdir
+        - open
+      effect_names:
+        - subprocess
+        - socket
+        - requests
+        - httpx
+        - aiohttp
+        - urllib.request
+        - shutil
+        - runpy
+        - importlib.import_module
+        - asyncio.run
+        - sys.stdin
+        - os
+      # The parts of those modules that only compute.
+      pure_names: [os.path, os.sep, os.linesep, os.pathsep, os.PathLike, os.fspath]
+
+lab_proof_surface:
+  runs_by: command
+  reason: "The CI step and the pre-commit hook run it against a checkout; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's tests over a planted git repository at the change's exact head on a lab host"
+    host_classes: [lab]
+
+handler:
+  module: omnimarket.nodes.node_canonical_architecture_facts_effect.handlers.handler_canonical_architecture_facts_effect
+  class: HandlerCanonicalArchitectureFactsEffect
+  input_model: omnimarket.nodes.node_canonical_architecture_facts_effect.models.model_canonical_architecture_facts.ModelCanonicalArchitectureFactsRequest
+  output_model: omnimarket.nodes.node_canonical_architecture_facts_effect.models.model_canonical_architecture_facts.ModelCanonicalArchitectureFactsResult
+
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_canonical_architecture_facts_effect.handlers.handler_canonical_architecture_facts_effect:HandlerCanonicalArchitectureFactsEffect
+  handlers:
+    - operation: read_facts
+      handler:
+        name: HandlerCanonicalArchitectureFactsEffect
+        module: omnimarket.nodes.node_canonical_architecture_facts_effect.handlers.handler_canonical_architecture_facts_effect
+      input_model: omnimarket.nodes.node_canonical_architecture_facts_effect.models.model_canonical_architecture_facts.ModelCanonicalArchitectureFactsRequest
+      output_model: omnimarket.nodes.node_canonical_architecture_facts_effect.models.model_canonical_architecture_facts.ModelCanonicalArchitectureFactsResult
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 600000
+  runtime_profiles: []
+
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: The CI step and the pre-commit hook run it against a checkout and no bus topic reaches it.
+  external_trigger: The CI step and the pre-commit hook run it before the check node.
+  on_demand:
+    command: uv run onex node node_canonical_architecture_facts_effect --input <request.json>
+    owner: OmniNode Platform Team
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_profiles: []
+
+metadata:
+  ticket: OMN-28642
+  transport_type: local

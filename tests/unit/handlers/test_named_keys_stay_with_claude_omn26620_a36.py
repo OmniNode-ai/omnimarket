@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import base64
 import json
-import time
+import re
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 
+from omnimarket.handlers.prompt_screening import sensitivity_gate
 from omnimarket.handlers.prompt_screening.sensitivity_gate import SensitivityGate
 from omnimarket.nodes.node_hook_delegate_effect import cli_claude_hook
 from omnimarket.nodes.node_hook_delegate_effect.adapters.adapter_delegate_cli import (
@@ -26,6 +27,7 @@ from omnimarket.nodes.node_hook_delegate_effect.models import (
     ModelDelegateCliRun,
 )
 from omnimarket.projection import sqlite_database
+from tests.unit.handlers.gate_growth_timing import SIZE_STEP, assert_time_grows_in_step
 
 pytestmark = pytest.mark.unit
 
@@ -336,8 +338,16 @@ def test_ac104_the_whole_hook_never_starts_a_task_with_a_key(
         "f0",
     ],
 )
-def test_ac104_the_check_stays_fast_on_a_hostile_text(piece: str) -> None:
-    text = piece * (60_000 // len(piece))
-    started = time.process_time()
-    SensitivityGate().check(text)
-    assert time.process_time() - started < 2.0
+def test_ac104_the_check_time_grows_in_step_on_a_hostile_text(piece: str) -> None:
+    count = 60_000 // len(piece)
+    assert_time_grows_in_step(piece * (count // SIZE_STEP), piece * count)
+
+
+def test_the_grows_in_step_check_fails_on_a_slow_pattern(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Control: from every start this pattern reads to the end of the text for a "#".
+    slow = (re.compile(r"[\s\S]*#"), "planted slow pattern")
+    monkeypatch.setattr(sensitivity_gate, "_CHECKS", [*sensitivity_gate._CHECKS, slow])
+    with pytest.raises(AssertionError, match="characters took"):
+        assert_time_grows_in_step("a_" * 1_250, "a_" * 5_000)

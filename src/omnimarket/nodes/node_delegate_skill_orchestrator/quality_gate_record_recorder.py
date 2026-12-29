@@ -6,7 +6,8 @@ The in-process dispatch port decides in process. This module reads the gate
 result the port already holds and names what it rested on: the checks evaluated,
 skipped and failed, and the rule that decided. It decides nothing. The record
 goes onto the attempt record, and, when the run has a bus, to the topic this
-node's contract declares for it (``runtime_dispatch.quality_gate_result_event``).
+node's contract declares for it (``runtime_dispatch.quality_gate_record_event``).
+That topic carries records only; the gate-result topic carries bus results only.
 
 Exactly one writer per run: the handler picks one dispatch port for a run, so
 the bus orchestrator publishes on its runs and this port on its own. Delivery is
@@ -33,7 +34,7 @@ from omnimarket.models.delegation.wire.model_quality_gate_record import (
 
 logger = logging.getLogger(__name__)
 
-QUALITY_GATE_RESULT_EVENT_TYPE = "omnibase-infra.quality-gate-result"
+QUALITY_GATE_RECORD_EVENT_TYPE = "omnimarket.quality-gate-record"
 
 
 class ProtocolGateRecordPublisher(Protocol):
@@ -53,12 +54,12 @@ class ProtocolGateRecordPublisher(Protocol):
 
 
 @cache
-def quality_gate_result_topic() -> str | None:
+def quality_gate_record_topic() -> str | None:
     """This node's declared gate-record topic, read from its own contract."""
     contract = Path(__file__).resolve().parent / "contract.yaml"
     try:
         raw = yaml.safe_load(contract.read_text(encoding="utf-8"))
-        return str(raw["runtime_dispatch"]["quality_gate_result_event"])
+        return str(raw["runtime_dispatch"]["quality_gate_record_event"])
     except Exception:
         logger.warning("delegate-skill gate-record topic unresolved from %s", contract)
         return None
@@ -100,7 +101,7 @@ def publish_quality_gate_record(
     publisher: ProtocolGateRecordPublisher | None, record: ModelQualityGateRecord
 ) -> bool:
     """Deliver ``record`` to the declared topic; False when there is no bus."""
-    topic = quality_gate_result_topic()
+    topic = quality_gate_record_topic()
     if publisher is None or topic is None:
         return False
     correlation = str(record.correlation_id)
@@ -108,7 +109,7 @@ def publish_quality_gate_record(
         return bool(
             publisher.publish(
                 topic=topic,
-                event_type=QUALITY_GATE_RESULT_EVENT_TYPE,
+                event_type=QUALITY_GATE_RECORD_EVENT_TYPE,
                 payload=record.model_dump(mode="json"),
                 event_id=f"delegate-skill-gate-record-{correlation}-{record.attempt_index}",
                 correlation_id=correlation,
@@ -123,9 +124,9 @@ def publish_quality_gate_record(
 
 
 __all__ = [
-    "QUALITY_GATE_RESULT_EVENT_TYPE",
+    "QUALITY_GATE_RECORD_EVENT_TYPE",
     "ProtocolGateRecordPublisher",
     "build_quality_gate_record",
     "publish_quality_gate_record",
-    "quality_gate_result_topic",
+    "quality_gate_record_topic",
 ]

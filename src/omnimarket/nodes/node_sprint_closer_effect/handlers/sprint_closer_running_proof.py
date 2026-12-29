@@ -38,6 +38,9 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_repository_merges import (
     RepositoryMergeReader,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
+    RunningImageSettingUnreadError,
+)
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.contract_candidate_source import (
     ProtocolCloserRuntimeReceipts,
 )
@@ -106,6 +109,8 @@ class ModelRunningReading(BaseModel):
     receipts: tuple[ModelRuntimeReceipt, ...] = ()
     # Repository name -> why it has no receipt of the running build.
     reasons: dict[str, str] = Field(default_factory=dict)
+    # Repository name -> the unread setting that keeps it unproven, whatever receipts it has.
+    unread_settings: dict[str, str] = Field(default_factory=dict)
 
 
 class _ImageLabels:
@@ -115,6 +120,10 @@ class _ImageLabels:
         self._reader = reader
         self._labels: Mapping[str, str] | None = None
         self._read = False
+        # What a reader that names why it read nothing said, after the plain sentence.
+        self.unread = _LABELS_UNREAD
+        # Set when the reader read nothing because a setting of it was not read.
+        self.unread_setting = ""
 
     def read(self) -> Mapping[str, str] | None:
         """The labels; None when there is no reader, or the read failed or said None."""
@@ -123,8 +132,11 @@ class _ImageLabels:
             if self._reader is not None:
                 try:
                     self._labels = self._reader()
-                except (OSError, ValueError, LookupError, RuntimeError):
+                except (OSError, ValueError, LookupError, RuntimeError) as exc:
                     self._labels = None
+                    self.unread = f"{_LABELS_UNREAD}: {exc}"
+                    if isinstance(exc, RunningImageSettingUnreadError):
+                        self.unread_setting = self.unread
         return self._labels
 
 
@@ -174,6 +186,7 @@ class RunningBuildReader:
         """Every entry's receipts of the running build, and why the rest name none."""
         receipts: list[ModelRuntimeReceipt] = []
         reasons: dict[str, str] = {}
+        unread_settings: dict[str, str] = {}
         labels = _ImageLabels(self.image_labels)
         lab = _LabReceipts(self.lab_pass)
         for entry in self._overlay.pr_repositories:
@@ -181,7 +194,18 @@ class RunningBuildReader:
             receipts.extend(found)
             if not found and reason:
                 reasons[entry.name] = reason
-        return ModelRunningReading(receipts=tuple(receipts), reasons=reasons)
+            # The running image speaks for one repository: a lab pass cannot stand in for its unread setting.
+            if (
+                entry.name == _PRODUCT
+                and entry.running_receipt is EnumRunningReceiptSource.LAB_PASS
+                and labels.unread_setting
+            ):
+                unread_settings[entry.name] = labels.unread_setting
+        return ModelRunningReading(
+            receipts=tuple(receipts),
+            reasons=reasons,
+            unread_settings=unread_settings,
+        )
 
     def _receipts_of_entry(
         self, entry: ModelPrRepository, labels: _ImageLabels, lab: _LabReceipts
@@ -232,6 +256,8 @@ class RunningBuildReader:
             found.append(self._receipt(entry.name, ref))
         if not found and unread:
             return [], _LAB_UNREAD
+        if not found and image is None and entry.name == _PRODUCT:
+            return [], labels.unread
         return found, ""
 
     def _base_receipt(
@@ -240,7 +266,7 @@ class RunningBuildReader:
         """One receipt at the commit the running image records, when its labels agree."""
         image = labels.read()
         if image is None:
-            return [], _LABELS_UNREAD
+            return [], labels.unread
         commit = runtime_base_commit(image)
         if commit is None:
             return [], _NO_AGREED_BASE
@@ -256,7 +282,7 @@ class RunningBuildReader:
         """
         image = labels.read()
         if image is None:
-            return [], _LABELS_UNREAD
+            return [], labels.unread
         if image.get(_BUILD_SOURCE_LABEL) != "release":
             return [], _NOT_RELEASE
         commit = runtime_base_commit(image)
@@ -396,6 +422,12 @@ def repository_holds(
             holds.append(f"{name}: no source of a running receipt is set on its entry")
             continue
         if entry.running_receipt is EnumRunningReceiptSource.EXCUSED:
+            continue
+        if name in reading.unread_settings:
+            holds.append(
+                f"{name}: the running build is not read for merge {sha[:12]} "
+                f"({reading.unread_settings[name]})"
+            )
             continue
         candidates = [
             receipt

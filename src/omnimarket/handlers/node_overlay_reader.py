@@ -14,6 +14,7 @@ setting and how to supply it. There is no packaged fallback value.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import socket
 import sys
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
 import yaml
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from omnimarket.handlers.overlay_store.overlay_errors import (
     NodeOverlayError as NodeOverlayError,
@@ -513,3 +514,26 @@ def resolve_swarm_endpoint_registry_path(default: Path) -> Path:
     return resolve_overlay_file(
         SWARM_REGISTRY_NODE, default, env_var=SWARM_REGISTRY_ENV
     )
+
+
+WRITE_LOGINS_OVERLAY_ID = "node_github_repo_write_effect"
+
+
+class _WriteLogins(BaseModel):
+    """The one key read of the repository write node's document."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    comment_author_logins: tuple[str, ...] = ()
+
+
+def read_write_logins() -> frozenset[str]:
+    """The declared write logins; empty (no writer treatment) when unreadable (OMN-28008)."""
+    try:
+        document = load_structured_overlay(WRITE_LOGINS_OVERLAY_ID, _WriteLogins)
+    except (NodeOverlayError, ValueError) as exc:
+        logging.getLogger(__name__).warning(
+            "write logins unreadable: %s", type(exc).__name__
+        )
+        return frozenset()
+    return frozenset(document.comment_author_logins)
