@@ -31,6 +31,7 @@ from omnimarket.nodes.node_broker_acl_overlay_render_compute.handlers.handler_br
     _grant_findings,
     _row_key,
     contract_config,
+    with_dead_letter_uses,
 )
 
 _CODES = EnumBrokerAclFindingCode
@@ -43,7 +44,8 @@ class HandlerBrokerAclDerive:
         config = contract_config()
         findings: list[ModelBrokerAclFinding] = []
         uses_by_node: dict[str, list[ModelContractTopicUse]] = defaultdict(list)
-        for use in request.topic_uses:
+        topic_uses = with_dead_letter_uses(request.topic_uses)
+        for use in topic_uses:
             uses_by_node[use.node].append(use)
         exclusive: dict[str, str] = {}
         principals_of: dict[str, set[str]] = defaultdict(set)
@@ -239,7 +241,7 @@ class HandlerBrokerAclDerive:
         }
         topics = {
             use.topic
-            for use in request.topic_uses
+            for use in topic_uses
             if use.declared
             and (request.only_node is None or use.node == request.only_node)
         }

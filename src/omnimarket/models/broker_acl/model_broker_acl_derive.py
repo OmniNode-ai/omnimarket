@@ -54,6 +54,9 @@ class ModelContractTopicUse(BaseModel):
     # False for a topic only the contract's terminal_event names (not in publish_topics): a caller's row follows from it,
     # a runner's rows and the topic coverage check do not.
     declared: bool = True
+    # True for a use that exists only because the node subscribes (its declared dlq_topics and the platform dead letter
+    # topics); the moved-write check ignores it.
+    dead_letter: bool = False
 
 
 class ModelNodePrincipal(BaseModel):

@@ -16,17 +16,26 @@ from importlib import resources
 from typing import Any
 
 import yaml
+from omnibase_infra.event_bus.models.config.model_kafka_event_bus_config import (
+    ModelKafkaEventBusConfig,
+)
+from omnibase_infra.event_bus.topic_constants import (
+    get_dlq_topic_for_original,
+    is_dlq_topic,
+)
 
 from omnimarket.models.broker_acl import (
     EnumAclOperation,
     EnumAclPattern,
     EnumAclResourceType,
     EnumBrokerAclFindingCode,
+    EnumTopicDirection,
     ModelBrokerAclFinding,
     ModelBrokerAclGrant,
     ModelBrokerAclRenderRequest,
     ModelBrokerAclRenderResult,
     ModelBrokerAclRow,
+    ModelContractTopicUse,
 )
 
 _NODE = "node_broker_acl_overlay_render_compute"
@@ -103,6 +112,48 @@ def _grant_findings(
                 )
             )
     return found
+
+
+def with_dead_letter_uses(
+    uses: tuple[ModelContractTopicUse, ...],
+) -> tuple[ModelContractTopicUse, ...]:
+    """The uses, plus what each subscriber publishes to the platform dead letter topics (OMN-24005).
+
+    The bus configuration gives them by category: its default topic, and the topic of each subscribed topic's category (a
+    dead letter topic has none). A declared dlq_topics use of a node that subscribes to nothing is dropped.
+    """
+    subscribed = {
+        (use.node, use.topic)
+        for use in uses
+        if use.declared and use.direction == EnumTopicDirection.SUBSCRIBE
+    }
+    subscribers = {node for node, _ in subscribed}
+    kept = tuple(use for use in uses if not use.dead_letter or use.node in subscribers)
+    # model_construct reads no environment: only the default category's topic name is asked for.
+    default = ModelKafkaEventBusConfig.model_construct(
+        bootstrap_servers=""
+    ).get_dlq_topic()
+    platform = {(node, default) for node in subscribers}
+    for node, topic in subscribed:
+        if is_dlq_topic(topic):
+            continue
+        category_topic = get_dlq_topic_for_original(topic)
+        if category_topic is not None:
+            platform.add((node, category_topic))
+    platform -= {
+        (use.node, use.topic)
+        for use in kept
+        if use.direction == EnumTopicDirection.PUBLISH
+    }
+    return kept + tuple(
+        ModelContractTopicUse(
+            node=node,
+            topic=topic,
+            direction=EnumTopicDirection.PUBLISH,
+            dead_letter=True,
+        )
+        for node, topic in sorted(platform)
+    )
 
 
 class HandlerBrokerAclOverlayRender:

@@ -251,6 +251,19 @@ def test_every_topic_use_has_a_declared_broker_grant(node_dir: str) -> None:
         for row in aggregate_declared_grants(NODES)
         if row["resource_type"] == EnumAclResourceType.TOPIC.value
     )
+    # The platform dead letter topics are shared, not listed by the contract: their rows are stood in here, and the
+    # merge check judges them when a change adds a subscriber.
+    declared += tuple(
+        ModelBrokerAclRow(
+            principal="User:platform-dead-letter",
+            resource_type=EnumAclResourceType.TOPIC,
+            pattern="LITERAL",
+            name=f"onex.dlq.omnibase-infra.{category}.v1",
+            operation=operation,
+        )
+        for category in ("commands", "events", "intents")
+        for operation in ("WRITE", "DESCRIBE")
+    )
     uses = parse_topic_uses(text)
     assert uses, f"{node_dir} lists no topic use in event_bus"
 

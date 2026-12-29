@@ -27,6 +27,7 @@ from omnimarket.models.broker_acl import (
 )
 from omnimarket.nodes.node_broker_acl_overlay_render_compute.handlers.handler_broker_acl_overlay_render import (
     contract_config,
+    with_dead_letter_uses,
 )
 
 
@@ -56,8 +57,12 @@ class HandlerBrokerAclCoverageGate:
             )
 
         added = sorted(
-            {use for use in request.topic_uses if use.declared}
-            - {use for use in request.base_topic_uses if use.declared},
+            {use for use in with_dead_letter_uses(request.topic_uses) if use.declared}
+            - {
+                use
+                for use in with_dead_letter_uses(request.base_topic_uses)
+                if use.declared
+            },
             key=lambda use: (use.node, use.direction.value, use.topic),
         )
         findings = tuple(
@@ -83,22 +88,30 @@ class HandlerBrokerAclCoverageGate:
     ) -> tuple[ModelBrokerAclFinding, ...]:
         """One finding per (node, dropped topic, added topic) whose dropped topic no declared move takes to an added one."""
 
-        def published(uses: tuple[ModelContractTopicUse, ...]) -> set[tuple[str, str]]:
+        def published(
+            uses: tuple[ModelContractTopicUse, ...], *, include_dead_letter: bool
+        ) -> set[tuple[str, str]]:
             return {
                 (use.node, use.topic)
                 for use in uses
-                if use.declared and use.direction == EnumTopicDirection.PUBLISH
+                if use.declared
+                and use.direction == EnumTopicDirection.PUBLISH
+                and (include_dead_letter or not use.dead_letter)
             }
 
-        now = published(request.topic_uses)
-        before = published(request.base_topic_uses)
+        now = published(request.topic_uses, include_dead_letter=False)
+        before = published(request.base_topic_uses, include_dead_letter=False)
+        now_all = published(request.topic_uses, include_dead_letter=True)
+        before_all = published(request.base_topic_uses, include_dead_letter=True)
+        lost = before - now_all
+        added_topics = now - before_all
         declared = {
             (move.node, move.from_topic, move.to_topic)
             for move in request.declared_moves
         }
         findings: list[ModelBrokerAclFinding] = []
-        for node, old in sorted(before - now):
-            added = sorted(topic for name, topic in now - before if name == node)
+        for node, old in sorted(lost):
+            added = sorted(topic for name, topic in added_topics if name == node)
             if any((node, old, new) in declared for new in added):
                 continue
             findings.extend(
