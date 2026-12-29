@@ -199,7 +199,7 @@ class HandlerWorkLedgerDelegationMirror:
             )
         if request.status == "timeout":
             return ModelDelegationLedgerReason(reason="timeout", source="status")
-        if request.status == "completed" and request.quality_gate_passed:
+        if request.status == "completed" and request.quality_gate_passed is not False:
             return ModelDelegationLedgerReason(reason="none", source="status")
         # Earlier rejected rungs cannot classify a completed run. Reuse the
         # terminal response's resolver for older failed producers that report
