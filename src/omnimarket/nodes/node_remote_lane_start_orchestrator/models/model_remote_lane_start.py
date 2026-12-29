@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
@@ -20,6 +21,9 @@ from pydantic import (
 from omnimarket.models.engine_login import LABEL_PATTERN
 from omnimarket.models.model_lane_host_pool_unreadable import (
     LaneHostPoolUnreadableError,
+)
+from omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_assignment import (
+    ModelStartAssignment,
 )
 from omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_provisioning import (
     ModelLaneProvisioningPlan,
@@ -45,6 +49,8 @@ class EnumRemoteLaneStartOutcome(StrEnum):
     STOP_REFUSED = "stop-refused"
     #: ``start_mode: observe``: the start was placed and computed in full and published as an event; nothing was written.
     OBSERVED = "observed"
+    #: A start that belongs to an assignment did not fit it: nothing was claimed and no engine started (OMN-28588).
+    ASSIGNMENT_REFUSED = "assignment-refused"
 
 
 #: The leader's exit code per outcome; ``ended`` passes the close decision through instead.
@@ -61,6 +67,7 @@ EXIT_CODES: dict[EnumRemoteLaneStartOutcome, int] = {
     EnumRemoteLaneStartOutcome.STOPPED: 143,
     EnumRemoteLaneStartOutcome.STOP_REFUSED: 143,
     EnumRemoteLaneStartOutcome.OBSERVED: 0,
+    EnumRemoteLaneStartOutcome.ASSIGNMENT_REFUSED: 70,
 }
 
 
@@ -219,6 +226,31 @@ class ModelRemoteLaneStartRequest(BaseModel):
     #: The plugin trees the engine loads, as archives on the launching host (``ship_plugin_trees`` step); none
     #: leaves that step skipped, as the runner skips it for a lane with no plugin sources.
     plugin_trees: tuple[ModelLanePluginTree, ...] = ()
+    #: The assignment this start belongs to; None is an unassigned start (OMN-28588).
+    assignment: ModelStartAssignment | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _strict_assigned_numbers(cls, data: object) -> object:
+        """Keep the start boundary strict without changing the placer's stored models."""
+        if not isinstance(data, Mapping) or "assignment" not in data:
+            return data
+        assignment = data["assignment"]
+        if assignment is None or type(data.get("attempt")) is not int:
+            raise ValueError("assignment requires an integer attempt and a run")
+        if isinstance(assignment, Mapping):
+            run = assignment.get("run")
+            if isinstance(run, Mapping) and any(
+                type(run.get(field)) is not int
+                for field in ("send_number", "attempt", "revision", "lease_number")
+            ):
+                raise ValueError("assignment identity requires whole numbers")
+            end = assignment.get("lease_ends_at")
+            if end is not None and not isinstance(end, (datetime, str)):
+                raise ValueError("assignment lease requires an offset timestamp")
+        return data
 
 
 class ModelRemoteLaneStartReceipt(BaseModel):
@@ -298,6 +330,10 @@ class ModelRemoteLaneStartResult(BaseModel):
     receipt: ModelRemoteLaneStartReceipt
     #: Set when ``start_mode`` is ``observe`` and the lane was placed: the start that would have been made.
     observed: ModelRemoteLaneStartObserved | None = None
+    #: The one field of the assignment a refusal names; None otherwise (OMN-28588).
+    refused_field: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 __all__ = [
