@@ -107,7 +107,6 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
-    ModelLaneFillRefusal,
     ModelLaneFillTickRequest,
     ModelLaneFillTickResult,
     ModelPassBudget,
@@ -190,17 +189,11 @@ def exit_code(result: ModelLaneFillTickResult) -> int:
 
 
 def _refusal_result(
-    min_lanes: int, kind: EnumLaneFillRefusal, detail: str
+    min_lanes: int, kind: EnumLaneFillRefusal, detail: str, *, dry_run: bool
 ) -> ModelLaneFillTickResult:
-    return ModelLaneFillTickResult(
-        min_lanes=max(0, min_lanes),
-        ceiling=0,
-        running=0,
-        room=0,
-        leased=0,
-        placed=0,
-        pending=0,
-        refusal=ModelLaneFillRefusal(kind=kind, detail=detail),
+    """A refusal of ``main``, which has no ceiling in force to report."""
+    return ModelLaneFillTickResult.refused_pass(
+        kind, detail, dry_run=dry_run, min_lanes=max(0, min_lanes), ceiling=None
     )
 
 
@@ -220,13 +213,34 @@ def _write_last_run(
     scratch.replace(target)
 
 
+class _ReadOnlyWindowCache:
+    """The queue's kept slot digests for a dry pass: read where one is stored, never written."""
+
+    def __init__(self, queue: HandlerFloorFillWorkQueue) -> None:
+        self._queue = queue
+
+    def document(self, item: str) -> str | None:
+        return self._queue.document(item)
+
+    def put_document(self, item: str, text: str) -> None:
+        return None
+
+
 def lane_reader(
-    config: Mapping[str, Any], queue: HandlerFloorFillWorkQueue, env: Mapping[str, str]
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    *,
+    dry_run: bool,
 ) -> ProtocolLaneRowsReader:
-    """The running lanes of the lookback, read over the bus; the digest of each sealed slot is kept in the queue's store."""
+    """The running lanes of the lookback, read over the bus; the digest of each sealed slot is kept in the queue's store.
+
+    A dry run reads the kept digests and keeps none.
+    """
+    cache = _ReadOnlyWindowCache(queue) if dry_run else queue
 
     def read(since: datetime, until: datetime, /) -> ModelLaneRows:
-        return lane_rows(config["lane_rows"], since, until, env, cache=queue)
+        return lane_rows(config["lane_rows"], since, until, env, cache=cache)
 
     return read
 
@@ -549,6 +563,7 @@ def main(
                     args.min_lanes,
                     EnumLaneFillRefusal.DIRECTORY_MISSING,
                     f"{name} {directory} is not a directory",
+                    dry_run=args.dry_run,
                 ),
                 None,
             )
@@ -558,7 +573,12 @@ def main(
 
     def bad_bounds(detail: str) -> int:
         return finish(
-            _refusal_result(args.min_lanes, EnumLaneFillRefusal.BAD_BOUNDS, detail),
+            _refusal_result(
+                args.min_lanes,
+                EnumLaneFillRefusal.BAD_BOUNDS,
+                detail,
+                dry_run=args.dry_run,
+            ),
             state_dir,
         )
 
@@ -678,12 +698,14 @@ def main(
                 )["p0_after_s"]
             ),
             decision=HandlerWaitingReport(),
+            dry_run=request.dry_run,
         )
         # Read once, before a line is leased; a later read the store does not answer cannot end the pass (OMN-28116).
         queue.umbrella_tickets = pass_umbrella_tickets()
         handler = HandlerLaneFillTick(
             read_settings=lambda: placement_settings(queue),
-            read_lanes=read_lanes or lane_reader(config, queue, env),
+            read_lanes=read_lanes
+            or lane_reader(config, queue, env, dry_run=request.dry_run),
             settle_lanes=settle_lanes
             or lane_settler(
                 config,
@@ -766,6 +788,7 @@ def main(
             args.min_lanes,
             EnumLaneFillRefusal.STORE_UNAVAILABLE,
             f"{type(exc).__name__}: {exc}"[:300],
+            dry_run=args.dry_run,
         )
     # After the pass, refused ones included: the parent lane hears which lines it left waiting or closed.
     if report is not None:
