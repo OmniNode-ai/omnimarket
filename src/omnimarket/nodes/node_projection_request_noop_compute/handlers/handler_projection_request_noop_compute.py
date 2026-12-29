@@ -77,8 +77,7 @@ def request_noop(
 class PluginProjectionRequestNoop:
     """Registers the handler above under ``ProtocolProjectionRequestNoop``.
 
-    A domain plugin, found through the ``onex.domain_plugins`` entry point. It
-    opens nothing, subscribes to nothing and holds no rule.
+    A domain plugin, found through the ``onex.domain_plugins`` entry point.
     """
 
     @property
@@ -95,31 +94,46 @@ class PluginProjectionRequestNoop:
     async def initialize(
         self, _config: ModelDomainPluginConfig
     ) -> ModelDomainPluginResult:
-        return self._done("nothing to initialize")
-
-    async def wire_handlers(
-        self, config: ModelDomainPluginConfig
-    ) -> ModelDomainPluginResult:
-        """Register the decision's handler under its protocol."""
         from omnibase_core.models.runtime.model_domain_plugin import (
             ModelDomainPluginResult,
         )
 
-        registry = config.container.service_registry
-        if registry is None:
-            logger.warning("ServiceRegistry unavailable, no-op decision not registered")
+        return ModelDomainPluginResult(
+            plugin_id=self.plugin_id, success=True, message="nothing to initialize"
+        )
+
+    async def wire_handlers(
+        self, config: ModelDomainPluginConfig
+    ) -> ModelDomainPluginResult:
+        from omnibase_core.models.runtime.model_domain_plugin import (
+            ModelDomainPluginResult,
+        )
+
+        if config.container.service_registry is None:
+            logger.warning(
+                "DEGRADED_MODE: ServiceRegistry unavailable, no-op decision not registered (correlation_id=%s)",
+                config.correlation_id,
+            )
             return ModelDomainPluginResult.skipped(
                 plugin_id=self.plugin_id, reason="ServiceRegistry not available"
             )
         try:
-            await registry.register_instance(
+            await config.container.service_registry.register_instance(
                 _DECISION, HandlerProjectionRequestNoopCompute()
             )
         except Exception as exc:
-            logger.exception("Failed to register ProtocolProjectionRequestNoop")
+            logger.exception(
+                "Failed to register ProtocolProjectionRequestNoop (correlation_id=%s)",
+                config.correlation_id,
+            )
             return ModelDomainPluginResult.failed(
                 plugin_id=self.plugin_id, error_message=str(exc)
             )
+        logger.info(
+            "Registered %s as ProtocolProjectionRequestNoop (correlation_id=%s)",
+            HandlerProjectionRequestNoopCompute.__name__,
+            config.correlation_id,
+        )
         return ModelDomainPluginResult(
             plugin_id=self.plugin_id,
             success=True,
@@ -130,30 +144,34 @@ class PluginProjectionRequestNoop:
     async def wire_dispatchers(
         self, _config: ModelDomainPluginConfig
     ) -> ModelDomainPluginResult:
-        return self._skipped("provider-only plugin; no dispatch routes")
+        from omnibase_core.models.runtime.model_domain_plugin import (
+            ModelDomainPluginResult,
+        )
+
+        return ModelDomainPluginResult.skipped(
+            plugin_id=self.plugin_id,
+            reason="provider-only plugin; dispatch routes are contract-managed",
+        )
 
     async def start_consumers(
         self, _config: ModelDomainPluginConfig
     ) -> ModelDomainPluginResult:
-        return self._skipped("provider-only plugin; no topic subscriptions")
+        from omnibase_core.models.runtime.model_domain_plugin import (
+            ModelDomainPluginResult,
+        )
+
+        return ModelDomainPluginResult.skipped(
+            plugin_id=self.plugin_id,
+            reason="provider-only plugin; no topic subscriptions",
+        )
 
     async def shutdown(
         self, _config: ModelDomainPluginConfig
     ) -> ModelDomainPluginResult:
-        return self._done("nothing to close")
-
-    def _done(self, message: str) -> ModelDomainPluginResult:
         from omnibase_core.models.runtime.model_domain_plugin import (
             ModelDomainPluginResult,
         )
 
         return ModelDomainPluginResult(
-            plugin_id=self.plugin_id, success=True, message=message
+            plugin_id=self.plugin_id, success=True, message="nothing to close"
         )
-
-    def _skipped(self, reason: str) -> ModelDomainPluginResult:
-        from omnibase_core.models.runtime.model_domain_plugin import (
-            ModelDomainPluginResult,
-        )
-
-        return ModelDomainPluginResult.skipped(plugin_id=self.plugin_id, reason=reason)

@@ -45,7 +45,10 @@ from omnimarket.enums.enum_projection_noop_reason import EnumProjectionNoopReaso
 from omnimarket.models.model_projection_delivery_context_error import (
     ProjectionDeliveryContextMissingError,
 )
-from omnimarket.models.model_projection_request_noop import ModelRequestNoopFields
+from omnimarket.models.model_projection_request_noop import (
+    EnumRequestNoopStage,
+    ModelRequestNoopFields,
+)
 from omnimarket.nodes.node_projection_delegation.handlers import (
     handler_runtime_writer as writer_module,
 )
@@ -93,6 +96,10 @@ def _contract() -> dict[str, Any]:
 
 
 @pytest.mark.unit
+def _reached() -> EnumRequestNoopStage:
+    return EnumRequestNoopStage.CALL
+
+
 class TestRequestNoopBoundary:
     def test_connection_loss_during_tenant_lookup_captures_once_per_delivery(
         self, monkeypatch: pytest.MonkeyPatch
@@ -146,7 +153,7 @@ class TestRequestNoopBoundary:
         answer = ModelRequestNoopFields(reason=EnumProjectionNoopReason.SKIPPED)
         ask = Mock(return_value=answer)
 
-        fields, error_name = writer_module.ask_request_noop(ask)
+        fields, error_name = writer_module.ask_request_noop(ask, _reached)
 
         ask.assert_called_once_with()
         assert fields is answer
@@ -158,7 +165,7 @@ class TestRequestNoopBoundary:
     ) -> None:
         ask = Mock(side_effect=error("private request text"))
 
-        fields, error_name = writer_module.ask_request_noop(ask)
+        fields, error_name = writer_module.ask_request_noop(ask, _reached)
 
         ask.assert_called_once_with()
         assert error_name == error.__name__
@@ -171,7 +178,7 @@ class TestRequestNoopBoundary:
         ask = Mock(side_effect=signal())
 
         with pytest.raises(signal):
-            writer_module.ask_request_noop(ask)
+            writer_module.ask_request_noop(ask, _reached)
         ask.assert_called_once_with()
 
 

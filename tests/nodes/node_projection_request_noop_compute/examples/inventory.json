@@ -11,9 +11,9 @@
   "generated_files": [
     {
       "file": "src/omnimarket/models/model_projection_request_noop.py",
-      "program": "frame program, then move_typed_to_shared.py",
+      "program": "frame program, move_typed_to_shared.py, then move_records.py",
       "request": "frame_request.json, shared_request.json",
-      "sha256": "439d4d5307950795daaa0dde438ff53ed085aac5cc8b9ca7ed164f2eb96ef1a8",
+      "sha256": "54c6c20af593e81edd95cc3ef7e0f7a47c703d1b36cf79fb8aade9dbff607b96",
       "hand_lines": 0
     },
     {
@@ -32,11 +32,10 @@
     },
     {
       "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
-      "program": "frame program, then move_typed_to_shared.py",
+      "program": "frame program, move_typed_to_shared.py, then transcribe_plugin.py",
       "request": "frame_request.json, shared_request.json",
-      "sha256": "362eee714308cfd96c31dfc854afaf80fbba6e4f19ecbe976998c6f214cd3873",
+      "sha256": "02c184d287d91e5409ca296adcfb3c4f1839925861f0dad249fd43ea85a2138a",
       "hand_lines": 0,
-      "frame_sha256": "422b4c44d82372642f701673fc76c3cbc0fd52712a3d85966ed4e2d7b74c5194",
       "named_body": "request_noop"
     },
     {
@@ -64,8 +63,7 @@
       "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
       "program": "frame program on fallback_frame_request.json, then place_open_function.py",
       "request": "fallback_frame_request.json, fallback_place_request.json",
-      "lines": "142-148 (signature and docstring of unavailable_request_noop)",
-      "sha256": "8e6747c4eb89ffdcc702c39e53640fa69a4e4eb3b3879b596e0db7e13dea9ec6",
+      "sha256": "63b3a4e502116cc67c863b0ac2786121be718450ae96b7189a5b3649f178528e",
       "named_body": "unavailable_request_noop"
     }
   ],
@@ -79,14 +77,14 @@
     },
     {
       "program": "frame program (node_node_frame_compute)",
-      "revision": "014d8e5306dd54c533e35b1ccf4e580c2a74acd3",
+      "revision": "5264c8ddc6bd5853069b4543ad482529bf23f22e",
       "request": "fallback_frame_request.json",
-      "request_sha256": "f2e83049c38a773da55fbcd2a3293cb4191e166947e5d96d3ef8b21294de3426",
-      "output_sha256": "5e63baa60220fdfdbec1d412f0132cda04f11c90c3b85981f6f11f2f69106820"
+      "request_sha256": "0781e658720a3cf5b8707a903079ee5c379c57dc699a6fa25f975c6b8086bf1d",
+      "output_sha256": "7b1adbf609d8d36ec293c92947891afdc2828f8afc9aca0fcae5f071dc50676c"
     },
     {
       "program": "move_typed_to_shared.py",
-      "revision": "the commit holding this file",
+      "revision": "commit 3610ef1822bc3b9c7a326c09b6ba41e4670f214e, also in the evidence archive 0b48a51378f90f7482d980bac5344eea8c408a6e003b9bc15e6cd517717172ae",
       "program_sha256": "15a49fc6094d0fa9ab8d0f0f33af1369fc24b99808098ccb60b8aa9e8a2b49c5",
       "request": "shared_request.json",
       "request_sha256": "4c2fc3dbcd8e74305a0950cd48d079540b8a0b339f5e481e98eb261caffa47af",
@@ -102,18 +100,33 @@
     },
     {
       "program": "place_open_function.py",
-      "revision": "the commit holding this file",
+      "revision": "commit 3610ef1822bc3b9c7a326c09b6ba41e4670f214e, also in the evidence archive 0b48a51378f90f7482d980bac5344eea8c408a6e003b9bc15e6cd517717172ae",
       "program_sha256": "8f377ebd57d5237b6bd29a8adf10848cdb568bd5dc1b84596e3563e0d0438439",
       "request": "fallback_place_request.json",
-      "request_sha256": "cdf9dd79e946c8df5da3aaf0520071d0de0518bd4f907e6b8eb3dba0f470f90e",
-      "output_sha256": "311b6a4ce59668ff2971975064888020be003e370ef60c407457c338f7c4686d"
+      "request_sha256": "1c12f8295bd5f8572d646ab30e50d77d6bd9b117d22606b25b2cd0185aebd505",
+      "output_sha256": "8b186719e02fd3a19326e6a6e72dba16ae6ba5bc20e3882cae8aa7cc46e05603"
     },
     {
       "program": "put_body.py",
-      "revision": "the commit holding this file",
+      "revision": "commit 3610ef1822bc3b9c7a326c09b6ba41e4670f214e, also in the evidence archive 0b48a51378f90f7482d980bac5344eea8c408a6e003b9bc15e6cd517717172ae",
       "program_sha256": "7660c0051d3957c809905cbdfe70767c4a8220b30f0cd497377914a75b76dea6",
       "written_by": "a lab model",
       "raw_answer_sha256": "a426d1d167056ff118475a703db2d42ff06b070affc69f439f2d865d62b5102f"
+    },
+    {
+      "program": "move_records.py",
+      "revision": "evidence pack of the residual pass",
+      "program_sha256": "9464a4bbdce17109926a3e56b1c47e073f3aef7d7d529ddb0d8bf0ac927041ad",
+      "request": "the three record names and fallback_frame_output.json",
+      "output_sha256": "54c6c20af593e81edd95cc3ef7e0f7a47c703d1b36cf79fb8aade9dbff607b96"
+    },
+    {
+      "program": "transcribe_plugin.py",
+      "revision": "evidence pack of the residual pass",
+      "program_sha256": "39db092438f571a26bf05d6fe138a745cef2078a948c54fbea969f0e0faae95e",
+      "request": "plugin_substitution.json",
+      "request_sha256": "c80f2773d9e68d8e4f5f01a09d8dbafbbe5199fa93151fe12797c7c3b7e8612c",
+      "output_sha256": "02c184d287d91e5409ca296adcfb3c4f1839925861f0dad249fd43ea85a2138a"
     }
   ],
   "hand_written": [
@@ -186,16 +199,6 @@
       "why": "the store says whether it kept the prompt; the capture returns the five facts it computes and no projected value; the tenant hold moved out"
     },
     {
-      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
-      "lines": "5,9-10,18-24,35-41,46-50,73-88,96-99,110,150-151,157-201",
-      "why": "one slot per delivery; the delivery coordinates are read through the shared typed read before the slot opens (the rule the neighbor check holds); the tenant hold moved here; the writer joins the capture with the delivery's own answer, asks the service, calls the fallback by name when it gives none and publishes the returned fields by one general call"
-    },
-    {
-      "file": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
-      "lines": "7-8,17-31,77-159",
-      "why": "the provider plugin, which holds no rule, its imports and the lookup key; added after the frame"
-    },
-    {
       "file": "src/omnimarket/enums/enum_request_noop.py",
       "lines": "deleted",
       "why": "the decision returns the published fields, so the verdict set has no reader"
@@ -239,6 +242,21 @@
       "file": "tests/nodes/node_projection_request_noop_compute/test_request_noop_runtime_entry_join.py",
       "lines": "the request helper and its imports",
       "why": "the request is built from the producer's model instead of typed by hand; every assertion unchanged"
+    },
+    {
+      "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "lines": "the adapter: the helper's second argument and its except branch; the stage marks and the published fields in _with_noop_reason; the slot and capture lines of the earlier pass",
+      "why": "carries out and reports; the rule is the model's body, the stage set is the frame's"
+    },
+    {
+      "file": "plugin_substitution.json",
+      "lines": "all",
+      "why": "declared data: renames, texts and the exemplar statements that have no counterpart"
+    },
+    {
+      "file": "test_request_noop_runtime_entry_stage.py and test_request_noop_runtime_entry_plugin.py",
+      "lines": "all",
+      "why": "checks written by the builder of this pass; no second worker has checked them"
     }
   ],
   "decisions": [
@@ -262,15 +280,12 @@
       "written_by": "a lab model",
       "tries": 1,
       "repairs": 0,
-      "run_id": "709a2dc4-35e3-4b6d-bd8c-8a1f1741391d",
-      "correlation_id": "c20d5f1b-d59d-4f83-ac83-90cb0f197a13",
-      "question_sha256": "00752d5440db65155ee8dbcbcec8371c8a94ee92b5b7d276ea05190b95a4957f",
-      "answer_sha256": "9c3d1ac70263aa3e76aefbc018e3c7ffef38d22f6ede8a13e0fb9a3c804de66b",
-      "tokens_in": 882,
-      "tokens_out": 181,
-      "expected_answer_tokens": 305,
-      "size_limit": "read from the settings record code_answer_size_limits by the planner",
-      "lines": "149-149"
+      "run_id": "7a8a7291-e30c-47e5-b69b-4caaddac292a",
+      "correlation_id": "272c973c-25ee-45b0-ae0f-2ab0dd568032",
+      "answer_sha256": "02836c343993f02d44a27ba1c5401b8733befc18f2a9d9ced03ec7edd135b551",
+      "lines": "the body of the function",
+      "model": "Muse-Glimmer-1.5-30B",
+      "prompt_sha256": "61262ea25787082f97816108799156598de6184a809d677a4cc3116b3e499a09"
     }
   ]
 }

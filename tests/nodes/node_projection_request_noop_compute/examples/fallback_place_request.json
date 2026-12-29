@@ -6,6 +6,18 @@
   "imports": [
     {
       "module": "omnimarket.models.model_projection_request_noop",
+      "name": "EnumRequestNoopStage"
+    },
+    {
+      "module": "omnimarket.models.model_projection_request_noop",
+      "name": "ModelRequestNoopAnswer"
+    },
+    {
+      "module": "omnimarket.models.model_projection_request_noop",
+      "name": "ModelRequestNoopFailure"
+    },
+    {
+      "module": "omnimarket.models.model_projection_request_noop",
       "name": "ModelRequestNoopFields"
     }
   ]

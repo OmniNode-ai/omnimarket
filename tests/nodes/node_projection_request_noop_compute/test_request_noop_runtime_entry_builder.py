@@ -37,7 +37,9 @@ from omnimarket.enums.enum_projection_noop_reason import EnumProjectionNoopReaso
 from omnimarket.models.model_projection_request_noop import (
     ModelProjectionRequestNoopComputeRequest,
     ModelProjectionRequestNoopComputeResult,
+    ModelRequestNoopAnswer,
     ModelRequestNoopFacts,
+    ModelRequestNoopFailure,
     ModelRequestNoopFields,
 )
 from omnimarket.nodes.node_projection_delegation.handlers import (
@@ -525,8 +527,11 @@ def test_the_fallback_answers_when_the_look_up_or_the_call_fails(
 ) -> None:
     # Reason: both are "the decision gave no answer", so both publish what the
     # one fallback says; a marked fallback shows whether it was asked.
-    def marked() -> ModelRequestNoopFields:
-        return ModelRequestNoopFields(reason=EnumProjectionNoopReason.SKIPPED)
+    def marked(failure: ModelRequestNoopFailure) -> ModelRequestNoopAnswer:
+        return ModelRequestNoopAnswer(
+            fields=ModelRequestNoopFields(reason=EnumProjectionNoopReason.SKIPPED),
+            log_error_type=True,
+        )
 
     def look_up(self: ModelONEXContainer, *_a: object) -> object:
         if failing == "look-up":

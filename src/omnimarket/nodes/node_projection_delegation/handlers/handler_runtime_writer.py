@@ -18,9 +18,12 @@ from omnimarket.models.boundary_failure_terminal import (
 from omnimarket.models.model_message_meta import MessageMeta
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.models.model_projection_request_noop import (
+    EnumRequestNoopStage,
     ModelProjectionRequestNoopComputeRequest,
+    ModelRequestNoopAnswer,
     ModelRequestNoopCapture,
     ModelRequestNoopFacts,
+    ModelRequestNoopFailure,
     ModelRequestNoopFields,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
@@ -140,24 +143,34 @@ class HandlerCloudRunPrompt(DelegationProjectionRunner):
         return await super()._route_malformed_to_dlq(data, reason, meta)
 
 
-def unavailable_request_noop() -> ModelRequestNoopFields:
+def unavailable_request_noop(
+    failure: ModelRequestNoopFailure,
+) -> ModelRequestNoopAnswer:
     """Say what is published when the no-op decision gave no answer.
 
-    The look-up of the decision service failed, or the call of it failed.
-    Nobody decided that the zero rows were by design, so nothing is
-    attested: answer a record whose reason is None.
+    The failure names the stage that failed and the class of the error.
+    Answer the fields to publish and whether the class of the error may be
+    logged: whichever stage failed, nothing is attested, and only the class
+    of the error may be logged, because its text can carry the request.
     """
-    return ModelRequestNoopFields(reason=None)
+    return ModelRequestNoopAnswer(
+        fields=ModelRequestNoopFields(reason=None),
+        log_error_type=True,
+    )
 
 
 def ask_request_noop(
     ask: Callable[[], ModelRequestNoopFields],
+    reached: Callable[[], EnumRequestNoopStage],
 ) -> tuple[ModelRequestNoopFields, str | None]:
     """Ask once and return the fields to publish and any exception type name."""
     try:
         return ask(), None
     except Exception as exc:
-        return unavailable_request_noop(), type(exc).__name__
+        answer = unavailable_request_noop(
+            ModelRequestNoopFailure(stage=reached(), error_type=type(exc).__name__)
+        )
+        return answer.fields, type(exc).__name__ if answer.log_error_type else None
 
 
 class DelegationProjectionWriter(RuntimeProjectionWriter):
@@ -192,23 +205,33 @@ class DelegationProjectionWriter(RuntimeProjectionWriter):
         self, result: dict[str, Any], facts: ModelRequestNoopFacts
     ) -> dict[str, Any]:
         """Publish what the decision service answers, or the fallback without one."""
+        stage = EnumRequestNoopStage.LOOK_UP
+        published: dict[str, Any] | None = None
 
         def ask() -> ModelRequestNoopFields:
+            nonlocal stage, published
             service: ProtocolProjectionRequestNoop = self._container.get_service(
                 _DECISION
             )
-            return service.handle(
+            stage = EnumRequestNoopStage.CALL
+            answered = service.handle(
                 ModelProjectionRequestNoopComputeRequest(facts=facts)
-            ).request_noop
+            )
+            stage = EnumRequestNoopStage.RESULT
+            fields = answered.request_noop
+            published = fields.model_dump(exclude_none=True, mode="json", by_alias=True)
+            return fields
 
-        fields, error_name = ask_request_noop(ask)
+        fields, error_name = ask_request_noop(ask, lambda: stage)
         if error_name is not None:
             _LOG.warning(
                 "no reason added to a zero-row delivery: no answer from "
                 "ProtocolProjectionRequestNoop (%s)",
                 error_name,
             )
-        result.update(fields.model_dump(exclude_none=True, mode="json", by_alias=True))
+        if published is None:
+            published = fields.model_dump(exclude_none=True, mode="json", by_alias=True)
+        result.update(published)
         return result
 
     def acknowledge_before_delivery(

@@ -21,7 +21,11 @@ from omnibase_core.models.delegation.wire.model_delegation_wire_request import (
 )
 
 from omnimarket.enums.enum_projection_noop_reason import EnumProjectionNoopReason
-from omnimarket.models.model_projection_request_noop import ModelRequestNoopFields
+from omnimarket.models.model_projection_request_noop import (
+    ModelRequestNoopAnswer,
+    ModelRequestNoopFailure,
+    ModelRequestNoopFields,
+)
 from omnimarket.nodes.node_projection_delegation.handlers import (
     handler_runtime_writer as writer_module,
 )
@@ -79,8 +83,11 @@ def test_without_a_decision_service_no_key_is_added(writer: Any) -> None:
 def test_the_writer_publishes_what_the_fallback_answers(
     writer: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fallback() -> ModelRequestNoopFields:
-        return ModelRequestNoopFields(reason=EnumProjectionNoopReason.SKIPPED)
+    def fallback(failure: ModelRequestNoopFailure) -> ModelRequestNoopAnswer:
+        return ModelRequestNoopAnswer(
+            fields=ModelRequestNoopFields(reason=EnumProjectionNoopReason.SKIPPED),
+            log_error_type=True,
+        )
 
     monkeypatch.setattr(writer_module, "unavailable_request_noop", fallback)
     assert writer.handle(_request()) == {

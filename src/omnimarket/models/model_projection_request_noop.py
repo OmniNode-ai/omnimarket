@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.enums.enum_projection_noop_reason import (
@@ -59,3 +61,29 @@ class ModelProjectionRequestNoopComputeResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     request_noop: ModelRequestNoopFields
+
+
+class EnumRequestNoopStage(StrEnum):
+    """One closed set of the protocol."""
+
+    LOOK_UP = "look_up"
+    CALL = "call"
+    RESULT = "result"
+
+
+class ModelRequestNoopFailure(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    stage: EnumRequestNoopStage
+    error_type: str
+
+
+class ModelRequestNoopAnswer(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    fields: ModelRequestNoopFields
+    log_error_type: bool
