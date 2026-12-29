@@ -985,6 +985,19 @@ async def test_dispatch_requires_one_exact_current_grant_two_at_once() -> None:
     assert outcome(world) == "merged"
 
 
+@pytest.mark.parametrize("setting", [None, ON])
+async def test_dispatch_requires_one_exact_current_grant_no_companion_command(
+    setting: ModelPrLandingWindowSetting | None,
+) -> None:
+    world = World(setting=setting)
+    (read,) = requests_in(await world.deliver(prompt()))
+    emitted = await world.deliver(answer(read, pr_state=pr_fact()))
+    companions = [
+        e for e in emitted if type(e).__name__ == "ModelPrLifecycleFixCommand"
+    ]
+    assert companions == []
+
+
 @pytest.mark.parametrize(("setting", "sent"), [(None, True), (ON, False)])
 async def test_dispatch_requires_one_exact_current_grant_no_disarm(
     setting: ModelPrLandingWindowSetting | None, sent: bool
