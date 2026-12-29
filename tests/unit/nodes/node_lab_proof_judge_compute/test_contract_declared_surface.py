@@ -5,11 +5,20 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_changed_path_live import (
     HandlerChangedPathLive,
+)
+from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_contract_surface import (
+    HandlerContractSurface,
+)
+from omnimarket.nodes.node_lab_proof_judge_compute.models.enum_surface_kind import (
+    EnumSurfaceKind,
 )
 from omnimarket.nodes.node_lab_proof_judge_compute.models.model_changed_path_live import (
     ModelChangedPathLiveRequest,
@@ -147,3 +156,82 @@ def test_a_live_node_needs_no_declaration(overlay: ModelLabProofJudgeOverlay) ->
     live = f"    runtime mentions [.]{NODE}[.]: 4"
     result = HandlerChangedPathLive(overlay).handle(_request(REPO, _probe(live)))
     assert result.verdict.value == "PASS"
+
+
+NODES_ROOT = Path(__file__).resolve().parents[4] / "src/omnimarket/nodes"
+MARKET = "OmniNode-ai/omnimarket"
+# Nodes no runtime consumes a topic for: each contract says what runs it and what proves it.
+DECLARING_NODES = (
+    "node_lab_fill_temporal_effect",
+    "node_linear_snapshot_effect",
+    "node_queue_backfill_compute",
+)
+# Nodes that subscribe to a command topic: a declaration would let a test receipt stand in for the runtime log
+# line the lab demands of a consumed node, so they carry none.
+CONSUMED_NODES = (
+    "node_pr_landing_heal_effect",
+    "node_work_ledger_emit_effect",
+)
+
+
+def _contract(node: str) -> dict[str, Any]:
+    document = yaml.safe_load((NODES_ROOT / node / "contract.yaml").read_text())
+    assert isinstance(document, dict)
+    return document
+
+
+def _declared_line(node: str) -> str:
+    """The probe's line for a declaring contract: the block as compact, key-sorted JSON."""
+    block = json.dumps(
+        _contract(node).get("lab_proof_surface"),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return f"live-grep declared: {node} {block}"
+
+
+@pytest.mark.parametrize("node", DECLARING_NODES)
+def test_the_repository_contract_is_accepted_as_declared(node: str) -> None:
+    verdict = HandlerContractSurface().classify(node, _contract(node))
+    assert verdict.kind is EnumSurfaceKind.DECLARED, verdict.detail
+
+
+@pytest.mark.parametrize("node", DECLARING_NODES)
+def test_the_repository_contract_needs_a_receipt_at_the_exact_head(
+    overlay: ModelLabProofJudgeOverlay, node: str
+) -> None:
+    probe = _probe(f"    runtime mentions [.]{node}[.]: 0", _declared_line(node))
+    judge = HandlerChangedPathLive(overlay)
+
+    proven = judge.handle(
+        _request(MARKET, probe, node=node, receipts=(_receipt(MARKET, node),))
+    )
+    assert proven.verdict.value == "NOT_APPLICABLE", proven.evidence
+    assert proven.matched_entries[0].node == node
+
+    stale = _receipt(MARKET, node).model_copy(update={"head": "c" * 40})
+    for receipts in ((), (stale,)):
+        refused = judge.handle(_request(MARKET, probe, node=node, receipts=receipts))
+        assert refused.verdict.value == "FAIL"
+        assert refused.missing_proof_nodes == (node,)
+
+
+@pytest.mark.parametrize("node", CONSUMED_NODES)
+def test_a_consumed_repository_node_stays_judged_by_the_runtime(
+    overlay: ModelLabProofJudgeOverlay, node: str
+) -> None:
+    contract = _contract(node)
+    assert "lab_proof_surface" not in contract
+    verdict = HandlerContractSurface().classify(node, contract)
+    assert verdict.kind is EnumSurfaceKind.CONSUMED, verdict.detail
+
+    result = HandlerChangedPathLive(overlay).handle(
+        _request(
+            MARKET,
+            _probe(f"    runtime mentions [.]{node}[.]: 0"),
+            node=node,
+            receipts=(_receipt(MARKET, node),),
+        )
+    )
+    assert result.verdict.value == "FAIL"
+    assert result.unmatched_nodes == (node,)
