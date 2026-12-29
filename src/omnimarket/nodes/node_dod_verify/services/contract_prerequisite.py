@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import yaml
 from omnibase_core.utils.util_safe_yaml_loader import load_yaml_mapping_no_duplicates
@@ -19,6 +19,11 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
 from omnimarket.nodes.node_dod_verify.services.declared_external_tools import (
     hosted_item_absent_tool,
 )
+
+if TYPE_CHECKING:
+    from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
+        ProtocolDodTicketCriteriaReader,
+    )
 
 # Repositories whose pull requests are known to run the hosted gate; they open
 # the precondition with no caller-file read. Any other repository opens it only
@@ -97,6 +102,7 @@ def contract_prerequisite(
     parent_tickets: Sequence[str] | None = None,
     cited: Sequence[str] = (),
     refuse_carried: bool = True,
+    tickets: ProtocolDodTicketCriteriaReader | None = None,
 ) -> str | None:
     """Presence and static verifier prerequisites; never run declared commands.
 
@@ -106,8 +112,13 @@ def contract_prerequisite(
     pin-only or release pull request that adds no evidence, which only its diff
     shows. ``parent_tickets`` is the declared umbrella list (``None``
     when unreadable, which refuses nothing) and ``cited`` every ticket the pull
-    request cites.
+    request cites. ``tickets`` reads the live ticket for a contract that only
+    withdraws claims; without it, or when the read fails, that change is refused
+    like any other that binds nothing.
     """
+    from omnimarket.nodes.node_dod_evidence_binds_check_compute.handlers.handler_dod_evidence_binds_check import (
+        withdrawal_only_contract,
+    )
     from omnimarket.nodes.node_dod_verify.services.ac_falsifier_checks import (
         derive_falsifier_items,
     )
@@ -177,14 +188,25 @@ def contract_prerequisite(
                 "does not have; use a command it has, or scope the item "
                 "local_done_gate and bind no criterion to it"
             )
-    if own and not any(item.get("binds_ac") for item in own):
+    if (
+        own
+        and not any(item.get("binds_ac") for item in own)
+        and not (
+            tickets
+            and "supersedes_ac_binding" in text
+            and withdrawal_only_contract(
+                text, base_text, tickets.read(ticket).description
+            )
+        )
+    ):
         ids = ", ".join(str(item.get("id")) for item in own)
         return (
             f"{path}: zero bound checks: the evidence this pull request adds or "
             f"changes ({ids}) binds no acceptance criterion, and the hosted gate "
             "refuses it. Name the criterion the change proves in the item's binds_ac; "
             "when the ticket lists none, append it first with onex ticket "
-            f"append-criteria {ticket}"
+            f"append-criteria {ticket}. A change that proves only part of a "
+            "criterion appends the criterion it does prove the same way and binds that one"
         )
     if (
         parent_tickets is not None
@@ -198,36 +220,24 @@ def contract_prerequisite(
     return None
 
 
-def has_unbound_evidence(text: str) -> bool:
-    """Whether an evidence item binds no criterion, so only the base says whose it is.
-
-    A contract that does not parse has none here; ``contract_prerequisite`` refuses it.
-    """
-    try:
-        raw = load_yaml_mapping_no_duplicates(text, source="contract")
-    except (yaml.YAMLError, ValueError):
-        return False
-    items = raw.get("dod_evidence")
-    return isinstance(items, list) and any(
-        isinstance(item, dict) and not item.get("binds_ac") for item in items
-    )
-
-
 def needs_base_contract(text: str) -> bool:
     """Whether the refusal depends on which evidence items this change wrote.
 
     True for an unbound item, and for a hosted item that starts with a tool the
-    running verifier does not have: a carried one is not refused.
+    running verifier does not have: a carried one is not refused. A contract that
+    does not parse needs none; ``contract_prerequisite`` refuses it.
     """
-    if has_unbound_evidence(text):
-        return True
     try:
         raw = load_yaml_mapping_no_duplicates(text, source="contract")
     except (yaml.YAMLError, ValueError):
         return False
     items = raw.get("dod_evidence")
     return isinstance(items, list) and any(
-        isinstance(item, dict) and hosted_item_absent_tool(item, VERIFIER_ABSENT_TOOLS)
+        isinstance(item, dict)
+        and (
+            not item.get("binds_ac")
+            or hosted_item_absent_tool(item, VERIFIER_ABSENT_TOOLS)
+        )
         for item in items
     )
 

@@ -18,6 +18,9 @@ class ModelBindsCheckRequest(BaseModel):
     base_text: str | None = (
         None  # the same contract at the base ref; None for a new file
     )
+    ticket_text: str | None = (
+        None  # the live ticket's body as the caller read it; None when unread
+    )
 
 
 class ModelBindsCheckResult(BaseModel):

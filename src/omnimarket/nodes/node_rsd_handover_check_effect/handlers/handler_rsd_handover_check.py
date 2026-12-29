@@ -173,7 +173,22 @@ class HandlerRsdHandoverCheck:
         # whatever the time limit leaves for the rest. The delivers comparison is the first of
         # them, so a contract the change left alone is compared too.
         self._delivers_as_given(request, root / contract, contract, notes, unlisted)
-        self._static_contract_checks(request.ticket, runner, contract, base)
+        self._static_contract_checks(
+            request.ticket,
+            runner,
+            contract,
+            base,
+            BusTicketReader(
+                bus_lane=request.ticket_bus_lane,
+                timeout_seconds=request.ticket_read_timeout_s,
+            ),
+            (
+                "--ticket-bus-lane",
+                request.ticket_bus_lane,
+                "--ticket-read-timeout-s",
+                str(request.ticket_read_timeout_s),
+            ),
+        )
         # An unread ticket is answered last: it hides no red of the other parts. The ticket
         # text is live, so this is read on every run and never taken over from an earlier one.
         unread: CannotCheckError | None = None
@@ -397,12 +412,21 @@ class HandlerRsdHandoverCheck:
         )
 
     def _static_contract_checks(
-        self, ticket: str, runner: BoundedCommands, rel: str, base: str
+        self,
+        ticket: str,
+        runner: BoundedCommands,
+        rel: str,
+        base: str,
+        tickets: BusTicketReader | None = None,
+        read_args: tuple[str, ...] = (),
     ) -> None:
         root = runner.root
         text = (root / rel).read_text(encoding="utf-8")
         refusal = contract_prerequisite(
-            ticket, text, base_text=git_show(root, base, rel)
+            ticket,
+            text,
+            base_text=git_show(root, base, rel),
+            tickets=tickets,
         )
         if refusal is not None:
             if "INVALID_CHECK_VALUE_NOT_A_COMMAND" in refusal:
@@ -420,6 +444,7 @@ class HandlerRsdHandoverCheck:
                 str(root),
                 "--base-ref",
                 base,
+                *read_args,
                 rel,
             ],
             "evidence-binds check",
