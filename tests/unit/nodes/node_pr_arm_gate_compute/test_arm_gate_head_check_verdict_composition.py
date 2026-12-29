@@ -73,7 +73,6 @@ _ARM_READY_BASE = ModelArmCandidate(
     pr_number=_PR_NUMBER,
     is_draft=False,
     merge_state_status="CLEAN",
-    occ_companion_verified=True,
 )
 
 
