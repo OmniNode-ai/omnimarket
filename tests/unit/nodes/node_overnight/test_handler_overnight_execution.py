@@ -81,7 +81,7 @@ def test_dispatch_phases_invokes_each_registered_dispatcher() -> None:
     result = handler.handle(
         ModelOvernightCommand(
             correlation_id="exec-test-1",
-            dry_run=True,
+            dry_run=False,
             overnight_contract=_make_contract(),
         ),
         dispatch_phases=True,
@@ -256,7 +256,7 @@ def test_skipped_dispatcher_not_counted_as_failed() -> None:
     result = handler.handle(
         ModelOvernightCommand(
             correlation_id="exec-test-skipped",
-            dry_run=True,
+            dry_run=False,
             overnight_contract=_make_contract(),
         ),
         dispatch_phases=True,

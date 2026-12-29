@@ -4,9 +4,17 @@ ticket_id: "OMN-19684"
 title: "omnimarket full-suite test shards are planned from committed per-file durations"
 summary: "The 20 full-suite shards run only the test files scripts/ci/merge_test_durations.py plans for them from the committed config/test_file_durations.json, so each shard collects only its own files, and the typecheck job proves the 20 plans partition the files pytest collects. The live shard spread is measured on first-attempt PR runs after merge."
 is_seam_ticket: false
-delivers: ["AC6"]
+delivers: ["AC10"]
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-eighteen-groups-ac10:
+      - label: AC10
+        criterion_hash: "sha256:a3cad4462f74ce63bfe7f32df319a580033059d1da0c1e0e5210156cca83f5b9"
+        proposed_by: lane=q-shardcount19684-0845
+        accepted_by: lane=q-rd9497-1010
+        accepted_at: '2026-12-29T11:10:41Z'
 requirements:
   - id: "req-shards-planned-from-committed-durations"
     statement: |-
@@ -50,6 +58,13 @@ requirements:
       - id: "AC6"
         statement: |-
           AC6: a button given longer words grows to hold them, and no screen sets a button label without asking for a new layout -- falsifier: env -u PYTHONPATH uv run pytest tests/unit/nodes/node_onex_setup_effect/test_privacy_page_omn26620_a32.py -q --no-cov -k "grows_with_its_words or without_a_new_layout", red on the four screens at the merge base
+  - id: "req-eighteen-test-groups"
+    statement: |-
+      The full suite on a pull request is cut into 18 test groups, and the selector policy's seconds per group follow the recorded total over that count.
+    acceptance:
+      - id: "AC10"
+        statement: |-
+          AC10: the full suite on a pull request is cut into 18 test groups and in three runs the longest group's pytest step takes at most 24 minutes, with the same tests and no check removed -- falsifier: the step times of three runs, plus the policy test of target_shard_seconds times full_split_count against the recorded total
 evidence_requirements:
   - kind: "tests"
     description: "The planner and workflow-shape tests pass at the head and fail at the merge base."
@@ -99,6 +114,14 @@ dod_evidence:
         check_value: "uv run pytest tests/ci/test_worker_postgres_omn19684.py tests/unit/test_ci_shard_plan_omn19684.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC5"]
+  - id: "dod-eighteen-groups-ac10"
+    description: "Before the PR: 18 groups in the policy, the typecheck job and the planner, and seconds per group times 18 follows the recorded total. The three-run step times are read from the PR's runs afterwards."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/test_ci_shard_plan_omn19684.py tests/nodes/node_test_selection_selector_compute/test_policy_bound.py tests/ci/test_queue_run_once_omn19998.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC10"]
   - id: "dod-omn19684-integration-proof"
     description: "Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check: the selector node, its policy and the committed record together, on a lab host at the head."
     source: "manual"

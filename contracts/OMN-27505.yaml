@@ -15,10 +15,20 @@ context:
       - label: AC7
         criterion_hash: "7dbb25c5a70869f079feb3e9df9a6c73e2656d10306c91b890b8d39d487276a9"
         proposed_by: lane=q-busexc-omn-27505
+        accepted_by: lane=q-rd9499-2137
+        accepted_at: "2026-12-28T21:53:00Z"
+    dod-omn27505-ac7-publish-receipt:
+      - label: AC7
+        criterion_hash: "7dbb25c5a70869f079feb3e9df9a6c73e2656d10306c91b890b8d39d487276a9"
+        proposed_by: lane=q-decl27505-0840
+        accepted_by: lane=q-rd9499-2137
+        accepted_at: "2026-12-28T21:53:00Z"
     dod-omn27505-ac8-request-cell:
       - label: AC8
         criterion_hash: "69317e06686c3522e35800c4676f236ffeb832ccd31cdb77a465d695ab7b0c15"
         proposed_by: lane=q-busexc-omn-27505
+        accepted_by: lane=q-rd9499-1300
+        accepted_at: "2026-12-29T06:18:34Z"
 requirements:
   - id: "req-omn27505-ac7"
     statement: "a second occurrence of bus-binding-outage or bus-binding-outbox-refused emitted by the bus binding starts its repair lane through the configured runner, and records neither no-runner nor no-ticket"
@@ -46,6 +56,19 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/handlers/bus_binding -q --no-cov -p no:randomly -k bus_binding_exception_starts_repair_lane"
+        cwd: "."
+  - id: "dod-omn27505-ac7-publish-receipt"
+    description: >-
+      One run of the AC7 falsifier together with the Slack publish node command returning its receipt, which a
+      package release carrying AC7 needs from this node. AC7 itself was delivered earlier: its falsifier passes at
+      the merge base, and the publish test is what is red there and green at this change. It is also the
+      deploy-gate evidence: the change adds no topic, migration or image, and the tests run on a hosted runner.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/handlers/bus_binding tests/test_golden_chain_slack_publish_effect.py -q --no-cov -p no:randomly -k 'bus_binding_exception_starts_repair_lane or node_command'"
         cwd: "."
   - id: "dod-omn27505-ac8-request-cell"
     description: >-

@@ -32,12 +32,16 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing impor
     EnumLandingRedClass,
     EnumLandingSuspension,
 )
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect import (
+    runtime_watcher_facts,
+)
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
     HandlerPrLandingWatcherFacts,
+    InMemoryLandingFactsSink,
     map_watcher_state,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
-    InMemoryLandingFactsSink,
+    GoalRuleOff,
     InMemoryWatcherFactsPublisher,
     InMemoryWatcherStateSource,
 )
@@ -259,8 +263,12 @@ def test_failing_control_the_overlay_refuses_an_empty_repository_list() -> None:
 
 
 def test_file_backend_writes_facts_the_landing_facts_model_reads(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The goal rule is not under test here; without one the live source holds everything.
+    monkeypatch.setattr(
+        runtime_watcher_facts, "LiveGoalAdmissionSource", lambda **_: GoalRuleOff()
+    )
     state_path = tmp_path / "state.json"
     state_path.write_text(json.dumps(_state()), encoding="utf-8")
     facts_path = tmp_path / "out" / "last-facts.json"
@@ -330,13 +338,24 @@ def _runtime_pass(
     root = tmp_path / "overlay_root" / "node_pr_landing_watcher_facts_effect"
     root.mkdir(parents=True)
     (root / "overlay.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    # No goal rule of this host may reach the pass: its own home and overlay root only.
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("ONEX_SETTINGS_STORE", "CLAUDE_"))
+        and k != "ONEX_WORKSPACE_CONFIG_ROOT"
+    }
     result = subprocess.run(
         [sys.executable, *ENTRY],
         capture_output=True,
         text=True,
         timeout=120,
         check=False,
-        env={**os.environ, "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlay_root")},
+        env={
+            **env,
+            "HOME": str(tmp_path),
+            "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlay_root"),
+        },
     )
     return result, facts_path
 
@@ -356,12 +375,12 @@ def test_runtime_entry_prints_the_written_line_naming_omnimemory(
     line = _last_line(result)
     assert line["status"] == "written"
     assert "omnimemory" in line["repositories"]
-    assert line["prs"] == 3
+    # With no goal rule to be found, every open pull request is held (OMN-28625).
+    assert (line["prs"], line["goal_held"]) == (0, 3)
     facts = ModelLandingFacts.model_validate_json(
         facts_path.read_text(encoding="utf-8")
     )
-    assert len(facts.prs) == 3
-    assert {p.pr.split("#")[0].split("/")[1] for p in facts.prs} == {"omnimemory"}
+    assert facts.prs == ()
 
 
 def test_runtime_entry_error_chain_stale_state_exits_one_and_writes_nothing(

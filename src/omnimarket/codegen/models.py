@@ -283,15 +283,6 @@ class ModelFileWriteCommand(BaseModel):
     files: tuple[ModelGeneratedFile, ...]
 
 
-class ModelFileWriteResult(BaseModel):
-    """file-writer EFFECT output (carries state)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    state: ModelCodegenPipelineState
-    written_paths: tuple[str, ...]
-
-
 class ModelCodegenCompleted(BaseModel):
     """Terminal event of a hybrid-codegen run."""
 
@@ -366,7 +357,6 @@ __all__ = [
     "ModelCodegenValidationOutcome",
     "ModelContractAssemblyRequestSeam",
     "ModelFileWriteCommand",
-    "ModelFileWriteResult",
     "ModelGeneratedCodeValidation",
     "ModelGeneratedFile",
     "ModelLlmGenerateCommand",

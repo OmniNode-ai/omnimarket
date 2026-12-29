@@ -8,6 +8,11 @@ answers with a judgment, and Dharma's scorer grades that answer against its
 standard gates. The receipt id is the campaign id; a status read lists that
 campaign and turns terminal when Dharma marks it ended.
 
+429, 502, 503 and 504 are retried as the contract's ``evaluator_retry`` block
+says, with a doubling backoff and ``Retry-After`` as a floor. A retried submit looks the campaign
+name up again first, so a launch that failed at a gateway after Dharma had
+created the campaign is found instead of being launched (and billed) twice.
+
 The REST API is called directly from Dharma's published OpenAPI document; no
 SDK. The bearer token and the organization id come from the caller (the
 handler resolves both through the secret store); neither is logged, and a
@@ -20,7 +25,9 @@ documented size limit is refused rather than truncated.
 
 from __future__ import annotations
 
+import asyncio
 import re
+from collections.abc import Awaitable, Callable
 from typing import NoReturn
 from urllib.parse import quote, urlsplit
 
@@ -36,6 +43,9 @@ from omnimarket.nodes.node_trajectory_evaluation_effect.models.model_dharma impo
     ModelDharmaResult,
     ModelDharmaScenario,
     ModelDharmaTask,
+)
+from omnimarket.nodes.node_trajectory_evaluation_effect.models.model_trajectory_evaluation import (
+    ModelEvaluatorRetry,
 )
 from omnimarket.nodes.node_trajectory_evaluation_effect.protocols import (
     EvaluatorRateLimitedError,
@@ -55,6 +65,7 @@ _JUDGMENT = re.compile(
 _TERMINAL = frozenset({"completed", "failed", "cancelled", "canceled"})
 _RETRYABLE = frozenset({429, 502, 503, 504})
 _REJECTED = frozenset({400, 401, 403, 404, 409, 413})
+_DELTA_SECONDS = re.compile(r"^[0-9]{1,6}$")
 
 INSTRUCTIONS = (
     "You are reviewing one delegated output. The task the delegate was given is in "
@@ -83,8 +94,10 @@ class EvaluatorDharma:
         base_url: str,
         org_id: str,
         token: SecretStr,
+        retry: ModelEvaluatorRetry,
         transport: httpx.AsyncBaseTransport | None = None,
         timeout_seconds: float = 30.0,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         parts = urlsplit(base_url)
         if parts.scheme != "https" or not parts.hostname:
@@ -99,6 +112,8 @@ class EvaluatorDharma:
         self._token = token
         self._transport = transport
         self._timeout = timeout_seconds
+        self._sleep = sleep
+        self._retry = retry
 
     @property
     def host(self) -> str:
@@ -110,6 +125,14 @@ class EvaluatorDharma:
         self, submission: ModelEvaluatorSubmission
     ) -> ModelEvaluatorReceipt:
         body = self.campaign_request(submission)
+        return await self._with_retries(
+            lambda: self._launch_once(body, submission.idempotency_key)
+        )
+
+    async def _launch_once(
+        self, body: ModelDharmaCampaignRequest, idempotency_key: str
+    ) -> ModelEvaluatorReceipt:
+        """One lookup by name and, when none exists, one launch."""
         # Dharma did not deduplicate a repeated launch on its Idempotency-Key in
         # the 2026-10-22 trial run (each replay made a new, billed campaign), so
         # the campaign name, derived from the key, is looked up first.
@@ -120,7 +143,7 @@ class EvaluatorDharma:
             "POST",
             self._campaigns,
             json=body.model_dump(mode="json", by_alias=True),
-            headers={"Idempotency-Key": submission.idempotency_key},
+            headers={"Idempotency-Key": idempotency_key},
         )
         if response.status_code not in (200, 201):
             _raise_for(response)
@@ -134,6 +157,9 @@ class EvaluatorDharma:
     async def read_status(self, receipt_id: str) -> ModelEvaluatorStatus:
         if _CAMPAIGN_ID.fullmatch(receipt_id) is None:
             raise EvaluatorRejectedError("not a Dharma campaign id", status_code=None)
+        return await self._with_retries(lambda: self._read_status_once(receipt_id))
+
+    async def _read_status_once(self, receipt_id: str) -> ModelEvaluatorStatus:
         response = await self._send(
             "GET", self._campaigns, params={"campaignId": receipt_id, "limit": "1"}
         )
@@ -144,9 +170,13 @@ class EvaluatorDharma:
         if campaign is None:
             raise EvaluatorRejectedError("unknown campaign", status_code=404)
         if campaign.status not in _TERMINAL:
-            return ModelEvaluatorStatus(terminal=False)
+            return ModelEvaluatorStatus(
+                terminal=False, backend_status_at=campaign.updated_at
+            )
         return ModelEvaluatorStatus(
-            terminal=True, verdict=verdict_text(campaign.status, listing.results)
+            terminal=True,
+            verdict=verdict_text(campaign.status, listing.results),
+            backend_status_at=campaign.updated_at,
         )
 
     async def _find_by_name(self, name: str) -> str | None:
@@ -159,6 +189,21 @@ class EvaluatorDharma:
             if campaign.name == name and _CAMPAIGN_ID.fullmatch(campaign.id):
                 return campaign.id
         return None
+
+    async def _with_retries[T](self, attempt: Callable[[], Awaitable[T]]) -> T:
+        """Run ``attempt``, retrying a throttled or unavailable response."""
+        for retry in range(self._retry.max_retries):
+            try:
+                return await attempt()
+            except (EvaluatorRateLimitedError, EvaluatorTransportError) as exc:
+                if exc.status_code not in _RETRYABLE:
+                    raise
+                backoff = float(self._retry.backoff_seconds * 2**retry)
+                wait = max(backoff, exc.retry_after or 0.0)
+                if wait > self._retry.max_wait_seconds:
+                    raise
+                await self._sleep(wait)
+        return await attempt()
 
     # -- building ------------------------------------------------------------
 
@@ -266,10 +311,16 @@ def _raise_for(response: httpx.Response) -> NoReturn:
     if code is not None and _ERROR_CODE.fullmatch(code) is None:
         code = None
     detail = f"Dharma status {status}" + (f" {code}" if code else "")
+    header = response.headers.get("Retry-After", "").strip()
+    retry_after = float(header) if _DELTA_SECONDS.fullmatch(header) else None
     if status == 429:
-        raise EvaluatorRateLimitedError(detail, status_code=status, error_code=code)
+        raise EvaluatorRateLimitedError(
+            detail, status_code=status, error_code=code, retry_after=retry_after
+        )
     if status in _RETRYABLE:
-        raise EvaluatorTransportError(detail, status_code=status, error_code=code)
+        raise EvaluatorTransportError(
+            detail, status_code=status, error_code=code, retry_after=retry_after
+        )
     if status == 402:
         raise EvaluatorRejectedError(
             detail, status_code=status, credit_exhausted=True, error_code=code

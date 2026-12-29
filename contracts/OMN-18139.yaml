@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-18139
+title: "The delegation writer stores a shadow comparison under the tenant its envelope records"
+summary: >-
+  The shadow-comparison write resolved no tenant and always stamped the house tenant. It now resolves the envelope tenant
+  through the registry, stamps the house tenant only when the envelope records none, and refuses a tenant the registry does
+  not know. Only AC2 is delivered here. AC1, AC4, AC7 and AC8 were delivered by earlier pull requests, so their tests also
+  pass without this change and cannot prove it. AC3 is a ruling, AC5 a staging readback and AC6 pull request wording.
+delivers: [AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn18139-tenant-uuid-never-slug
+    statement: The delegation writer passes a canonical tenant UUID to the adapter, never a slug.
+    acceptance:
+      - id: AC2
+        statement: "AC2: the shadow comparison is stored under the registered envelope tenant, under the house tenant when there is none, and an unknown tenant raises and writes nothing -- falsifier: uv run pytest tests/test_omn18693_delegation_shadow_migration_real_postgres.py -q"
+evidence_requirements:
+  - kind: tests
+    description: The shadow-comparison cases pass on real PostgreSQL 16 at the pushed head.
+    command: uv run pytest tests/test_omn18693_delegation_shadow_migration_real_postgres.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn18139-ac2-shadow-tenant
+    description: "AC2: registered, absent and unknown tenants on the shadow write, on a native PostgreSQL 16 cluster. The registered and unknown cases fail at the merge base."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_omn18693_delegation_shadow_migration_real_postgres.py -q --no-cov -p no:randomly
+        cwd: .
+  - id: dod-omn18139-integration-proof
+    description: "On a lab host at the pushed sha, the shadow cases run through the lab work unit. It binds no criterion."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-18139 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn18693_delegation_shadow_migration_real_postgres.py -q -n 0 --no-cov -p no:cacheprovider'
+        cwd: .

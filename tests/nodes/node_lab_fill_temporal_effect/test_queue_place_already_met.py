@@ -39,6 +39,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_alrea
     UNIT_SCRIPT,
     HandlerQueueAlreadyMet,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_already_met import (
     EnumAlreadyMet,
     ModelAlreadyMetRequest,
@@ -195,6 +198,7 @@ class _Run:
             claimed=(),
             now=NOW,
             bounds=BOUNDS,
+            places=HandlerQueuePlaces(),
         )
         monkeypatch.setattr(sys, "stdin", io.StringIO(plan.model_dump_json()))
         args = argparse.Namespace(verb="queue-place", registry_root=str(tmp_path))
@@ -281,6 +285,7 @@ def test_nothing_changed_line_is_never_reopened(
         claimed=(),
         now=NOW + timedelta(seconds=BOUNDS.claim_grace_seconds + 60),
         bounds=BOUNDS,
+        places=HandlerQueuePlaces(),
     )
     assert later.take == ()
     assert later.never_started == ()

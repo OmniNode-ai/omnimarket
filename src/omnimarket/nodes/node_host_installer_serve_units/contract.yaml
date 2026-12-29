@@ -13,6 +13,8 @@ description: >-
   through (ONEX_SKILL_OVERLAY_ROOTS) from this node's overlay, so a serve started from a registry root finds the
   host_capacity overlay. A host the overlay does not list, a missing serve interpreter, a module the serve cannot import,
   a root that is not a directory or a host with linger off is refused with a typed reason and nothing is written.
+  Its declared system-volume step grows the logical volume mounted at / to the host row's system_volume_gib, online, and
+  reads the size back; it never shrinks a volume, touches another one or restarts anything (OMN-28167).
 input_model:
   name: ModelServeUnitsRequest
   module: omnimarket.nodes.node_host_installer_serve_units.models.model_serve_units
@@ -68,6 +70,18 @@ execution:
 # without the key installs the two units it always did). A host it does not list is refused unless the request names roots.
 overlay:
   id: node_host_installer_serve_units
+# OMN-28167: the step `unit: system-volume`. The wanted size is the host row's system_volume_gib. The volume is the one
+# mounted at `mount`, never one a request or a row names. The machine's own host name must be the row's name or one of its
+# hostnames. A filesystem without an entry in `grow_online` is refused. Each command is run as root (sudo -n when the
+# caller is not). `extend` and the filesystem's command are the only two that write.
+system_volume:
+  mount: /
+  read_mount: [findmnt, --json, --bytes, --output, "SOURCE,FSTYPE,SIZE", --mountpoint, "{mount}"]
+  read_volume: [lvs, --reportformat, json, --units, b, --nosuffix, --options, "vg_name,lv_path,lv_size,vg_free", "{device}"]
+  extend: [lvextend, --size, "{bytes}b", "{volume}"]
+  grow_online:
+    ext4: [resize2fs, "{volume}"]
+    xfs: [xfs_growfs, "{mount}"]
 # The unit declaration, moved from the private host installer contract.
 unit:
   header: "# Written by node_host_installer_serve_units ({ticket}). Re-run it; do not hand-edit.\n"

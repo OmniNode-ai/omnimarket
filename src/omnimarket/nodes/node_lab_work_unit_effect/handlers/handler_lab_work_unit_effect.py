@@ -6,6 +6,17 @@ pool host this process runs on (OMN-20105).
 Canonical def-B handler: ``handle(request: ModelLabWorkUnitRequest) ->
 ModelLabWorkUnitReceipt``. No ``Plugin*`` base, no envelope type.
 
+THE OUTPUT OF A RECEIPT (OMN-28657). This handler owns the one place a log is
+read for a receipt and the one place a receipt gets its ``output_facts``: after
+a run (the runner calls ``build_output``), on a refusal, and for a unit that was
+never answered (``unanswered``). A request that names no byte count gets the
+message it always got.
+
+A request that names a byte count is always answered with facts. When the record
+of the producer cannot carry that many, the count is lowered and ``detail`` names
+it; when that record limit was never read, no output is sent and ``detail`` says
+so.
+
 TRUST BOUNDARY. Anyone who can publish to the command topic can ask a pool
 host to run a command, so before anything is fetched the handler refuses, with
 a typed ``refused`` receipt:
@@ -27,13 +38,38 @@ a typed ``refused`` receipt:
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import logging
+import os
+import pwd
+import signal
 import socket
-from pathlib import PurePosixPath
+import subprocess
+import time
+from importlib.resources import files
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
+import yaml
+from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
+
+from omnimarket.handlers.delegation_scenario_settings import (
+    ProtocolSettingStore,
+    SecretStoreSettingsReader,
+)
+from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output import (
+    ModelLabWorkOutputCut,
+    ModelLabWorkOutputCutRequest,
+    ModelLabWorkReceiptOutputRequest,
+    ModelProducerCeiling,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
+    MAX_TAIL_CHARS,
+    EnumLabWorkExecution,
     EnumLabWorkUnitStatus,
+    ModelLabWorkOutputFacts,
+    ModelLabWorkTimeLimitStop,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
     split_env_prefix,
@@ -41,9 +77,99 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_shell_work_runner import (
     LocalShellLabWorkExecutor,
     ProtocolLabWorkRunner,
+    load_test_run_config,
 )
 
 logger = logging.getLogger(__name__)
+
+_SHORTENED = " [shortened]"
+#: The bytes of one character that may stand before the slice: a UTF-8 character
+#: is at most four bytes, so at most three of them precede a cut inside it.
+_LEAD_BYTES = len("\U0010ffff".encode("utf-8")) - 1
+
+
+def _tail(path: Path) -> str:
+    """Today's message: the last ``MAX_TAIL_CHARS`` characters of the log. The
+    read names its length, so a log that grows after sizing loads no more."""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as handle:
+            handle.seek(max(0, size - MAX_TAIL_CHARS * 2))
+            text = handle.read(MAX_TAIL_CHARS * 2).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    return text[-MAX_TAIL_CHARS:]
+
+
+def _size(path: Path) -> int | None:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
+
+
+def _wire_size(receipt: ModelLabWorkUnitReceipt) -> int:
+    """The bytes of the receipt serialized as the bus serializes it."""
+    return len(json.dumps(receipt.model_dump(mode="json")).encode("utf-8"))
+
+
+def _rebuilt(
+    receipt: ModelLabWorkUnitReceipt, **changes: object
+) -> ModelLabWorkUnitReceipt:
+    """``receipt`` with ``changes``, validated again (``model_copy`` would not)."""
+    return ModelLabWorkUnitReceipt.model_validate({**dict(receipt), **changes})
+
+
+def load_time_limit_stop() -> ModelLabWorkTimeLimitStop:
+    contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
+    data = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    return ModelLabWorkTimeLimitStop.model_validate(data["time_limit_stop"])
+
+
+def _unit_processes(
+    marker: bytes, known: dict[int, str], group: int | None = None
+) -> dict[int, tuple[str, int]]:
+    """pid -> (start time, process group) of every live process of one unit.
+
+    A process is the unit's when it carries the unit's id in its environment (a
+    child in a session or scope of its own inherits it, also once its parent has
+    gone), when it was already found (same pid, same start time), when it is in
+    ``group``, or when its parent is the unit's. Empty where there is no /proc.
+    """
+    table: dict[int, tuple[int, int, str]] = {}
+    found: set[int] = set()
+    for entry in Path("/proc").glob("[0-9]*"):
+        try:
+            fields = (entry / "stat").read_text(errors="replace").rsplit(")", 1)[1]
+        except OSError:
+            continue
+        state, ppid, pgrp, *rest = fields.split()
+        if state == "Z":
+            continue
+        pid, start = int(entry.name), rest[16]
+        table[pid] = (int(ppid), int(pgrp), start)
+        if known.get(pid) == start or int(pgrp) == group:
+            found.add(pid)
+            continue
+        with contextlib.suppress(OSError):
+            if marker in (entry / "environ").read_bytes().split(b"\0"):
+                found.add(pid)
+    while True:
+        children = {
+            pid for pid, row in table.items() if row[0] in found and pid not in found
+        }
+        if not children:
+            break
+        found |= children
+    found.discard(os.getpid())
+    return {pid: (table[pid][2], table[pid][1]) for pid in found}
+
+
+def _send(pids: list[int], signum: signal.Signals) -> None:
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signum)
+
 
 DEFAULT_ALLOWED_OWNERS: frozenset[str] = frozenset({"OmniNode-ai"})
 DEFAULT_ALLOWED_EXECUTABLES: frozenset[str] = frozenset(
@@ -67,6 +193,9 @@ DEFAULT_ALLOWED_EXECUTABLES: frozenset[str] = frozenset(
     }
 )
 
+#: Construction reads nothing; a read logs in through the host's own store identity.
+_STORE_READER = SecretStoreSettingsReader()
+
 
 class HandlerLabWorkUnitEffect:
     """EFFECT handler: run one lab work unit addressed to this host."""
@@ -78,6 +207,7 @@ class HandlerLabWorkUnitEffect:
         *,
         allowed_owners: frozenset[str] = DEFAULT_ALLOWED_OWNERS,
         allowed_executables: frozenset[str] = DEFAULT_ALLOWED_EXECUTABLES,
+        settings_store: ProtocolSettingStore = _STORE_READER,
     ) -> None:
         # The pool name comes from the serve command line (a deployment fact);
         # a bare construction falls back to this machine's short host name.
@@ -85,6 +215,36 @@ class HandlerLabWorkUnitEffect:
         self._runner = runner or LocalShellLabWorkExecutor()
         self._owners = allowed_owners
         self._executables = allowed_executables
+        self._settings_store = settings_store
+
+    @classmethod
+    def serving(
+        cls,
+        bus: object,
+        host_name: str,
+        work_root: Path | None,
+        *,
+        allowed_owners: tuple[str, ...],
+        allowed_executables: tuple[str, ...],
+    ) -> HandlerLabWorkUnitEffect:
+        """The handler of a serve process: its runner holds the record limit of
+        the producer that was really opened on ``bus``."""
+        return cls(
+            host_name,
+            LocalShellLabWorkExecutor(work_root, ceiling=cls.producer_ceiling(bus)),
+            allowed_owners=frozenset(allowed_owners),
+            allowed_executables=frozenset(allowed_executables),
+        )
+
+    @staticmethod
+    def producer_ceiling(bus: object) -> ModelProducerCeiling | None:
+        """The opened bus's own record limit; in memory has none; None: unread."""
+        if isinstance(bus, EventBusInmemory):
+            return ModelProducerCeiling(max_request_size=None)
+        size = getattr(getattr(bus, "config", None), "max_request_size", None)
+        if not isinstance(size, int):
+            return None
+        return ModelProducerCeiling(max_request_size=size)
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -98,11 +258,106 @@ class HandlerLabWorkUnitEffect:
     def host_name(self) -> str:
         return self._host
 
+    @staticmethod
+    def unit_environment(
+        request: ModelLabWorkUnitRequest, uv_python_install_dir: str
+    ) -> dict[str, str]:
+        """Host-owned values applied after the command's environment assignments."""
+        if not uv_python_install_dir.strip():
+            raise ValueError("uv_python_install_dir must name a directory")
+        # HOME can be temporary. Resolve the account's path, including any
+        # shared uv directory reached through a symlink, before starting the unit.
+        home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        return {
+            "UV_PYTHON_INSTALL_DIR": str((home / uv_python_install_dir).resolve()),
+            "LAB_WORK_UNIT_ID": request.work_unit_id,
+            "LAB_WORK_SHA": request.commit_sha,
+            "LAB_WORK_REPO": request.repo,
+            "LAB_WORK_LANE": request.lane,
+        }
+
     async def handle(self, request: ModelLabWorkUnitRequest) -> ModelLabWorkUnitReceipt:
         refusal = self.refusal(request)
         if refusal is not None:
             return refusal
-        return await asyncio.to_thread(self._runner.run, request, self._host)
+        if not self._is_test_run(request):
+            return await asyncio.to_thread(self._runner.run, request, self._host)
+        budget = await self._stored_budget()
+        if budget is None:
+            receipt = await asyncio.to_thread(self._runner.run, request, self._host)
+            detail = "; ".join(
+                part
+                for part in (receipt.detail, "file-entry budget not stored")
+                if part
+            )
+            return receipt.model_copy(update={"detail": detail})
+        return await asyncio.to_thread(
+            self._runner.run, request, self._host, file_entry_budget=budget
+        )
+
+    @staticmethod
+    def stop_unit(process: subprocess.Popen[bytes], work_unit_id: str) -> None:
+        """End every process of a unit that reached a limit, before its folder is
+        removed (OMN-28657).
+
+        The process group gets SIGTERM first: a lane guard in it stops its own
+        scope and writes its end line to the log. What is left after the
+        contract's grace is killed.
+        """
+        stop = load_time_limit_stop()
+        marker = f"LAB_WORK_UNIT_ID={work_unit_id}".encode()
+        # Read while the parents are alive; the group id is the unit's until reaped.
+        live = _unit_processes(marker, {}, group=process.pid)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGTERM)
+        _send(
+            [pid for pid, (_, pgrp) in live.items() if pgrp != process.pid],
+            signal.SIGTERM,
+        )
+        known = {pid: start for pid, (start, _) in live.items()}
+        kill_at = time.monotonic() + stop.grace_seconds
+        give_up_at = kill_at + stop.grace_seconds
+        while time.monotonic() < give_up_at:
+            exited = process.poll() is not None
+            live = _unit_processes(marker, known)
+            if exited and not live:
+                break
+            known.update({pid: start for pid, (start, _) in live.items()})
+            if time.monotonic() >= kill_at:
+                _send(list(live), signal.SIGKILL)
+                process.kill()
+            time.sleep(stop.poll_seconds)
+        else:
+            logger.warning(
+                "lab work unit %s: processes still running after SIGKILL: %s",
+                work_unit_id,
+                sorted(live),
+            )
+        # Without /proc the group is all that can be found.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+
+    @staticmethod
+    def _is_test_run(request: ModelLabWorkUnitRequest) -> bool:
+        return request.kind == "test" or any(
+            PurePosixPath(word).name == "pytest" for word in request.argv
+        )
+
+    async def _stored_budget(self) -> int | None:
+        try:
+            setting = load_test_run_config().file_entry_budget_setting
+            secret = await self._settings_store.read(setting.folder, setting.key)
+        except Exception as exc:
+            logger.warning("file-entry budget not read: %s", type(exc).__name__)
+            return None
+        if secret is None:
+            return None
+        try:
+            value = int(secret.get_secret_value().strip())
+        except ValueError:
+            return None
+        return value if value > 0 else None
 
     def refusal(
         self, request: ModelLabWorkUnitRequest
@@ -132,7 +387,12 @@ class HandlerLabWorkUnitEffect:
         if not reason:
             return None
         logger.warning("lab work unit %s refused: %s", request.work_unit_id, reason)
-        return ModelLabWorkUnitReceipt(
+        detail = f"{reason}; nothing was fetched or run"
+        asked = request.receipt_output_bytes
+        if asked is not None:
+            # A refusal is answered as one, never as a failure to build it.
+            detail = self.bounded_detail(detail)
+        refused = ModelLabWorkUnitReceipt(
             work_unit_id=request.work_unit_id,
             target_host=request.target_host,
             host=self._host,
@@ -141,8 +401,225 @@ class HandlerLabWorkUnitEffect:
             lane=request.lane,
             kind=request.kind,
             status=EnumLabWorkUnitStatus.REFUSED,
-            detail=f"{reason}; nothing was fetched or run",
+            detail=detail,
         )
+        return self.not_started(refused, asked)
+
+    @staticmethod
+    def cut(request: ModelLabWorkOutputCutRequest) -> ModelLabWorkOutputCut:
+        """The slice of a log window that is sent, and its counts."""
+        window = request.window
+        lead = request.lead
+        source_size = request.source_size
+
+        start = lead
+
+        # Only move forward if start falls inside a valid UTF-8 character
+        # that begins before start.
+        if start > 0:
+            for i in range(start - 1, max(start - 4, -1), -1):
+                byte = window[i]
+                if byte < 0x80:
+                    break
+                if byte >= 0xC0:
+                    if byte >= 0xF0:
+                        char_len = 4
+                    elif byte >= 0xE0:
+                        char_len = 3
+                    else:
+                        char_len = 2
+                    char_end = i + char_len
+                    # Only a complete, strictly decodable character moves the
+                    # start: a lone or cut-off lead byte stays and is escaped.
+                    whole = window[i:char_end].decode("utf-8", errors="ignore")
+                    if char_end > start and len(whole.encode("utf-8")) == char_len:
+                        start = char_end
+                    break
+
+        slice_bytes = window[start:]
+        sent_source_bytes = len(window) - start
+        omitted_source_bytes = source_size - sent_source_bytes
+
+        try:
+            output = slice_bytes.decode("utf-8")
+            representation = "utf-8"
+        except UnicodeDecodeError:
+            output = slice_bytes.decode("utf-8", errors="backslashreplace")
+            representation = "utf-8+escaped"
+
+        return ModelLabWorkOutputCut(
+            output=output,
+            sent_source_bytes=sent_source_bytes,
+            omitted_source_bytes=omitted_source_bytes,
+            representation=representation,
+        )
+
+    @classmethod
+    def build_output(
+        cls, request: ModelLabWorkReceiptOutputRequest
+    ) -> ModelLabWorkUnitReceipt:
+        """The receipt of a unit the runner ran or could not run, with the
+        output its request is answered with."""
+        log, asked = request.log, request.requested_bytes
+        if asked is not None and not request.started:
+            # No log of this unit exists yet: one at this path is an earlier run's.
+            return cls.not_started(request.receipt, asked)
+        log_path = str(log) if log.exists() else ""
+        if asked is None:
+            return _rebuilt(request.receipt, log_path=log_path, output_tail=_tail(log))
+        return cls._with_end(request.receipt, log, log_path, asked, request.ceiling)
+
+    @classmethod
+    def not_started(
+        cls, receipt: ModelLabWorkUnitReceipt, requested_bytes: int | None
+    ) -> ModelLabWorkUnitReceipt:
+        """``receipt`` of a unit whose process never started: with facts that say
+        so for a request that named a byte count."""
+        if requested_bytes is None:
+            return receipt
+        return _rebuilt(
+            receipt,
+            output_facts=ModelLabWorkOutputFacts(
+                execution=EnumLabWorkExecution.NOT_STARTED
+            ),
+        )
+
+    @staticmethod
+    def next_count(count: int, used: int, base: int, budget: int) -> int:
+        """The source bytes to try after ``count`` of them made a record of
+        ``used`` bytes, over ``budget``; ``base`` of those are not output."""
+        room = budget - base
+        if room <= 0:
+            return 0
+        return room * count // (used - base)
+
+    @staticmethod
+    def lowered_note(
+        asked: int, given: int, ceiling: ModelProducerCeiling | None
+    ) -> str:
+        """What a receipt says when it gives less than the count that was named."""
+        why = (
+            "the producer's record limit could not be read"
+            if ceiling is None
+            else "the receipt must fit the producer's record limit"
+        )
+        return f"receipt_output_bytes {asked} lowered to {given}: {why}"
+
+    @staticmethod
+    def bounded_detail(detail: str) -> str:
+        """``detail`` cut to the receipt's own length for that field, saying so."""
+        limit: int = next(
+            item.max_length
+            for item in ModelLabWorkUnitReceipt.model_fields["detail"].metadata
+            if hasattr(item, "max_length")
+        )
+        if len(detail) <= limit:
+            return detail
+        return detail[: limit - len(_SHORTENED)] + _SHORTENED
+
+    @classmethod
+    def unanswered(
+        cls, request: ModelLabWorkUnitRequest, detail: str
+    ) -> ModelLabWorkUnitReceipt:
+        """The receipt a caller builds when no receipt of the unit can be read:
+        whether its process started is unknown."""
+        facts = None
+        if request.receipt_output_bytes is not None:
+            facts = ModelLabWorkOutputFacts(execution=EnumLabWorkExecution.UNKNOWN)
+        return ModelLabWorkUnitReceipt(
+            work_unit_id=request.work_unit_id,
+            target_host=request.target_host,
+            host="",
+            repo=request.repo,
+            commit_sha=request.commit_sha,
+            lane=request.lane,
+            kind=request.kind,
+            status=EnumLabWorkUnitStatus.INFRA_ERROR,
+            detail=detail[:2000],
+            output_facts=facts,
+        )
+
+    @classmethod
+    def _with_end(
+        cls,
+        receipt: ModelLabWorkUnitReceipt,
+        log: Path,
+        log_path: str,
+        asked: int,
+        ceiling: ModelProducerCeiling | None,
+    ) -> ModelLabWorkUnitReceipt:
+        """A started unit's receipt with the end of its output and the counts. A
+        log that cannot be read whole from the sized window gives no counts."""
+        unread = _rebuilt(
+            receipt,
+            log_path=log_path,
+            output_facts=ModelLabWorkOutputFacts(
+                execution=EnumLabWorkExecution.STARTED
+            ),
+        )
+        size = _size(log)
+        if size is None:
+            return unread
+        wanted = min(asked, size)
+        # One half of the record is for the receipt; the other half stays for the
+        # envelope, the key and the headers. A source byte is never shorter on
+        # the wire, so no more than the budget is ever read.
+        budget: int | None = None
+        count = 0
+        if ceiling is not None:
+            if ceiling.max_request_size is None:
+                count = wanted
+            else:
+                budget = ceiling.max_request_size // 2
+                count = min(wanted, budget)
+        offset = size - count
+        lead = min(_LEAD_BYTES, offset)
+        try:
+            with log.open("rb") as handle:
+                handle.seek(offset - lead)
+                window = handle.read(count + lead)
+        except OSError:
+            return unread
+        if len(window) != count + lead:  # shrunk after sizing: claim nothing
+            return unread
+
+        def answer(given: int) -> ModelLabWorkUnitReceipt:
+            before = min(_LEAD_BYTES, size - given)
+            cut = cls.cut(
+                ModelLabWorkOutputCutRequest(
+                    window=window[len(window) - given - before :],
+                    lead=before,
+                    source_size=size,
+                )
+            )
+            detail = receipt.detail
+            if given < wanted:
+                note = cls.lowered_note(asked, given, ceiling)
+                detail = cls.bounded_detail(
+                    "; ".join(part for part in (note, detail) if part)
+                )
+            return _rebuilt(
+                receipt,
+                log_path=log_path,
+                detail=detail,
+                output_tail=cut.output,
+                output_facts=ModelLabWorkOutputFacts(
+                    execution=EnumLabWorkExecution.STARTED,
+                    source_bytes=size,
+                    sent_source_bytes=cut.sent_source_bytes,
+                    omitted_source_bytes=cut.omitted_source_bytes,
+                    representation=cut.representation,
+                ),
+            )
+
+        built = answer(count)
+        if budget is None or count == 0 or _wire_size(built) <= budget:
+            return built
+        base = _wire_size(answer(0))
+        while count and _wire_size(built) > budget:
+            count = cls.next_count(count, _wire_size(built), base, budget)
+            built = answer(count)
+        return built
 
 
 __all__ = [

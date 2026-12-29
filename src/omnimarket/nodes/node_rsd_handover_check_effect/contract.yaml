@@ -10,11 +10,26 @@ description: >
   runs side by side, within one time limit, the part of CI that returned most changes: the
   contract's static checks, the contract's criteria against the live ticket (node_dod_verify's
   criteria-drift judge), the hooks and commands only CI runs, the tests of the evidence items the
-  change adds, the tests the CI selector runs for every change, the changed tests and the tests that
+  change adds, the tests the CI selector runs for every change, the tests listed for a changed path (the handler
+  routing test for a changed node contract), the changed tests and the tests that
   name a changed file. CI runs the rest of its selection. A red the base shows too is not counted.
   An added evidence item whose pytest run also passes on the merge base with the change's test files
   is NOT-READY.
+  A contract that delivers less than the job was given is NOT-READY, with the missing labels named;
+  a label delivered beyond the given list is named in a note, with the job that holds it where the
+  same answer shows one, and never stops. The job's lane name, set by its launcher, picks its newest
+  CLAIM on the ticket among the rows read once from the work ledger query node; the list and the
+  parent lane come from that stored row, and the parent's later approval replaces the list whole.
+  No file is read. An unread list is noted and changes no verdict.
+  A given label that delivers lacks does not stop when this contract names it in a well-formed
+  delivered_by entry for another change; the READY line then names that change and nothing about
+  its state, which the closing gate reads. An entry naming this change's own pull request (the --pr
+  option, else the pr= cell of the CLAIM) does not count; with that number or the origin unread the
+  label is not judged. Labels compare in the closing gate's spelling, and a delivers list that
+  is malformed or names a label twice is not judged.
   A missing contract, a refused command and the time limit are CANNOT-CHECK, never READY.
+  Apart from the hand-over, its handler_rsd_first_look_record command records the first look at a
+  complete contract; the hand-over does not call it.
 input_model:
   name: ModelRsdHandoverCheckRequest
   module: omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check
@@ -36,6 +51,20 @@ handler_routing:
       event_model:
         name: ModelRsdHandoverCheckRequest
         module: omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check
+    - operation: read_recorded_contract
+      handler:
+        name: HandlerRsdRecordedContractRead
+        module: omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_recorded_contract_read
+      event_model:
+        name: ModelRsdRecordedContractRequest
+        module: omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_recorded_contract_read
+    - operation: record_first_look
+      handler:
+        name: HandlerRsdFirstLookRecord
+        module: omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_first_look_record
+      event_model:
+        name: ModelFirstLookCall
+        module: omnimarket.models.model_rsd_first_look
 # The job runs this check in its own worktree on its own host: direct invocation, no bus topics.
 descriptor:
   node_archetype: effect
@@ -56,6 +85,9 @@ metadata:
 # The settings of the check. A settings-store row of this node's overlay, read from the process's
 # declared settings store, replaces any of them (a repository named there is replaced whole).
 #
+#   job_record           the environment names under which a launcher tells a job its lane name and host;
+#                        the request's job_record carries what they hold. The stored rows are read over
+#                        ticket_bus_lane within ticket_read_timeout_s.
 #   time_limit_s         one whole check. Measured on 2026-12-23 over 24 changes: median 3.9 minutes, one
 #                        at 9.6 on a host with two jobs per processor. A job's longest command is
 #                        ten minutes, so the limit stays under it and the check always answers.
@@ -67,7 +99,8 @@ metadata:
 #   ticket_bus_lane      the bus lane of the ticket node that reads the live ticket for criteria drift.
 #   ticket_read_timeout_s  seconds one such read may wait, within the check's time limit.
 #   repositories         per public repository, the hooks of the stage no commit runs, the checks CI runs as
-#                        commands, and the tests run for every change. Listed are the ones that
+#                        commands, the tests run for every change, and the tests run for a change that
+#                        touches a listed path. Listed are the ones that
 #                        named a fault in the changes returned after a hand-over.
 handover_check:
   time_limit_s: 540
@@ -78,6 +111,9 @@ handover_check:
   heavy_test_seconds: 60
   ticket_bus_lane: dev
   ticket_read_timeout_s: 90
+  job_record:
+    lane_env: ONEX_LANE
+    host_env: ONEX_LEDGER_HOST_NAME
   repositories:
     omnimarket:
       hook_stage: manual
@@ -105,6 +141,11 @@ handover_check:
           - "--scan-freestanding"
       tests:
         - tests/unit/scripts/test_application_relation_inventory.py::test_checked_in_inventory_is_source_derived_and_current
+      tests_on_change:
+        - changed_globs:
+            - src/omnimarket/nodes/*/contract.yaml
+          tests:
+            - tests/test_handler_routing_boot_resolvable.py
       pytest_args:
         - "--no-cov"
         - "-m"
@@ -120,3 +161,9 @@ handover_check:
         - "--no-cov"
         - "-m"
         - not kafka
+# The first look at a complete contract (OMN-28620): where its records lie under the DoD evidence
+# home, and the two node commands it asks.
+first_look:
+  store_folder: rsd_binding_first_look
+  rule_command: omnimarket.nodes.node_dod_evidence_binds_check_compute
+  early_check_command: omnimarket.nodes.node_rsd_early_check_compute.handlers.handler_rsd_first_look

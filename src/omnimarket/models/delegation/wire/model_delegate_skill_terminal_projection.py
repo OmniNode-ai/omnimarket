@@ -347,7 +347,7 @@ class ModelDelegationEventProjectionRow(BaseModel):
     delegated_to: str
     model_name: str
     delegated_by: str
-    quality_gate_passed: bool
+    quality_gate_passed: bool | None
     quality_gates_checked: tuple[str, ...]
     quality_gates_failed: tuple[str, ...]
     quality_gate_detail: str
