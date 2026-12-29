@@ -16,6 +16,10 @@ context:
   # reader that wrote none of it: AC1, AC2 and AC3 are accepted. Follow-ups, not refusals: no loop test fails when the
   # reducer contract misnames its codec module, when the stored settings of the run search or of the test effect are
   # never read, or when a part with an unproven check counts as holding.
+  # Read at e4c8478d4a42c350dd84546ad6343439547d56e1 by a reader that wrote none of the change: AC1, AC2 and AC3 are
+  # accepted. The criteria's cases fail on the parent head 875c937cd76d775f7d525fb5451b0a7d9ab1de73 as the criteria say.
+  # Follow-ups, not refusals: no loop test fails when a change to the open-run list drops the search position, or when
+  # a failed delegation reply loses its arrival time; no node reads the task and verdict events. AC4 is open.
   ac_binding_provenance:
     dod-omn28637-lost-first-index-entry:
       - label: AC1
@@ -23,24 +27,56 @@ context:
         proposed_by: "lane=q-rsd-loopkeep-1800"
         accepted_by: "lane=q-rsd-loopkeepreader-2255"
         accepted_at: "2026-12-28T00:36:20Z"
+      - label: AC1
+        criterion_hash: "4bf65da838b639807facec7cc4da09307c3d82f7de914d7d852c5205086a5274"
+        proposed_by: "lane=q-rsd-loopkeep-1800"
+        accepted_by: "lane=q-rsd-loopwirereader-0015"
+        accepted_at: "2026-12-29T01:06:59Z"
     dod-omn28637-two-paths-into-one-part:
       - label: AC2
         criterion_hash: "8704515b9d0845c5a1eee798cbe388d29603cc9cb15471feae3bab6281dba5e6"
         proposed_by: "lane=q-rsd-loopkeep-1800"
         accepted_by: "lane=q-rsd-loopkeepreader-2255"
         accepted_at: "2026-12-28T00:36:20Z"
+      - label: AC2
+        criterion_hash: "8704515b9d0845c5a1eee798cbe388d29603cc9cb15471feae3bab6281dba5e6"
+        proposed_by: "lane=q-rsd-loopkeep-1800"
+        accepted_by: "lane=q-rsd-loopwirereader-0015"
+        accepted_at: "2026-12-29T01:06:59Z"
     dod-omn28637-own-deadline-per-call:
       - label: AC3
         criterion_hash: "f49f1c5672af76d81bf8a083ca21f05e558d3ba69bd6015d8d718789b2bddcd3"
         proposed_by: "lane=q-rsd-loopkeep-1800"
         accepted_by: "lane=q-rsd-loopkeepreader-2255"
         accepted_at: "2026-12-28T00:36:20Z"
+      - label: AC3
+        criterion_hash: "f49f1c5672af76d81bf8a083ca21f05e558d3ba69bd6015d8d718789b2bddcd3"
+        proposed_by: "lane=q-rsd-loopkeep-1800"
+        accepted_by: "lane=q-rsd-loopwirereader-0015"
+        accepted_at: "2026-12-29T01:06:59Z"
     dod-omn28637-level-check-orders-parts:
       - label: AC2
         criterion_hash: "8704515b9d0845c5a1eee798cbe388d29603cc9cb15471feae3bab6281dba5e6"
         proposed_by: "lane=q-rsd-loopjoin-0130"
         accepted_by: "lane=q-rsd-loopmovereader2-0415"
         accepted_at: "2026-12-28T05:22:00Z"
+      - label: AC2
+        criterion_hash: "8704515b9d0845c5a1eee798cbe388d29603cc9cb15471feae3bab6281dba5e6"
+        proposed_by: "lane=q-rsd-loopjoin-0130"
+        accepted_by: "lane=q-rsd-loopwirereader-0015"
+        accepted_at: "2026-12-29T01:06:59Z"
+    dod-omn28637-call-time-without-the-send-receipt:
+      - label: AC3
+        criterion_hash: "f49f1c5672af76d81bf8a083ca21f05e558d3ba69bd6015d8d718789b2bddcd3"
+        proposed_by: "lane=q-rsd-loopcalls-1845"
+        accepted_by: "lane=q-rsd-loopwirereader-0015"
+        accepted_at: "2026-12-29T01:06:59Z"
+    dod-omn28637-loop-events-reach-their-consumers:
+      - label: AC1
+        criterion_hash: "4bf65da838b639807facec7cc4da09307c3d82f7de914d7d852c5205086a5274"
+        proposed_by: "lane=q-rsd-loopwire-2140"
+        accepted_by: "lane=q-rsd-loopwirereader-0015"
+        accepted_at: "2026-12-29T01:06:59Z"
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: true
