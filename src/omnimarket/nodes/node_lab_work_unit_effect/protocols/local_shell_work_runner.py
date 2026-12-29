@@ -57,6 +57,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_output imp
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     EnumLabWorkUnitStatus,
+    ModelLabWorkLaneCensusSettings,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
     split_env_prefix,
@@ -72,19 +73,20 @@ class _TestRunBudgetSetting(BaseModel):
     key: str
 
 
-class _TestRunConfig(BaseModel):
+class LabTestRunConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
     uv_python_install_dir: str
     pytest_addopts: str
     file_entry_budget_setting: _TestRunBudgetSetting
     budget_poll_seconds: float
     budget_exceeded_reason: str
+    lane_census: ModelLabWorkLaneCensusSettings
 
 
-def load_test_run_config() -> _TestRunConfig:
+def load_test_run_config() -> LabTestRunConfig:
     contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
     data = yaml.safe_load(contract.read_text(encoding="utf-8"))
-    return _TestRunConfig.model_validate(data["test_run"])
+    return LabTestRunConfig.model_validate(data["test_run"])
 
 
 class ProtocolLabWorkRunner(Protocol):
@@ -566,14 +568,9 @@ class LocalShellLabWorkExecutor:
             env.update(unit_env)
             test_run = load_test_run_config()
             tmp_dir.mkdir(parents=True, exist_ok=True)
-            # pytest reads its own temp root before TMPDIR.
-            env["TMPDIR"] = env["PYTEST_DEBUG_TEMPROOT"] = str(tmp_dir)
-            env["PYTEST_ADDOPTS"] = (
-                f"{env.get('PYTEST_ADDOPTS', '')} {test_run.pytest_addopts}".strip()
-            )
             env.update(
                 HandlerLabWorkUnitEffect.unit_environment(
-                    request, test_run.uv_python_install_dir
+                    request, env, unit_env, test_run, tmp_dir
                 )
             )
             if request.code_draft is not None:
