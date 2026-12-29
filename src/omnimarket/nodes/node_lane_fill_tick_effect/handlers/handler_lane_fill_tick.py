@@ -30,7 +30,6 @@ from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill imp
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneBoundSource,
     EnumLaneFillRefusal,
-    ModelLaneFillRefusal,
     ModelLaneFillTickRequest,
     ModelLaneFillTickResult,
     ModelPreviousPass,
@@ -188,20 +187,18 @@ class HandlerLaneFillTick:
             kind: EnumLaneFillRefusal,
             detail: str,
             *,
-            ceiling: int = 0,
+            ceiling: int | None = None,
             running: int = 0,
         ) -> ModelLaneFillTickResult:
-            return ModelLaneFillTickResult(
+            return ModelLaneFillTickResult.refused_pass(
+                kind,
+                detail,
+                dry_run=request.dry_run,
                 min_lanes=min_lanes,
                 floor_source=floor_source,
                 ceiling_source=ceiling_source,
                 ceiling=ceiling,
                 running=running,
-                room=0,
-                leased=0,
-                placed=0,
-                pending=0,
-                refusal=ModelLaneFillRefusal(kind=kind, detail=detail),
                 # A refused pass places nothing, so every waiting P0 line is left with the pass's own refusal.
                 p0_unplaced=tuple(
                     _left(lane, f"{kind.value}: {detail}") for lane in self._read_p0()
@@ -369,7 +366,7 @@ class HandlerLaneFillTick:
         self, result: ModelLaneFillTickResult, request: ModelLaneFillTickRequest
     ) -> ModelLaneFillTickResult:
         """A pass refused after it read the count still counts toward the floor alarm; it derives nothing."""
-        if result.refusal is None or request.dry_run:
+        if result.refusal is None or result.ceiling is None or request.dry_run:
             return result
         floor = self._keep_floor(
             ModelFloorBackfillRequest(

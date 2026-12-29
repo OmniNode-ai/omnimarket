@@ -33,6 +33,11 @@ handler_routing:
         module: omnimarket.nodes.node_hourly_tick_effect.handlers.handler_hourly_tick
       input_model: omnimarket.nodes.node_hourly_tick_effect.models.model_hourly_tick.ModelHourlyTickRequest
       output_model: omnimarket.nodes.node_hourly_tick_effect.models.model_hourly_tick.ModelHourlyTickResult
+# OMN-20867: a reading the tick cannot take is sent to the decision compute's command topic, and the repair line it
+# answers is loaded into the lane queue with the queue's own queue-load verb (handlers/unread_queue.py).
+unread_repair:
+  decision_package: omnimarket.nodes.node_hourly_tick_decision_compute
+  command_timeout_seconds: 300
 event_bus:
   subscribe_topics: [onex.cmd.omnimarket.hourly-tick.v1]
   publish_topics: [onex.evt.omnimarket.hourly-tick-completed.v1]
@@ -42,7 +47,7 @@ descriptor:
   node_archetype: effect
   purity: effectful
   idempotent: false
-  side_effects: [comment listing through the ticket command, checkpoint append, sweep pointer rotation, prepared snapshot write, fire result write]
+  side_effects: [comment listing through the ticket command, checkpoint append, sweep pointer rotation, prepared snapshot write, fire result write, lane queue line for an unread reading]
 env_dependencies:
   OMNI_HOME:
     required: true

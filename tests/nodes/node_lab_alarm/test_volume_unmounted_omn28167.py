@@ -9,6 +9,7 @@ reads as healthy unless the mount table is compared with the mounts.
 from __future__ import annotations
 
 import errno
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -37,8 +38,9 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import ModelAppendOut
 pytestmark = pytest.mark.unit
 
 GIB = 1024**3
-# Taken at import, before any fixture replaces the reader.
-REAL_FSTAB = handler_lab_disk_watermark._fstab
+# Taken at import, before any fixture replaces the reader. The merge base has no reader; an empty one stands in there, so
+# the tests fail on the missing alarm and not at import.
+REAL_FSTAB: Callable[[], str] = getattr(handler_lab_disk_watermark, "_fstab", str)
 
 
 @pytest.fixture(autouse=True)
@@ -84,6 +86,7 @@ def _run(
         handler_lab_disk_watermark,
         "_fstab",
         REAL_FSTAB if fstab is None else lambda: fstab,
+        raising=False,
     )
     overlay = home / "overlay.yaml"
     overlay.write_text(
