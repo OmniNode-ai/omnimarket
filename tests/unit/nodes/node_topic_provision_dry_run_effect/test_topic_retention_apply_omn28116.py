@@ -35,7 +35,6 @@ from omnimarket.nodes.node_topic_provision_dry_run_effect.handlers import (
 )
 from omnimarket.nodes.node_topic_provision_dry_run_effect.handlers.handler_writer_topic_apply import (
     HandlerWriterTopicApply,
-    TopicRetentionApplyError,
 )
 from omnimarket.nodes.node_topic_provision_dry_run_effect.models.model_topic_provision_dry_run_request import (
     ModelTopicProvisionDryRunRequest,
@@ -160,7 +159,7 @@ async def _apply(broker: FakeBroker, *roots: str) -> Any:
         rule=ModelTopicProvisionRule(mode=EnumTopicProvisionMode.ALL),
     )
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(apply_module, "admin_client", broker.open)
+        patch.setattr(apply_module, "admin_client", broker.open, raising=False)
         return await HandlerWriterTopicApply(broker, broker).handle(request)
 
 
@@ -259,7 +258,7 @@ async def test_a_write_that_cannot_be_made_safely_raises_and_names_the_topic(
 ) -> None:
     broker = FakeBroker({CAPTURE_TOPIC: {}}, **kwargs)
 
-    with pytest.raises(TopicRetentionApplyError, match=cause) as raised:
+    with pytest.raises(apply_module.TopicRetentionApplyError, match=cause) as raised:
         await _apply(broker)
 
     assert CAPTURE_TOPIC in str(raised.value)
@@ -271,7 +270,7 @@ async def test_an_override_whose_value_is_hidden_stops_the_write() -> None:
         {CAPTURE_TOPIC: {"retention.ms": "1"}}, sensitive=("retention.ms",)
     )
 
-    with pytest.raises(TopicRetentionApplyError, match="hidden"):
+    with pytest.raises(apply_module.TopicRetentionApplyError, match="hidden"):
         await _apply(broker)
 
     assert broker.altered == []
@@ -282,7 +281,7 @@ async def test_one_refused_topic_does_not_stop_the_others(tmp_path: Path) -> Non
         {CAPTURE_TOPIC: {}, OTHER_TOPIC: {}}, refuse_alter=(CAPTURE_TOPIC,)
     )
 
-    with pytest.raises(TopicRetentionApplyError):
+    with pytest.raises(apply_module.TopicRetentionApplyError):
         await _apply(broker, _declaring_root(tmp_path, "a", OTHER_TOPIC, "2000000000"))
 
     assert broker.topics[OTHER_TOPIC] == {"retention.bytes": "2000000000"}
@@ -312,7 +311,7 @@ async def test_the_real_creator_names_the_broker_the_apply_connects_to() -> None
     )
     creator = AiokafkaBrokerTopicCreator("lane.invalid:9092")
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(apply_module, "admin_client", broker.open)
+        patch.setattr(apply_module, "admin_client", broker.open, raising=False)
         await HandlerWriterTopicApply(broker, creator).handle(request)
 
     assert broker.connected_to == ["lane.invalid:9092"]
