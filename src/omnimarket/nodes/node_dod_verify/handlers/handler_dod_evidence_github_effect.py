@@ -54,8 +54,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
-from typing import Final
+import sys
+from typing import Any, Final
 from uuid import uuid4
 
 from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
@@ -111,7 +113,7 @@ from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import 
     ModelRepoEvidenceCheckRun,
     ModelTicketMergedPr,
 )
-from omnimarket.nodes.node_dod_verify.services import merged_pr_facts
+from omnimarket.nodes.node_dod_verify.services import local_gh_reads, merged_pr_facts
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import clamp_to_budget
 from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
     REPO_EVIDENCE_CHECK_NAME,
@@ -539,6 +541,65 @@ def _exact_ticket_token_candidates(
     return matches
 
 
+class _GatewayBackedSource(DodEvidenceLocalSource):
+    """The local read source, with this node's gateway reads behind it (OMN-25856)."""
+
+    def __init__(self, reads: HandlerDodEvidenceGithubEffect) -> None:
+        super().__init__()
+        self._reads = reads
+
+    def file_at(self, repo: str, sha: str, path: str) -> bytes | None:
+        data = super().file_at(repo, sha, path)
+        if data is not None:
+            return data
+        # The gateway takes a full commit id as a commit, anything else as a branch.
+        is_commit = re.fullmatch(r"[0-9a-f]{40}", sha) is not None
+        result = self._reads.gateway_repo_file(
+            repo, sha, path, branch=None if is_commit else sha
+        )
+        if isinstance(result, str):
+            logger.warning("repo_file %s unread: %s", repo, result)
+            return None
+        return None if result.text is None else result.text.encode("utf-8")
+
+    def pr_view(self, repo: str, number: int) -> dict[str, Any] | None:
+        """The gateway's head, base and merge facts: the local record of a
+        merged PR the watcher dropped holds no head."""
+        result = self._reads.gateway_merged_pr(repo, number)
+        if isinstance(result, str):
+            logger.warning("merged_pr %s#%d unread: %s", repo, number, result)
+            return None
+        view: dict[str, Any] = {
+            "state": "MERGED" if result.merged else result.state.upper(),
+            "mergedAt": result.merged_at,
+            "headRefName": result.head_ref,
+            "baseRefName": result.base_ref,
+            "headRefOid": result.head_sha,
+        }
+        # An unmerged PR's ``merge_commit_sha`` is GitHub's test merge.
+        sha = result.merge_commit_sha if result.merged else None
+        if result.merged and sha is None:
+            sha = self.squash_commit(repo, number, result.base_ref)
+        if sha:
+            view["mergeCommit"] = {"oid": sha}
+        return view
+
+
+def gh_shim_main(argv: list[str] | None = None) -> int:
+    """The check's ``gh`` stand-in: print the answer, else run the real ``gh``."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    text = HandlerDodEvidenceGithubEffect().gh_read(args)
+    if text is None:
+        return local_gh_reads.main(args)
+    sys.stdout.buffer.write(
+        text
+        if isinstance(text, bytes)
+        else text.encode("utf-8", errors="surrogateescape")
+    )
+    sys.stdout.buffer.flush()
+    return 0
+
+
 class HandlerDodEvidenceGithubEffect(TicketLookup):
     """EFFECT: live ``gh`` CLI lookups for dod_verify's evidence collection.
 
@@ -627,6 +688,14 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
         if result.truncated:
             return f"{repo}@{sha[:12]}: more than {MAX_LIST_LIMIT} check runs"
         return result
+
+    def gh_read(self, argv: list[str]) -> str | bytes | None:
+        """OMN-25856: what one ``gh`` read of a command check prints, from the
+        local sources and then the gateway; ``None`` when neither holds it."""
+        text = local_gh_reads.answer(argv, self._local)
+        if text is not None:
+            return text
+        return local_gh_reads.answer(argv, _GatewayBackedSource(self))
 
     @property
     def local_source(self) -> DodEvidenceLocalSource:

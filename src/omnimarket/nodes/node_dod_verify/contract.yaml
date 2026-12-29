@@ -55,6 +55,13 @@ handler_routing:
         name: ModelPrMergedEvent
         module: omnimarket.events.github
 
+# OMN-25856: a command check's ``gh`` read is answered from the clone and the PR watcher
+# state, then through node_github_repo_gateway_effect (repo_file, merged_pr).
+gh_read:
+  handler:
+    module: omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effect
+    class: HandlerDodEvidenceGithubEffect
+
 # OMN-28460: a command check that needs one of these programs on a host that has
 # none is recorded as not run (cause tool_not_available), not failed. The names are
 # the external programs seen as the first word of a command check in the

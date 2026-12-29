@@ -11,9 +11,9 @@ failed with the guard's refusal and the closeout sweep flipped nothing.
 
 ``EvidenceCollector`` puts this shim first on the PATH of a command check that
 runs ``gh``. The shim answers the two read shapes above from the canonical clone
-and the PR watcher's state (``DodEvidenceLocalSource``) and hands every other
-invocation, and every field the local sources cannot hold, to the real ``gh``,
-so a fact no local source holds keeps its old answer.
+and the PR watcher's state (``DodEvidenceLocalSource``), then through the GitHub
+gateway node (``handlers/handler_dod_evidence_github_effect``), and hands every other
+invocation, and every fact neither holds, to the real ``gh``.
 
 Supported locally:
 
@@ -54,8 +54,8 @@ REAL_GH_ENV: Final[str] = "ONEX_DOD_VERIFY_REAL_GH"
 # a check's stderr is part of its failure text.
 _ENTRY: Final[str] = (
     "import sys; "
-    "from omnimarket.nodes.node_dod_verify.services.local_gh_reads import main; "
-    "sys.exit(main())"
+    "from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effect import gh_shim_main; "
+    "sys.exit(gh_shim_main())"
 )
 _JQ_TIMEOUT_S: Final[int] = 30
 

@@ -62,6 +62,7 @@ descriptor:
   side_effects:
     - reads candidate tickets through the source the schedule overlay names
     - runs the DoD verifier
+    - reads through node_github_repo_gateway_effect what a contract check's GitHub read finds in no local source
     - moves a ticket to the overlay's done state through the ticket write node only when the flip rule passes
 
 input_subscriptions:
@@ -89,6 +90,8 @@ externally_consumed_topics:
 # the grants below stay the rows the runtime role derives from this contract's event_bus topics. The open pull requests are read through
 # node_github_repo_gateway_effect over the bus (OMN-25459): the run publishes that node's read command and reads its completed topic on
 # the same login, and those rows are the private settings repository's broker ACL scope broker_acls_ticket_closer_gateway_read_dev_runtime.
+# The Done check's GitHub reads (OMN-25856) use the same node: a check's file or PR read that neither the clone nor the watcher
+# state holds is its repo_file or merged_pr operation.
 # Where the schedule reads its settings. The overlays are found under ONEX_SKILL_OVERLAY_ROOTS or the file the env var names.
 runtime:
   schedule_overlay: {overlay_id: node_ticket_closer_scheduled_effect, file_env: ONEX_TICKET_CLOSER_SCHEDULE_OVERLAY, model: omnimarket.models.ticket_closer.model_ticket_closer.ModelTicketCloserScheduleOverlay}
