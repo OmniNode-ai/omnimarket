@@ -291,9 +291,6 @@ records:
   - record: node_factory_floor_unresolved_effect
     read_by: nodes/node_factory_floor_unresolved_effect/runtime_factory_floor_unresolved.py
     decides: no-row-yet
-  - record: node_failure_alarm_router_effect
-    read_by: nodes/node_failure_alarm_router_effect/handler.py
-    decides: no-row-yet
   - record: node_federation_edge_decision_compute
     read_by: nodes/node_federation_edge_decision_compute/overlay.py
     decides: no-row-yet
@@ -339,9 +336,6 @@ records:
   - record: node_gate_store_join_j6
     read_by: nodes/node_gate_store_effect/overlay_join_j6.py
     decides: no-row-yet
-  - record: node_gateway_batch_pull_effect
-    read_by: nodes/node_gateway_batch_pull_effect/overlay.py
-    decides: which topics a batch pull may read and how much
   - record: node_github_git_credential_effect
     read_by: nodes/node_github_git_credential_effect/handlers/handler_github_git_credential.py
     decides: no-row-yet
@@ -590,9 +584,6 @@ records:
     decides: no-row-yet
   - record: node_pr_landing_orchestrator
     read_by: nodes/node_pr_landing_orchestrator/overlay.py
-    decides: no-row-yet
-  - record: node_pr_landing_snapshot_effect
-    read_by: nodes/node_pr_landing_snapshot_effect/runtime_snapshot.py
     decides: no-row-yet
   - record: node_pr_landing_tick_orchestrator
     read_by: nodes/node_pr_landing_tick_orchestrator/handlers/tick_sources.py

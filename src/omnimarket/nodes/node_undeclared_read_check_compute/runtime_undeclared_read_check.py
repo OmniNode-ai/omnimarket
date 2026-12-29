@@ -6,6 +6,9 @@
 
 A read inside a node is also declared by that node's own contract.yaml (name and default), read under --repo-root.
 
+With --setter-ceiling it judges the overlay keys instead: every key the package reads through the settings store that no
+settable_settings row declares, counted against a ceiling that only falls. It needs no register.
+
 Exit 0: no undeclared read (or the diff adds no read at all). Exit 1: a read no overlay declares is added.
 Exit 3: the diff adds a read and the declared_settings register could not be read from the roots, so the
 check refuses to answer rather than guess. Exit 2: a usage error.
@@ -273,6 +276,96 @@ def tree_main(
     return EXIT_OK
 
 
+def _source_documents(package: Path) -> dict[str, str]:
+    """The Python source of the package, keyed by path relative to it."""
+    return {
+        path.relative_to(package).as_posix(): read_text_file(str(path))
+        for path in sorted(package.rglob("*.py"))
+    }
+
+
+def _setter_ceiling(path: str) -> int:
+    document = yaml.safe_load(read_text_file(path))
+    value = (
+        document["ceiling"]["setter_undeclared_keys"]
+        if isinstance(document, dict)
+        else None
+    )
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(
+            f"{path}: ceiling.setter_undeclared_keys must be a non-negative integer"
+        )
+    return value
+
+
+def setter_main(
+    ceiling_path: str,
+    base_ceiling_path: str | None,
+    contract_path: str,
+    package_dir: str,
+    repo_root: str,
+) -> int:
+    """Judge the overlay keys the package reads against the setter's rows and the count ceiling."""
+    contract = yaml.safe_load(read_text_file(str(Path(repo_root) / contract_path)))
+    rows = contract.get("settable_settings") if isinstance(contract, dict) else None
+    if not rows:
+        sys.stderr.write(
+            f"undeclared-read-check: UNREAD, {contract_path} holds no settable_settings\n"
+        )
+        return EXIT_UNREAD
+    sources = _source_documents(Path(repo_root) / package_dir)
+    if not sources:
+        sys.stderr.write(
+            f"undeclared-read-check: UNREAD, {package_dir} holds no Python source\n"
+        )
+        return EXIT_UNREAD
+    nodes = {
+        f"{package_dir}/nodes/{path.split('/')[1]}"
+        for path in sources
+        if path.startswith("nodes/") and path.count("/") > 1
+    }
+    handler = HandlerUndeclaredReadCheck()
+    found = handler.handle(
+        ModelUndeclaredReadCheckRequest(
+            diff_text="",
+            overlay_documents={},
+            contract_documents=load_node_contracts(repo_root, nodes),
+            source_documents=sources,
+            settable_settings=rows,
+        )
+    ).setter_undeclared
+    count = len(found)
+    ceiling = _setter_ceiling(ceiling_path)
+    if base_ceiling_path:
+        base = _setter_ceiling(base_ceiling_path)
+        if ceiling > base:
+            sys.stderr.write(
+                f"undeclared-read-check: REFUSED, the setter ceiling rose from {base} to {ceiling}; it only falls\n"
+            )
+            return EXIT_REFUSED
+    if count > ceiling:
+        for item in found:
+            sys.stderr.write(
+                f"undeclared-read-check: {package_dir}/{item.path}:{item.line} reads key {item.key} of overlay "
+                f"{item.overlay_id}: no settable_settings row declares it\n"
+            )
+        sys.stderr.write(
+            f"undeclared-read-check: REFUSED, {count} overlay key(s) are read that the settings setter does not declare, "
+            f"the ceiling is {ceiling}; add a settable_settings row in {contract_path}\n"
+        )
+        return EXIT_REFUSED
+    if count < ceiling:
+        sys.stderr.write(
+            f"undeclared-read-check: STALE, {count} setter-undeclared key(s) and the ceiling is {ceiling}; "
+            f"lower ceiling.setter_undeclared_keys to {count} (it only falls)\n"
+        )
+        return EXIT_REFUSED
+    sys.stdout.write(
+        f"undeclared-read-check: {count} setter-undeclared key(s), at the ceiling\n"
+    )
+    return EXIT_OK
+
+
 def main(
     argv: list[str] | None = None,
     register_reader: ProtocolRegisterReader | None = None,
@@ -298,6 +391,26 @@ def main(
         help="judge the whole tree against this count-ceiling yaml (ceiling.undeclared_reads) instead of a diff",
     )
     parser.add_argument(
+        "--setter-ceiling",
+        default="",
+        help="judge the overlay keys the package reads against the settings setter's rows and this count-ceiling yaml (ceiling.setter_undeclared_keys)",
+    )
+    parser.add_argument(
+        "--setter-base-ceiling",
+        default="",
+        help="the merge base's copy of --setter-ceiling; a higher ceiling than it is refused",
+    )
+    parser.add_argument(
+        "--setter-contract",
+        default="",
+        help="the settings setter's contract.yaml, relative to --repo-root",
+    )
+    parser.add_argument(
+        "--package-dir",
+        default="",
+        help="the package whose reads --setter-ceiling judges, relative to --repo-root",
+    )
+    parser.add_argument(
         "--register-from-store",
         action="store_true",
         help="read the declared_settings register through the settings store read node instead of an overlay file",
@@ -314,6 +427,16 @@ def main(
         help="the oldest --register-file export trusted, by its exported_at",
     )
     args = parser.parse_args(argv)
+    if args.setter_ceiling:
+        if not args.setter_contract or not args.package_dir:
+            parser.error("--setter-ceiling needs --setter-contract and --package-dir")
+        return setter_main(
+            args.setter_ceiling,
+            args.setter_base_ceiling,
+            args.setter_contract,
+            args.package_dir,
+            args.repo_root,
+        )
     if args.register_file is not None and not args.register_file.strip():
         # OMN-21261: an empty path is a broken setting, never a reason to read the overlay file register instead.
         return _indeterminate(

@@ -44,13 +44,28 @@ _SETTER_NODE = "node_overlay_setting_set_effect"
 _STORE_TABLE = "overlay_store"
 
 
-def declared_overlay_ids() -> tuple[str, ...]:
-    """The id of every node a set may name, each once, from the settable settings the setter's contract declares."""
-    rows = cast(
-        "list[dict[str, str]]",
+def _setter_rows() -> list[dict[str, Any]]:
+    return cast(
+        "list[dict[str, Any]]",
         load_packaged_contract_section(_SETTER_NODE, "settable_settings"),
     )
-    return tuple(dict.fromkeys(row["overlay_id"] for row in rows))
+
+
+def declared_overlay_ids() -> tuple[str, ...]:
+    """The id of every node a set may name, each once, from the settable settings the setter's contract declares.
+    A family row names no one id; see ``declared_overlay_families``."""
+    return tuple(
+        dict.fromkeys(
+            row["overlay_id"] for row in _setter_rows() if not row.get("family")
+        )
+    )
+
+
+def declared_overlay_families() -> tuple[str, ...]:
+    """The id prefix of every family row the setter's contract declares."""
+    return tuple(
+        dict.fromkeys(row["overlay_id"] for row in _setter_rows() if row.get("family"))
+    )
 
 
 class OverlayStoreWriterProcess(HandlerOverlayStoreProjectionRunner):
@@ -64,6 +79,7 @@ class OverlayStoreWriterProcess(HandlerOverlayStoreProjectionRunner):
         self._overlay_ids = (
             declared_overlay_ids() if overlay_ids is None else tuple(overlay_ids)
         )
+        self._families = declared_overlay_families() if overlay_ids is None else ()
         self._assert_every_s = float(self._contract["writer"]["assert_held_every_s"])
         # One record at a time: a renewal that read revision N must not be published after a set committed N + 1.
         self._one_at_a_time = asyncio.Lock()
@@ -119,7 +135,11 @@ class OverlayStoreWriterProcess(HandlerOverlayStoreProjectionRunner):
         if publish is None:
             raise RuntimeError("no Kafka producer available to publish")
         table, published = self._table(), 0
-        for overlay_id in self._overlay_ids:
+        overlay_ids = list(self._overlay_ids)
+        for prefix in self._families:
+            # The members of a family are whatever the table holds under its prefix.
+            overlay_ids += await table.read_ids_under(prefix)
+        for overlay_id in overlay_ids:
             async with self._one_at_a_time:
                 await self._adopt(table, overlay_id)
                 current: Mapping[str, Any] | None = await table.read_current(overlay_id)

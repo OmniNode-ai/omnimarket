@@ -52,6 +52,14 @@ class InMemoryOverlayStore:
     async def read_current(self, overlay_id: str) -> Mapping[str, JsonType] | None:
         return self._records.get(overlay_id)
 
+    async def read_ids_under(self, prefix: str) -> list[str]:
+        """The ids held that start with ``prefix`` and go on past it, sorted."""
+        return sorted(
+            overlay_id
+            for overlay_id in self._records
+            if overlay_id.startswith(prefix) and overlay_id != prefix
+        )
+
     async def read_provenance(
         self, overlay_id: str
     ) -> dict[str, ModelOverlayPathProvenance]:

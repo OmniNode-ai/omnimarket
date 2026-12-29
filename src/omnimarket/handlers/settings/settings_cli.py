@@ -99,7 +99,7 @@ def _declared() -> tuple[ModelSettableSetting, ...]:
 
 def _resolve(overlay: str, key: str) -> tuple[ModelSettableSetting, str]:
     for setting in _declared():
-        if setting.overlay_id == overlay:
+        if setting.covers(overlay):
             path = setting.resolve(key)
             if path is not None:
                 return setting, path
@@ -267,18 +267,26 @@ def list_command(ctx: click.Context, overlay: str | None) -> None:
     with _plain_failure("onex settings list", "settings_store_unreachable"):
         table = _live_table(ctx)[0]
         for setting in _declared():
-            if overlay is not None and setting.overlay_id != overlay:
+            if overlay is not None and not setting.covers(overlay):
                 continue
+            # A family row with no scope named stands for many records, like a placeholder key.
+            overlay_id = overlay or (
+                f"{setting.overlay_id}{{name}}"
+                if setting.family
+                else setting.overlay_id
+            )
             value: JsonValue | None = None
-            if "{" not in setting.path:  # a placeholder key has no one value to show
+            if (
+                "{" not in setting.path + overlay_id
+            ):  # a placeholder has no one value to show
                 value = _current(
                     table,
                     setting.path,
-                    setting.overlay_id,
+                    overlay_id,
                     whole=setting.whole_document,
                 )
             shown = UNSET if value is None else json.dumps(value)
-            rows.append(f"{setting.overlay_id}\t{setting.key}\t{shown}")
+            rows.append(f"{overlay_id}\t{setting.key}\t{shown}")
     for row in rows:
         click.echo(row)
 
@@ -626,8 +634,14 @@ def seed_command(
         )
     with _plain_failure(command, "settings_seed_failed"):
         table, wiring = _live_table(ctx)
+        # A family row is seeded only for the scope ``--overlay`` names: its members are not listed anywhere here.
         ids = sorted(
-            {s.overlay_id for s in _declared() if overlay in (None, s.overlay_id)}
+            {
+                overlay or s.overlay_id
+                for s in _declared()
+                if (overlay is None and not s.family)
+                or (overlay is not None and s.covers(overlay))
+            }
         )
         defaults = _overlay_defaults(ids, os.environ)
         kept: list[str] = []

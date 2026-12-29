@@ -42,7 +42,8 @@ def declared_document_models(path: Path = SETTABLE_CONTRACT) -> dict[str, str]:
     models: dict[str, str] = {}
     for row in contract.get("settable_settings", ()):
         model = row.get("document_model")
-        if not model:
+        # A family row names a prefix, not a record: the store reader has no list of its members.
+        if not model or row.get("family"):
             continue
         held = models.setdefault(str(row["overlay_id"]), str(model))
         if held != model:
