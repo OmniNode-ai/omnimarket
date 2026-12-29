@@ -27,6 +27,8 @@ context:
       - label: AC8
         criterion_hash: "69317e06686c3522e35800c4676f236ffeb832ccd31cdb77a465d695ab7b0c15"
         proposed_by: lane=q-busexc-omn-27505
+        accepted_by: lane=q-rd9499-1300
+        accepted_at: "2026-12-29T06:18:34Z"
 requirements:
   - id: "req-omn27505-ac7"
     statement: "a second occurrence of bus-binding-outage or bus-binding-outbox-refused emitted by the bus binding starts its repair lane through the configured runner, and records neither no-runner nor no-ticket"
