@@ -24,6 +24,9 @@ evidence_requirements:
     description: "AC1: the install canary tests pass with the delegate fixture writing to the state root named on the command line, or HOME when the flag is missing"
     command: "uv run pytest tests/test_omn19454_install_canary.py -q -p no:randomly"
   - kind: tests
+    description: "The three run checks accept only the runs that prove the criteria"
+    command: "uv run pytest tests/ci/test_canary_proof_checks_omn19454.py -q -p no:randomly"
+  - kind: tests
     description: "Kept from the earlier contract, proves none of the three criteria: both pipx install paths of the release candidate tests pass the offline pip environment"
     command: "uv run pytest tests/nodes/node_release_candidate_verify_effect/test_pipx_backend.py -q -p no:randomly"
 emergency_bypass:
@@ -40,7 +43,7 @@ dod_evidence:
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC1"]
   - id: dod-ac1-newest-nightly
-    description: "AC1: the newest scheduled run on dev succeeded and is younger than 26 hours. A failed, running or missing nightly fails this check."
+    description: "AC1: the newest scheduled run on dev succeeded and is younger than 26 hours. A failed or missing nightly fails this check. While a nightly is running, the one before it is read."
     source: manual
     checks:
       - check_type: command
@@ -75,3 +78,11 @@ dod_evidence:
           | length == 2 and all)' | grep -qx true
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC3"]
+  - id: dod-run-checks-refuse-wrong-runs
+    description: "AC1, AC2 and AC3: the three run checks above, replayed on recorded runs, accept the run that proves each criterion and refuse a wrong run, a run with one platform only, and a failed, stopped or missing nightly"
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/ci/test_canary_proof_checks_omn19454.py -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1", "AC2", "AC3"]
