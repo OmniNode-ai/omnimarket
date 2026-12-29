@@ -5,8 +5,9 @@ ticket_id: OMN-28695
 title: "The daily disk verdict of one judged day is stored once, also when the answer of the first try is lost"
 summary: >-
   The request id and the row's time of a judged disk day are made from the ledger scope, the lane, the ticket and the
-  day, the publisher's outbox sends a request with a fixed id as asked, and each try leaves one journal line. AC4, the
-  reading on the running lab after a merge, stays open.
+  day, the publisher's outbox sends a request whose id is marked as fixed (UUID version 8) as asked and answers every
+  other id as before, and each try leaves one journal line. AC4, the reading on the running lab after a merge, stays
+  open.
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
@@ -55,6 +56,17 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_disk_day_publication_omn28695.py -q --no-cov -n 0 -p no:randomly -k fixed_request_id_is_sent_as_asked
+        cwd: .
+  - id: dod-omn28695-other-ids-unchanged
+    description: >-
+      AC2, the marked id is sent as asked while random and version 5 ids are retried as before, through the three
+      callers that send a version 5 id again with a newer stamp.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_disk_watermark_effect/test_disk_day_publication_omn28695.py -q --no-cov -n 0 -p no:randomly -k 'fixed_request_id_is_sent_as_asked or other_request_ids'
         cwd: .
   - id: dod-omn28695-try-logged
     description: AC3, through the handler, the append command, its outbox and the append step on an in-memory store.

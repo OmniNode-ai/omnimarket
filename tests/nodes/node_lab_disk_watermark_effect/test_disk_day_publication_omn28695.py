@@ -15,7 +15,7 @@ import logging
 import subprocess
 import uuid
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,6 +23,7 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
+from omnimarket.handlers import ledger_append_via_node
 from omnimarket.handlers.bus_binding import outbox
 from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
 from omnimarket.models.work_ledger_append import (
@@ -34,6 +35,7 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers import disk_day
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
     HandlerLabDiskWatermark,
     Usage,
+    disk_day_identity,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import (
     InodeUsage,
@@ -45,7 +47,18 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_disk_day impor
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     ModelLabDiskWatermarkRequest,
 )
+from omnimarket.nodes.node_private_hosted_minutes_watch_effect.handlers.handler_private_hosted_minutes_watch import (
+    append_ledger,
+)
+from omnimarket.nodes.node_prove_running_workflow import runtime_prove_running
 from omnimarket.nodes.node_reading_writer_effect.adapters import ledger_adapters
+from omnimarket.nodes.node_reading_writer_effect.overlay import (
+    ModelFileLedgerReadRoute,
+)
+from omnimarket.nodes.node_reading_writer_effect.protocols import ModelLedgerQuery
+from omnimarket.nodes.node_silent_failure_alarm_effect.handlers.alarm_io import (
+    BusAlarmLedger,
+)
 from omnimarket.nodes.node_work_ledger_append_effect import (
     HandlerWorkLedgerAppendEffect,
 )
@@ -380,7 +393,7 @@ def test_disk_day_stored_once_under_an_id_of_scope_lane_ticket_and_day(
         "disk-day",
         DAY,
     ]
-    assert lab.command_requests() == [uuid.uuid5(namespace, json.dumps(words))]
+    assert lab.command_requests() == [_version_8(namespace, json.dumps(words))]
 
 
 def test_disk_day_stored_once_and_a_changed_settlement_is_refused(lab: _Lab) -> None:
@@ -503,8 +516,14 @@ def _request(
     )
 
 
+def _version_8(namespace: uuid.UUID, key: str) -> uuid.UUID:
+    """The id a key gets when it is marked to be sent as asked: its derived id, carrying version 8."""
+    derived = uuid.uuid5(namespace, key)
+    return uuid.UUID(int=derived.int & ~(0xF << 76) | (8 << 76))
+
+
 def _fixed(name: str) -> uuid.UUID:
-    return uuid.uuid5(uuid.NAMESPACE_URL, name)
+    return _version_8(uuid.NAMESPACE_URL, name)
 
 
 def _command(lab: _Lab, request_id: uuid.UUID, words: str = "words") -> str:
@@ -562,6 +581,16 @@ def test_fixed_request_id_is_sent_as_asked_beside_an_outstanding_random_one(
     assert outbox.first_attempt(state, _request(uuid.uuid4(), at=30)) == random
 
 
+def test_fixed_request_id_is_sent_as_asked_when_the_disk_day_made_it(
+    tmp_path: Path,
+) -> None:
+    made, _stamp = disk_day_identity("scope", "lane-a", "OMN-28174", DAY, 10)
+    request = _request(uuid.UUID(made))
+
+    assert outbox.first_attempt(tmp_path / "state", request) == request
+    assert not (tmp_path / "state").exists(), "the day's id was recorded as an attempt"
+
+
 def test_fixed_request_id_is_sent_as_asked_through_the_command(lab: _Lab) -> None:
     lab.host.silent = True
     old = uuid.uuid4()
@@ -593,6 +622,205 @@ def test_fixed_request_id_is_sent_as_asked_into_the_degraded_queue(lab: _Lab) ->
     ((_, queued),) = outbox.pending(lab.root / "state")
     assert queued.request_id == _fixed("one")
     assert queued.rows.strip() == _row(_fixed("one"))
+
+
+# --------------------------------------------------------------------------- every other caller, unchanged
+
+
+@pytest.mark.parametrize(
+    "derived",
+    [uuid.uuid4(), uuid.uuid5(uuid.NAMESPACE_URL, "derived")],
+    ids=["random", "version-5"],
+)
+def test_other_request_ids_are_retried_as_before(
+    tmp_path: Path, derived: uuid.UUID
+) -> None:
+    state = tmp_path / "state"
+    first = _request(derived)
+
+    assert outbox.first_attempt(state, first) == first
+    assert outbox.first_attempt(state, _request(derived, at=300)) == first
+
+
+def _through_the_route(lab: _Lab, module: object) -> None:
+    lab.monkeypatch.setattr(
+        module,
+        "subprocess",
+        SimpleNamespace(run=lab.route.run, TimeoutExpired=subprocess.TimeoutExpired),
+    )
+    lab.monkeypatch.setenv("ONEX_STATE_DIR", str(lab.root / "state"))
+
+
+def _lost(lab: _Lab, how: str) -> None:
+    """The first try's answer is lost: before the publisher hears it, or after it settled its attempt."""
+    lab.host.silent = how == "publisher"
+    lab.route.lose = int(how == "caller")
+
+
+def _stamped(minute: int, lane: str) -> str:
+    return f"2026-12-23T00:{minute:02d}:00Z | STATUS | lane={lane} | ticket=OMN-28695 | words"
+
+
+def test_other_request_ids_keep_one_row_for_the_prove_running_step(lab: _Lab) -> None:
+    _through_the_route(lab, ledger_adapters)
+    lab.monkeypatch.setenv(
+        runtime_prove_running.BUS_APPEND_COMMAND_ENV,
+        f"python -m omnimarket.work_ledger_bus.cli append --bus-lane {LANE}"
+        f" --omnibase-path {lab.workspace}",
+    )
+    lab.monkeypatch.setenv(runtime_prove_running.HOST_NAME_ENV, "pool-a")
+
+    def step(minute: int) -> tuple[int, str]:
+        request_id = uuid.uuid5(uuid.NAMESPACE_URL, "onex:prove-running:step")
+        row = f"{_stamped(minute, 'lane-a')} | req={request_id}"
+        return runtime_prove_running._append_row(row, "step", "lane-a")
+
+    _lost(lab, "publisher")
+    assert step(10)[0] == 1
+    _lost(lab, "none")
+
+    assert step(15) == (0, ""), "the retried write-row step was refused"
+    assert lab.rows() == 1
+
+
+def test_other_request_ids_keep_one_row_for_the_alarm_ledger(lab: _Lab) -> None:
+    _through_the_route(lab, ledger_append_via_node)
+    _lost(lab, "publisher")
+    assert BusAlarmLedger().append(_stamped(10, "silent-failure-alarm"))[0] is False
+    _lost(lab, "none")
+
+    ok, detail = BusAlarmLedger().append(_stamped(15, "silent-failure-alarm"))
+
+    assert ok, detail
+    assert lab.rows() == 1, "the same words were stored twice"
+
+
+def test_other_request_ids_keep_the_second_minutes_watch_run(lab: _Lab) -> None:
+    _through_the_route(lab, ledger_append_via_node)
+    day = date(2026, 12, 22)
+    _lost(lab, "publisher")
+    assert append_ledger(_stamped(10, "private-hosted-minutes-watch"), day)[0] is False
+    _lost(lab, "none")
+
+    ok, detail = append_ledger(_stamped(15, "private-hosted-minutes-watch"), day)
+
+    assert ok, detail
+    assert lab.rows() == 1
+
+
+# --------------------------------------------------------------------------- the recorded week
+
+#: Tries per judged day on the judging host, 22 to 27 December: eleven stored rows for six days. The times of the days
+#: with one row, and of the first retried day of 26 December, are nominal; 23 and 27 December are as read.
+_WEEK: dict[str, tuple[str, ...]] = {
+    "2026-12-22": ("00:10:00",),
+    "2026-12-23": ("00:10:58", "00:16:00", "00:21:00", "00:30:59"),
+    "2026-12-24": ("00:10:00",),
+    "2026-12-25": ("00:10:00",),
+    "2026-12-26": ("00:12:00", "00:22:00"),
+    "2026-12-27": ("00:12:34", "00:22:34"),
+}
+
+
+def test_disk_day_stored_once_for_each_day_of_the_recorded_week(lab: _Lab) -> None:
+    judge = lab.judge()
+
+    for day, tries in _WEEK.items():
+        judge.note(GOOD, day)
+        for index, clock in enumerate(tries):
+            lab.route.lose = int(index < len(tries) - 1)
+            at = datetime.strptime(f"{day} {clock} +0000", "%Y-%m-%d %H:%M:%S %z")
+            judge.run(at + timedelta(days=1))
+
+    statuses = [receipt.status.value for receipt in lab.host.receipts]
+    assert (lab.rows(), statuses.count("accepted"), statuses.count("duplicate")) == (
+        6,
+        6,
+        5,
+    )
+
+
+# --------------------------------------------------------------------------- the guards and the receipt
+
+
+def test_disk_day_try_is_logged_only_with_an_append_command(lab: _Lab) -> None:
+    judge = lab.judge(noted=BAD)
+    lab.monkeypatch.delenv("ONEX_LEDGER_BUS_APPEND_COMMAND")
+    failure = ""
+
+    try:
+        judge.run()
+    except Exception as exc:
+        failure = repr(exc)
+
+    assert failure == "", "a host with no append command failed its run"
+    assert lab.command_requests() == []
+    assert judge.remembered() == {}
+
+
+def test_disk_day_try_is_logged_and_no_channel_is_not_an_unknown_delivery(
+    lab: _Lab, caplog: pytest.LogCaptureFixture
+) -> None:
+    judge = lab.judge(noted=BAD)
+    judge.channel = None
+
+    judge.run()
+
+    assert lab.rows() == 1
+    assert _unknown(caplog) == [], "a host with no channel reported a lost notice"
+
+
+@pytest.mark.parametrize("code", [0, 1, 65, 70, 75])
+def test_disk_day_try_is_logged_with_what_the_command_printed_at_every_exit(
+    monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    printed = '{"status": "refused", "message": "printed beside the exit"}\n'
+    monkeypatch.setattr(
+        ledger_adapters,
+        "subprocess",
+        SimpleNamespace(
+            run=lambda argv, **_: subprocess.CompletedProcess(argv, code, printed, ""),
+            TimeoutExpired=subprocess.TimeoutExpired,
+        ),
+    )
+
+    outcome = ledger_adapters.CommandLedgerAppender(
+        ["append"], "lane-a", "pool-a", 5
+    ).append("row\n", str(uuid.uuid4()))
+
+    assert outcome.receipt == printed, f"the printed receipt was dropped at exit {code}"
+
+
+def test_disk_day_file_source_reads_the_archive_folder_beside_the_ledger(
+    tmp_path: Path,
+) -> None:
+    live = tmp_path / "ledger.md"
+    live.write_text("", encoding="utf-8")
+    (tmp_path / "archive").mkdir()
+    (tmp_path / "archive" / "roll.md").write_text(
+        "2026-12-23T00:10:00Z | STATUS | lane=lane-a | ticket=OMN-28695 | rolled\n",
+        encoding="utf-8",
+    )
+    source = ledger_adapters.build_row_source(
+        ModelFileLedgerReadRoute(
+            route="file",
+            path_env="LEDGER",
+            archive_subdir="archive",
+            timeout_seconds=5,
+            row_limit=100,
+        ),
+        {"LEDGER": str(live)},
+    )
+
+    read = source.read(
+        ModelLedgerQuery(
+            row_type="STATUS",
+            since=datetime(2026, 12, 22, tzinfo=UTC),
+            until=datetime(2026, 12, 24, tzinfo=UTC),
+        )
+    )
+
+    assert "rolled" in str(read), "the roll in the archive folder was not read"
 
 
 # --------------------------------------------------------------------------- the degraded queue, unchanged

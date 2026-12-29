@@ -16,6 +16,9 @@ from pydantic import (
     model_serializer,
 )
 
+#: A request id of this UUID version (RFC 9562, caller defined) is made from what the row is about, and marks the
+#: request to be sent as asked: the outbox neither replaces it with an earlier attempt nor records it (OMN-28695).
+FIXED_REQUEST_ID_VERSION = 8
 PrincipalName = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")]
 # One pipe-free token: the value of a row's id cell, matched as a whole pipe cell.
 RowId = Annotated[

@@ -42,6 +42,9 @@ from omnimarket.models.model_host_disk_reading import (
     ModelHostDiskReadFailed,
     ModelHostDiskVolume,
 )
+from omnimarket.models.work_ledger_append.model_work_ledger_append import (
+    FIXED_REQUEST_ID_VERSION,
+)
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
     ProtocolAlarmChannel,
 )
@@ -160,8 +163,12 @@ def disk_day_identity(
     scope: str, lane: str, ticket: str, day: str, settle_minutes: int
 ) -> tuple[str, str]:
     """The request id and the row's time of one judged day: every try of the day gets the same two."""
-    request_id = uuid.uuid5(
+    derived = uuid.uuid5(
         _DISK_DAY_IDS, json.dumps([scope, lane, ticket, "disk-day", day])
+    ).int
+    # The same id, carrying the version that has the outbox send it as asked.
+    request_id = uuid.UUID(
+        int=derived & ~(0xF << 76) | (FIXED_REQUEST_ID_VERSION << 76)
     )
     settled = datetime.strptime(day, "%Y-%m-%d") + timedelta(
         days=1, minutes=settle_minutes

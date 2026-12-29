@@ -22,6 +22,7 @@ sent, because their cause can have gone.
 
 A retry of a row whose first attempt got no answer (queued, or timed out) reuses that attempt's request id
 and rows, so the serve answers ``duplicate`` instead of appending or acknowledging the row a second time.
+A request whose caller marked its id as fixed (``FIXED_REQUEST_ID_VERSION``) is the exception: sent as asked.
 """
 
 from __future__ import annotations
@@ -45,6 +46,9 @@ from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
+)
+from omnimarket.models.work_ledger_append.model_work_ledger_append import (
+    FIXED_REQUEST_ID_VERSION,
 )
 
 logger = logging.getLogger(__name__)
@@ -353,13 +357,13 @@ def first_attempt(
 ) -> ModelWorkLedgerAppendRequest:
     """The request to send: the first unanswered attempt at the same row, else this one (recorded).
 
-    A request with a fixed id (version 5, made from what it is about) is sent as asked and leaves no record: the
-    append step finds it by that id, so it neither needs an earlier attempt nor may be taken for one (OMN-28695).
-
     The entry stays until ``settle`` is called with an answer, so a timeout (exit 75) or a queued append
     is retried under its original request id and rows.
+
+    A request with a fixed id is neither replaced by an earlier attempt nor recorded as one: its id and rows are
+    the same at every try, so the append step knows a repeat by them.
     """
-    if request.request_id.version == 5:
+    if request.request_id.version == FIXED_REQUEST_ID_VERSION:
         return request
     directory = outbox_dir(state_dir) / ATTEMPTS_DIRNAME
     directory.mkdir(parents=True, exist_ok=True)
