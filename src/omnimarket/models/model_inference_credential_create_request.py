@@ -18,6 +18,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 from omnimarket.handlers.routing.byok_provider_backends import (
     ANTHROPIC_WORKSPACE_ID_PATTERN,
@@ -32,6 +33,13 @@ from omnimarket.handlers.routing.registered_endpoint_backend import (
 )
 from omnimarket.models.model_endpoint_models import (
     ModelEndpointModelsRequest,
+)
+from omnimarket.nodes.node_inference_credentials.container.container_public_address import (
+    PUBLIC_ADDRESS,
+)
+from omnimarket.protocols.protocol_public_address import (
+    ADDRESS_NOT_PUBLIC_MESSAGE,
+    ADDRESS_NOT_PUBLIC_OUTCOME,
 )
 
 #: OMN-21012. A lab host table row name: one lowercase DNS label (h201, h200),
@@ -120,6 +128,20 @@ class ModelInferenceCredentialCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _registered_endpoint(self) -> ModelInferenceCredentialCreateRequest:
+        # OMN-28737: the web page sends the address alone. That save is refused below
+        # either way; an address that is not public is named as the reason. With a
+        # connection name the save itself decides: onex on a person's own computer
+        # builds this same request and may use any address.
+        if (
+            self.base_url is not None
+            and self.connection_id is None
+            and PUBLIC_ADDRESS.is_non_public_url(self.base_url)
+            and (own := resolve_byok_provider_backend(self.provider)) is not None
+            and own.endpoint_from_registration
+        ):
+            raise PydanticCustomError(
+                ADDRESS_NOT_PUBLIC_OUTCOME, ADDRESS_NOT_PUBLIC_MESSAGE
+            )
         registered_endpoint_backend(
             self.provider,
             plan=self.plan,

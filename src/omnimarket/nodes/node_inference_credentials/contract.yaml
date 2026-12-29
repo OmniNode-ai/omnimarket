@@ -59,6 +59,29 @@ handler:
   module: omnimarket.nodes.node_inference_credentials.handlers.handler_inference_credentials
   class: HandlerInferenceCredentials
   input_model: omnimarket.nodes.node_inference_credentials.models.model_inference_credentials_http.ModelInferenceCredentialsRequest
+lab_proof_surface:
+  runs_by: command
+  reason: "An HTTP request to the runtime mount at /v1/tenants/me/inference-credentials starts this node, and its in-process handlers run in their caller; it subscribes to no topic, so no runtime consumer logs it."
+  substitute_proof:
+    how: "The node's own tests and tests/e2e/test_own_server_address_omn28737.py at the change's exact head on a lab host"
+    host_classes: [lab]
+# OMN-28737: asked in process, so they are declared here and not in handler_routing.
+in_process_handlers:
+  # The one rule for the addresses the cloud may ask; the save, the routing and the request use it.
+  public_address:
+    handler:
+      module: "omnimarket.nodes.node_inference_credentials.handlers.handler_public_address"
+      class: "HandlerPublicAddress"
+  # The call effect asks it which way a request to a customer's own server takes.
+  customer_server_call:
+    handler:
+      module: "omnimarket.nodes.node_inference_credentials.handlers.handler_customer_server_call"
+      class: "HandlerCustomerServerCall"
+  # The credential publisher asks it to refuse a hosted save that names a server.
+  hosted_server_save:
+    handler:
+      module: "omnimarket.nodes.node_inference_credentials.handlers.handler_hosted_server_save"
+      class: "HandlerHostedServerSave"
 capabilities:
   - name: "inference_credentials_http"
     description: "Serve the tenant-gated BYOK submit, list and revoke routes on the runtime's port."

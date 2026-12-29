@@ -104,6 +104,9 @@ from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_topic_of_payload,
 )
+from omnimarket.nodes.node_inference_credentials.container.container_customer_server_call import (
+    CUSTOMER_SERVER_CALL,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.customer_reserved_slots import (
     is_self_hosted_endpoint as _is_self_hosted_endpoint,
 )
@@ -1290,7 +1293,16 @@ class HandlerInferenceIntent:
 
         def _post_owning_client() -> httpx.Response:
             with httpx.Client(
-                timeout=timeout, params=params, event_hooks={"response": [hook]}
+                timeout=timeout,
+                params=params,
+                event_hooks={"response": [hook]},
+                # OMN-28737: a customer's own server, public addresses only.
+                **CUSTOMER_SERVER_CALL.handle(
+                    base_url,
+                    tenant_id=intent.tenant_id,
+                    api_key_ref=intent.api_key_ref,
+                    route=intent.route,
+                ),
             ) as client:
                 # OMN-12815: intent.base_url carries the COMPLETE endpoint URL
                 # resolved by the routing authority; post it VERBATIM — no path

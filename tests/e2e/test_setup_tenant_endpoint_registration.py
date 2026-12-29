@@ -327,7 +327,7 @@ async def test_hosted_intake_does_not_gain_custom_url_network_access() -> None:
         provider="openai_compatible",
         key_value="fixture",
         models=["model"],
-        base_url="http://127.0.0.1:2345",
+        base_url="https://1.1.1.1",
         connection_id="custom",
     )
     discover = AsyncMock(
