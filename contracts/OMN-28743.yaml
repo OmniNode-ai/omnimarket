@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28743
+title: "A program puts a model's answer into an existing file and changes no other byte"
+summary: >-
+  Checks for a pure node that puts types into a shared file, an open function into its file and a model's answer into
+  an open function. The node is not part of this change, so the checks are red until it is built. AC3, the replay of
+  the kept requests on a lab host by another worker, stays open and is not delivered here.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28743-placement
+    statement: Text is placed into existing files and nothing else changes.
+    acceptance:
+      - id: AC1
+        statement: "AC1: isolated: a pure compute node with a typed local call and no topic, disk, model or bus access takes the present files, the answers as received and a list of the three placements, returns the changed files with the replaced line ranges and one digest over request and result, gives the same bytes on every run and leaves every byte outside the replaced lines unchanged"
+      - id: AC2
+        statement: "AC2: isolated: the whole request is refused with a named reason and no text for a stale file digest or a digest of the cleaned answer, an import whose name is bound to another object, an answer whose complete signature differs or that is still open, an unresolved name or a wildcard import, a path outside the tree or named twice, and a resulting module that does not compile"
+evidence_requirements:
+  - kind: tests
+    description: Run the node's checks.
+    command: uv run --frozen pytest tests/nodes/node_frame_place_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28743-placement
+    description: Each placement alone and together, the bytes outside the replaced lines, and the same bytes on every run.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_frame_place_compute -q --no-cov -n 0 -p no:randomly -k 'placement or outside_bytes or same_bytes'
+        cwd: .
+  - id: dod-omn28743-refused
+    description: Every named refusal returns no text.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_frame_place_compute -q --no-cov -n 0 -p no:randomly -k refused
+        cwd: .
