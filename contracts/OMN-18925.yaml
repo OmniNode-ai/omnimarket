@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC40"]
+delivers: ["AC46"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -110,6 +110,14 @@ context:
         proposed_by: "lane=q-fwgatetopic2-0158"
         accepted_by: "lane=q-rd9338d-0005"
         accepted_at: "2026-12-28T01:03:40Z"
+    dod-omn18925-limit-mark-rules:
+      - label: AC46
+        criterion_hash: "00396622828a1c4ed22acf9f1c6aae27a61ce60ae80e27f829fa2161cc0b37ea"
+        proposed_by: "lane=q-reaskrules18925-0455"
+    dod-omn18925-limit-mark-rules-deploy:
+      - label: AC46
+        criterion_hash: "00396622828a1c4ed22acf9f1c6aae27a61ce60ae80e27f829fa2161cc0b37ea"
+        proposed_by: "lane=q-reaskrules18925-0455"
 requirements:
   - id: "req-blank-output-unscored"
     statement: |-
@@ -259,6 +267,13 @@ requirements:
       - id: "AC40"
         statement: |-
           AC40: isolated: the node_delegation_check_probe_effect contract declares which delegation checks carry the local ladder liveness clauses, C13, C14 and C15, so a silent local backend leaves C16, C28 and C30 judged on their own clauses and still turns C15 red naming its address -- falsifier: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q fails at the merge base and passes on the change
+  - id: "req-retry-states-limit-and-mark-rules"
+    statement: |-
+      A re-ask after a sentence limit, word limit or unit mark refusal states that rule.
+    acceptance:
+      - id: "AC46"
+        statement: |-
+          AC46: isolated: after an attempt of a delegation run is refused for within_sentence_limit, within_word_limit or uses_pytest_mark_unit, the next attempt's prompt states that rule (rule text only, never the refused answer), read from the orchestrator contract's reask_directives -- falsifier: a workflow unit test that refuses a first answer for each of the three rules and reads the next outbound prompt fails at the merge base and passes at the head
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -748,3 +763,28 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-ladder-clause-omn18925 --kind test -- uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-limit-mark-rules"
+    description: "A first answer refused by the real quality gate for the sentence limit, the word limit or the missing unit mark is recorded with that rule name, and the second inference intent adds the contract's rule text and no word of the refused answer."
+    source: "manual"
+    binds_ac: ["AC46"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_reask_states_final_artifact_rule_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-limit-mark-rules-deploy"
+    description: "Deploy-gate evidence: the workflow handler, quality gate and orchestrator contract the runtime loads, run at the checked-out head, state each of the three rules on the second ask. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC46"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_reask_states_final_artifact_rule_omn18925.py -q --no-cov -n 0 -p no:randomly -k each_declared_rule"
+        cwd: "."
+  - id: "dod-omn18925-limit-mark-rules-integration-proof"
+    description: "The re-ask rule tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-limit-mark-rules-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_reask_states_final_artifact_rule_omn18925.py -q --no-cov -n 0 -p no:randomly"

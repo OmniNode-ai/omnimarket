@@ -1,21 +1,27 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""A re-ask after a ``final_artifact_only`` refusal states that rule (OMN-18925).
+"""A re-ask after a declared rule refusal states that rule (OMN-18925).
 
-A code answer with text outside its code block is refused, and the same request
-went out again without saying why. These tests drive a first answer through the
-real quality gate and read the second inference intent. The rule is stated to
-the model; no word of the refused answer travels with it.
+A code answer with text outside its code block, an answer over the sentence or
+word limit its prompt states, and a test without the unit marker are refused,
+and the same request went out again without saying why. These tests drive a
+first answer through the real quality gate and read the second inference
+intent. The rule is stated to the model; no word of the refused answer travels
+with it.
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 import pytest
+import yaml
 
+import omnimarket.nodes.node_delegation_orchestrator as orchestrator_node
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     HandlerDelegationWorkflow,
 )
@@ -140,3 +146,128 @@ async def test_reask_after_another_rule_does_not_state_it() -> None:
 
     assert _RULE_PHRASE not in _outbound(second)
     assert second.prompt == first.prompt
+
+
+_SENTENCE = "Zebraquartz crews repainted the vermilionharbor pier before noon."
+_ANSWER_MARKERS = ("zebraquartz", "vermilionharbor")
+_UNMARKED_TEST = (
+    "```python\n"
+    "def test_vermilionharbor_zebraquartz() -> None:\n"
+    "    assert 1 + 1 == 2\n"
+    "```"
+)
+
+
+@dataclass(frozen=True)
+class _RuleCase:
+    rule: str
+    task_type: str
+    prompt: str
+    refused_answer: str
+    deterministic: tuple[str, ...]
+    heuristic: tuple[str, ...]
+    phrase: str
+
+
+def _summary_case(rule: str, limit: str, phrase: str) -> _RuleCase:
+    return _RuleCase(
+        rule=rule,
+        task_type="summarization",
+        prompt=f"Summarize the harbor report in at most {limit}.",
+        refused_answer="### ANSWER\n" + " ".join([_SENTENCE] * 3),
+        deterministic=("response_non_empty",),
+        heuristic=("no_refusal", rule, "semantic_adequacy"),
+        phrase=phrase,
+    )
+
+
+_RULE_CASES = (
+    _summary_case("within_sentence_limit", "2 sentences", "sentence limit"),
+    _summary_case("within_word_limit", "12 words", "word limit"),
+    _RuleCase(
+        rule="uses_pytest_mark_unit",
+        task_type="test",
+        prompt="Write a pytest test for addition. Mark it with @pytest.mark.unit.",
+        refused_answer=_UNMARKED_TEST,
+        deterministic=(
+            "compiles_without_errors",
+            "final_artifact_only",
+            "uses_pytest_mark_unit",
+        ),
+        heuristic=("no_refusal",),
+        phrase="pytest.mark.unit",
+    ),
+)
+
+
+def _declared_directive(rule: str) -> str:
+    contract = Path(orchestrator_node.__file__).parent / "contract.yaml"
+    declared = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    return str(declared["reask_directives"][rule])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", _RULE_CASES, ids=lambda case: case.rule)
+async def test_reask_states_each_declared_rule(case: _RuleCase) -> None:
+    cid = uuid4()
+    handler = HandlerDelegationWorkflow()
+    await handler.handle(
+        ModelDelegationRequest(
+            prompt=case.prompt,
+            task_type=case.task_type,
+            correlation_id=cid,
+            emitted_at=datetime.now(UTC),
+        )
+    )
+
+    def decision(backend: str) -> ModelRoutingDecision:
+        return _routing_decision(cid, backend).model_copy(
+            update={
+                "task_type": case.task_type,
+                "dod_deterministic": case.deterministic,
+                "dod_heuristic": case.heuristic,
+            }
+        )
+
+    (first,) = [
+        e
+        for e in await handler.handle(decision("first"))
+        if isinstance(e, ModelInferenceIntent)
+    ]
+    gate_intent = next(
+        e
+        for e in await handler.handle(
+            ModelInferenceResponseData(
+                correlation_id=cid,
+                content=case.refused_answer,
+                model_used="test-model",
+                latency_ms=50,
+            )
+        )
+        if isinstance(e, ModelQualityGateIntent)
+    )
+    verdict = HandlerQualityGateIntent().handle(gate_intent)
+    assert not verdict.passed
+    assert [
+        e.rule
+        for e in verdict.rule_evaluations
+        if not e.passed and e.enforcement == "blocking"
+    ] == [case.rule]
+    await handler.handle(verdict)
+
+    (attempt,) = handler._workflows[cid].escalation_history
+    assert case.rule in attempt.deterministic_failure_rules
+
+    (second,) = [
+        e
+        for e in await handler.handle(decision("second"))
+        if isinstance(e, ModelInferenceIntent)
+    ]
+    assert second.prompt.startswith(first.prompt)
+    assert second.system_prompt == first.system_prompt
+    added = second.prompt.removeprefix(first.prompt)
+    assert case.phrase in added
+    # Rule text only: exactly the contract's line, none of the refused answer.
+    assert added == f"\n\n{_declared_directive(case.rule)}"
+    for marker in _ANSWER_MARKERS:
+        assert marker not in _outbound(second).lower()
