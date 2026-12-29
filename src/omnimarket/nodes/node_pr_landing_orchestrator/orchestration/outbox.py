@@ -91,7 +91,7 @@ def is_deferred(
     intent: ModelPrLandingIntent,
     *,
     head_checks_read_at: datetime | None,
-    poll_interval: timedelta,
+    poll_interval: timedelta | None,
     now: datetime,
 ) -> bool:
     """A head-check read waits out the state's poll interval since the last one."""
@@ -99,6 +99,8 @@ def is_deferred(
         return False
     if head_checks_read_at is None:
         return False
+    if poll_interval is None:
+        return True  # unread setting: a second reading waits
     return now - head_checks_read_at < poll_interval
 
 
@@ -106,7 +108,7 @@ def next_sendable(
     outbox: tuple[ModelPrLandingIntent, ...],
     *,
     head_checks_read_at: datetime | None,
-    poll_interval: timedelta,
+    poll_interval: timedelta | None,
     now: datetime,
 ) -> int | None:
     """Index of the first entry that may be sent now, or None.

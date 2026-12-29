@@ -910,8 +910,10 @@ async def test_old_companion_state_is_held_by_name_in_every_decision(
         return emitted
 
     read = only_request(await decision(_tick(later(1))))
-    await decision(_tick(later(2)))
+    # A tick while that read is out asks for nothing more (OMN-28437).
+    assert requests_in(await decision(_tick(later(2)))) == []
     await decision(outcome)
-    # The second tick queued a read; the late answer to the first one sends it.
-    queued = only_request(await decision(answer(read, pr_state=_fact())))
+    assert requests_in(await decision(answer(read, pr_state=_fact()))) == []
+    # A later interval asks again; that read is the one that fails.
+    queued = only_request(await decision(_tick(later(4))))
     await decision(_failed(queued))

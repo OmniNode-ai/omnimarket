@@ -118,11 +118,18 @@ async def test_older_prompt_queues_read_without_backdating_active_work(
         else prompt(OLDER.observed_at, pr_number=CURRENT.pr_number)
     )
     assert not (await handler.handle_async(older)).events
-    queued = active.model_copy(update={"pending_read": True})
-    assert await store.load(CURRENT.landing_key) == (queued, version + 1)
+    # A push prompt queues one read. A reconcile inside the interval since the
+    # last reading asks for none, so two ticks give one reading (OMN-28437).
+    queued = (
+        active.model_copy(update={"pending_read": True})
+        if source == "autobind"
+        else active
+    )
+    after = version + 1 if source == "autobind" else version
+    assert await store.load(CURRENT.landing_key) == (queued, after)
     restarted = _handler(store, FixedClassifier())
     assert not (await restarted.handle_async(older)).events
-    assert await store.load(CURRENT.landing_key) == (queued, version + 1)
+    assert await store.load(CURRENT.landing_key) == (queued, after)
 
 
 @pytest.mark.parametrize("pending", [False, True])

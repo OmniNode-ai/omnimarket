@@ -436,7 +436,6 @@ node_pr_landing_orchestrator/contract.yaml timeout_ms=7200000
 node_pr_landing_orchestrator/contract.yaml timeout_ms=86400000
 node_pr_landing_orchestrator/contract.yaml timeout_ms=900000
 node_pr_landing_orchestrator/orchestration/core.py _MAX_EVALUATIONS=4
-node_pr_landing_orchestrator/orchestration/core.py minutes=2
 node_pr_landing_orchestrator/orchestration/gate_facts_reader.py command_timeout=10
 node_pr_landing_orchestrator/orchestration/gate_facts_reader.py timeout=10
 node_pr_landing_orchestrator/orchestration/row_store.py DEFAULT_CAS_ATTEMPTS=5
