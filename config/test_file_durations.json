@@ -1475,6 +1475,7 @@
   "tests/nodes/node_delegation_output_materialize_effect/test_handler_delegation_output_materialize.py": 0.48,
   "tests/nodes/node_delegation_output_materialize_effect/test_materialize_io_cleanup.py": 0.04,
   "tests/nodes/node_delegation_output_materialize_effect/test_materialize_refusals.py": 0.07,
+  "tests/nodes/node_delegation_quality_gate_reducer/test_accurate_phrase_about_answer.py": 2.0,
   "tests/nodes/node_delegation_readiness_verdict_compute/test_golden_chain_readiness_verdict_compute.py": 0.17,
   "tests/nodes/node_delegation_readiness_verdict_effect/test_golden_chain_readiness_verdict_effect.py": 0.17,
   "tests/nodes/node_delegation_receipt_verdict_compute/test_golden_chain_receipt_verdict.py": 3.73,

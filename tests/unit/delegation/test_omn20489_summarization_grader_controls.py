@@ -43,9 +43,13 @@ def test_real_disclaimers_still_veto(answer: str) -> None:
 
 
 def test_bare_unverified_vetoes_other_classes_still() -> None:
-    answer = "The scan found 0 unverified secrets and 3 unverified findings."
+    answer = "This answer is unverified."
     assert _check_accurate(answer, None) is not None
     assert _check_accurate_summary(answer, None) is None
+    # OMN-18925: a reported finding disclaims nothing, in either form.
+    report = "The scan found 0 unverified secrets and 3 unverified findings."
+    assert _check_accurate(report, None) is None
+    assert _check_accurate_summary(report, None) is None
 
 
 def test_only_summarization_uses_the_new_checks() -> None:

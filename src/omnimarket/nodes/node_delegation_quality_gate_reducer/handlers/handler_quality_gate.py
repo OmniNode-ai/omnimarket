@@ -688,6 +688,8 @@ _ACCURACY_UNCERTAINTY_PHRASES: tuple[str, ...] = (
     "cannot verify",
     "can't verify",
     "unable to verify",
+    "could not verify",
+    "couldn't verify",
     "not verified",
     "unverified",
     "not sure",
@@ -702,12 +704,36 @@ _ACCURACY_UNCERTAINTY_PHRASES: tuple[str, ...] = (
 # OMN-20489: a summary of a scan report, a CI log or a changelog reports the word
 # "unverified" as a fact ("0 unverified secrets", `score_unverified_because`), so
 # the bare word is not the summary disclaiming its own accuracy. Three of the
-# 120 calibration answers were vetoed on it. Every other phrase, which does say
-# the writer cannot vouch for the text, stays, and so does the `(unverified)`
-# marker exemption. Scoped to the summarization class by the check name
-# `accurate_summary`; `accurate` keeps the full list for every other class.
+# 120 calibration answers were vetoed on it. Scoped to the summarization class by
+# the check name `accurate_summary`; `accurate` keeps the full list.
 _SUMMARY_ACCURACY_UNCERTAINTY_PHRASES: tuple[str, ...] = tuple(
     phrase for phrase in _ACCURACY_UNCERTAINTY_PHRASES if phrase != "unverified"
+)
+
+# OMN-18925: one sentence. It ends after . ! ? ; (and closing marks) or at a line
+# break, except a break before a lower-case letter, which is one sentence wrapped.
+_SENT_RE = re.compile(r"""(?:(?!\n+(?![ \t]*[a-z])|(?<=[.!?;])[*_"')\]]*\s)[\s\S])+""")
+
+# OMN-18925: a sentence that holds a hedging phrase speaks about the answer when
+# this matches it; otherwise it reports the state of the thing described.
+_ABOUT_ANSWER_RE = re.compile(
+    # The writer: I, we, my, me. Not "i.e." and not "I/O".
+    r"\b(?:I(?![./]\w)|we|my|me)\b"
+    # A word for the answer itself.
+    r"|\b(?:this|these|our)\s+(?:answer|response|reply|summary|report|analysis"
+    r"|assessment|review|draft|output|information|figures|numbers|values|claims"
+    r"|details|statements|conclusions|count|total)\b"
+    # The writer's own session and missing means.
+    r"|\bthe\s+(?:numbers|figures)\b|\bin\s+this\s+session\b"
+    r"|\bno\s+(?:file[ -]?access|file[ -]?reading\s+tool)\b[^.]*\bavailable\b"
+    # The sentence opens (after list and emphasis marks and a leading adverb)
+    # with the phrase and names no subject, or points at what was just written.
+    r"|^\s*(?:(?:[-*+>]|\d+[.)])\s+)?[*_]{0,2}\s*"
+    r"(?:(?:overall|generally|in summary|in short|finally)\s*[:,]\s*)?[*_]{0,2}\s*"
+    r"(?:(?:cannot|can't|could\s+not|couldn't|unable\s+to)\s+verify\b|not\s+sure\b"
+    r"|(?:not\s+verified|unverified)[.!?*_\s]*$"
+    r"|(?:this\s+(?:is|has|may|might|could)|these\s+(?:are|have|may|might|could))\b)",
+    re.IGNORECASE,
 )
 
 
@@ -1866,52 +1892,20 @@ def _dangling_tail_is_quoted(content: str, grounding_source: str | None) -> bool
     return re.search(pattern, grounding_source.lower()) is not None
 
 
-def _is_gate_marker(lowered: str, start: int, end: int) -> bool:
-    """Whether the phrase at ``[start, end)`` is the parenthesised marker ``(unverified)``.
-
-    OMN-19432. The ``claims_grounded`` directive tells the model "if a state is
-    essential and not given, write (unverified) right after it", and the
-    grounding checks treat that marker as the sanctioned way to flag one. An
-    answer that followed the directive was vetoed here for the same word, so
-    the gate refused an answer for obeying the gate. Only the exact bracketed
-    form counts; a bare "unverified" in prose is still the answer's own.
-    """
-    return start > 0 and lowered[start - 1] == "(" and lowered[end : end + 1] == ")"
-
-
-def _unquoted_offsets(
-    lowered: str,
-    phrase: str,
-    words: list[tuple[str, int, int]],
-    source_words: str | None,
-    source_core: str | None = None,
-) -> list[int]:
-    """Offsets of every occurrence of ``phrase`` that the answer did not quote."""
-    offsets: list[int] = []
-    start = lowered.find(phrase)
-    while start != -1:
-        end = start + len(phrase)
-        if _is_gate_marker(lowered, start, end):
-            start = lowered.find(phrase, end)
-            continue
-        if source_words is None or not _is_quoted_from_source(
-            words, start, end, source_words, source_core
-        ):
-            offsets.append(start)
-        start = lowered.find(phrase, end)
-    return offsets
-
-
 def _check_accurate(
     content: str,
     grounding_source: str | None = None,
-    phrases: tuple[str, ...] | None = None,
+    phrases: tuple[str, ...] = _ACCURACY_UNCERTAINTY_PHRASES,
 ) -> str | None:
     """Heuristic: response must not explicitly disclaim its own accuracy.
 
     True semantic accuracy requires source context that ModelQualityGateInput
     does not carry. The gate should not fail a concise faithful summary merely
     because it omits provenance words such as "evidence" or "verified".
+
+    OMN-18925: a phrase refuses only when its sentence speaks about the answer
+    or its writer. "The second host is not verified" reports the state of a
+    thing; see ``_ABOUT_ANSWER_RE``.
 
     OMN-18379: the failure names each matched phrase WITH its offset into the
     text that was scanned. This rule is entitled to veto a response outright,
@@ -1926,21 +1920,37 @@ def _check_accurate(
     veto fired on the quoted word. When ``grounding_source`` (the text the
     response was derived from) is supplied, an occurrence whose surrounding
     words appear with it in that source is skipped; see
-    :func:`_is_quoted_from_source`. Every other occurrence still vetoes, and the
-    offset named is the first one that does. With no grounding source, every
-    occurrence vetoes, as before.
+    :func:`_is_quoted_from_source`.
+
+    OMN-19432: the parenthesised marker ``(unverified)`` is skipped too. The
+    ``claims_grounded`` directive tells the model to write it after a state that
+    is essential and not given, so the gate must not refuse it for obeying.
     """
+    spans = [
+        s.span() for s in _SENT_RE.finditer(content) if _ABOUT_ANSWER_RE.search(s[0])
+    ]
     lowered = content.lower()
-    words = _words_with_spans(content) if grounding_source is not None else []
-    source_words = (
-        _joined_words(grounding_source) if grounding_source is not None else None
-    )
-    source_core = _core_joined(source_words) if source_words is not None else None
+    words = _words_with_spans(content)
+    source_words = source_core = None
+    if grounding_source is not None:
+        source_words = _joined_words(grounding_source)
+        source_core = _core_joined(source_words)
     detected: list[str] = []
-    for phrase in _ACCURACY_UNCERTAINTY_PHRASES if phrases is None else phrases:
-        offsets = _unquoted_offsets(lowered, phrase, words, source_words, source_core)
-        if offsets:
-            detected.append(f"{phrase}@offset={offsets[0]}")
+    for phrase in phrases:
+        for match in re.finditer(re.escape(phrase), lowered):
+            start, end = match.span()
+            if (
+                any(start in range(*span) for span in spans)
+                and lowered[start - 1 : end + 1] != f"({phrase})"
+                and not (
+                    source_words
+                    and _is_quoted_from_source(
+                        words, start, end, source_words, source_core
+                    )
+                )
+            ):
+                detected.append(f"{phrase}@offset={start}")
+                break
     if detected:
         return "TASK_MISMATCH: response explicitly disclaims accuracy: " + ", ".join(
             detected
@@ -1948,13 +1958,10 @@ def _check_accurate(
     return None
 
 
-def _check_accurate_summary(
-    content: str, grounding_source: str | None = None
-) -> str | None:
-    """``accurate`` for a summary: the bare word "unverified" is not a disclaimer."""
-    return _check_accurate(
-        content, grounding_source, _SUMMARY_ACCURACY_UNCERTAINTY_PHRASES
-    )
+# ``accurate`` for a summary (OMN-20489): the bare word "unverified" is not one.
+_check_accurate_summary = partial(
+    _check_accurate, phrases=_SUMMARY_ACCURACY_UNCERTAINTY_PHRASES
+)
 
 
 # OMN-19433: heuristic checks that read the grounding source as well as the

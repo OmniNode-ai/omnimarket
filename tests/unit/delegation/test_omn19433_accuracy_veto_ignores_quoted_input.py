@@ -16,7 +16,8 @@ distinction is made from the text, deterministically: an occurrence counts as
 quoted when the phrase AND the words beside it appear together in the input
 the response was derived from. A hedging phrase the input does not carry in
 that context is still the answer's own, and still vetoes. With no input to
-compare against, every occurrence vetoes, exactly as before.
+compare against, every occurrence that speaks about the answer vetoes. A phrase
+that only reports the state of the thing described never does (OMN-18925).
 """
 
 from __future__ import annotations
@@ -77,9 +78,10 @@ def test_the_recorded_word_is_in_both_the_input_and_the_answer() -> None:
     assert "unverified" in _ANSWER.lower()
 
 
-def test_without_the_input_the_recorded_answer_is_vetoed() -> None:
-    """Positive control on the fixture: the veto still sees the word."""
-    assert _vetoed(_gate(_ANSWER, None))
+def test_without_the_input_the_recorded_answer_is_a_report_not_a_disclaimer() -> None:
+    """OMN-18925: "none is marked UNVERIFIED" speaks of the premises, not the answer."""
+    assert not _vetoed(_gate(_ANSWER, None))
+    assert _vetoed(_gate(f"{_ANSWER}\nThis report is unverified.", None))
 
 
 def test_the_recorded_answer_is_not_vetoed_for_quoting_its_input() -> None:
@@ -124,7 +126,7 @@ def test_the_word_in_the_input_does_not_excuse_the_answer_using_it_itself() -> N
 @pytest.mark.parametrize(
     ("source", "vetoed"),
     [
-        ('{"status": "The deploy row is not verified yet."}', False),
+        ('{"status": "I have not verified the deploy row."}', False),
         ('{"status": "The deploy row is pending."}', True),
     ],
     ids=["present-in-input", "absent-from-input"],
@@ -133,7 +135,7 @@ def test_a_quoted_hedge_passes_and_an_unsourced_one_does_not(
     source: str, vetoed: bool
 ) -> None:
     """AC3: the same answer text, judged against two inputs."""
-    answer = "Status: The deploy row is not verified yet. Nothing else changed."
+    answer = "Status: I have not verified the deploy row. Nothing else changed."
     assert _vetoed(_gate(answer, source)) is vetoed
 
 

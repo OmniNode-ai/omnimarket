@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC38"]
+delivers: ["AC61"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -146,6 +146,14 @@ context:
         proposed_by: "lane=q-synthmark18925-1745"
         accepted_by: "lane=q-rd9538-0342"
         accepted_at: "2026-12-29T04:14:03Z"
+    dod-omn18925-accurate-about-answer:
+      - label: AC61
+        criterion_hash: "92948a4af95f3a0e356452ad4c2ab1791fb4b90eec556554380a9a44f6f1927e"
+        proposed_by: "lane=q-accphrase18925-2220"
+    dod-omn18925-accurate-about-answer-deploy:
+      - label: AC61
+        criterion_hash: "92948a4af95f3a0e356452ad4c2ab1791fb4b90eec556554380a9a44f6f1927e"
+        proposed_by: "lane=q-accphrase18925-2220"
 requirements:
   - id: "req-blank-output-unscored"
     statement: |-
@@ -316,6 +324,13 @@ requirements:
       - id: "AC38"
         statement: |-
           AC38: isolated: a run naming a backend the routing contract lists in shared_when_named reads the server load and is picked among the declared servers of the same model, as an unnamed run is, and a run naming any other backend keeps it -- falsifier: uv run pytest tests/unit/routing/test_omn18925_named_rung_shares.py -q fails at the merge base and passes on the change
+  - id: "req-accurate-veto-about-the-answer"
+    statement: |-
+      A hedging phrase refuses an answer only when it speaks about the answer itself.
+    acceptance:
+      - id: "AC61"
+        statement: |-
+          AC61: isolated: the accurate check refuses an answer only when a disclaimer phrase speaks about the answer itself; a phrase that reports the state of the thing described, as in 'the second host is not verified', passes -- falsifier: uv run pytest tests/nodes/node_delegation_quality_gate_reducer/test_accurate_phrase_about_answer.py -q
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -880,3 +895,28 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-named-rung-omn18925 --kind test -- uv run --frozen pytest tests/unit/routing/test_omn18925_named_rung_shares.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-accurate-about-answer"
+    description: "A reported fact with a hedging phrase passes the accurate check; a disclaimer about the answer is still refused."
+    source: "manual"
+    binds_ac: ["AC61"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_quality_gate_reducer/test_accurate_phrase_about_answer.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-accurate-about-answer-deploy"
+    description: "Deploy-gate evidence: the quality gate the runtime builds, run at the checked-out head, refuses a disclaimer about the answer. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC61"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_quality_gate_reducer/test_accurate_phrase_about_answer.py -q --no-cov -n 0 -p no:randomly -k disclaimer_about_the_answer"
+        cwd: "."
+  - id: "dod-omn18925-accurate-answer-integration-proof"
+    description: "The same tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-accphrase-omn18925 --kind test -- uv run --frozen pytest tests/nodes/node_delegation_quality_gate_reducer/test_accurate_phrase_about_answer.py -q --no-cov -n 0 -p no:randomly"
