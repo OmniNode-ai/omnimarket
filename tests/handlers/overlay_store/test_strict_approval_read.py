@@ -3726,3 +3726,205 @@ def test_one_claim_one_request_in_every_order_with_a_lost_answer(
     seen = every_order(store, tmp_path, others, (RUN_A,), lose)
     sys.stdout.write(f"orders lost={lose} {seen}\n")
     assert seen["orders"] > 1
+
+
+JUDGED = "In Review"
+# Closed states, open states a person parks a ticket in, and a move between two open states.
+MOVED_TO = ("Canceled", "Duplicate", "Backlog", "Todo", "In Progress")
+
+
+class Hooked(closer_seam.Dod):
+    """dod_verify's run: what happens to the ticket while the checks run, then the next reading."""
+
+    def __init__(self, during: Any, *readings: dict[str, Any]) -> None:
+        super().__init__(closer_seam.passing())
+        self.during = during
+        self.readings = list(readings)
+        self.calls = 0
+
+    def run(self, ticket_id: str, deadline: float | None = None) -> Any:
+        self.calls += 1
+        self.during(self.calls)
+        if self.readings:
+            self.state = self.readings.pop(0)
+        return super().run(ticket_id, deadline)
+
+
+class Judged(Starter):
+    """``close-once --live`` whose run is the real claimed run of the closer, not a written answer."""
+
+    def __init__(self, *args: Any, **more: Any) -> None:
+        super().__init__(*args, **more)
+        self.tracker = closer_seam.Linear(
+            "- [ ] AC1: the test passes -- falsifier: "
+            "`uv run pytest tests/test_one.py -q` fails"
+        )
+        self.system.assignee = closer_seam.OWNER
+        self.during_checks: Any = lambda _call: None
+        self.during_decision: Any = lambda: None
+        self.readings: tuple[dict[str, Any], ...] = ()
+        self.outcome: Any = None
+
+    def move(self, state: str) -> None:
+        """One ticket: the closer's reads and the sender's read both see the move."""
+        self.tracker.state = state
+        self.system.state = state
+
+    async def run(self, plan_json: str, workflow_id: str) -> str:
+        from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+            ModelSprintCloserPlan,
+            ModelSprintCloserRunResult,
+        )
+
+        plan = ModelSprintCloserPlan.model_validate_json(plan_json)
+        self.plans.append(plan)
+        judged = self
+
+        class Deciding(closer_seam.AllowingCloseout):
+            def ask(self, **facts: object) -> Any:
+                judged.during_decision()
+                return super().ask(**facts)
+
+        linear = closer_seam.linear_client(
+            self.tracker, self.state_dir, approved=(TICKET,)
+        )
+        linear.run.approval = StrictApprovalReader()
+        linear.run.claim_required = True
+        live = sources_module.LiveSprintCloserSources(
+            linear=linear,
+            dod=Hooked(self.during_checks, *self.readings),
+            closeout=Deciding(),
+        )
+        self.outcome = await asyncio.to_thread(live.run_ticket, plan, TICKET)
+        return ModelSprintCloserRunResult(
+            workflow_id=workflow_id, trigger="manual", outcomes=(self.outcome,)
+        ).model_dump_json()
+
+
+def assert_held_back(start: Judged, judged: str, now: str) -> None:
+    assert start.system.sent == [], "a moved ticket was sent a Done"
+    assert start.outcome.close_ready is None, "a moved ticket was answered ready"
+    detail = start.outcome.close_report.detail
+    assert f"judged in state {judged}" in detail, detail
+    assert f"now reads {now}" in detail, detail
+
+
+@pytest.mark.parametrize("moment", ["during-the-checks", "during-the-decision"])
+@pytest.mark.parametrize("state", MOVED_TO)
+def test_one_claim_one_request_hands_on_no_ticket_that_moved_while_judged(
+    state: str,
+    moment: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Judged(monkeypatch, tmp_path, store, capsys)
+    if moment == "during-the-checks":
+        start.during_checks = lambda _call: start.move(state)
+    else:
+        start.during_decision = lambda: start.move(state)
+    start()
+    assert_held_back(start, JUDGED, state)
+
+
+@pytest.mark.parametrize("moved_again", [False, True], ids=["stays", "moves-again"])
+def test_one_claim_one_request_compares_with_the_reading_taken_after_the_wait(
+    moved_again: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A wait replaces the first reading of the ticket: the judged state is the one read after it."""
+    start = Judged(monkeypatch, tmp_path, store, capsys, limits=False)
+    asyncio.run(put_limits(store, unrun_max_tries=2))
+    unrun = closer_seam.passing()
+    unrun["checks"][0].update(
+        status="skipped",
+        unverifiable_cause="product_clone_stale",
+        message="PRODUCT_CLONE_NOT_FRESH: the check's cwd names a clone behind 1",
+    )
+    start.readings = (unrun, closer_seam.passing())
+    # Moved during the first run of the checks, so the reread after the wait shows the new state.
+    start.during_checks = lambda call: start.move("In Progress") if call == 1 else None
+    if moved_again:
+        start.during_decision = lambda: start.move("Todo")
+    start()
+    if moved_again:
+        assert_held_back(start, "In Progress", "Todo")
+    else:
+        assert start.outcome.close_ready is not None, start.outcome.close_report.detail
+        assert start.outcome.close_ready.ticket_state == "In Progress"
+        assert start.system.sent == ["transition"]
+
+
+@pytest.mark.parametrize("judged", [JUDGED, ""], ids=["read-before", "never-read"])
+def test_one_claim_one_request_takes_an_empty_state_as_unread(
+    judged: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Judged(monkeypatch, tmp_path, store, capsys)
+    start.move(judged)
+    start.during_decision = lambda: start.move("")
+    start()
+    assert_held_back(start, judged or "unread", "unread")
+
+
+def test_one_claim_one_request_hands_on_no_ticket_whose_new_state_was_not_read(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Judged(monkeypatch, tmp_path, store, capsys)
+
+    def stop_answering() -> None:
+        async def fails(_issue_id: str) -> Any:
+            raise ConnectionError("the ticket system is down")
+
+        monkeypatch.setattr(start.tracker, "get_issue", fails)
+
+    start.during_decision = stop_answering
+    code, _, _ = start()
+    assert code != 0
+    assert start.outcome is None
+    assert start.system.sent == []
+
+
+@pytest.mark.parametrize("state", [JUDGED, "Todo"])
+def test_one_claim_one_request_hands_on_a_ticket_whose_state_stood_still(
+    state: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Judged(monkeypatch, tmp_path, store, capsys)
+    start.move(state)
+    code, report, _ = start()
+    assert (code, report["dispatch"]["requested"]) == (0, True)
+    assert start.outcome.close_ready.ticket_state == state
+    assert start.system.sent == ["transition"]
+
+
+@pytest.mark.parametrize("moment", ["during-the-checks", "during-the-decision"])
+def test_one_claim_one_request_says_done_already_for_a_ticket_done_meanwhile(
+    moment: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Judged(monkeypatch, tmp_path, store, capsys)
+    if moment == "during-the-checks":
+        start.during_checks = lambda _call: start.move("Done")
+    else:
+        start.during_decision = lambda: start.move("Done")
+    start()
+    assert start.outcome.close_ready is None
+    assert "Done already" in start.outcome.close_report.detail
+    assert start.system.sent == []

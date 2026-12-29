@@ -238,8 +238,9 @@ env_dependencies:
       sent and the claim is released, and the claim's time is judged again after it.
       A refusal before the claim says why: an owner list that matches nobody, a record that is malformed (the record and
       the field), and the approval's case (no record, no ticket named, another ticket, only the number). A send whose end could not be stored is
-      reported "sent, not recorded" with the failure, and close-once exits not zero. A claimed run that does not answer
-      ready names why. A withdrawn (cancelled or duplicate) ticket is judged by the claimed run, so its claim ends
+      reported "sent, not recorded" with the failure, and close-once exits not zero. The claimed run answers ready only when the ticket read
+      before its answer still has the state and the assignee it was judged on, and an empty state is unread. A claimed
+      run that does not answer ready names why. A withdrawn (cancelled or duplicate) ticket is judged by the claimed run, so its claim ends
       not_sent. close-once takes one ticket and refuses more than one by name before any claim. A withdrawal, in one sentence:
       before the claim a withdrawal always wins, after it only as best effort.
   ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC:

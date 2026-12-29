@@ -176,6 +176,17 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k "one_claim_one_request and (settle or every_order or eligibility or verdict)"
         cwd: .
+  - id: dod-omn28562-state-since-judged
+    description: >-
+      The real claimed run behind close-once answers ready only when the ticket still has the state it was judged in,
+      against recording stand-ins of the ticket system.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/handlers/overlay_store/test_strict_approval_read.py -q -k "moved_while_judged or after_the_wait or empty_state or stood_still"
+        cwd: .
   - id: dod-omn28562-genuine-notice
     description: The exact projection notice cases of the strict approval read.
     source: manual
