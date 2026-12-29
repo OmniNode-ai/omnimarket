@@ -1278,6 +1278,15 @@ projection_api:
         ticket but is not yet in the omnidash release omnibase_infra pins. The change that
         moves that pin deletes this opt-out and the exposure-reader-coverage gate then checks the reader.
 
+# OMN-28726: publish the weekly snapshot in one record per week, grouped by week_start.
+# The total column is recomputed per part from the entries' total field.
+snapshot_parts:
+  - topic: onex.snapshot.projection.delegation.quality-weekly.v1 # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
+    entries_column: cells
+    part_field: week_start
+    total_column: total_runs
+    total_field: runs
+
 # OMN-26623: the runtime principal publishes the weekly delegation-quality snapshot (OMN-24005 coverage).
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
