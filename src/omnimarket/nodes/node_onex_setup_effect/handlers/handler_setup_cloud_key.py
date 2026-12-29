@@ -9,11 +9,16 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Final, Protocol
 
+from omnibase_core.cli.cli_user_config import user_config_path
+from omnibase_infra.gateway.client.store_gateway_credential import (
+    StoreGatewayCredential,
+)
 from rich.text import Text
 
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     CLOUD_KEPT_OUT,
     cloud_blocker,
+    run_environment,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import say
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import style
@@ -30,6 +35,8 @@ _LOG = logging.getLogger("omnimarket.nodes.node_onex_setup_effect.cli_tui")
 
 #: What `onex secret register-tenant-key` puts around the gateway's own reason.
 _KEY_REFUSED: Final = "the gateway refused the key: "
+#: How the command says that the key would go to another cloud or team now.
+_ANOTHER_CLOUD: Final = "the cloud set up on this computer has changed"
 _NOTHING_STORED: Final = ". Nothing was stored."
 #: The longest reason that leaves room for its sentence on the page at 80 columns.
 _REASON_CHARS: Final = 60
@@ -54,7 +61,9 @@ class ProtocolSayEnd(Protocol):
 
 
 class HandlerSetupCloudKey:
-    """Nothing is sent without a yes, or when cloud work could not start here.
+    """Nothing is sent without a yes, or when cloud work could not start here. A yes is
+    for the cloud and the team that were set up when the box opened: when another window
+    has changed one of them, nothing is sent and the box asks again.
 
     The keys are saved on this computer before this, so nothing that goes wrong here may
     say otherwise. A key goes on stdin, never on the command line, and into no log."""
@@ -70,7 +79,7 @@ class HandlerSetupCloudKey:
         """What the page says of it, each line once. ``ask`` is the box."""
         said: list[Text] = []
         for key in request.keys:
-            line = await self._offer(key, request.where, runner, ask, say_end, progress)
+            line = await self._offer(key, runner, ask, say_end, progress)
             if line is not None and line not in said:
                 said.append(line)
         return tuple(said)
@@ -78,7 +87,6 @@ class HandlerSetupCloudKey:
     async def _offer(
         self,
         key: ModelSetupCloudKey,
-        where: str,
         runner: ProtocolCommandCapture,
         ask: Callable[[str], Awaitable[bool]],
         say_end: ProtocolSayEnd,
@@ -86,18 +94,23 @@ class HandlerSetupCloudKey:
     ) -> Text | None:
         sign_in = Text(say("in_cloud_sign_in"), style("muted"))
         try:
-            why = cloud_blocker()
-            if why == CLOUD_KEPT_OUT:  # the person's own rule: nothing to offer
-                return None
-            if why is not None:
-                return sign_in
-            if not await ask(key.label):
-                return None
-            if cloud_blocker() is not None:  # signed out while the box was open
-                return sign_in
-            if progress is not None:
-                progress(say("in_cloud_sending", provider=key.label))
-            reason = await self._send(key, where, runner)
+            while True:
+                why = cloud_blocker()
+                if why == CLOUD_KEPT_OUT:  # the person's own rule: nothing to offer
+                    return None
+                if why is not None:
+                    return sign_in
+                cloud, where = _stored_cloud(), _cloud_name()
+                if not await ask(key.label):
+                    return None
+                if cloud_blocker() is not None:  # signed out while the box was open
+                    return sign_in
+                if progress is not None:
+                    progress(say("in_cloud_sending", provider=key.label))
+                refused = await self._send(key, cloud, runner)
+                if refused is None or _ANOTHER_CLOUD not in refused:
+                    break
+            reason = None if refused is None else _refusal(refused, where)
         except Exception as error:
             _LOG.warning("the cloud offer failed: %s", type(error).__name__)
             reason = say("in_cloud_problem")
@@ -106,28 +119,57 @@ class HandlerSetupCloudKey:
             done = say("in_cloud_done", provider=key.label)
             line = Text(f"{glyphs.done} {done}", style("success"))
         else:
-            refused = say("in_cloud_refused", provider=key.label, reason=reason)
+            words = say("in_cloud_refused", provider=key.label, reason=reason)
             # A reason that was cut ends in its own mark.
             cut = tui_design().drawing.ellipsis
-            refused = refused.replace(f"{cut}.", cut)
-            line = Text(f"{glyphs.failed} {refused}", style("error"))
+            words = words.replace(f"{cut}.", cut)
+            line = Text(f"{glyphs.failed} {words}", style("error"))
         say_end(line, ok=reason is None)
         return line
 
     async def _send(
-        self, key: ModelSetupCloudKey, where: str, runner: ProtocolCommandCapture
+        self,
+        key: ModelSetupCloudKey,
+        cloud: tuple[str, str],
+        runner: ProtocolCommandCapture,
     ) -> str | None:
-        """None once the cloud has it, else why not, without the key."""
+        """None once ``cloud`` has it, else what the command said, without the key. The
+        command itself compares: it starts slowly, and reads where to send only then."""
         value = key.key.get_secret_value().strip()
         named = (part for model in key.models for part in ("--model", model))
         code, out, err = await runner.capture(
-            ("secret", "register-tenant-key", key.provider, *named), stdin=value + "\n"
+            (
+                "secret",
+                "register-tenant-key",
+                key.provider,
+                "--expect-cloud",
+                *cloud,
+                *named,
+            ),
+            stdin=value + "\n",
         )
         if not code:
             return None
         heard = f"{out}\n{err}".replace(value, "[key]").strip()
         _LOG.warning("onex secret register-tenant-key ended with %s: %s", code, heard)
-        return _refusal(heard, where)
+        return heard
+
+
+def _stored_cloud() -> tuple[str, str]:
+    """The gateway and team a key would go to now."""
+    stored = StoreGatewayCredential(
+        onex_home=user_config_path().parent
+    ).load_read_credential()
+    return stored.base_url, stored.tenant_slug
+
+
+def _cloud_name() -> str:
+    """The cloud's name for people: DEV or STAGING off prod, OmniNode on prod."""
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+        badge_for,
+    )
+
+    return badge_for(run_environment()[0]) or "OmniNode"
 
 
 def _refusal(said: str, where: str) -> str:

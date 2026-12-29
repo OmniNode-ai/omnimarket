@@ -2142,7 +2142,7 @@ class OnexTui(OnexApp):
     ) -> tuple[Text, ...]:
         """Offer keys that passed their test for cloud tasks too (OMN-27629 AC16)."""
         return await self.cloud_key.handle(
-            ModelSetupCloudKeys(keys=tuple(keys), where=self._cloud_where()),
+            ModelSetupCloudKeys(keys=tuple(keys)),
             self._runner,
             lambda label: self.push_screen_wait(KeyInCloudScreen(provider=label)),
             self._toast,

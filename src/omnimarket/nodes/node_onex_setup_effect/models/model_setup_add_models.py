@@ -62,5 +62,3 @@ class ModelSetupCloudKeys(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     keys: tuple[ModelSetupCloudKey, ...]
-    #: The cloud's name for people.
-    where: str

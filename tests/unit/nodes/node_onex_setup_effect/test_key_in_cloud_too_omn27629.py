@@ -25,6 +25,11 @@ against a gateway on this machine. Failure modes, written before the code:
   K17 two keys saved at once, signed out, say the same line twice
   K18 the box asks without saying that a yes changes the whole team's cloud provider
   K19 many tested models push the refusal off a small page
+  K20 another window sets up another cloud, or another team, while the box is open, and
+      a yes sends the key there instead of asking again
+  K21 the same between the yes and the moment the command reads where to send
+  K22 the sign-in screen, opened by a sign-out in another window, lies over the box:
+      a key pressed there answers the box, or the box is lost after the next sign-in
 """
 
 from __future__ import annotations
@@ -40,18 +45,29 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner
+from omnibase_infra.gateway.client.store_gateway_credential import (
+    StoreGatewayCredential,
+)
 from pydantic import SecretStr
 from textual.pilot import Pilot
 from textual.widget import Widget
 from textual.widgets import OptionList
 
 from omnimarket.cli import cli_secret
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ModelTuiSetupChoice,
     OnexTui,
     ProvidersScreen,
 )
+from omnimarket.nodes.node_onex_setup_effect.tui_tabs import (
+    KeyInCloudScreen,
+    SignInScreen,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers import sign_in_environments
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
+    StoreSignInSession,
+)
 from tests.unit.nodes.node_onex_setup_effect import dplus_support as sup
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import offline
 from tests.unit.nodes.node_onex_setup_effect.test_tui_cloud_sign_in_omn27629 import (
@@ -64,6 +80,8 @@ __all__ = ["offline"]
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
+#: The rule that reads the stored sign-in, taken before the folder's conftest pins it.
+STORED_ACCOUNT = cli_tui.signed_in_account
 KEY = "sk-canary-" + "z9" * 16
 MODELS = (sup.AION2, sup.AION3, "vendor/model-a", "vendor/model-b")
 ASK = "Also use this key in the cloud?"
@@ -495,3 +513,152 @@ async def test_k19_a_refusal_is_not_pushed_off_a_small_page_by_many_models(
         await _until(pilot, lambda: not sup.toasts(app))
         page = _seen(app)
         assert "The cloud did not take your OpenRouter key: wrong key." in page, page
+
+
+@pytest.fixture
+def staging(tmp_path: Path, gateway: _Gateway) -> Iterator[_Gateway]:
+    """STAGING's gateway is on this machine too."""
+    made = _Gateway()
+    mine = tmp_path / "environments.yaml"
+    shipped = "https://staging.api.omninode.ai"
+    text = mine.read_text(encoding="utf-8")
+    assert shipped in text
+    mine.write_text(text.replace(shipped, made.url), encoding="utf-8")
+    yield made
+    made.close()
+
+
+@pytest.fixture
+def looks(gateway: _Gateway, monkeypatch: pytest.MonkeyPatch) -> None:
+    """onex looks at the stored sign-in and environment, often, as it does for a person
+    (AC13)."""
+    monkeypatch.delenv("ONEX_ENV")
+    monkeypatch.setattr(cli_tui, "signed_in_account", STORED_ACCOUNT)
+    monkeypatch.setattr(cli_tui, "_GATE_SECONDS", 0.2)
+
+
+def _elsewhere(change: str, tmp_path: Path, gateway: _Gateway, other: _Gateway) -> None:
+    """What another window does: STAGING with a cloud key there, or another team's."""
+    store = StoreGatewayCredential(onex_home=tmp_path / ".onex")
+    if change == "environment":
+        StoreSignInSession(onex_home=tmp_path / ".onex").choose_environment("staging")
+        _sign_in(tmp_path, "staging")
+        _cloud_key(tmp_path, other.url)
+    else:
+        store.save_api_key(
+            tenant_slug="another-team",
+            api_key="onxk_test_1111111111111111",
+            base_url=gateway.url,
+        )
+
+
+def _header(app: OnexTui) -> str:
+    return str(app.screen_stack[0].query_one("#who").render())
+
+
+def _box(app: OnexTui) -> KeyInCloudScreen | None:
+    return app.screen if isinstance(app.screen, KeyInCloudScreen) else None
+
+
+async def _asks_again(
+    app: OnexTui, pilot: Pilot[int], gateway: _Gateway, other: _Gateway
+) -> None:
+    """Say yes to the box that is open: nothing is sent, and a new box asks."""
+    first = _box(app)
+    assert first is not None
+    await pilot.press("down", "enter")
+    await _until(
+        pilot,
+        lambda: (
+            _box(app) not in (None, first) or bool(gateway.bodies) or bool(other.bodies)
+        ),
+    )
+    sent = f"DEV got {len(gateway.bodies)}, STAGING got {len(other.bodies)}"
+    assert (gateway.bodies, other.bodies) == ([], []), sent
+    await _until(pilot, lambda: _asked(app))
+
+
+@pytest.mark.usefixtures("looks")
+@pytest.mark.parametrize("change", ["environment", "team"])
+async def test_k20_a_yes_is_only_for_the_cloud_and_team_it_was_asked_for(
+    change: str, gateway: _Gateway, staging: _Gateway, tmp_path: Path
+) -> None:
+    StoreSignInSession(onex_home=tmp_path / ".onex").choose_environment("dev")
+    _sign_in(tmp_path)
+    _cloud_key(tmp_path, gateway.url)
+    backend = _backend()
+    app = sup.app(backend)
+    async with app.run_test(size=(140, 40), notifications=True) as pilot:
+        await _add(app, pilot, _choice())
+        await _until(pilot, lambda: _asked(app))
+        _elsewhere(change, tmp_path, gateway, staging)
+        if change == "environment":  # AC13: the header follows, under the box
+            await _until(pilot, lambda: "STAGING" in _header(app))
+        await _asks_again(app, pilot, gateway, staging)
+        await _yes(app, pilot)
+        assert "Your OpenRouter key now works in the cloud too." in _seen(app)
+    now, before = (staging, gateway) if change == "environment" else (gateway, staging)
+    assert [body["key_value"] for body in now.bodies] == [KEY]
+    assert before.bodies == []
+
+
+@pytest.mark.usefixtures("looks")
+@pytest.mark.parametrize("change", ["environment", "team"])
+async def test_k21_a_change_after_the_yes_sends_nothing_and_asks_again(
+    change: str,
+    gateway: _Gateway,
+    staging: _Gateway,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The command takes a second to start, and reads the sign-in only then."""
+    StoreSignInSession(onex_home=tmp_path / ".onex").choose_environment("dev")
+    _sign_in(tmp_path)
+    _cloud_key(tmp_path, gateway.url)
+    backend = _backend()
+    real, starts = backend.capture, []
+
+    async def capture(
+        argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
+        if argv[:1] == ("secret",):
+            starts.append(argv)
+            if len(starts) == 1:
+                _elsewhere(change, tmp_path, gateway, staging)
+        return await real(argv, stdin)
+
+    monkeypatch.setattr(backend, "capture", capture)
+    app = sup.app(backend)
+    async with app.run_test(size=(140, 40), notifications=True) as pilot:
+        await _add(app, pilot, _choice())
+        await _until(pilot, lambda: _asked(app))
+        await _asks_again(app, pilot, gateway, staging)
+        assert len(starts) == 1
+        await pilot.press("escape")  # Not now: the key stays on this computer
+        await _done(app, pilot)
+        assert "now works in the cloud too" not in _seen(app)
+    assert (gateway.bodies, staging.bodies) == ([], [])
+
+
+@pytest.mark.usefixtures("looks")
+async def test_k22_the_sign_in_screen_over_the_box_neither_answers_nor_loses_it(
+    gateway: _Gateway, tmp_path: Path
+) -> None:
+    StoreSignInSession(onex_home=tmp_path / ".onex").choose_environment("dev")
+    _sign_in(tmp_path)
+    _cloud_key(tmp_path, gateway.url)
+    backend = _backend()
+    app = sup.app(backend)
+    async with app.run_test(size=(140, 40), notifications=True) as pilot:
+        await _add(app, pilot, _choice())
+        await _until(pilot, lambda: _asked(app))
+        box = app.screen
+        _sign_out(tmp_path)
+        await _until(pilot, lambda: isinstance(app.screen, SignInScreen))
+        await pilot.press("down", "up")
+        assert box in app.screen_stack
+        assert _sent(backend) == []
+        _sign_in(tmp_path)
+        await _until(pilot, lambda: app.screen is box)
+        await _yes(app, pilot)
+    assert len(gateway.bodies) == 1
