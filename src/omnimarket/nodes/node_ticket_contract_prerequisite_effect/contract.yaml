@@ -22,6 +22,12 @@ description: >
   request appends to the same place, so each landing conflicts the rest.
 config:
   umbrella_tickets: [OMN-17427, OMN-19998, OMN-22478]
+# OMN-28192: a contract that only withdraws claims is judged against the live ticket,
+# read through node_linear_ticket_write_effect on this bus lane; no answer refuses.
+ticket_read:
+  bus_lane: dev
+  timeout_seconds: 90
+
 descriptor:
   node_archetype: effect
   purity: effectful

@@ -17,6 +17,10 @@ criterion labels (OMN-19998).
 The result also names every judged entry with one answer taken from the branch that decided it
 (OMN-28620); the violations are unchanged by it.
 
+A change whose only evidence change withdraws claims the live ticket does not carry
+(``withdrawal_only_contract``, OMN-28192) is not refused: the caller passes the ticket text it
+read, and without it the change is judged as any other.
+
 The node's command passes through ``run_command``: ``--judge`` reads one request as JSON on
 standard input and writes the result, the judged entries and their answers included, as JSON; it
 reads no file. Any other arguments go to the file check.
@@ -26,6 +30,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -34,13 +39,24 @@ from omnimarket.models.model_binds_entry_answer import (
     EnumBindsAnswer,
     ModelBindsEntryAnswer,
 )
+from omnimarket.nodes.node_dod_evidence_binds_check_compute.adapters.readers import (
+    git_show,
+    read_file,
+)
 from omnimarket.nodes.node_dod_evidence_binds_check_compute.models.model_binds_check import (
     ModelBindsCheckRequest,
     ModelBindsCheckResult,
 )
+from omnimarket.nodes.node_dod_verify.services.ac_binding_retirements import (
+    resolve_retirements,
+)
+from omnimarket.nodes.node_dod_verify.services.criteria_ticket_read import (
+    BusTicketReader,
+)
 from omnimarket.nodes.node_dod_verify.services.scoped_item_binding import (
     scoped_item_binding_violation,
 )
+from omnimarket.occ_contract_pin import criteria_by_label
 
 _UNBOUND_SCOPE = "local_done_gate"
 
@@ -80,6 +96,62 @@ def _retired(doc: dict[str, Any]) -> set[tuple[str, str]]:
     }
 
 
+def withdrawal_only_contract(
+    head_text: str, base_text: str | None, ticket_text: str | None
+) -> bool:
+    """Whether the only evidence change withdraws claims the live ticket does not carry.
+
+    Every new or changed item may differ from the base only by appended
+    ``supersedes_ac_binding`` entries (a new carrier binds nothing), none is removed,
+    ``delivers`` gains no label, and every appended entry passes the retirement rules,
+    or waits only on the criteria check's reading that its label is gone. An unread
+    ticket or a contract with no base answers False.
+    """
+    if base_text is None or ticket_text is None:
+        return False
+    head, base = _load(head_text), _load(base_text)
+    before = {
+        i.get("id"): i for i in base.get("dod_evidence") or [] if isinstance(i, dict)
+    }
+    items = [i for i in head.get("dod_evidence") or [] if isinstance(i, dict)]
+    if set(before) - {i.get("id") for i in items}:
+        return False
+    if set(head.get("delivers") or []) - set(base.get("delivers") or []):
+        return False
+    added: list[tuple[str, str, str]] = []
+    for item in items:
+        old = before.get(item.get("id"))
+        if old == item:
+            continue
+        entries = item.get("supersedes_ac_binding") or []
+        kept = (old or {}).get("supersedes_ac_binding") or []
+        if old is None:
+            if item.get("binds_ac") or item.get("ac_bindings"):
+                return False
+        elif {**item, "supersedes_ac_binding": None} != {
+            **old,
+            "supersedes_ac_binding": None,
+        }:
+            return False
+        if len(entries) <= len(kept) or entries[: len(kept)] != kept:
+            return False
+        if not all(isinstance(e, dict) for e in entries):
+            return False
+        added += [
+            (str(item.get("id")), str(e.get("item")), str(e.get("label")))
+            for e in entries[len(kept) :]
+        ]
+    resolution = resolve_retirements(items)
+    passing = {
+        (e.carried_by, e.item, e.label)
+        for e in (*resolution.applied, *resolution.retired_if_absent)
+    }
+    carried = {label.upper() for label in criteria_by_label(ticket_text)}
+    return bool(added) and all(
+        entry in passing and entry[2].strip().upper() not in carried for entry in added
+    )
+
+
 def _exempt_answer(
     nothing_hosted: bool, hosted_bound: bool, probe: bool
 ) -> EnumBindsAnswer:
@@ -92,7 +164,35 @@ def _exempt_answer(
 
 
 class HandlerDodEvidenceBindsCheck:
-    """One pure decision over the head and base text of one contract."""
+    """One decision over the head and base text of one contract; ``handle`` is pure."""
+
+    def check_contract(
+        self,
+        root: str,
+        base_ref: str,
+        rel: str,
+        ticket_read: tuple[str | None, float | None],
+    ) -> tuple[str, ...]:
+        """The violations of one contract file of a checkout against ``base_ref``.
+
+        The live ticket is read over ``ticket_read`` (bus lane, seconds) only for a
+        contract that withdraws a claim; with no lane it stays unread.
+        """
+        path = Path(root) / rel
+        if not path.is_file():
+            return ()
+        head_text = read_file(path)
+        lane, timeout_s = ticket_read
+        ticket_text = None
+        if "supersedes_ac_binding" in head_text and lane and timeout_s:
+            reader = BusTicketReader(bus_lane=lane, timeout_seconds=timeout_s)
+            ticket_text = reader.read(Path(rel).stem).description
+        request = ModelBindsCheckRequest(
+            head_text=head_text,
+            base_text=git_show(Path(root), base_ref, rel),
+            ticket_text=ticket_text,
+        )
+        return self.handle(request).violations
 
     def handle(self, request: ModelBindsCheckRequest) -> ModelBindsCheckResult:
         head = _load(request.head_text)
@@ -169,6 +269,14 @@ class HandlerDodEvidenceBindsCheck:
             )
             for item_id, answer, probe in zip(judged, answers, probes, strict=True)
         )
+        if found and withdrawal_only_contract(
+            request.head_text, request.base_text, request.ticket_text
+        ):
+            found = []
+            entries = tuple(
+                ModelBindsEntryAnswer(item_id=i, answer=EnumBindsAnswer.GOOD)
+                for i in judged
+            )
         return ModelBindsCheckResult(violations=tuple(found), judged=entries)
 
 

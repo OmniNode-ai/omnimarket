@@ -95,6 +95,7 @@ Rules this handler enforces:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -170,6 +171,9 @@ from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     cited_tickets,
     contract_prerequisite,
     needs_base_contract,
+)
+from omnimarket.nodes.node_dod_verify.services.criteria_ticket_read import (
+    contract_ticket_reader,
 )
 from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
     load_parent_tickets,
@@ -1422,13 +1426,16 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
             if text is not None and (gated or needs_base_contract(text))
             else None
         )
-        failure = contract_prerequisite(
+        # Off the event loop: a contract that only withdraws claims reads its ticket.
+        failure = await asyncio.to_thread(
+            contract_prerequisite,
             ticket,
             text,
             base_text=base_text,
             parent_tickets=parents if gated else None,
             cited=tickets,
             refuse_carried=gated,
+            tickets=contract_ticket_reader(_CONTRACT_PATH),
         )
         if failure:
             raise run.refused(EnumRepoWriteRefusal.CONTRACT_REQUIRED, failure)

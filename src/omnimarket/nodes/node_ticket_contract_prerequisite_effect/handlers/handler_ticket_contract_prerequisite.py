@@ -18,6 +18,9 @@ from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     cited_tickets,
     contract_prerequisite,
 )
+from omnimarket.nodes.node_dod_verify.services.criteria_ticket_read import (
+    contract_ticket_reader,
+)
 from omnimarket.nodes.node_ticket_contract_prerequisite_effect.handlers.deploy_gate_probe_check import (
     check_deploy_gate_probe,
 )
@@ -460,6 +463,7 @@ def check(
             text,
             base_text=_contract_at_base(path, sha, base) if text else None,
             refuse_carried=False,
+            tickets=contract_ticket_reader(_CONTRACT_PATH),
         )
         if failure and text is None:
             if release_cut is None:

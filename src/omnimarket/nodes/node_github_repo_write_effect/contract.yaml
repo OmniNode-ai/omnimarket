@@ -295,6 +295,12 @@ quota_floor:
 placement:
   mode: any
 
+# OMN-28192: a contract that only withdraws claims is judged against the live ticket,
+# read through node_linear_ticket_write_effect on this bus lane; no answer refuses.
+ticket_read:
+  bus_lane: dev
+  timeout_seconds: 90
+
 descriptor:
   node_archetype: effect
   purity: impure
