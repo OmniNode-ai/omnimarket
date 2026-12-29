@@ -26,27 +26,19 @@ from omnimarket.models.consumer_group_guard import (
 )
 from omnimarket.nodes.node_consumer_group_guard_effect.handlers.handler_consumer_group_guard import (
     HandlerConsumerGroupGuardEffect,
+    record,
 )
 from omnimarket.nodes.node_consumer_group_guard_effect.handlers.handler_group_reaper import (
     HandlerConsumerGroupReaper,
 )
+from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route import (
+    HandlerLabAlarmDeliverRoute,
+)
+from omnimarket.nodes.node_projection_lag_alarm_compute.handlers.handler_projection_lag_alarm import (
+    HandlerProjectionLagAlarm,
+)
 
 BUS_LANE_VARIABLE = "ONEX_CONSUMER_GROUP_GUARD_BUS_LANE"
-
-
-def _write(path: Path, text: str) -> None:
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
-
-
-def record(census: ModelConsumerGroupCensus, state_dir: Path) -> None:
-    """Write the census, and the heartbeat only when the bus is within the threshold."""
-    state_dir.mkdir(parents=True, exist_ok=True)
-    text = census.model_dump_json(indent=2) + "\n"
-    _write(state_dir / "census.json", text)
-    if census.status == "OK":
-        _write(state_dir / "last-run.json", text)
 
 
 def reap(
@@ -69,21 +61,27 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bus-lane", default=os.environ.get(BUS_LANE_VARIABLE))
     # Passed by the registry module tick; the census needs no registry path.
-    parser.add_argument("--omni-home", default=None)
-    parser.add_argument("--state-dir", type=Path, default=None)
+    parser.add_argument("--omni-home")
+    parser.add_argument("--state-dir", type=Path)
     args = parser.parse_args(argv)
     if not args.bus_lane:
-        parser.error(f"--bus-lane or {BUS_LANE_VARIABLE} is required")
+        parser.error("a bus lane is required: give --bus-lane")
     census = asyncio.run(
         HandlerConsumerGroupGuardEffect().handle(
             ModelConsumerGroupGuardRequest(bus_lane=args.bus_lane)
         )
     )
     if args.state_dir is not None:
+        census = HandlerConsumerGroupGuardEffect().watch_progress(
+            census,
+            args.state_dir,
+            HandlerProjectionLagAlarm(),
+            HandlerLabAlarmDeliverRoute(),
+        )
         census = reap(census, args.bus_lane, args.state_dir)
         record(census, args.state_dir)
     sys.stdout.write(census.model_dump_json(indent=2) + "\n")
-    return 0 if census.status == "OK" else 1
+    return int(census.status != "OK")
 
 
 __all__ = ["BUS_LANE_VARIABLE", "main", "record"]
