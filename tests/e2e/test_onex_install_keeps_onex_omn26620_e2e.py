@@ -300,9 +300,13 @@ def _pressed(script: Path, *keys: tuple[bytes, float, bytes]) -> tuple[int | Non
     os.close(inside)
     drawn, left, press_at, until = b"", list(keys), 0.0, time.monotonic() + 20
     try:
-        while run.poll() is None and time.monotonic() < until:
-            if select.select([screen], [], [], 0.01)[0]:
-                drawn += os.read(screen, 65536)
+        while time.monotonic() < until:
+            over = run.poll() is not None  # first, so that its last words are read too
+            waits = select.select([screen], [], [], 0.01)[0]
+            new = os.read(screen, 65536) if waits else b""
+            if over and not new:
+                break
+            drawn += new
             if left and not press_at and left[0][0] in drawn:
                 press_at = time.monotonic() + left[0][1]
             if left and press_at and time.monotonic() > press_at:
@@ -390,9 +394,10 @@ def test_ac228_ctrl_c_stops_a_menu_also_before_its_program_ends(
     [
         # Then the menu waits for a whole line, before it is drawn.
         ("-g", [(b"ready", 1, _CTRL_C)]),
+        ("-echo", [(b"ready", 1, _CTRL_C)]),
         ("*:*", [(b"esc cancel", 0.1, _ENTER)]),
     ],
-    ids=["reading the terminal", "giving ctrl+c back"],
+    ids=["reading the terminal", "changing the terminal", "giving ctrl+c back"],
 )
 def test_ac228_ctrl_c_never_stays_a_key_when_stty_fails(
     tmp_path: Path, fails: str, keys: list[tuple[bytes, float, bytes]]

@@ -1511,7 +1511,11 @@ set_look() {
 take_terminal() {
     SAVED_STTY="$(stty -g </dev/tty 2>/dev/null)" || SAVED_STTY=""
     [ -n "$SAVED_STTY" ] || return 0
-    stty -echo -icanon min 0 time 2 </dev/tty 2>/dev/null || true
+    if ! stty -echo -icanon min 0 time 2 </dev/tty 2>/dev/null; then
+        stty "$SAVED_STTY" </dev/tty 2>/dev/null || true
+        SAVED_STTY="" # as when it cannot be read: a menu then leaves ctrl+c as it is
+        return 0
+    fi
     printf '\033[?25l'
 }
 
