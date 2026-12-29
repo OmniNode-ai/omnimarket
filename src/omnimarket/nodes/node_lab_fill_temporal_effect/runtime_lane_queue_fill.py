@@ -48,6 +48,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, cast
@@ -89,6 +90,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     named_prs,
     reader_from_config,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lane_placement import (
+    HandlerLanePlacement,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_already_met import (
     SETTINGS_DOCUMENT as READ_FIRST_DOCUMENT,
 )
@@ -100,6 +104,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_alrea
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings import (
     HandlerQueueEmptyEndings,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
@@ -116,14 +123,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ResendGuard,
     ended_status_row,
     launch_tick,
-    place_argv,
     plan_tick,
     refusal_status_row,
     retire_gone_pr,
     retire_line,
     split_lines,
     start_until,
-    task_text,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines import (
     TicketReader,
@@ -346,14 +351,11 @@ def with_store_limits(
     not, go beside them.
     """
     limits = read_queue_limits(str(config["limits_overlay"]), environ, store=store)
-    return {
-        **config,
-        "bounds": {**config["bounds"], "max_parallel": limits.max_parallel},
-        "lane_bounds": limits.model_dump(
-            include={"min_lanes", "max_lanes", "queue_low_seconds"}
-        ),
-    }
+    return HandlerQueuePlaces().with_limits(config, limits)
 
+
+#: One plan of the lane queue, with the handler that shares its places out.
+plan_lines = partial(plan_tick, places=HandlerQueuePlaces())
 
 #: The most characters of rows one append carries: under the request's 65536, with room for each row's ``req`` cell.
 _APPEND_CHARS = 60000
@@ -1511,46 +1513,28 @@ def store_secrets(
     return out
 
 
-def runner_placer(
-    config: Mapping[str, Any],
-    settings: ModelLaneQueueSettings,
-    environ: Mapping[str, str],
-) -> Callable[[ModelLaneQueueLine], tuple[int, str] | None]:
-    """Place one line as its own process, its output in a file: a worker that stops does not cut a placement in half."""
-    task_dir = Path(str(config["task_dir"]))
-    (task_dir / "tmp").mkdir(parents=True, exist_ok=True)
-    env = {**environ, **{k: str(v) for k, v in config["place_environment"].items()}}
-    # Read before any line is started: a settings store that does not answer refuses the pass, not a started line.
-    rsd = load_rsd_settings(environ)
-
-    def place(line: ModelLaneQueueLine) -> tuple[int, str] | None:
-        task = task_dir / f"task-{line.lane}.txt"
-        answer = task_dir / f"place-{line.lane}.out"
-        task.write_text(task_text(line, datetime.now(UTC), rsd), encoding="utf-8")
-        argv = place_argv(
-            [str(part) for part in config["launch_prefix"]],
-            str(config["runner_python"]),
-            settings.runner,
-            line,
-            str(task),
-            settings.place_flags,
+def start_look(
+    config: Mapping[str, Any], environ: Mapping[str, str], run_id: str
+) -> Any:
+    """The look at each finished job text (OMN-28621), or None: whatever fails here, the pass goes on."""
+    try:
+        from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look import (
+            HandlerStartLook,
         )
-        with answer.open("wb") as out:
-            child = subprocess.Popen(
-                argv,
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                env=env,
-                start_new_session=True,
-            )
-        try:
-            code = child.wait(timeout=int(config["place_timeout_seconds"]))
-        except subprocess.TimeoutExpired:
-            return None
-        return code, answer.read_text(encoding="utf-8", errors="replace")
 
-    return place
+        declared = config["start_look"]
+        return HandlerStartLook().for_run(
+            Path(str(config["task_dir"])) / str(declared["rows_file"]),
+            environ,
+            run_id,
+        )
+    except Exception as exc:
+        sys.stderr.write(f"lane-queue START-LOOK off: {type(exc).__name__}: {exc}\n")
+        return None
+
+
+#: One leased line's placer, held by the placement handler.
+runner_placer = HandlerLanePlacement().handle
 
 
 def _brief_of(queue: HandlerFloorFillWorkQueue, lane: str) -> str:
@@ -2236,7 +2220,8 @@ def _place(
     )
     settings = placement_settings(queue)
     secrets = store_secrets(config, settings) if plan.take else {}
-    place = runner_placer(config, settings, {**env, **secrets})
+    look = start_look(config, env, plan.placer) if plan.take else None
+    place = runner_placer(config, settings, {**env, **secrets}, look)
     start_by = start_until(
         plan.placer,
         now=now(),
@@ -2263,6 +2248,7 @@ def _place(
         if plan.take
         else None,
         resend=resend_reader(config, env, now) if plan.take else None,
+        attempt_noted=None if look is None else look.attempt,
     )
     for each in launched.placements:
         if each.outcome == RESEND_REFUSED:
@@ -2349,7 +2335,7 @@ def _answer(
             second_unread = (f"pass failed: {type(exc).__name__}: {exc}",)
         for why in second_unread:
             sys.stderr.write(f"lane-queue SECOND-READER-UNREAD {why}\n")
-        plan = plan_tick(
+        plan = plan_lines(
             queue,
             placer=placer,
             room=max(0, settings.max_running_lanes - len(lanes.running)),

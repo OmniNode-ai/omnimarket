@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28660
+title: "A run of the ticket closer sees a setting that was stored after its worker started"
+summary: >-
+  A run's start reads the closer's limits with a reader of its own, so a record stored or changed after the worker started
+  counts in the next run. Each activity enforces the limits of its own plan on its own copy of the verifier call, the
+  ticket call and the three projection reads. A failed fresh read ends the run with the limits unread.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28660-fresh-read-at-start:
+      - label: AC1
+        criterion_hash: "sha256:f727025950f22d6d9ac63f8f3b96e710ecd6eb65e3709f9194bf0e5181370b04"
+        proposed_by: lane=q-closerfresh-0105
+        accepted_by: lane=q-closerfreshreader-0335
+        accepted_at: "2026-12-28T04:16:46Z"
+    dod-omn28660-failed-read-refuses:
+      - label: AC2
+        criterion_hash: "sha256:4be52fff7c05e44b29ca5f623e06eb1c6013c365aca914d3d7d1046adc187298"
+        proposed_by: lane=q-closerfresh-0105
+        accepted_by: lane=q-closerfreshreader-0335
+        accepted_at: "2026-12-28T04:16:46Z"
+requirements:
+  - id: req-omn28660-fresh-read
+    statement: A run of the ticket closer sees limits that were stored after its worker started.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the start of a closer run reads the settings store again once, so a limit stored or changed after the worker started counts in the next run without a restart, and a run reads the store once and not per ticket"
+      - id: AC2
+        statement: "AC2: when that fresh read fails the run ends by name with the limits unread and never uses the values of before"
+      - id: AC3
+        statement: "AC3: integrated: on a lab host one long-lived process starts a run without a stored test record, the record is stored in a test store, and the next run of the same process reads it"
+evidence_requirements:
+  - kind: tests
+    description: Run the closer's fresh read tests.
+    command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k run_start_reads_store_fresh
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28660-fresh-read-at-start
+    description: A run's start reads the store again, once for the whole run.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k run_start_reads_store_fresh
+        cwd: .
+  - id: dod-omn28660-failed-read-refuses
+    description: A missing, invalid or unanswered fresh read ends the run naming the keys and uses no earlier value.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k failed_fresh_read_refuses
+        cwd: .
+  - id: dod-omn28660-one-process-reads-a-later-record
+    description: >-
+      One process starts a run with no record, the record is stored, and its next run reads it. The hosted test uses the
+      real cached resolver over a controlled bus; the run against a broker on a lab host is recorded in the change.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly -k run_start_reads_store_fresh_after_absent
+        cwd: .
+  - id: dod-omn28660-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      activity copy that holds a run's limits.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_sources.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def _for_activity(' > /dev/null"
+        cwd: .
+  - id: dod-omn28660-integration-proof
+    description: Run the closer's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28660 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

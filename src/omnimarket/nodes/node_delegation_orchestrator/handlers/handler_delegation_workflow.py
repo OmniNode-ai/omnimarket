@@ -3238,11 +3238,7 @@ class HandlerDelegationWorkflow:
         # grades code on the same evidence.
         self._named_test_runner: Callable[
             [ModelNamedTestRunRequest], ModelNamedTestRunResult
-        ] = (
-            named_test_runner
-            if named_test_runner is not None
-            else HandlerNamedTestRun().handle
-        )
+        ] = HandlerNamedTestRun().counted(named_test_runner)
         # OMN-20154: the escalation decision reads provider quota state from
         # the durable projection (the orchestrator owns the routing-contract
         # I/O). Resolved lazily so construction does no I/O.
