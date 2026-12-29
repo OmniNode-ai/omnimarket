@@ -121,12 +121,11 @@ dod_evidence:
     binds_ac: [AC12]
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/nodes/node_floor_fill_queue_rows_effect/test_queue_rows_over_bus_omn25590.py -q --no-cov -n 0 -p no:randomly
+        check_value: uv run --frozen pytest tests/nodes/node_floor_fill_queue_rows_effect/test_queue_rows_over_bus_omn25590.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn25590-deploy-queue-rows-node
     description: A disposable virtualenv installs the checked-out package and runs the node's tests against it. A missing handler or contract block fails the command.
     source: manual
-    binds_ac: [AC12]
     checks:
       - check_type: command
         check_value: >-
