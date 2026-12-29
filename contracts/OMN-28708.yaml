@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28708
+title: "A test asked for in a full lab waits for its place, up to a stored longest time, and is sent once"
+summary: >-
+  Checks only, written before the build. They drive `onex lab-work run` through its real entry with the real placement,
+  scripted capacity advertisements and a clock the test moves. They fail until the waiting is built. No product code is
+  in this change, and no second worker has checked the criteria.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28708-waits-for-its-place
+    statement: A caller that asks for waiting gets the first place offered, and nothing else changes.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a caller that asks for waiting gets the first place an allowed host offers after a full-lab refusal, with exactly one unit sent, and ends with 75 and the time waited when the stored ceiling is over; an unread or absent ceiling means no waiting"
+      - id: AC2
+        statement: "AC2: every other refusal, a dry run and every caller that does not ask for waiting behave as before, and nothing is sent a second time whatever the first answer was"
+evidence_requirements:
+  - kind: tests
+    description: Run the waiting checks.
+    command: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28708-waits-for-a-place
+    description: >-
+      A full pool is waited on up to the smaller of the caller's and the stored ceiling, and one unit is sent to the first
+      place a newer advertisement offers. Red until the waiting is built.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py -q --no-cov -n 0 -p no:randomly -k lab_unit_waits_for_a_place
+        cwd: .
+  - id: dod-omn28708-changes-nothing-else
+    description: >-
+      Other refusals, dry runs and callers that did not ask behave as before, and no answer is followed by a second send.
+      Red until the option exists.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py -q --no-cov -n 0 -p no:randomly -k lab_unit_wait_changes_nothing_else
+        cwd: .
