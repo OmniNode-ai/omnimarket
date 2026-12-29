@@ -25,7 +25,10 @@ description: >
   lab command, never on a live request. Routing reads this table (RS.6);
   no dashboard widget is in scope. OMN-28279: each ended code job is also one
   row keyed by its correlation id, counted passed, failed or cut off per served
-  model and size band; a second reading of one event changes no count.
+  model and size band; a second reading of one event changes no count. An
+  event that contradicts itself writes no row, and a second event of one job
+  with other content leaves the first and is answered as conflicting_end. The
+  newest ended jobs are served as one list with their final_tests word.
 handler:
   module: omnimarket.nodes.node_projection_delegation_capability_map.handlers.handler_projection_delegation_capability_map
   class: HandlerProjectionDelegationCapabilityMap
@@ -75,6 +78,8 @@ event_bus:
     - onex.evt.omnimarket.code-job-ended.v1
   publish_topics:
     - onex.evt.omnimarket.projection-delegation-capability-map-applied.v1
+    # Projection-API snapshot topic: the ended code jobs are served as one list.
+    - onex.snapshot.projection.delegation.code-jobs.v1  # onex-topic-allow: projection snapshot topic
   dlq_topics:
     - onex.dlq.omnimarket.projection-delegation-capability-map-malformed.v1
 externally_produced_topics:
@@ -82,11 +87,47 @@ externally_produced_topics:
     producer: "the offline map runs, python -m omnimarket.nodes.node_projection_delegation_capability_map.lab_run and .lab_grid_run, not a node contract"
 externally_consumed_topics:
   - onex.evt.omnimarket.projection-delegation-capability-map-applied.v1
+  - onex.snapshot.projection.delegation.code-jobs.v1  # onex-topic-allow: projection snapshot topic
+projection_api:
+  expose: true
+  exposures:
+    - topic: onex.snapshot.projection.delegation.code-jobs.v1 # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
+      topic_config:
+        kafka_config:
+          "cleanup.policy": "compact"
+      key_grain: "immutable"
+      table: delegation_capability_code_jobs
+      schema: public
+      columns:
+        - tenant_id
+        - correlation_id
+        - model_key
+        - size_band
+        - outcome
+        - final_tests
+        - observed_at
+      # OMN-28279: the newest ended jobs. No cursor: every read is page one,
+      # ranked over the whole table, and the correlation id breaks equal times.
+      order_by: "observed_at DESC, correlation_id DESC"
+      page_selection: "order_by"
+      freshness_column: observed_at
+      limit: 100
+      bus_backed: true
+      key_columns:
+        - tenant_id
+        - correlation_id
+      tenant_column: tenant_id
+      consumers: none
+      consumers_reason: >-
+        The omnidash coding-jobs block is the step after this one; the change
+        that adds it deletes this opt-out.
 # OMN-28279: the writer reads the ended code job events.
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-job-ended.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-job-ended.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.delegation.code-jobs.v1, operation: WRITE}  # onex-topic-allow: projection snapshot topic
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.delegation.code-jobs.v1, operation: DESCRIBE}  # onex-topic-allow: projection snapshot topic
 metadata:
   transport_type: kafka

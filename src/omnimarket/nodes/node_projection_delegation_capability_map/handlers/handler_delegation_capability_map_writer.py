@@ -16,6 +16,7 @@ zero rows handled.
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -31,12 +32,17 @@ from omnimarket.nodes.contract_topics import code_job_topic
 from omnimarket.nodes.node_projection_delegation_capability_map.handlers.code_job_count import (
     COUNT_CODE_JOBS,
     INSERT_CODE_JOB,
+    SELECT_CODE_JOB,
     code_job_size_band,
+    contradiction,
+    differs_from_stored,
     served_model,
 )
 from omnimarket.nodes.node_projection_delegation_capability_map.handlers.handler_projection_delegation_capability_map import (
     HandlerProjectionDelegationCapabilityMap,
 )
+from omnimarket.projection.discovery import load_projection_exposures_from_contract
+from omnimarket.projection.models import ProjectionTableConfig
 from omnimarket.projection.runner import (
     BaseProjectionRunner,
     MessageMeta,
@@ -44,6 +50,8 @@ from omnimarket.projection.runner import (
 from omnimarket.projection.tenant_registry_resolution import (
     async_house_tenant_write_uuid,
 )
+
+logger = logging.getLogger(__name__)
 
 _UPSERT_CELL = """
     INSERT INTO public.delegation_capability_cells (
@@ -83,6 +91,16 @@ class HandlerDelegationCapabilityMapWriter(BaseProjectionRunner):
         path = contract_path or Path(__file__).parent.parent / "contract.yaml"
         self._contract: dict[str, Any] = yaml.safe_load(path.read_text())
         self._derive = HandlerProjectionDelegationCapabilityMap()
+        self._code_jobs_exposure: ProjectionTableConfig | None = next(
+            (
+                exposure
+                for exposure in load_projection_exposures_from_contract(
+                    self._contract, str(self._contract["name"]), path
+                )
+                if exposure.table == "delegation_capability_code_jobs"
+            ),
+            None,
+        )
 
     @property
     def subscribe_topics(self) -> list[str]:
@@ -119,7 +137,7 @@ class HandlerDelegationCapabilityMapWriter(BaseProjectionRunner):
         self, data: dict[str, Any], meta: MessageMeta
     ) -> dict[str, Any]:
         if meta.topic == code_job_topic("ended"):
-            return await self._count_code_job(data)
+            return await self._count_code_job(data, meta)
         run = ModelCapabilityMapRunRecorded.model_validate(data)
         result = self._derive.handle(run)
         upserted = refused = 0
@@ -161,13 +179,30 @@ class HandlerDelegationCapabilityMapWriter(BaseProjectionRunner):
             },
         }
 
-    async def _count_code_job(self, data: dict[str, Any]) -> dict[str, Any]:
+    async def _count_code_job(
+        self, data: dict[str, Any], meta: MessageMeta
+    ) -> dict[str, Any]:
         event = ModelCodeJobEnded.model_validate(data)
+        refusal = contradiction(event)
+        if refusal is not None:
+            logger.warning(
+                "refused code job %s: contradicting event, %s",
+                event.correlation_id,
+                refusal,
+            )
+            return {
+                "rows_handled": 1,
+                "rows_upserted": 0,
+                "rows_refused_as_contradicting": 1,
+                "correlation_id": event.correlation_id,
+                "refusal": refusal,
+            }
         tenant = await async_house_tenant_write_uuid(
             self.db, table="delegation_capability_code_jobs"
         )
         model_key = served_model(event)
         band = code_job_size_band(event.size_of_work)
+        final_tests = event.final_tests.value if event.final_tests else None
         inserted = await self.db.execute(
             INSERT_CODE_JOB,
             UUID(tenant),
@@ -181,12 +216,47 @@ class HandlerDelegationCapabilityMapWriter(BaseProjectionRunner):
             None if event.limit_used == "unknown" else event.limit_used,
             event.number_of_parts,
             event.observed_at,
+            final_tests,
             tenant=tenant,
         )
+        conflict: list[str] = []
+        if inserted:
+            if self._code_jobs_exposure is not None:
+                await self.publish_snapshot_delta(
+                    self._code_jobs_exposure,
+                    op="upsert",
+                    row={
+                        "tenant_id": tenant,
+                        "correlation_id": event.correlation_id,
+                        "model_key": model_key,
+                        "size_band": band,
+                        "outcome": event.end.value,
+                        "final_tests": final_tests,
+                        "observed_at": event.observed_at.isoformat(),
+                    },
+                    source_event_id=meta.fallback_id,
+                    source_topic=meta.topic,
+                    source_partition=meta.partition,
+                    source_offset=meta.offset,
+                    tenant_id=tenant,
+                )
+        else:
+            (stored,) = await self.db.execute(
+                SELECT_CODE_JOB, UUID(tenant), event.correlation_id, tenant=tenant
+            )
+            conflict = differs_from_stored(stored, event)
+            # The first row stays, so its model and band are the ones counted.
+            model_key, band = stored["model_key"], stored["size_band"]
+            if conflict:
+                logger.warning(
+                    "conflicting_end for code job %s: %s differ; the stored row stays",
+                    event.correlation_id,
+                    ", ".join(conflict),
+                )
         (counts,) = await self.db.execute(
             COUNT_CODE_JOBS, UUID(tenant), model_key, band, tenant=tenant
         )
-        return {
+        result: dict[str, Any] = {
             "rows_handled": 1,
             "rows_upserted": int(bool(inserted)),
             "rows_refused_by_ordering_guard": int(not inserted),
@@ -194,3 +264,7 @@ class HandlerDelegationCapabilityMapWriter(BaseProjectionRunner):
             "size_band": band,
             "counts": dict(counts),
         }
+        if conflict:
+            result["conflicting_end"] = event.correlation_id
+            result["differing"] = conflict
+        return result

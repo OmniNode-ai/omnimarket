@@ -65,6 +65,8 @@ class _Store:
             self.rows[key] = row
             return [{"correlation_id": row["correlation_id"]}]
         assert "FROM public.delegation_capability_code_jobs" in query
+        if "correlation_id = $2" in query:
+            return [self.rows[(str(params[0]), params[1])]]
         _, model_key, size_band = params
         cell = [
             r
@@ -184,6 +186,7 @@ class _SqliteStore:
                 limit_used INTEGER,
                 number_of_parts INTEGER NOT NULL,
                 observed_at TEXT NOT NULL,
+                final_tests TEXT CHECK (final_tests IN ('passed', 'failed', 'no_result')),
                 PRIMARY KEY (tenant_id, correlation_id)
             )
             """

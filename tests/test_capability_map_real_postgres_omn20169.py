@@ -331,6 +331,7 @@ async def test_code_job_size_band_counts_once_per_event_on_real_postgres() -> No
             None,
             1,
             _OBSERVED,
+            None,
             tenant=str(other),
         )
         theirs = await reader.execute(
