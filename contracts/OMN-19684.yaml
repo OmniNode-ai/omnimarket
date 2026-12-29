@@ -7,6 +7,14 @@ is_seam_ticket: false
 delivers: ["AC10"]
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-eighteen-groups-ac10:
+      - label: AC10
+        criterion_hash: "sha256:a3cad4462f74ce63bfe7f32df319a580033059d1da0c1e0e5210156cca83f5b9"
+        proposed_by: lane=q-shardcount19684-0845
+        accepted_by: lane=q-rd9497-1010
+        accepted_at: '2026-12-29T11:10:41Z'
 requirements:
   - id: "req-shards-planned-from-committed-durations"
     statement: |-
