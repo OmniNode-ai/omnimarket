@@ -31,9 +31,6 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fill
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_load_answers import (
-    HandlerLoadAnswers,
-)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
 )
@@ -606,7 +603,8 @@ def test_queue_load_msg_fill_tick_tells_the_loader_of_a_line_it_ends_refused(
 
     monkeypatch.setattr(runtime_lane_queue_fill, "ledger_appender", lambda *_: append)
     lab = _Lab(tmp_path, settings=_settings(), running=29)
-    HandlerLoadAnswers().remember(lab.queue, "q-loader", {"q-1": "q-1"})
+    # The document a load by q-loader keeps; written by name so the base run fails on behaviour, not on an import.
+    lab.queue.put_document("@loader/q-1", "q-loader")
     if step == "plan":
         # Declared an umbrella after the line was stored, so it is refused before any lease.
         monkeypatch.setattr(
