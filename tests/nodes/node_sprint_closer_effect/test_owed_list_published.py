@@ -48,6 +48,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     EnumCloserAction,
     EnumCloserVerdict,
     ModelSprintCloserPlan,
+    ModelTicketSelection,
 )
 from tests.nodes.node_sprint_closer_effect import closer_seam
 from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
@@ -73,8 +74,8 @@ OWED = ModelReadingOwed(
 class _Sources(LiveSprintCloserSources):
     """The production sources' publication over a ticket read that is a fixed answer."""
 
-    def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
-        return ["OMN-1"]
+    def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection:
+        return ModelTicketSelection(ticket_ids=("OMN-1",))
 
     def run_ticket(
         self, plan: ModelSprintCloserPlan, ticket_id: str
@@ -104,7 +105,6 @@ async def _run(
     trigger: str = "test",
 ) -> ModelSprintCloserRunResult:
     plan = ModelSprintCloserPlan(
-        project_id="p",
         owner_assignees=(),
         actor="test (none)",
         trigger=trigger,
@@ -314,8 +314,8 @@ async def test_dry_run_sends_nothing_about_the_tickets_either(
     """The real ticket run, two tickets owing a reading and a third whose read breaks."""
 
     class _ThreeTickets(LiveSprintCloserSources):
-        def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
-            return ["OMN-1", "OMN-2", "OMN-3"]
+        def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection:
+            return ModelTicketSelection(ticket_ids=("OMN-1", "OMN-2", "OMN-3"))
 
         def run_ticket(
             self, plan: ModelSprintCloserPlan, ticket_id: str

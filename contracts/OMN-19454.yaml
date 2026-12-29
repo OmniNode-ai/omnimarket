@@ -1,33 +1,35 @@
----
 schema_version: "1.0.0"
 ticket_id: OMN-19454
-title: "The install canary reads the state root it told the delegate to write"
-summary: "run_install_canary.py now passes an explicit --state-root under the run directory to onex delegate, so the canary validates the same state root the delegate wrote to instead of cwd/.onex_state while the installed CLI defaults to HOME/.onex_state. The canary test fixture models the HOME default so a missing flag fails."
+title: "A nightly install canary runs the marketplace install hint on a clean home and delegates against a stub model"
+summary: "install-canary-nightly.yml installs onex from the marketplace hint on clean macOS and Linux homes, runs onex local init and delegates against a stub server. The three criteria are the ticket's own. Each is bound to the GitHub run that proves it, and to the test that covers the same behaviour where one exists. The pipx test of the earlier version stays listed as a test; it proves none of the three, so it is no longer bound."
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: ["AC1", "AC2", "AC3"]
 requirements:
-  - id: "req-canary-state-root"
+  - id: "req-nightly-install-canary"
     statement: |-
-      The install canary passes an explicit state root to the delegate and validates artifacts under that root.
+      A broken published pin is found by the nightly canary, not by a customer.
     acceptance:
       - id: "AC1"
         statement: |-
-          AC1: The canary passes --state-root run_dir/.onex_state to onex delegate and the main-stage test fails if the flag is absent -- falsifier: uv run pytest tests/test_omn19454_install_canary.py passes
-  - id: "req-pipx-proof-offline-pip"
-    statement: |-
-      Every pipx install of the release candidate tests is an offline pip install on the runner's pipx.
-    acceptance:
+          AC1: a workflow on macOS and Linux runs the install hint exactly from an empty home, runs onex local init, and delegates against a stub OpenAI-compatible server, asserting the result, receipt and run files -- falsifier: the workflow's newest nightly run is older than 26 hours or failed
       - id: "AC2"
         statement: |-
-          AC2: Both pipx install paths of the test helpers select the pip backend and leave the shared pip as bundled -- falsifier: uv run pytest tests/nodes/node_release_candidate_verify_effect/test_pipx_backend.py passes
+          AC2: a planted bad pin makes the canary fail -- falsifier: a dispatched run with a planted unresolvable pin that concludes success
+      - id: "AC3"
+        statement: |-
+          AC3: install-canary-nightly passes on every platform it runs, installing omninode-onex -- falsifier: a manual run after the merge fails, or its install line still names omnibase-core for onex; negative control: run 48480390982 at the old line failed with "onex missing from fresh HOME/.local/bin"
 evidence_requirements:
-  - kind: tests
-    description: "AC2: both pipx install paths pass the offline pip environment"
-    command: "uv run pytest tests/nodes/node_release_candidate_verify_effect/test_pipx_backend.py -q -p no:randomly"
   - kind: tests
     description: "AC1: the install canary tests pass with the delegate fixture writing to the state root named on the command line, or HOME when the flag is missing"
     command: "uv run pytest tests/test_omn19454_install_canary.py -q -p no:randomly"
+  - kind: tests
+    description: "The three run checks accept only the runs that prove the criteria"
+    command: "uv run pytest tests/ci/test_canary_proof_checks_omn19454.py -q -p no:randomly"
+  - kind: tests
+    description: "Kept from the earlier contract, proves none of the three criteria: both pipx install paths of the release candidate tests pass the offline pip environment"
+    command: "uv run pytest tests/nodes/node_release_candidate_verify_effect/test_pipx_backend.py -q -p no:randomly"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -41,11 +43,56 @@ dod_evidence:
         check_value: "uv run pytest tests/test_omn19454_install_canary.py -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC1"]
-  - id: dod-ac2-pipx-offline-pip
-    description: "AC2: both pipx install paths of the release candidate tests pass the offline pip environment"
+  - id: dod-ac1-newest-nightly
+    description: "AC1: the newest scheduled run on dev succeeded and is younger than 26 hours. A failed or missing nightly fails this check. While a nightly is running, the one before it is read."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          gh run list --repo OmniNode-ai/omnimarket --workflow install-canary-nightly.yml --event schedule
+          --branch dev --status completed --limit 1 --json conclusion,createdAt
+          --jq '.[0] | .conclusion == "success" and (now - (.createdAt | fromdateiso8601)) < 93600' | grep -qx true
+        cwd: "${OMNI_HOME}/omnimarket"
+      - check_type: test_passes
+        check_value: "uv run pytest tests/ci/test_canary_proof_checks_omn19454.py -q -p no:randomly -k 'accepts_the_run or nightly_check_refuses'"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
+  - id: dod-ac2-planted-pin-run
+    description: "AC2: run 52427713968 was dispatched on dev at a5d0d2a6e1b4c1d5199af413cb794c88c461a388 with plant_bad_pin=true. Both canary legs failed in the install stage, because no omninode-onex>=999.0.0 exists. The check reads that both legs failed in the canary step."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          gh run view 52427713968 --repo OmniNode-ai/omnimarket --json event,headBranch,workflowName,conclusion,jobs
+          --jq '.event == "workflow_dispatch" and .headBranch == "dev" and .workflowName == "Install Canary Nightly"
+          and .conclusion == "failure" and ([.jobs[] | select(.name | startswith("canary ("))
+          | .conclusion == "failure" and any(.steps[]; .name == "Run install canary" and .conclusion == "failure")]
+          | length == 2 and all)' | grep -qx true
+        cwd: "${OMNI_HOME}/omnimarket"
+      - check_type: test_passes
+        check_value: "uv run pytest tests/ci/test_canary_proof_checks_omn19454.py -q -p no:randomly -k 'accepts_the_run or planted_pin_check or one_platform'"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
+  - id: dod-ac3-manual-run
+    description: "AC3: run 52427732274 was dispatched on dev at a5d0d2a6e1b4c1d5199af413cb794c88c461a388 with no planted pin. Both legs passed and the install line names omninode-onex."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          gh run view 52427732274 --repo OmniNode-ai/omnimarket --json event,headBranch,workflowName,conclusion,jobs
+          --jq '.event == "workflow_dispatch" and .headBranch == "dev" and .workflowName == "Install Canary Nightly"
+          and .conclusion == "success" and ([.jobs[] | select(.name | startswith("canary (")) | .conclusion == "success"]
+          | length == 2 and all)' | grep -qx true
+        cwd: "${OMNI_HOME}/omnimarket"
+      - check_type: test_passes
+        check_value: "uv run pytest tests/ci/test_canary_proof_checks_omn19454.py -q -p no:randomly -k 'accepts_the_run or manual_run_check or one_platform'"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC3"]
+  - id: dod-run-checks-refuse-wrong-runs
+    description: "AC1, AC2 and AC3: the three run checks above, replayed on recorded runs, accept the run that proves each criterion and refuse a wrong run, a run with one platform only, and a failed, stopped or missing nightly"
     source: manual
     checks:
       - check_type: test_passes
-        check_value: "uv run pytest tests/nodes/node_release_candidate_verify_effect/test_pipx_backend.py -q -p no:randomly"
+        check_value: "uv run pytest tests/ci/test_canary_proof_checks_omn19454.py -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
-    binds_ac: ["AC2"]
+    binds_ac: ["AC1", "AC2", "AC3"]

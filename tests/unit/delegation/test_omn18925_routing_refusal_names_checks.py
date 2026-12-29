@@ -5,12 +5,14 @@
 The quality check refuses an answer, the run asks routing for another attempt,
 and routing refuses. The failed terminal built on that leg is followed through
 the runtime port's flattening, the delegate skill response and the delegation
-mirror, the path that writes the work record row.
+mirror, the path that writes the work record row. A run whose waiter a restart
+destroyed reaches the same response through delegation recovery.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import cast
 from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 import pytest
@@ -21,11 +23,23 @@ from omnibase_infra.runtime.boundary_failure_terminal import (
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
+from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    ModelDelegateSkillResponse,
+)
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     ModelDelegateSkillTerminalProjection,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
+    _request_reap_context,
     _response_from_result,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegation_recovery import (
+    HandlerDelegationRecovery,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
+    ModelDelegationTerminalOutcome,
+    ModelStalledDelegationClaim,
+    ProtocolDelegationRecoveryPort,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delegation_dispatch import (
     _flatten_terminal_payload,
@@ -106,10 +120,10 @@ def _refused_answer(
     )
 
 
-def _row_after_routing_refusal(
-    failure_reasons: tuple[str, ...] | None,
-) -> list[str]:
-    """Return the work record cells of a run whose routing request is refused."""
+def _refused_run_terminal(
+    *refusals: tuple[str, ...],
+) -> tuple[dict[str, object], ModelDelegationFailed]:
+    """Return the request and failed terminal of a run whose retry is refused."""
     handler = HandlerDelegationWorkflow(workflows={})
     cid = uuid4()
     request = {
@@ -122,7 +136,7 @@ def _row_after_routing_refusal(
             {**request, "emitted_at": datetime.now(UTC)}
         )
     )
-    if failure_reasons is not None:
+    for failure_reasons in refusals:
         _refused_answer(handler, cid, failure_reasons=failure_reasons)
     events = handler.handle_boundary_failure_terminal(
         ModelBoundaryFailureTerminal(
@@ -135,6 +149,20 @@ def _row_after_routing_refusal(
         )
     )
     (terminal,) = [e for e in events if isinstance(e, ModelDelegationFailed)]
+    return request, terminal
+
+
+def _cells(response: ModelDelegateSkillResponse) -> list[str]:
+    """Return the work record cells the delegation mirror writes."""
+    projection = ModelDelegateSkillTerminalProjection.from_payload(
+        response.model_dump(mode="json")
+    )
+    return HandlerWorkLedgerDelegationMirror().handle(projection).rows.split(" | ")
+
+
+def _row_after_routing_refusal(*refusals: tuple[str, ...]) -> list[str]:
+    """Return the row cells of a run answered on the runtime port."""
+    request, terminal = _refused_run_terminal(*refusals)
     result: dict[str, object] = {
         "status": "failed",
         "error_message": terminal.failure_reason,
@@ -148,10 +176,7 @@ def _row_after_routing_refusal(
         execution_duration_ms=10,
         budget_evidence=None,
     )
-    projection = ModelDelegateSkillTerminalProjection.from_payload(
-        response.model_dump(mode="json")
-    )
-    return HandlerWorkLedgerDelegationMirror().handle(projection).rows.split(" | ")
+    return _cells(response)
 
 
 def test_the_row_names_every_check_that_refused_the_answer() -> None:
@@ -175,6 +200,51 @@ def test_answer_text_shaped_like_a_check_is_not_named() -> None:
 
 
 def test_control_a_refusal_before_any_answer_names_no_check() -> None:
-    cells = _row_after_routing_refusal(None)
+    cells = _row_after_routing_refusal()
 
     assert not any(cell.startswith("failed_checks=") for cell in cells)
+
+
+def test_the_row_names_the_checks_of_the_last_refused_answer() -> None:
+    cells = _row_after_routing_refusal(
+        ("WEAK_OUTPUT: first answer too short",),
+        ("TASK_MISMATCH: second answer is off task",),
+    )
+
+    assert "failed_checks=TASK_MISMATCH" in cells
+
+
+class _OneClaim:
+    """The claim store of a run whose waiter a restart destroyed."""
+
+    def __init__(self, request: ModelDelegateSkillRequest) -> None:
+        context = _request_reap_context(request)
+        assert context is not None
+        self._claim = ModelStalledDelegationClaim(
+            delivery_id=uuid4(),
+            claimed_at=datetime.now(UTC),
+            context=context.model_copy(update={"runtime_instance_id": uuid4()}),
+        )
+
+    def pending_claims(
+        self, *, correlation_id: UUID
+    ) -> list[ModelStalledDelegationClaim]:
+        return [self._claim]
+
+    def record_terminal(
+        self, *, delivery_id: UUID, terminal: dict[str, object]
+    ) -> ModelDelegationTerminalOutcome:
+        return ModelDelegationTerminalOutcome(won=True, held=None)
+
+
+async def test_a_run_closed_by_restart_recovery_names_the_checks() -> None:
+    request, terminal = _refused_run_terminal(("WEAK_OUTPUT: too short",))
+    skill_request = ModelDelegateSkillRequest.model_validate(
+        {**request, "source": "claude-code"}
+    )
+    port = cast(ProtocolDelegationRecoveryPort, _OneClaim(skill_request))
+
+    recovered = await HandlerDelegationRecovery(port=port).handle(terminal)
+
+    assert recovered is not None
+    assert "failed_checks=WEAK_OUTPUT" in _cells(recovered)
