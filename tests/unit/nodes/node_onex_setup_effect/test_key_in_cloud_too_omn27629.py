@@ -32,6 +32,10 @@ against a gateway on this machine. Failure modes, written before the code:
       a key pressed there answers the box, or the box is lost after the next sign-in
   K23 the server gives its reason as an object or a list, or starts it with a code, and
       the page shows no reason, or half of one
+  K24 the box asks without saying that a yes replaces the team's key for everyone
+      (Amendment 18)
+  K25 the answer is lost after the key was sent, and the page says that the cloud did
+      not take it, or its sentence is cut (Amendment 18)
 """
 
 from __future__ import annotations
@@ -91,6 +95,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 STORED_ACCOUNT = cli_tui.signed_in_account
 KEY = "sk-canary-" + "z9" * 16
 MODELS = (sup.AION2, sup.AION3, "vendor/model-a", "vendor/model-b")
+HANGS_UP = -1
 ASK = "Also use this key in the cloud?"
 LOGIN = "Sign in with /login to use this key in the cloud too."
 #: What onex-api answers when the provider refuses the key.
@@ -123,6 +128,8 @@ class _Gateway:
             def do_POST(self) -> None:
                 size = int(self.headers["content-length"])
                 outer.bodies.append(json.loads(self.rfile.read(size)))
+                if outer.status == HANGS_UP:
+                    return  # the connection ends without an answer
                 known = self.path == KEYS_PATH  # onex-api has no other for a key
                 answer = outer.answer if known else {"detail": "Not Found"}
                 body = json.dumps(answer).encode()
@@ -382,7 +389,7 @@ async def test_k6_k9_k10_says_what_is_missing_and_sends_nothing(
             "a key can be registered for the signed-in tenant only, " + "and " * 40,
             "a key can be registered for the signed-in tenant only, and…",
         ),
-        (500, None, "it had a problem"),
+        (503, None, "it had a problem"),
         (401, "unknown key", "DEV refused your cloud key"),
         (0, None, "it did not answer"),
         (422, WRONG_KEY, "openrouter refused that key when asked which models it can…"),
@@ -428,6 +435,43 @@ async def test_k7_k8_k12_k13_k23_a_refusal_is_said_and_the_key_still_works_here(
     assert KEY not in caplog.text
     if KEY in str(detail):  # the gateway's words are in the log, without the key
         assert reason in caplog.text
+
+
+@pytest.mark.parametrize("size", [(80, 24), (140, 40)], ids=["80x24", "140x40"])
+@pytest.mark.parametrize("status", [HANGS_UP, 502], ids=["hangs_up", "bad_gateway"])
+async def test_k25_a_lost_answer_does_not_say_that_the_cloud_has_no_key(
+    status: int,
+    size: tuple[int, int],
+    gateway: _Gateway,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    _sign_in(tmp_path)
+    _cloud_key(tmp_path, gateway.url)
+    gateway.status, gateway.answer = status, {}
+    app = sup.app(_backend())
+    async with app.run_test(size=size, notifications=True) as pilot:
+        await _add(app, pilot, _choice())
+        await _yes(app, pilot)
+        seen = _seen(app)
+        assert "The cloud did not answer, so your OpenRouter key" in seen, seen
+        await pilot.press("escape")
+        await _until(pilot, lambda: not sup.toasts(app))
+        page = _seen(app)
+        assert "did not take" not in page, page
+        assert "it had a problem" not in page, page
+        assert app.setup_passed
+        app.save_screenshot(str(tmp_path / "lost.svg"))
+        panel = sup.text_in(app, app.screen.query_one("#details-panel"))
+        shown = " ".join(panel.replace("│", " ").split())
+        assert (
+            "The cloud did not answer, so your OpenRouter key may or may not be saved "
+            "there. Look at Provider API Keys on the web. The key works on this "
+            "computer."
+        ) in shown, shown
+    assert len(gateway.bodies) == 1
+    assert KEY not in caplog.text + seen + page
 
 
 async def test_k15_a_sign_out_while_the_box_is_open_sends_nothing(
@@ -486,7 +530,7 @@ async def test_k17_two_keys_saved_signed_out_say_the_line_once(
 
 
 @pytest.mark.parametrize("size", [(80, 24), (140, 40)], ids=["80x24", "140x40"])
-async def test_k18_the_box_says_that_a_yes_is_for_the_whole_team(
+async def test_k18_k24_the_box_says_that_a_yes_is_for_the_whole_team(
     gateway: _Gateway, tmp_path: Path, size: tuple[int, int]
 ) -> None:
     """The cloud keeps one provider per team, so a yes moves everybody's cloud tasks."""
@@ -499,7 +543,9 @@ async def test_k18_the_box_says_that_a_yes_is_for_the_whole_team(
         box = " ".join(sup.screen_text(app).replace("│", " ").split())
         assert (
             f"{ASK} Tasks you send to OmniNode Cloud can then use your OpenRouter "
-            "models. This becomes the provider for your team's cloud tasks. "
+            "models. This becomes the provider for your team's cloud tasks. If your "
+            "team already has a key for OpenRouter in the cloud, this one replaces it "
+            "for everyone. "
         ) in box, box
         choices = app.screen.query_one(OptionList)
         rows = [str(option.prompt) for option in choices.options]

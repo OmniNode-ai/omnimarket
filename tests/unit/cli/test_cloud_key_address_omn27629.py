@@ -19,6 +19,14 @@ written from onex-api. Failure modes, written before the code:
   A10 the page shows the reason's code in place of the reason (the same file, K23)
   A11 a reason that ends in a full stop gets a second one
   A12 a good save is reported as a failure, or the key is printed
+
+Amendment 18, an answer that is lost after the key may have left this computer:
+
+  L1  onex says that nothing was stored, although the key may be stored
+  L2  a success that onex cannot read stops it, or is called a refusal
+  L3  a connection that was never made is called a lost answer
+  L4  a refusal with a reason, or a 4xx without one, is called a lost answer
+  L5  onex sends the key a second time by itself
 """
 
 from __future__ import annotations
@@ -28,6 +36,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from click.testing import CliRunner, Result
 from fastapi import Response
@@ -187,6 +196,82 @@ def test_a9_a_key_in_the_reason_is_not_printed(
     result = _register()
     assert result.output.strip() == (
         "Error: the gateway refused the key: [key] is wrong. Nothing was stored."
+    )
+
+
+LOST = (
+    "Error: the gateway did not answer, so the key may or may not be saved. Look at "
+    "Provider API Keys on the web before you run this again."
+)
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (500, "Internal Server Error"),
+        (502, "<html>Bad gateway</html>"),
+        (504, ""),
+        (201, "<html>Welcome</html>"),
+        (201, ""),
+        (201, "[]"),
+        (200, '{"api_key_ref": "ref-1"}'),
+    ],
+)
+def test_l1_l2_l5_no_clear_answer_is_not_called_nothing_stored(
+    cloud: OnexApiStandIn, status: int, body: str
+) -> None:
+    cloud.instead = Response(body, status_code=status)
+    result = _register()
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert result.output.strip() == LOST
+    assert len(cloud.arrived) == 1
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (httpx.ReadTimeout, LOST),
+        (httpx.ReadError, LOST),
+        (httpx.WriteError, LOST),
+        (httpx.WriteTimeout, LOST),
+        (httpx.RemoteProtocolError, LOST),
+        (httpx.ConnectError, "(ConnectError); nothing was stored."),
+        (httpx.ConnectTimeout, "(ConnectTimeout); nothing was stored."),
+        (httpx.ProxyError, "(ProxyError); nothing was stored."),
+    ],
+)
+def test_l1_l3_l5_only_an_open_connection_can_lose_an_answer(
+    monkeypatch: pytest.MonkeyPatch, error: type[httpx.TransportError], said: str
+) -> None:
+    tries: list[httpx.Request] = []
+
+    def break_off(request: httpx.Request) -> httpx.Response:
+        tries.append(request)
+        raise error("broken", request=request)
+
+    client = httpx.Client(transport=httpx.MockTransport(break_off))
+    monkeypatch.setattr(cli_secret, "_stdin_is_tty", lambda: False)
+    monkeypatch.setattr(
+        cli_secret, "_signed_in_gateway", lambda: (_URL, SecretStr(_CLOUD_KEY), client)
+    )
+    result = _register()
+    assert result.exit_code == 1
+    assert result.output.strip().endswith(said), result.output
+    assert len(tries) == 1
+
+
+@pytest.mark.parametrize("status", [500, 503])
+def test_l4_a_server_that_says_why_has_answered(
+    cloud: OnexApiStandIn, status: int
+) -> None:
+    """onex-api says so when it could not store a key, and stores nothing then."""
+    cloud.instead = JSONResponse(
+        {"detail": "failed to register inference credential"}, status_code=status
+    )
+    assert _register().output.strip() == (
+        "Error: the gateway refused the key: failed to register inference "
+        "credential. Nothing was stored."
     )
 
 

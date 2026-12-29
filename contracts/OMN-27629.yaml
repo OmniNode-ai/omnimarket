@@ -182,6 +182,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_key_in_cloud_too_omn27629.py -x -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn27629-ac16-cloud-address"
+    description: "Binds AC16's cloud offer to the address the cloud has: the command runs against a stand-in for onex-api, which answers 404 elsewhere; a refusal gives the server's reason, and a lost answer is not called nothing stored. Fails at the merge base."
+    source: "manual"
+    binds_ac: ["AC16"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_cloud_key_address_omn27629.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
   - id: "dod-omn27629-ac39"
     description: "Binds AC39: its tests pass at the head and fail on onex 0.0.5 as released."
     source: "manual"

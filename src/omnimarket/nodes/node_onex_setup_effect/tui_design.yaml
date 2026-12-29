@@ -1199,14 +1199,16 @@ words:
   # OMN-27629 AC16: a provider key that passed its test, for cloud tasks too (YES BOX-27629).
   in_cloud_question: "Also use this key in the cloud?"
   in_cloud_about: "Tasks you send to OmniNode Cloud can then use your {provider} models."
-  # The cloud keeps one provider per team (YES BOX2-27629).
-  in_cloud_team: "This becomes the provider for your team's cloud tasks."
+  # The cloud keeps one provider per team, and one key of it (YES BOX2-27629, Amendment 18).
+  in_cloud_team: "This becomes the provider for your team's cloud tasks. If your team already has a key for {provider} in the cloud, this one replaces it for everyone."
   in_cloud_not_now: Not now
   in_cloud_yes: "Yes, use it in the cloud too"
   in_cloud_sending: "Saving your {provider} key in the cloud..."
   in_cloud_done: "Your {provider} key now works in the cloud too."
   in_cloud_sign_in: "Sign in with /login to use this key in the cloud too."
   in_cloud_refused: "The cloud did not take your {provider} key: {reason}. It still works on this computer."
+  # The answer was lost after the key went out: nobody here knows if it is stored (Amendment 18).
+  in_cloud_lost: "The cloud did not answer, so your {provider} key may or may not be saved there. Look at Provider API Keys on the web. The key works on this computer."
   in_cloud_no_answer: "it did not answer"
   in_cloud_problem: "it had a problem"
   in_cloud_key_rejected: "{where} refused your cloud key"
