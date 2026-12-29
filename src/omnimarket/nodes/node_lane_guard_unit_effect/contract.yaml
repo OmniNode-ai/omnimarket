@@ -25,7 +25,13 @@ description: >
   carries the unit's tag; stop reaps the systemd scope when there is one, kills every tagged process
   (a setsid child included), re-reads the process table and answers confirmed_empty only when none is
   left. A start without a command, or past the 3 h hard cap, the 32G memory or 1600 percent CPU
-  ceiling, is a typed refusal. On a Linux host whose lab_hosts row declares lab_tmp_root (or whose caller names a TMPDIR outside
+  ceiling, is a typed refusal. A lane start is also admitted on the target host (OMN-22990): under one
+  lock local to that host the running lane units are counted, and a start at or over the host's lane cap
+  from the settings store (the cap the lane host pool counts), or with that cap unread, is a typed
+  refusal. A launcher takes the same admission in the foreground with
+  python -m omnimarket.nodes.node_lane_guard_unit_effect.runtime_lane_guard_start
+  [--host-name H] run <guard program run flags> -- <command>, which exits 75 on a refusal.
+  On a Linux host whose lab_hosts row declares lab_tmp_root (or whose caller names a TMPDIR outside
   /tmp), the unit gets a folder of its own there, bound over /tmp and /var/tmp for that unit alone and removed when it ends;
   the locks and sockets the host shares keep their one place (SHARED_TMP_NAMES).
 input_model:
@@ -55,12 +61,6 @@ descriptor:
   purity: effectful
   idempotent: true
   timeout_ms: 60000
-lab_proof_surface:
-  runs_by: command
-  reason: "A lane's launcher runs the guard program on the lab host that runs the lane; no runtime attaches the node."
-  substitute_proof:
-    how: "The node's own tests at the change's exact head on a lab host with a user manager and a passwordless sudo, planted faults included"
-    host_classes: [lab]
 runtime_dispatch:
   # The lane engine's launcher runs the guard program directly inside a lane's unit; nothing on the bus starts this node.
   on_demand:
@@ -70,6 +70,12 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.lane-guard-unit-completed.v1"
     failure: "onex.evt.omnimarket.lane-guard-unit-failed.v1"
+lab_proof_surface:
+  runs_by: command
+  reason: "A lane launcher runs the guard on the host that runs the engine; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, which start real guarded processes; the temp folder mounts need a user manager and a passwordless sudo there"
+    host_classes: [lab]
 published_events:
   - event_type: ModelLaneGuardUnitResult
     topic: onex.evt.omnimarket.lane-guard-unit-completed.v1

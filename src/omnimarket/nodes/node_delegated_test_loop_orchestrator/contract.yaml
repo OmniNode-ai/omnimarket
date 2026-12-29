@@ -57,6 +57,17 @@ handler_routing:
       handler:
         name: "HandlerDelegatedTestLoopOrchestrator"
         module: "omnimarket.nodes.node_delegated_test_loop_orchestrator.handlers.handler_delegated_test_loop_orchestrator"
+    - operation: "read_question_bound"
+      handler:
+        name: "HandlerWholeQuestion"
+        module: "omnimarket.nodes.node_delegated_test_loop_orchestrator.handlers.handler_whole_question"
+lab_proof_surface:
+  runs_by: command
+  reason: "The onex test-loop command runs this node in process; it subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
 descriptor:
   node_archetype: orchestrator
   purity: effectful
@@ -76,6 +87,15 @@ outputs:
     type: array
   final_digest:
     type: object
+# OMN-28665: the bound on a whole repair question. The value lives in the settings store only; without it the
+# question is the one asked before. The loop reads it once per run and records it in the run's stored input.
+settings:
+  store_overlay: node_delegated_test_loop_orchestrator
+  keys:
+    question_max_bytes:
+      type: int
+      unit: UTF-8 bytes
+      meaning: a repair question carries the whole failure only when the whole question holds no more than this
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.delegated-test-loop-requested.v1"
   terminal_events:

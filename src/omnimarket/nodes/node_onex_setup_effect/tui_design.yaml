@@ -255,7 +255,9 @@ drawing:
   # Ends a text that was cut.
   ellipsis: "…"
   # Between the parts of the status bar and of the line under an answer.
-  wide_separator: "  ·  "
+  wide_separator: &wide_separator "  ·  "
+  # A long value folds after one of these.
+  fold_after: ".:/·,"
 
 prompt_placeholder: Ask onex to delegate a task, or type / for commands, @ for files
 # The longest of these that has room in the prompt is shown (AC2).
@@ -654,6 +656,7 @@ words:
   models_local_unread: "onex could not read models from this address. Check the address and that the server is running, then try again. Nothing was saved."
   models_local_empty: "The server answered, but it lists no models. Load a model on the server, then try again. Nothing was saved."
   setup_provider_outside: "{provider} is not a provider onex can set up. Nothing was saved. Use one of {providers}."
+  setup_saved_outside: "The setup saved on this computer uses {provider}, which onex no longer sets up. Nothing was changed. Run onex setup --action install --provider NAME --model MODEL, where NAME is one of {providers}."
   models_local_name_one: "This server runs {models}. Name the one to use with --model, then run the command again. Nothing was saved."
   models_local_pick: "Which model should onex use? Type its number (1-{count})"
   # OMN-26620 AC190 words: the model servers that answer on this computer
@@ -727,6 +730,8 @@ words:
   # a25 words: metering, local and dashboard
   metering_store_missing: "onex has no delegation records yet, so there is nothing to report. Run onex delegate once to create them, then try again."
   metering_store_unreadable: "onex could not read its delegation records, so no metering can be reported. Run onex doctor to see why, then try again."
+  metering_title: "Local delegation metering — window {window}"
+  metering_no_baseline: "  baseline           BASELINE_UNRESOLVED — the baseline model is not in the pricing manifest, so no savings figure is computed"
   local_identity_absent: "This install has no tenant identity yet. Run onex local init once to create it."
   local_identity_malformed: "This install's recorded tenant identity is not valid. Run onex local init --tenant-id with the identity your existing records carry."
   local_identity_conflict: "This install already has a tenant identity, and it cannot be changed. Run onex local init without --tenant-id to keep it."
@@ -741,6 +746,17 @@ words:
   dashboard_bind_host: "The dashboard can only listen on this computer. Set dashboard.bind to a local address such as 127.0.0.1:8080, then start the dashboard again."
   local_store_unreadable: "onex could not read or write its tenant identity records. Run onex doctor to see why, then run onex local init again."
   dashboard_overlay_unreadable: "The dashboard settings file could not be read. Check that it is valid YAML text, then start the dashboard again."
+  # onex cloud: a key file with nothing in it, and a run that ended without a result
+  cloud_key_file_empty: "{path} is empty — it must contain the onxk_ API key."
+  cloud_run_ended: "delegation {run} reached terminal status '{status}'{code} — {detail} The receipt above records what the platform did; it was NOT retried."
+  # onex setup: what in the shell stands against the setup
+  shell_conflict_line: "{place} line {line}"
+  shell_conflict_profile: "{where}: {setting} is set by this profile line; {remedy}"
+  shell_conflict_environment: "{where}: {setting} is inherited from the current environment; {remedy}"
+  shell_conflict_executable: "{where}: another onex executable resolves first on PATH; {remedy}"
+  shell_conflict_unsafe: "{where}: this profile is not a regular readable file; {remedy}"
+  shell_conflict_set_aside: "--set-aside preserves and disables it when setup runs again."
+  shell_conflict_by_hand: "resolve it by hand."
   # a25 words: setup and update
   setup_runtime_failed: "onex setup could not finish its steps. Run onex doctor to see why, then run onex setup again."
   update_new_cannot_start: "onex {target} cannot start on this computer, so onex {now} stays. Run onex update again when a newer version is out."
@@ -750,6 +766,7 @@ words:
   update_another_runs: "Another installation is running on this computer, so onex {now} stays. Wait until it has ended, then run onex update again."
   update_stopped: "The update was stopped. onex {now} is still installed."
   update_stopped_late: "onex {now} was already in place when you stopped the update."
+  update_beside_separator: *wide_separator
   update_step_reading: "Reading the package list"
   update_step_downloading: "Downloading"
   update_step_downloading_large: "Downloading, {done} of {count} large files"
@@ -1154,6 +1171,9 @@ words:
   mode_local: Local
   mode_cloud: "Cloud{where} · {task_type}"
   mode_cloud_where: " ({badge})"
+  # The bar of onex update, a full cell and an empty one: in a colour, and without.
+  update_bar_colour: "■■"
+  update_bar_plain: "■･"
   cloud_on: "Cloud: tasks go to {where}. Press ctrl+t to change the task type."
   cloud_off: "Local: tasks run on this computer."
   cloud_type_auto: "Auto"
@@ -2300,6 +2320,20 @@ themes:
 icons:
   mode: plain
   glyphs:
+    # The delegation switch: its two ends and its knob. The Nerd Font forms are for a
+    # terminal that draws them itself; cli_toggle.py asks which one it is.
+    toggle_left:
+      nerd: "\ue0b6"
+      fallback: "▐"
+      ascii: "["
+    toggle_right:
+      nerd: "\ue0b4"
+      fallback: "▌"
+      ascii: "]"
+    toggle_knob:
+      nerd: "\uf111"
+      fallback: "●"
+      ascii: "o"
     # The welcome's Setup guide cards and How it works flow (operator design 2026-12-06).
     step_config:
       nerd: "\uf0c9"

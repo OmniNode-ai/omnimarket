@@ -91,8 +91,10 @@ from omnimarket.nodes.node_lab_alarm.adapters.receipt_adapters import (
     HttpDeliveredShaSource,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.restart_adapters import (
+    InMemoryPodRestartReader,
     InMemoryRestartBounds,
     InMemoryRestartReader,
+    KubectlPodRestartReader,
     SshDockerRestartReader,
     YamlLaneManifestBounds,
 )
@@ -366,6 +368,7 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelLaneCensusSettings,
     ModelNodeUnreachableSettings,
     ModelOnexDevImageStaleSettings,
+    ModelPodRestartSettings,
     ModelStaleIndeterminateSettings,
     load_deployment_not_ready_bound,
 )
@@ -383,6 +386,7 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolK3sDatastoreReader,
     ProtocolLabHostTable,
     ProtocolNodeKubeletReader,
+    ProtocolPodRestartReader,
     ProtocolQueuedJobReader,
     ProtocolRestartBoundSource,
     ProtocolRouteLadderReader,
@@ -744,7 +748,37 @@ def build_container_restarts_handler(
         bounds=bounds,
         reader=reader,
         delivery=_delivery_for(overlay),
+        pods=_pod_restart_reader(overlay, settings),
     )
+
+
+def _inmemory_pod_restart_reader(
+    settings: ModelPodRestartSettings,
+) -> ProtocolPodRestartReader:
+    return InMemoryPodRestartReader()
+
+
+def _runtime_pod_restart_reader(
+    settings: ModelPodRestartSettings,
+) -> ProtocolPodRestartReader:
+    return KubectlPodRestartReader(settings.kubectl_command)
+
+
+_POD_RESTART_READERS: dict[
+    str, Callable[[ModelPodRestartSettings], ProtocolPodRestartReader]
+] = {
+    "inmemory": _inmemory_pod_restart_reader,
+    "runtime": _runtime_pod_restart_reader,
+}
+
+
+def _pod_restart_reader(
+    overlay: ModelLabAlarmOverlay, settings: ModelContainerRestartsSettings
+) -> ProtocolPodRestartReader | None:
+    """None when the settings declare no cluster; else the reader of the overlay's backend."""
+    if settings.kubernetes is None:
+        return None
+    return _POD_RESTART_READERS[overlay.bus.backend](settings.kubernetes)
 
 
 def _inmemory_job_reader(settings: ModelFailedJobsSettings) -> ProtocolJobReader:
