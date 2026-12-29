@@ -13,7 +13,9 @@ description: >
   only in its contract, and typed data shapes without logic are part of the contract. It takes each changed file that
   can hold code at the merge base and at the head (python, shell, and python written inside a yaml file) and refuses
   new or grown logic anywhere else, naming the file, the line, the rule and the canonical place. A handler is a class
-  with a handle method, its own or inherited, in a handler file that the node's contract names by module and class. What the merge
+  in a handler file named by module and class in a node contract. Inside a node the handle method can be inherited.
+  A shared handler in src/PACKAGE/handlers/handler_NAME.py needs its own working handle and an exact declaration
+  in a plain contract of that package. Both files must be regular files at the revision being checked. What the merge
   base already holds outside a handler may stay at its size and may only shrink; the size of python is its number of
   syntax nodes, that of a shell script its number of words and signs. A change opened before the go-live day the policy
   names passes with its findings named. Given commits instead, it answers per week how many repairs touched a node and how many of them stayed in handlers,
@@ -41,6 +43,24 @@ inputs:
     type: "dict[str, str]"
     required: true
     description: The text of the modules the handler classes of the change inherit from, by dotted module name.
+  shared_handlers:
+    type: object
+    required: false
+    nullable: true
+    description: Evidence from the merge base and the proposed commit or index. An absent inventory grants no shared declarations.
+    fields:
+      base:
+        type: object
+        required: true
+        fields:
+          contracts: {type: "dict[str, str | None]", required: true, description: Regular node contracts by path with null for unreadable text.}
+          regular: {type: "list[str]", required: true, description: Changed shared handler paths with regular file mode.}
+      head:
+        type: object
+        required: true
+        fields:
+          contracts: {type: "dict[str, str | None]", required: true, description: Regular node contracts by path with null for unreadable text.}
+          regular: {type: "list[str]", required: true, description: Changed shared handler paths with regular file mode.}
   opened_at:
     type: string
     required: false

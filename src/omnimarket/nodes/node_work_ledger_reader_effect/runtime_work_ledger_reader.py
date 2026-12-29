@@ -14,13 +14,10 @@ exited: the caller's own timeout dies with the caller, so nothing else ends the 
 from __future__ import annotations
 
 import argparse
-import contextlib
 import os
 import re
 import sys
 import tempfile
-import threading
-import time
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,8 +32,11 @@ from omnimarket.nodes.node_work_ledger_reader_effect.handlers import (
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.handlers.detail_capture_bound import (
     bound_capture,
-    load_contract_section,
     load_detail_capture_settings,
+)
+from omnimarket.nodes.node_work_ledger_reader_effect.handlers.handler_work_ledger_reader import (
+    EXIT,
+    CallerBound,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.handlers.inbox_rows import (
     inbox_lines_as_rows,
@@ -48,9 +48,6 @@ from omnimarket.nodes.node_work_ledger_reader_effect.models import (
     ModelReaderRequest,
     ModelReaderResult,
 )
-from omnimarket.nodes.node_work_ledger_reader_effect.models.model_caller_watch import (
-    ModelCallerWatchSettings,
-)
 from omnimarket.nodes.node_work_ledger_reader_effect.models.model_detail_capture import (
     ModelDetailCaptureSettings,
 )
@@ -61,33 +58,6 @@ from omnimarket.nodes.node_work_ledger_reader_effect.protocols import (
     ProtocolLedgerPointRead,
     ProtocolReaderEventSink,
 )
-
-EXIT = {
-    EnumReaderStatus.OK: 0,
-    EnumReaderStatus.STALE: 1,
-    EnumReaderStatus.NOT_MOVED: 3,
-    EnumReaderStatus.UNREADABLE: 69,
-}
-
-
-def watch_caller(caller_pid: int) -> None:
-    """End this process with exit 69 once ``caller_pid`` is no longer its parent.
-
-    For the process entry only: it exits the whole interpreter, from a daemon thread, while the
-    main thread is still blocked in a read.
-    """
-    poll_seconds = ModelCallerWatchSettings.model_validate(
-        load_contract_section("caller_watch")
-    ).poll_seconds
-
-    def watch() -> None:
-        while os.getppid() == caller_pid:
-            time.sleep(poll_seconds)
-        with contextlib.suppress(OSError):  # the caller's end of stderr may be closed
-            os.write(2, b"READER status=unreadable reason=caller-gone\n")
-        os._exit(EXIT[EnumReaderStatus.UNREADABLE])
-
-    threading.Thread(target=watch, name="caller-watch", daemon=True).start()
 
 
 def build_sink(
@@ -182,6 +152,7 @@ def main(
     environ: Mapping[str, str] | None = None,
     point_read: ProtocolLedgerPointRead | None = None,
     detail_settings: ModelDetailCaptureSettings | None = None,
+    bound: CallerBound | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(prog="node_work_ledger_reader_effect")
     parser.add_argument("--reader", required=True)
@@ -259,11 +230,20 @@ def main(
             "--window-hours taken this way is read in parts (the contract's rows_window_parts)"
         ),
     )
+    parser.add_argument(
+        "--caller-bound-seconds",
+        type=float,
+        help="how long the caller waits; the reader ends just before, naming its stage",
+    )
     args = parser.parse_args(argv)
     if args.as_rows and (args.query != EnumReaderQuery.INBOX.value or not args.lane):
         parser.error("--as-rows is for an inbox read of one lane")
     env = os.environ if environ is None else environ
+    bound = bound or CallerBound()
+    bound.arm(args.caller_bound_seconds, env, args.reader, args.query)
+    bound.enter("overlay")
     overlay = load_declared_overlay(env)
+    bound.enter("route")
     handler = HandlerWorkLedgerReader(
         overlay,
         point_read
@@ -272,6 +252,7 @@ def main(
             overlay.route, env, sender=reader_sender(args.reader, env.get("ONEX_LANE"))
         ),
         build_sink(overlay, env),
+        bound=bound,
     )
     result = handler.handle(
         ModelReaderRequest(
@@ -299,11 +280,12 @@ def main(
     if args.as_rows and answered:
         result = _inbox_as_rows(handler, result, args)
         answered = result.status in (EnumReaderStatus.OK, EnumReaderStatus.STALE)
+    stages = bound.claim_answer()
     if args.out is not None:
         if answered:
             write_rows_file(result.lines, args.out)
             sys.stdout.write(f"rows={len(result.lines)} path={args.out}\n")
-        sys.stderr.write(result.summary() + "\n")
+        sys.stderr.write(result.summary() + stages + "\n")
         return EXIT[result.status]
     fits = write_bounded_lines(
         result.lines,
@@ -318,8 +300,10 @@ def main(
             )
             + " rows="
             + str(len(result.lines))
-            + " hint=use --out PATH\n"
+            + " hint=use --out PATH"
+            + stages
+            + "\n"
         )
         return EXIT[EnumReaderStatus.UNREADABLE]
-    sys.stderr.write(result.summary() + "\n")
+    sys.stderr.write(result.summary() + stages + "\n")
     return EXIT[result.status]

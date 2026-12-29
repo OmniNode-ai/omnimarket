@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28714
+title: A handler in the shared handlers folder is accepted when a node contract names it
+summary: >-
+  Check shared handler placement against each revision's package contracts and the
+  class's own handle method. AC4 integration remains open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28714-accepted:
+      - label: AC1
+        criterion_hash: "b48b1b92850b50c2b8ce6948d3da11c0dfe15d3fdb49dd31324e5c55e672e2da"
+        proposed_by: "lane=q-rsd-infrahomebuild-0725"
+        accepted_by: "lane=q-rsd-infrahomereader-0900"
+        accepted_at: "2026-12-29T14:29:03Z"
+    dod-omn28714-refused:
+      - label: AC2
+        criterion_hash: "59288b9472c0353260c10dde670c7c573b61eaa09d8543161958afd18defd048"
+        proposed_by: "lane=q-rsd-infrahomebuild-0725"
+        accepted_by: "lane=q-rsd-infrahomereader-0900"
+        accepted_at: "2026-12-29T14:29:03Z"
+    dod-omn28714-unchanged:
+      - label: AC3
+        criterion_hash: "d23ee1e9094e2d12a2222de1f9fe73ac49980336c155cd40a508073ca0b29c24"
+        proposed_by: "lane=q-rsd-infrahomebuild-0725"
+        accepted_by: "lane=q-rsd-infrahomereader-0900"
+        accepted_at: "2026-12-29T14:29:03Z"
+    dod-omn28714-own-handle:
+      - label: AC1
+        criterion_hash: "b48b1b92850b50c2b8ce6948d3da11c0dfe15d3fdb49dd31324e5c55e672e2da"
+        proposed_by: "lane=q-rsd-infrahomebuild-0725"
+        accepted_by: "lane=q-rsd-infrahomereader-0900"
+        accepted_at: "2026-12-29T14:29:03Z"
+requirements:
+  - id: req-omn28714-shared-handler
+    statement: A shared handler needs a matching declaration in its own package and a working handle method.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a new file src/PACKAGE/handlers/handler_NAME.py whose module and class a node contract of the same repository names is accepted, and its class needs a handle method as inside a node"
+      - id: AC2
+        statement: "AC2: the same file is refused with its line, its rule and the way to repair it when no contract names it, when the contract names another class or module, when the contract belongs to another package, and when the file is a helper beside such a handler"
+      - id: AC3
+        statement: "AC3: every other place is judged as before: the recorded changes of the check's own tests and of the last 60 merged changes of two repositories get the same findings before and after"
+evidence_requirements:
+  - kind: tests
+    description: Exercise the architecture facts and check nodes on shared handlers and existing changes.
+    command: uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute/test_canonical_architecture_check.py -q --no-cov -n 0 -k shared_handler_folder
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28714-accepted
+    description: Accept a named handler with its own working method from the index or commit.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute/test_canonical_architecture_check.py -q --no-cov -n 0 -k "shared_handler_folder and accepted"
+        cwd: .
+  - id: dod-omn28714-refused
+    description: Identify misplaced logic by path, line, rule, size and repair. Refuse unreadable names.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute/test_canonical_architecture_check.py -q --no-cov -n 0 -k "shared_handler_folder and refused"
+        cwd: .
+  - id: dod-omn28714-unchanged
+    description: Replay recorded changes and compare finding identities, sizes, allowances and weekly counts.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute/test_canonical_architecture_check.py -q --no-cov -n 0 -k "shared_handler_folder and unchanged"
+        cwd: .
+  - id: dod-omn28714-own-handle
+    description: Refuse an inherited, imported, empty or rebound handle in both typed requests and Git changes.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute/test_canonical_architecture_check.py -q --no-cov -n 0 -k "test_shared_handler_folder_refused and (inherited or imported or ellipsis or unimplemented or handle-none or empty-compute or empty-git)"
+        cwd: .
+  - id: dod-omn28714-integration-proof
+    description: Run the facts, placement and hook wiring checks together at the pushed revision.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28714 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_canonical_architecture_check_compute tests/nodes/node_canonical_architecture_facts_effect tests/ci/test_canonical_architecture_gate_wiring.py -q --no-cov -n 0'
+        cwd: .

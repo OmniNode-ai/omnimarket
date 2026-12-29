@@ -146,3 +146,188 @@ metadata:
   ticket: OMN-28666
   transport_type: kafka
 lifecycle: experimental
+chain_scenarios:
+  schema_version: 1
+  success_topic: onex.evt.omnimarket.ci-overflow-decided.v1
+  failures:
+    - name: job_not_approved
+      topic: onex.evt.omnimarket.ci-overflow-decided.v1
+      discriminators:
+        goes: false
+        reason: job_not_approved
+  cases:
+    - case_name: golden_two_hosts_over_for_the_hold_goes
+      kind: GOLDEN
+      input:
+        topic: onex.cmd.omnimarket.ci-overflow-decide.v1
+        payload:
+          ask:
+            ask_id: "11111111-1111-1111-1111-111111111111"
+            repository: example-org/alpha
+            job_key: unit
+            pull_request: 7
+            workflow_run_id: 100
+            workflow_run_attempt: 1
+            asked_at: "2026-12-27T12:00:00Z"
+            is_pull_request: true
+            is_same_repository: true
+            is_draft: false
+            ref: refs/pull/7/merge
+            head_commit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            tested_commit: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          backlog:
+            read: complete
+            held_up_runs: 0
+          load:
+            hosts:
+              - host: A
+                is_over: true
+                seen_at: "2026-12-27T11:59:50Z"
+              - host: B
+                is_over: true
+                seen_at: "2026-12-27T11:59:50Z"
+              - host: C
+                is_over: false
+                seen_at: "2026-12-27T11:59:50Z"
+            overtaxed_since: "2026-12-27T11:40:00Z"
+            last_recovery_at: null
+          runs_today: 0
+          limits:
+            mode: "on"
+            jobs:
+              - repository: example-org/alpha
+                job_key: unit
+                workflow_file: outside-unit.yml
+                report_prefix: unit-report
+            runner_hosts: [A, B, C]
+            host_load_bar: 1.5
+            host_pressure_bar: 60.0
+            min_overloaded_hosts: 2
+            overload_hold_seconds: 600
+            host_reading_max_age_seconds: 60
+            held_up_minutes: 10
+            held_up_oldest_minutes: 30
+            held_up_runs: 10
+            outside_runs_per_day: 5
+            start_limit_seconds: 120
+            finish_limit_seconds: 600
+            caller_gone_seconds: 90
+            outside_lifetime_minutes: 1500
+            look_every_seconds: 60
+            price_micro_usd_per_minute: 5000
+            keep_minutes: 60
+            workflow:
+              sleep_seconds: 20
+              question_limit_seconds: 15
+              limit_minutes: 30
+              stop_margin_minutes: 1
+              outside_limit_minutes: 30
+          now: "2026-12-27T12:00:00Z"
+      expected_events:
+        - topic: onex.evt.omnimarket.ci-overflow-decided.v1
+          fields:
+            ask_id: "11111111-1111-1111-1111-111111111111"
+            goes: true
+            reason: machines_overloaded
+            job:
+              repository: example-org/alpha
+              job_key: unit
+              workflow_file: outside-unit.yml
+              report_prefix: unit-report
+            overload: over
+            held_up: free
+            day_limit: 5
+            overtaxed_since: "2026-12-27T11:40:00Z"
+      oracle:
+        basis: CONTRACT_RULE
+        statement: Two of three hosts have been over for longer than the hold with the mode on and an approved job, so the job goes for machines overloaded.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
+    - case_name: error_job_key_not_in_limits_is_refused
+      kind: ERROR
+      input:
+        topic: onex.cmd.omnimarket.ci-overflow-decide.v1
+        payload:
+          ask:
+            ask_id: "11111111-1111-1111-1111-111111111111"
+            repository: example-org/alpha
+            job_key: unapproved
+            pull_request: 7
+            workflow_run_id: 100
+            workflow_run_attempt: 1
+            asked_at: "2026-12-27T12:00:00Z"
+            is_pull_request: true
+            is_same_repository: true
+            is_draft: false
+            ref: refs/pull/7/merge
+            head_commit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            tested_commit: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          backlog:
+            read: complete
+            held_up_runs: 0
+          load:
+            hosts:
+              - host: A
+                is_over: true
+                seen_at: "2026-12-27T11:59:50Z"
+              - host: B
+                is_over: true
+                seen_at: "2026-12-27T11:59:50Z"
+              - host: C
+                is_over: false
+                seen_at: "2026-12-27T11:59:50Z"
+            overtaxed_since: "2026-12-27T11:40:00Z"
+            last_recovery_at: null
+          runs_today: 0
+          limits:
+            mode: "on"
+            jobs:
+              - repository: example-org/alpha
+                job_key: unit
+                workflow_file: outside-unit.yml
+                report_prefix: unit-report
+            runner_hosts: [A, B, C]
+            host_load_bar: 1.5
+            host_pressure_bar: 60.0
+            min_overloaded_hosts: 2
+            overload_hold_seconds: 600
+            host_reading_max_age_seconds: 60
+            held_up_minutes: 10
+            held_up_oldest_minutes: 30
+            held_up_runs: 10
+            outside_runs_per_day: 5
+            start_limit_seconds: 120
+            finish_limit_seconds: 600
+            caller_gone_seconds: 90
+            outside_lifetime_minutes: 1500
+            look_every_seconds: 60
+            price_micro_usd_per_minute: 5000
+            keep_minutes: 60
+            workflow:
+              sleep_seconds: 20
+              question_limit_seconds: 15
+              limit_minutes: 30
+              stop_margin_minutes: 1
+              outside_limit_minutes: 30
+          now: "2026-12-27T12:00:00Z"
+      fault:
+        kind: BAD_PAYLOAD
+      expected_events:
+        - topic: onex.evt.omnimarket.ci-overflow-decided.v1
+          fields:
+            ask_id: "11111111-1111-1111-1111-111111111111"
+            goes: false
+            reason: job_not_approved
+            job: null
+            overload: over
+            held_up: free
+            day_limit: 5
+            overtaxed_since: "2026-12-27T11:40:00Z"
+      failure: job_not_approved
+      ledger_failure_row:
+        row_type: FRICTION
+        subject: ci_overflow_compute
+      reading: NOT_WORKING
+      oracle:
+        basis: CONTRACT_RULE
+        statement: A job_key that is not in limits.jobs is not approved, so the job does not go and no job is reported.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]

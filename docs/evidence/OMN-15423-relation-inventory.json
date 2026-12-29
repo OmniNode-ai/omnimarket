@@ -9692,6 +9692,7 @@
         "node_build_delegation_checks",
         "node_bus_login_exposure_scheduled_effect",
         "node_c32_probe_scheduled_effect",
+        "node_capture_silence_watch_effect",
         "node_ci_red_decision_shadow_effect",
         "node_ci_red_shadow_report_effect",
         "node_claude_code_hook_adapter_effect",

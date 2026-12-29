@@ -258,10 +258,15 @@ def artifact_archive_request(
 
 
 def pull_requests_request(
-    repository: str, *, state: Literal["open", "closed", "all"], per_page: int
+    repository: str,
+    *,
+    state: Literal["open", "closed", "all"],
+    per_page: int,
+    head: str | None = None,
 ) -> ModelGithubHttpRequest:
-    """GET a repo's pull requests in one state, newest first."""
-    query = _query({"state": state, "per_page": per_page})
+    """GET a repo's pull requests in one state, newest first; ``head``: one own branch."""
+    spec = None if head is None else f"{split_repository(repository)[0]}:{head}"
+    query = _query({"state": state, "head": spec, "per_page": per_page})
     return ModelGithubHttpRequest(
         method="GET", path=f"{_repo_path(repository)}/pulls?{query}"
     )
@@ -413,12 +418,8 @@ def create_pull_request_request(
 
 
 def open_pulls_for_head_request(repository: str, head: str) -> ModelGithubHttpRequest:
-    """GET the open pull requests whose head is ``owner:head`` (at most one exists)."""
-    owner, _ = split_repository(repository)
-    query = _query({"state": "open", "head": f"{owner}:{head}", "per_page": 5})
-    return ModelGithubHttpRequest(
-        method="GET", path=f"{_repo_path(repository)}/pulls?{query}"
-    )
+    # The open pull requests whose head is ``owner:head``; at most one exists.
+    return pull_requests_request(repository, state="open", per_page=5, head=head)
 
 
 def edit_pull_request_request(
