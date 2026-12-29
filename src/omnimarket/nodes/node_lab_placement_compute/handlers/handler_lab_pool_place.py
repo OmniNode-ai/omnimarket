@@ -39,6 +39,11 @@ from ..models import (
     ModelLabPoolPlaceRequest,
     ModelPlacement,
 )
+from ..models.model_lab_update_start_check import (
+    ModelLabUpdateStartCheckRequest,
+    ModelLabUpdateStartCheckResult,
+    ModelLabUpdateStartVerdict,
+)
 from .handler_lab_placement import (
     HandlerLabPlacement,
     HostTableError,
@@ -467,4 +472,64 @@ class HandlerLabPoolPlace:
         )
 
 
-__all__ = ["HandlerLabPoolPlace", "newest_per_host"]
+class HandlerLabUpdateStartCheck:
+    """COMPUTE handler: may a lab dev update start on the hosts it names (OMN-28116).
+
+    Each named host is judged by the rule placement uses: CPU and I/O pressure against the shared admission limits
+    of the settings store, load per core only when a pressure is unread. A host with no fresh reading, and limits
+    that cannot be read, refuse the start. The bar of a removal is a different check and is not judged here.
+    """
+
+    @property
+    def handler_type(self) -> Literal["NODE_HANDLER"]:
+        return "NODE_HANDLER"
+
+    @property
+    def handler_category(self) -> Literal["COMPUTE"]:
+        return "COMPUTE"
+
+    def handle(
+        self, request: ModelLabUpdateStartCheckRequest
+    ) -> ModelLabUpdateStartCheckResult:
+        try:
+            bars = load_admit_bars()
+        except NodeOverlayError as exc:
+            return ModelLabUpdateStartCheckResult(
+                start=False,
+                detail=(
+                    "the shared admission limits could not be read "
+                    f"({type(exc).__name__}: {exc})"
+                ),
+            )
+        heard = {ad.host_name: ad for ad in newest_per_host(request.advertisements)}
+        verdicts: list[ModelLabUpdateStartVerdict] = []
+        for host in request.hosts:
+            ad = heard.get(host)
+            if ad is None or abs(request.evaluated_at - ad.advertised_at) > timedelta(
+                seconds=2 * ad.cadence_seconds
+            ):
+                verdicts.append(
+                    ModelLabUpdateStartVerdict(
+                        host_name=host,
+                        admits=False,
+                        reason="no fresh reading of this host",
+                    )
+                )
+                continue
+            reason = _shared_load_refusal(ad, bars)
+            verdicts.append(
+                ModelLabUpdateStartVerdict(
+                    host_name=host,
+                    admits=not reason,
+                    reason=reason,
+                    cpu_psi_avg60=ad.cpu_psi_avg60,
+                    io_psi_avg60=ad.io_psi_avg60,
+                    load_per_core=round(ad.load_per_core, 3),
+                )
+            )
+        return ModelLabUpdateStartCheckResult(
+            start=all(v.admits for v in verdicts), verdicts=tuple(verdicts)
+        )
+
+
+__all__ = ["HandlerLabPoolPlace", "HandlerLabUpdateStartCheck", "newest_per_host"]
