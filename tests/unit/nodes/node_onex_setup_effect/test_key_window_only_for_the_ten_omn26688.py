@@ -1,0 +1,126 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The TUI opens no key window for a provider outside the ten (OMN-26688 AC7).
+
+A window sends a typed key to the provider's model list before Save is pressed, so a
+refusal by the command that saves it comes too late.
+
+Failure modes, listed before the tests:
+  R4  a key window opens for a saved provider outside the ten, by any way in: Ctrl+K on
+      the Config tab, Ctrl+K on its Models page, a click on that page's key line, or
+      "add another"; or nothing says why it does not
+  R6  a key window no longer opens for one of the ten
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from omnimarket.handlers.routing.byok_model_listing import ModelByokModelListing
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
+    KeyScreen,
+    ModelTuiSelection,
+)
+from omnimarket.nodes.node_onex_setup_effect.tui_models import ProviderModelTable
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
+    Backend,
+    app,
+    command,
+    model_entry,
+    offline,
+    one,
+    screen_text,
+    settle,
+    start,
+    until,
+)
+
+__all__ = ["offline"]  # an autouse fixture
+
+pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
+
+_SAVED = "made-up-saved-key-of-the-test-000"
+
+
+async def _config_ctrl_k(pilot: Any) -> None:
+    await pilot.press("ctrl+k")
+
+
+async def _models_page(pilot: Any) -> None:
+    await pilot.press("enter")
+    assert await until(pilot, lambda: bool(pilot.app.screen.query("#picker-save")))
+    # The page first reads the saved key's list, and says what came of it on the same line.
+    page = pilot.app.screen
+    await until(pilot, lambda: page._loading)
+    assert await until(pilot, lambda: not page._loading)
+    await settle(pilot)
+
+
+async def _models_ctrl_k(pilot: Any) -> None:
+    await _models_page(pilot)
+    await pilot.press("ctrl+k")
+
+
+async def _models_key_line(pilot: Any) -> None:
+    await _models_page(pilot)
+    await pilot.click("#note")
+
+
+async def _models_add_another(pilot: Any) -> None:
+    await _models_page(pilot)
+    table = pilot.app.screen.query_one("#found", ProviderModelTable)
+    table.post_message(ProviderModelTable.AddAnotherEndpointChosen())
+
+
+_WAYS = pytest.mark.parametrize(
+    "way",
+    [_config_ctrl_k, _models_ctrl_k, _models_key_line, _models_add_another],
+    ids=["config-ctrl-k", "models-ctrl-k", "models-key-line", "models-add-another"],
+)
+
+
+async def _after(way: Any, provider: str) -> tuple[bool, str, list[tuple[str, bool]]]:
+    """Whether a key window is open after ``way``, the screen's words, and each model
+    list asked for with whether it got a key other than the saved one."""
+    asked: list[tuple[str, bool]] = []
+
+    def listing(name: str, key: str) -> ModelByokModelListing:
+        asked.append((name, key != _SAVED))
+        return ModelByokModelListing(provider=name, outcome="rejected")
+
+    entry = model_entry("fixture-model-1", provider=provider, status="untested")
+    tui = app(Backend(), chosen=lambda: ModelTuiSelection(entries=(entry,)))
+    tui._list_models = listing
+    tui._stored_key = lambda _provider: _SAVED
+    async with tui.run_test(size=(140, 60)) as pilot:
+        await start(pilot)
+        await command(pilot, "config")
+        table: Any = one(tui, "#providers")
+        rows = [str(key.value) for key in table.rows]
+        table.move_cursor(row=rows.index(provider))
+        table.focus()
+        await settle(pilot)
+        await way(pilot)
+        await settle(pilot, 15)
+        return isinstance(tui.screen, KeyScreen), screen_text(tui), asked
+
+
+@_WAYS
+@pytest.mark.parametrize("provider", ["deepseek", "hopscotch"])
+async def test_ac7_no_key_window_opens_for_a_provider_outside_the_ten(
+    provider: str, way: Any
+) -> None:
+    """R4."""
+    opened, words, asked = await _after(way, provider)
+    assert not opened, words
+    assert "is not a provider onex can set up" in " ".join(words.split())
+    assert not [name for name, typed in asked if typed]
+
+
+@_WAYS
+async def test_ac7_the_key_window_still_opens_for_one_of_the_ten(way: Any) -> None:
+    """R6, and the control for R4: each way in is a real one."""
+    opened, words, _ = await _after(way, "openai")
+    assert opened, words
