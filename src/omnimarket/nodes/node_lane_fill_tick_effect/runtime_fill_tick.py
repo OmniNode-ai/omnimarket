@@ -61,7 +61,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueuePlan,
     ModelLaneQueueSettings,
     launch_tick,
-    plan_tick,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     pass_umbrella_tickets,
@@ -75,6 +74,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     lane_rows,
     load_queue_config,
     placement_settings,
+    plan_lines,
     runner_placer,
     running_prs,
     running_tickets,
@@ -307,7 +307,7 @@ def lane_planner(
     bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
 
     def plan(room: int, lanes: ModelLaneRows, /) -> ModelLaneQueuePlan:
-        return plan_tick(
+        return plan_lines(
             queue,
             placer=placer_id,
             room=room,

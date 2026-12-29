@@ -41,6 +41,11 @@ context:
         criterion_hash: 'sha256:c2d26173196106bd175b4a79d51cb65c43cc0187d6e0c98a29541f32a48f48cd'
         accepted_by: 'lane=q-rd9254-1955'
         accepted_at: '2026-12-27T23:44:15Z'
+    dod-omn28167-drain-every-lane:
+      - label: AC120
+        criterion_hash: 'sha256:8f5cc481c3018633026032c2ec3820fcc7e7a4f7e2881a8c6dc7d67a22c6ea8f'
+        accepted_by: 'lane=q-rd9514-2032'
+        accepted_at: '2026-12-28T21:43:20Z'
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
@@ -138,6 +143,11 @@ requirements:
     acceptance:
       - id: "AC62"
         statement: "AC62: isolated: node_gpu_power_caps_effect takes each card's limit from the settings record gpu_power_limits, over any number the units file carries, and refuses a card with no stored limit before any write -- falsifier: uv run pytest tests/nodes/node_gpu_power_caps_effect/test_stored_limits_omn28167.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28167-drain-reaches-every-lane"
+    statement: "A drain reaches every serve of a host, whichever bus lane that serve listens on."
+    acceptance:
+      - id: "AC120"
+        statement: "AC120: isolated: with a host whose serves listen on two bus lanes, one drain writes the mark to every lane the drain overlay declares, and a lane that does not read the mark ends drain_readback_failed and never reads SAFE -- falsifier: `uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q`"
   - id: "req-omn28167-budget-from-the-settings-record"
     statement: "The file-entry budget of a lab test run is a setting of the settings store."
     acceptance:
@@ -386,6 +396,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/routing/test_customer_reserved_slots.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-drain-every-lane"
+    description: >-
+      Two buses carry two serves of one host: a drain marks both when the second lane is declared, and a lane that takes
+      no mark fails the command. The overlay key does not exist at the merge base.
+    source: "manual"
+    binds_ac: ["AC120"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_host_drain_effect/test_drain_every_lane_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28167-budget-from-the-settings-record"
     description: >-

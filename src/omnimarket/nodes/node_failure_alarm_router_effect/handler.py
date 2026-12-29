@@ -80,13 +80,16 @@ from omnimarket.nodes.node_failure_alarm_router_effect.host_units import (
 from omnimarket.nodes.node_failure_alarm_router_effect.job_failures import (
     DEFAULT_JOB_RUNS_COMMAND,
     JOB_CLASSES,
+    WORKFLOW_OVERDUE,
     JobRun,
     UnitEvent,
     job_failure_causes,
     job_resolution,
     parse_job_runs,
     parse_unit_events,
+    parse_workflow_runs,
     unit_restart_causes,
+    workflow_overdue_causes,
 )
 from omnimarket.nodes.node_failure_alarm_router_effect.models import (
     ModelAlarmGap,
@@ -168,6 +171,9 @@ class FailureAlarmPorts(Protocol):
 
     def read_unit_restarts(self) -> list[str] | None:
         """The worker unit's journal, one JSON object per line, or None when no source is configured."""
+
+    def read_workflow_runs(self) -> list[str] | None:
+        """The listing of the watched workflow's runs, or None when no source is configured."""
 
     def read_host_units(self, rules: ModelJobFailureRules) -> list[HostJournal] | None:
         """One journal read per host of the declared units, or None when no units document is configured."""
@@ -264,6 +270,9 @@ class CommandPorts:
     def read_unit_restarts(self) -> list[str] | None:
         return self._read_command(self._request.unit_journal_command, "unit journal")
 
+    def read_workflow_runs(self) -> list[str] | None:
+        return self._read_command(self._request.workflow_runs_command, "workflow runs")
+
     def read_host_units(self, rules: ModelJobFailureRules) -> list[HostJournal] | None:
         request = self._request
         if not request.host_units_files:
@@ -342,6 +351,9 @@ class _MemoryPorts:
         return None
 
     def read_unit_restarts(self) -> list[str] | None:
+        return None
+
+    def read_workflow_runs(self) -> list[str] | None:
         return None
 
     def read_host_units(self, rules: ModelJobFailureRules) -> list[HostJournal] | None:
@@ -483,6 +495,28 @@ def _read_job_sources(
     return runs, events, gaps
 
 
+def _read_overdue(
+    ports: FailureAlarmPorts, max_age_hours: float | None
+) -> tuple[list[JobRun], list[ModelAlarmGap]]:
+    """The watched workflow's runs; a source or limit that is missing, or a listing of zero runs, is a named gap."""
+
+    def gap(reason: str) -> tuple[list[JobRun], list[ModelAlarmGap]]:
+        return [], [ModelAlarmGap(failure_class=WORKFLOW_OVERDUE, reason=reason)]
+
+    try:
+        lines = ports.read_workflow_runs()
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+        return gap(f"workflow runs unreadable: {cell(exc, 160)}")
+    if lines is None:
+        return gap("no workflow_runs_command is configured, so no run age is judged")
+    if max_age_hours is None:
+        return gap("no workflow_max_age_hours is set, so no run age is judged")
+    runs = parse_workflow_runs(lines)
+    if not runs:
+        return gap("the workflow listing parsed to zero runs, so no run age is judged")
+    return runs, []
+
+
 def _parse_rows(lines: list[str]) -> list[Row]:
     """Parse the ledger lines; zero rows from a non-empty source refuses loudly."""
     nonblank = [line for line in lines if line.strip()]
@@ -589,6 +623,14 @@ class HandlerFailureAlarmRouter:
         host_events, host_gaps = _read_host_units(ports, self._rules.job_failure)
         unit_events = [*unit_events, *host_events]
         gaps.extend(host_gaps)
+        max_age_hours = request.workflow_max_age_hours
+        workflow_runs, overdue_gaps = _read_overdue(ports, max_age_hours)
+        gaps.extend(overdue_gaps)
+        overdue = (
+            workflow_overdue_causes(workflow_runs, now, timedelta(hours=max_age_hours))
+            if max_age_hours is not None
+            else []
+        )
         open_causes, resolved_at = open_and_resolved(rows)
         since = now - timedelta(hours=request.lookback_hours)
         active = [
@@ -596,6 +638,7 @@ class HandlerFailureAlarmRouter:
             *extra_causes(rows, since, now, self._rules),
             *job_failure_causes(job_runs, self._rules.job_failure),
             *unit_restart_causes(unit_events, now, self._rules.job_failure),
+            *overdue,
         ]
         controller = controller_cause(
             ticks, request.controller_subject, request.consecutive_refusals
@@ -662,7 +705,13 @@ class HandlerFailureAlarmRouter:
                 resolution(opened, rows, ticks)
                 or extra_resolution(opened, rows, self._rules)
                 or job_resolution(
-                    opened, job_runs, unit_events, now, self._rules.job_failure
+                    opened,
+                    workflow_runs
+                    if opened.failure_class == WORKFLOW_OVERDUE
+                    else job_runs,
+                    unit_events,
+                    now,
+                    self._rules.job_failure,
                 )
             )
             if ended_at is None:

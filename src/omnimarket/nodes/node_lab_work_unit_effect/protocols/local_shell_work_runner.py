@@ -9,7 +9,7 @@ its output written to ``<work_root>/logs/<work_unit_id>.log``, and remove the
 worktree. The log stays, so the receipt's ``log_path`` can be read afterwards.
 
 Each unit gets its own temp folder under ``<work_root>/tmp``, removed at its end
-however it ends, with pytest told to keep no temp folders (contract ``test_run``).
+however it ends, with the pytest retention options of the contract's ``test_run``.
 A test run with a stored file-entry budget is ended once that folder passes it.
 
 A private repository is fetched through ``gh auth git-credential``; a host with
