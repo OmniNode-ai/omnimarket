@@ -43,8 +43,8 @@ class ModelOpenChange(BaseModel):
     #: Names of the checks that failed at this head; a cancelled check is not one.
     failing: tuple[str, ...] = ()
     ticket_state: str
-    #: The ticket's checkbox criterion lines.
-    criteria: tuple[str, ...] = ()
+    #: The ticket's checkbox criterion lines; None when the ticket's description was not read.
+    criteria: tuple[str, ...] | None = ()
     lane: str
 
 

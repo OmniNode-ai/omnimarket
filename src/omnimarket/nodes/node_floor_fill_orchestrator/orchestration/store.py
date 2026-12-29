@@ -10,8 +10,10 @@ read (version 0 is "no row", so the first write is an insert-if-absent). The tab
 from __future__ import annotations
 
 import threading
+from collections.abc import Sequence
 
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
+    ModelStateChange,
     ModelStateRead,
 )
 
@@ -39,6 +41,16 @@ class InMemoryFloorStateStore:
             if current != expected_version:
                 return False
             self._rows[key] = (payload, new_version)
+            return True
+
+    def compare_and_set_many(self, changes: Sequence[ModelStateChange]) -> bool:
+        with self._lock:
+            for change in changes:
+                stored = self._rows.get(change.key)
+                if (stored[1] if stored is not None else 0) != change.expected_version:
+                    return False
+            for change in changes:
+                self._rows[change.key] = (change.payload, change.new_version)
             return True
 
 

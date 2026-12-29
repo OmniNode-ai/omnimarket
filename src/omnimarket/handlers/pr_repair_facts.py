@@ -29,6 +29,14 @@ def failing_checks(record: Mapping[str, Any]) -> tuple[str, ...]:
     )
 
 
+def criterion_lines(issue: Mapping[str, Any]) -> tuple[str, ...] | None:
+    """The ticket's checkbox criterion lines; None when its description was not read, which is not the same as none."""
+    description = issue.get("description")
+    if description is None:
+        return None
+    return tuple(line.strip() for line in CRITERION_LINE.findall(str(description)))
+
+
 def repair_lane_name(repo: str, number: str, head: str) -> str:
     return f"{LANE_PREFIX}{repo.lower().replace('_', '-')}-{number}-{head[:8]}"
 
@@ -39,6 +47,7 @@ __all__ = [
     "HELD_CLASSES",
     "LANE_PREFIX",
     "TICKET_PATTERN",
+    "criterion_lines",
     "failing_checks",
     "repair_lane_name",
 ]
