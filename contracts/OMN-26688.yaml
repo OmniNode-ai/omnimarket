@@ -1,105 +1,77 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 ---
-schema_version: "1.0.0"
-ticket_id: "OMN-26688"
-title: "A user can add a key for any OpenAI-compatible provider in the models.dev catalog, each under its own name, and delegation routes to it"
-summary: "Every OpenAI-compatible models.dev provider with a fixed https base URL is set up, routed, named and priced under its own id and key, from the shipped byok_catalog_providers.yaml list."
+schema_version: 1.0.0
+ticket_id: OMN-26688
+title: A user can add a key for each of onex's ten providers, each under its own name, and delegation routes to it
+summary: 'onex offers ten providers: Google Gemini, OpenAI, OpenRouter, Reflection AI, Anthropic, Z.AI, OpenCode, OpenCode Go, Local Provider and OpenAI-Compatible. Each is set up, routed, named and priced under its own id. No other provider can be added: it is refused before anyone is asked for its key. For a provider that an older build set up, nobody is asked for a key again, and a key stored then stays stored. This change delivers AC2, AC4 and AC7. AC1, AC3, AC5 and the listing half of AC6 were already on dev before it. AC6 stays open and is not listed here: one of the ten providers still needs a live run with a key the operator supplies, and its receipt.'
+delivers:
+- AC2
+- AC4
+- AC7
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-- id: req-omn26688-catalog-providers
-  statement: "Each catalog provider is added, routed, metered and listed under its own id and key, and a coding or token plan is offered only with a ruling row."
+- id: req-omn26688-ten-providers
+  statement: Each of the ten providers is added, routed, metered and listed under its own id and key; a plan is offered only with a ruling row; any other provider that a person tries to add is refused before anyone is asked for its key.
   acceptance:
   - id: AC1
-    statement: 'AC1: onex models add <id> accepts every catalog provider marked OpenAI-compatible with a base URL, and each provider keeps its own key and catalog base URL; Falsifier: tests/unit/routing/test_omn26688_catalog_providers.py::test_onex_models_add_takes_a_catalogue_provider'
+    statement: 'AC1: onex models add takes a key for each of the ten providers under its own name, and a second provider''s key does not replace the first. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac1_all_ten_keep_their_own_key_and_address'
   - id: AC2
-    statement: 'AC2: delegation routes to an added catalog provider at its catalog base URL with its own key, and an id not in the catalog resolves to None; Falsifier: tests/unit/routing/test_omn26688_catalog_providers.py::test_a_catalogue_provider_routes_to_its_listed_url'
+    statement: 'AC2: delegation sends a task to the chosen provider''s own address with its own key, and a name onex does not know has no route. A request for a JSON object on an Anthropic key is sent, with that request in the system prompt. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac2_delegation_posts_to_its_own_address_with_its_own_key'
   - id: AC3
-    statement: 'AC3: metering and the TUI name the provider as the catalog does and price its calls; Falsifier: tests/unit/routing/test_omn26688_catalog_providers.py::test_metering_names_and_prices_a_catalogue_provider'
+    statement: 'AC3: metering and the TUI name the provider as its own docs do, and price its calls as OMN-23413 AC35 says (the provider''s own price, else models.dev, else unknown). Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac3_each_of_the_ten_has_the_name_its_own_docs_use'
   - id: AC4
-    statement: 'AC4: a coding or token plan is offered only with a ruling row, and the rulings file ships empty; Falsifier: tests/unit/routing/test_omn26688_catalog_providers.py::test_a_coding_or_token_plan_has_no_route_and_is_not_offered'
+    statement: 'AC4: a coding or token plan is offered only when the provider''s own official docs allow API-key use in other tools; each ruling is recorded with the doc URL, the sentence it rests on and the date read; a coding plan is offered only after the OMN-20173 rule is amended with the operator''s approval. OpenCode Go has the one approved ruling row, and ClinePass and DevPass have no route. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac4_every_offered_subscription_has_a_ruling_row'
   - id: AC5
-    statement: 'AC5: the OMN-17353 parity check (the customer catalogue equals the handler-backed set) still holds with catalog providers counted; Falsifier: tests/test_omn17353_provider_catalogue.py::TestCatalogueIsExactlyTheHandlerBackedSet::test_catalogue_includes_byok_catalog_providers'
-  - id: AC6
-    statement: 'AC6: the Config tab lists the added providers after the declared ones; Falsifier: tests/unit/routing/test_omn26688_catalog_providers.py::test_the_config_picker_lists_catalogue_providers_after_the_declared_ones'
+    statement: 'AC5: the OMN-17353 parity check (the customer catalogue equals the handler-backed set) still holds. Falsifier: tests/test_omn17353_provider_catalogue.py'
+  - id: AC7
+    statement: 'AC7: a provider outside the ten is refused before a key is read, by onex models add and by onex setup. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac7_a_provider_outside_the_ten_is_refused_before_its_key_is_read, test_ac7_setup_that_asks_for_the_provider_refuses_one_outside_the_ten and test_ac7_a_setup_plan_with_a_provider_outside_the_ten_is_refused'
 evidence_requirements:
 - kind: tests
-  description: "The OMN-26688 catalog provider tests and the OMN-17353 parity suite pass."
-  command: uv run pytest tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
+  description: The OMN-26688 provider tests and the OMN-17353 parity suite pass.
+  command: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
 emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
-- id: dod-omn26688-ac1
-  description: 'AC1: onex models add <id> accepts every catalog provider marked OpenAI-compatible with a base URL, and each provider keeps its own key and catalog base URL.'
+- id: dod-omn26688-ten-providers
+  description: 'The three whole test files behind AC1 to AC5 and AC7. This item fails at the merge base only through AC2, AC4 and AC7, which this change delivers. AC2: the call on an Anthropic key fails there, and so do the two tests that send a JSON request on one; the other nine providers and the refusal of an unknown name already worked. AC4: OpenCode Go was offered there with no ruling row, and ClinePass and DevPass stood in the shipped list with a route and were not counted as plans; a coding or token plan was already refused. AC7: onex setup read the key of a provider outside the ten there when it asked for the provider itself, when a plan file named one, and when a setup saved by an older build held one; onex models add and onex setup --provider already refused it. AC1, AC3 and AC5 were already met before this change: their tests pass at the merge base too, so for them this item is a regression guard and no evidence of this change. omnimarket#8163 delivered AC1 and AC3. The parity suite of AC5 came with omnimarket#2308, and its present text first passes at omnimarket#7450. AC6 stays open and is not bound here.'
   source: manual
   binds_ac:
   - AC1
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_catalog_providers.py::test_onex_models_add_takes_a_catalogue_provider tests/unit/routing/test_omn26688_catalog_providers.py::test_two_catalogue_providers_keep_their_own_keys -q -n 0 --no-cov -p no:cacheprovider
-    cwd: .
-- id: dod-omn26688-ac2
-  description: 'AC2: delegation routes to an added catalog provider at its catalog base URL with its own key, and an id not in the catalog resolves to None.'
-  source: manual
-  binds_ac:
   - AC2
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_catalog_providers.py::test_a_catalogue_provider_routes_to_its_listed_url tests/unit/routing/test_omn26688_catalog_providers.py::test_delegation_posts_to_catalogue_provider_endpoint_with_its_own_key tests/unit/routing/test_omn26688_catalog_providers.py::test_each_key_goes_only_to_its_own_listed_url tests/unit/routing/test_omn26688_catalog_providers.py::test_an_id_not_on_the_list_still_has_no_route -q -n 0 --no-cov -p no:cacheprovider
-    cwd: .
-- id: dod-omn26688-ac3
-  description: 'AC3: metering and the TUI name the provider as the catalog does and price its calls.'
-  source: manual
-  binds_ac:
   - AC3
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_catalog_providers.py::test_metering_names_and_prices_a_catalogue_provider tests/unit/routing/test_omn26688_catalog_providers.py::test_byok_free_model_with_positive_spend_is_unpriced -q -n 0 --no-cov -p no:cacheprovider
-    cwd: .
-- id: dod-omn26688-ac4
-  description: 'AC4: a coding or token plan is offered only with a ruling row, and the rulings file ships empty.'
-  source: manual
-  binds_ac:
   - AC4
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_catalog_providers.py::test_a_coding_or_token_plan_has_no_route_and_is_not_offered tests/unit/routing/test_omn26688_catalog_providers.py::test_a_plan_is_kept_only_with_a_ruling_row tests/unit/routing/test_omn26688_catalog_providers.py::test_underscore_token_plan_is_kept_only_with_a_ruling tests/unit/routing/test_omn26688_catalog_providers.py::test_the_rulings_file_ships_empty -q -n 0 --no-cov -p no:cacheprovider
-    cwd: .
-- id: dod-omn26688-ac5
-  description: 'AC5: the OMN-17353 parity check (the customer catalogue equals the handler-backed set) still holds with catalog providers counted.'
-  source: manual
-  binds_ac:
   - AC5
+  - AC7
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/test_omn17353_provider_catalogue.py::TestCatalogueIsExactlyTheHandlerBackedSet::test_catalogue_includes_byok_catalog_providers -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac6
-  description: 'AC6: the Config tab lists the added providers after the declared ones.'
+  description: 'Regression guard, bound to no criterion: the Config tab lists the ten. The listing was on dev before this change (omnimarket#8163), so this item also passes at the merge base. The local Done gate runs it. It does not prove AC6, which also needs the live run in dod-omn26688-live-provider-run.'
   source: manual
-  binds_ac:
-  - AC6
+  execution_scope: local_done_gate
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_catalog_providers.py::test_the_config_picker_lists_catalogue_providers_after_the_declared_ones -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_two_providers_omn27629.py::test_o1_config_and_models_add_offer_the_same_ten -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-live-provider-run
-  description: "One catalog provider is set up end to end in a manual live run with a key the operator supplies; the onex delegate receipt names the provider and its model. Not yet run: it waits for the operator's key."
+  description: 'One of the ten providers is set up end to end in a manual live run with a key the operator supplies; the onex delegate receipt names the provider and its model. AC6 is not met without it. Not yet run: it waits for the operator''s key. A run that another provider or a local model answered does not count: the command pins the provider, and the receipt is read.'
   source: manual
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: onex delegate "Say hello in five words" --json
+    check_value: onex delegate "Say hello in five words" --backend-id "${OMN26688_BACKEND_ID:?set it to the backend id of the provider under test}" --json
     cwd: .
 - id: dod-omn26688-integration-proof
-  description: The headless run of the OMN-26688 catalog provider tests and the OMN-17353 parity suite on a lab host at the pushed head, against the real onex command tree. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item.
+  description: The headless run of the OMN-26688 provider tests and the OMN-17353 parity suite on a lab host at the pushed head, against the real onex command tree. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item.
   source: manual
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26688 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26688 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
