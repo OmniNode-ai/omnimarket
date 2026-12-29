@@ -6,7 +6,6 @@ import json
 
 import pytest
 from omnibase_core.models.delegation.wire import ModelDelegationNamedTests
-from omnibase_infra.runtime.service_delegation_dispatch_port import _named_tests_wire
 
 from omnimarket.models.delegation.wire.model_named_test_run_request import (
     ModelNamedTestRunRequest,
@@ -14,6 +13,9 @@ from omnimarket.models.delegation.wire.model_named_test_run_request import (
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_named_test_run import (
     HandlerNamedTestRun,
+)
+from tests.unit.nodes.node_delegate_skill_orchestrator.test_runtime_dispatch_port import (
+    _wired_dispatch_module,
 )
 
 pytestmark = pytest.mark.unit
@@ -46,7 +48,9 @@ def test_inline_files_reach_the_deployed_wire_decoder() -> None:
     assert payload["test_files"] == [
         {"path": f.path, "content": f.content} for f in spec.test_files
     ]
-    wire = ModelDelegationNamedTests.model_validate(_named_tests_wire(spec))
+    wire = ModelDelegationNamedTests.model_validate(
+        _wired_dispatch_module()._named_tests_wire(spec)
+    )
     restored = ModelNamedTestSpec.model_validate_json(wire.model_dump_json())
     assert restored.test_files == spec.test_files
 
