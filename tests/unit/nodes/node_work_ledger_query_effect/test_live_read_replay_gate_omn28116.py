@@ -316,5 +316,60 @@ def test_the_members_counting_line_is_read_back_as_a_shape(
     assert "lane-x" not in shape.model_dump_json()
 
 
+@pytest.mark.parametrize(
+    "kind",
+    [
+        EnumWorkLedgerQueryKind.INBOX,
+        EnumWorkLedgerQueryKind.OPEN_RULINGS,
+        EnumWorkLedgerQueryKind.LATEST_STATE,
+        EnumWorkLedgerQueryKind.WINDOW_DIGEST,
+    ],
+)
+def test_a_zoned_since_with_an_unzoned_until_is_answered_and_prints_no_window(
+    kind: EnumWorkLedgerQueryKind, caplog: pytest.LogCaptureFixture
+) -> None:
+    asked = request(
+        kind,
+        lane="lane-x",
+        since=NOW - timedelta(hours=2),
+        until=NOW.replace(tzinfo=None),
+        sender="reader:inbox",
+    )
+    with caplog.at_level(logging.INFO, logger=query_module.__name__):
+        answer = node(FakeStateReader((claim_entity(),))).handle(asked)
+    if kind is EnumWorkLedgerQueryKind.INBOX:
+        assert answer.status == "ok"
+    (counted,) = [
+        r.getMessage()
+        for r in caplog.records
+        if "ledger-query request kind=" in r.getMessage()
+    ]
+    assert counted.endswith("window_s=none")
+
+
+@pytest.mark.parametrize(
+    ("asked_window", "printed"),
+    [
+        ({}, "window_s=none"),
+        ({"since": NOW.replace(tzinfo=None) - timedelta(hours=2)}, "window_s=none"),
+        ({"since": NOW + timedelta(hours=1)}, "window_s=0"),
+    ],
+    ids=["no-since", "unzoned-since", "since-after-until"],
+)
+def test_the_counting_line_prints_a_window_length_only_when_there_is_one(
+    asked_window: dict[str, object], printed: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger=query_module.__name__):
+        node(FakeStateReader((claim_entity(),))).handle(
+            request(EnumWorkLedgerQueryKind.INBOX, lane="lane-x", **asked_window)
+        )
+    (counted,) = [
+        r.getMessage()
+        for r in caplog.records
+        if "ledger-query request kind=" in r.getMessage()
+    ]
+    assert counted.endswith(printed)
+
+
 def test_the_replays_own_requests_are_not_read_as_live_callers() -> None:
     assert not _shapes([_line("replay-gate")]).shapes

@@ -261,10 +261,12 @@ class HandlerWorkLedgerQuery:
             if carried
         )
         # The asked window's length, never its stamps: the replay gate rebuilds a read of the same
-        # length against a proposed runtime (OMN-28116). A start with no zone has no length to print.
+        # length against a proposed runtime (OMN-28116). With no zone on either end there is no length to print.
         window = (
             "none"
-            if request.since is None or request.since.tzinfo is None
+            if request.since is None
+            or request.since.tzinfo is None
+            or result.window_until.tzinfo is None
             else str(max(0, int((result.window_until - request.since).total_seconds())))
         )
         _LOG.info(
