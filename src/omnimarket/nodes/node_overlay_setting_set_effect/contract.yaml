@@ -327,6 +327,14 @@ settable_settings:
     path: queue_low_seconds
     document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
     first_document: {}
+  # OMN-26962: places of each run for the oldest free lines not marked P0. With the key absent there are none. Set it only
+  # once the readers carry it, as for the keys above.
+  - overlay_id: lane_queue_limits
+    loader_asserted: false
+    key: ordinary_places
+    path: ordinary_places
+    document_model: "omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits:ModelLaneQueueLimits"
+    first_document: {}
   # OMN-27838: how far back the lab fill reads for a second-reader request and how many lines one pass loads. The set
   # value replaces the record whole and the model needs both keys. With no record the fill loads no reading line.
   - overlay_id: second_reader_limits
@@ -585,6 +593,15 @@ settable_settings:
     key: overlay
     path: overlay
     document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily:ModelDailyOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-28366: the off-site database copy's bucket, region, prefix, storage class and part size. The job reads the record from the
+  # store on every run and no file holds it, so the first ``document`` set creates it. No login and no key is a part of it.
+  - overlay_id: node_work_ledger_copy_effect_offsite
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_database_offsite_copy:ModelOffsiteOverlay"
     first_document: {}
     whole_document: true
   # OMN-28222: the Concord inbox check a session start creates: on or off, schedule, the skip while Concord pushes messages and

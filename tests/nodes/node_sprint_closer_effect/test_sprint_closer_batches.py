@@ -120,7 +120,7 @@ def _sources(
         linear=cast(Any, FakeLinear()),
         dod=cast(Any, dod),
         read_order=TicketReadOrder(state_dir),
-        limits_reader=lambda: limits(batch_width=width, run_budget_s=budget),
+        limits_reader=lambda _own: limits(batch_width=width, run_budget_s=budget),
         ticket_read_limits=stored_limits(),
     )
     return sources
@@ -265,7 +265,7 @@ def test_the_worker_slots_follow_the_stored_width(
     assert seen["width"]() == 5
     # A value changed in the record is the one the next run uses.
     stored["batch_width"] = 2
-    seen["activities"][0].__self__._sources.start_run()
+    seen["activities"][0].__self__._sources.start_run(own_reader=True)
     assert seen["width"]() == 2
 
 

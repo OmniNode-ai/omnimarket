@@ -151,7 +151,7 @@ def _sources(
         linear=cast(Any, FakeLinear(ids)),
         dod=cast(Any, dod),
         read_order=TicketReadOrder(state_dir),
-        limits_reader=lambda: limits(batch_width=width, run_budget_s=budget),
+        limits_reader=lambda _own: limits(batch_width=width, run_budget_s=budget),
     )
     _beats(sources, timeout=600, interval=0.2)
     return sources
