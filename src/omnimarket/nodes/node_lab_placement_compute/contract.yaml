@@ -49,11 +49,15 @@ handler_routing:
     handler:
       name: HandlerLabReconcileLockProbe
       module: omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_reconcile_lock_probe
+  - operation: update_start_check
+    handler:
+      name: HandlerLabUpdateStartCheck
+      module: omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_pool_place
 event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "Direct Python invocation to judge host table rows (handle) or place a unit on the advertising pool hosts (place), with the table and weight read through injected sources (onex lab-work and the plugin's lab-run judge command)."
+  external_trigger: "Direct Python invocation to judge host table rows (handle) or place a unit on the advertising pool hosts (place), with the table and weight read through injected sources (onex lab-work and the plugin's lab-run judge command), or ask whether a lab dev update may start on the hosts it needs (update_start_check: HandlerLabUpdateStartCheck.handle over the advertisements onex lab-work hosts --json prints)."
   on_demand:
     command: onex lab-work run --help
     owner: OmniNode Platform Team

@@ -8,12 +8,16 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC31"]
+delivers: ["AC42"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn28116-ac42-update-start-check:
+      - label: "AC42"
+        criterion_hash: "a52c166ddb0d0ef9dae0be2779af7345a2303cc4355b804e79d2aeddd801586b"
+        proposed_by: "lane=q-startbar28116-2305"
     dod-omn28116-ac8-site-derived:
       - label: "AC8"
         criterion_hash: "61cc0361f348f4d392de1335130c1984eca0b0020b9352cb2a991385c1578e2e"
@@ -112,6 +116,11 @@ requirements:
     acceptance:
       - id: "AC31"
         statement: "AC31: isolated: a rollout that finds no room on any node raises a lab alarm that names the deployment and the resource that is short -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_rollout_no_room_omn28116.py -q fails at the merge base"
+  - id: "req-omn28116-ac42"
+    statement: "a lab dev update starts by the shared admission limits"
+    acceptance:
+      - id: "AC42"
+        statement: "AC42: isolated: the start check of a lab dev update judges each named host by the shared admission limits read from the settings store (processor and disk pressure, load per processor only when a pressure is unread) and refuses a host it has no fresh reading of -- falsifier: uv run pytest tests/nodes/node_lab_placement_compute/test_update_start_check_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -371,4 +380,26 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac31 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_rollout_no_room_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac42-update-start-check"
+    description: >-
+      With the settings store's limits in a double, hosts with high load and low pressure let an update start, a pressure
+      over its limit or a host with no fresh reading refuses it, and load decides only when a pressure is unread. The test
+      file fails at the merge base, where the check does not exist.
+    source: "manual"
+    binds_ac: ["AC42"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_placement_compute/test_update_start_check_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac42-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the start-check test file runs through the lab work unit. The Lab line carries the
+      live reading of the pool.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac42 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_placement_compute/test_update_start_check_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
