@@ -76,6 +76,22 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28423: the tries of one item without progress after which a function generation run closes as stuck.
+  - overlay_id: node_function_generation_orchestrator
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_function_generation_overlay:ModelFunctionGenerationOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-28423: the time one test run of the function generation loop may take.
+  - overlay_id: node_function_generation_test_effect
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.overlay_documents.model_function_generation_test_overlay:ModelFunctionGenerationTestOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-28167: the power limit of each GPU of a lab host, by host and card name. The net unit installer writes it into the
   # boot unit that applies the limits; no file of record holds it.
   - overlay_id: gpu_power_limits

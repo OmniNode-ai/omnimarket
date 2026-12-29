@@ -1,0 +1,19 @@
+name: node_function_generation_test_effect
+version: "0.1.0"
+description: "Function generation loop test runner"
+entry_points:
+  onex.nodes:
+    node_function_generation_test_effect: "omnimarket.nodes.node_function_generation_test_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  side_effect_class: subprocess
+dependencies:
+  - "omnibase-spi>=0.20.0"
+  - "omnibase_infra"
+  - "pytest"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["code-generation", "effect"]
+node_role: "effect"

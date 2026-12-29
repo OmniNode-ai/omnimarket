@@ -28,7 +28,8 @@ Policy (mirrors the routing-policy precedent, applied to context):
 All candidates are classified before selection. Required candidates are always
 kept. A model ranking may order eligible optional source ids for filling the
 optional limit; rankings with unknown, required-only or duplicate ids are
-ignored and counted. Fill by that ranking, then restore deterministic precedence
+ignored and counted. An optional candidate with a ``measured_lift`` below zero is
+left out; a tie or an unread lift keeps it, and a required one is kept whatever it measured. Fill by that ranking, then restore deterministic precedence
 order for the output and assign consecutive ranks.
 
 No randomness, no I/O, same input = same output.
@@ -40,7 +41,7 @@ from collections import Counter
 
 from omnibase_core.enums.enum_selection_reason import EnumSelectionReason
 
-from omnimarket.nodes.node_context_selection_policy_compute.models.model_selection_request import (
+from omnimarket.models.context_selection.model_selection_request import (
     ModelContextCandidate,
     ModelContextSelectionRequest,
 )
@@ -158,6 +159,12 @@ class HandlerContextSelectionPolicy:
             for index, (candidate, _, _) in enumerate(ordered)
             if not candidate.is_required
         ]
+        # A paired trial measured harm: never fills an optional slot.
+        unhelpful = {
+            index
+            for index in optional_indices
+            if (lift := ordered[index][0].measured_lift) is not None and lift < 0
+        }
         rejected_ids: tuple[str, ...] = ()
         if request.model_ranking is not None:
             eligible_ids = {ordered[index][0].source for index in optional_indices}
@@ -178,7 +185,9 @@ class HandlerContextSelectionPolicy:
                         ordered[index][0].source, len(positions)
                     )
                 )
-        kept_indices.update(optional_indices[: request.max_optional])
+        kept_indices.update(
+            [i for i in optional_indices if i not in unhelpful][: request.max_optional]
+        )
 
         selections: list[ModelFactorSelection] = []
         for index, (candidate, reason, cohort) in enumerate(ordered):

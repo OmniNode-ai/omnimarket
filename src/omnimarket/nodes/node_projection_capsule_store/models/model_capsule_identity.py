@@ -67,6 +67,13 @@ class ModelCapsuleIdentity(BaseModel):
     schema_version: EnumCapsuleSchemaVersion = Field(
         description="Schema version of the capsule record."
     )
+    study_key: str = Field(
+        default="",
+        description=(
+            "Piece id, job kind, model and study of a measured score. Empty leaves "
+            "the key as it was, so rows written without it keep their hash."
+        ),
+    )
 
     @staticmethod
     def _canonical_payload(
@@ -76,16 +83,20 @@ class ModelCapsuleIdentity(BaseModel):
         source_artifact: str,
         source_commit: str,
         schema_version: EnumCapsuleSchemaVersion,
+        study_key: str,
     ) -> str:
         """Deterministic JSON over the identity-bearing provenance fields."""
+        fields = {
+            "factor": factor.value,
+            "content": content,
+            "source_artifact": source_artifact,
+            "source_commit": source_commit,
+            "schema_version": schema_version.value,
+        }
+        if study_key:
+            fields["study_key"] = study_key
         return json.dumps(
-            {
-                "factor": factor.value,
-                "content": content,
-                "source_artifact": source_artifact,
-                "source_commit": source_commit,
-                "schema_version": schema_version.value,
-            },
+            fields,
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,
@@ -99,6 +110,7 @@ class ModelCapsuleIdentity(BaseModel):
             source_artifact=self.source_artifact,
             source_commit=self.source_commit,
             schema_version=self.schema_version,
+            study_key=self.study_key,
         )
 
     @classmethod
@@ -110,6 +122,7 @@ class ModelCapsuleIdentity(BaseModel):
         source_artifact: str,
         source_commit: str,
         schema_version: EnumCapsuleSchemaVersion,
+        study_key: str = "",
     ) -> ModelCapsuleIdentity:
         """Build a deterministic identity from provenance fields."""
         payload = cls._canonical_payload(
@@ -118,6 +131,7 @@ class ModelCapsuleIdentity(BaseModel):
             source_artifact=source_artifact,
             source_commit=source_commit,
             schema_version=schema_version,
+            study_key=study_key,
         )
         capsule_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         capsule_id = uuid5(_CAPSULE_NAMESPACE, capsule_hash)
@@ -129,6 +143,7 @@ class ModelCapsuleIdentity(BaseModel):
             source_artifact=source_artifact,
             source_commit=source_commit,
             schema_version=schema_version,
+            study_key=study_key,
         )
 
 

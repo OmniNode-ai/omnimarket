@@ -1,0 +1,17 @@
+name: node_function_generation_orchestrator
+version: "0.1.0"
+description: "Function generation loop orchestrator"
+entry_points:
+  onex.nodes:
+    node_function_generation_orchestrator: "omnimarket.nodes.node_function_generation_orchestrator"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+dependencies:
+  - "omnibase-spi>=0.20.0"
+  - "omnibase_infra"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["code-generation", "orchestrator"]
+node_role: "orchestrator"

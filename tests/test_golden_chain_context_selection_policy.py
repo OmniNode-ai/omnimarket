@@ -30,12 +30,12 @@ import pytest
 from omnibase_core.enums.enum_context_factor import EnumContextFactor
 from omnibase_core.enums.enum_selection_reason import EnumSelectionReason
 
-from omnimarket.nodes.node_context_selection_policy_compute.handlers.handler_context_selection_policy import (
-    HandlerContextSelectionPolicy,
-)
-from omnimarket.nodes.node_context_selection_policy_compute.models.model_selection_request import (
+from omnimarket.models.context_selection.model_selection_request import (
     ModelContextCandidate,
     ModelContextSelectionRequest,
+)
+from omnimarket.nodes.node_context_selection_policy_compute.handlers.handler_context_selection_policy import (
+    HandlerContextSelectionPolicy,
 )
 from omnimarket.nodes.node_context_selection_policy_compute.models.model_selection_result import (
     EnumSelectionStatus,

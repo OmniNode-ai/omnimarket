@@ -8,9 +8,9 @@
 # Related: OMN-12843, OMN-12837, OMN-12842
 ---
 name: node_context_selection_policy_compute
-contract_version: {major: 1, minor: 1, patch: 0}
+contract_version: {major: 1, minor: 2, patch: 0}
 node_type: compute
-node_version: {major: 1, minor: 1, patch: 0}
+node_version: {major: 1, minor: 2, patch: 0}
 description: >
   Deterministic context-selection policy engine. Accepts candidate context
   factors/capsules with their M2-resolved effectiveness scores, required flags,
@@ -30,7 +30,7 @@ description: >
 handler:
   module: omnimarket.nodes.node_context_selection_policy_compute.handlers.handler_context_selection_policy
   class: HandlerContextSelectionPolicy
-  input_model: omnimarket.nodes.node_context_selection_policy_compute.models.model_selection_request.ModelContextSelectionRequest
+  input_model: omnimarket.models.context_selection.model_selection_request.ModelContextSelectionRequest
 
 handler_routing:
   routing_strategy: operation_match
@@ -69,7 +69,7 @@ descriptor:
 inputs:
   candidates:
     type: array
-    description: "Candidate context factors with source id, effectiveness_score, is_required, forced_experiment_cohort, and scope_rule_ref"
+    description: "Candidate context factors with source id, effectiveness_score, measured_lift, is_required, forced_experiment_cohort, and scope_rule_ref"
     required: true
   active_experiment_cohort:
     type: str
@@ -136,10 +136,14 @@ metadata:
     - "OMN-12837"
     - "OMN-12842"
     - "OMN-21125"
+    - "OMN-13651"
 
 runtime_dispatch:
   # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
   command_topic: onex.cmd.omnimarket.context-selection-policy-requested.v1
+  # OMN-13651 -- the function generation loop asks this node in process.
+  callers:
+    - path: src/omnimarket/nodes/node_function_generation_reducer/container/container_inmemory.py
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
 # No node contract subscribes to these; they leave the ONEX node graph here.

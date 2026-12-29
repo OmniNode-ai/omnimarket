@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-13651
+title: "Each question of the generation loop names its pieces, a paired trial scores one, and the loop leaves out what does not help"
+summary: >-
+  The function generation loop names every piece of context it sends, publishes the scored row of a piece that the
+  capsule feedback reducer waits for, and asks the context selection policy which optional pieces to send.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: [events]
+requirements:
+  - id: req-omn13651-context-pieces
+    statement: Context that is measured to help a model is sent and context that does not help is left out.
+    acceptance:
+      - id: AC1
+        statement: "AC1: every question the function generation loop sends names each piece of context in it by kind, content hash, source file and source commit, the list is stored and found again by the hash of the whole package, and a piece without a source is refused before a model is called"
+      - id: AC2
+        statement: "AC2: a scored row on onex.evt.omnimarket.context-roi-runtime-row-scored.v1 claims that a piece helps only when the same tasks ran with and without that piece on the same model and independent tests judged both; a row from an ordinary run is marked observational and changes no stored score"
+      - id: AC3
+        statement: "AC3: the loop asks node_context_selection_policy_compute which optional pieces to send; a piece measured as no help is left out, a piece measured as a help is sent, and the requirements, types and tests of a function are always sent"
+evidence_requirements:
+  - kind: tests
+    description: Run the context piece tests.
+    command: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_context_pieces.py -q --no-cov -n 0
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn13651-pieces-named
+    description: Each question names its pieces and a piece without a source is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_context_pieces.py -q --no-cov -n 0 -p no:randomly -k every_piece_is_named
+        cwd: .
+  - id: dod-omn13651-paired-claim
+    description: Only a paired trial gives a row that claims.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_context_pieces.py -q --no-cov -n 0 -p no:randomly -k only_a_paired_trial_claims
+        cwd: .
+  - id: dod-omn13651-unhelpful-left-out
+    description: The loop leaves out what measured as no help and keeps what is required.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_context_pieces.py -q --no-cov -n 0 -p no:randomly -k unhelpful_piece_is_left_out
+        cwd: .
+  - id: dod-omn13651-score-key
+    description: A stored score counts for one piece, content revision, job kind and model, and only on enough agreeing studies.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_context_pieces.py -q --no-cov -n 0 -p no:randomly -k 'by_its_own_score or same_key or agreeing_evidence or state_of_the_studies or three_different'
+        cwd: .
+  - id: dod-omn13651-piece-identity
+    description: A duplicate or reserved id and a trial name that fits two pieces are refused, a study that contradicts itself is unknown, and a tie keeps the piece.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC2, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_context_pieces.py -q --no-cov -n 0 -p no:randomly -k 'named_once or apart_from_the_required or text_from_selection or exactly_one_piece or contradicts_itself or only_below_no_lift'
+        cwd: .
+  - id: dod-omn13651-integration-proof
+    description: Run the loop and policy tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-13651 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_function_generation_orchestrator tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly'
+        cwd: .

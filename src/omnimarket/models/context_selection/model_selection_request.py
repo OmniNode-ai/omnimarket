@@ -16,7 +16,7 @@ from __future__ import annotations
 from omnibase_core.enums.enum_context_factor import EnumContextFactor
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.nodes.node_context_selection_policy_compute.models.model_selection_rule_ref import (
+from omnimarket.models.context_selection.model_selection_rule_ref import (
     ModelSelectionRuleRef,
 )
 
@@ -67,6 +67,16 @@ class ModelContextCandidate(BaseModel):
             "Experiment cohort id this candidate is arm-fixed to, if any. When "
             "set, the candidate is selected as an EXPERIMENT_ASSIGNMENT and must "
             "match the request's active_experiment_cohort."
+        ),
+    )
+    measured_lift: float | None = Field(
+        default=None,
+        ge=-1.0,
+        le=1.0,
+        description=(
+            "Pass rate with this candidate less the pass rate without it, on the "
+            "same tasks and model. None when no paired trial measured it. An "
+            "optional candidate below zero is left out; a tie keeps it."
         ),
     )
     scope_rule_ref: ModelSelectionRuleRef | None = Field(
