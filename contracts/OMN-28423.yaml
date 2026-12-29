@@ -542,3 +542,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_orchestrator/test_function_loop_restart.py -q --no-cov -n 0 -p no:randomly -k five_functions_continue_after_budget_drains_open_answers
         cwd: .
+  - id: dod-omn28423-data-shape-logic-shrink
+    description: >-
+      After the digest and the run key moved onto shared code, a stored contract keeps its digest and a next pass
+      keeps what passed.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC18, AC20]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k 'contract_digest_survives_the_store or next_pass_keeps_what_passed'
+        cwd: .

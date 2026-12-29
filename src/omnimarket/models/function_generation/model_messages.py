@@ -13,6 +13,7 @@ import json
 from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid5
 
 from omnibase_core.models.delegation.wire.model_delegation_completed import (
@@ -197,7 +198,18 @@ class ModelTypeIdentity(BaseModel):
     )
 
 
-class ModelTestRunCompleted(BaseModel):
+class ModelGenerationRunKeyed(BaseModel):
+    """A message of one run, keyed to that run's row. Each subclass declares ``run_id``."""
+
+    if TYPE_CHECKING:
+        run_id: UUID
+
+    @property
+    def job_key(self) -> str:
+        return job_key_of(self.run_id)
+
+
+class ModelTestRunCompleted(ModelGenerationRunKeyed):
     """The runner's verdict; ``unrun`` says the tests never ran."""
 
     model_config = _FROZEN
@@ -211,10 +223,6 @@ class ModelTestRunCompleted(BaseModel):
         default="",
         description="The digest of the request the runner executed, computed by the runner.",
     )
-
-    @property
-    def job_key(self) -> str:
-        return job_key_of(self.run_id)
 
 
 class ModelGenerationTaskRequested(BaseModel):
@@ -529,7 +537,7 @@ class ModelGenerationTick(ModelRuntimeTick):
         return OPEN_RUNS_KEY
 
 
-class ModelGenerationCheckDue(BaseModel):
+class ModelGenerationCheckDue(ModelGenerationRunKeyed):
     """Event: a tick's time, for one open run."""
 
     model_config = _FROZEN
@@ -537,12 +545,8 @@ class ModelGenerationCheckDue(BaseModel):
     run_id: UUID
     now: datetime
 
-    @property
-    def job_key(self) -> str:
-        return job_key_of(self.run_id)
 
-
-class ModelGenerationCallSent(BaseModel):
+class ModelGenerationCallSent(ModelGenerationRunKeyed):
     """Event: a call of a run was handed out, at the time it left."""
 
     model_config = _FROZEN
@@ -550,10 +554,6 @@ class ModelGenerationCallSent(BaseModel):
     run_id: UUID
     call_id: UUID
     sent_at: datetime
-
-    @property
-    def job_key(self) -> str:
-        return job_key_of(self.run_id)
 
 
 class ModelGenerationEarlierRunDue(BaseModel):
@@ -566,7 +566,7 @@ class ModelGenerationEarlierRunDue(BaseModel):
     earlier_run_id: UUID
 
 
-class ModelGenerationEarlierRunFound(BaseModel):
+class ModelGenerationEarlierRunFound(ModelGenerationRunKeyed):
     """Snapshot of the previous pass, routed only to the new run."""
 
     model_config = _FROZEN
@@ -576,10 +576,6 @@ class ModelGenerationEarlierRunFound(BaseModel):
     earlier_run_id: UUID
     run: ModelGenerationState | None = None
     unread: str = ""
-
-    @property
-    def job_key(self) -> str:
-        return job_key_of(self.run_id)
 
 
 class ModelGenerationReplyArrived(BaseModel):
