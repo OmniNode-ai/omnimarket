@@ -488,9 +488,10 @@ def test_cleanup_node_reports_file_totals_without_a_database(tmp_path: Path) -> 
     assert not (root / "old.txt").exists()
 
 
-def test_cleanup_node_without_files_flag_keeps_the_no_db_status() -> None:
+def test_cleanup_node_without_files_flag_alarms_on_no_database() -> None:
     result = NodeRetentionCleanup().handle(RetentionCleanupRequest(db_url=""))
-    assert result.status == EnumCleanupStatus.NO_DB
+    assert result.status == EnumCleanupStatus.ERROR
+    assert result.alarm == "retention-cleanup-database-unbound"
     assert result.files is None
 
 

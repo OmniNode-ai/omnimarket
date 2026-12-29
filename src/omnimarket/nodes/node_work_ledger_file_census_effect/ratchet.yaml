@@ -80,7 +80,7 @@ files:
     benchmarks/delegation_ladder/results/responses/cloud/R2-03.json: 1
     src/omnimarket/handlers/ledger_row_grammar.py: 1
     src/omnimarket/nodes/node_compaction_cost_compute/data/recovery_call_patterns.yaml: 2
-    src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml: 5
+    src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml: 4
     src/omnimarket/nodes/node_host_installer_registry_units/handlers/handler_registry_units.py: 2
     src/omnimarket/nodes/node_host_reading_effect/overlay.example.yaml: 4
     src/omnimarket/nodes/node_work_ledger_copy_effect/overlay.example.yaml: 2
@@ -97,7 +97,6 @@ files:
     tests/integration/test_retired_repository_reconcile_redpanda.py: 1
     tests/nodes/node_compaction_cost_compute/fixtures/deploy_probe_request.json: 1
     tests/nodes/node_compaction_cost_compute/test_golden_chain_compaction_cost.py: 2
-    tests/nodes/node_context_compaction_manifest_compute/test_transcript_jsonl_manifest.py: 3
     tests/nodes/node_factory_floor_compute/fixtures/line_board_2026_11_03/s2_lab_fill_did_nothing/fixture.yaml: 8
     tests/nodes/node_factory_floor_compute/fixtures/line_board_2026_11_03/s2_lab_fill_did_nothing/repaired/fixture.yaml: 13
     tests/nodes/node_factory_floor_compute/fixtures/line_board_2026_11_03/s3_person_blocker_unverified/fixture.yaml: 5
@@ -107,7 +106,6 @@ files:
     tests/nodes/node_factory_floor_compute/fixtures/line_board_2026_11_03/s5_held_with_real_red/repaired/fixture.yaml: 6
     tests/nodes/node_factory_floor_compute/fixtures/line_board_2026_11_03/s7_all_sources_unread/repaired/fixture.yaml: 3
     tests/nodes/node_factory_floor_compute/test_line_board_fixtures.py: 1
-    tests/nodes/node_factory_floor_effect/test_merged_running_wiring.py: 1
     tests/nodes/node_host_installer_registry_units/test_copied_units.py: 1
     tests/nodes/node_host_installer_registry_units/test_registry_units.py: 1
     tests/nodes/node_host_reading_effect/host_reading_support.py: 1
@@ -119,24 +117,17 @@ files:
     tests/nodes/node_lab_fill_effect/test_local_adapters_lab_fill_effect.py: 2
     tests/nodes/node_lab_history_archive_effect/conftest.py: 1
     tests/nodes/node_lab_history_archive_effect/test_golden_chain_lab_history_archive_effect.py: 2
-    tests/nodes/node_ledger_reconcile_compute/test_ledger_rules.py: 1
     tests/nodes/node_ledger_reconcile_effect/test_local_adapters_ledger_reconcile_effect.py: 2
-    tests/nodes/node_ledger_reconcile_orchestrator/test_flows.py: 1
     tests/nodes/node_merge_sweep_reading_compute/sweep_scenarios.py: 1
     tests/nodes/node_morning_friction_sweep_orchestrator/test_overlay.py: 1
     tests/nodes/node_plans_today_effect/test_plans_today_operator.py: 1
     tests/nodes/node_remote_lane_stop_effect/conftest.py: 1
-    tests/nodes/node_session_checkpoint_compute/test_golden_chain_session_checkpoint_compute.py: 1
     tests/nodes/node_session_front_door_compute/test_front_door_entry_stops_and_operator.py: 1
     tests/nodes/node_session_front_door_compute/test_member_host_mode_receipt.py: 1
-    tests/nodes/node_session_resume_compute/test_golden_chain_session_resume_compute.py: 1
-    tests/nodes/node_session_resume_compute/test_member_session_resume.py: 2
     tests/nodes/test_file_retention_archive_safety.py: 1
     tests/nodes/test_omn17427_file_retention.py: 2
     tests/session_front_door_machine.py: 4
-    tests/test_golden_chain_board_truth_reconcile_effect.py: 1
     tests/test_golden_chain_relay_effect.py: 1
-    tests/test_golden_chain_work_ledger_query.py: 1
     tests/test_host_reconcile_effect.py: 1
     tests/unit/clone_dirty_converge/test_canonical_clone_dirty_converge.py: 2
     tests/unit/handlers/test_work_ledger_roll_boundary.py: 4
@@ -161,5 +152,5 @@ ratchet:
   omniclaude: 45
   omnidash: 0
   omniintelligence: 0
-  omnimarket: 76
+  omnimarket: 67
   omnimemory: 0

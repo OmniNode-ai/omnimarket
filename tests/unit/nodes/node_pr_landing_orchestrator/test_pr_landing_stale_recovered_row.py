@@ -157,7 +157,6 @@ async def test_stale_recovered_row_handles_a_prompt_with_a_fresh_read() -> None:
         classifier=FixedClassifier(EnumHeadCheckVerdict.GREEN),
         config=PrLandingOrchestratorConfig(
             github_mode=EnumPrLandingGithubMode.ENFORCE,
-            companion_exempt_repos=frozenset({REPO}),
         ),
         store=store,
     )

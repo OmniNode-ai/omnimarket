@@ -36,6 +36,7 @@ from omnimarket.nodes.node_projection_live_events.handlers.handler_live_events i
 from omnimarket.projection.runner import MessageMeta
 
 _TOPIC = "onex.evt.platform.node-heartbeat.v1"
+_RECORD_TOPIC = "onex.evt.omnimarket.quality-gate-record.v1"
 _LOGIN_PASSWORD = "omn22652-throwaway"
 
 _TABLE_DDL = """
@@ -177,3 +178,33 @@ async def test_unqualified_statement_is_refused_control(server: _Server) -> None
             )
     finally:
         await conn.close()
+
+
+@pytest.mark.integration
+async def test_gate_record_on_its_own_topic_is_written_as_an_evaluation(
+    server: _Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-18925: the record moved topics; its live-events row keeps its type."""
+    runner = HandlerLiveEventsProjectionRunner()
+    monkeypatch.setattr(runner, "_ensure_producer", AsyncMock(return_value=None))
+    runner.bind_projection_database_url(server.login_dsn())
+    await runner.db.connect()
+    try:
+        projected = await runner.project_event(
+            _RECORD_TOPIC,
+            {"correlation_id": str(uuid4()), "task_type": "code_generation"},
+            MessageMeta(partition=0, offset=0, fallback_id="omn18925"),
+        )
+    finally:
+        await runner.db.close()
+
+    assert projected is True
+    conn = await asyncpg.connect(server.admin_dsn(server.database))
+    try:
+        row = await conn.fetchrow(
+            "SELECT type, topic FROM omninode_internal.live_events"
+        )
+    finally:
+        await conn.close()
+    assert row is not None
+    assert (row["type"], row["topic"]) == ("EVALUATION", _RECORD_TOPIC)

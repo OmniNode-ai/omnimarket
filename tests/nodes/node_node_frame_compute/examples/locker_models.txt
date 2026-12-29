@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict
+
+
+class SizeClass(StrEnum):
+    """One closed set of the protocol."""
+
+    SMALL = "small"
+    LARGE = "large"
+
+
+class Parcel(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    weight_grams: int
+    longest_cm: int
+    fragile: bool = False
+
+
+class ModelLockerPriceRequest(BaseModel):
+    """The declared input of the node."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    parcel: Parcel
+    small_limit_cm: int = 40
+
+
+class ModelLockerPriceResult(BaseModel):
+    """The declared output of the node."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    price_cents: int

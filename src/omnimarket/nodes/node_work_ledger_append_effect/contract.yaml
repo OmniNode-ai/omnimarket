@@ -128,6 +128,14 @@ consume_watch:
   backoff_initial_seconds: 15
   backoff_factor: 2
   backoff_cap_seconds: 300
+# OMN-28426: the writer refuses a test fixture row before its lock. A row whose ticket= or existing=
+# cell names a number in this range (inclusive) is refused from every principal; a
+# delegation=na:sandbox-fixture row is refused unless its broker principal is listed below.
+# The range is the block the test suites take their ticket ids from; no real ticket is near it.
+fixture_rows:
+  ticket_number_min: 990000
+  ticket_number_max: 999999
+  sandbox_principals: []
 # OMN-22185: append_if_absent is an additive field of the one append request
 # (`append_if_absent_row_id`), not a second operation: the serve process, its writer
 # topics and the receipt stay as they are. The row is appended only when no ledger row

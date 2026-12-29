@@ -654,6 +654,7 @@ words:
   models_local_unread: "onex could not read models from this address. Check the address and that the server is running, then try again. Nothing was saved."
   models_local_empty: "The server answered, but it lists no models. Load a model on the server, then try again. Nothing was saved."
   setup_provider_outside: "{provider} is not a provider onex can set up. Nothing was saved. Use one of {providers}."
+  setup_saved_outside: "The setup saved on this computer uses {provider}, which onex no longer sets up. Nothing was changed. Run onex setup --action install --provider NAME --model MODEL, where NAME is one of {providers}."
   models_local_name_one: "This server runs {models}. Name the one to use with --model, then run the command again. Nothing was saved."
   models_local_pick: "Which model should onex use? Type its number (1-{count})"
   # OMN-26620 AC190 words: the model servers that answer on this computer
@@ -2631,6 +2632,21 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.11"
+    summary: More kinds of keys in a prompt stay with Claude Code.
+    news:
+      - "More kinds of keys stay with Claude Code"
+      - "Models with a small window get your tasks again"
+      - "An update says in plain words what stops it"
+    changes:
+      - "Prompts with a key in them now stay with Claude Code in more cases: a key given to a name, such as OPENAI_API_KEY, a password in a web address, and keys of Groq, xAI, Perplexity, GitLab, npm, Stripe and others."
+      - "onex 0.0.2 to 0.0.10 could miss these. If you put a real key into a Claude Code prompt while delegation was on and a cloud model was set up, replace that key at its provider."
+      - "A model server on your computer with a small window gets your tasks again. onex 0.0.10 passed it over."
+      - "onex update names what stops it, such as no internet, a proxy or a certificate, and says that your installed onex still works."
+      - "Saving a result stays fast when many results wait in the event folder."
+      - "The example task in an empty prompt is shortened to fit a small terminal."
+      - "A damaged settings file is named in one plain sentence, with the next step."
+      - "onex now installs omnimarket 0.4.366, with OmniDash 1.1.21 as the local dashboard."
   - version: "0.0.10"
     summary: Updates that load only what changed and never take your working onex away.
     news:

@@ -20,6 +20,7 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
     UNBOUND_LABEL,
     ModelRecordedRunAnswer,
 )
+from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.readings_owed import ModelReadingOwed
 
 
@@ -156,6 +157,10 @@ class ModelCriterionFalsifier(BaseModel):
     )
     reason: str = Field(
         default="", description="Why the kind is undetermined; empty for a test run."
+    )
+    settings: str = Field(
+        default="",
+        description="The raw text in front of the test command: the settings it asks for.",
     )
 
 
@@ -454,6 +459,10 @@ class ModelSprintCloserPlan(BaseModel):
     activity_timeout_seconds: int = 1200
     activity_max_attempts: int = 3
     retry_initial_seconds: int = 10
+    limits: ModelSprintCloserRunLimits | None = Field(
+        default=None,
+        description="The stored limits this run read; None before the list activity has read them.",
+    )
 
 
 class ModelSprintCloserTicketList(BaseModel):
@@ -481,6 +490,9 @@ class ModelSprintCloserTicketList(BaseModel):
         gt=0,
         description="How often each ticket read of this run beats; read together with the silence above.",
     )
+    limits: ModelSprintCloserRunLimits | None = Field(
+        default=None, description="The stored limits the run's tickets are read under."
+    )
 
 
 class ModelSprintCloserRunResult(BaseModel):
@@ -505,7 +517,11 @@ class ModelSprintCloserRunResult(BaseModel):
     readings_owed_publish_error: str | None = Field(
         default=None,
         description="Why the run's list of owed readings could not be put on the bus; None when it was, "
-        "or when the run was recorded before it was published.",
+        "when it was not sent at all, or when the run was recorded before it was published.",
+    )
+    readings_owed_not_sent_reason: str | None = Field(
+        default=None,
+        description="Why the run sent no list of owed readings on purpose: its plan was dry. Not a failure.",
     )
 
 

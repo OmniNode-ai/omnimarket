@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -59,23 +58,9 @@ def test_contract_declares_the_row() -> None:
     ]
 
 
-async def test_a_set_value_is_read_back_by_read_ruled_model(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The document the set stores is the one read_ruled_model reads the model from."""
-    handler, bus, _ = build(live={})
-    result = await handler.handle(req(OVERLAY_ID, KEY, MODEL))
-    ((_, record_raw),) = bus.on(result.loaded_topic)
-    document = json.loads(record_raw)["document"]
-    seen: list[str] = []
-
-    def fake_read(overlay_id: str) -> SimpleNamespace:
-        seen.append(overlay_id)
-        return SimpleNamespace(document=document)
-
-    monkeypatch.setattr(tick, "read_overlay", fake_read)
-    assert tick.read_ruled_model() == MODEL
-    assert seen == [tick.RULED_MODEL_OVERLAY_ID]
+def test_the_local_rung_tick_does_not_read_the_stored_name() -> None:
+    """The stored name decides no rung: the tick judges each route against the model that route declares."""
+    assert not hasattr(tick, "read_ruled_model")
 
 
 async def test_set_on_empty_store_is_accepted_and_stored() -> None:

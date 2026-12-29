@@ -24,8 +24,9 @@ description: >
   the repositories the overlay names, and writes them as one tick of landing facts
   (ModelLandingFacts, tick = the watcher's last_tick in epoch seconds) to the declared facts sink,
   the file the landing snapshot step's facts source reads. A state that is unreadable, holds no pr
-  table or is older than the overlay's bound ends in the typed failed event and writes nothing. It
-  never writes to GitHub and never acts on a pull request.
+  table or is older than the overlay's bound ends in the typed failed event and writes nothing. A
+  pass with no goal rule writes its facts, which hold every pull request, before it publishes a
+  judgment. It never writes to GitHub and never acts on a pull request.
 runtime_profiles:
   - effects
 input_model:
@@ -52,11 +53,11 @@ dependencies:
     required: true
   - name: ProtocolWatcherFactsPublisher
     dependency_type: protocol
-    description: "publishes the written or failed event; in memory by default; the file profile appends to watcher-facts-events.jsonl beside the overlay's emission_journal."
+    description: "publishes the written, failed and goal judged events; in memory by default; the file profile appends to watcher-facts-events.jsonl beside the overlay's emission_journal, and with overlay goal_judged_publisher bus it also sends each goal judgment over the overlay's bus_lane or bootstrap_servers and waits for the acknowledgement."
     required: true
   - name: ProtocolGoalAdmissionSource
     dependency_type: protocol
-    description: "the goal-scope rule's inputs (rule and scope, the declared write logins, ticket parent and project from Linear with LINEAR_API_KEY); none by default; the file profile reads them live. A person's and a declared writer's pull request are judged alike by the goal-scope admission rule."
+    description: "the goal-scope rule's inputs (rule and scope, the declared write logins, ticket parent and project from Linear with LINEAR_API_KEY); switched off by the in-memory default only; the file profile reads them live, and finding neither rule nor scope holds every pull request. A person's and a declared writer's pull request are judged alike by the goal-scope admission rule."
     required: false
 handler_routing:
   routing_strategy: "operation_match"
@@ -90,9 +91,9 @@ broker_acl_grants:
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-goal-judged.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-goal-judged.v1, operation: DESCRIBE}
-# OMN-28118: nothing publishes the command topic yet; the host unit runs the module and its file backend only journals
-# its events. The lander arms nothing until this node's goal judgments are on the bus, so the live dev-lane ARMED
-# record (OMN-20866 AC3) is the criterion that needs the caller.
+# OMN-28118: nothing publishes the command topic yet; the host unit runs the module. Its events are journalled, and its
+# goal judgments reach the bus only where its overlay sets goal_judged_publisher to bus. The lander arms nothing without
+# them, so the live dev-lane ARMED record (OMN-20866 AC3) is the criterion that needs the caller.
 caller_owed:
   ticket: OMN-20866
   criterion: AC3

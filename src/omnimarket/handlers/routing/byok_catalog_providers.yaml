@@ -191,10 +191,6 @@ providers:
   name: Claudinio
   api: https://api.claudin.io/v1
   doc: https://claudin.io
-- id: cline-pass
-  name: ClinePass
-  api: https://api.cline.bot/api/v1
-  doc: https://docs.cline.bot/getting-started/clinepass
 - id: cloudcode
   name: CloudCode.ONE
   api: https://api.cloudcode.one/v1
@@ -493,10 +489,6 @@ providers:
   name: LithosAI
   api: https://api.lithosai.cloud/v1
   doc: https://docs.lithosai.com
-- id: llmgateway
-  name: DevPass (LLM Gateway)
-  api: https://api.llmgateway.io/v1
-  doc: https://llmgateway.io/docs
 - id: llmgateway-providers
   name: LLM Gateway
   api: https://api.llmgateway.io/v1

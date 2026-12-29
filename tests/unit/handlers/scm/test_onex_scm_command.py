@@ -592,6 +592,7 @@ _WRITE_ARGS: dict[str, list[str]] = {
     ],
     "runner-group-member-list": [REPO, "--group-id", "7"],
     "org-secret-set": [REPO, "--secret", "KAFKA_SASL_USERNAME"],
+    "repo-secret-set": [REPO, "--secret", "KAFKA_SASL_USERNAME"],
 }
 
 
@@ -874,6 +875,7 @@ def _contract_1_2_0_request() -> type[BaseModel]:
             "runner-group-member-add",
             "runner-group-member-list",
             "org-secret-set",
+            "repo-secret-set",
         }
     ),
 )
@@ -2389,3 +2391,45 @@ def test_org_secret_set_refuses_a_missing_secret_name(
     missing = _run(["org-secret-set", REPO, "--lane", "lane-x"])
     assert missing.exit_code != 0
     assert bus.published == []
+
+
+def test_repo_secret_set_names_the_repository_and_never_a_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bus = FakeBus()
+    _install(monkeypatch, bus)
+    result = _run(
+        ["repo-secret-set", *_WRITE_ARGS["repo-secret-set"], "--lane", "lane-x"]
+    )
+    assert result.exit_code == 0, result.output
+    payload = bus.published[0][1]["payload"]
+    assert payload["operation"] == "repo_secret_set"
+    assert payload["repo"] == REPO
+    assert payload["secret_name"] == "KAFKA_SASL_USERNAME"
+    assert not {"value", "encrypted_value", "secret_value"} & set(payload)
+    sent = ModelRepoWriteRequest.model_validate(payload)
+    assert sent.operation is EnumRepoWriteOperation.REPO_SECRET_SET
+
+
+@pytest.mark.parametrize(
+    ("flags", "dry_run"), [([], False), (["--dry-run"], True)], ids=["write", "dry"]
+)
+def test_repo_secret_set_dry_run_flag_reaches_the_request(
+    monkeypatch: pytest.MonkeyPatch, flags: list[str], dry_run: bool
+) -> None:
+    bus = FakeBus()
+    _install(monkeypatch, bus)
+    result = _run(
+        [
+            "repo-secret-set",
+            *_WRITE_ARGS["repo-secret-set"],
+            "--lane",
+            "lane-x",
+            *flags,
+        ]
+    )
+    assert result.exit_code == 0, result.output
+    assert len(bus.published) == 1
+    sent = ModelRepoWriteRequest.model_validate(bus.published[0][1]["payload"])
+    assert sent.operation is EnumRepoWriteOperation.REPO_SECRET_SET
+    assert sent.dry_run is dry_run
