@@ -17,20 +17,20 @@ context:
       - label: AC1
         criterion_hash: "sha256:35449ca5a5b4dfc66d61951dbe4bf65e627eac11b892b7fe342e6b241a0660b9"
         proposed_by: "lane=q-rsd-noopbuild-1945"
-        accepted_by: "lane=q-rsd-noopreaderb-0030"
-        accepted_at: "2026-12-29T02:59:27Z"
+        accepted_by: "lane=q-rsd-noopfinreader-0900"
+        accepted_at: "2026-12-29T13:17:28Z"
     dod-omn28681-runtime-entry:
       - label: AC2
         criterion_hash: "sha256:e193a9925e01d3c17a37955015b4c59c7e44db4d97f14ed9ca060fa5eed85fc8"
         proposed_by: "lane=q-rsd-noopbuild-1945"
-        accepted_by: "lane=q-rsd-noopreaderb-0030"
-        accepted_at: "2026-12-29T02:59:27Z"
+        accepted_by: "lane=q-rsd-noopfinreader-0900"
+        accepted_at: "2026-12-29T13:17:28Z"
     dod-omn28681-writer-faults:
       - label: AC2
         criterion_hash: "sha256:e193a9925e01d3c17a37955015b4c59c7e44db4d97f14ed9ca060fa5eed85fc8"
         proposed_by: "lane=q-rsd-noopbuild-1945"
-        accepted_by: "lane=q-rsd-noopreaderb-0030"
-        accepted_at: "2026-12-29T02:59:27Z"
+        accepted_by: "lane=q-rsd-noopfinreader-0900"
+        accepted_at: "2026-12-29T13:17:28Z"
 requirements:
   - id: req-omn28681-request-noop
     statement: A designed zero-row delivery of the delegation writer declares why it wrote nothing.
