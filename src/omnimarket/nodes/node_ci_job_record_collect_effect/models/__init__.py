@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from importlib.resources import files
+from typing import Literal
 
 import yaml
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -14,6 +15,33 @@ _DEFAULTS = yaml.safe_load(
         files("omnimarket.nodes.node_ci_job_record_collect_effect") / "contract.yaml"
     ).read_text(encoding="utf-8")
 )["settings"]["defaults"]
+
+
+class ModelCiRunnerPool(BaseModel):
+    """One declared runner pool."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    host: str = Field(min_length=1)
+    pool: str = Field(min_length=1)
+    #: Full match of the pool's container names.
+    container_pattern: str = Field(min_length=1)
+    #: How many of its containers the host runs; fewer is reported missing.
+    expected_containers: int = Field(default=0, ge=0)
+
+
+class ModelCiRunnerPoolCoverage(BaseModel):
+    """What one tick read of one declared pool."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    host: str
+    pool: str
+    status: Literal["read", "missing", "unread"]
+    containers_found: int
+    expected_containers: int
+    #: Why the pool is not ``read``; empty when it is.
+    reason: str = ""
 
 
 class ModelCiJobCollectRequest(BaseModel):
@@ -26,6 +54,10 @@ class ModelCiJobCollectRequest(BaseModel):
     alarm_max_age_hours: int = Field(default=_DEFAULTS["alarm_max_age_hours"], ge=1)
     #: The bound on each docker or git read.
     read_timeout_seconds: float = Field(default=_DEFAULTS["read_timeout_seconds"], gt=0)
+    #: The declared runner pools; when empty, the runtime's ONEX_CI_RUNNER_POOLS setting declares them.
+    runner_pools: tuple[ModelCiRunnerPool, ...] = ()
+    #: This host's name among the pools'; when absent, the hosts whose pools have a container here.
+    host: str | None = None
 
 
 class ModelDeclaredLimit(BaseModel):
@@ -50,6 +82,17 @@ class ModelCiJobLimitFinding(BaseModel):
     censored_runs: int
 
 
+class ModelCiJobLimitConflict(BaseModel):
+    """A job whose newest records end together and declare different limits, so none of them sizes it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repository: str
+    job: str
+    end: AwareDatetime
+    declared_limit_minutes: tuple[int, ...]
+
+
 class ModelCiJobCollectResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -70,11 +113,26 @@ class ModelCiJobCollectResult(BaseModel):
     alarms_deferred: int = 0
     #: Over every stored record and this tick's reads, by repository then job.
     declared_below_computed: tuple[ModelCiJobLimitFinding, ...] = ()
+    #: Records refused because a record of their identity holds other content; the stored one is kept.
+    conflicts: tuple[str, ...] = ()
+    #: Jobs that size nothing because their newest records disagree on the declared limit.
+    limit_conflicts: tuple[ModelCiJobLimitConflict, ...] = ()
+    #: Refused finished logs, counted by reason.
+    refused_by_reason: dict[str, int] = Field(default_factory=dict)
+    #: One entry per declared host and pool.
+    pool_coverage: tuple[ModelCiRunnerPoolCoverage, ...] = ()
+    #: True only when every declared pool was read.
+    coverage_complete: bool = False
+    #: The host's containers could not be listed, so no log was read.
+    listing_failed: bool = False
 
 
 __all__ = [
     "ModelCiJobCollectRequest",
     "ModelCiJobCollectResult",
+    "ModelCiJobLimitConflict",
     "ModelCiJobLimitFinding",
+    "ModelCiRunnerPool",
+    "ModelCiRunnerPoolCoverage",
     "ModelDeclaredLimit",
 ]

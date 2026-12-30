@@ -12,8 +12,12 @@ from omnimarket.nodes.node_ci_job_record_collect_effect.models import (
 
 
 class ProtocolWorkerLogSource(Protocol):
-    def names(self, *, timeout_s: float) -> list[str]:
-        """Every worker log the host holds now."""
+    def containers(self, *, timeout_s: float) -> list[str]:
+        """Every running container; OSError when none can be listed."""
+        ...
+
+    def files(self, container: str, *, timeout_s: float) -> list[str]:
+        """Every worker log the container holds now."""
         ...
 
     def read(self, name: str, *, timeout_s: float) -> str: ...

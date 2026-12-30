@@ -44,14 +44,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog=_NODE, description=__doc__)
     parser.add_argument("--omni-home", dest="registry_root", required=True, type=Path)
     parser.add_argument("--state-dir", required=True, type=Path)
-    parser.add_argument("--container-filter", default="ci-runner")
     parser.add_argument(
         "--probe", action="store_true", help="Read without writing or sending"
     )
     args = parser.parse_args(argv)
 
     handler = HandlerCiJobRecordCollect(
-        logs=DockerWorkerLogs(args.container_filter),
+        logs=DockerWorkerLogs(),
         limits=CloneDeclaredLimits(args.registry_root),
         state_dir=args.state_dir,
         deliver=build_deliver(),
@@ -65,9 +64,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3
 
     sys.stdout.write(result.model_dump_json() + "\n")
-    if result.alarms_failed:
-        return 2
-    return 0
+    return 3 if result.listing_failed else 2 if result.alarms_failed else 0
 
 
 if __name__ == "__main__":
