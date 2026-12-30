@@ -274,7 +274,10 @@ def test_over_between_append_and_answer_closes_without_engine(tmp_path: Path) ->
     assert start.draws() == 1
     (closing,) = start.rows("TERMINAL")
     assert "lease" in closing
-    assert "worktree=" not in closing
+    assert (
+        f"worktree=kept:/runs/{run_id(run_identity())}/omnimarket:pre-launch-no-cleanup"
+        in closing
+    )
     assert result.receipt.final is True
     assert result.exit_code != 0
 

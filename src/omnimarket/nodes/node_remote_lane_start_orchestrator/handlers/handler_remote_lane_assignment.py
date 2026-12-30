@@ -25,6 +25,7 @@ from omnimarket.models.placer_assignment.model_placer_assignment import (
 from omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_assignment import (
     ASSIGNED_RUN_ID_PREFIX,
     EnumClaimReading,
+    EnumCloseReading,
     EnumStartRefusalField,
     ModelBriefDeclaration,
     ModelRealStartFacts,
@@ -837,6 +838,128 @@ def checked_claim(
         ):
             return EnumClaimReading.CONFLICT
     return reading
+
+
+def prelaunch_checkout_word(
+    claim_proven: bool,
+    claim_checkouts: tuple[str, ...],
+    expected_checkout: str,
+) -> str | None:
+    """Say which checkout word the closing row of a start that failed before the launch carries.
+
+    claim_proven: True when the ledger holds exactly this attempt's accepted CLAIM.
+    claim_checkouts: the value of every worktree= cell of that CLAIM row, in order, without the "worktree=".
+    expected_checkout: the checkout this start wrote into its CLAIM: an absolute path, or "none".
+
+    The answer has three kinds. None means conflict: nothing may be written. An empty string means the row
+    carries no checkout word. Otherwise the answer is the whole cell to add.
+
+    Rules, in this order:
+    1. claim_proven is False: conflict.
+    2. claim_checkouts does not hold exactly one value (none at all, or two or more, even equal ones): conflict.
+    3. That value is not exactly equal to expected_checkout: conflict.
+    4. The value is exactly "none": no checkout word.
+    5. Otherwise: "worktree=kept:<value>:pre-launch-no-cleanup", <value> being the claim's value unchanged.
+    """
+    if not claim_proven:
+        return None
+    if len(claim_checkouts) != 1:
+        return None
+    value = claim_checkouts[0]
+    if value != expected_checkout:
+        return None
+    if value == "none":
+        return ""
+    return f"worktree=kept:{value}:pre-launch-no-cleanup"
+
+
+def verified_claim(
+    ledger_text: str,
+    request: ModelRemoteLaneStartRequest,
+    req_id: str,
+    identity: str,
+    rules: ProtocolRemoteLaneAssignment,
+) -> dict[str, list[str]] | None:
+    """The cells of this attempt's accepted CLAIM, as the ledger holds it, or None when the ledger proves none.
+
+    The row under the request id is this assignment's CLAIM (``checked_claim``) and the only CLAIM of its lane with its
+    stamp, so a closing row naming that stamp names this claim alone. The first cell is under the key ``stamp``.
+    """
+    if (
+        checked_claim(ledger_text, request, req_id, identity, rules)
+        is not EnumClaimReading.ALREADY
+    ):
+        return None
+    rows = [
+        [cell.strip() for cell in line.split("|")] for line in ledger_text.splitlines()
+    ]
+    claim = next(cells for cells in rows if f"req={req_id}" in cells)
+    lane_cell = f"lane={request.lane}"
+    same = [
+        cells
+        for cells in rows
+        if cells[0] == claim[0] and cells[1:2] == ["CLAIM"] and lane_cell in cells
+    ]
+    if len(same) != 1:
+        return None
+    by_key: dict[str, list[str]] = {"stamp": [claim[0]]}
+    for cell in claim[2:]:
+        key, separator, value = cell.partition("=")
+        if separator:
+            by_key.setdefault(key, []).append(value)
+    return by_key
+
+
+def closing_row_reading(
+    ledger_text: str,
+    claim_request_id: str,
+    lane: str,
+    run_id: str,
+    claim_stamp: str,
+    expected: dict[str, str],
+    checkout_word: str,
+) -> EnumCloseReading:
+    """What the ledger shows of the closing row of a claim that failed before the launch.
+
+    ``expected`` holds the value of each cell that must stand exactly once, the close id under ``req``. A row may be
+    this claim's close when it holds that close id anywhere, or is a TERMINAL of the lane naming the run or the claim
+    stamp. No such row: not settled. Exactly one, a TERMINAL after the CLAIM with every expected cell once and the
+    checkout word (none when the word is empty): settled. Anything else: not decidable.
+    """
+    rows = [
+        [cell.strip() for cell in line.split("|")] for line in ledger_text.splitlines()
+    ]
+    named = {f"run={run_id}", f"closes-CLAIM={claim_stamp}"}
+    candidates = [
+        (index, cells)
+        for index, cells in enumerate(rows)
+        if f"req={expected['req']}" in cells
+        or (
+            cells[1:2] == ["TERMINAL"]
+            and f"lane={lane}" in cells
+            and named.intersection(cells)
+        )
+    ]
+    if not candidates:
+        return EnumCloseReading.NOT_SETTLED
+    claim_index = next(
+        (i for i, cells in enumerate(rows) if f"req={claim_request_id}" in cells),
+        None,
+    )
+    if claim_index is None or len(candidates) != 1:
+        return EnumCloseReading.NOT_DECIDABLE
+    ((index, cells),) = candidates
+    words = [cell for cell in cells if cell.startswith("worktree=")]
+    matches = (
+        index > claim_index
+        and cells[1:2] == ["TERMINAL"]
+        and all(
+            [c for c in cells if c.startswith(f"{key}=")] == [f"{key}={value}"]
+            for key, value in expected.items()
+        )
+        and words == ([checkout_word] if checkout_word else [])
+    )
+    return EnumCloseReading.SETTLED if matches else EnumCloseReading.NOT_DECIDABLE
 
 
 class HandlerRemoteLaneAssignment:

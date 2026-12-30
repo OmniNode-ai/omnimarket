@@ -46,6 +46,14 @@ class EnumClaimReading(StrEnum):
     ABSENT = "absent"
 
 
+class EnumCloseReading(StrEnum):
+    """What the ledger shows of a claim's closing row; the value is the words the answer prints."""
+
+    SETTLED = "claimed and settled"
+    NOT_SETTLED = "claimed, not settled"
+    NOT_DECIDABLE = "claimed, not decidable"
+
+
 class ModelRealStartFacts(BaseModel):
     """A record of the protocol."""
 

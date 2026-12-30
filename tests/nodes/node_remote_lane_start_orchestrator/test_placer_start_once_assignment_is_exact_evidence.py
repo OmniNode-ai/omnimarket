@@ -304,7 +304,11 @@ def test_a_duplicate_close_counts_only_when_this_runs_terminal_is_read(
     if road == "lease":
         start.executor.before = lambda _kind: setattr(start.clock, "now", LEASE_END)
     result = start(request())
-    assert result.receipt.final is (stored == "matching"), result.lines
+    # This stored row names the run alone. The ordinary close takes it; the close of a start that failed before the
+    # launch wants every cell of its own row (claim stamp, host, outcome, checkout), so it stays open there.
+    assert result.receipt.final is (stored == "matching" and road == "ordinary"), (
+        result.lines
+    )
     if road == "ordinary":
         assert after_close(start) is (stored == "matching")
     else:
@@ -453,15 +457,14 @@ def test_the_reducers_own_comparison_of_criteria_is_unchanged() -> None:
 
 
 def test_the_missing_part_is_the_one_the_reducer_names() -> None:
+    from omnimarket.nodes.node_placer_row_reducer.handlers.handler_placer_row_reducer import (
+        first_missing_field,
+    )
     from omnimarket.nodes.node_remote_lane_start_orchestrator.handlers.handler_remote_lane_assignment import (
         HandlerRemoteLaneAssignment,
     )
     from omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_assignment import (
         ModelStartJudgement,
-    )
-
-    from omnimarket.nodes.node_placer_row_reducer.handlers.handler_placer_row_reducer import (
-        first_missing_field,
     )
 
     whole = facts()

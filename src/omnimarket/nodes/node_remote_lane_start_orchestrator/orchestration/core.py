@@ -84,7 +84,6 @@ from omnimarket.nodes.node_remote_lane_start_orchestrator.handlers.handler_remot
     HandlerRemoteLaneAssignment,
 )
 from omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_assignment import (
-    CLAIM_CONFLICT_PHRASE,
     OBSERVE_LEDGER_UNREAD_PHRASE,
     EnumClaimReading,
     EnumStartRefusalField,
@@ -457,6 +456,22 @@ class RemoteLaneStartOrchestrator:
             cells.append(f"escalation_reason={request.escalation_reason}")
         return cells
 
+    def head_cells(self, request: ModelRemoteLaneStartRequest, host: str) -> list[str]:
+        return self._cells(request, host)
+
+    def checkout_value(self, request: ModelRemoteLaneStartRequest) -> str:
+        """What this start writes under ``worktree=`` in its CLAIM: the run's checkout, or ``none``."""
+        return self._worktree_cell(request).partition("=")[2]
+
+    def read_ledger(self) -> str | None:
+        """The whole ledger as it stands. When it cannot be read: None for an assigned start, else the error."""
+        try:
+            return self._reader.read_text()
+        except (OSError, ValueError):
+            if self.identity is None:
+                raise
+            return None
+
     def claim_cells(self, request: ModelRemoteLaneStartRequest, host: str) -> list[str]:
         head = self._cells(request, host)
         cells = [
@@ -584,11 +599,8 @@ class RemoteLaneStartOrchestrator:
         self, request: ModelRemoteLaneStartRequest, req_id: uuid.UUID
     ) -> EnumClaimReading:
         """Read once so both checks refer to the same row, including its ticket and run."""
-        try:
-            ledger = self._reader.read_text()
-        except (OSError, ValueError):
-            if self.identity is None:
-                raise
+        ledger = self.read_ledger()
+        if ledger is None:
             return EnumClaimReading.CONFLICT
         if self.identity is None:
             for line in ledger.splitlines():
@@ -598,32 +610,6 @@ class RemoteLaneStartOrchestrator:
         return assignment_rules.checked_claim(
             ledger, request, str(req_id), self.identity, self.rules
         )
-
-    def claim_answer(
-        self,
-        receipt: ModelRemoteLaneStartReceipt,
-        req_id: uuid.UUID,
-        reading: EnumClaimReading,
-        refused: str | None = None,
-    ) -> ModelRemoteLaneStartResult:
-        receipt.claim_request_id = str(req_id)
-        if reading is EnumClaimReading.ALREADY:
-            outcome = EnumRemoteLaneStartOutcome.ALREADY_CLAIMED
-            self.say(
-                f"REMOTE-LANE-ALREADY-CLAIMED lane={receipt.lane} req={req_id}: the ledger holds this attempt's CLAIM"
-            )
-        else:
-            outcome = EnumRemoteLaneStartOutcome.CLAIM_REFUSED
-            receipt.error = (
-                refused
-                if refused and reading is EnumClaimReading.ABSENT
-                else CLAIM_CONFLICT_PHRASE
-            )
-            self.say(
-                f"REMOTE-LANE-LEDGER-REFUSED lane={receipt.lane} kind=CLAIM: {receipt.error}"
-            )
-        self.record_state(receipt, outcome.value)
-        return self.result(outcome, receipt)
 
     def _lane_closed_itself(self, receipt: ModelRemoteLaneStartReceipt) -> bool:
         """Read in ledger order, even for claims made in the same second."""
@@ -758,14 +744,15 @@ class RemoteLaneStartOrchestrator:
         self._owns_receipt = True
         return True
 
-    def append_claim(
+    def append_row(
         self,
         request: ModelRemoteLaneStartRequest,
         req_id: uuid.UUID,
+        kind: str,
         cells: list[str],
         text: str,
     ) -> tuple[str, ModelWorkLedgerAppendReceipt] | EnumStartRefusalField:
-        return self._append(request, req_id, "CLAIM", cells, text)
+        return self._append(request, req_id, kind, cells, text)
 
     def launch(
         self,
@@ -1055,39 +1042,6 @@ class RemoteLaneStartOrchestrator:
             False,
             f"close not persisted ({kind} rc={appended.exit_code}): {appended.message[-400:]}",
         )
-
-    def ledger_only_close(
-        self,
-        request: ModelRemoteLaneStartRequest,
-        receipt: ModelRemoteLaneStartReceipt,
-        claim_row: str,
-        reason: str,
-    ) -> ModelRemoteLaneStartResult:
-        """A claim that cannot proceed has no worktree and no host cleanup."""
-        assert receipt.host is not None
-        cells = [
-            *self._cells(request, receipt.host),
-            f"actor={request.engine}:{request.model}:remote-lane",
-            f"model={request.engine}-{request.model}",
-            "friction=none",
-            f"closes-CLAIM={claim_row.split(' | ', 1)[0]}",
-            "outcome=failed",
-            "delegated=0 delegation_reason=not-attempted:unknown",
-        ]
-        row, durable, error = self._write_close(
-            request, receipt, "TERMINAL", cells, reason
-        )
-        outcome = EnumRemoteLaneStartOutcome.START_FAILED
-        self.say(f"REMOTE-LANE-START-FAILED lane={request.lane}: {reason}")
-        self.record_state(
-            receipt,
-            outcome.value,
-            outcome="failed",
-            close_row=row,
-            error=error or reason,
-            final=durable,
-        )
-        return self.result(outcome, receipt, durable=durable)
 
     def _close_lane(
         self,

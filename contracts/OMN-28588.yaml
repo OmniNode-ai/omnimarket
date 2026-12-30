@@ -139,3 +139,14 @@ dod_evidence:
       - check_type: command
         check_value: 'onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28588-start --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_remote_lane_start_orchestrator -q --no-cov -n 0 -p no:randomly -k "placer_start_once and assignment_is_exact"'
         cwd: .
+  - id: dod-omn28588-unlaunched-close
+    description: >-
+      A claimed start that fails before the launch is closed with its kept checkout, a replay answers from the
+      ledger alone and starts nothing, and a new start with an expired lease or no repository is refused by field.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/nodes/node_remote_lane_start_orchestrator/test_placer_start_once_unlaunched_close.py --no-cov -n 0 -p no:randomly
+        cwd: .

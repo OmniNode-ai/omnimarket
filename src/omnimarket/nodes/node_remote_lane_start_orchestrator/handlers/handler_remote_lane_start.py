@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import socket
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
@@ -53,7 +54,9 @@ from omnimarket.nodes.node_remote_lane_start_orchestrator.handlers.adapter_host_
 )
 from omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_assignment import (
     ASSIGNMENT_REFUSED_LINE,
+    CLAIM_CONFLICT_PHRASE,
     EnumClaimReading,
+    EnumCloseReading,
     EnumStartRefusalField,
     ModelStartAssignment,
     ModelStartJudgement,
@@ -68,6 +71,7 @@ from omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_la
     ModelRemoteLaneStartSettings,
 )
 from omnimarket.nodes.node_remote_lane_start_orchestrator.orchestration.core import (
+    CLAIM_NAMESPACE,
     DEFAULT_ASSIGNMENT_RULES,
     FileReceiptSink,
     RemoteLaneStartOrchestrator,
@@ -83,6 +87,191 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols.local_ledger_appe
     LocalLedgerAppendCommand,
     LocalLedgerFile,
 )
+
+
+def close_request_id(run_id: str) -> uuid.UUID:
+    """The request id of an assigned run's closing row, the one ``_write_close`` derives."""
+    return uuid.uuid5(CLAIM_NAMESPACE, f"lane-close:{run_id}")
+
+
+def claim_checkout(
+    run: RemoteLaneStartOrchestrator,
+    request: ModelRemoteLaneStartRequest,
+    claim: dict[str, list[str]] | None,
+) -> str | None:
+    """The checkout word for this start's claim as the ledger holds it; None is a conflict."""
+    return run.rules.prelaunch_checkout_word(
+        claim is not None,
+        tuple(claim.get("worktree", ())) if claim is not None else (),
+        run.checkout_value(request),
+    )
+
+
+def read_close(
+    run: RemoteLaneStartOrchestrator,
+    ledger: str,
+    request: ModelRemoteLaneStartRequest,
+    claim: dict[str, list[str]],
+    checkout_word: str,
+) -> EnumCloseReading:
+    """The one match of a closing row, for the pass that wrote it and for every replay."""
+    hosts = claim.get("host", [])
+    if len(hosts) != 1:
+        return EnumCloseReading.NOT_DECIDABLE
+    stamp = claim["stamp"][0]
+    return run.rules.closing_row_reading(
+        ledger,
+        str(claim_request_id(request.lane, request.attempt)),
+        request.lane,
+        request.run_id,
+        stamp,
+        {
+            "req": str(close_request_id(request.run_id)),
+            "lane": request.lane,
+            "ticket": request.ticket,
+            "run": request.run_id,
+            "host": hosts[0],
+            "closes-CLAIM": stamp,
+            "outcome": "failed",
+        },
+        checkout_word,
+    )
+
+
+def answer_claim(
+    run: RemoteLaneStartOrchestrator,
+    request: ModelRemoteLaneStartRequest,
+    receipt: ModelRemoteLaneStartReceipt,
+    reading: EnumClaimReading,
+    refused: str | None = None,
+) -> ModelRemoteLaneStartResult:
+    """Answer a start whose attempt the ledger may already hold. Nothing is appended, started or concluded.
+
+    An unassigned start answers as it always did. An assigned one is final only when the ledger shows exactly this
+    claim's failed closing row, or when the ledger holds no claim and refused this start's own.
+    """
+    req_id = claim_request_id(request.lane, request.attempt)
+    receipt.claim_request_id = str(req_id)
+    durable = True
+    if reading is EnumClaimReading.ALREADY:
+        outcome = EnumRemoteLaneStartOutcome.ALREADY_CLAIMED
+        line = f"REMOTE-LANE-ALREADY-CLAIMED lane={receipt.lane} req={req_id}: the ledger holds this attempt's CLAIM"
+        if run.identity is not None:
+            state = EnumCloseReading.NOT_DECIDABLE
+            ledger = run.read_ledger()
+            claim = (
+                run.rules.verified_claim(
+                    ledger, request, str(req_id), run.identity, run.rules
+                )
+                if ledger is not None
+                else None
+            )
+            word = claim_checkout(run, request, claim)
+            if ledger is not None and claim is not None and word is not None:
+                receipt.host = next(iter(claim.get("host", [])), None)
+                state = read_close(run, ledger, request, claim, word)
+            durable = state is EnumCloseReading.SETTLED
+            line = f"{line}; {state.value}, close id {close_request_id(request.run_id)}"
+    else:
+        outcome = EnumRemoteLaneStartOutcome.CLAIM_REFUSED
+        receipt.error = (
+            refused
+            if refused and reading is EnumClaimReading.ABSENT
+            else CLAIM_CONFLICT_PHRASE
+        )
+        line = f"REMOTE-LANE-LEDGER-REFUSED lane={receipt.lane} kind=CLAIM: {receipt.error}"
+        if run.identity is not None and reading is EnumClaimReading.CONFLICT:
+            durable = False
+            line = f"{line}; {EnumCloseReading.NOT_DECIDABLE.value}"
+    run.say(line)
+    run.record_state(receipt, outcome.value)
+    return run.result(outcome, receipt, durable=durable)
+
+
+def close_unlaunched(
+    run: RemoteLaneStartOrchestrator,
+    request: ModelRemoteLaneStartRequest,
+    receipt: ModelRemoteLaneStartReceipt,
+    claim_row: str,
+    reason: str,
+) -> ModelRemoteLaneStartResult:
+    """Close an assigned claim that failed before the launch; the host holds nothing to clean up.
+
+    The claim is proven from the ledger before the closing row is written, and only the row read back from the
+    ledger makes the close durable, whatever the append answered.
+    """
+    assert receipt.host is not None
+    assert run.identity is not None
+    outcome = EnumRemoteLaneStartOutcome.START_FAILED
+    req_id = claim_request_id(request.lane, request.attempt)
+    ledger = run.read_ledger()
+    claim = None
+    if ledger is not None and receipt.claim_request_id == str(req_id):
+        claim = run.rules.verified_claim(
+            ledger, request, str(req_id), run.identity, run.rules
+        )
+    written = [cell.strip() for cell in claim_row.split("|")]
+    if claim is not None and not (
+        written[0] == claim["stamp"][0]
+        and f"assignment={run.identity}" in written
+        and claim.get("host") == [receipt.host]
+    ):
+        claim = None
+    word = claim_checkout(run, request, claim)
+    run.say(f"REMOTE-LANE-START-FAILED lane={request.lane}: {reason}")
+    if ledger is None or claim is None or word is None:
+        run.record_state(
+            receipt,
+            outcome.value,
+            outcome="failed",
+            error=f"{reason}; the ledger does not prove this claim",
+            final=False,
+        )
+        return run.result(outcome, receipt, durable=False)
+    cells = [
+        *run.head_cells(request, receipt.host),
+        f"actor={request.engine}:{request.model}:remote-lane",
+        f"model={request.engine}-{request.model}",
+        "friction=none",
+        f"closes-CLAIM={claim['stamp'][0]}",
+        "outcome=failed",
+        "delegated=0 delegation_reason=not-attempted:unknown",
+        *([word] if word else []),
+    ]
+    row = None
+    problem = "the closing row was not read back"
+    if read_close(run, ledger, request, claim, word) is EnumCloseReading.NOT_SETTLED:
+        try:
+            answer = run.append_row(
+                request, close_request_id(request.run_id), "TERMINAL", cells, reason
+            )
+        except (OSError, ValueError):
+            problem = "closing row unconfirmed"
+        else:
+            if isinstance(answer, EnumStartRefusalField):
+                problem = "invalid closing row"
+            else:
+                row, appended = answer
+                if appended.status is not EnumWorkLedgerAppendStatus.ACCEPTED:
+                    problem = f"close not persisted (TERMINAL rc={appended.exit_code}): {appended.message[-400:]}"
+    after = run.read_ledger()
+    durable = (
+        after is not None
+        and read_close(run, after, request, claim, word) is EnumCloseReading.SETTLED
+    )
+    if not durable:
+        run.say(
+            f"REMOTE-LANE-LEDGER-REFUSED lane={request.lane} kind=TERMINAL: {problem}"
+        )
+    run.record_state(
+        receipt,
+        outcome.value,
+        outcome="failed",
+        close_row=row,
+        error=reason if durable else problem,
+        final=durable,
+    )
+    return run.result(outcome, receipt, durable=durable)
 
 
 class HandlerRemoteLaneStart:
@@ -150,6 +339,12 @@ class HandlerRemoteLaneStart:
             return refuse(EnumStartRefusalField.ASSIGNMENT)
         run = build(request)
         run.begin(request)
+        if assignment is not None and run.settings.start_mode != "observe":
+            held = run.read_claim(
+                request, claim_request_id(request.lane, request.attempt)
+            )
+            if held is not EnumClaimReading.ABSENT:
+                return answer_claim(run, request, receipt, held)
         judgement = None
         assigned_argv = None
         if assignment is not None:
@@ -328,7 +523,7 @@ class HandlerRemoteLaneStart:
         # (3) Claim. Every non-acceptance takes the same readback path.
         stored_claim = run.read_claim(request, req_id)
         if stored_claim is not EnumClaimReading.ABSENT:
-            return run.claim_answer(receipt, req_id, stored_claim)
+            return answer_claim(run, request, receipt, stored_claim)
         login_cells = run.login_cells(host_ref, receipt)
         if run.login_refusal:
             run.say(
@@ -338,33 +533,41 @@ class HandlerRemoteLaneStart:
             receipt.state = EnumRemoteLaneStartOutcome.LOGIN_REFUSED.value
             return run.result(EnumRemoteLaneStartOutcome.LOGIN_REFUSED, receipt)
         try:
-            answer = run.append_claim(
-                request, req_id, [*claim_cells, *login_cells], claim_text
+            answer = run.append_row(
+                request, req_id, "CLAIM", [*claim_cells, *login_cells], claim_text
             )
         except (OSError, ValueError):
             if assignment is None:
                 raise
-            return run.claim_answer(receipt, req_id, run.read_claim(request, req_id))
+            return answer_claim(run, request, receipt, run.read_claim(request, req_id))
         if isinstance(answer, EnumStartRefusalField):
             return refuse(answer)
         claim_row, appended = answer
         receipt.claim_request_id = str(req_id)
         if assignment is not None:
             if appended.status is not EnumWorkLedgerAppendStatus.ACCEPTED:
-                return run.claim_answer(
-                    receipt, req_id, run.read_claim(request, req_id), appended.message
+                return answer_claim(
+                    run,
+                    request,
+                    receipt,
+                    run.read_claim(request, req_id),
+                    appended.message,
                 )
             # Acceptance consumes the lease. No later operation rechecks it.
             assert assignment.lease_ends_at is not None
             expired = run.rules.lease_is_over(run.now(), assignment.lease_ends_at)
             receipt.claim_row = claim_row
             if not run.reserve_receipt(receipt):
-                return run.ledger_only_close(
-                    request, receipt, claim_row, "receipt creation failed"
+                return close_unlaunched(
+                    run, request, receipt, claim_row, "receipt creation failed"
                 )
             if expired:
-                return run.ledger_only_close(
-                    request, receipt, claim_row, "lease expired at claim acceptance"
+                return close_unlaunched(
+                    run,
+                    request,
+                    receipt,
+                    claim_row,
+                    "lease expired at claim acceptance",
                 )
         if appended.status is EnumWorkLedgerAppendStatus.DUPLICATE:
             run.say(
@@ -387,8 +590,8 @@ class HandlerRemoteLaneStart:
         )
         run.record_state(receipt, "claimed", claim_row=claim_row)
         if run.receipt_write_failed:
-            return run.ledger_only_close(
-                request, receipt, claim_row, "receipt update failed"
+            return close_unlaunched(
+                run, request, receipt, claim_row, "receipt update failed"
             )
         return run.launch(request, receipt, host_ref, claim_row, assigned_argv)
 

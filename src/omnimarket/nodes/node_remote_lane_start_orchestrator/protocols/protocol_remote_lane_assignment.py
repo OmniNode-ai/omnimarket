@@ -10,9 +10,13 @@ from typing import Protocol
 from omnimarket.models.placer_assignment.model_placer_assignment import RunIdentity
 from omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_assignment import (
     EnumClaimReading,
+    EnumCloseReading,
     EnumStartRefusalField,
     ModelBriefDeclaration,
     ModelRealStartFacts,
+)
+from omnimarket.nodes.node_remote_lane_start_orchestrator.models.model_remote_lane_start import (
+    ModelRemoteLaneStartRequest,
 )
 
 
@@ -245,3 +249,39 @@ class ProtocolRemoteLaneAssignment(Protocol):
         attempt: int | None,
         engine_argv: tuple[str, ...],
     ) -> ModelRealStartFacts: ...
+
+    def prelaunch_checkout_word(
+        self,
+        claim_proven: bool,
+        claim_checkouts: tuple[str, ...],
+        expected_checkout: str,
+    ) -> str | None:
+        """The checkout cell of a closing row for a start that failed before the launch.
+
+        None is a conflict (nothing may be written), an empty text is no cell (the claim says ``none``).
+        """
+        ...
+
+    def verified_claim(
+        self,
+        ledger_text: str,
+        request: ModelRemoteLaneStartRequest,
+        req_id: str,
+        identity: str,
+        rules: ProtocolRemoteLaneAssignment,
+    ) -> dict[str, list[str]] | None:
+        """The cells of this attempt's accepted CLAIM as the ledger holds it, or None when it proves none."""
+        ...
+
+    def closing_row_reading(
+        self,
+        ledger_text: str,
+        claim_request_id: str,
+        lane: str,
+        run_id: str,
+        claim_stamp: str,
+        expected: dict[str, str],
+        checkout_word: str,
+    ) -> EnumCloseReading:
+        """Whether the ledger shows exactly this claim's failed closing row, no closing row, or neither."""
+        ...
