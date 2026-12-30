@@ -67,6 +67,10 @@ class ModelOnlyToRule(BaseModel):
     fields: frozenset[str] = Field(min_length=1)
     providers: frozenset[str] = Field(min_length=1)
     own_computer_or_network: bool = False
+    own_names: tuple[str, ...] = Field(
+        default=(),
+        description="Endings of names that only an own network has.",
+    )
     task_prefix: str | None = Field(
         default=None,
         description="What we put before the task with the thinking-off switch.",

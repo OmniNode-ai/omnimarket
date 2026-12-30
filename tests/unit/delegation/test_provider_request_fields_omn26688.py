@@ -14,6 +14,11 @@ What can go wrong, written down before the code:
 6. A field goes, but the text that came with it stays in the task.
 7. The user typed the words that we cut, and their task is changed.
 8. A pinned request is changed after its fingerprint was taken.
+9. The user's own server has a name of a home network or a tailnet, and we take it for a
+   remote one.
+10. A model has its maker's name in front, and no rule knows it.
+11. A temperature that the user chose goes away, and nothing says so.
+12. The limit for the answer goes away with the temperature.
 
 Each case is a real run of one task, see ``provider_stand_in``. The models come from
 a dated receipt of the providers' own pages, which also holds what was sent before.
@@ -23,6 +28,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -62,6 +68,8 @@ SHARED_RANGE = next(
 OWN_NETWORK = "http://gpu.lan:8000/v1/chat/completions"
 OWN_OVERLAY = f"http://{SHARED_RANGE[9]}:8000/v1/chat/completions"
 OWN_COMPUTER = "http://127.0.0.1:11434/v1/chat/completions"
+#: Names that only a home network or a tailnet has.
+OWN_NAMES = (".ts.net", ".home.arpa", ".home", ".fritz.box")
 SWITCHES = {"chat_template_kwargs", "thinking_token_budget", "thinking_budget_tokens"}
 
 
@@ -163,6 +171,26 @@ async def test_a_model_with_a_fixed_temperature_gets_none(
     body = await _sent(place, stand_in, monkeypatch, tmp_path, provider, model)
 
     assert not {"temperature", "top_p"} & set(body)
+    assert {"max_tokens", "max_completion_tokens"} & set(body), "no limit is left"
+
+
+@both_places
+@pytest.mark.parametrize("taken", [True, False])
+async def test_a_temperature_that_is_left_out_is_written_down(
+    place: str,
+    taken: bool,
+    stand_in: StandIn,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    provider, model = FREE[0] if taken else THINKS[0]
+    await _sent(place, stand_in, monkeypatch, tmp_path, provider, model)
+
+    lines = [m for m in caplog.messages if m.startswith("temperature is left out")]
+    assert len(lines) == (0 if taken else 1)
+    assert all(model in line for line in lines)
 
 
 @both_places
@@ -204,6 +232,45 @@ async def test_glm_is_told_to_stop_thinking_only_when_it_can(
     body = await _sent(place, stand_in, monkeypatch, tmp_path, provider, model)
 
     assert (body.get("thinking") == {"type": "disabled"}) is can_stop
+
+
+@both_places
+@pytest.mark.parametrize(
+    ("provider", "url"), [("openrouter", None), ("local", CUSTOM), ("glm", None)]
+)
+@pytest.mark.parametrize("maker", ["z-ai/", "zai-org/"])
+async def test_glm_with_its_makers_name_is_never_told_to_stop(
+    place: str,
+    provider: str,
+    url: str | None,
+    maker: str,
+    stand_in: StandIn,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    model = maker + GLM_FORCED[0].upper()
+    body = await _sent(place, stand_in, monkeypatch, tmp_path, provider, model, url=url)
+
+    assert body.get("thinking") != {"type": "disabled"}
+
+
+@both_places
+@pytest.mark.parametrize(
+    "model", [GLM_FORCED[0], RECEIPT["glm"]["thinking_can_be_disabled"][0]]
+)
+async def test_openrouter_gets_no_thinking_field(
+    place: str,
+    model: str,
+    stand_in: StandIn,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    body = await _sent(
+        place, stand_in, monkeypatch, tmp_path, "openrouter", f"z-ai/{model}"
+    )
+
+    assert "thinking" not in body
+    assert "reasoning" in body
 
 
 @both_places
@@ -257,6 +324,7 @@ async def test_the_switches_of_one_server_do_not_reach_another(
         (OWN_NETWORK, "local-url"),
         (OWN_OVERLAY, "local-url"),
         (OWN_COMPUTER, "local-url"),
+        *((f"http://gpu{n}:8000/v1/chat/completions", "local-url") for n in OWN_NAMES),
     ],
 )
 async def test_an_own_server_keeps_the_switch_without_any_mark(
