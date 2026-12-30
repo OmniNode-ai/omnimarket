@@ -113,6 +113,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
@@ -174,7 +175,6 @@ from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     M4_REPOSITORIES,
     cited_tickets,
     contract_prerequisite,
-    needs_base_contract,
 )
 from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
     load_parent_tickets,
@@ -269,6 +269,13 @@ from omnimarket.nodes.node_github_repo_write_effect.services.runner_registration
     list_runner_group_repositories_request,
     list_runner_group_runners_request,
     list_runners_request,
+)
+from omnimarket.occ_content_probe import (
+    MAX_PLUGIN_MANIFEST_FILES,
+    MAX_WORKFLOW_PIN_FILES,
+    classify_dependency_pin_only,
+    classify_plugin_manifest_version_only,
+    classify_workflow_core_pin_only,
 )
 
 _log = logging.getLogger(__name__)
@@ -1413,6 +1420,18 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
     )
 
 
+# What a change may touch and still owe no evidence of its own (OMN-25856).
+_PIN_MANIFESTS = frozenset({"pyproject.toml", "uv.lock"})
+_BUMP_COMPANIONS = (
+    "CHANGELOG.md",
+    "docker/runners/*",
+    "docker/docker-compose.runners-*",
+)
+_PIN_VALUE = re.compile(
+    r"\b(?:[0-9a-f]{40}|dev-[0-9]{14}-[0-9a-f]{12}|v?[0-9]+\.[0-9]+\.[0-9]+)\b"
+)
+
+
 async def _repo_runs_hosted_gate(run: _Run, base: str) -> bool:
     """Whether the contract precondition applies to this repository.
 
@@ -1461,25 +1480,53 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
         parents, note = load_parent_tickets()
         if note is not None:
             notes = (note,)
+    exempt: bool | None = None
+    diff_read, unread = False, ""
     for ticket in tickets:
         text = await _read_contract(run, ticket, sha)
-        # A known gated repository costs the base read only when the refusal
-        # depends on which items are this change's own.
-        base_text = (
-            await _read_contract(run, ticket, base)
-            if text is not None and (gated or needs_base_contract(text))
-            else None
-        )
-        failure = contract_prerequisite(
+        base_text = None
+        if text is not None:
+            try:
+                base_text = await _read_contract(run, ticket, base)
+            except _RefusedError as exc:
+                if gated:
+                    raise
+                notes += (
+                    f"{ticket}: carried evidence not judged: the base contract was "
+                    f"not read ({exc.failed.detail})",
+                )
+        judge = partial(
+            contract_prerequisite,
             ticket,
             text,
             base_text=base_text,
             parent_tickets=parents if gated else None,
             cited=tickets,
-            refuse_carried=gated,
         )
+        failure = judge(refuse_carried=False)
         if failure:
             raise run.refused(EnumRepoWriteRefusal.CONTRACT_REQUIRED, failure)
+        carried = judge(refuse_carried=True)
+        if carried is None:
+            continue
+        if not diff_read:
+            diff_read = True
+            try:
+                exempt = await _diff_exempts_evidence(run, base, sha)
+            except _RefusedError as exc:
+                unread = exc.failed.detail
+            except ValueError as exc:
+                unread = str(exc)
+        if exempt:
+            continue
+        if exempt is None:
+            unread_note = f"the change's diff was not read ({unread})"
+            # An unread diff leaves the repository's earlier answer standing.
+            if not gated:
+                notes += (f"{carried}; opened all the same: {unread_note}",)
+                continue
+            carried = f"{carried}; {unread_note}"
+        raise run.refused(EnumRepoWriteRefusal.CONTRACT_REQUIRED, carried)
     # A branch can move while the content reads run. Refuse before creation.
     latest = (await run.send(git_ref_request(c.repo, head))).body or {}
     if _str_at(latest, "object", "sha") != sha:
@@ -1487,6 +1534,79 @@ async def _pr_create_contract_precondition(run: _Run) -> tuple[str, ...]:
             EnumRepoWriteRefusal.HEAD_MOVED, "PR head moved during contract preflight"
         )
     return notes
+
+
+async def _diff_exempts_evidence(run: _Run, base: str, head: str) -> bool:
+    """Whether ``head``'s diff is one that owes no evidence of its own.
+
+    True for an empty change, a dependency-pin or release change, an omnibase_core
+    workflow pin, a plugin version bump and a swap of pin values under ``.github/``.
+    Raises ``ValueError`` when the diff or a file it turns on cannot be read.
+    """
+    limits = run.lab_parity_limits()
+    compared = await run.send(compare_request(run.command.repo, base, head))
+    body = compared.body or {}
+    entries = body.get("files")
+    if not isinstance(entries, list) or len(entries) >= limits.compare_files:
+        raise ValueError("the changed-file list is missing or cut short")
+    paths = set(_filenames(run, entries))
+    paths |= {
+        str(e["previous_filename"]) for e in entries if e.get("previous_filename")
+    }
+    merge_base = _str_at(body, "merge_base_commit", "sha")
+    if merge_base is None:
+        raise ValueError("the comparison names no merge base")
+    if not paths:
+        return True
+    manifests = paths & _PIN_MANIFESTS
+    if manifests and all(
+        path in _PIN_MANIFESTS or any(fnmatchcase(path, p) for p in _BUMP_COMPANIONS)
+        for path in paths
+    ):
+        head_text = base_text = None
+        if "pyproject.toml" in manifests:
+            head_text = await _file_text(run, "pyproject.toml", head)
+            base_text = await _file_text(run, "pyproject.toml", merge_base)
+            if head_text is None or base_text is None:
+                raise ValueError("pyproject.toml is unreadable at one or both refs")
+        return classify_dependency_pin_only(
+            sorted(manifests), pyproject_head=head_text, pyproject_base=base_text
+        )[0]
+    plugin = all("/.claude-plugin/" in f"/{path}" for path in paths)
+    github = all(path.startswith(".github/") for path in paths)
+    most = MAX_PLUGIN_MANIFEST_FILES if plugin else MAX_WORKFLOW_PIN_FILES
+    if not (plugin or github) or len(paths) > most:
+        return False
+    contents = {
+        path: (
+            await _file_text(run, path, head),
+            await _file_text(run, path, merge_base),
+        )
+        for path in sorted(paths)
+    }
+    if plugin:
+        return classify_plugin_manifest_version_only(sorted(paths), contents=contents)[
+            0
+        ]
+    if classify_workflow_core_pin_only(sorted(paths), contents=contents)[0]:
+        return True
+    return all(
+        new is not None
+        and old is not None
+        and _PIN_VALUE.sub("<pin>", new) == _PIN_VALUE.sub("<pin>", old)
+        for new, old in contents.values()
+    )
+
+
+async def _file_text(run: _Run, path: str, ref: str) -> str | None:
+    """``path`` at ``ref`` as text, or ``None`` when that ref carries none."""
+    response = await _read_manifest(run, quote(path), ref)
+    if response is None:
+        return None
+    content = _str_at(response.body, "content")
+    if content is None or _str_at(response.body, "encoding") != "base64":
+        raise ValueError(f"{path} at {ref}: the content is unreadable")
+    return base64.b64decode("".join(content.split()), validate=True).decode("utf-8")
 
 
 async def _read_contract(run: _Run, ticket: str, ref: str) -> str | None:

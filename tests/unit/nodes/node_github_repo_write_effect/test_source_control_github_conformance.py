@@ -258,6 +258,13 @@ async def test_create_pr_goes_through_the_write_effect() -> None:
                     }
                 ),
             ),
+            (
+                ModelGithubHttpRequest(
+                    method="GET",
+                    path=f"/repos/{_REPO}/contents/contracts/OMN-20864.yaml?ref=dev",
+                ),
+                ModelGithubHttpResponse(status=404, headers={}, body={}),
+            ),
             (git_ref_request(_REPO, "branch-4000"), _ok({"object": {"sha": _HEAD}})),
             (
                 create_pull_request_request(
@@ -277,7 +284,7 @@ async def test_create_pr_goes_through_the_write_effect() -> None:
         _REPO, "fix(OMN-20864): t", "b", "branch-4000", base="dev"
     )
     assert pr.number == 4000
-    assert [r.method for r in fake.sent] == ["GET", "GET", "GET", "GET", "POST", "GET"]
+    assert [r.method for r in fake.sent] == ["GET"] * 5 + ["POST", "GET"]
 
 
 # --- not served ------------------------------------------------------------------

@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from omnimarket.github_landing.github_landing_requests import (
+    compare_request,
     create_pull_request_request,
     git_ref_request,
     open_pulls_for_head_request,
@@ -38,6 +39,9 @@ from omnimarket.nodes.node_github_repo_write_effect.models import (
     ModelRepoWriteConfig,
     ModelRepoWriteFailed,
     ModelRepoWriteRequest,
+)
+from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_lab_parity import (
+    ModelRepoWriteLabParity,
 )
 
 pytestmark = pytest.mark.unit
@@ -414,8 +418,26 @@ async def test_pr_create_verdict_parity_with_the_shared_function() -> None:
             _head_sha_exchange(),
             _head_contract_exchange(text),
             _base_contract_exchange(text),
+            (
+                compare_request(SLUG, "dev", SHA),
+                _response(
+                    {
+                        "merge_base_commit": {"sha": SHA},
+                        "files": [{"filename": "src/a.py"}],
+                    }
+                ),
+            ),
         ]
     )
-    result = await _handler(transport).handle(_make_request())
+    handler = HandlerGithubRepoWriteEffect(
+        transport,
+        config=ModelRepoWriteConfig(
+            github_mode=EnumRepoWriteMode.ENFORCE,
+            lab_parity=ModelRepoWriteLabParity(
+                compare_files=300, pull_files=300, pull_file_pages=3
+            ),
+        ),
+    )
+    result = await handler.handle(_make_request())
     assert isinstance(result, ModelRepoWriteFailed)
     assert result.detail == expected
