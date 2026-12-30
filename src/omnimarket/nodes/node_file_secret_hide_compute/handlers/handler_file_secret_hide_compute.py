@@ -13,13 +13,14 @@ names the column. Key blocks are known by their first line. A bold name in Markd
 some of Ansible's names are asked once more as plain ones, and at the end the lines with a
 short ``apikey`` or with a token as the person in an address are hidden too.
 
-A value may go on below the line with its name: in brackets, in quotes, behind a ``+`` or
-deeper in YAML. Those lines are hidden with it. This reads no language fully. So a line
-that seems to hold a random key, a few lines below such a name, is hidden too, however it
-is written. That is a guess. It may miss a key, most of all one that looks like words or
-has only letters or only digits, and a short password spread in a way not known here. It
-may also hide a line too many. A text that takes too long, or whose secret has
-no line, is refused.
+A value may go on below the line with its name: in brackets, in quotes, behind a ``+``
+or deeper in YAML. Those lines are hidden with it. Then a second step looks for more
+lines of the same values, and only adds to what the first one hides. This reads no
+language fully. So a line that seems to hold a random key, a few lines below such a
+name, is hidden too, however it is written. That is a guess. It may miss a key, most of
+all one that looks like words or has only letters or only digits, and a short password
+spread in a way not known here. It may also hide a line too many. A text that takes too
+long, or whose secret has no line, is refused.
 """
 
 from __future__ import annotations
@@ -146,6 +147,41 @@ _TAG = re.compile(
 _TAG_IN_A_COMMENT = re.compile(
     _TAG.pattern.replace("(?P<sign>)", r"(?P<sign>(?:(?:\#+|//+|\*|--)\s{1,80})?)")
 )
+#: For the second step: a name of a secret, and where it may stand apart from its value.
+_SECRET = r"[\w.:-]{0,60}(?:key|token|secret|pass|pwd|credential|auth)[\w.:-]{0,60}"
+_SECRET_NAME = re.compile(rf"(?ai){_SECRET}")
+_OPENED = re.compile(r"<([\w.:-]{1,80})(\s[^<>]{0,400})?(?<!/)>")
+_NAMED = re.compile(r"""\s(?:name|key)=["']([^"'\n]{1,120})["']""")
+_PAIRS = {
+    ("key", "string"),
+    ("name", "value"),
+    ("dt", "dd"),
+    ("th", "td"),
+    ("td", "td"),
+}
+_VALUE_BELOW = re.compile(
+    r"\s{0,80}(?:- )?[\"']?(?:value|default)[\"']?\s{0,8}[:=]\s{0,8}"
+    r"(?:[|>][-+\d]{0,2}|<<[-~]?(\w{1,40}))?\s*"
+)
+_NAME_FIELD = re.compile(
+    r"\s{0,80}(?:- )?(?:[\"']?(?:name|key)[\"']?\s{0,8}[:=]|variable\b)\s{0,8}"
+    r"[\"']?([\w.:-]{1,120})[\"']?\s{0,8}[,{]?\s*"
+)
+#: A line with one run of a key and nothing else, as when a long key is wrapped.
+_ALONE = re.compile(
+    r"\s{0,80}[\"'`]?([\w+/~.-]{4,512}={0,2})[\"'`]?\s{0,4}[,\\]?\s{0,4}"
+)
+#: A line with a name and nothing behind it (``password:``, ``? password``), one with
+#: signs only, and one with one word.
+_NAME_ALONE = re.compile(
+    rf"(?ai)[^\w?]{{0,80}}{_SECRET}[\"'`*]{{0,3}}\s{{0,8}}[:=]\W{{0,80}}"
+    rf"|\s{{0,80}}\?\s{{1,8}}{_SECRET}\s{{0,80}}"
+)
+_SIGNS = re.compile(r"[\s`:|>~-]{0,200}")
+_WORD = re.compile(r"\s{0,80}[^\s=:<>(){}]{4,400}\s{0,80}")
+#: What the last line of such a key holds, and a word or a name does not.
+_MIXED = re.compile(r"\d|[+/=]|[a-z][A-Z]")
+_CDATA = re.compile(r"<!\[CDATA\[|\]\]>")
 #: An entry of a YAML list. The dash may stand alone.
 _DASH = re.compile(r"[ \t]*-(?:\s|$)")
 #: React's mark for an entry of a list, ``key={link.href}``: a name and no value.
@@ -156,9 +192,10 @@ _LITERAL = re.compile(r"\"([^\"\n]{1,400})\"|'([^'\n]{1,400})'|`([^`\n]{1,400})`
 #: At the end of a line, and at the start of the next one: the value goes on.
 _GOES_ON = ("+", "\\", "||", "??", "=", " or")
 _GOES_ON_BELOW = ("+", "||", "??", "? ", ": ", ".concat", "or ")
-#: The same for a dot, and only for the second step (``_WhatGoesOn``).
-_DOTS = (" .", "'.", '".')
-_DOTS_BELOW = (". '", '. "')
+#: The same for a dot and for the signs of other languages, and only for the second step
+#: (``_WhatGoesOn``).
+_DOTS = (" .", "'.", '".', "<<", "<>", " ..", " &")
+_DOTS_BELOW = (". '", '. "', "<<", "<>", ".. ", "& ")
 #: A comment also when nothing follows its sign, or no space does.
 _ANY_LEAD = re.compile(
     r"[ \t]{0,200}(?:(?:\#+|//+|\*(?!/)|--(?!-))(?=\s|\Z)|<!--(?=[^\n]{0,400}-->\s*\Z)"
@@ -170,7 +207,7 @@ _JOINED = r"\(?[\w.$\[\]]{1,120}(?:\([^()\"'`\n]{0,80}\))?\)?"
 _JOINS = r"\s{0,8}(?:\+|\|\||\?\?|\bor\b)\s{0,8}"
 #: On the next line: a text that may be a piece of the value above.
 _PIECE = re.compile(
-    r"(?:(?:\+|\|\||\?\??|:|\.concat|or\b|\.)\s{0,8})?"
+    r"(?:(?:\+|\|\||\?\??|:|\.concat|or\b|\.{1,2}|<<|<>|&)\s{0,8})?"
     rf"(?:{_JOINED}{_JOINS}){{0,4}}\(?[rbfuRBFU]{{0,2}}[\"'`]"
 )
 #: A line with nothing but such names. A piece may follow below.
@@ -365,6 +402,8 @@ def _what_goes_on(lines: list[str], hidden: set[int], budget: _Budget) -> set[in
     for a reason that says nothing of where its value ends."""
     values = _WhatGoesOn(lines, budget)
     found = hidden | values.in_yaml_blocks()
+    found |= values.in_elements() | values.beside_their_names()
+    found |= values.in_comments() | values.words_below(hidden)
     tags = {at for at, line in enumerate(lines) if _TAG_IN_A_COMMENT.match(line)}
     end = -1
     for at in sorted(hidden | tags):
@@ -908,6 +947,135 @@ class _WhatGoesOn(_Values):
             above.append((deep, at))
         return found
 
+    def in_elements(self) -> set[int]:
+        """The elements of XML with a secret for their name, for the one in ``name="..."``
+        or for the text of the element just before, tags and all."""
+        found: set[int] = set()
+        lines = [
+            (self._uncommented if at in self._comments else self._all)[at]
+            for at in range(len(self._all))
+        ]
+        text = "\n".join(lines)
+        if "</" not in text:
+            return found
+        starts = [0, *accumulate(len(line) + 1 for line in lines)]
+        around, before, last = "", ("", ""), 0
+        for tag in _OPENED.finditer(text):
+            end = text.find("<", tag.end())
+            while end >= 0 and text.startswith("<![CDATA[", end):
+                end = text.find("<", max(text.find("]]>", end), end + 1))
+            self._budget.spend(max(end, tag.end()) - tag.start())
+            its = text[tag.end() : end]
+            closed = text.startswith(f"</{tag[1]}>", end)
+            near = not text[last : tag.start()].strip()
+            named = _NAMED.search(tag[2] or "")
+            name = next(
+                (
+                    one
+                    for one in (
+                        tag[1],
+                        named[1] if named else "",
+                        before[1] if near and (before[0], tag[1]) in _PAIRS else "",
+                        around if near and tag[1] in ("value", "string") else "",
+                    )
+                    if _SECRET_NAME.fullmatch(one)
+                ),
+                "",
+            )
+            around = name if not closed and not its.strip() else ""
+            before, last = ("", ""), tag.end()
+            if closed:
+                before, last = (tag[1], its.strip()), end + len(tag[1]) + 3
+                rows = range(
+                    bisect_right(starts, tag.start()) - 1, bisect_right(starts, end)
+                )
+                # On one line the first step has asked it.
+                if name and (len(rows) > 1 or name != tag[1]):
+                    pieces = _CDATA.sub("", its).replace('"', "").split("\n")
+                    if self._gives_a_value(name, pieces):
+                        found.update(rows)
+        return found
+
+    def beside_their_names(self) -> set[int]:
+        """The values below ``value:`` or ``default =`` whose name is a field above."""
+        found: set[int] = set()
+        for at, line in enumerate(self._all):
+            if (field := _VALUE_BELOW.fullmatch(line)) is None or not at:
+                continue
+            self._stand_on(at)
+            name = _NAME_FIELD.fullmatch(self._all[at - 1])
+            if name is None or not _SECRET_NAME.fullmatch(name[1]):
+                continue
+            end = self._deeper(at, at)
+            if field[1]:
+                for end in range(at + 1, self._end):
+                    self._budget.spend(len(self._all[end]))
+                    if self._all[end].strip() == field[1]:
+                        break
+            its = range(at + 1, end + 1)
+            if its and self._gives_a_value(
+                name[1], [self._all[one].replace('"', "") for one in its]
+            ):
+                found.update(its)
+        return found
+
+    def in_comments(self) -> set[int]:
+        """The random keys alone on a line of a comment, right below their name."""
+        found = set()
+        for at, end in self._comments.items():
+            name = self._uncommented[at].rstrip()
+            if at + 1 < end and name.endswith((":", "=")) and _NAME.search(name):
+                self._budget.spend(len(name))
+                run = _ALONE.fullmatch(self._uncommented[at + 1])
+                if run and _looks_random(run[1]):
+                    found.add(at + 1)
+        return found
+
+    def words_below(self, hidden: set[int]) -> set[int]:
+        """The words on lines of their own below a name that was hidden alone."""
+        found: set[int] = set()
+        for name in hidden:
+            if not _NAME_ALONE.fullmatch(self._all[name]):
+                continue
+            first = name + 1
+            while first < len(self._all) and _SIGNS.fullmatch(self._all[first]):
+                self._budget.spend(1)
+                first += 1
+            for at in range(first, len(self._all)):
+                line = self._all[at]
+                self._budget.spend(len(line))
+                if not _WORD.fullmatch(line) or _indent(line) != _indent(
+                    self._all[first]
+                ):
+                    break
+                if _SIGNS.fullmatch(line):
+                    break
+                found.add(at)
+        return found
+
+    def _gives_a_value(self, name: str, pieces: list[str]) -> bool:
+        """Whether the pieces, or all of them together, are a secret for the name."""
+        pieces = [one.strip()[:400] for one in pieces if one.strip()]
+        return bool(pieces) and self._gives_one(
+            f"{name} =", [*pieces, "".join(pieces)[:400]]
+        )
+
+    def _end_of_run(self, at: int) -> int:
+        """The last line of a key that is wrapped over lines: they are of one length, or
+        look random too, and the last one may be shorter."""
+        self._stand_on(at)
+        run = _ALONE.fullmatch(self._lines[at])
+        first, size = at, len(run[1]) if run else 0
+        while size >= 16 and at + 1 < self._end:
+            self._budget.spend(len(self._lines[at + 1]))
+            run = _ALONE.fullmatch(self._lines[at + 1])
+            if run is None or not _MIXED.search(run[1]):
+                break
+            if len(run[1]) != size and not _looks_random(run[1]):
+                return at + 1 if at > first and len(run[1]) < size else at
+            at += 1
+        return at
+
     def known_at(self, at: int) -> set[int]:
         """The lines of the value on the line ``at``, when the line alone gives one."""
         if not self._budget.reads_as_a_secret(self._all[at]):
@@ -919,7 +1087,7 @@ class _WhatGoesOn(_Values):
         found, last = set(rows), -1
         for at in sorted(rows):
             if at > last:  # else it is in what was followed
-                last = self._last_piece(at)
+                last = self._end_of_run(self._last_piece(at))
                 found.update(range(at, last + 1))
         for at in sorted(rows):
             below = at
@@ -1009,7 +1177,7 @@ class _WhatGoesOn(_Values):
             return True
         if _CELLS.match(code) and _CELLS.match(below):
             return False
-        ends = code.rstrip("+\\|?.=, ").removesuffix(" or")
+        ends = code.rstrip("+\\|?.=<>&, ").removesuffix(" or")
         return bool(
             (_PIECE.match(below) or _NAMES.fullmatch(_COMMENT.sub("", below).strip()))
             and (_PIECE_ENDS.search(ends) or _NAMES.fullmatch(code))
