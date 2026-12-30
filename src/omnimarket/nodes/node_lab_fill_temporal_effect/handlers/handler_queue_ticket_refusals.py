@@ -218,36 +218,43 @@ class HandlerQueueTicketRefusals:
         pr: str,
         row: Mapping[str, Any],
     ) -> str:
-        """How line ``lane`` holds its work: waiting, leased, running, or ended done on the change's present head."""
+        """How line ``lane`` holds its work: waiting, leased, running, or ended done on the change's present head.
+        The head counts only for a line that ended."""
         if row.get("state") != STATE_DONE:
             return "(leased)" if row.get("state") == STATE_LEASED else "(waiting)"
         placed = str(row.get("placed_at") or "")
         closed = (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
         if not placed or str(row.get("reason", "")).startswith(closed):
             return ""
-        end = self._end_row(request, lane, datetime.fromisoformat(placed))
-        if not end:
+        rows = self._end_rows(request, lane, datetime.fromisoformat(placed))
+        if not rows:
             life = int(request.config["lane_rows"]["running_life_seconds"])
             now = request.now() if request.now else datetime.now(UTC)
             age = now - datetime.fromisoformat(placed)
             if age > timedelta(seconds=life):
                 return ""
             return f"(running): sent at {placed} and no end row of it was read"
-        said = dict(c.split("=", 1) for c in end.split(" | ") if "=" in c)
-        if said.get("outcome") != "done":
+        cells = [
+            dict(c.split("=", 1) for c in text.split(" | ") if "=" in c)
+            for text in rows
+        ]
+        if cells[-1].get("outcome") != "done":
             return ""
-        head, now_head = said.get("head", ""), self._head(request, pr)
-        if pr != "-" and not (head and now_head and now_head.startswith(head)):
-            return ""
-        return f"which ended done, end row: {' | '.join(end.split(' | ')[:3])}"
+        if pr != "-":
+            now_head = self._head(request, pr)
+            if not any(
+                said.get("head") and now_head.startswith(said["head"]) for said in cells
+            ):
+                return ""
+        return f"which ended done, end row: {' | '.join(rows[-1].split(' | ')[:3])}"
 
-    def _end_row(
+    def _end_rows(
         self,
         request: ModelQueueTicketRefusalsRequest,
         lane: str,
         since: datetime,
-    ) -> str:
-        """The newest TERMINAL row of ``lane`` written since it was sent, empty when none was read."""
+    ) -> list[str]:
+        """The TERMINAL rows of ``lane`` written since it was sent, oldest first, empty when none was read."""
         config = request.config["lane_rows"]
         command_env = str(config["command_env"])
         declared = str(
@@ -255,7 +262,7 @@ class HandlerQueueTicketRefusals:
         )
         command = shlex.split(request.env.get(command_env) or declared)
         if not command:
-            return ""
+            return []
         query = {
             "query": "rows",
             "kinds": ["TERMINAL"],
@@ -274,8 +281,8 @@ class HandlerQueueTicketRefusals:
             )
             answer = json.loads(done.stdout)
             if done.returncode != 0 or answer["status"] != "ok":
-                return ""
-            return max((str(line) for line in answer["lines"]), default="")
+                return []
+            return sorted(str(line) for line in answer["lines"])
         except (
             OSError,
             subprocess.TimeoutExpired,
@@ -283,7 +290,7 @@ class HandlerQueueTicketRefusals:
             LookupError,
             TypeError,
         ):
-            return ""
+            return []
 
     def _head(self, request: ModelQueueTicketRefusalsRequest, pr: str) -> str:
         """The change's head as the PR watcher's state holds it, empty when it holds none."""

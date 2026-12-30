@@ -99,6 +99,16 @@ class Lab:
         self.rows.write_text(json.dumps([row]), encoding="utf-8")
         return row
 
+    def end_rows(self, *cells: str) -> None:
+        """End rows of ``FIRST``, one a second; the read answers them newest first."""
+        start = datetime.now(UTC) + timedelta(seconds=2)
+        rows = [
+            f"{(start + timedelta(seconds=n)).strftime('%Y-%m-%dT%H:%M:%SZ')}"
+            f" | TERMINAL | lane={FIRST} | ticket={TICKET} | {said}"
+            for n, said in enumerate(cells)
+        ]
+        self.rows.write_text(json.dumps(rows[::-1]), encoding="utf-8")
+
     def queue(self) -> HandlerFloorFillWorkQueue:
         return HandlerFloorFillWorkQueue(
             store=self.store, now=lambda: datetime.now(UTC), lease_ttl_seconds=600
@@ -223,6 +233,109 @@ def test_the_same_name_loads_again(
 ) -> None:
     assert lab.load(capsys, _line(FIRST)) == {}
     assert lab.load(capsys, _line(FIRST, read_at="2026-12-30T07:16:00Z")) == {}
+
+
+DONE_WITH_HEAD = f"outcome=done | pr={PR} | head={HEAD}"
+#: The row the runner writes after the lane's own one: the same end, no head.
+RUNNER_DONE = "closes-CLAIM=2026-12-30T07:17:08Z | outcome=done | host=h000"
+
+
+def _sent(lab: Lab, capsys: pytest.CaptureFixture[str], line: str = "") -> None:
+    assert lab.load(capsys, line or _line(FIRST)) == {}
+    lab.send(FIRST)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [(DONE_WITH_HEAD, RUNNER_DONE), (RUNNER_DONE, DONE_WITH_HEAD)],
+    ids=["head-on-the-older-row", "head-on-the-newer-row"],
+)
+def test_any_end_row_of_the_send_gives_the_head(
+    lab: Lab, capsys: pytest.CaptureFixture[str], rows: tuple[str, str]
+) -> None:
+    _sent(lab, capsys)
+    lab.end_rows(*rows)
+    assert "ended done" in lab.load(capsys, _copy())[COPY]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        (RUNNER_DONE,),
+        ("outcome=done | head=", RUNNER_DONE),
+        (DONE_WITH_HEAD, "outcome=partial"),
+    ],
+    ids=["no-row-names-a-head", "an-empty-head", "the-newest-outcome-is-not-done"],
+)
+def test_a_send_not_shown_done_on_this_head_is_loaded_again(
+    lab: Lab, capsys: pytest.CaptureFixture[str], rows: tuple[str, ...]
+) -> None:
+    _sent(lab, capsys)
+    lab.end_rows(*rows)
+    assert lab.load(capsys, _copy()) == {}
+
+
+def test_two_end_rows_with_two_heads_hold_either_head(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _sent(lab, capsys)
+    lab.end_rows(DONE_WITH_HEAD, f"outcome=done | head={NEW_HEAD}")
+    assert COPY in lab.load(capsys, _copy())
+
+
+@pytest.mark.parametrize("state", ["waiting", "leased", "running"])
+@pytest.mark.parametrize(
+    "copy",
+    [COPY, f"{FIRST}a", f"{FIRST}-r2", "q-second-reader"],
+    ids=["letter-added", "another-letter", "round", "another-name"],
+)
+def test_a_line_not_ended_holds_its_work_after_the_head_moved(
+    lab: Lab, capsys: pytest.CaptureFixture[str], state: str, copy: str
+) -> None:
+    """The head counts only once the first line has ended."""
+    assert lab.load(capsys, _line(FIRST)) == {}
+    if state == "leased":
+        assert lab.queue().lease(FIRST, "placer")
+    if state == "running":
+        lab.send(FIRST)
+    lab.head(NEW_HEAD)
+    assert f"held by line {FIRST} ({state})" in lab.load(capsys, _copy(copy))[copy]
+
+
+@pytest.mark.parametrize(
+    ("second_task", "refused"),
+    [("Do part b.", False), ("Do part a.", True)],
+    ids=["two-parts", "one-part-twice"],
+)
+def test_parts_of_one_job_are_two_orders(
+    lab: Lab, capsys: pytest.CaptureFixture[str], second_task: str, refused: bool
+) -> None:
+    said = lab.load(
+        capsys,
+        _line(f"{FIRST}a", task="Do part a."),
+        _line(f"{FIRST}b", task=second_task),
+    )
+    assert (f"{FIRST}b" in said) is refused
+
+
+def test_a_done_line_with_no_change_holds_its_work_whatever_the_head(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _sent(lab, capsys, _line(FIRST, pr="-"))
+    lab.end_rows("outcome=done")
+    assert "ended done" in lab.load(capsys, _copy(pr="-"))[COPY]
+
+
+@pytest.mark.parametrize("state", ["done", "running"])
+def test_an_unread_watcher_state_is_no_head(
+    lab: Lab, capsys: pytest.CaptureFixture[str], state: str
+) -> None:
+    """A done line is not shown done on the present head, so it loads; a running line stays held."""
+    _sent(lab, capsys)
+    lab.watcher.unlink()
+    if state == "done":
+        lab.end_rows(DONE_WITH_HEAD)
+    assert (COPY in lab.load(capsys, _copy())) is (state == "running")
 
 
 def test_the_handler_reads_the_queue_states_the_queue_writes() -> None:
