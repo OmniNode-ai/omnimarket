@@ -18,6 +18,10 @@ context:
       - label: AC1
         criterion_hash: "sha256:f8889b0a3af9aaa2bdd53aa2e9ea9b9743e913dec409b0df252fa7ec11209486"
         proposed_by: lane=q-tenantkey28615-1001
+    dod-omn28615-ac1-second-step:
+      - label: AC1
+        criterion_hash: "sha256:f8889b0a3af9aaa2bdd53aa2e9ea9b9743e913dec409b0df252fa7ec11209486"
+        proposed_by: lane=q-step0075-2200-r2
 requirements:
   - id: req-delegation-row-key
     statement: "The delegation row and its conflict key are the pair of tenant and run number."
@@ -39,6 +43,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: "uv run pytest tests/nodes/node_projection_delegation/test_delegation_row_key_names_the_customer_omn17061.py -q"
+        cwd: "."
+    binds_ac: ["AC1"]
+  - id: dod-omn28615-ac1-second-step
+    description: "The second schema step leaves the pair as the only unique key on the run number."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_projection_delegation/test_delegation_row_key_names_the_customer_omn17061.py::test_the_second_step_takes_only_unique_keys_on_the_number_alone tests/nodes/node_projection_delegation/test_delegation_row_key_names_the_customer_omn17061.py::test_the_way_back_of_the_second_step_restores_the_first_step_keys -q"
         cwd: "."
     binds_ac: ["AC1"]
   - id: dod-omn28615-integration-proof-lab-run
