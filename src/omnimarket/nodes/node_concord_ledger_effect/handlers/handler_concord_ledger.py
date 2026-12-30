@@ -17,7 +17,7 @@ import logging
 import re
 import socket
 import subprocess
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime, timedelta
 from importlib import resources
@@ -128,9 +128,20 @@ _SHORT_PASSWORD_NAME = re.compile(
 )
 #: JSON's escapes: each becomes as many spaces, so what is found still fits the text.
 _ESCAPES = re.compile(r"\\[ntr]|\\{1,4}(?=[\"'])")
-#: A command line of a database client, with the lines a backslash continues it on.
-_MYSQL_LINE = re.compile(
-    r"\b(?:mysql|mariadb)(?:-?dump|-?admin)?(?=[ \t])(?:[^\n\\]|\\(?:\r?\n|.))*"
+#: A client command ends at an unquoted shell separator. Quoted SQL and backslash
+#: continuations belong to the same command.
+_MYSQL_COMMAND = re.compile(
+    r"""
+    \b(?:mysql|mariadb)(?:-?dump|-?admin)?(?=[ \t])
+    (?:
+        [^\n\\;&|'"]
+      | (?<=>)& | &(?=>)
+      | \\(?:\r?\n|.)
+      | '(?:[^'\n\\]|\\(?:\r?\n)?)*'?
+      | "(?:[^"\n\\]|\\(?:\r?\n|.))*"?
+    )*
+    """,
+    re.VERBOSE,
 )
 #: Its ``-p`` takes the password only when attached; a lone ``-p`` asks at the prompt.
 _ATTACHED_P = re.compile(r"(?<=\s)-p")
@@ -139,7 +150,16 @@ _SSHPASS_P = re.compile(
     r"\bsshpass(?:[ \t]+-(?:[evh]+|[fdP][ \t]*\S+)){0,8}[ \t]+-[evh]*p(?:[ \t]|\\\r?\n)*"
 )
 #: A pull request after a verdict (``PASS: repo#12``), which is no password.
-_PR_REF = re.compile(r"[a-z][a-z_./-]*#\d{1,7}[).,:;]*")
+_PR_REF = re.compile(
+    r"(?:[a-z][a-z_./-]*|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#\d{1,7}[).,:;]*"
+)
+#: A PIN in quotes; with the quotes made spaces it reads as the bare digits, places unchanged.
+_QUOTED_PIN = re.compile(rf"([\"'`])({PIN_VALUE.pattern})\1", PIN_VALUE.flags)
+#: A plain word is a password before "as the password" only when the sentence gives it.
+_GIVES = re.compile(
+    r"\b(?:use[sd]?|using|set|type[sd]?|enter(?:ed|s)?|try|pick|choose|put)\s{1,4}\Z",
+    re.IGNORECASE,
+)
 # A random string under no name: a long run read as many short fragments, or a long unbroken word of
 # letters and digits. A run that carries a date stamp is a file, lane or image name.
 _LONG_RUN = re.compile(r"[A-Za-z0-9+/=_-]{24,}")
@@ -159,7 +179,7 @@ _FRAGMENT_CHARS = 2.7
 
 
 def _quoted_span(text: str, start: int, end: int) -> tuple[int, int]:
-    if end - start >= 2 and text[start] in "\"'" and text[end - 1] == text[start]:
+    if end - start >= 2 and text[start] in "\"'`" and text[end - 1] == text[start]:
         return start + 1, end - 1
     return start, end
 
@@ -171,28 +191,42 @@ def _is_short_password_name(name: str) -> bool:
     return bool(_SHORT_PASSWORD_NAME.search(plain))
 
 
+def _value_before_noun(match: re.Match[str]) -> tuple[int, int] | None:
+    """The value in phrases such as 'use ... as the password'."""
+    noun = match["noun"].lower()
+    if noun == "pin":
+        start, end = _quoted_span(match.string, *match.span("value"))
+        return (start, end) if PIN_VALUE.fullmatch(match.string, start, end) else None
+    value = match["value"].rstrip(".:!?")
+    if match["value"][0] in "\"'`" or is_shaped(value):
+        return match.span("value")
+    start = match.start("value")
+    given = _GIVES.search(match.string, max(0, start - 16), start)
+    if noun != "secret" and given and is_word_value(value):
+        return match.span("value")
+    return None
+
+
 def _said_spans(text: str) -> list[tuple[int, int]]:
     """Where ``text`` says a password, passcode or PIN in words.
 
     The screening of prompts reads these; here "key" and "token" are left out, for in a
-    message they most often name a ticket or a field, and after "with the password" a
-    plain word counts too.
+    message they most often name a ticket or a field. A plain word can be given
+    either before or after "the password".
     """
     same = _ESCAPES.sub(lambda m: " " * len(m[0]), text).translate(CURLY_QUOTES)
+    bare_pins = _QUOTED_PIN.sub(r" \2 ", same)
     found = [
         value_after_noun(same, noun)
+        or (value_after_noun(bare_pins, noun) if noun["pin"] else None)
         for noun in NOUN.finditer(same)
-        if not noun["shaped"]
+        # The named assignment rule already handles the shell's PWD, including quotes.
+        if not noun["shaped"] and not same.startswith("PWD=", noun.start())
     ]
     spans = [span for span in found if span]
     for match in VALUE_AS.finditer(same):
-        value = match["value"]
-        if match["noun"].lower() == "pin":
-            given = PIN_VALUE.fullmatch(value) is not None
-        else:
-            given = value[0] in "\"'`" or is_shaped(value.rstrip(".:!?"))
-        if given:
-            spans.append(match.span("value"))
+        if span := _value_before_noun(match):
+            spans.append(span)
     for pattern, trailing, is_given in GIVEN_AFTER:
         counts = is_word_value if pattern is WITH_NOUN else is_given
         for match in pattern.finditer(same):
@@ -202,19 +236,26 @@ def _said_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _is_no_login(name: str, value: str) -> bool:
+def _is_no_login(field: re.Match[str], value: str) -> bool:
     """The shell's working directory, or the subject of a pass verdict."""
+    name = field["name"]
     if name in ("PWD", "OLDPWD"):
-        return value.startswith("/")
-    return name.lower() == "pass" and _PR_REF.fullmatch(value) is not None
+        start, _ = _quoted_span(value, 0, len(value))
+        return value.startswith("/", start)
+    return (
+        name.lower() == "pass"
+        and field[0].rstrip().endswith(":")
+        and _PR_REF.fullmatch(value) is not None
+    )
 
 
-def _command_value_starts(text: str) -> list[int]:
-    """Where a command's own flag puts a password."""
-    starts = [flag.end() for flag in _SSHPASS_P.finditer(text)]
-    for line in _MYSQL_LINE.finditer(text):
-        starts.extend(f.end() for f in _ATTACHED_P.finditer(text, *line.span()))
-    return starts
+def _command_value_bounds(text: str) -> Iterator[tuple[int, int]]:
+    """Where a command's flag puts a password, and where that command ends."""
+    for flag in _SSHPASS_P.finditer(text):
+        yield flag.end(), len(text)
+    for command in _MYSQL_COMMAND.finditer(text):
+        for flag in _ATTACHED_P.finditer(text, *command.span()):
+            yield flag.end(), command.end()
 
 
 def _random_spans(text: str) -> list[tuple[int, int]]:
@@ -270,18 +311,18 @@ def _collect(text: str) -> list[tuple[int, int]]:
             if not (short or is_credential_field_name(name)):
                 continue
             value = _VALUE.match(text, match.end())
-            if value is not None and not _is_no_login(name, value.group()):
+            if value is not None and not _is_no_login(match, value.group()):
                 spans.append(_quoted_span(text, *value.span()))
-    for start in _command_value_starts(text):
+    for start, limit in _command_value_bounds(text):
         value = _VALUE.match(text, start)
-        if value is not None:
-            spans.append(_quoted_span(text, *value.span()))
-    # "PWD=…" reads as a password in words too, and the rule for names has judged it.
-    spans.extend(
-        (start, end)
-        for start, end in _said_spans(text)
-        if not text.endswith("PWD=", 0, start)
-    )
+        if value is None:
+            continue
+        end = value.end()
+        # "-pword;" ends at the command's end; "-pword&more" is withheld whole.
+        if limit < end and not text[limit:end].strip(";&|"):
+            end = limit
+        spans.append(_quoted_span(text, start, end))
+    spans.extend(_said_spans(text))
     return spans
 
 
