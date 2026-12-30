@@ -89,13 +89,16 @@ dod_evidence:
     check_value: uv run pytest tests/unit/cli/test_omn26688_key_refusal.py tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac10-claude-in-the-cloud
-  description: 'Real cloud runs of one task against a server on the same machine, with every other address blocked. At the merge base the task goes to the Messages API as a chat request with an Authorization header, and a good answer is read as an empty one, so this item fails there. The workspace number of a key is not part of it yet.'
+  description: 'Real cloud runs of one task against a server on the same machine, with every other address blocked. At the merge base the task goes to the Messages API as a chat request with an Authorization header, and a good answer is read as an empty one, so this item fails there. The second check asks the handler that the runtime builds: the number kept with a key reaches the request, no log and no error, and the chosen key stays the same.'
   source: manual
   binds_ac:
   - AC10
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_claude_in_the_cloud_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_workspace_of_the_key_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac11-half-answers
   description: 'Real cloud and local runs against a server on the same machine that breaks off, cuts or refuses its answer. At the merge base half a text is given as the answer, so this item fails there.'

@@ -1375,8 +1375,11 @@ class HandlerInferenceIntent:
         if intent.extra_headers:
             headers.update(intent.extra_headers)
         native = _native_request(intent)
+        private: tuple[str, ...] = ()
         if native is not None:
             headers = anthropic_messages.native_headers(native, api_key or None)
+            # The workspace of the key is cut from what the provider says, as the key is.
+            private = tuple(native.extra_headers.values())
 
         # OMN-17098: fail-closed model-attribution guard, the same one OMN-16419
         # put on ``HandlerLlmDelegationCall`` and the one this handler -- the path
@@ -1392,7 +1395,7 @@ class HandlerInferenceIntent:
         # not name, and ``None`` ("no evidence") never refuses the call. A keyless
         # local server is checked as before.
         served_ids: frozenset[str] | None = None
-        sent_keys = secrets_from_headers(headers)
+        sent_keys = secrets_from_headers(headers) + private
         if not sent_keys:
             served_ids = transport.get_served_model_ids(base_url, extra_headers=headers)
         if served_ids is not None and intent.model not in served_ids:
