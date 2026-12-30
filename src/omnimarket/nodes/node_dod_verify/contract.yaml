@@ -55,6 +55,13 @@ handler_routing:
         name: ModelPrMergedEvent
         module: omnimarket.events.github
 
+# OMN-26451: a command check that calls ``onex`` where no ``onex`` script is installed
+# is rewritten to run the command line module.
+onex_command:
+  handler:
+    name: HandlerOnexCommand
+    module: omnimarket.nodes.node_dod_verify.handlers.handler_onex_command
+
 # OMN-25856: the seconds one check command may run, in every run, are check_timeout_s of
 # the settings store record dod_verify_check_limits. With no record the value the store
 # replaces stands. The dispatch budget still clamps each check.
