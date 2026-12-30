@@ -162,3 +162,15 @@ context:
         proposed_by: "lane=q-rsd-captake-1835"
         accepted_by: "lane=q-rsd-capreader2-0955"
         accepted_at: "2026-12-28T12:19:55Z"
+    dod-omn28247-shared-store:
+      - label: AC1
+        criterion_hash: "5b87551befd58661fc7638564ba1f5ddbc9d8ad976fda139cb8e0a551bf4df7b"
+        proposed_by: "lane=q-rsd-capturestore-0020"
+        accepted_by: "lane=q-rsd-capturereader-0150"
+        accepted_at: "2026-12-30T02:53:36Z"
+    dod-omn28247-look-switch:
+      - label: AC2
+        criterion_hash: "18663248fb457f3a7c380882b79e5f14399673ad6cfec153e8d58934232421cb"
+        proposed_by: "lane=q-rsd-capturestore-0020"
+        accepted_by: "lane=q-rsd-capturereader-0150"
+        accepted_at: "2026-12-30T02:53:36Z"
