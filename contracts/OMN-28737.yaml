@@ -1,8 +1,8 @@
 schema_version: "1.0.0"
 ticket_id: OMN-28737
 title: "onex and each cloud environment show the same ten providers, and a key moves only on the user's yes"
-summary: "Steps 1 and 2 of four: one effect node that reads the provider list of the cloud environment in use, saves one key there after a yes and changes the models of a saved key, and the onex CLI and TUI that use it. AC2 is not in delivers: that the web page of the environment shows the provider is not proved here."
-delivers: [AC3, AC4, AC5, AC8, AC9]
+summary: "Step 1 and the command line part of step 2 of four: one effect node that reads the provider list of the cloud environment in use, saves one key there after a yes and changes the models of a saved key, and the onex CLI that uses it. AC2 is not in delivers: that the web page of the environment shows the provider is not proved here. AC3 is not in delivers: its Esc is in the TUI, which does not use the node yet."
+delivers: [AC4, AC5, AC8, AC9]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -13,7 +13,7 @@ requirements:
       - id: AC2
         statement: "AC2: given a key that passed its test, when the person says yes, then the key goes once to the environment in use and to no other, and the web page of that environment shows the provider connected -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect -q -k test_a_key_goes_once_to_the_environment_in_use_and_to_no_other, with three stand-in clouds; it covers the sending only, and the web page stays open"
   - id: req-omn28737-key-sync-in-onex
-    statement: The onex CLI and TUI show where each provider is, and send a key to the cloud only after a yes for that key.
+    statement: The onex CLI shows where each provider is, and sends a key to the cloud only after a yes for that key.
     acceptance:
       - id: AC3
         statement: "AC3: Given no answer, Esc, no, no terminal, a signed-out onex, a cloud key of another environment, or only my own models, then no request leaves. -- falsifier: uv run pytest tests/nodes/node_cloud_provider_sync_effect/test_models_cloud_add.py -q --no-cov -m \"not kafka\" -k \"test_anything_but_a_yes_sends_nothing or test_ctrl_c_sends_nothing or test_without_a_terminal_only_the_flag_is_a_yes or test_no_request_leaves_when_cloud_work_cannot_start or test_without_the_accounts_name_there_is_no_question\""

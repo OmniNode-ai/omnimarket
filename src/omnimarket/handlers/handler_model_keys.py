@@ -594,14 +594,12 @@ def store_key(
         raise ModelKeyRefusedError(str(refusal)) from None
     if receipt:
         echo(f"Stored {secret_ref} in {store.db_path} (owner-only).")
-    if provider is not None and catalog.is_keyed(provider, PROVIDERS):
+    if (new := result.untested) is not None and catalog.is_keyed(new, PROVIDERS):
         # OMN-21259: a new key starts untested; the old key's failed test
         # must not keep it out of routing.
-        model_handler().handle(
-            ModelModelSetupRequest(operation="forget", provider=provider)
-        )
+        model_handler().handle(ModelModelSetupRequest(operation="forget", provider=new))
     route_ref = result.route_ref
-    if receipt and provider is not None and route_ref is not None:
+    if receipt and route_ref is not None:
         details = [
             f"plan: {plan}" if plan is not None else None,
             f"model: {model}" if model is not None else None,

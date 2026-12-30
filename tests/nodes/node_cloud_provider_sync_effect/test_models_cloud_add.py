@@ -26,7 +26,9 @@ A16 Ctrl-C after the key left reads as "not sent"
 A17 an answer with a problem is told as no answer, or as a sure no
 A18 after an end that nobody knows, the next question says nothing about it
 A19 a key that was never tested, or whose recorded test was of an earlier key, goes to the cloud;
-    also when only its value was replaced, under the same reference
+    also when only its value was replaced, under the same reference: while the test of the old
+    key was running, or after a test whose time does not lie before the change, because the
+    clock was set back or both fall in one second
 A20 with ``--yes`` onex tells the person to look first, and sends at once
 """
 
@@ -599,14 +601,16 @@ def _of_an_earlier_key(computer: Computer) -> None:
     computer.record_test("gemini", "passed", datetime.now(UTC) - timedelta(hours=1))
 
 
-def _set_again(computer: Computer, value: str) -> None:
+def _set_again(
+    computer: Computer, value: str, tested: timedelta = -timedelta(minutes=30)
+) -> None:
     """Gemini's key, saved an hour ago and tested since, is set again by its reference."""
     computer.keep_key("gemini", "g", key=PLANTED)
     with sqlite3.connect(LocalByokCredentialStore().db_path) as store:
         store.execute(
             f"UPDATE {LOCAL_CREDENTIAL_TABLE} SET registered_at = datetime('now', '-1 hour')"
         )
-    computer.record_test("gemini", "passed", datetime.now(UTC) - timedelta(minutes=30))
+    computer.record_test("gemini", "passed", datetime.now(UTC) + tested)
     ref = resolve_local_byok_credential_ref("gemini")
     assert ref is not None
     done = CliRunner().invoke(secret_group, ["set", ref, "--force"], input=value)
@@ -617,12 +621,31 @@ def _replaced_in_place(computer: Computer) -> None:
     _set_again(computer, "another-made-up-key")
 
 
+def _replaced_after_the_clock_was_set_back(computer: Computer) -> None:
+    _set_again(computer, "another-made-up-key", timedelta(hours=1))
+
+
+def _replaced_while_the_old_key_was_tested(computer: Computer) -> None:
+    """A test is recorded when it ends, with the time at which it began."""
+    began = datetime.now(UTC) - timedelta(seconds=20)
+    _set_again(computer, "another-made-up-key")
+    computer.record_test("gemini", "passed", began)
+
+
 def _throttled(computer: Computer) -> None:
     computer.keep_key("gemini", "g", test="throttled")
 
 
 @pytest.mark.parametrize(
-    "before", [_never, _of_an_earlier_key, _replaced_in_place, _throttled]
+    "before",
+    [
+        _never,
+        _of_an_earlier_key,
+        _replaced_in_place,
+        _replaced_after_the_clock_was_set_back,
+        _replaced_while_the_old_key_was_tested,
+        _throttled,
+    ],
 )
 @pytest.mark.parametrize("flag", [(), ("--yes",)])
 def test_a_key_without_a_passed_test_is_not_offered(
