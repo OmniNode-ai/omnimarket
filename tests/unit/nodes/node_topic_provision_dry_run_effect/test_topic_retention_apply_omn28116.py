@@ -42,10 +42,9 @@ from omnimarket.nodes.node_topic_provision_dry_run_effect.models.model_topic_pro
 
 pytestmark = pytest.mark.unit
 
-# The topic the declaration is for, and the size the lab broker was set to by hand.
 CAPTURE_TOPIC = "onex.cmd.omniintelligence.content-captured.v1"
-CAPTURE_BYTES = 4 * 1024**3
 ONE_GIB = 1024**3
+CAPTURE_BYTES = 16 * ONE_GIB
 OTHER_TOPIC = "onex.evt.omnimarket.retention-fixture.v1"
 DYNAMIC_TOPIC = 1
 STATIC_BROKER = 4
@@ -189,7 +188,7 @@ async def test_a_size_already_set_by_hand_is_read_and_not_written() -> None:
     assert (row.broker_bytes, row.action) == (CAPTURE_BYTES, "unchanged")
 
 
-@pytest.mark.parametrize("held", [str(8 * ONE_GIB), "-1"])
+@pytest.mark.parametrize("held", [str(CAPTURE_BYTES + 1), "-1"])
 async def test_a_larger_or_unlimited_broker_size_is_never_lowered(held: str) -> None:
     broker = FakeBroker({CAPTURE_TOPIC: {"retention.bytes": held}})
 
@@ -200,9 +199,20 @@ async def test_a_larger_or_unlimited_broker_size_is_never_lowered(held: str) -> 
 
 
 async def test_the_other_overrides_of_the_topic_survive_the_write() -> None:
-    broker = FakeBroker({CAPTURE_TOPIC: {"retention.ms": "172800000"}})
+    broker = FakeBroker(
+        {
+            CAPTURE_TOPIC: {
+                "retention.bytes": str(4 * ONE_GIB),
+                "retention.ms": "172800000",
+            }
+        }
+    )
 
-    await _apply(broker)
+    result = await _apply(broker)
+
+    [row] = result.retention
+    assert (row.broker_bytes, row.action) == (4 * ONE_GIB, "raised")
+    assert broker.altered == [CAPTURE_TOPIC]
 
     # segment.bytes comes from the broker's static settings, not from the topic: it stays unpinned.
     assert broker.topics[CAPTURE_TOPIC] == {
