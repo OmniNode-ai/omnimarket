@@ -15,8 +15,8 @@ summary: A model that the provider answered "not found" for ended a customer's t
   one of the known sentences for a bad key, as Google sends one with HTTP 400. A number such as "401" or the word "key" somewhere in
   the text does not count. An error inside a 200 answer whose code is an HTTP status follows the same rules, by its code and its sentence,
   not by its error type. The key that was sent is cut out of what the server said, in whatever field of an error it stands, when it has
-  8 or more characters. That holds for the final reason, the log and the record of the limits. In the cloud a key that the server
-  sends as a number, writes with JSON escapes or puts outside the body is not cut out yet, which is a known limit. A house model that is
+  8 or more characters. That holds for the final reason, the log and the record of the limits. So does a key that the server
+  sends as a number, writes with JSON escapes or puts outside the body, in the cloud and on the user's own computer. A house model that is
   not offered, in one of the ways above, is now handled like one that answers 404. The cloud and the user's own computer walk the same list, with the
   same reasons, but not in the same order. The cloud goes through the whole list first and then asks the busy models
   again, unless a saved limit holds them back. The user's own computer asks a busy model again before it goes on. So when several models

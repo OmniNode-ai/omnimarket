@@ -780,10 +780,13 @@ def _provider_http_error_message(
     # capacity refusal lasts, and this message is the only thing the
     # orchestrator receives, so the header rides in it (before the body, whose
     # text is free-form).
-    retry_after = (response.headers.get("retry-after") or "").strip()
+    # OMN-28736: a server can repeat the key in a header or in the words of the status.
+    retry_after = scrub_secrets(response.headers.get("retry-after") or "", secrets)
+    retry_after = retry_after.strip()
     retry_part = f"retry_after={retry_after}; " if retry_after else ""
     return (
-        f"provider HTTP {response.status_code} {response.reason_phrase} "
+        f"provider HTTP {response.status_code} "
+        f"{scrub_secrets(response.reason_phrase, secrets)} "
         f"for {response.request.url}; {retry_part}response_body={body}"
     )
 
@@ -1275,7 +1278,8 @@ class HandlerInferenceIntent:
         # not name, and ``None`` ("no evidence") never refuses the call. A keyless
         # local server is checked as before.
         served_ids: frozenset[str] | None = None
-        if not secrets_from_headers(headers):
+        sent_keys = secrets_from_headers(headers)
+        if not sent_keys:
             served_ids = transport.get_served_model_ids(base_url, extra_headers=headers)
         if served_ids is not None and intent.model not in served_ids:
             served_ids = (
@@ -1380,7 +1384,12 @@ class HandlerInferenceIntent:
                 resolved_timeout=timeout,
                 ceiling_seconds=ceiling_seconds,
             ) from exc
-        except httpx.TimeoutException as exc:
+        except httpx.TransportError as exc:
+            # OMN-28736: httpx can name the key, as in "Illegal header value".
+            said = scrub_secrets(str(exc), sent_keys)
+            if not isinstance(exc, httpx.TimeoutException):
+                raise type(exc)(said) from None
+            exc.args = (said,)
             raise _inference_timeout_error(
                 intent,
                 exc,
@@ -1397,7 +1406,7 @@ class HandlerInferenceIntent:
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
-            sent_keys = secrets_from_headers(headers)
+            exc.args = (scrub_secrets(str(exc), sent_keys),)
             refusal = failure_class_for_status(
                 exc.response.status_code, exc.response.text
             )
@@ -1463,7 +1472,7 @@ class HandlerInferenceIntent:
         if provider_error is not None:
             raise InferenceUsageError(
                 # OMN-28736: a server can repeat the key, whatever form it has.
-                provider_error.as_error_message(secrets_from_headers(headers)),
+                provider_error.as_error_message(sent_keys),
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,

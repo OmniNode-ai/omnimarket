@@ -567,7 +567,7 @@ def test_a_body_without_the_key_stays_as_the_provider_sent_it() -> None:
         }
     }
 
-    cut = effect.cut_sent_keys(body, (UNKNOWN_FORM,))
+    cut = effect.SENT_KEY_REMOVAL.cut(body, (UNKNOWN_FORM,))
     assert repr(cut) == repr(body)
 
 

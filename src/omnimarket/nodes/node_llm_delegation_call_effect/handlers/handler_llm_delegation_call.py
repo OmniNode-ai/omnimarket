@@ -26,9 +26,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import re
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -59,7 +58,6 @@ from omnimarket.handlers.model_catalog import (
     models_dev_provider_id,
     runtime_catalog_entry,
 )
-from omnimarket.handlers.provider_secret_scrubbing import masked_forms_of
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -165,6 +163,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegatio
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
     provider_reported_cost,
+)
+from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
+    SENT_KEY_REMOVAL,
 )
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
@@ -682,38 +683,6 @@ def _is_transient_model_failure(result: ModelLlmDelegationCallResult) -> bool:
     ).startswith(IN_BODY_ERROR_MESSAGE_PREFIX)
 
 
-def _written_forms_of(secret: str) -> re.Pattern[str]:
-    """The key as it is, or as a JSON text writes it: ``\\/`` or ``\\u002B`` (OMN-28736)."""
-    return re.compile(
-        "".join(
-            sign
-            if sign.isalnum()
-            else rf"(?:\\?{re.escape(sign)}|(?i:\\u{ord(sign):04x}))"
-            for sign in secret
-        )
-    )
-
-
-def cut_sent_keys(value: Any, secrets: tuple[str, ...]) -> Any:
-    """``value``, a text or a whole JSON body, without the keys the call was made with.
-
-    Every other word stays as it is, so a rule that reads the words still sees the same
-    ones. A number is a text here only when it holds a key (OMN-28736).
-    """
-    if isinstance(value, Mapping):
-        return {
-            cut_sent_keys(name, secrets): cut_sent_keys(inner, secrets)
-            for name, inner in value.items()
-        }
-    if isinstance(value, list):
-        return [cut_sent_keys(inner, secrets) for inner in value]
-    text = str(value)
-    for secret in sorted(secrets, key=len, reverse=True):
-        text = _written_forms_of(secret).sub("[redacted]", text)
-        text = masked_forms_of(secret).sub("[redacted]", text)
-    return value if text == str(value) else text
-
-
 class HandlerLlmDelegationCall:
     """Executes a single LLM API call and returns a typed result with cost telemetry.
 
@@ -775,13 +744,13 @@ class HandlerLlmDelegationCall:
                     endpoint_url=endpoint_url,
                     api_key_ref=request.secret_ref,
                     model_name=request.model_id,
-                    error_message=cut_sent_keys(error_message, sent_keys),
+                    error_message=SENT_KEY_REMOVAL.cut(error_message, sent_keys),
                     observed_at=now,
                     latency_ms=latency_ms,
                     source=EnumProviderQuotaSource.INPROCESS_EFFECT,
                     correlation_id=correlation,
                     http_status=http_status,
-                    body=cut_sent_keys(body, sent_keys),
+                    body=SENT_KEY_REMOVAL.cut(body, sent_keys),
                     headers=headers,
                 )
         except Exception as exc:
@@ -1506,9 +1475,7 @@ class HandlerLlmDelegationCall:
             # scrubbed out of whatever the provider says back.
             sent_keys = secrets_from_headers(outbound_headers)
             status_text = (
-                scrub_secrets(cut_sent_keys(raw_text, sent_keys), sent_keys)
-                if isinstance(raw_text, str)
-                else ""
+                scrub_secrets(raw_text, sent_keys) if isinstance(raw_text, str) else ""
             )
             # OMN-20157: the body is read too, so a 402, a billing refusal on a
             # 400/403, Google's 400 "API key not valid" and a 404 model-not-found
@@ -1533,7 +1500,7 @@ class HandlerLlmDelegationCall:
             detail = response_text.strip() if isinstance(response_text, str) else ""
             # OMN-28736: the words of the status and a redirect's address are the
             # server's too.
-            error_message = cut_sent_keys(str(exc), sent_keys)
+            error_message = SENT_KEY_REMOVAL.cut(str(exc), sent_keys)
             if detail:
                 error_message = f"{error_message} | provider response: {detail[:2000]}"
             # OMN-16891: a 429 is not one failure class. Classify it against the
@@ -1648,7 +1615,9 @@ class HandlerLlmDelegationCall:
             # are typed above (TimeoutException is a TransportError), so this
             # is the endpoint-gone case: retryable, same class as an outage.
             sent_keys = secrets_from_headers(outbound_headers)
-            error_message = cut_sent_keys(str(exc), sent_keys) or type(exc).__name__
+            error_message = (
+                SENT_KEY_REMOVAL.cut(str(exc), sent_keys) or type(exc).__name__
+            )
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
@@ -1677,7 +1646,7 @@ class HandlerLlmDelegationCall:
             )
         except Exception as exc:
             sent_keys = secrets_from_headers(outbound_headers)
-            error_message = cut_sent_keys(str(exc), sent_keys)
+            error_message = SENT_KEY_REMOVAL.cut(str(exc), sent_keys)
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
@@ -1703,9 +1672,7 @@ class HandlerLlmDelegationCall:
         # conflated (live: correlation c1838c39, 2026-09-12T19:11:59Z).
         # OMN-28736: a server can repeat the key, whatever form it has.
         sent_keys = secrets_from_headers(outbound_headers)
-        provider_error = provider_error_from_body(
-            cut_sent_keys({"error": response_json.get("error")}, sent_keys)
-        )
+        provider_error = provider_error_from_body(response_json)
         if provider_error is not None:
             error_text = provider_error.as_error_message(sent_keys)
             # OMN-20154: an aggregator's in-body refusal is a provider call
