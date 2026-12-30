@@ -578,3 +578,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k generated_check_id_is_its_own
         cwd: .
+  - id: dod-omn28423-check-id-refusal-order
+    description: >-
+      A proposed check id that is taken refuses the run also when its tries without progress are used up, and a
+      stored open run that fits two neighbouring refusals is told the first of them.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC23]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_check_id_identity.py -q --no-cov -n 0 -p no:randomly -k 'asked_before_the_limit_of_tries or stored_refusals_keep_their_order or stored_clash_is_told or refused_before_an_unread_row'
+        cwd: .

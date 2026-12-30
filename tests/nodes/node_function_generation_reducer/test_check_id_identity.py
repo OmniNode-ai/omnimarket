@@ -4,10 +4,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 from xml.etree import ElementTree
 
 import pytest
@@ -22,6 +23,7 @@ from omnimarket.models.function_generation import (
     EnumRunOutcome,
     ModelArgument,
     ModelDoneCheck,
+    ModelGenerationReduceOutput,
     ModelGenerationState,
     ModelTestRunRequest,
     ModelTypedValue,
@@ -50,9 +52,14 @@ from tests.nodes.node_function_generation_reducer.test_function_loop import (
     _HELPER_NO_INT,
     Run,
     _cart_data,
+    _fold,
     _in_place,
+    _old_message,
+    _row,
     _tick,
+    judged,
     proofs,
+    start,
 )
 
 _NEW_ID = re.compile(r"gen_at_line_total_part_ten__[0-9a-f]{16}")
@@ -462,3 +469,160 @@ def _test_request(
         test_source=test,
         check_ids=(check_id,),
     )
+
+
+# The limit of tries is asked only after the id of the new check: a refused run names its cause.
+
+_HELPER_BLAMED = '["helper","discounted",1,"",{"amount":"200","percent":"10"}]'
+
+
+def _second_blame(max_tries: int, data: Any) -> tuple[Run, ModelGenerationReduceOutput]:
+    """line_total is repaired, the part then passes nothing, and ``discounted`` is blamed."""
+    run, tasks = start(max_tries, data=data)
+    for name in ("line_total", "discounted"):
+        judged(
+            run, tasks[name], _HELPER_NO_INT if name == "line_total" else RIGHT[name]
+        )
+    out = judged(run, tasks["cart_total"], RIGHT["cart_total"])
+    (part,) = run.tests(out)
+    (baseline,) = run.tests(run.feed(run_tests(part)))
+    asked = run.feed(run_tests(baseline))
+    out = judged(run, run.tasks(asked)["line_total"], RIGHT["line_total"])
+    (part,) = run.tests(out)
+    assert part.level is EnumGenerationLevel.PART
+    # The repair reopened the part, so no check passes there now and none passing is no progress.
+    failed = verdict(part, ("part_ten", "part_two"))
+    results = tuple(
+        r
+        if r.check_id != "part_ten"
+        else r.model_copy(update={"detail": _HELPER_BLAMED})
+        for r in failed.results
+    )
+    return run, run.feed(failed.model_copy(update={"results": results}))
+
+
+def _the_second_id() -> str:
+    """With tries left the same verdict sends the new check of ``discounted``."""
+    run, out = _second_blame(3, _data())
+    (baseline,) = run.tests(out)
+    (new,) = (
+        c for c in baseline.check_ids if c.startswith("gen_at_discounted_part_ten__")
+    )
+    return new
+
+
+@pytest.mark.parametrize("taken", [True, False], ids=["id_taken", "id_usable"])
+def test_generated_check_id_is_its_own_and_is_asked_before_the_limit_of_tries(
+    taken: bool,
+) -> None:
+    new = _the_second_id()
+    data = _data()
+    if taken:
+        data["parts"][0]["functions"][0]["done"][0]["id"] = new
+    run, out = _second_blame(1, data)
+    (end,) = run.ended()
+    assert run.state is not None
+    assert run.state.gates["part:pricing"].tries == 1
+    assert not run.tests(out)
+    if taken:
+        assert end.outcome is EnumRunOutcome.REFUSED
+        assert end.test == new
+        assert f"check id {new!r} does not name one check" in end.error
+    else:
+        assert end.outcome is EnumRunOutcome.STUCK
+        assert (end.function, end.test) == ("discounted", "part_ten")
+
+
+# The refusals of a stored open run, in the order the code has them. Each case holds one stored run that
+# fits two neighbouring refusals and says which one its reader is told.
+
+_OTHER_RUN = "another run"
+
+
+def _stored_run(changes: dict[str, Any], *, clash: bool) -> tuple[Run, dict[str, Any]]:
+    run = _admitted()
+    assert run.state is not None
+    row = _row(run.state)
+    row["job_key"] = run.state.run_id.hex[:24]
+    stored = row["run"]
+    if clash:
+        second = _declared(run, "line_two").model_copy(update={"requirements": (2,)})
+        stored["added_checks"] = {"line_total": [second.model_dump(mode="json")]}
+    stored.update(changes)
+    return run, row
+
+
+def _admission(run: Run, kind: str) -> Any:
+    """The run command again, with another contract or with another run id under the same key."""
+    assert run.state is not None
+    message = _old_message("start", run.state)
+    if kind == _OTHER_RUN:
+        other = UUID(run.state.run_id.hex[:24] + "f" * 8)
+        assert other != run.state.run_id
+        changed: dict[str, object] = {"correlation_id": other}
+    else:
+        changed = {"contract": request_for(_data("renamed")).contract}
+    return message.model_copy(
+        update={"request": message.request.model_copy(update=changed)}
+    )
+
+
+@pytest.mark.parametrize(
+    ("changes", "clash", "said"),
+    [
+        # Readable rows: version, digest, phase, check ids.
+        ({"state_version": None}, False, "carries no version"),
+        ({"state_version": 1, "contract_hash": "0" * 64}, False, "has version 1"),
+        ({"contract_hash": "0" * 64, "phase": None}, False, "contract digest"),
+        ({"phase": "closed"}, True, "phase does not fit"),
+        # Rows this code cannot read ("lease" is a field it does not know).
+        ({"state_version": None, "lease": "x"}, False, "carries no version"),
+        ({"state_version": 3, "phase": "frozen"}, False, "has version 3"),
+        ({"phase": "frozen", "lease": "x"}, False, "phase 'frozen' is not known"),
+    ],
+    ids=[
+        "none_before_other_version",
+        "version_before_digest",
+        "digest_before_phase",
+        "phase_before_check_id",
+        "unread_none_before_other_version",
+        "unread_version_before_phase",
+        "unread_phase_before_the_rest",
+    ],
+)
+def test_generated_check_id_is_its_own_and_the_stored_refusals_keep_their_order(
+    changes: dict[str, Any], clash: bool, said: str
+) -> None:
+    run, row = _stored_run(changes, clash=clash)
+    assert run.state is not None
+    reduced, staged = _fold(json.dumps(row), _old_message("tick", run.state))
+    (end,) = reduced.emissions
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert said in end.error
+    assert staged is not None
+    assert staged.state == "COMPLETED"
+
+
+def test_generated_check_id_is_its_own_and_a_stored_clash_is_told_before_the_command() -> (
+    None
+):
+    run, row = _stored_run({}, clash=True)
+    reduced, staged = _fold(json.dumps(row), _admission(run, "another contract"))
+    (end,) = reduced.emissions
+    assert "check id 'line_two' does not name one check" in end.error
+    assert staged is not None
+    assert staged.state == "COMPLETED"
+
+
+def test_generated_check_id_is_its_own_and_another_run_is_refused_before_an_unread_row() -> (
+    None
+):
+    run, row = _stored_run({"state_version": None, "lease": "x"}, clash=False)
+    assert run.state is not None
+    reduced, staged = _fold(json.dumps(row), _admission(run, _OTHER_RUN))
+    (end,) = reduced.emissions
+    assert end.error == (
+        f"the key of this run id is held by another run, {run.state.run_id}"
+    )
+    assert end.run_id != run.state.run_id
+    assert staged is None
