@@ -335,6 +335,7 @@ def test_the_example_overlay_loads_and_a_missing_or_extra_key_is_refused() -> No
                 "handoff_refusal_unanswered",
                 "hygiene_last_run_stale",
                 "delegation_queue_wait",
+                "ups_batteries",
                 "verdict_record",
                 "condition_schedules",
             )

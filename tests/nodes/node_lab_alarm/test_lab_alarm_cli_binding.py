@@ -53,6 +53,7 @@ _OPERATIONS = {
     "house_route_drift",
     "idle_runner_waiting_job",
     "delegation_queue_wait",
+    "ups_batteries",
 }
 _BOOT_INJECTABLE = {"event_bus", "container", "ownership_query"}
 
