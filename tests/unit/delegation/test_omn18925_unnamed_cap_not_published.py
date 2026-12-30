@@ -20,6 +20,7 @@ from uuid import uuid4
 import pytest
 from omnibase_core.container import ModelONEXContainer
 from omnibase_core.models.delegation.wire import ModelRoutingIntent
+from pydantic import ValidationError
 
 from omnimarket.handlers.routing.delegation_limits import output_timeout_ms
 from omnimarket.models.delegation.wire.model_delegation_request import (
@@ -49,6 +50,9 @@ from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decis
 )
 from omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator import (
     _declared,
+)
+from omnimarket.nodes.node_function_generation_orchestrator.models.model_published_events import (
+    DelegationRequest,
 )
 
 pytestmark = [
@@ -113,6 +117,29 @@ def test_a_generation_request_keeps_a_limit_that_is_not_the_default() -> None:
 
     assert payload["max_tokens"] == 3000
     assert _provider_limit(payload) == 3000
+
+
+def _published_class(**named: Any) -> DelegationRequest:
+    return DelegationRequest(
+        prompt="Write the function.",
+        task_type="code_generation",
+        correlation_id=uuid4(),
+        emitted_at=datetime.now(UTC),
+        **named,
+    )
+
+
+def test_the_published_class_built_with_no_limit_reads_as_the_default() -> None:
+    built = _published_class()
+
+    assert built.max_tokens == DELEGATION_DEFAULT_MAX_TOKENS
+    assert "max_tokens" not in json.loads(built.model_dump_json())
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_the_published_class_refuses_a_limit_that_is_not_positive(limit: int) -> None:
+    with pytest.raises(ValidationError, match="max_tokens"):
+        _published_class(max_tokens=limit)
 
 
 @pytest.mark.parametrize(

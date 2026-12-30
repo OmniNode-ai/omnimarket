@@ -470,7 +470,8 @@ async def test_the_orchestrator_events_reach_their_topics_with_every_field(
         sent = source.model_dump(mode="json")
         if shared is ModelDelegationRequest:
             # Generation names no output limit, so the default is left off (OMN-18925).
-            assert sent.pop("max_tokens") == DELEGATION_DEFAULT_MAX_TOKENS
+            unsent_cap = sent.pop("max_tokens")
+            assert unsent_cap == DELEGATION_DEFAULT_MAX_TOKENS
         assert published.model_dump(mode="json") == sent
         (event,) = [e for e in returned if isinstance(e, shared)]
         if shared is ModelGenerationEnded:
