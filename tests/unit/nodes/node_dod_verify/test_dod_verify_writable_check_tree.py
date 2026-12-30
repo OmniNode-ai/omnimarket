@@ -2,16 +2,18 @@
 # SPDX-License-Identifier: MIT
 """OMN-25856 AC30: a command check over a read-only tree runs in a writable copy.
 
-Real git repositories with their write bits removed stand in for the verifier's
-read-only mounts, and every command runs in a real shell.
+Real git repositories with their write bits removed, reported as read-only mounts,
+stand in for the verifier's mounted trees. Every command runs in a real shell.
 """
 
 from __future__ import annotations
 
+import os
 import stat
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -59,7 +61,11 @@ def _paths(tree: Path) -> Iterator[Path]:
     )
 
 
+_MOUNTED: set[Path] = set()
+
+
 def _mount_read_only(tree: Path) -> None:
+    _MOUNTED.add(tree.resolve())
     for path in _paths(tree):
         path.chmod(path.stat().st_mode & ~_WRITE_BITS)
 
@@ -76,6 +82,16 @@ def _environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[No
         "CONTRACT_REPO_DIR",
     ):
         monkeypatch.delenv(name, raising=False)
+    _MOUNTED.clear()
+    real_statvfs = os.statvfs
+
+    def statvfs(path: str) -> object:
+        resolved = Path(path).resolve()
+        if any(resolved.is_relative_to(tree) for tree in _MOUNTED):
+            return SimpleNamespace(f_flag=os.ST_RDONLY)
+        return real_statvfs(path)
+
+    monkeypatch.setattr(os, "statvfs", statvfs)
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
@@ -352,3 +368,55 @@ def test_the_contract_folder_variable_points_into_the_copy(tmp_path: Path) -> No
         Path(copied.copy_root) / "contracts"
     )
     assert HandlerCheckTree.relocate(copied, str(tmp_path)) == str(tmp_path)
+
+
+def test_a_read_only_folder_on_a_writable_mount_is_left_as_it_is(
+    tmp_path: Path,
+) -> None:
+    """A scratch tree made read-only by file mode is not a mounted tree."""
+    _origin, _stale, fresh = _make_origin_and_clones(tmp_path)
+    for path in _paths(fresh):
+        path.chmod(path.stat().st_mode & ~_WRITE_BITS)
+
+    tree = _handle(tmp_path, fresh)
+
+    assert tree.run_cwd == str(fresh)
+    assert tree.copy_root is None
+
+
+def test_a_sibling_the_command_names_is_copied_beside_the_tree(
+    tmp_path: Path,
+) -> None:
+    _origin, stale, fresh = _make_origin_and_clones(tmp_path)
+    _git(stale, "pull", "--ff-only")
+    _mount_read_only(fresh)
+    _mount_read_only(stale)
+    ran_in = tmp_path / "ran_in"
+    command = (
+        "test ! -e ../absent && test -f ../stale/proof.txt && "
+        f"touch ../stale/written && pwd -P > {ran_in}"
+    )
+
+    result = EvidenceCollector()._check_evidence_item(_item(fresh, command), "OMN-1")
+
+    assert result.status is EnumEvidenceCheckStatus.VERIFIED, result.message
+    assert not (stale / "written").exists()
+    assert not Path(ran_in.read_text().strip()).parent.exists()
+
+
+def test_a_named_sibling_off_its_default_branch_is_refused(tmp_path: Path) -> None:
+    _origin, stale, fresh = _make_origin_and_clones(tmp_path)
+    _git(stale, "checkout", "-b", "main")
+    _mount_read_only(fresh)
+    _mount_read_only(stale)
+
+    result = EvidenceCollector()._check_evidence_item(
+        _item(fresh, "test -f ../stale/marker.txt"), "OMN-1"
+    )
+
+    assert (
+        result.unverifiable_cause
+        is EnumEvidenceUnverifiableCause.PRODUCT_CLONE_OFF_DEFAULT_BRANCH
+    ), result.message
+    assert str(stale) in (result.message or "")
+    assert _copies(tmp_path) == []

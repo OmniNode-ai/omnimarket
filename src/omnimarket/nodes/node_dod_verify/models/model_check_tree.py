@@ -13,6 +13,8 @@ class ModelCheckTreeRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     run_cwd: str | None
+    #: The command, read for the sibling trees it reaches as ``../<name>``.
+    command: str = ""
     run_token: str = Field(min_length=1)
     scratch_root: str = Field(min_length=1)
 

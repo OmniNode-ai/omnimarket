@@ -7294,10 +7294,11 @@ class EvidenceCollector:
         )
         if cwd_err is not None:
             return False, cwd_err
-        # OMN-25856: a read-only tree is run as a writable copy of its HEAD.
+        # OMN-25856: a tree on a read-only mount is run as a writable copy of its HEAD.
         tree = _CHECK_TREE.handle(
             ModelCheckTreeRequest(
                 run_cwd=run_cwd,
+                command=cmd_str,
                 run_token=self._hermetic_run_token,
                 scratch_root=tempfile.gettempdir(),
             ),

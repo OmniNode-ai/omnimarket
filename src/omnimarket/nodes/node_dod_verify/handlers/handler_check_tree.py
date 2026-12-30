@@ -8,8 +8,8 @@ writes into its repository is judged on the product. Such a tree is refused by
 name when its HEAD is not on the repository's default branch: freshness compares
 HEAD with the tree's own upstream or pin, so it cannot see that.
 
-A writable tree is run in as it stands: a pull request head in a hosted run and a
-lane's worktree are what those runs are asked to judge.
+A tree on a writable mount is run in as it stands: a pull request head in a hosted
+run and a lane's worktree are what those runs are asked to judge.
 
 Git runs through the runner the caller passes, under the caller's time bound.
 """
@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
 logger = logging.getLogger(__name__)
 
 CHECK_TREE_OFF_DEFAULT_MARKER = "PRODUCT_CLONE_OFF_DEFAULT_BRANCH:"
+_SIBLING_REFERENCE = re.compile(r"\.\./([A-Za-z0-9_][\w.-]*)")
 CHECK_TREE_COPY_FAILED_MARKER = "CHECK_TREE_COPY_FAILED:"
 
 #: ``run(repo_dir, *git_args)``; item 0 of the answer is the exit code, item 1 stdout.
@@ -51,14 +53,51 @@ class HandlerCheckTree:
         materialise: Callable[..., bool],
     ) -> ModelCheckTree:
         as_it_stands = ModelCheckTree(run_cwd=request.run_cwd)
-        if request.run_cwd is None:
+        # Read the mount first: on a writable one no git command is run at all.
+        if request.run_cwd is None or not self._mounted_read_only(request.run_cwd):
             return as_it_stands
         cwd = Path(request.run_cwd)
         root = self._read(run_git, cwd, "rev-parse", "--show-toplevel")
-        if not root or os.access(root, os.W_OK):
+        if not root:
             return as_it_stands
 
         source = Path(root)
+        holder = Path(request.scratch_root) / f"dod-verify-tree-{request.run_token}"
+        # The same path for every check of one tree in one run, so a locked
+        # environment built for it is built once.
+        copy = holder / hashlib.sha256(root.encode()).hexdigest()[:12] / source.name
+        refusal = self._copy(run_git, materialise, source, copy)
+        # A sibling the command reaches by a relative path is copied beside it.
+        named = set(_SIBLING_REFERENCE.findall(request.command)) - {source.name}
+        for sibling in (source.parent / name for name in sorted(named)):
+            if refusal is None and str(sibling) == self._read(
+                run_git, sibling, "rev-parse", "--show-toplevel"
+            ):
+                refusal = self._copy(
+                    run_git, materialise, sibling, copy.parent / sibling.name
+                )
+        if refusal is not None:
+            return ModelCheckTree(
+                run_cwd=request.run_cwd,
+                source_root=root,
+                remove_dir=str(holder),
+                refusal=refusal,
+            )
+        return ModelCheckTree(
+            run_cwd=str(copy / cwd.resolve().relative_to(source.resolve())),
+            source_root=root,
+            copy_root=str(copy),
+            remove_dir=str(holder),
+        )
+
+    def _copy(
+        self,
+        run_git: GitRunner,
+        materialise: Callable[..., bool],
+        source: Path,
+        copy: Path,
+    ) -> str | None:
+        """Clone ``source`` at its HEAD into ``copy``; a refusal when it may not."""
         head = self._read(run_git, source, "rev-parse", "HEAD")
         default = self._read(
             run_git,
@@ -84,22 +123,13 @@ class HandlerCheckTree:
             == 0
         )
         if not on_default:
-            return ModelCheckTree(
-                run_cwd=request.run_cwd,
-                source_root=root,
-                refusal=(
-                    f"{CHECK_TREE_OFF_DEFAULT_MARKER} {root} has HEAD "
-                    f"{head or '<unresolved>'} on {branch or 'no branch'}, which is "
-                    "not on its default branch "
-                    f"{default or '<unreadable>'}. The command was NOT executed. "
-                    "Put that tree on its default branch."
-                ),
+            return (
+                f"{CHECK_TREE_OFF_DEFAULT_MARKER} {source} has HEAD "
+                f"{head or '<unresolved>'} on {branch or 'no branch'}, which is "
+                f"not on its default branch {default or '<unreadable>'}. The "
+                "command was NOT executed. Put that tree on its default branch."
             )
 
-        holder = Path(request.scratch_root) / f"dod-verify-tree-{request.run_token}"
-        # The same path for every check of one tree in one run, so a locked
-        # environment built for it is built once.
-        copy = holder / hashlib.sha256(root.encode()).hexdigest()[:12] / source.name
         url = self._read(run_git, source, "config", "--get", "remote.origin.url")
         checkout = ("--force", "-B", branch, head) if branch else ("--detach", head)
         # The clone's own origin refs are the source's local branches; the
@@ -110,7 +140,7 @@ class HandlerCheckTree:
                 "--quiet",
                 "--prune",
                 "--no-tags",
-                root,
+                str(source),
                 "+refs/remotes/origin/*:refs/remotes/origin/*",
             ),
             (
@@ -121,26 +151,24 @@ class HandlerCheckTree:
         ]
         if url:
             refresh.append(("remote", "set-url", "origin", url))
-        made = materialise(run_git, source, copy, *checkout) and all(
-            run_git(copy, *args)[0] == 0 for args in refresh
-        )
-        if not made:
-            return ModelCheckTree(
-                run_cwd=request.run_cwd,
-                source_root=root,
-                remove_dir=str(holder),
-                refusal=(
-                    f"{CHECK_TREE_COPY_FAILED_MARKER} no writable copy of {root} at "
-                    f"{head} could be made. The command was NOT executed."
-                ),
+        if not (
+            materialise(run_git, source, copy, *checkout)
+            and all(run_git(copy, *args)[0] == 0 for args in refresh)
+        ):
+            return (
+                f"{CHECK_TREE_COPY_FAILED_MARKER} no writable copy of {source} at "
+                f"{head} could be made. The command was NOT executed."
             )
-        logger.info("check tree: %s copied from %s at %s", copy, root, head)
-        return ModelCheckTree(
-            run_cwd=str(copy / cwd.resolve().relative_to(source.resolve())),
-            source_root=root,
-            copy_root=str(copy),
-            remove_dir=str(holder),
-        )
+        logger.info("check tree: %s copied from %s at %s", copy, source, head)
+        return None
+
+    @staticmethod
+    def _mounted_read_only(path: str) -> bool:
+        """True when ``path`` is on a read-only mount, as the verifier's trees are."""
+        try:
+            return bool(os.statvfs(path).f_flag & os.ST_RDONLY)
+        except OSError:
+            return False
 
     @staticmethod
     def relocate(tree: ModelCheckTree, path: str) -> str:
