@@ -120,7 +120,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_read
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
     BLOCKED_LANE_KEY,
-    NO_TICKET,
     AlreadyMet,
     EmptyEndings,
     LaneQueueError,
@@ -448,26 +447,19 @@ class LedgerRowBatch:
                     sys.stderr.write(f"lane-queue LEDGER-ROW-LOST {row}: {refused}\n")
 
 
+def running_holders(lanes: ModelLaneRows) -> dict[str, str]:
+    """Each ticket and pull request a running remote lane holds, with that lane, by their CLAIM rows."""
+    return HandlerQueuePlaces().running_holders(lanes.open_claims, lanes.running)
+
+
 def running_tickets(lanes: ModelLaneRows) -> frozenset[str]:
-    """The tickets the running remote lanes hold, by their CLAIM rows."""
-    return frozenset(
-        ticket
-        for claim in lanes.open_claims
-        if claim.lane in lanes.running
-        for ticket in (part.strip() for part in claim.ticket.split(","))
-        if ticket not in ("", NO_TICKET)
-    )
+    """The tickets the running remote lanes hold."""
+    return frozenset(key for key in running_holders(lanes) if "#" not in key)
 
 
 def running_prs(lanes: ModelLaneRows) -> frozenset[str]:
-    """The pull requests the running remote lanes claim, as ``<repo>#<n>``, by the ``pr=`` cells of their CLAIM rows."""
-    return frozenset(
-        pr.rpartition("/")[2]
-        for claim in lanes.open_claims
-        if claim.lane in lanes.running
-        for pr in (part.strip() for part in claim.pr.split(","))
-        if "#" in pr
-    )
+    """The pull requests the running remote lanes claim, as ``<repo>#<n>``."""
+    return frozenset(key for key in running_holders(lanes) if "#" in key)
 
 
 def already_met_row(
@@ -2343,6 +2335,7 @@ def _answer(
             on_refused=batch.refused(),
             busy_tickets=running_tickets(lanes),
             busy_prs=running_prs(lanes),
+            holders=running_holders(lanes),
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
