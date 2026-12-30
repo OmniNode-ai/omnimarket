@@ -5,9 +5,18 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import dataclass
 
 import pytest
 
+from omnimarket.github_landing.model_github_http_exchange import (
+    ModelGithubHttpRequest,
+    ModelGithubHttpResponse,
+)
+from omnimarket.models.github_landing.model_transport_error import (
+    GitHubRateLimitedError,
+    GitHubTransportError,
+)
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
     ModelGithubGatewayRequest,
@@ -111,7 +120,7 @@ def _three_pages() -> list[list[dict[str, object]]]:
     return [items[:100], items[100:200], items[200:]]
 
 
-@pytest.mark.parametrize("count", [1, 3, 205])
+@pytest.mark.parametrize("count", [1, 3, 205, 249])
 def test_commit_list_is_proven_whole(count: int) -> None:
     items = [_commit(i) for i in range(count)]
     pages = [items[i : i + 100] for i in range(0, count, 100)]
@@ -136,7 +145,7 @@ def _unknown_cases() -> dict[str, tuple[str, list[JsonExchange]]]:
     three = [_commit(i) for i in range(3)]
     small = _pull(3, head=_sha(2))
     no_message = [three[0], {"sha": _sha(1), "commit": {}}, three[2]]
-    capped = _pull(251, head=_sha(250))
+    capped = _pull(250, head=_sha(249))
     return {
         "lost_middle_page": (
             "count_mismatch",
@@ -223,6 +232,61 @@ def test_incomplete_commit_list_is_unknown(case: str) -> None:
     assert listed.unknown_reason == reason
     assert listed.commits == []
     assert "Co-Authored-By" not in result.model_dump_json()
+
+
+@dataclass
+class _PageRaisesTransport(RecordedGatewayTransport):
+    """Replays the recorded exchanges; one path gets no response and raises."""
+
+    failing_path: str = ""
+    failure: Exception | None = None
+
+    def send_sync(self, request: ModelGithubHttpRequest) -> ModelGithubHttpResponse:
+        if request.path == self.failing_path and self.failure is not None:
+            self.sent.append(request)
+            raise self.failure
+        return super().send_sync(request)
+
+
+def _read_with_a_failing_second_page(
+    failure: Exception,
+) -> tuple[ModelMergedPrResult, _PageRaisesTransport]:
+    pages = _three_pages()
+    transport = _PageRaisesTransport(
+        exchanges=_exchanges(_pull(205, head=_sha(204)), pages)[:2],
+        failing_path=_page(2),
+        failure=failure,
+    )
+    request = ModelGithubGatewayRequest(
+        operation=EnumGithubGatewayOperation.MERGED_PR,
+        repo=REPO,
+        pr_number=NUMBER,
+        include_commits=True,
+    )
+    return read_merged_pr(transport, request), transport
+
+
+def test_incomplete_commit_list_is_unknown_when_a_page_gets_no_response() -> None:
+    result, transport = _read_with_a_failing_second_page(
+        GitHubTransportError("GitHub request failed: timed out")
+    )
+
+    transport.assert_drained()
+    listed = result.commit_list
+    assert listed is not None
+    assert listed.complete is False
+    assert listed.unknown_reason == "page_unread"
+    assert (listed.expected_count, listed.read_count) == (205, 100)
+    assert listed.commits == []
+    assert "Co-Authored-By" not in result.model_dump_json()
+
+
+def test_a_rate_limit_on_a_commit_page_is_still_raised() -> None:
+    """The handler turns this into its typed rate_limited answer, not a list."""
+    refusal = GitHubRateLimitedError("quota", http_status=429)
+
+    with pytest.raises(GitHubRateLimitedError):
+        _read_with_a_failing_second_page(refusal)
 
 
 def test_plain_merged_read_is_unchanged() -> None:

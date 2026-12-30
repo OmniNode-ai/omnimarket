@@ -277,8 +277,8 @@ def _read_pr_commit_list(
     for _page in range(_MAX_PAGES):
         if page is None:
             break
-        response = transport.send_sync(page)
         try:
+            response = transport.send_sync(page)
             body = _checked(page, response)
         except GitHubRateLimitedError:
             raise
