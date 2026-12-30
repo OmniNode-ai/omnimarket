@@ -146,7 +146,10 @@ def test_the_contract_declares_the_topics_and_the_cells_table() -> None:
     contract = yaml.safe_load((_NODE / "contract.yaml").read_text())
     assert contract["event_bus"] == {
         "subscribe_topics": [_IN_TOPIC, code_job_topic("ended")],
-        "publish_topics": [_OUT_TOPIC],
+        "publish_topics": [
+            _OUT_TOPIC,
+            "onex.snapshot.projection.delegation.code-jobs.v1",
+        ],
         "dlq_topics": [_DLQ_TOPIC],
     }
     assert contract["terminal_event"] == _OUT_TOPIC
