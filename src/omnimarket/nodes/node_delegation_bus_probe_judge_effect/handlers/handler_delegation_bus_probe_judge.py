@@ -17,6 +17,7 @@ from uuid import UUID
 
 import yaml
 
+from omnimarket.handlers.routing.customer_key_terminus import declared_lane_tenant
 from omnimarket.models.delegation_bus_probe import decode_probe_issued_at
 from omnimarket.nodes.node_delegation_bus_probe_judge_effect.models import (
     ModelBoardProbeResult,
@@ -29,6 +30,17 @@ _CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
 def _rules(contract_path: Path) -> dict[str, object]:
     raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
     return dict(raw["probe_rules"])
+
+
+def _tenant_of(payload: dict[str, object]) -> str:
+    """The tenant the terminal names, else the one the trigger on this lane sends its probes as."""
+    named = str(payload.get("tenant_id") or "").strip()
+    if named:
+        return named
+    try:
+        return declared_lane_tenant()
+    except ValueError:
+        return "unknown"
 
 
 class HandlerDelegationBusProbeJudge:
@@ -76,6 +88,13 @@ class HandlerDelegationBusProbeJudge:
         if elapsed > bound_seconds:
             reasons.append("over-bound")
         outcome = "FAIL" if reasons else "PASS"
+        # OMN-28605: the alarm on repeated failures names the tenant and the reason from these two items.
+        evidence = [f"tenant_id={_tenant_of(payload)}"]
+        failure_reason = " ".join(str(payload.get("failure_reason") or "").split())
+        if reasons and failure_reason:
+            evidence.append(
+                f"failure_reason={failure_reason[: int(str(rules['failure_reason_limit']))]}"
+            )
         return ModelBoardProbeResult(
             check_id=str(rules["check_id"]),
             subject_kind="runtime",
@@ -91,6 +110,7 @@ class HandlerDelegationBusProbeJudge:
                 f"model_used={payload.get('model_used') or 'none'}",
                 f"elapsed_s={elapsed:.1f}",
                 f"issued_at={issued_at.isoformat()}",
+                *evidence,
             ],
             finished_at=observed_at,
         )
