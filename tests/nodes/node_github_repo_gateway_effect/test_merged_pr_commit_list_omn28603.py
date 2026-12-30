@@ -22,10 +22,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayRequest,
     ModelMergedPrResult,
 )
-from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_merged_pr_read import (
-    HandlerMergedPrRead,
-    read_merged_pr,
-)
+from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch
 
 from .recorded_transport import (
     REPO,
@@ -113,7 +110,16 @@ def _read(
     )
     if include_commits:
         request = request.model_copy(update={"include_commits": True})
-    return read_merged_pr(transport, request), transport
+    return _routed(transport, request), transport
+
+
+def _routed(
+    transport: RecordedGatewayTransport, request: ModelGithubGatewayRequest
+) -> ModelMergedPrResult:
+    """The read as the gateway routes it."""
+    result = dispatch(request, transport)
+    assert isinstance(result, ModelMergedPrResult)
+    return result
 
 
 def _three_pages() -> list[list[dict[str, object]]]:
@@ -264,7 +270,7 @@ def _read_with_a_failing_second_page(
         pr_number=NUMBER,
         include_commits=True,
     )
-    return read_merged_pr(transport, request), transport
+    return _routed(transport, request), transport
 
 
 def test_incomplete_commit_list_is_unknown_when_a_page_gets_no_response() -> None:
@@ -343,6 +349,11 @@ def test_include_commits_is_refused_off_merged_pr() -> None:
 
 def test_the_declared_handler_answers_as_the_dispatched_read() -> None:
     """The class contract.yaml names reads the same pull request the same way."""
+    # Imported here, so the other tests still run against a tree without it.
+    from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_merged_pr_read import (
+        HandlerMergedPrRead,
+    )
+
     items = [_commit(i) for i in range(3)]
     exchanges = _exchanges(_pull(3, head=_sha(2)), [items])
     dispatched, _transport = _read(exchanges)
