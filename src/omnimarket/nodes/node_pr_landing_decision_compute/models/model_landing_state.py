@@ -103,6 +103,7 @@ _SHARED_RED_RECORD_FIELDS = (
     "dirty_msg_heads",
     "unworked_red_since",
     "blocked_signatures",
+    "parked_conflict_head",
 )
 
 
@@ -133,6 +134,14 @@ class ModelLandingPrRecord(BaseModel):
         default=None, description="Set while parked escalation_exhausted."
     )
     parked_fingerprint: str = ""
+    parked_conflict_head: str | None = Field(
+        default=None,
+        description=(
+            "The head whose merge conflict a park already covers: it read conflicting "
+            "when parked, or a park was lifted for the conflict. A conflict does not "
+            "lift the park of that head again until it reads clean or behind."
+        ),
+    )
     blocked_head: str | None = Field(
         default=None,
         description=(

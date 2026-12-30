@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC99: the settings command declares the worktree root of a lab host row, so the value is set and
-  removed through the store.
-delivers: ["AC99"]
+  This change delivers AC155: a parked change head that turns conflicting with its base is given a worker by the landing
+  decision.
+delivers: ["AC155"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -53,6 +53,10 @@ context:
       - label: AC128
         criterion_hash: "sha256:f4fcbf949a7486393bb6fd2e238c12fbbf3e5c529c84cb48209b30325b2900af"
         proposed_by: "lane=q-uvpython28167-0336"
+    dod-omn28167-parked-head-conflict:
+      - label: AC155
+        criterion_hash: "sha256:9aee641cebf0d665813bdf563f3d97542643bc3044daea59bfc5a3c6a53d447e"
+        proposed_by: "lane=q-parked28167-1010"
 requirements:
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
@@ -185,6 +189,11 @@ requirements:
     acceptance:
       - id: "AC99"
         statement: "AC99: isolated: the settings command declares hosts.{name}.lab_worktree_root of the lab_hosts overlay with the same document model as lab_tmp_root, so one host value is set and removed and an undeclared key is still refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root fails without the declaration"
+  - id: "req-omn28167-parked-head-conflict-worker"
+    statement: "A parked change head that turns conflicting with its base is given a worker."
+    acceptance:
+      - id: "AC155"
+        statement: "AC155: isolated: a parked change head that turns conflicting with its base is given a worker -- falsifier: a test parks a head, makes it conflicting, and the next pass places no worker for it"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -496,4 +505,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root"
+        cwd: "."
+  - id: "dod-omn28167-parked-head-conflict"
+    description: >-
+      The landing decision runs over a built world: a head parked by blocked or exited workers gets one conflict worker
+      when it turns conflicting, a head parked while conflicting stays parked, and the next conflict after a clean or
+      behind reading gets one again. The test file fails at the merge base. This does not show that the running landing
+      controller has this revision.
+    source: "manual"
+    binds_ac: ["AC155"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_parked_conflict_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."

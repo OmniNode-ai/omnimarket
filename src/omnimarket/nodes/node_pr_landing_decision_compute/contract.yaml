@@ -65,6 +65,11 @@
 # facts, gathered without the lease, carry the caller's gate. An unread
 # required set holds nothing.
 #
+# 0.5.2 (OMN-28167): a parked head that turns conflicting with its base leaves
+# the park and takes the ordinary conflict worker. One release per conflict: a
+# head parked while conflicting, or released for a conflict, stays parked until
+# it has read clean or behind and then conflicts again.
+#
 # The landing controller calls it in process, so it has no event_bus; it is
 # addressable through runtime_dispatch like the other directly-invoked compute
 # nodes. Experimental until the controller runs it (observe-only first).
@@ -76,11 +81,11 @@ node_type: "COMPUTE_GENERIC"
 contract_version:
   major: 0
   minor: 5
-  patch: 1
+  patch: 2
 node_version:
   major: 0
   minor: 5
-  patch: 1
+  patch: 2
 description: >
   Pure definition-B decision of one landing-controller tick. Reads one
   consistent snapshot (GitHub truth, the process-table probe of every lease,
