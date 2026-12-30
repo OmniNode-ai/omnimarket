@@ -51,6 +51,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx
 import pytest
 from click.testing import CliRunner
 from omnibase_core.models.delegation.wire import ModelInferenceIntent
@@ -580,6 +581,46 @@ def test_a_model_without_a_key_is_still_asked_for_its_list(
         )
     assert "model_attribution_mismatch" in answer.error_message
     assert {one["path"].split("?")[0] for one in seen} == {"/v1/models"}
+
+
+@pytest.mark.parametrize("key", [None, KEY], ids=["no-key", "a-key"])
+@pytest.mark.parametrize("workspace", [None, "wrkspc_made_up"], ids=["-", "workspace"])
+@pytest.mark.parametrize("guarded", [False, True], ids=["-", "guarded"])
+def test_only_a_call_with_nothing_private_and_no_guard_asks_for_the_list(
+    guarded: bool,
+    workspace: str | None,
+    key: str | None,
+    ask: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The guard, a key, the workspace of a key (OMN-26688): each stops the question."""
+    asked: list[str] = []
+
+    def models(url: str, **_: Any) -> None:
+        asked.append(url)
+
+    monkeypatch.setattr(effect.transport, "get_served_model_ids", models)
+    way = {"transport": httpx.HTTPTransport()} if guarded else {}
+    monkeypatch.setattr(
+        effect, "CUSTOMER_SERVER_CALL", SimpleNamespace(handle=lambda *_a, **_k: way)
+    )
+    fields: dict[str, Any] = {} if key else {"api_key_ref": None}
+    if workspace:
+        header = "x-made-up-workspace"
+        row = resolve_byok_provider_backend("openrouter")
+        assert row is not None
+        monkeypatch.setattr(
+            effect,
+            "resolve_byok_backend_by_endpoint",
+            lambda _url: row.model_copy(update={"workspace_header": header}),
+        )
+        fields["extra_headers"] = {header: workspace}
+    with server() as (port, seen):
+        url = f"http://127.0.0.1:{port}/v1/chat/completions"
+        answer = ask(url, key=key or "", **fields)
+    assert answer.content == "hello", answer.error_message
+    assert [one["path"].split("?")[0] for one in seen] == ["/v1/chat/completions"]
+    assert asked == ([] if guarded or workspace or key else [url])
 
 
 def _proxy(monkeypatch: pytest.MonkeyPatch, net: Net, port: int) -> str:
