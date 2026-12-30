@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import importlib
 import json
+from datetime import datetime
 from importlib.metadata import entry_points
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
+from uuid import UUID
 
 import pytest
 import yaml
@@ -25,8 +27,31 @@ from pydantic import ValidationError
 import omnimarket.nodes.node_throughput_tick_decision_compute as node_package
 from omnimarket.handlers.declared_write_logins import login_key
 from omnimarket.handlers.node_overlay_reader import read_write_logins
+from omnimarket.models.landing_controller_carry import ModelLandingControllerCarry
+from omnimarket.models.landing_decision import (
+    EnumLandingActionKind,
+    ModelLandingFacts,
+)
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
+from omnimarket.nodes.node_pr_landing_decision_compute import HandlerPrLandingDecision
+from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.handler_pr_landing_snapshot import (
+    carry_controller_state,
+)
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect import (
     runtime_watcher_facts,
+)
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
+    HandlerPrLandingWatcherFacts,
+    InMemoryLandingFactsSink,
+)
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
+    GoalRuleOff,
+    InMemoryWatcherStateSource,
+)
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
+    ModelWatcherFactsRequest,
 )
 from omnimarket.nodes.node_throughput_tick_decision_compute.handlers.handler_throughput_tick_decision import (
     HandlerThroughputTickDecision,
@@ -59,7 +84,14 @@ PARITY = json.loads((ROOT / "tests/fixtures/throughput_tick_parity.json").read_t
 HANDLER = HandlerThroughputTickDecision()
 NOW = "2026-10-09T06:00:00Z"
 
-HEALTHY_WATCHER = {
+
+class _Watcher(TypedDict):
+    last_tick: str
+    operator: str
+    prs: dict[str, dict[str, Any]]
+
+
+HEALTHY_WATCHER: _Watcher = {
     "last_tick": "2026-10-09T05:58:00Z",
     "operator": "op",
     "prs": {
@@ -433,7 +465,7 @@ def test_floor_asks_for_the_declared_logins_only_when_a_bot_has_a_change() -> No
 
 
 def test_floor_and_the_landing_watcher_read_the_declared_logins_the_same_way() -> None:
-    assert runtime_watcher_facts.read_write_logins is read_write_logins
+    assert vars(runtime_watcher_facts)["read_write_logins"] is read_write_logins
 
 
 def test_floor_facts_node_says_how_it_is_run_and_whose_it_is() -> None:
@@ -589,6 +621,210 @@ def test_floor_leaves_out_a_change_of_an_outside_account() -> None:
         prs, land_like_operator=["vendor-ci"], our_person_logins=["teammate"]
     )
     assert lines == [ACCOUNT_NOTE + "r/a 1 (vendor-ci)"]
+
+
+class _Writers(GoalRuleOff):
+    def declared_write_logins(self) -> frozenset[str]:
+        return frozenset({"writer[bot]", " "})
+
+
+def _landing_facts(
+    author: str, *, bot: bool = False, upstream: str | None = None
+) -> ModelLandingFacts:
+    """The same watcher reading, through the landing facts handler."""
+    head = "a" * 40
+    entry = next(iter(_open_people(author, repo="omnimemory").values()))
+    base = "stack" if upstream else "dev"
+    entry["facts"].update(
+        number=1, head_sha=head, created_at=NOW, base=base, author_is_bot=bot
+    )
+    entry["ci"] = {"sha": head, "verdict": "RED", "red": ["lint"]}
+    prs = {"omnimemory#1": entry}
+    if upstream:
+        prs["omnimemory#2"] = {
+            "facts": {
+                **entry["facts"],
+                "number": 2,
+                "state": upstream,
+                "head_ref": base,
+                "head_sha": "b" * 40,
+                "base": "dev",
+                "draft": True,
+            }
+        }
+    state = {
+        **HEALTHY_WATCHER,
+        "branches": {f"omnimemory@{base}": {"sha": "b" * 40}},
+        "prs": prs,
+    }
+    result = HandlerPrLandingWatcherFacts(
+        state_source=InMemoryWatcherStateSource(state),
+        sink=InMemoryLandingFactsSink(),
+        now=lambda: datetime.fromisoformat(NOW),
+        goal_admission=_Writers(),
+        lab_rule=load_head_lab_line_rule(),
+    ).handle(ModelWatcherFactsRequest(correlation_id=UUID(int=1)))
+    assert result.facts is not None, result.failure_detail
+    return result.facts
+
+
+def _with_controller(facts: ModelLandingFacts, **fields: Any) -> ModelLandingFacts:
+    """The same head in the controller's snapshot, with its own eligibility reading."""
+    controller = {**facts.prs[0].model_dump(), "collaborator": False, **fields}
+    carry = ModelLandingControllerCarry(
+        controller_tick=1,
+        observed_at=facts.observed_at,
+        facts=ModelLandingFacts.model_validate(
+            {**facts.model_dump(), "prs": [controller]}
+        ),
+        source="fixture",
+    )
+    return carry_controller_state(facts, carry)
+
+
+def _workers(facts: ModelLandingFacts) -> list[str]:
+    decision = HandlerPrLandingDecision().handle(facts)
+    sent = [
+        a.subject
+        for a in decision.actions
+        if a.kind is EnumLandingActionKind.DISPATCH_WORKER
+    ]
+    assert sorted(lease.pr for lease in decision.next_state.leases) == sorted(sent)
+    return sent
+
+
+@pytest.mark.parametrize(
+    ("author", "bot", "ours"),
+    [
+        ("vendor-ci", False, False),
+        ("vendor[bot]", True, False),
+        ("writer", False, False),
+        ("", False, False),
+        ("OP", False, True),
+        ("app/Writer", True, True),
+        ("writer[bot]", False, True),
+    ],
+)
+def test_outside_account_gets_no_worker_even_with_controller_state(
+    author: str, bot: bool, ours: bool
+) -> None:
+    facts = _landing_facts(author, bot=bot)
+    expected = ["OmniNode-ai/omnimemory#1"] if ours else []
+    assert _workers(facts) == expected
+    assert _workers(_with_controller(facts)) == expected
+    assert _workers(_with_controller(facts, collaborator=True)) == []
+
+
+@pytest.mark.parametrize("outside", [True, False])
+def test_outside_account_is_excluded_from_reruns_owed_by_a_previous_tick(
+    outside: bool,
+) -> None:
+    facts = _with_controller(_landing_facts("op"), collaborator=outside)
+    pr = facts.prs[0]
+    member = {"pr": pr.pr, "head_sha": pr.head_sha}
+    fix = {**pr.model_dump(), "pr": "OmniNode-ai/omnimemory#2", "state": "merged"}
+    companion = {
+        "pr": "OmniNode-ai/companion#3",
+        "head_sha": "c" * 40,
+        "state": "merged",
+        "ci": "green",
+        "members": [member],
+    }
+    cause = {
+        "key": "cause:OmniNode-ai/omnimemory:aaaaaaaaaaaa",
+        "repo": "OmniNode-ai/omnimemory",
+        "members": [member],
+        "outcome": "cause_fix_submitted",
+        "fix_ref": fix["pr"],
+    }
+    state = {
+        "eligibility_reruns": [{"pr": pr.pr, "companion": companion["pr"]}],
+        "causes": [cause],
+    }
+    reading = ModelLandingFacts.model_validate(
+        {
+            **facts.model_dump(),
+            "prs": [pr, fix],
+            "companions": [companion],
+            "state": state,
+        }
+    )
+    decision = HandlerPrLandingDecision().handle(reading)
+    assert {a.kind for a in decision.actions if a.subject == pr.pr} == (
+        set()
+        if outside
+        else {EnumLandingActionKind.ELIGIBILITY_RERUN, EnumLandingActionKind.RERUN}
+    )
+
+
+@pytest.mark.parametrize(
+    ("ref", "state", "head", "held"),
+    [
+        ("OmniNode-ai/omnimemory#2", "OPEN", "c" * 40, True),
+        ("omnimemory#2", "open", "c" * 40, True),
+        ("omnimemory#2", "MERGED", "c" * 40, False),
+        ("omnimemory#2", "CLOSED", "c" * 40, False),
+        ("omnimemory#2", "OPEN", None, False),  # an unjudged issue
+        ("omnimemory#1", "OPEN", "a" * 40, False),  # the PR itself
+    ],
+)
+def test_open_upstream_holds_a_worker_without_a_previous_judgement(
+    ref: str, state: str, head: str | None, held: bool
+) -> None:
+    facts = _with_controller(
+        _landing_facts("op"),
+        blocker_refs=[{"ref": ref, "state": state, "head_sha": head}],
+    )
+    expected = [] if held else ["OmniNode-ai/omnimemory#1"]
+    assert _workers(facts) == expected
+
+
+def test_open_upstream_in_the_watcher_holds_until_the_stack_base_merges() -> None:
+    facts = _landing_facts("op", upstream="OPEN")
+    assert _workers(facts) == []
+    carried = _with_controller(facts, parents=[], open_parents=[], blocker_refs=[])
+    assert _workers(carried) == []
+    first = HandlerPrLandingDecision().handle(carried)
+    merged = _landing_facts("op", upstream="MERGED")
+    following = merged.model_copy(
+        update={"state": first.next_state, "tick": facts.tick + 1}
+    )
+    assert _workers(following) == ["OmniNode-ai/omnimemory#1"]
+
+
+@pytest.mark.parametrize("blocked_by", ["stack", "outside_account", "cross_repo"])
+def test_open_upstream_excludes_a_change_from_shared_worker_selection(
+    blocked_by: str,
+) -> None:
+    facts = _landing_facts("op")
+    (pr,) = facts.prs
+    entries = [
+        {
+            **pr.model_dump(),
+            "pr": f"OmniNode-ai/omnimemory#{i}",
+            "head_sha": str(i) * 40,
+            "red_annotations": {"lint": "AssertionError: expected a valid result"},
+        }
+        for i in range(1, 4)
+    ]
+    snapshot = {**facts.model_dump(), "prs": entries}
+    (cause,) = _workers(ModelLandingFacts.model_validate(snapshot))
+    assert cause.startswith("cause:")
+    if blocked_by == "cross_repo":
+        owner = "OmniNode-ai/upstream#4"
+        entries.append({**pr.model_dump(), "pr": owner, "suspensions": ["draft"]})
+        snapshot["cross_repo_causes"] = [{"check": "lint", "owner": owner}]
+        assert _workers(ModelLandingFacts.model_validate(snapshot)) == []
+        return
+    if blocked_by == "outside_account":
+        entries[0]["collaborator"] = True
+    else:
+        entries[0]["parents"] = entries[0]["open_parents"] = [
+            "OmniNode-ai/omnimemory#4"
+        ]
+    sent = _workers(ModelLandingFacts.model_validate(snapshot))
+    assert sent
+    assert set(sent) <= {"OmniNode-ai/omnimemory#2", "OmniNode-ai/omnimemory#3"}
 
 
 def test_floor_counts_the_operator_and_each_declared_person() -> None:

@@ -139,20 +139,16 @@ CARRIED_PR_FIELDS: tuple[str, ...] = (
     "red_annotations",
     "lab_check",
     "liveness",
-    "blocker_refs",
     "ref_updates",
     "rerun_runs",
     "auto_merge_head",
     "gate_since",
     "gate_reasons",
     "suspensions",
-    "collaborator",
     "runtime",
     "process_fix",
     "shared_red_cause",
     "priority_class",
-    "parents",
-    "open_parents",
     "lacks_base_head",
 )
 
@@ -202,6 +198,17 @@ def carry_controller_state(
                     **{name: getattr(controller, name) for name in CARRIED_PR_FIELDS},
                     # The node's own reading, which the controller's suspensions never lift.
                     "suspensions": (*controller.suspensions, *unread_base),
+                    # Neither source can grant ownership the other excluded.
+                    "collaborator": pr.collaborator or controller.collaborator,
+                    # The watcher sees stacked bases even before the controller
+                    # knows about them. Keep the refs in the blocker fingerprint.
+                    "parents": tuple(dict.fromkeys(controller.parents + pr.parents)),
+                    "open_parents": tuple(
+                        dict.fromkeys(controller.open_parents + pr.open_parents)
+                    ),
+                    "blocker_refs": tuple(
+                        dict.fromkeys(controller.blocker_refs + pr.blocker_refs)
+                    ),
                     "external_judged": tuple(
                         j
                         for j in judged.get(pr.pr.rpartition("/")[2], ())
