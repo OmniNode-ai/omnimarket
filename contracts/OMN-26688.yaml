@@ -53,7 +53,7 @@ dod_evidence:
     check_value: uv run pytest tests/unit/routing/test_omn26688_ten_providers.py tests/unit/routing/test_omn26688_catalog_providers.py tests/test_omn17353_provider_catalogue.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-provider-in-metering
-  description: 'The whole test file behind the names of AC3. At the merge base onex metering named only the model, never the provider, so this item fails there. Two of its tests also pass there and are regression guards: the row of the shared store stays the same byte for byte, and a store without the column can still be read. The prices of AC3 are proved by dod-omn26688-recorded-price.'
+  description: 'The whole test file behind the names of AC3. At the merge base onex metering named only the model, never the provider, so this item fails there. Two of its tests also pass there and are regression guards: the row of the shared store stays the same byte for byte, and a store without the column can still be read. The prices of AC3 are not proved here: metering still shows a run as unknown when its model is not in the built-in price list.'
   source: manual
   binds_ac:
   - AC3
@@ -62,7 +62,7 @@ dod_evidence:
     check_value: uv run pytest tests/unit/routing/test_omn26688_provider_in_metering.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-recorded-price
-  description: 'The whole test file behind the prices of AC3. At the merge base a run on a saved key recorded its cost and not where the price came from, so onex metering, its --json, the TUI page /metering, the saving of the run and the two dashboard views showed it as unknown when its model was not in the built-in price list; this item fails there. The tests that also pass there are regression guards: runs and stores from before keep their figures, a cost with no price of the provider or of models.dev stays unknown, and the record sent to the platform is unchanged.'
+  description: 'The whole test file behind the prices of AC3. At the merge base a run on a saved key recorded its cost and not where the price came from, so onex metering, its --json, the TUI page /metering, the saving of the run and the two dashboard views showed it as unknown when its model was not in the built-in price list; this item fails there. The tests that also pass there are regression guards: runs and stores from before keep their figures, a cost with no price of the provider or of models.dev stays unknown, and the record sent to the platform is unchanged. The last sentence of dod-omn26688-provider-in-metering, that metering still shows such a run as unknown, was true until this change; that item is merged and stays as it was.'
   source: manual
   binds_ac:
   - AC3
