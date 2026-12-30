@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
+from omnimarket.models.model_guarded_done import ModelExpectedTicket
 from omnimarket.models.model_ticket_io import (
     ModelTicketChild,
     ModelTicketStateTransition,
@@ -36,6 +37,8 @@ class ModelTicketSnapshot(BaseModel):
     history_next: str | None = None
     """The cursor of the next history page not read yet; None when ``history`` is whole."""
     writer_id: str = ""
+    judged: ModelExpectedTicket | None = None
+    """Set by a judging read that read every part; such a copy is never kept."""
     read_at: AwareDatetime
     full: bool
     """False for a batch read that did not ask for relations, history and writer."""

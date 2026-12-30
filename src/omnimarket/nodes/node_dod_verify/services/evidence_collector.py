@@ -100,6 +100,7 @@ from omnimarket.models.model_operating_limits import (
     ModelCheckCeiling,
     ModelCheckCeilingRequest,
 )
+from omnimarket.nodes.contract_topics import contract_section
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
     SCM_CACHE_DIR_ENV,
 )
@@ -907,6 +908,22 @@ _BARE_PYTHON_INVOCATION_RE = re.compile(
 _VERIFIER_ENV_FAILURE_MARKER = "VERIFIER_ENVIRONMENT:"
 # OMN-28460: a declared external tool is absent, so the check was not run.
 _TOOL_NOT_AVAILABLE_MARKER = "TOOL_NOT_AVAILABLE:"
+_DATABASE_NOT_AVAILABLE_MARKER = "DATABASE_NOT_AVAILABLE:"
+_NOT_RUN_MARKERS = (
+    (
+        _HERMETIC_ENV_FAILURE_MARKER,
+        EnumEvidenceUnverifiableCause.HERMETIC_ENV_UNAVAILABLE,
+    ),
+    (_TOOL_NOT_AVAILABLE_MARKER, EnumEvidenceUnverifiableCause.TOOL_NOT_AVAILABLE),
+    (
+        _VERIFIER_ENV_FAILURE_MARKER,
+        EnumEvidenceUnverifiableCause.VERIFIER_ENVIRONMENT,
+    ),
+    (
+        _DATABASE_NOT_AVAILABLE_MARKER,
+        EnumEvidenceUnverifiableCause.DATABASE_NOT_AVAILABLE,
+    ),
+)
 
 # Reads a candidate module name OUT of a failure. Extraction only -- never the
 # deciding fact. See ``_verifier_environment_reason``.
@@ -5162,67 +5179,25 @@ class EvidenceCollector:
                     # (behavior_proving=0) purely because of a venv shape.
                     # Still blocking, never counted verified — the change is in
                     # HOW the block is recorded, not WHETHER it blocks.
-                    # OMN-16846 D1/AC3, applied to the local path's own
-                    # setup failure: the lock-exact environment could not be
-                    # built, so the command never executed and made no
-                    # statement about the product. Positively identified from
-                    # this process's own marker, emitted by
-                    # ``_ensure_hermetic_uv_env`` -- never grepped out of a
-                    # check's output, which a product under test could forge.
-                    if msg.startswith(_HERMETIC_ENV_FAILURE_MARKER):
+                    # Each marker is written by ``_run_command_check`` about what
+                    # it found itself (the environment, a tool, its own
+                    # interpreter, a database), never grepped from a check's
+                    # output. The command reached no verdict; Done stays blocked.
+                    not_run = next(
+                        (c for m, c in _NOT_RUN_MARKERS if msg.startswith(m)), None
+                    )
+                    if not_run is not None:
                         logger.error(
-                            "Recording %s as unverifiable: the lock-exact "
-                            "behaviour-check environment could not be built, "
-                            "so the check never executed. %s",
+                            "Recording %s as unverifiable (%s): %s",
                             evidence_id,
+                            not_run.value,
                             msg,
                         )
                         return ModelEvidenceCheckResult(
                             evidence_id=evidence_id,
                             description=description,
                             status=EnumEvidenceCheckStatus.SKIPPED,
-                            unverifiable_cause=(
-                                EnumEvidenceUnverifiableCause.HERMETIC_ENV_UNAVAILABLE
-                            ),
-                            message=msg,
-                            proof_class=item_proof_class,
-                            product_clones=tuple(clones),
-                        )
-                    # OMN-28460: from this process's own marker, written only
-                    # after it looked the tool up itself. Still blocks Done.
-                    if msg.startswith(_TOOL_NOT_AVAILABLE_MARKER):
-                        return ModelEvidenceCheckResult(
-                            evidence_id=evidence_id,
-                            description=description,
-                            status=EnumEvidenceCheckStatus.SKIPPED,
-                            unverifiable_cause=(
-                                EnumEvidenceUnverifiableCause.TOOL_NOT_AVAILABLE
-                            ),
-                            message=msg,
-                            proof_class=item_proof_class,
-                            product_clones=tuple(clones),
-                        )
-                    # OMN-18756, the interpreter sibling of the marker branch
-                    # above and carried on the same terms: emitted by
-                    # ``_run_command_check``, which is the only frame that
-                    # knows it re-pointed the interpreter, and never grepped
-                    # out of a check's output.
-                    if msg.startswith(_VERIFIER_ENV_FAILURE_MARKER):
-                        logger.error(
-                            "Recording %s as unverifiable: the check was "
-                            "routed to this verifier's own interpreter, which "
-                            "cannot import a module the command needs, so the "
-                            "command made no statement about the product. %s",
-                            evidence_id,
-                            msg,
-                        )
-                        return ModelEvidenceCheckResult(
-                            evidence_id=evidence_id,
-                            description=description,
-                            status=EnumEvidenceCheckStatus.SKIPPED,
-                            unverifiable_cause=(
-                                EnumEvidenceUnverifiableCause.VERIFIER_ENVIRONMENT
-                            ),
+                            unverifiable_cause=not_run,
                             message=msg,
                             proof_class=item_proof_class,
                             product_clones=tuple(clones),
@@ -7681,6 +7656,14 @@ class EvidenceCollector:
                             cmd_str,
                         ),
                     )
+            if result.returncode == contract_section(
+                _CONTRACT_PATH, "database_not_available", "exit_code"
+            ):
+                return False, _with_command(
+                    f"{_DATABASE_NOT_AVAILABLE_MARKER} no database could be had, "
+                    f"so this check was not run. Runner output: {detail}",
+                    cmd_str,
+                )
             missing = missing_declared_tool(
                 cmd_str,
                 declared_tools=declared_external_tools(_CONTRACT_PATH),

@@ -41,6 +41,12 @@ from uuid import UUID, uuid5
 
 from pydantic import BaseModel
 
+from omnimarket.enums.enum_pr_landing_goal_verdict import (
+    EnumPrLandingGoalVerdict,
+)
+from omnimarket.enums.enum_pr_landing_refusal_detail import (
+    is_known_refusal,
+)
 from omnimarket.events.pr_arm_gate import (
     EnumArmDecision,
     ModelArmCandidate,
@@ -111,6 +117,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_gate_
     EnumPrLandingWithheldReason,
     ModelPrLandingGateDecision,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_goal_binding_dispatch import (
+    ModelPrLandingGoalBindingRequest,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress import (
     ModelPrLandingAutobindPrompt,
     ModelPrLandingCompanionOutcomeIngress,
@@ -152,6 +161,11 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts impo
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.goal_admission import (
     decide_goal,
 )
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+    _LANDING_WRITE_KINDS,
+    _OPERATION_BY_KIND,
+    match_in_flight,
+)
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.outbox import (
     PR_LANDING_NAMESPACE,
     effect_correlation_id,
@@ -161,6 +175,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.outbox import (
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
     ProtocolPrLandingArmGate,
     ProtocolPrLandingGateFacts,
+    ProtocolPrLandingGoalBinding,
     ProtocolPrLandingHeadCheckClassifier,
     ProtocolPrLandingReducer,
     call_reducer,
@@ -194,15 +209,6 @@ _MAX_EVALUATIONS = 4
 GATE_RELATION_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
 GATE_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
-_OPERATION_BY_KIND: Mapping[EnumPrLandingIntentKind, EnumPrLandingGithubOperation] = {
-    EnumPrLandingIntentKind.GITHUB_ARM: EnumPrLandingGithubOperation.ARM_AUTO_MERGE,
-    EnumPrLandingIntentKind.GITHUB_ENQUEUE: EnumPrLandingGithubOperation.ENQUEUE,
-    EnumPrLandingIntentKind.GITHUB_DISARM: EnumPrLandingGithubOperation.DISARM,
-    EnumPrLandingIntentKind.GITHUB_RERUN: EnumPrLandingGithubOperation.RERUN_RUNS,
-    EnumPrLandingIntentKind.GITHUB_UPDATE_BRANCH: EnumPrLandingGithubOperation.UPDATE_BRANCH,
-    EnumPrLandingIntentKind.GITHUB_READ_HEAD_CHECKS: EnumPrLandingGithubOperation.READ_HEAD_CHECKS,
-    EnumPrLandingIntentKind.GITHUB_READ_PR_STATE: EnumPrLandingGithubOperation.READ_PR_STATE,
-}
 _READ_OPERATIONS = frozenset(
     {
         EnumPrLandingGithubOperation.READ_HEAD_CHECKS,
@@ -332,6 +338,8 @@ class PrLandingOrchestratorPorts:
     # The read of the ledger gate facts; None withholds every green head of a
     # config that declares the gate (fail closed).
     gate_facts: ProtocolPrLandingGateFacts | None = None
+    # Makes a dispatch's goal binding; None writes none (OMN-28612).
+    goal_binding: ProtocolPrLandingGoalBinding | None = None
 
 
 @dataclass(frozen=True)
@@ -346,9 +354,6 @@ class PrLandingStepResult:
 _log = logging.getLogger(__name__)
 
 
-_LANDING_WRITE_KINDS = frozenset(
-    {EnumPrLandingIntentKind.GITHUB_ARM, EnumPrLandingIntentKind.GITHUB_ENQUEUE}
-)
 # The waits of the removed companion step: a stored row in one gets no write.
 _OLD_COMPANION_WAITS = frozenset(
     {EnumPrLandingState.COMPANION_PENDING, EnumPrLandingState.COMPANION_OPEN}
@@ -814,6 +819,8 @@ class _Leg:
         return decide_goal(
             self.row.goal,
             head_sha,
+            repository=self.row.repository,
+            pr_number=self.row.pr_number,
             now=max(self.now, self.row.updated_at),
             max_age=bound,
         )
@@ -871,7 +878,7 @@ class _Leg:
         row = self.row
         number = row.dispatches + 1
         correlation = effect_correlation_id(row.landing_key, number, intent)
-        request = self._request(intent, correlation)
+        request = self._request(intent, correlation, generation=number)
         self.row = row.model_copy(
             update={
                 "dispatches": number,
@@ -880,6 +887,8 @@ class _Leg:
                     intent=intent,
                     read_id=read_id,
                     sent_at=self.now,
+                    # One object in one write: the flight holds what was sent.
+                    goal_binding=request.goal_binding if request else None,
                 ),
             }
         )
@@ -891,7 +900,7 @@ class _Leg:
             self.row = self.row.model_copy(update={"effect_in_flight": None})
 
     def _request(
-        self, intent: ModelPrLandingIntent, correlation: UUID
+        self, intent: ModelPrLandingIntent, correlation: UUID, *, generation: int
     ) -> ModelPrLandingGithubRequest | None:
         row = self.row
         landing = row.landing
@@ -952,6 +961,18 @@ class _Leg:
             and operation is not EnumPrLandingGithubOperation.READ_PR_STATE
         ):
             return None
+        switch = self.ports.goal_binding
+        if switch is not None:
+            binding = switch.handle(
+                ModelPrLandingGoalBindingRequest(
+                    intent=intent,
+                    generation=generation,
+                    judged=row.goal,
+                    goal_fact_max_age=self.config.goal_fact_max_age,
+                )
+            ).binding
+            if binding is not None:
+                fields["goal_binding"] = binding
         return ModelPrLandingGithubRequest.model_validate(fields)
 
     # ------------------------------------------------------------------- bound
@@ -1128,6 +1149,18 @@ def _on_goal_judged(
         return PrLandingStepResult(row=None, dropped_reason="terminal row")
     if row.goal is not None and message.observed_at < row.goal.observed_at:
         return PrLandingStepResult(row=None, dropped_reason="older goal judgment")
+    if (
+        row.goal is not None
+        and (row.goal.head_sha, row.goal.observed_at)
+        == (message.head_sha, message.observed_at)
+        and not (
+            message.verdict is EnumPrLandingGoalVerdict.HELD
+            and row.goal.verdict is not EnumPrLandingGoalVerdict.HELD
+        )
+    ):
+        # Two answers of one head at one time: the hold stays in either order of
+        # arrival, and a replay changes nothing. Only a newer observation lifts it.
+        return PrLandingStepResult(row=None, dropped_reason="goal judgment kept")
     leg = _Leg(
         row,
         now=max(message.observed_at, row.updated_at),
@@ -1192,34 +1225,6 @@ def _drop_companion_outcome() -> PrLandingStepResult:
     )
 
 
-def match_in_flight(
-    row: ModelPrLandingWorkflowRow,
-    message: ModelPrLandingGithubRequest
-    | ModelPrLandingGithubCompletedIngress
-    | ModelPrLandingGithubFailedIngress,
-) -> ModelPrLandingInFlight | None:
-    """Match a command or its reply against the outstanding dispatch."""
-    in_flight = row.effect_in_flight
-    if in_flight is None or in_flight.correlation_id != message.correlation_id:
-        return None
-    intent = in_flight.intent
-    head = intent.head_sha or (row.landing.head_sha if row.landing else None)
-    if (
-        message.repository != row.repository
-        or message.pr_number != row.pr_number
-        or message.operation is not _OPERATION_BY_KIND.get(intent.kind)
-        or message.head_sha != head
-    ):
-        return None
-    if (
-        not isinstance(message, ModelPrLandingGithubRequest)
-        and message.pr_state is not None
-        and message.pr_state.pr_number != row.pr_number
-    ):
-        return None
-    return in_flight
-
-
 async def _arm_allowed(
     state: ModelPrLandingState,
     merge_state: str | None,
@@ -1253,6 +1258,21 @@ async def owns_mutation(
 ) -> bool:
     """A previously sent product arm still belongs to this READY workflow."""
     landing = row.landing
+    # A matching snapshot alone cannot authorize an older READY command.
+    return (
+        landing is not None
+        and holds_mutation(row, command, policy_read)
+        and await _arm_allowed(landing, policy_read.mergeable_state, config, arm_gate)
+    )
+
+
+def holds_mutation(
+    row: ModelPrLandingWorkflowRow,
+    command: ModelPrLandingGithubRequest,
+    policy_read: ModelGithubPrStateFact,
+) -> bool:
+    """The part of that question one row answers alone, asked of both reads."""
+    landing = row.landing
     outstanding = match_in_flight(row, command)
     return (
         landing is not None
@@ -1271,8 +1291,6 @@ async def owns_mutation(
         and outstanding is not None
         and not outstanding.recovery_uncertain
         and is_product_arm(outstanding.intent)
-        # A matching snapshot alone cannot authorize an older READY command.
-        and await _arm_allowed(landing, policy_read.mergeable_state, config, arm_gate)
     )
 
 
@@ -1575,8 +1593,14 @@ async def _on_github_failed(
         or in_flight.recovery_uncertain
         or row.landing is None
         or row.landing.head_sha != message.head_sha
-        or reason not in EnumPrLandingWithheldReason
+        or not is_known_refusal(reason)
     ):
+        if reason is not None and not is_known_refusal(reason):
+            _log.warning(
+                "pr-landing %s refusal dropped: unknown reason or detail %r",
+                row.landing_key,
+                reason[:120],
+            )
         return PrLandingStepResult(row=None, dropped_reason="not the current arm")
     leg = _Leg(
         row.model_copy(update={"effect_in_flight": None}),
@@ -1604,6 +1628,7 @@ __all__: list[str] = [
     "PrLandingOrchestratorConfig",
     "PrLandingOrchestratorPorts",
     "PrLandingStepResult",
+    "holds_mutation",
     "match_in_flight",
     "owns_mutation",
     "run_leg",

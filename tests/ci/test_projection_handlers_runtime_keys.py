@@ -19,6 +19,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 from omnibase_infra.runtime.auto_wiring import handler_wiring
 from omnibase_infra.runtime.auto_wiring.discovery import discover_contracts_from_paths
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -267,7 +268,10 @@ def _projection_handlers() -> tuple[list[tuple[str, Any, tuple[str, ...]]], set[
         for module, name in sorted(refs):
             label = f"{contract.name}:{name}"
             try:
-                handler = handler_wiring._import_handler_class(module, name)()
+                cls = handler_wiring._import_handler_class(module, name)
+                # The runtime hands the delegation writer its container (OMN-28681).
+                needs = name == "DelegationProjectionWriter"
+                handler = cls(ModelONEXContainer()) if needs else cls()
             except Exception:
                 unbuildable.add(label)
                 continue
