@@ -264,8 +264,7 @@ async def test_one_hundred_pairs_are_all_named(postgres: _Postgres) -> None:
         await _plant_pairs(admin, 100, weeks=1)
         cells = await _postgres_cells(postgres, schema)
 
-    assert len(_pairs(cells)) == 100
-    assert (_OTHER_TASKS, _OTHER_MODELS) not in _pairs(cells)
+    assert _pairs(cells) == {(f"task-{n:05d}", f"model-{n:05d}") for n in range(1, 101)}
 
 
 @pytest.mark.asyncio
@@ -345,14 +344,32 @@ async def test_equal_pairs_are_kept_in_name_order_with_unnamed_first(
 
 
 @pytest.mark.asyncio
+async def test_a_pair_seen_only_before_the_served_weeks_is_not_listed(
+    postgres: _Postgres,
+) -> None:
+    async with _provisioned(postgres) as (admin, schema):
+        await _plant(admin, task="code", model="now")
+        await _plant(admin, task="code", model="eighth-week", weeks_ago=7)
+        await _plant(admin, task="code", model="ninth-week", weeks_ago=8)
+        cells = await _postgres_cells(postgres, schema)
+
+    assert _pairs(cells) == {("code", "now"), ("code", "eighth-week")}
+
+
+@pytest.mark.asyncio
 async def test_each_tenant_ranks_its_own_pairs(postgres: _Postgres) -> None:
     async with _provisioned(postgres) as (admin, schema):
         for n in range(100):
             await _plant(admin, task="code", model=f"m-{n:03d}", runs=5)
         await _plant(admin, task="chat", model="small", tenant=_OTHER)
+        # Another tenant's runs of the same names do not rank this tenant's pair.
+        await _plant(admin, task="zzz", model="z")
+        await _plant(admin, task="zzz", model="z", runs=50, tenant=_OTHER)
         cells = await _postgres_cells(postgres, schema, _OTHER)
+        own = await _postgres_cells(postgres, schema)
 
-    assert _pairs(cells) == {("chat", "small")}
+    assert _pairs(cells) == {("chat", "small"), ("zzz", "z")}
+    assert ("zzz", "z") not in _pairs(own)
 
 
 @pytest.mark.asyncio
