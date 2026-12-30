@@ -10,7 +10,6 @@ compares a command's frozen members with its own live read before the mutation.
 from __future__ import annotations
 
 import logging
-from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -52,11 +51,15 @@ from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     HEAD_2,
     PR,
     REPO,
+    T0,
     FixedClassifier,
     admit_goal,
     answer,
+    at_t0,
+    bound,
     only_request,
     passing_gate_facts,
+    pending_command,
     pr_fact,
     prompt,
     requests_in,
@@ -179,11 +182,13 @@ async def test_frozen_triple_effect_proceeds_on_a_matching_live_base(
     monkeypatch.setenv("ONEX_PR_LANDING_GITHUB_MODE", "enforce")
     monkeypatch.setenv("ONEX_PR_LANDING_ARM_ACTION_MODE", "enforce")
     github = _LiveGithub(base_tip=BASE_1)
+    command = bound(_arm_command(BASE_1), T0)
     result = await HandlerPrLandingGithubEffect(
         github,
         gate_facts_factory=lambda _: passing_gate_facts(),
-        command_pending=AsyncMock(return_value=True),
-    ).handle(_arm_command(BASE_1))
+        command_pending=pending_command(command, judged_at=T0),
+        clock=at_t0,
+    ).handle(command)
     assert isinstance(result, ModelPrLandingGithubCompleted)
     completed = result
     assert completed.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE

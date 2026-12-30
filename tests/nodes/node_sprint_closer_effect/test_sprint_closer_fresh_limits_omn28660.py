@@ -66,6 +66,7 @@ from tests.nodes.node_linear_snapshot_effect.test_rate_limit_backoff import (
     run as write_ticket_list,
 )
 from tests.nodes.node_sprint_closer_effect.closer_seam import (
+    JUDGED,
     AllowingCloseout,
     approval_of,
     passing,
@@ -215,6 +216,7 @@ class LinearBus:
                     "description_body": self.description,
                     "ticket_status": "In Review",
                     "assignee": "Someone",
+                    "judged": JUDGED,
                 }
             elif operation == "list_open":
                 result = {"candidate_ids": ["OMN-1", "OMN-2", "OMN-3"]}
