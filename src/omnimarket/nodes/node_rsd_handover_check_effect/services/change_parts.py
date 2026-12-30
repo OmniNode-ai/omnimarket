@@ -55,6 +55,16 @@ _SELECTION = "tests/evidence_selection.py"
 _STATUS = {"A": "added", "M": "modified", "T": "changed"}
 
 
+def pytest_run(command: str) -> Any:
+    """The handler's reading of a test command, under the name a contract command imports."""
+    # Imported here because the handler imports this module.
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers import (
+        handler_rsd_handover_check as handler,
+    )
+
+    return handler.pytest_run(command)
+
+
 class Red(NamedTuple):
     """One refusal of the change: the item's name and the end of its output."""
 
