@@ -1278,6 +1278,16 @@ projection_api:
         ticket but is not yet in the omnidash release omnibase_infra pins. The change that
         moves that pin deletes this opt-out and the exposure-reader-coverage gate then checks the reader.
 
+# OMN-26623: aggregate rows the writer keeps under the producer's declared message limit
+# (KAFKA_MAX_REQUEST_SIZE as the publish guard resolves it). The weekly cells grow with every
+# week: whole weeks are left out, oldest first, and total_runs totals the weeks served.
+snapshot_row_bounds:
+  - topic: onex.snapshot.projection.delegation.quality-weekly.v1 # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
+    entries_column: cells
+    group_field: week_start
+    total_column: total_runs
+    total_field: runs
+
 # OMN-26623: the runtime principal publishes the weekly delegation-quality snapshot (OMN-24005 coverage).
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
