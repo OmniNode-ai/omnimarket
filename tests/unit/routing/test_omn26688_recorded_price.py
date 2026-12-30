@@ -556,9 +556,31 @@ def test_ac3_a_house_call_with_a_reported_charge_stays_unknown(
 # ------------------------------------------------------- runs and stores from before
 
 
+#: The savings rule of the version before this change. A stored saving is recalculated when
+#: the rule's version differs, and this change must not cause that. Whoever changes the
+#: version on purpose, so that stores do recalculate, puts the new text here.
+_RULE_BEFORE = (
+    "2026-12-21: priced by the model that ran (model_name, then delegated_to), spend from a named price only;"
+    " a free model or free_local route with a cost of 0 or none and tokens recorded is spend 0; a run on the"
+    " customer's own key is priced by its stored metered source (OMN-27474)"
+)
+
+
 def _as_before(state: Path) -> None:
-    """The store as the version before this change left it: its views, no new column."""
+    """The store as the version before this change left it: its views, its savings rule,
+    no new column."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            model_local_install_schema, "RUN_SAVINGS_RULE_VERSION", _RULE_BEFORE
+        )
+        rule_step = model_local_install_schema.run_savings_rule_step()
     with _records(state) as conn:
+        recorded = conn.execute(
+            "UPDATE omnimarket_sqlite_store_steps SET step = ? "
+            "WHERE step LIKE 'omn25863_run_savings_rule_%'",
+            (rule_step,),
+        )
+        assert recorded.rowcount == 1
         views = conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'view'"
         ).fetchall()
