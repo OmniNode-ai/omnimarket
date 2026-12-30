@@ -136,7 +136,9 @@ class HandlerFloorBackfill:
         return (
             ModelQueueBackfillRequest(
                 sprint_tickets=facts,
-                live_claim_tickets=list(request.reading.claimed_tickets),
+                live_claim_tickets=[
+                    each for each in request.reading.claimed_tickets if "#" not in each
+                ],
                 queued_tickets=list(request.queued_tickets),
                 read_at=snapshot.read_at,
             ),

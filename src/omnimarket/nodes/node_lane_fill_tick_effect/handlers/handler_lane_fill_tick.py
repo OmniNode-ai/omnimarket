@@ -345,7 +345,9 @@ class HandlerLaneFillTick:
                 floor=floor_bound,
                 pending=plan.pending - launched.placed,
                 unfilled=max(0, room - launched.placed),
-                claimed_tickets=tuple(sorted(lanes.claimed_tickets)),
+                claimed_tickets=tuple(
+                    sorted({*lanes.claimed_tickets, *lanes.pr_holders})
+                ),
                 remote_claims=lanes.remote_claims,
                 running_claims=tuple(
                     c for c in lanes.open_claims if c.lane in settled.running

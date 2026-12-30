@@ -1,0 +1,269 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""One writer per pull request, whatever ticket each worker comes under (OMN-28580).
+
+Recorded on 26 December for omnimarket#9141: the landing controller's fix worker claimed it at 16:11:30Z under its
+umbrella ticket, and a queued repair worker claimed it at 16:17:50Z under the ticket of its title.
+"""
+
+from __future__ import annotations
+
+import io
+from contextlib import redirect_stdout
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    HandlerFloorFillWorkQueue,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
+    InMemoryFloorStateStore,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fill
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from tests.nodes.node_lab_fill_temporal_effect.test_lane_queue_fill import (
+    _ledger_row,
+    _reader,
+    _run,
+)
+
+pytestmark = pytest.mark.unit
+
+PR = "omnimarket#9141"
+CLAIMED_AT = datetime(2026, 12, 26, 16, 11, 30, tzinfo=UTC)
+QUEUED_AT = datetime(2026, 12, 26, 16, 17, 50, tzinfo=UTC)
+_BRIEF = "fix it\\nticket-criteria: OMN-26961\\n> AC1: c -- falsifier: f\\nproves: AC1"
+#: The controller's own CLAIM: no remote-lane marker and no run id.
+_CONTROLLER = (
+    "ticket=OMN-19998 | actor=script:landing-controller | pr=omnimarket#9141 | "
+    "relay=landing-controller | host=a-host"
+)
+
+
+def _line(
+    lane: str, brief: str = _BRIEF, pr: str = PR, ticket: str = "OMN-26961"
+) -> str:
+    return f"{lane}\t{ticket}\tomnimarket\tlab\t{pr}\t{brief}\tsonnet\n"
+
+
+def _second(lane: str) -> str:
+    return _line(lane, f"{_BRIEF}\\nsecond-lane-pr={PR}")
+
+
+def _claim(
+    lane: str = "landing-L71165",
+    cells: str = _CONTROLLER,
+    at: datetime = CLAIMED_AT,
+) -> dict[str, str]:
+    return _ledger_row("CLAIM", lane, at, cells)
+
+
+def _queue(
+    store: InMemoryFloorStateStore, *lines: str, now: datetime = QUEUED_AT
+) -> HandlerFloorFillWorkQueue:
+    queue = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: now, lease_ttl_seconds=600
+    )
+    if lines:
+        queue.enqueue_documents(lane_queue.read_lines("".join(lines)))
+    return queue
+
+
+def _rows_config(tmp_path: Path) -> dict[str, object]:
+    return dict(runtime_lane_queue_fill.load_queue_config(str(tmp_path))["lane_rows"])
+
+
+def _lanes(
+    tmp_path: Path,
+    queue: HandlerFloorFillWorkQueue,
+    rows: list[dict[str, str]],
+    now: datetime = QUEUED_AT,
+) -> runtime_lane_queue_fill.ModelLaneRows:
+    config = _rows_config(tmp_path)
+    environ = {str(config["command_env"]): _reader(tmp_path, rows, truncated=False)}
+    return runtime_lane_queue_fill.lane_rows(
+        config, now - timedelta(hours=3), now, environ, cache=queue
+    )
+
+
+def _plan(
+    tmp_path: Path,
+    rows: list[dict[str, str]],
+    *lines: str,
+    stored: str = "",
+    now: datetime = QUEUED_AT,
+) -> lane_queue.ModelLaneQueuePlan:
+    """The plan over ``lines``; ``stored`` is the finished line of a lane that claims in ``rows``."""
+    store = InMemoryFloorStateStore()
+    queue = _queue(store, *lines, now=now)
+    if stored:
+        lane = stored.split("\t", 1)[0]
+        queue.put_document(lane, stored.rstrip("\n"))
+    lanes = _lanes(tmp_path, queue, rows, now)
+    return lane_queue.plan_tick(
+        queue,
+        placer="run-1",
+        room=6,
+        claimed=lanes.claimed,
+        now=now,
+        bounds=lane_queue.ModelLaneQueueBounds.model_validate(
+            {
+                **runtime_lane_queue_fill.load_queue_config(str(tmp_path))["bounds"],
+                "max_parallel": 2,
+            }
+        ),
+        pr_holders=lanes.pr_holders,
+        places=runtime_lane_queue_fill.HandlerQueuePlaces(),
+    )
+
+
+def test_live_writer_holds_the_line(tmp_path: Path) -> None:
+    """The recorded rows, through the queue-plan verb: the queued repair worker is not leased."""
+    now = datetime.now(UTC)
+    store = InMemoryFloorStateStore()
+    queue = _queue(store, _line("q-pr-omnimarket-9141-1dbbdb10"), now=now)
+    queue.put_document(
+        runtime_lane_queue_fill.SETTINGS_KEY,
+        lane_queue.ModelLaneQueueSettings(
+            max_running_lanes=6,
+            runner="/runner.py",
+            place_flags=("--parent", "p"),
+            secret_folder="/folder",
+            secret_names=(),
+        ).model_dump_json(),
+    )
+    rows = [_claim(at=now - timedelta(minutes=6))]
+    config = _rows_config(tmp_path)
+    environ = {
+        str(config["command_env"]): _reader(tmp_path, rows, truncated=False),
+        runtime_lane_queue_fill.ENV_STEP_KEY: "run-1/plan",
+    }
+    output = io.StringIO()
+    with redirect_stdout(output):
+        assert (
+            _run(["queue-plan", "--registry-root", str(tmp_path)], store, environ) == 0
+        )
+    plan = lane_queue.ModelLaneQueuePlan.model_validate_json(output.getvalue())
+    assert plan.take == ()
+    assert plan.pr_held == {
+        "q-pr-omnimarket-9141-1dbbdb10": f"{PR} held by landing-L71165"
+    }
+    assert "landing-L71165" in str(
+        (queue.row("q-pr-omnimarket-9141-1dbbdb10") or {}).get("reason")
+    )
+
+
+@pytest.mark.parametrize(
+    ("rows", "stored"),
+    [
+        pytest.param(
+            [
+                _claim(),
+                _ledger_row(
+                    "TERMINAL",
+                    "landing-L71165",
+                    CLAIMED_AT + timedelta(minutes=12),
+                    "outcome=handed-off",
+                ),
+            ],
+            "",
+            id="ended",
+        ),
+        pytest.param(
+            [_claim(cells=_CONTROLLER.replace("#9141", "#9142"))],
+            "",
+            id="another-pull-request",
+        ),
+        pytest.param(
+            [_claim(cells=_CONTROLLER.replace("omnimarket#", "omnibase_core#"))],
+            "",
+            id="same-number-elsewhere",
+        ),
+        pytest.param(
+            [_claim("q-reader", "ticket=OMN-1 | cites-pr=omnimarket#9141")],
+            "",
+            id="cites-only",
+        ),
+        pytest.param(
+            [_claim("q-reader", "ticket=OMN-1 | pr=omnimarket#9141")],
+            _line("q-reader", f"kind: analysis\\n{_BRIEF}"),
+            id="read-only-lane",
+        ),
+        pytest.param(
+            [_claim(at=QUEUED_AT - timedelta(hours=2, minutes=5))],
+            "",
+            id="older-than-a-lane",
+        ),
+    ],
+)
+def test_only_a_live_writer_holds(
+    tmp_path: Path, rows: list[dict[str, str]], stored: str
+) -> None:
+    line = _line("q-next")
+    live = tmp_path / "live"
+    live.mkdir()
+    assert _plan(live, [_claim()], line).take == ()
+    assert _plan(tmp_path, rows, line, stored=stored).take == ("q-next",)
+
+
+def test_second_reader_beside_the_author(tmp_path: Path) -> None:
+    author = [_claim("q-author", "ticket=OMN-1 | pr=omnimarket#9141")]
+    first = _second("q-reader")
+    for name in ("a", "b", "c", "d"):
+        (tmp_path / name).mkdir()
+    assert _plan(tmp_path / "a", author, _second("q-next")).take == ("q-next",)
+    reader = [*author, _claim("q-reader", "ticket=OMN-2 | pr=omnimarket#9141")]
+    held = _plan(tmp_path / "b", reader, _second("q-next"), stored=first)
+    assert held.take == ()
+    assert held.pr_held == {"q-next": f"{PR} held by q-reader"}
+    # An ordinary line waits for the author and for the second lane alike.
+    assert _plan(tmp_path / "c", author, _line("q-next")).take == ()
+    only_reader = [_claim("q-reader", "ticket=OMN-2 | pr=omnimarket#9141")]
+    assert _plan(tmp_path / "d", only_reader, _line("q-next"), stored=first).take == ()
+
+
+def test_checked_again_before_the_start(tmp_path: Path) -> None:
+    store = InMemoryFloorStateStore()
+    queue = _queue(store, _line("q-repair"))
+    config = runtime_lane_queue_fill.load_queue_config(str(tmp_path))
+    bounds = lane_queue.ModelLaneQueueBounds.model_validate(
+        {**config["bounds"], "max_parallel": 1}
+    )
+    plan = lane_queue.plan_tick(
+        queue,
+        placer="run-1",
+        room=6,
+        claimed=set(),
+        now=QUEUED_AT,
+        bounds=bounds,
+        places=runtime_lane_queue_fill.HandlerQueuePlaces(),
+    )
+    assert plan.take == ("q-repair",)
+
+    # The controller claims between the plan and the start.
+    environ = {
+        str(config["lane_rows"]["command_env"]): _reader(
+            tmp_path, [_claim()], truncated=False
+        )
+    }
+    started: list[str] = []
+    launched = lane_queue.launch_tick(
+        plan,
+        queue,
+        lambda line: started.append(line.lane) or (0, "PLACED"),
+        bounds,
+        start_by=QUEUED_AT + timedelta(minutes=5),
+        now=lambda: QUEUED_AT,
+        held_now=runtime_lane_queue_fill.start_guard(
+            config, queue, environ, lambda: QUEUED_AT
+        ),
+    )
+    assert started == []
+    row = queue.row("q-repair") or {}
+    assert row["state"] == "released"
+    assert "q-repair" in queue.pending()
+    assert int(row.get("attempts", 0)) == 0
+    assert "landing-L71165" in row["reason"]
+    assert PR in launched.placements[0].reason

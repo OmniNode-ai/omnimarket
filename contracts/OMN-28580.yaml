@@ -1,0 +1,146 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28580
+title: "Two workers are not started on one pull request when each comes under a different ticket"
+summary: >-
+  The lab queue's plan, its check before each start and the repair step for red pull requests now ask whether the pull
+  request itself has a live writer: any CLAIM naming it in pr=, of any starter and under any ticket.
+delivers: [AC1, AC2, AC3, AC4, AC5]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28580-ac1:
+      - label: AC1
+        criterion_hash: "sha256:70c0ee3d81cc58196d10789efdfbdd2b03daf66cce627ce5786ef56b549b0fc1"
+        proposed_by: lane=q-sprint-omn-28580
+    dod-omn28580-ac2:
+      - label: AC2
+        criterion_hash: "sha256:d4471fa82844648b2ff3733bce9cc4884a10e6459ea1686a51468b4656a6321f"
+        proposed_by: lane=q-sprint-omn-28580
+    dod-omn28580-ac3:
+      - label: AC3
+        criterion_hash: "sha256:b6826901a78b8bfd7159ca7c30b1e41e064b06cfda59b6b70f095e2a69ebba52"
+        proposed_by: lane=q-sprint-omn-28580
+    dod-omn28580-ac4:
+      - label: AC4
+        criterion_hash: "sha256:335e7846511a8f872dba7bfbacb80a25796beae51d6c3da58b62e27b2bc489c2"
+        proposed_by: lane=q-sprint-omn-28580
+    dod-omn28580-ac5:
+      - label: AC5
+        criterion_hash: "sha256:360a432b8e42ec9841d1cd94704094fb45a2b920d6c03322ac110e7f4b17746c"
+        proposed_by: lane=q-sprint-omn-28580
+requirements:
+  - id: req-omn28580-ac1
+    statement: >-
+      a queued line that would write to a pull request is not leased while a live claim of any starter names that pull request, under the same or another ticket; the recorded claims of 26 December at 16:11:30Z and 16:17:50Z are the first case.
+    acceptance:
+      - id: AC1
+        statement: >-
+          AC1: a queued line that would write to a pull request is not leased while a live claim of any starter names that pull request, under the same or another ticket; the recorded claims of 26 December at 16:11:30Z and 16:17:50Z are the first case -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_one_writer_per_pull_request.py -q -k live_writer_holds_the_line` fails at the merge base
+  - id: req-omn28580-ac2
+    statement: >-
+      the repair step for red pull requests skips a pull request with a live claim of any starter and counts it as claimed, also when the claim carries no run id.
+    acceptance:
+      - id: AC2
+        statement: >-
+          AC2: the repair step for red pull requests skips a pull request with a live claim of any starter and counts it as claimed, also when the claim carries no run id -- falsifier: `uv run pytest tests/nodes/node_lane_fill_tick_effect/test_one_writer_per_pull_request.py -q -k repair_skips_a_held_change` fails at the merge base
+  - id: req-omn28580-ac3
+    statement: >-
+      an ended claim, a claim on another pull request, the same number in another repository, a claim that only reads the change, and a claim older than the stored life of a lane do not hold the line.
+    acceptance:
+      - id: AC3
+        statement: >-
+          AC3: an ended claim, a claim on another pull request, the same number in another repository, a claim that only reads the change, and a claim older than the stored life of a lane do not hold the line -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_one_writer_per_pull_request.py -q -k only_a_live_writer_holds` fails at the merge base
+  - id: req-omn28580-ac4
+    statement: >-
+      a line that declares itself the second lane of a pull request is still leased beside the author's live lane and is held by another second lane; the same one rule answers for ordinary lines and second lanes.
+    acceptance:
+      - id: AC4
+        statement: >-
+          AC4: a line that declares itself the second lane of a pull request is still leased beside the author's live lane and is held by another second lane; the same one rule answers for ordinary lines and second lanes -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_one_writer_per_pull_request.py -q -k second_reader_beside_the_author` fails at the merge base
+  - id: req-omn28580-ac5
+    statement: >-
+      a claim that appears between the plan and the start of the line is found before the worker is started, and the line goes back to the queue uncounted with the holder named.
+    acceptance:
+      - id: AC5
+        statement: >-
+          AC5: a claim that appears between the plan and the start of the line is found before the worker is started, and the line goes back to the queue uncounted with the holder named -- falsifier: `uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_one_writer_per_pull_request.py -q -k checked_again_before_the_start` fails at the merge base
+evidence_requirements:
+  - kind: tests
+    description: Run the one-writer cases of the queue plan and of the repair step.
+    command: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_one_writer_per_pull_request.py tests/nodes/node_lane_fill_tick_effect/test_one_writer_per_pull_request.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28580-ac1
+    description: >-
+      The named cases of AC1 run against the plan, the start check or the repair step with recorded ledger rows.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_one_writer_per_pull_request.py -q -k live_writer_holds_the_line --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28580-ac2
+    description: >-
+      The named cases of AC2 run against the plan, the start check or the repair step with recorded ledger rows.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lane_fill_tick_effect/test_one_writer_per_pull_request.py -q -k repair_skips_a_held_change --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28580-ac3
+    description: >-
+      The named cases of AC3 run against the plan, the start check or the repair step with recorded ledger rows.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_one_writer_per_pull_request.py -q -k only_a_live_writer_holds --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28580-ac4
+    description: >-
+      The named cases of AC4 run against the plan, the start check or the repair step with recorded ledger rows.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_one_writer_per_pull_request.py -q -k second_reader_beside_the_author --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28580-ac5
+    description: >-
+      The named cases of AC5 run against the plan, the start check or the repair step with recorded ledger rows.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_one_writer_per_pull_request.py -q -k checked_again_before_the_start --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28580-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      rule for who holds a pull request.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/handler_queue_places.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def holder_of(' > /dev/null"
+        cwd: .
+  - id: dod-omn28580-integration-proof
+    description: Run the one-writer cases at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28580 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_one_writer_per_pull_request.py tests/nodes/node_lane_fill_tick_effect/test_one_writer_per_pull_request.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

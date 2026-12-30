@@ -24,6 +24,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_place
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_pr_holders import (
+    ModelPrHolder,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -71,7 +74,7 @@ class _Queue:
         room: int = PLACES_PER_RUN,
         *,
         busy_tickets: tuple[str, ...] = (),
-        busy_prs: tuple[str, ...] = (),
+        pr_holders: dict[str, ModelPrHolder] | None = None,
         **bounds: Any,
     ) -> lane_queue.ModelLaneQueuePlan:
         return lane_queue.plan_tick(
@@ -82,7 +85,7 @@ class _Queue:
             now=T0,
             bounds=_bounds(**bounds),
             busy_tickets=busy_tickets,
-            busy_prs=busy_prs,
+            pr_holders=pr_holders,
             places=HandlerQueuePlaces(),
         )
 
@@ -175,11 +178,13 @@ def test_a_line_whose_pull_request_is_held_shows_its_reason() -> None:
     planted = _Queue()
     brief = "fix it\\nsecond-lane-pr=omnimarket#5\\nticket-criteria: OMN-9\\n> AC1: c -- falsifier: f\\nproves: AC1"
     planted.load(f"q-pr\tOMN-9\tomnimarket\tlab\tomnimarket#5\t{brief}\tsonnet\n")
-    plan = planted.plan("run-1", busy_prs=("omnimarket#5",))
+    plan = planted.plan(
+        "run-1", pr_holders={"omnimarket#5": ModelPrHolder(seconds=("q-live",))}
+    )
     assert plan.take == ()
     row = planted.queue.row("q-pr")
     assert row is not None
-    assert row["reason"] == HandlerQueuePlaces.held_pr
+    assert row["reason"] == f"{HandlerQueuePlaces.held_pr} (q-live on omnimarket#5)"
 
 
 def test_a_reason_of_a_hold_that_ended_is_cleared_when_the_line_still_waits() -> None:

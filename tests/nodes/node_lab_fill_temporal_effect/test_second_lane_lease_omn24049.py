@@ -33,6 +33,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_pr_holders import (
+    ModelPrHolder,
+)
 from tests.nodes.node_lab_fill_temporal_effect.test_lane_queue_fill import (
     _ledger_row,
     _reader,
@@ -82,7 +85,8 @@ def _plan_of(
     busy_tickets: Collection[str] = (),
     busy_prs: Collection[str] = (),
 ) -> lane_queue.ModelLaneQueuePlan:
-    kwargs = {"busy_prs": busy_prs} if busy_prs else {}
+    # Each of these pull requests has a live second lane.
+    holders = {pr: ModelPrHolder(seconds=("q-live",)) for pr in busy_prs}
     return lane_queue.plan_tick(
         queue,
         placer="run-1",
@@ -101,7 +105,7 @@ def _plan_of(
             max_restarts=1,
         ),
         busy_tickets=busy_tickets,
-        **kwargs,
+        pr_holders=holders,
         places=HandlerQueuePlaces(),
     )
 
@@ -110,7 +114,9 @@ def test_a_second_lane_is_leased_while_another_lane_holds_its_ticket() -> None:
     assert _plan(_second("q-2", "omnimarket#7"), busy_tickets={"OMN-1"}) == ("q-2",)
 
 
-def test_a_second_lane_is_held_while_a_live_lane_claims_its_pull_request() -> None:
+def test_a_second_lane_is_held_while_a_live_second_lane_claims_its_pull_request() -> (
+    None
+):
     assert (
         _plan(
             _second("q-2", "omnimarket#7"),
@@ -135,13 +141,13 @@ def test_two_second_lanes_of_one_pull_request_are_never_both_taken() -> None:
     )
 
 
-def test_a_line_continuing_the_pull_request_holds_its_second_lane() -> None:
+def test_a_line_continuing_the_pull_request_leaves_its_second_lane_free() -> None:
     author = _line(
         "q-author",
         _BRIEF.format(n="a") + "\\ncontinues-pr=omnimarket#7",
         "omnimarket#7",
     )
-    assert _plan(author, _second("q-2", "omnimarket#7")) == ("q-author",)
+    assert _plan(author, _second("q-2", "omnimarket#7")) == ("q-author", "q-2")
 
 
 def test_every_other_line_keeps_one_lane_per_ticket() -> None:
@@ -225,8 +231,10 @@ def test_an_indented_cell_declares_a_second_lane() -> None:
     [
         pytest.param(
             _line("q-first", _BRIEF.format(n="a"), "omnimarket#7"),
-            _second("q-next", "omnimarket#7"),
-            id="its-pull-request",
+            _line("q-next", _BRIEF.format(n="b"), "omnimarket#7").replace(
+                "OMN-1", "OMN-2"
+            ),
+            id="its-pull-request-under-another-ticket",
         ),
         pytest.param(
             _second("q-first", "omnimarket#7"),
@@ -282,7 +290,7 @@ def test_a_waiting_p0_line_says_which_of_the_two_holds_it() -> None:
     assert [(u.lane, u.reason) for u in plan.p0_unplaced] == [
         (
             "q-2",
-            "not taken: a live lane or line holds its pull request, or took its lease",
+            "not taken: a live lane or line holds its pull request (q-live on omnimarket#7)",
         )
     ]
     ordinary = p0(_line("q-o", _BRIEF.format(n="o") + "\\n" + _FENCED))
@@ -321,6 +329,17 @@ def test_the_declared_pull_request_must_be_the_pr_cell() -> None:
     assert not any("second-lane-pr" in each for each in kept)
 
 
+def _holders(*places: list[str]) -> dict[str, ModelPrHolder]:
+    request = runtime_lane_queue_fill.ModelPrHoldersRequest(
+        starts=(T0,),
+        digests={
+            T0: {"claims": [("q-author", T0.isoformat(), True, p) for p in places]}
+        },
+        alive_since=T0,
+    )
+    return dict(runtime_lane_queue_fill.read_pr_holders(request).holders)
+
+
 def test_a_running_lane_claim_carries_its_pull_request() -> None:
     rows = [
         {
@@ -331,23 +350,7 @@ def test_a_running_lane_claim_carries_its_pull_request() -> None:
         }
     ]
     place = runtime_lane_queue_fill._digest(rows, "host=")["claims"][0][3]
-    claim = runtime_lane_queue_fill.ModelOpenClaim(
-        lane="q-author",
-        at=T0,
-        host=place[0],
-        run=place[1],
-        ticket=place[2],
-        pr=place[3],
-    )
-    lanes = runtime_lane_queue_fill.ModelLaneRows(
-        claimed=frozenset({"q-author"}),
-        running=frozenset({"q-author"}),
-        open_claims=(claim,),
-    )
-    assert runtime_lane_queue_fill.running_prs(lanes) == {
-        "omnimarket#7",
-        "omnimarket#9",
-    }
+    assert set(_holders(place)) == {"omnimarket#7", "omnimarket#9"}
 
 
 @pytest.mark.parametrize("cell", ["", " | pr=-", " | pr=none"])
@@ -367,12 +370,7 @@ def test_a_running_lane_that_names_no_pull_request_holds_none(cell: str) -> None
         lane="q-other", at=T0, host="h1", run="r2", ticket="OMN-2"
     )
     assert (claim.host, claim.run, claim.ticket, unread.pr) == ("h1", "r1", "OMN-1", "")
-    lanes = runtime_lane_queue_fill.ModelLaneRows(
-        claimed=frozenset({"q-author", "q-other"}),
-        running=frozenset({"q-author", "q-other"}),
-        open_claims=(claim, unread),
-    )
-    assert runtime_lane_queue_fill.running_prs(lanes) == frozenset()
+    assert _holders(place, ["h1", "r2", "OMN-2", ""]) == {}
 
 
 def test_a_claim_that_names_no_place_is_kept_with_empty_cells_and_no_remote_lane(
@@ -420,12 +418,16 @@ def test_an_hour_kept_before_the_pull_request_was_read_is_read_again(
     digest["claims"][0][3].pop()
     kept.put_document(hour, json.dumps(digest))
     lanes = runtime_lane_queue_fill.lane_rows(config, T0, until, environ, cache=kept)
-    assert runtime_lane_queue_fill.running_prs(lanes) == {"omnimarket#7"}
+    assert set(lanes.pr_holders) == {"omnimarket#7"}
     assert [claim.pr for claim in lanes.remote_claims] == ["OmniNode-ai/omnimarket#7"]
 
 
 # The cases below go through the two callers of the plan, the queue-plan verb and the fill pass, from ledger rows: a
 # caller that drops busy_prs, or a row read that drops pr=, turns them red.
+
+#: The lane whose CLAIM holds a pull request below: itself a second lane of it.
+_CLAIMANT = "q-live"
+_CLAIMANT_LINE = _second(_CLAIMANT, "omnimarket#7").rstrip("\n")
 
 _SentBy = Callable[
     [Path, str, list[dict[str, str]], Collection[str], datetime], set[str]
@@ -434,7 +436,7 @@ _SentBy = Callable[
 
 def _claim_rows(at: datetime, pr: str) -> list[dict[str, str]]:
     cells = f"ticket=OMN-1 | host=h1 | run=r1 | actor=script:onex-remote-lane | pr={pr}"
-    return [_ledger_row("CLAIM", "q-author", at, cells)]
+    return [_ledger_row("CLAIM", _CLAIMANT, at, cells)]
 
 
 def _sent_before(
@@ -472,6 +474,7 @@ def _by_queue_plan(
         ).model_dump_json(),
     )
     _sent_before(store, in_flight, now - timedelta(minutes=5))
+    queue.put_document(_CLAIMANT, _CLAIMANT_LINE)
     config = runtime_lane_queue_fill.load_queue_config(str(tmp_path))
     environ = {
         config["lane_rows"]["command_env"]: _reader(tmp_path, rows, truncated=False),
@@ -499,7 +502,7 @@ class _RowsPass(_Pass):
         self, since: datetime, until: datetime, /
     ) -> runtime_lane_queue_fill.ModelLaneRows:
         return runtime_lane_queue_fill.lane_rows(
-            self.rows_config, since, until, self.environ
+            self.rows_config, since, until, self.environ, cache=self.queue
         )
 
 
@@ -511,6 +514,7 @@ def _by_fill_pass(
     now: datetime,
 ) -> set[str]:
     lab = _RowsPass(tmp_path, queue_text)
+    lab.queue.put_document(_CLAIMANT, _CLAIMANT_LINE)
     _sent_before(lab.store, in_flight, now - timedelta(minutes=5))
     lab.environ[lab.rows_config["command_env"]] = _reader(
         tmp_path, rows, truncated=False
@@ -550,12 +554,12 @@ def test_an_ended_lane_no_longer_holds_its_pull_request(
     rows = _claim_rows(at - age, "OmniNode-ai/omnimarket#7")
     if ended_by == "terminal":
         ended_at = at - timedelta(minutes=10)
-        rows.append(_ledger_row("TERMINAL", "q-author", ended_at, "outcome=done"))
+        rows.append(_ledger_row("TERMINAL", _CLAIMANT, ended_at, "outcome=done"))
     assert sent_by(tmp_path, _TWO_SECONDS, rows, (), at) == {"q-same", "q-other"}
 
 
 @_CALLERS
-def test_a_line_in_flight_holds_the_second_lane_of_its_pull_request(
+def test_an_author_line_in_flight_leaves_the_second_lane_free(
     tmp_path: Path, sent_by: _SentBy, now: datetime | None
 ) -> None:
     at = now or datetime.now(UTC)
@@ -565,4 +569,4 @@ def test_a_line_in_flight_holds_the_second_lane_of_its_pull_request(
         "omnimarket#7",
     )
     queue_text = author + _TWO_SECONDS
-    assert sent_by(tmp_path, queue_text, [], ("q-author",), at) == {"q-other"}
+    assert sent_by(tmp_path, queue_text, [], ("q-author",), at) == {"q-same", "q-other"}

@@ -4,11 +4,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any, Protocol
 
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_pr_holders import (
+    ModelPrHolder,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
+    ModelQueueBook,
     ModelQueuePlaces,
     ModelQueuePlacesRequest,
 )
@@ -32,8 +36,41 @@ class ProtocolQueueRows(Protocol):
     ) -> bool: ...
 
 
+class ProtocolPendingRows(Protocol):
+    def pending(self) -> Collection[str]: ...
+
+    def is_p0(self, item: str) -> bool: ...
+
+
+class ProtocolQueueLine(Protocol):
+    @property
+    def lane(self) -> str: ...
+
+    @property
+    def ticket(self) -> str: ...
+
+    @property
+    def pr(self) -> str: ...
+
+    @property
+    def brief(self) -> str: ...
+
+
 class ProtocolQueuePlaces(Protocol):
     def handle(self, request: ModelQueuePlacesRequest) -> ModelQueuePlaces: ...
+
+    def book(
+        self,
+        holding: Iterable[ProtocolQueueLine],
+        holders: Mapping[str, ModelPrHolder],
+        busy_tickets: Collection[str],
+    ) -> ModelQueueBook: ...
+
+    def held(
+        self, book: ModelQueueBook, line: ProtocolQueueLine
+    ) -> tuple[bool, bool, str]: ...
+
+    def took(self, book: ModelQueueBook, line: ProtocolQueueLine) -> None: ...
 
     def admit(
         self,
@@ -46,6 +83,7 @@ class ProtocolQueuePlaces(Protocol):
         busy: bool,
         by_pr: bool,
         full_reason: str,
+        holder: str = "",
     ) -> bool: ...
 
     def not_taken(
