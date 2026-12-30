@@ -29,6 +29,8 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import full_reader
+from tests.nodes.node_lab_fill_temporal_effect.plan_step import launch_tick
 
 pytestmark = pytest.mark.unit
 
@@ -98,12 +100,21 @@ class _Lab:
     def plan(self, run: str, room: int = 1) -> lane_queue.ModelLaneQueuePlan:
         """The plan step's own reading of the ledger, handed to the plan as the runtime hands it."""
         answer = {"status": "ok", "truncated": False, "rows": self.ledger}
-        self._reader.write_text(f"print({json.dumps(answer)!r})\n")
+        # The reading of a sent line also asks that its window and row count are echoed back.
+        self._reader.write_text(
+            "import json, sys\n"
+            f"answer = json.loads({json.dumps(answer)!r})\n"
+            "query = json.load(sys.stdin)\n"
+            "answer['matched'] = len(answer['rows'])\n"
+            "answer['window_since'] = query.get('since')\n"
+            "answer['window_until'] = query.get('until')\n"
+            "print(json.dumps(answer))\n"
+        )
         environ = {self._config["command_env"]: f"{sys.executable} {self._reader}"}
         lanes = fill.lane_rows(
             self._config, self.now - timedelta(hours=1), self.now, environ
         )
-        return lane_queue.plan_tick(
+        return fill.HandlerSentLines.plan_tick(
             self.queue,
             placer=run,
             room=room,
@@ -115,11 +126,13 @@ class _Lab:
             bounds=BOUNDS,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
+            cap_refused=lanes.cap_refused,
+            send_reader=full_reader(self._config, environ, now=lambda: self.now),
             places=HandlerQueuePlaces(),
         )
 
     def send(self, plan: lane_queue.ModelLaneQueuePlan) -> None:
-        lane_queue.launch_tick(
+        launch_tick(
             plan,
             self.queue,
             lambda _line: (0, "PLACED"),
@@ -212,3 +225,25 @@ def test_a_cap_refusal_that_is_not_the_lanes_last_word_gives_nothing_back(
     lab.after(1800)
     plan = lab.plan("run-2")
     assert (plan.never_started, plan.take, lab.row()["state"]) == ((), (), "done")
+
+
+def test_a_cap_refusal_read_by_a_later_pass_than_the_claim_gives_the_line_back(
+    tmp_path: Path,
+) -> None:
+    """The claim alone settles the send as started; the refusal that reads later is still proof it failed."""
+    lab = _Lab(tmp_path)
+    lab.send(lab.plan("run-1"))
+    lab.ledger.append(_claim(T0 + timedelta(seconds=5)))
+
+    lab.after(300)
+    assert lab.plan("run-2", room=0).never_started == ()
+    assert (lab.row()["state"], lab.row()["start"]) == ("done", "started")
+
+    lab.ledger += _ended(T0 + timedelta(seconds=35), 76, CAP)
+    lab.after(600)
+    back = lab.plan("run-3", room=0)
+    assert (back.never_started, lab.row()["state"]) == (("q-a",), "released")
+    assert int(str(lab.row().get("restarts", 0))) == 0
+
+    lab.after(900)
+    assert lab.plan("run-4").take == ("q-a",)

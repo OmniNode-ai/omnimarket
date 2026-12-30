@@ -23,6 +23,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 
 pytestmark = pytest.mark.unit
 
@@ -62,7 +63,7 @@ class _Lab:
         claimed: Collection[str] = (),
         busy: Collection[str] = (),
     ) -> tuple[str, ...]:
-        return lane_queue.plan_tick(
+        return plan_tick(
             self.queue,
             placer=run,
             room=6,
@@ -113,7 +114,7 @@ def test_a_waiting_p0_line_held_back_by_its_ticket_says_so() -> None:
             f"q-p0\tOMN-1\tomnimarket\tlab\t-\tpriority: P0\\n{_BRIEF.format(n='p0')}\tsonnet\n"
         )
     )
-    plan = lane_queue.plan_tick(
+    plan = plan_tick(
         lab.queue,
         placer="run-1",
         room=6,

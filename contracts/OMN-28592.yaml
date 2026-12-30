@@ -1,0 +1,172 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28592
+title: "The lab fill sends no job a second time while its reading of the work record is older than the send"
+summary: >-
+  The fill pass no longer takes a missing claim as a failed start. A sent line stays unresolved until a claim, an end
+  or a proven failed start later than the send is read; after its waiting time it is held, its ticket stays busy and
+  it stands in the waiting report until a claim or an end is read. No receipt ends a hold. The rule counts for sends
+  that carry a number, which every send made after the roll does; a line sent before keeps the earlier rule until it is
+  sent again, and may start twice or stay done without a claim. The plan step reads nothing by lane name: a reading step
+  runs after the place step, keeps the rows it read with each send, and what it reads counts from the next pass on. A day
+  kept as read whole is read again one day a pass over all sent lines, after the reading of the lanes. A second
+  start waits for a full reading of its send and for a last look directly before the start, and first starts take the room
+  before it. A row that comes into the record after that last look, or late behind what was already read again, is not seen.
+  This change delivers AC1 only; AC2 and AC3 stay open.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28592-missing-claim:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-lategen-1700"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
+    dod-omn28592-named-handlers:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-heldmove-2035"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
+    dod-omn28592-send-keys:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-heldfix-2100"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
+    dod-omn28592-old-lines:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-heldrepair-0420"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
+    dod-omn28592-reading-step:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-heldrepair2-0645"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
+    dod-omn28592-second-start-guards:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-heldrepair4-1815"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
+    dod-omn28592-kept-days:
+      - label: AC1
+        criterion_hash: "427b710f0bd38c1b32ac1e74e4863808ec5cf2c5bf6807455d5349178c51985f"
+        proposed_by: "lane=q-rsd-heldrepair5-0225"
+        accepted_by: "lane=q-rsd-heldpoint-0515"
+        accepted_at: "2026-12-29T06:39:59Z"
+requirements:
+  - id: req-omn28592-held-not-resent
+    statement: A sent job whose claim has not been read is held, reported and never sent again without proof.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the pass sends no job a second time and closes none because it reads no claim of it: only a row later than the send that proves a failed start sends it again, and without one the job is held with its ticket kept busy, on the road of finished sends and on the road of unsettled ones"
+evidence_requirements:
+  - kind: tests
+    description: Run the fill pass and fill tick tests.
+    command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect tests/nodes/node_lane_fill_tick_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28592-missing-claim
+    description: A missing claim sends nothing twice and closes nothing, on the finished and the unsettled road.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -n 0 -p no:randomly -k missing_claim_sends_nothing_twice
+        cwd: .
+  - id: dod-omn28592-named-handlers
+    description: >-
+      The handlers the node's contract names judge a sent line: a missing claim holds or waits, and only a failed start
+      later than the send answers failed.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_handlers.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28592-send-keys
+    description: >-
+      A line loaded again while its send is open changes neither the ticket nor the pull requests the send keeps busy,
+      also after a stop of the sending pass.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_send_keys.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28592-old-lines
+    description: >-
+      A line sent before sends were numbered is never read by name, held or told and holds no ticket or pull request
+      longer than before, and the hooks of a held or closed send are wired at the plan verb, the place verb and the
+      waiting report.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_old_lines.py tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_hooks.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28592-reading-step
+    description: >-
+      The pass places before it reads by lane name, every read ends by one deadline, the stored rows read as the whole
+      record does, and the lanes are read in turn.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_reading_step.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28592-second-start-guards
+    description: >-
+      Each thing that stops a second start is held by itself: the last look of the tick and of the queue verbs, the
+      second the reading already covers, a claim in the second of a crash and each thing the record can take back.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_second_start_guards.py tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_tick_and_instant.py tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_each_condition.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28592-kept-days
+    description: >-
+      Held lines of many different days do not keep a pass from being complete: a proven failed start is repaired, a
+      late claim is read, and one kept day a pass is read again for every line that keeps it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_missing_claim_sends_nothing_twice_kept_days.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28592-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      reading of a sent line.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/handler_sent_lines.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def judge_sent_line(' > /dev/null"
+        cwd: .
+  - id: dod-omn28592-integration-proof
+    description: Run the fill pass and fill tick tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28592 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect tests/nodes/node_lane_fill_tick_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

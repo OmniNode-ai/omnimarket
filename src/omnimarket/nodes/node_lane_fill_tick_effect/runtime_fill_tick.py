@@ -73,6 +73,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     already_met_reader,
     empty_endings_reader,
     lane_rows,
+    last_look,
     load_queue_config,
     placement_settings,
     plan_lines,
@@ -364,6 +365,7 @@ def lane_launcher(
             empty_endings=empty_endings_reader(config, env, now, queue)
             if plan.take
             else None,
+            last_look=last_look(config, queue, env, now),
         )
 
     return launch
@@ -653,7 +655,6 @@ def main(
         )
         # Read before anything is leased: a pass that cannot read its parallel limit places nothing and says why.
         config = with_store_limits(config, env, limits_store)
-        batch = LedgerRowBatch(config, env, clock)
         report = WaitingReport(
             queue,
             config,
@@ -671,6 +672,7 @@ def main(
             decision=HandlerWaitingReport(),
             dry_run=request.dry_run,
         )
+        batch = report.row_batch()
         # Read once, before a line is leased; a later read the store does not answer cannot end the pass (OMN-28116).
         queue.umbrella_tickets = pass_umbrella_tickets()
         handler = HandlerLaneFillTick(
@@ -771,6 +773,7 @@ def main(
         finally:
             # After the placements, so no row holds back a start; written also when the pass fails part way.
             batch.flush()
+        report.read_sends(floor_ends, args.dry_run)
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
         result = _refusal_result(
             args.min_lanes,

@@ -54,6 +54,14 @@ handler_routing:
       handler:
         name: HandlerQueueEmptyEndings
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty_endings
+    - operation: sent_lines
+      handler:
+        name: HandlerSentLines
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_sent_lines
+    - operation: record_reading
+      handler:
+        name: HandlerRecordReading
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_record_reading
     - operation: queue_places
       handler:
         name: HandlerQueuePlaces
@@ -168,6 +176,21 @@ lane_queue:
     row_limit: 50
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
+  # Placing does not wait for the reading of the record by lane name. The plan step judges only what the queue stores. A
+  # reading step runs after the place step, ends by one deadline (the step's own limit less ledger_append.timeout_seconds, the
+  # limit of its last write; no setting names a time for the step itself), keeps the CLAIM, TERMINAL and STATUS rows of each
+  # send and the days it read whole, and takes the lanes in turn. What it reads counts from the next pass on. A day read
+  # whole is not final: each reading step also reads again the oldest-checked such day of each open send, one a pass.
+  # A second start, whether after a failed start, a crash or a partial end, first only marks its line. The line goes back to
+  # the queue after a full reading from its send to a time after the proof, which may take several passes, and directly before
+  # it is started the pass reads once more from the last covered time and judges the whole right anew. A reading that does not
+  # end in time starts nothing. Lines that start for the first time take the room first. A crash or partial end of a numbered
+  # send is stored with the send when first read and stays until it is acted on. A second start so comes about two passes
+  # later than under the earlier rule.
+  # Two gaps stay open. A row that comes into the record between the last look and the start is not seen. Nor is a row that
+  # arrives behind a day already read again by the full reading, or behind the time the full reading covered.
+  # A send carries a number from the roll of this rule on, and only a numbered send is held when no claim of it is read. A
+  # line sent before keeps the earlier rule until it is sent again: it may start twice, or stay done without a claim.
   bounds:
     # No count of lines a run takes: the plan leases up to the ceiling's room and the launch step places until the run's own
     # deadline (the schedule's execution timeout from its scheduled start, less place_timeout_seconds), a refused line freeing its

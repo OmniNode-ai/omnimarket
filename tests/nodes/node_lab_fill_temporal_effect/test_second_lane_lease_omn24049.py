@@ -33,6 +33,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 from tests.nodes.node_lab_fill_temporal_effect.test_lane_queue_fill import (
     _ledger_row,
     _reader,
@@ -83,7 +84,7 @@ def _plan_of(
     busy_prs: Collection[str] = (),
 ) -> lane_queue.ModelLaneQueuePlan:
     kwargs = {"busy_prs": busy_prs} if busy_prs else {}
-    return lane_queue.plan_tick(
+    return plan_tick(
         queue,
         placer="run-1",
         room=6,

@@ -134,7 +134,6 @@ class HandlerFillLanePlan:
             ),
             why=lanes.why,
             notes=lanes.notes,
-            on_queue_ended=self._report.closing(self._batch.ended(), "queue-ended: "),
             now=self._now(),
             bounds=bounds,
             gone_pr=reader_from_config(self._config["pr_state"]),
@@ -145,6 +144,8 @@ class HandlerFillLanePlan:
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
+            cap_refused=lanes.cap_refused,
+            **self._report.send_hooks(self._batch),
         )
 
     def _hold_waiting(self, claimed: frozenset[str]) -> None:

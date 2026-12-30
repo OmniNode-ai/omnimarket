@@ -28,12 +28,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
-    HandlerQueuePlaces,
-)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     intake_problems,
 )
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 from tests.nodes.node_lab_fill_temporal_effect.recorded_exit3_lines import RECORDED
 
 pytestmark = pytest.mark.unit
@@ -193,14 +191,8 @@ def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
         claim_lookback_seconds=10800,
         max_restarts=1,
     )
-    plan = lane_queue.plan_tick(
-        queue,
-        placer="run-1",
-        room=1,
-        claimed=set(),
-        now=NOW,
-        bounds=bounds,
-        places=HandlerQueuePlaces(),
+    plan = plan_tick(
+        queue, placer="run-1", room=1, claimed=set(), now=NOW, bounds=bounds
     )
     assert plan.take == ("q-5wsecoptional-0520c",)
     assert set(plan.malformed) == {
@@ -301,14 +293,8 @@ def test_stored_line_without_proves_is_refused() -> None:
         claim_lookback_seconds=10800,
         max_restarts=1,
     )
-    plan = lane_queue.plan_tick(
-        queue,
-        placer="run-1",
-        room=1,
-        claimed=set(),
-        now=NOW,
-        bounds=bounds,
-        places=HandlerQueuePlaces(),
+    plan = plan_tick(
+        queue, placer="run-1", room=1, claimed=set(), now=NOW, bounds=bounds
     )
     assert plan.take == ("q-fitted-0001c",)
     assert set(plan.malformed) == {"q-nofit-0001c"}

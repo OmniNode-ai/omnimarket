@@ -9,6 +9,7 @@ import asyncio
 import io
 import json
 import shutil
+import subprocess
 import sys
 import threading
 from datetime import UTC, datetime
@@ -32,6 +33,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look import (
     HandlerStartLook,
 )
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 
 NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 ON: dict[str, object] = {
@@ -145,9 +147,9 @@ class Pass:
             return look
 
         monkeypatch.setattr(fill, "start_look", keep)
-        monkeypatch.setattr(fill.subprocess, "Popen", self._popen)
+        monkeypatch.setattr(subprocess, "Popen", self._popen)
         self.config = fill.load_queue_config(str(root))
-        plan = fill.plan_lines(
+        plan = plan_tick(
             self.queue,
             placer="run-1",
             room=len(briefs),

@@ -28,8 +28,12 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
+from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_queue_census import (
+    ModelFloorQueueCensus,
+    ModelFloorQueueCensusRequest,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateBulkReader,
     ProtocolFloorStateStore,
@@ -38,6 +42,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
 INDEX_KEY = "workqueue:index"
 LEASE_PREFIX = "workqueue:lease:"
 DOCUMENT_PREFIX = "workqueue:document:"
+READING_PREFIX = "workqueue:reading:"
 STATE_QUEUED = "queued"
 STATE_LEASED = "leased"
 STATE_HELD = "held"
@@ -47,6 +52,28 @@ STATE_DONE = "done"
 _CLOSED = frozenset({STATE_DONE, STATE_REFUSED, STATE_HELD})
 # What a line's history keeps across leases: how often it was tried and reopened, and whether a send was attempted.
 _CARRIED = ("attempts", "restarts", "started_at", "host_state_ends")
+# What a send leaves on its row, kept through release, reopen and every closing: the number of the send, how its start
+# ended, the hold the line is in and the status rows that are still owed for it, oldest first.
+_SEND_KEYS = (
+    "send_no",
+    "send_ticket",
+    "send_prs",
+    "ended_send",
+    "start",
+    "held_reason",
+    "held_send",
+    "owed",
+    "second",
+    "crash",
+    "launching",
+)
+# What a second start is waiting on: the kept proof of its send, and the kept crash. Neither outlives a closing.
+_PENDING_KEYS = ("second", "crash", "launching")
+START_UNRESOLVED = "unresolved"
+START_STARTED = "started"
+START_FAILED = "failed"
+START_RETIRED = "retired"
+HELD = "held"
 _MAX_ATTEMPTS = 50
 # The paragraph the lane queue appends to a line's brief when its lane ended; the digest ignores it.
 END_MARK = "Previous end of this lane"
@@ -71,8 +98,37 @@ def _utc(when: datetime, name: str = "not_before") -> datetime:
     return when.astimezone(UTC)
 
 
+def awaits_second_start(row: Mapping[str, Any]) -> bool:
+    """Whether the line was put back to be started a second time and that start has not happened: its send and the
+    proof of it stay on the row, and only a last look at the record allows the start."""
+    second = row.get("second")
+    return (
+        isinstance(second, Mapping)
+        and second.get("send_no") == int(row.get("send_no", 0))
+        and row.get("start") != START_UNRESOLVED
+        and bool(row.get("started_at"))
+    )
+
+
+def is_unresolved(row: Mapping[str, Any]) -> bool:
+    """Whether a numbered send of the line has no recorded outcome. A row written before sends were numbered carries no
+    ``start``: it is never unresolved and keeps the rule it was sent under. One that was refused is over."""
+    return row.get("start") == START_UNRESOLVED and row.get("state") != STATE_REFUSED
+
+
 class HandlerFloorFillWorkQueue:
     """Queue and lease operations over the shared conditional store; the store holds the queue's state."""
+
+    #: Read from the queue that is handed in by a step that may not import this module.
+    state_queued: ClassVar[str] = STATE_QUEUED
+    state_leased: ClassVar[str] = STATE_LEASED
+    state_released: ClassVar[str] = STATE_RELEASED
+    state_refused: ClassVar[str] = STATE_REFUSED
+    state_done: ClassVar[str] = STATE_DONE
+    start_started: ClassVar[str] = START_STARTED
+    start_failed: ClassVar[str] = START_FAILED
+    unresolved = staticmethod(is_unresolved)
+    second_start = staticmethod(awaits_second_start)
 
     def __init__(
         self,
@@ -86,6 +142,10 @@ class HandlerFloorFillWorkQueue:
         self._ttl_seconds = lease_ttl_seconds
         #: The umbrella ticket set the pass using this queue read, once; None reads it per line.
         self.umbrella_tickets: tuple[str, ...] | None = None
+
+    def handle(self, request: ModelFloorQueueCensusRequest) -> ModelFloorQueueCensus:
+        """How many queued keys are in each state."""
+        return ModelFloorQueueCensus(counts=self.counts())
 
     def _index(self) -> tuple[list[str], int]:
         read = self._store.load(INDEX_KEY)
@@ -191,6 +251,29 @@ class HandlerFloorFillWorkQueue:
         """The item's work, or None when it carries none."""
         payload = self._store.load(DOCUMENT_PREFIX + item).payload
         return None if payload is None else str(json.loads(payload))
+
+    def repair_document(self, item: str, send_no: int, text: str) -> bool:
+        """Write the item's work for the disposition of send ``send_no``; False when that send can no longer be
+        disposed of. The document's version is read before the row, and ``mark_started`` moves it, so a writer that
+        read before a later send cannot write after it."""
+        key = DOCUMENT_PREFIX + item
+        read = self._store.load(key)
+        row, _ = self._lease_row(item)
+        if row is None or not self._disposable(row, send_no):
+            return False
+        if read.payload is not None and json.loads(read.payload) == text:
+            return True
+        return self._store.compare_and_set(
+            key, read.version, read.version + 1, json.dumps(text)
+        )
+
+    def _touch_document(self, item: str) -> None:
+        key = DOCUMENT_PREFIX + item
+        read = self._store.load(key)
+        if read.payload is not None:
+            self._store.compare_and_set(
+                key, read.version, read.version + 1, read.payload
+            )
 
     def put_document(self, item: str, text: str) -> None:
         """Write the item's work; the last writer wins."""
@@ -300,13 +383,22 @@ class HandlerFloorFillWorkQueue:
                 ):
                     continue
                 kept = _carried(row) if same and "document" in row else {}
-                changed += self._write(item, version, {**kept, "state": STATE_RELEASED})
+                sends: dict[str, Any] = {
+                    k: row[k] for k in ("send_no", "owed") if k in row
+                }
+                changed += self._write(
+                    item, version, {**sends, **kept, "state": STATE_RELEASED}
+                )
         return changed
 
-    def lease(self, item: str, placer: str) -> bool:
-        """Take the one lease of ``item`` for ``placer``; False when another holds it live, it waits or it is closed."""
+    def lease(self, item: str, placer: str, *, send_no: int | None = None) -> bool:
+        """Take the one lease of ``item`` for ``placer``; False when another holds it live, it waits or it is closed.
+
+        With ``send_no``, also False when the row is at another send than the one the caller decided on."""
         row, version = self._lease_row(item)
         now = self._now()
+        if send_no is not None and int((row or {}).get("send_no", 0)) != send_no:
+            return False
         if row is not None:
             if self._is_closed(row):
                 return False
@@ -338,15 +430,314 @@ class HandlerFloorFillWorkQueue:
             and datetime.fromisoformat(str(row["expires_at"])) > now
         )
 
-    def mark_started(self, item: str, placer: str) -> bool:
-        """Record that ``placer`` is about to send ``item``; False when it lost the lease or a send was attempted."""
+    def mark_started(
+        self,
+        item: str,
+        placer: str,
+        *,
+        ticket: str | None = None,
+        prs: Sequence[str] | None = None,
+    ) -> bool:
+        """Record that ``placer`` is about to send ``item``; False when it lost the lease or a send was attempted.
+
+        ``ticket`` and ``prs`` are those of the text being sent: they are stored with the send, so a line loaded again
+        while the send is open changes neither."""
         row, version = self._mine(item, placer)
-        if row is None or row.get("started_at"):
+        if row is None or (row.get("started_at") and not awaits_second_start(row)):
             return False
         now = self._now().astimezone(UTC).isoformat()
+        dropped = ("held_reason", "held_send", "send_prs", *_PENDING_KEYS)
+        kept = {k: v for k, v in row.items() if k not in dropped}
+        # A second start is counted here, once, at the launch; what it counted is kept in case the runner refuses it.
+        if second := row.get("second"):
+            kept["launching"] = second
+            for name, more in second.get("charge", {}).items():
+                kept[name] = int(kept.get(name, 0)) + int(more)
+        ticket = self._ticket_of(item) if ticket is None else ticket
+        sent = {} if prs is None else {"send_prs": list(prs)}
+        self._touch_document(item)
         return self._write(
-            item, version, {**row, "started_at": now, "expires_at": self._lapses_at()}
+            item,
+            version,
+            {
+                **kept,
+                "started_at": now,
+                "send_no": int(row.get("send_no", 0)) + 1,
+                "send_ticket": ticket,
+                **sent,
+                "start": START_UNRESOLVED,
+                "expires_at": self._lapses_at(),
+            },
         )
+
+    def _ticket_of(self, item: str) -> str:
+        cells = (self.document(item) or "").split("\t")
+        return cells[1].strip() if len(cells) > 1 else ""
+
+    def settle_start(
+        self, item: str, send_no: int, start: str, *, notice: str = "", said: str = ""
+    ) -> bool:
+        """Write how send ``send_no`` of ``item`` ended. False when the row is at another send, is already settled or
+        changed under this write, so an old reading never changes a later or a settled send."""
+        row, version = self._open_send(item, send_no)
+        if row is None:
+            return False
+        fresh = {k: v for k, v in row.items() if k != "held_reason"}
+        fresh["start"] = start
+        self._owe_end(fresh, item, row, start)
+        if notice:
+            self._owe(fresh, item, row, notice, said)
+        return self._write(item, version, fresh)
+
+    def hold(self, item: str, send_no: int, reason: str) -> bool:
+        """Record that send ``send_no`` of ``item`` is held; it owes one status row, not one a pass."""
+        row, version = self._open_send(item, send_no)
+        if row is None:
+            return False
+        fresh = {**row, "held_reason": reason, "start": START_UNRESOLVED}
+        if row.get("held_send") != send_no:
+            fresh["held_send"] = send_no
+            self._owe(fresh, item, row, HELD, reason)
+        return fresh == row or self._write(item, version, fresh)
+
+    def keep_crash(self, item: str, send_no: int, crash: Mapping[str, Any]) -> bool:
+        """Keep the crash or partial end of send ``send_no`` with it until it is disposed of; a newer one replaces it."""
+        row, version = self._lease_row(item)
+        if row is None or not self._disposable(row, send_no):
+            return False
+        held = row.get("crash") or {}
+        if held.get("send_no") == send_no and held["at"] >= crash["at"]:
+            return True
+        return self._write(
+            item, version, {**row, "crash": {**crash, "send_no": send_no}}
+        )
+
+    def mark_second(self, item: str, send_no: int, proof: Mapping[str, Any]) -> bool:
+        """Keep with send ``send_no`` the proof on which it may be started a second time. Nothing is put back by this."""
+        row, version = self._lease_row(item)
+        if row is None or not self._disposable(row, send_no):
+            return False
+        fresh = {**row, "second": {**proof, "send_no": send_no}}
+        return fresh == row or self._write(item, version, fresh)
+
+    def unverify(self, item: str, placer: str) -> bool:
+        """The last look did not allow the second start: the line is held again with its send open, and nothing is
+        counted."""
+        row, version = self._mine(item, placer)
+        if row is None or not awaits_second_start(row):
+            return False
+        dropped = ("holder", "expires_at", "not_before", "ended_send", "reason")
+        kept = {k: v for k, v in row.items() if k not in dropped}
+        return self._write(
+            item,
+            version,
+            {
+                **kept,
+                "state": STATE_DONE,
+                "start": START_UNRESOLVED,
+                "placed_at": row["started_at"],
+            },
+        )
+
+    def dispose(
+        self,
+        item: str,
+        send_no: int,
+        *,
+        state: str,
+        reason: str,
+        attempts: int | None = None,
+        restarts: int = 0,
+        host_state_ends: int = 0,
+        delay_seconds: int | None = None,
+        notice: str = "",
+        said: str = "",
+    ) -> bool:
+        """Settle send ``send_no`` and say what becomes of the line, its charge included, in one conditional write.
+
+        No ``attempts`` adds no charge and no ``delay_seconds`` adds no delay.
+
+        A pass that dies before it leaves the send open to be judged again; one that dies after it leaves nothing to
+        do. False when the row is at another send, a placer holds it, it is refused or already put back, this send was
+        already disposed of, or the row changed under this write. ``notice`` (with the words ``said``) is owed to the
+        ledger in this same write."""
+        row, version = self._lease_row(item)
+        if row is None or not self._disposable(row, send_no):
+            return False
+        fresh: dict[str, Any] = {k: row[k] for k in _SEND_KEYS if k in row}
+        fresh.pop("held_reason", None)
+        fresh.pop("crash", None)
+        charge = {
+            "attempts": attempts or 0,
+            "restarts": restarts,
+            "host_state_ends": host_state_ends,
+        }
+        second = fresh.pop("second", None)
+        # A put-back with a kept proof keeps the send on the row: the second start and its charge wait for the launch.
+        if state == STATE_RELEASED and second and second.get("send_no") == send_no:
+            fresh["second"] = {
+                **second,
+                "charge": {k: v for k, v in charge.items() if v},
+            }
+            fresh["started_at"] = row["started_at"]
+            charge = dict.fromkeys(charge, 0)
+        fresh |= {
+            **{k: int(row.get(k, 0)) + more for k, more in charge.items()},
+            "state": state,
+            "reason": reason,
+            "ended_send": send_no,
+        }
+        if state == STATE_DONE:
+            fresh |= {k: row[k] for k in ("placed_at", "started_at") if k in row}
+            fresh["start"] = START_STARTED
+        else:
+            fresh["start"] = START_FAILED
+        if state == STATE_REFUSED:
+            fresh["document"] = self._digest(item)
+        if state == STATE_RELEASED:
+            not_before = self._now() + timedelta(seconds=delay_seconds or 0)
+            fresh["not_before"] = not_before.astimezone(UTC).isoformat()
+        self._owe_end(fresh, item, row, fresh["start"])
+        if notice:
+            self._owe(fresh, item, row, notice, said)
+        return self._write(item, version, fresh)
+
+    def _disposable(self, row: Mapping[str, Any], send_no: int) -> bool:
+        return (
+            int(row.get("send_no", 0)) == send_no
+            and self.live_holder(row) is None
+            and row.get("state") != STATE_REFUSED
+            and row.get("start") not in (START_FAILED, START_RETIRED)
+            and row.get("ended_send") != send_no
+        )
+
+    def _open_send(self, item: str, send_no: int) -> tuple[dict[str, Any] | None, int]:
+        row, version = self._lease_row(item)
+        if (
+            row is None
+            or int(row.get("send_no", 0)) != send_no
+            or not is_unresolved(row)
+        ):
+            return None, version
+        return row, version
+
+    def _owe(
+        self,
+        fresh: dict[str, Any],
+        item: str,
+        row: Mapping[str, Any],
+        state: str,
+        reason: str,
+    ) -> None:
+        """Owe the status row of ``state``; every value it is written from is fixed here."""
+        transition = f"{item}/{int(row.get('send_no', 0))}/{state}"
+        owed = list(fresh.get("owed", row.get("owed", ())))
+        if any(entry["id"] == transition for entry in owed):
+            return
+        sent = row.get("started_at") or next(
+            (entry["sent"] for entry in reversed(owed)), None
+        )
+        owed.append(
+            {
+                "id": transition,
+                "sent": sent,
+                "ticket": row.get("send_ticket") or self._ticket_of(item),
+                "at": self._now().astimezone(UTC).isoformat(),
+                "reason": reason,
+            }
+        )
+        fresh["owed"] = owed
+
+    def _owe_end(
+        self,
+        fresh: dict[str, Any],
+        item: str,
+        row: Mapping[str, Any],
+        state: str,
+    ) -> None:
+        """A send that was held owes a second status row when it ends."""
+        if row.get("held_send") != int(row.get("send_no", 0)):
+            return
+        fresh.pop("held_send", None)
+        self._owe(fresh, item, row, state, f"the send ended {state}")
+
+    def clear_pending(self, item: str, transition: str) -> bool:
+        """The status row of ``transition`` was accepted; only the matching one is cleared."""
+        row, version = self._lease_row(item)
+        owed = list((row or {}).get("owed", ()))
+        left = [entry for entry in owed if entry["id"] != transition]
+        if row is None or len(left) == len(owed):
+            return False
+        fresh = {k: v for k, v in row.items() if k != "owed"}
+        if left:
+            fresh["owed"] = left
+        return self._write(item, version, fresh)
+
+    def readings(self, items: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """What the reading step stored of each line: the send it belongs to, the rows, the days read whole, the mark
+        the reading reached and the line's place in the turn. One read on a bulk store."""
+        found = self._payloads(READING_PREFIX, list(items))
+        return {item: json.loads(payload) for item, payload in found.items()}
+
+    def keep_reading(
+        self,
+        item: str,
+        sent: str,
+        *,
+        rows: Sequence[Mapping[str, Any]] = (),
+        day: str | None = None,
+        upto: str | None = None,
+        turn: str | None = None,
+        checked: Mapping[str, str] | None = None,
+        full: str = "",
+        full_day: str | None = None,
+        full_upto: str = "",
+        send_no: int = 0,
+        done: str = "",
+    ) -> bool:
+        """Add to what is stored of send ``send_no``, made at ``sent``; a row, once kept, is never dropped.
+
+        A send newer than the stored one starts afresh and an older one changes nothing. Two passes that write at once
+        are joined: the losing write reads again and adds to what the other wrote. False when the store kept refusing."""
+        key = READING_PREFIX + item
+        for _ in range(_MAX_ATTEMPTS):
+            read = self._store.load(key)
+            held = json.loads(read.payload) if read.payload else {}
+            if held and (held["sent"], held.get("send_no", 0)) != (sent, send_no):
+                stored = (
+                    datetime.fromisoformat(held["sent"]),
+                    held.get("send_no", 0),
+                )
+                if stored > (datetime.fromisoformat(sent), send_no):
+                    return True
+                held = {}
+            fresh: dict[str, Any] = {
+                "sent": sent,
+                "send_no": send_no,
+                "rows": held.get("rows", {})
+                | {str(row["raw_row"]): dict(row) for row in rows},
+                "days": sorted({*held.get("days", ()), *([day] if day else [])}),
+                "upto": max(held.get("upto", ""), upto or ""),
+                "turn": max(held.get("turn", ""), turn or ""),
+                "checked": held.get("checked", {}) | dict(checked or {}),
+                "done": done or held.get("done", ""),
+                "full": held.get("full", {}),
+            }
+            if full:
+                # A record of its own per proof: days read before that proof do not count for it.
+                before = fresh["full"] if fresh["full"].get("id") == full else {}
+                fresh["full"] = {
+                    "id": full,
+                    "days": sorted(
+                        {*before.get("days", ()), *([full_day] if full_day else [])}
+                    ),
+                    "upto": max(before.get("upto", ""), full_upto),
+                }
+            if fresh == held or self._store.compare_and_set(
+                key, read.version, read.version + 1, json.dumps(fresh)
+            ):
+                return True
+        return False
 
     def renew(self, item: str, placer: str) -> bool:
         """Start the holder's lease again from now; False when another placer took it over or the line is closed."""
@@ -384,19 +775,47 @@ class HandlerFloorFillWorkQueue:
         *,
         delay_seconds: int = 0,
         counted: bool = True,
+        refused_code: int | None = None,
     ) -> bool:
         """Put ``item`` back on the queue with its reason, placeable after the delay; ``counted`` adds an attempt."""
         row, version = self._mine(item, placer)
         if row is None:
             return False
         not_before = self._now() + timedelta(seconds=delay_seconds)
-        kept = {k: v for k, v in _carried(row).items() if k != "started_at"}
+        kept = _carried(row)
+        launching = kept.pop("launching", None)
+        charged = 0
+        if (
+            launching
+            and refused_code is not None
+            and row.get("start") == START_UNRESOLVED
+        ):
+            # The runner refused a second start at once: it did not happen, so nothing of it is counted and the line
+            # is still one to start a second time, on the runner's own answer, after a last look.
+            sent = datetime.fromisoformat(str(row["started_at"]))
+            charge = launching.get("charge", {})
+            for name, more in charge.items():
+                kept[name] = int(kept.get(name, 0)) - int(more)
+            charged = int(charge.get("attempts", 0))
+            kept["second"] = {
+                "send_no": int(row.get("send_no", 0)),
+                "ground": "refused",
+                "at": (sent + timedelta(microseconds=1)).isoformat(),
+                "code": refused_code,
+                "said": reason,
+                "charge": charge,
+            }
+        elif not awaits_second_start(row):
+            kept.pop("started_at", None)
         return self._write(
             item,
             version,
             {
                 **kept,
-                "attempts": int(row.get("attempts", 0)) + (1 if counted else 0),
+                "attempts": int(row.get("attempts", 0))
+                - charged
+                + (1 if counted else 0),
+                **_failed_send(row),
                 "state": STATE_RELEASED,
                 "reason": reason,
                 "not_before": not_before.astimezone(UTC).isoformat(),
@@ -405,8 +824,14 @@ class HandlerFloorFillWorkQueue:
 
     def refuse(self, item: str, placer: str, reason: str) -> bool:
         """End ``item`` unplaced, with its reason; it is never leased again."""
+        row, _ = self._mine(item, placer)
         return self._close(
-            item, placer, STATE_REFUSED, reason=reason, document=self._digest(item)
+            item,
+            placer,
+            STATE_REFUSED,
+            reason=reason,
+            document=self._digest(item),
+            **_failed_send(row or {}),
         )
 
     def retire(self, item: str, placer: str, reason: str) -> bool:
@@ -416,14 +841,20 @@ class HandlerFloorFillWorkQueue:
         False when a placer holds it live, it is done, or the row changed since the read."""
         row, version = self._lease_row(item)
         if row is not None and (
-            row.get("state") == STATE_DONE or self.live_holder(row) is not None
+            (row.get("state") == STATE_DONE and not is_unresolved(row))
+            or self.live_holder(row) is not None
         ):
             return False
+        kept = _carried(row)
+        if row is not None and is_unresolved(row):
+            kept["start"] = START_RETIRED
+            kept.pop("held_reason", None)
+            self._owe_end(kept, item, row, START_RETIRED)
         return self._write(
             item,
             version,
             {
-                **_carried(row),
+                **kept,
                 "holder": placer,
                 "state": STATE_REFUSED,
                 "reason": reason,
@@ -439,9 +870,17 @@ class HandlerFloorFillWorkQueue:
             return None
         return str(row.get("holder"))
 
-    def reopen(self, item: str, reason: str, *, counted: bool = True) -> bool:
+    def reopen(
+        self,
+        item: str,
+        reason: str,
+        *,
+        counted: bool = True,
+        start_failed: bool = False,
+    ) -> bool:
         """Put a placed ``item`` back on the queue: its lane never started. Adds one to its restarts, or, when
-        ``counted`` is false (the host refused the start), one to its host_state_ends instead."""
+        ``counted`` is false (the host refused the start), one to its host_state_ends instead. ``start_failed`` takes
+        back a send already stored as started: a row read later proves that it did not start."""
         row, version = self._lease_row(item)
         if row is None or row.get("state") != STATE_DONE:
             return False
@@ -449,6 +888,8 @@ class HandlerFloorFillWorkQueue:
             item,
             version,
             {
+                **{k: row[k] for k in _SEND_KEYS if k in row},
+                **({"start": START_FAILED} if start_failed else {}),
                 "attempts": int(row.get("attempts", 0)),
                 "restarts": int(row.get("restarts", 0)) + (1 if counted else 0),
                 "host_state_ends": int(row.get("host_state_ends", 0))
@@ -465,7 +906,12 @@ class HandlerFloorFillWorkQueue:
         return self._write(
             item,
             version,
-            {**_carried(row), "holder": placer, "state": state, **extra},
+            {
+                **{k: v for k, v in _carried(row).items() if k not in _PENDING_KEYS},
+                "holder": placer,
+                "state": state,
+                **extra,
+            },
         )
 
     def _lapses_at(self) -> str:
@@ -497,7 +943,12 @@ class HandlerFloorFillWorkQueue:
 
 
 def _carried(row: Mapping[str, Any] | None) -> dict[str, Any]:
-    return {key: row[key] for key in _CARRIED if row and key in row}
+    return {key: row[key] for key in (*_CARRIED, *_SEND_KEYS) if row and key in row}
+
+
+def _failed_send(row: Mapping[str, Any]) -> dict[str, str]:
+    """A holder that puts its own send back or refuses it has seen it fail; the same write says so."""
+    return {"start": START_FAILED} if row.get("start") == START_UNRESOLVED else {}
 
 
 def lease_next(

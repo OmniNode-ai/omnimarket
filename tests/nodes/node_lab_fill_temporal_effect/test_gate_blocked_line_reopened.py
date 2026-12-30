@@ -73,11 +73,13 @@ def test_a_gate_blocked_lane_with_saved_work_is_sent_again_with_its_block(
     blocker: str,
 ) -> None:
     rows = _ended(cells, text)
-    plan, store = _plan_after(tmp_path, capsys, rows)
+    plan, store = _plan_after(tmp_path, capsys, rows, sibling_waits=False)
 
     assert "q-a" in plan.take
     assert plan.never_started == ("q-a",)
-    assert _row_of(store, datetime.now(UTC))["restarts"] == 1
+    row = _row_of(store, datetime.now(UTC))
+    # The re-send is counted once, when it is launched.
+    assert (row["restarts"], row["second"]["charge"]) == (0, {"restarts": 1})
     brief = _document_of(store).brief
     assert brief.splitlines().count("addresses-block=q-a") == 1
     assert blocker in brief

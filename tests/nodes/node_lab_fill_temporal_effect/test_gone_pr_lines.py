@@ -36,6 +36,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_place
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     judge,
 )
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 
 pytestmark = pytest.mark.unit
 
@@ -98,7 +99,7 @@ class _Lab:
     def plan(
         self, run: str, reader: gone_pr.GonePrReader | None
     ) -> lane_queue.ModelLaneQueuePlan:
-        return lane_queue.plan_tick(
+        return plan_tick(
             self.queue,
             placer=run,
             room=6,

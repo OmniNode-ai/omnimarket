@@ -5,8 +5,8 @@
 It hears each line the pass closes through the queue's own hooks, times the first placement, reads the waiting lines from
 the queue and appends the decision's one MSG through the append command the pass already holds. A dry run's report does
 none of that. The reported keys, and
-closed lines whose append failed, are one document of the queue's store, so the next pod reads them. Nothing here stops a
-pass: a failure is named in the result.
+the pages not yet accepted, are one document of the queue's store, so the next pod sends the same bytes. Nothing here
+stops a pass: a failure is named in the result.
 """
 
 from __future__ import annotations
@@ -20,16 +20,17 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
     HandlerFloorFillWorkQueue,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    ModelHolding,
     ModelLaneQueueLine,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
-    LOADED_AT_PREFIX,
+    APPEND_CHARS,
     ledger_appender,
     placement_settings,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_waiting_report import (
     HandlerWaitingReport,
-    line_key,
+    WaitingLineReads,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
@@ -59,7 +60,7 @@ def _parent_of(place_flags: tuple[str, ...]) -> str:
     return ""
 
 
-class WaitingReport:
+class WaitingReport(WaitingLineReads):
     def __init__(
         self,
         queue: HandlerFloorFillWorkQueue,
@@ -81,6 +82,7 @@ class WaitingReport:
         self._decision = decision
         self._dry_run = dry_run
         self._closed: list[tuple[str, str]] = []
+        self._holding: tuple[ModelHolding, ...] = ()
         self._placements: list[datetime] = []
 
     def closing(
@@ -93,6 +95,10 @@ class WaitingReport:
             hook(lane, ticket, reason)
 
         return told
+
+    def closed_send(self, lane: str, _ticket: str, reason: str) -> None:
+        """A send the pass closed; its ledger row is owed by the queue."""
+        self._closed.append((lane, reason))
 
     def timing(self, make_placer: ProtocolPlacerFactory) -> ProtocolPlacerFactory:
         """``make_placer``, noting when each placement starts."""
@@ -120,36 +126,9 @@ class WaitingReport:
             update={"waiting_report": named, "waiting_report_failed": failed}
         )
 
-    def _age(self, lane: str) -> int | None:
-        loaded = self._queue.document(LOADED_AT_PREFIX + lane)
-        if not loaded:
-            return None
-        return int((self._now() - datetime.fromisoformat(loaded)).total_seconds())
-
-    def _waiting(
-        self, result: ModelLaneFillTickResult, *, every: bool
-    ) -> tuple[ModelWaitingLine, ...]:
-        said = dict(each.partition(": ")[::2] for each in result.p0_unplaced)
-        fallback = (
-            f"{result.refusal.kind.value}: {result.refusal.detail}"
-            if result.refusal
-            else result.shortfall or "not tried by this pass"
-        )
-        rows = self._queue.rows()
-        lines = []
-        for lane in self._queue.pending(rows):
-            p0 = self._queue.is_p0(lane)
-            if not (p0 or every):
-                continue
-            reason = said.get(lane) or str(rows[lane].get("reason", "")) or fallback
-            lines.append(
-                ModelWaitingLine(lane=lane, reason=reason, age_s=self._age(lane), p0=p0)
-            )
-        return tuple(lines)
-
     def _send(self, result: ModelLaneFillTickResult) -> tuple[tuple[str, ...], str]:
         stored = json.loads(self._queue.document(_STATE_KEY) or "{}")
-        sent: list[str] = stored.get("sent", [])
+        sent, held_sent = self._told_or_pending(stored)
         closed = tuple(
             ModelWaitingLine.model_validate(each) for each in stored.get("unsent", [])
         ) + tuple(
@@ -168,7 +147,8 @@ class WaitingReport:
             and refusal is not EnumLaneFillRefusal.LANES_UNREADABLE
         )
         waiting = self._waiting(result, every=nothing)
-        if not (closed or waiting):
+        held = self._held()
+        if not (closed or waiting or held or stored.get("pending")):
             return (), ""
         parent = _parent_of(placement_settings(self._queue).place_flags)
         if not parent:
@@ -181,30 +161,20 @@ class WaitingReport:
                 parent=parent,
                 closed=closed,
                 waiting=waiting,
+                held=held,
                 nothing_placed=nothing,
                 p0_after_s=self._p0_after_s,
-                sent=tuple(sent),
+                sent=sent,
+                held_sent=held_sent,
+                page_chars=APPEND_CHARS,
                 first_placement_after_s=None
                 if first is None
                 else max(0, int((first - self._started).total_seconds())),
                 spent_s=max(0, int((self._now() - self._started).total_seconds())),
             )
         )
-        if not plan.row:
-            return (), ""
-        failed = ledger_appender(self._config, self._env)(plan.row, plan.request_id)
-        if failed:
-            # A closed line is closed once: keep it, or the next pass never learns of it.
-            unsent = [
-                line.model_dump(mode="json")
-                for line in closed
-                if line_key(line) not in sent
-            ]
-            state = {"sent": sent, "unsent": unsent}
-        else:
-            state = {"sent": [*sent, *plan.keys][-_SENT_KEPT:], "unsent": []}
-        self._queue.put_document(_STATE_KEY, json.dumps(state))
-        return (() if failed else plan.lanes), failed
+        append = ledger_appender(self._config, self._env)
+        return self._tell(stored, plan, append, key=_STATE_KEY, kept=_SENT_KEPT)
 
 
 __all__ = ["WaitingReport"]

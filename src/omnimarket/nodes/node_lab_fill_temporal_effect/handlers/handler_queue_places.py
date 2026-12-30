@@ -54,8 +54,12 @@ class HandlerQueuePlaces:
         row: Mapping[str, Any],
         reason: str,
     ) -> None:
-        """Write ``reason`` on the line's row by a lease and an uncounted release; an unchanged one is not written."""
-        if row.get("reason", "") != reason and queue.lease(lane, placer):
+        """Write ``reason`` on the line's row by a lease and an uncounted release; an unchanged one is not written.
+
+        ``row`` is what the caller read: a line that has been sent since is left as it is."""
+        if row.get("reason", "") != reason and queue.lease(
+            lane, placer, send_no=int(row.get("send_no", 0))
+        ):
             queue.release(lane, placer, reason, counted=False)
 
     def not_taken(

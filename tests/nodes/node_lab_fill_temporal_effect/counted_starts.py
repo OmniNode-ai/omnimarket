@@ -173,7 +173,7 @@ def run_pass(mode: str, root: Path) -> dict[str, Any]:
     elif mode == "file-partial":
         setting = {**ON, "max_rows_file_bytes": 5000}
     run = Pass(patch, root, setting=setting, briefs=briefs, prs=prs)
-    patch.setattr(fill.subprocess, "Popen", REAL_POPEN)
+    patch.setattr(subprocess, "Popen", REAL_POPEN)
     placer = root / "counting_placer.py"
     placer.write_text(f"EXITS = {PLACER_EXITS!r}\n{_PLACER}", encoding="utf-8")
     patch.setattr(

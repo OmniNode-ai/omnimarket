@@ -24,6 +24,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import gone_pr, lan
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 
 pytestmark = pytest.mark.unit
 
@@ -72,7 +73,7 @@ def _state(path: Path, draft: bool) -> Path:
 def _plan(
     queue: HandlerFloorFillWorkQueue, state: Path, run: str = "run-1"
 ) -> set[str]:
-    plan = lane_queue.plan_tick(
+    plan = plan_tick(
         queue,
         placer=run,
         room=5,

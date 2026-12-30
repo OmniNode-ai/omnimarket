@@ -24,6 +24,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_place
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
 )
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import plan_tick
 
 pytestmark = pytest.mark.unit
 
@@ -74,7 +75,7 @@ class _Queue:
         busy_prs: tuple[str, ...] = (),
         **bounds: Any,
     ) -> lane_queue.ModelLaneQueuePlan:
-        return lane_queue.plan_tick(
+        return plan_tick(
             self.queue,
             placer=placer,
             room=room,
@@ -83,7 +84,6 @@ class _Queue:
             bounds=_bounds(**bounds),
             busy_tickets=busy_tickets,
             busy_prs=busy_prs,
-            places=HandlerQueuePlaces(),
         )
 
 
