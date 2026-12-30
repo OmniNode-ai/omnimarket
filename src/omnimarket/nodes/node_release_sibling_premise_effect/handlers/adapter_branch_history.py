@@ -74,6 +74,9 @@ class GitBranchHistory:
         return datetime.fromisoformat(done.stdout.strip())
 
     def descendants(self, clone_dir: str, branch: str, sha: str) -> tuple[str, ...]:
-        clone = str(expand_clone_dir(clone_dir))
-        done = self._git(clone, ["rev-list", "--first-parent", f"{sha}..{branch}"])
+        # --ancestry-path: a revision the branch does not contain has no descendants.
+        done = self._git(
+            str(expand_clone_dir(clone_dir)),
+            ["rev-list", "--first-parent", "--ancestry-path", f"{sha}..{branch}"],
+        )
         return tuple(sha2 for sha2 in done.stdout.split() if _SHA.match(sha2))
