@@ -182,3 +182,26 @@ def test_code_job_final_tests_no_other_word_is_stored() -> None:
 
 def test_code_job_final_tests_the_insert_names_the_column() -> None:
     assert "final_tests" in code_job_count.INSERT_CODE_JOB
+
+
+def test_code_job_final_tests_a_new_row_is_published_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writer, _ = _writer()
+    published: list[tuple[str, str, dict[str, Any]]] = []
+
+    async def _record(exposure: Any, **kwargs: Any) -> None:
+        published.append((exposure.topic, kwargs["op"], kwargs["row"]))
+
+    monkeypatch.setattr(writer, "publish_snapshot_delta", _record)
+    writer.handle(_payload())
+    writer.handle(_payload())
+
+    ((topic, op, row),) = published
+    assert topic == "onex.snapshot.projection.delegation.code-jobs.v1"
+    assert op == "upsert"
+    assert (row["correlation_id"], row["outcome"], row["final_tests"]) == (
+        "a",
+        "passed",
+        "passed",
+    )
