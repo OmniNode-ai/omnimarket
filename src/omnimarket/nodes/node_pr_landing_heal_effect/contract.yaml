@@ -38,6 +38,24 @@ handler_routing:
     handler:
       name: HandlerPrLandingHeal
       module: omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal
+    event_model:
+      name: ModelPrLandingHealRequest
+      module: omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal
+  # OMN-27684: the landing pass's heal step, and the pick of the changes it may push to.
+  - operation: heal_targets
+    handler:
+      name: HandlerPrLandingHealTargets
+      module: omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal
+    event_model:
+      name: ModelPrLandingHealTargetsRequest
+      module: omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal_targets
+  - operation: heal_pass
+    handler:
+      name: HandlerPrLandingHealPass
+      module: omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal
+    event_model:
+      name: ModelHealPassRequest
+      module: omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal_targets
 terminal_event: onex.evt.omnimarket.pr-landing-heal-completed.v1
 # The trigger: the landing workflow's contract_heal step runs this node on every landing pass, before the decision.
 runtime_dispatch:
@@ -45,6 +63,7 @@ runtime_dispatch:
   external_trigger: true
   callers:
   - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
+  - path: src/omnimarket/nodes/node_landing_temporal_workflow/contract.yaml
   terminal_events:
     success: onex.evt.omnimarket.pr-landing-heal-completed.v1
     failure: onex.evt.omnimarket.pr-landing-heal-failed.v1
@@ -70,6 +89,23 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-heal-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-heal-failed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-heal-failed.v1, operation: DESCRIBE}
+# The heal's step of the landing pass (node_landing_temporal_workflow runs it after each controller tick). It reads
+# the installed controller tick command for its environment and starts one detached repair run at a time. A run heals
+# one change after another, backing off in the controller's tick numbers. Whose changes, their repositories and the age
+# of the watcher state come from the settings record landing_priority; its hold window bounds the ledger rows and PR
+# claims read.
+landing_pass_step:
+  # Off while the pass runs in shadow beside the controller: a run picks its targets, records them and pushes nothing.
+  push: false
+  tick_command: .omninode/landing-controller/tick_command.json
+  tick_command_env: ONEX_LANDING_CONTROLLER_TICK_COMMAND
+  state_directory: .local/state/omni/landing-heal
+  # The controller's state file lists its worker leases; a leased change is not pushed to.
+  controller_state_directory: .local/state/omni/landing
+  controller_state_env: LANDING_STATE_DIR
+  ledger_reader: landing-controller
+  # Sessions whose changes are never healed, by the start of their lane names.
+  never_lanes: ["rsd-takeover"]
 # Time limits of the git calls of one heal: reads, the merge commit with its hooks, the push with its hooks.
 git_limits:
   read_timeout_s: 300
@@ -82,7 +118,10 @@ descriptor:
   idempotent: true
   timeout_ms: 5400000
 invariants:
-  - Heal only open, in-scope, non-draft product PRs that are not red, at the head the tick read; the caller picks the targets.
+  - Heal only open, in-scope product PRs that are not red, at the head the tick read; the caller picks the targets.
+  - The pass's heal step picks our own changes, draft or not, read green at the head, that no hold, live lane, PR claim
+    or worker lease covers, and reads all of that again right before a push.
+  - While the push switch of landing_pass_step is off, the pass's heal step pushes nothing.
   - A conflict outside contracts/*.yaml is refused before any push; it stays the conflict worker's.
   - A head that made no progress backs off N, 2N, 4N ticks up to a cap and is tried again when it moves.
   - The first heal of a tick always starts; heals past the tick budget are deferred.

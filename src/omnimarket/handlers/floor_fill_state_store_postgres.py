@@ -17,7 +17,9 @@ from __future__ import annotations
 import importlib
 from collections.abc import Sequence
 from contextlib import closing
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import SecretStr
 
 from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_store_settings import (
     ModelFloorFillStoreSettings,
@@ -34,6 +36,25 @@ sql: Any = importlib.import_module("psycopg2.sql")
 
 class PostgresFloorStateStore:
     """Versioned rows in the ``floor_fill_state`` table; one connection per call, so instances share nothing."""
+
+    @classmethod
+    def from_values(
+        cls,
+        *,
+        dsn: SecretStr,
+        schema_name: str,
+        table_name: str,
+        connect_timeout_seconds: int,
+    ) -> PostgresFloorStateStore:
+        """Build the store for a caller that may not import the settings model."""
+        return cls(
+            ModelFloorFillStoreSettings(
+                dsn=dsn,
+                schema_name=schema_name,
+                table_name=table_name,
+                connect_timeout_seconds=connect_timeout_seconds,
+            )
+        )
 
     def __init__(self, settings: ModelFloorFillStoreSettings) -> None:
         self._settings = settings
@@ -118,6 +139,81 @@ class PostgresFloorStateStore:
                 return bool(cursor.rowcount == 1)
         except psycopg2.Error as error:
             raise self._unreadable(error) from error
+
+    def claim_open(
+        self,
+        record_key: str,
+        record_payload: str,
+        key: str,
+        expected_version: int,
+        payload: str,
+    ) -> Literal["duplicate", "won", "lost"]:
+        """One transaction: insert the record and move the row, or neither.
+
+        ``duplicate`` is a record already held; ``lost`` is a row no longer at ``expected_version``.
+        """
+        with closing(self._connect()) as connection:
+            connection.autocommit = False
+            try:
+                with connection, connection.cursor() as cursor:
+                    cursor.execute(
+                        sql.SQL(
+                            "INSERT INTO {relation} (scope, tenant_id, state, in_flight, payload, version) "
+                            "VALUES (%s, '', '', FALSE, %s::jsonb, 1) ON CONFLICT (scope) DO NOTHING"
+                        ).format(relation=self._relation),
+                        (record_key, record_payload),
+                    )
+                    if cursor.rowcount != 1:
+                        return "duplicate"
+                    cursor.execute(
+                        self._update_statement(),
+                        (payload, expected_version + 1, key, expected_version),
+                    )
+                    if cursor.rowcount != 1:
+                        connection.rollback()
+                        return "lost"
+                    return "won"
+            except psycopg2.Error as error:
+                raise self._unreadable(error) from error
+
+    def compare_and_set_guarded(
+        self,
+        key: str,
+        expected_version: int,
+        payload: str,
+        *,
+        guard_table: str,
+        guard_key_column: str,
+        guard_key: str,
+        guard_version: int,
+    ) -> bool:
+        """The conditional write, landing only while another table's row still has ``guard_version``.
+
+        The guard row is locked for the transaction, so a writer of it and this write exclude each other.
+        """
+        with closing(self._connect()) as connection:
+            connection.autocommit = False
+            try:
+                with connection, connection.cursor() as cursor:
+                    cursor.execute(
+                        sql.SQL(
+                            "SELECT version FROM {table} WHERE {column} = %s FOR UPDATE"
+                        ).format(
+                            table=sql.Identifier(guard_table),
+                            column=sql.Identifier(guard_key_column),
+                        ),
+                        (guard_key,),
+                    )
+                    row = cursor.fetchone()
+                    if row is None or row[0] != guard_version:
+                        return False
+                    cursor.execute(
+                        self._update_statement(),
+                        (payload, expected_version + 1, key, expected_version),
+                    )
+                    return bool(cursor.rowcount == 1)
+            except psycopg2.Error as error:
+                raise self._unreadable(error) from error
 
 
 __all__: list[str] = ["PostgresFloorStateStore"]

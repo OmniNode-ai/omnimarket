@@ -410,6 +410,14 @@ state_machine:
       from_state: INFERENCE_COMPLETED
       to_state: FAILED
       trigger: gate_boundary_terminalized
+# OMN-28736: the customer-route retry asks it which chosen model comes next. It subscribes to nothing, so it is
+# declared here and not in handler_routing.
+in_process_handlers:
+  customer_model_list:
+    handler:
+      module: "omnimarket.nodes.node_delegation_orchestrator.handlers.handler_customer_model_list"
+      class: "HandlerCustomerModelList"
+
 handler_routing:
   routing_strategy: "payload_type_match"
   # OMN-14771 (S8 PR3, PR2<->PR3 seam): each entry now carries an explicit
@@ -579,6 +587,21 @@ reask_directives:
   uses_pytest_mark_unit: >-
     Mark every test with @pytest.mark.unit, or set a module-level pytestmark
     that names pytest.mark.unit.
+
+# OMN-18925: what a re-ask states after a length rule refused an answer. {limit}
+# is the number the quality gate applied to that rule: the count the prompt
+# states, or the threshold the task class declares.
+reask_limit_directives:
+  within_word_limit: "Keep the whole answer to at most {limit} words."
+  within_sentence_limit: "Keep the whole answer to at most {limit} sentences."
+  concise: "Keep the whole answer to at most {limit} words."
+
+# OMN-18925: what a re-ask states beside that limit. {count} is what the quality
+# gate counted in the refused answer; only the number is carried over.
+reask_count_directives:
+  within_word_limit: "The refused answer had {count} words."
+  within_sentence_limit: "The refused answer had {count} sentences."
+  concise: "The refused answer had {count} words."
 
 escalation:
   max_attempts: 10

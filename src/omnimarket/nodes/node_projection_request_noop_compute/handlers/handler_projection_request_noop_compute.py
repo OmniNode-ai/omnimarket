@@ -117,9 +117,10 @@ class PluginProjectionRequestNoop:
             return ModelDomainPluginResult.skipped(
                 plugin_id=self.plugin_id, reason="ServiceRegistry not available"
             )
+        decision = HandlerProjectionRequestNoopCompute()
         try:
             await config.container.service_registry.register_instance(
-                _DECISION, HandlerProjectionRequestNoopCompute()
+                _DECISION, decision
             )
         except Exception as exc:
             logger.exception(

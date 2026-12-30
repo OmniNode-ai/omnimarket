@@ -49,6 +49,19 @@ def _no_saved_key_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_cloud_offer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A key that passed its test is offered for the cloud when the person is signed in
+    (OMN-27629 AC16): a test must not depend on the sign-in of the machine it runs on.
+    test_key_in_cloud_too_omn27629.py puts the offer back."""
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
+
+    async def none(*_args: object) -> tuple[()]:
+        return ()
+
+    monkeypatch.setattr(cli_tui.OnexTui, "offer_in_cloud", none)
+
+
+@pytest.fixture(autouse=True)
 def _hosted_run_without_a_hosted_bus(monkeypatch: pytest.MonkeyPatch) -> None:
     """Let the walk's tests end without a hosted bus to carry the run's recorded events.
 

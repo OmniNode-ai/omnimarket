@@ -42,6 +42,9 @@ from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check 
     load_policy,
     resolve_policy,
 )
+from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import (
+    PytestRun,
+)
 from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
 pytestmark = pytest.mark.unit
@@ -745,3 +748,214 @@ def test_merge_base_control_it_cannot_run_is_could_not_check(tmp_path: Path) -> 
 
     assert result.verdict is EnumHandoverVerdict.CANNOT_CHECK, result
     assert "no control on the base for dod-fixture-value" in result.why
+
+
+# An evidence command that selects by name from a folder: the control collects only the files the
+# head run selected tests from (OMN-28559). Every file of the folder records each tree it is read in.
+_SUITE = "tests/suite"
+_OTHERS = tuple(f"{_SUITE}/test_other_{number}.py" for number in range(6))
+_CHOSEN = f"{_SUITE}/test_needs_change.py"
+
+
+def _recording(log: Path, body: str) -> str:
+    return (
+        "import pathlib\n\n"
+        f"with pathlib.Path({str(log)!r}).open('a') as seen:\n"
+        "    seen.write(__file__ + '\\n')\n\n"
+    ) + body
+
+
+def _control_collected(
+    tmp_path: Path, selection: str
+) -> tuple[ModelRsdHandoverCheckResult, set[str], set[str]]:
+    """The result, and the folder's files read in the control tree and in the job's own tree."""
+    log = tmp_path / "collected.log"
+    contract = _contract().replace("tests/test_value.py -q", selection)
+    root = _repo(
+        tmp_path,
+        contract=contract,
+        base_files={
+            **_SOURCE_AT_BASE,
+            **{path: _recording(log, PASSES) for path in _OTHERS},
+        },
+        change_files={**_SOURCE_AT_HEAD, _CHOSEN: _recording(log, _NEEDS_CHANGE)},
+    )
+    result = _check(root)
+    read = log.read_text(encoding="utf-8").splitlines()
+    control = {Path(line).name for line in read if "/control/" in line}
+    job = {Path(line).name for line in read if line.startswith(f"{root.resolve()}/")}
+    return result, control, job
+
+
+def test_handover_declared_folder_of_an_evidence_command_control_collects_selected(
+    tmp_path: Path,
+) -> None:
+    result, control, job = _control_collected(tmp_path, f"{_SUITE}/ -q -k needs_change")
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    assert any("base control controlled" in note for note in result.notes), result
+    assert control == {"test_needs_change.py"}
+    assert {Path(path).name for path in _OTHERS} <= job
+
+
+def test_handover_declared_folder_of_an_evidence_command_unread_option_keeps_folder(
+    tmp_path: Path,
+) -> None:
+    result, control, _ = _control_collected(
+        tmp_path, f"{_SUITE} -q --import-mode prepend -k needs_change"
+    )
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    assert control == {Path(path).name for path in (*_OTHERS, _CHOSEN)}
+
+
+def test_handover_declared_folder_of_an_evidence_command_keeps_a_repeated_option(
+    tmp_path: Path,
+) -> None:
+    result, control, _ = _control_collected(
+        tmp_path, f"{_SUITE} -q -p no:randomly -p no:cacheprovider -k needs_change"
+    )
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    assert control == {"test_needs_change.py"}
+
+
+def test_handover_declared_folder_narrowing_drops_a_repeated_file_path_only(
+    tmp_path: Path,
+) -> None:
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        narrow_to_selected,
+    )
+
+    _write(tmp_path, "tests/suite/test_there.py", PASSES)
+    _write(tmp_path, "tests/suite/test_two.py", PASSES)
+    xml = (
+        '<testsuite><testcase classname="tests.suite.test_there" name="test_it"/>'
+        '<testcase classname="tests.suite.test_two" name="test_it"/></testsuite>'
+    )
+    # Every option word is said twice, and one file is named beside the folder that holds it.
+    options = ["-p", "no:randomly", "-p", "no:cacheprovider", "-q", "-q", "-k", "it"]
+    run = PytestRun(None, ["tests/suite/test_two.py", "tests/suite", *options])
+
+    narrowed = narrow_to_selected(run, xml, tmp_path, tmp_path)
+
+    assert narrowed.arguments == [
+        "tests/suite/test_two.py",
+        "tests/suite/test_there.py",
+        *options,
+    ]
+
+
+def test_handover_declared_folder_narrowing_needs_every_file_on_the_merge_base(
+    tmp_path: Path,
+) -> None:
+    # Imported here so that the other cases still run, and fail, on the earlier code.
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        narrow_to_selected,
+    )
+
+    head, base = tmp_path / "head", tmp_path / "base"
+    for tree in (head, base):
+        _write(tree, "tests/suite/test_there.py", PASSES)
+    _write(head, "tests/suite/test_only_here.py", PASSES)
+    case = (
+        '<testsuite><testcase classname="tests.suite.{0}" name="test_it"/></testsuite>'
+    )
+    run = PytestRun(None, ["tests/suite", "-k", "it"])
+
+    there = narrow_to_selected(run, case.format("test_there"), head, base)
+    absent = narrow_to_selected(run, case.format("test_only_here"), head, base)
+    unknown = narrow_to_selected(run, case.format("test_elsewhere"), head, base)
+
+    assert there.arguments == ["tests/suite/test_there.py", "-k", "it"]
+    assert absent == run
+    assert unknown == run
+
+
+# --- the order files are handed to the runner (OMN-28559) -------------------------------------
+
+
+def test_handover_declared_folder_files_are_handed_over_sorted_with_no_folder_split(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "ran.log"
+    body = (
+        "import os\nimport pathlib\n\n\ndef test_it():\n"
+        f"    with pathlib.Path({str(log)!r}).open('a') as seen:\n"
+        "        seen.write(f'{os.getpid()} {pathlib.Path(__file__)}\\n')\n"
+    )
+    # Every test of every change, in two folders, and declared files named out of order.
+    always = [f"tests/gates/test_{n}.py" for n in ("a", "b", "c")]
+    always += [f"tests/walls/test_{n}.py" for n in ("d", "e", "f")]
+    declared = ["tests/two/test_k.py", "tests/one/test_h.py", "tests/two/test_g.py"]
+    adjacency = ADJACENCY.replace(
+        "  - tests/gates/", "  - tests/gates/\n  - tests/walls/"
+    )
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={
+            "scripts/ci/test_selection_adjacency.yaml": adjacency,
+            "tests/gates/test_gate.py": body,
+            **dict.fromkeys((*always, *declared), body),
+        },
+    )
+
+    result = _check(root, policy=_policy(_checks(tests=declared)))
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    runs: dict[str, list[str]] = {}
+    for line in log.read_text(encoding="utf-8").splitlines():
+        pid, _, path = line.partition(" ")
+        if path.startswith(f"{root.resolve()}/"):
+            runs.setdefault(pid, []).append(path.removeprefix(f"{root.resolve()}/"))
+    assert all(files == sorted(files) for files in runs.values()), runs
+    for folder in ("tests/gates", "tests/walls"):
+        holding = [p for p, files in runs.items() if any(folder in f for f in files)]
+        assert len(holding) == 1, (folder, runs)
+    # Two folders of every-change tests still take two processes.
+    assert "tests of every change, 1 (" in _ran(result)
+    assert "tests of every change, 2 (" in _ran(result)
+
+
+def test_handover_declared_folder_shards_keep_folders_whole_and_balance_seconds() -> (
+    None
+):
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        folder_shards,
+    )
+
+    files = ["t/b/two.py", "t/a/one.py", "t/c/one.py", "t/b/one.py", "t/one.py"]
+    seconds = {"t/a/one.py": 9.0, "t/b/one.py": 4.0, "t/b/two.py": 4.0}
+
+    first, second = folder_shards(files, seconds)
+
+    assert first == ("t/a/one.py", "t/c/one.py")
+    assert second == ("t/b/one.py", "t/b/two.py", "t/one.py")
+    assert folder_shards(["t/b.py", "t/a.py"], {}) == (("t/a.py", "t/b.py"), ())
+    assert folder_shards([], {}) == ((), ())
+
+
+def test_handover_declared_folder_shards_are_balanced_by_recorded_seconds(
+    tmp_path: Path,
+) -> None:
+    # By name the folders would pair a with c; by recorded seconds c stands alone.
+    always = ["tests/a/test_a.py", "tests/b/test_b.py", "tests/c/test_c.py"]
+    adjacency = ADJACENCY.replace(
+        "  - tests/gates/", "  - tests/a/\n  - tests/b/\n  - tests/c/"
+    )
+    seconds = dict(zip(always, (1.0, 2.0, 40.0), strict=True))
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={
+            "scripts/ci/test_selection_adjacency.yaml": adjacency,
+            "config/test_file_durations.json": json.dumps(seconds),
+            **dict.fromkeys(always, PASSES),
+        },
+    )
+
+    result = _check(root)
+
+    assert "tests of every change, 1 (1): 0 red" in _ran(result), result
+    assert "tests of every change, 2 (3): 0 red" in _ran(result), result

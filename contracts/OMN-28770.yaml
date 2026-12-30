@@ -1,0 +1,85 @@
+schema_version: 1.0.0
+ticket_id: OMN-28770
+title: 'A models-only change of a saved provider key updates that key and never moves the tenant route'
+summary: 'The tenant credential projection reads a models-only change event, replaces one key''s model list under the key row''s version, gives a route already on that key the same list, and moves no route. The database writer and the local store hold the same rows.'
+is_seam_ticket: false
+delivers: [AC1, AC2, AC3, AC4]
+interface_change: true
+interfaces_touched: [events]
+requirements:
+  - id: "req-omn28770-ac1"
+    statement: |-
+      node_projection_tenant_credentials subscribes onex.evt.omnimarket.credential-models-changed.v1 with the five fields tenant_id, provider, api_key_ref, models and expected_version, and a published event changes the stored models of that key.
+    acceptance:
+      - id: "AC1"
+        statement: |-
+          AC1: node_projection_tenant_credentials subscribes onex.evt.omnimarket.credential-models-changed.v1 with the five fields tenant_id, provider, api_key_ref, models and expected_version, and a published event changes the stored models of that key
+  - id: "req-omn28770-ac2"
+    statement: |-
+      the models are replaced and the key version is raised only when expected_version equals the version of the key row; a stale version leaves the row as it was.
+    acceptance:
+      - id: "AC2"
+        statement: |-
+          AC2: the models are replaced and the key version is raised only when expected_version equals the version of the key row; a stale version leaves the row as it was
+  - id: "req-omn28770-ac3"
+    statement: |-
+      the route never moves on this event, and a route already on that key takes the new models.
+    acceptance:
+      - id: "AC3"
+        statement: |-
+          AC3: the route never moves on this event, and a route already on that key takes the new models
+  - id: "req-omn28770-ac4"
+    statement: |-
+      the database writer and the local store behave the same for the cases of AC1 to AC3.
+    acceptance:
+      - id: "AC4"
+        statement: |-
+          AC4: the database writer and the local store behave the same for the cases of AC1 to AC3
+evidence_requirements:
+  - kind: tests
+    description: The models-only change tests on a real PostgreSQL and the local SQLite store.
+    command: uv run pytest tests/integration/test_omn28770_credential_models_changed.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+  - id: dod-omn28770-ac1
+    description: "AC1: test_published_event_replaces_models_and_raises_the_version, test_contract_routes_the_change_topic_to_the_runtime_writer. The test file does not exist at the merge base, so this fails there."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/integration/test_omn28770_credential_models_changed.py -k "test_published_event_replaces_models_and_raises_the_version or test_contract_routes_the_change_topic_to_the_runtime_writer" -q --no-cov --tb=line
+        cwd: .
+    binds_ac: ["AC1"]
+  - id: dod-omn28770-ac2
+    description: "AC2: test_stale_version_leaves_the_key_and_route_as_they_were, test_two_changes_at_one_version_apply_exactly_one. The test file does not exist at the merge base, so this fails there."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/integration/test_omn28770_credential_models_changed.py -k "test_stale_version_leaves_the_key_and_route_as_they_were or test_two_changes_at_one_version_apply_exactly_one" -q --no-cov --tb=line
+        cwd: .
+    binds_ac: ["AC2"]
+  - id: dod-omn28770-ac3
+    description: "AC3: test_change_of_another_key_never_moves_the_route. The test file does not exist at the merge base, so this fails there."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/integration/test_omn28770_credential_models_changed.py -k "test_change_of_another_key_never_moves_the_route" -q --no-cov --tb=line
+        cwd: .
+    binds_ac: ["AC3"]
+  - id: dod-omn28770-ac4
+    description: "AC4: test_database_writer_local_store_and_sync_store_hold_the_same_rows. The test file does not exist at the merge base, so this fails there."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/integration/test_omn28770_credential_models_changed.py -k "test_database_writer_local_store_and_sync_store_hold_the_same_rows" -q --no-cov --tb=line
+        cwd: .
+    binds_ac: ["AC4"]
+  - id: dod-omn28770-integration-proof
+    description: "Run the models-only change tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28770 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/integration/test_omn28770_credential_models_changed.py -q --no-cov

@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 """The delegation_events columns the per-run saving reads (handler_run_savings).
 
-Both writers and the store recompute read exactly these, so a saving describes
-the inputs actually written.
+Both writers and the store recompute read exactly these, the local writer and the
+recompute one more (LOCAL_RUN_SAVINGS_INPUT_COLUMNS), so a saving describes the inputs
+actually written.
 """
 
 from typing import Final
@@ -35,4 +36,11 @@ RUN_SAVINGS_INPUT_COLUMNS: Final[tuple[str, ...]] = (
     "cost_measurement_source",
 )
 
-__all__ = ["RUN_SAVINGS_INPUT_COLUMNS"]
+#: OMN-26688 AC3: where a run's stored cost came from. Only the local file has the column, so
+#: only its writer and its recompute read it. The shared store's list above never names it.
+LOCAL_RUN_SAVINGS_INPUT_COLUMNS: Final[tuple[str, ...]] = (
+    *RUN_SAVINGS_INPUT_COLUMNS,
+    "price_source",
+)
+
+__all__ = ["LOCAL_RUN_SAVINGS_INPUT_COLUMNS", "RUN_SAVINGS_INPUT_COLUMNS"]
