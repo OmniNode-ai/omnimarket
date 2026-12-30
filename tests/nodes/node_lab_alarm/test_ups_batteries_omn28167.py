@@ -471,3 +471,29 @@ def test_probe_result_carries_each_units_evidence_in_declared_order(
     assert not reading.write
     assert reading.evidence == "UPS west: on battery; UPS east: low battery"
     assert [timeout for _, timeout in watch.calls] == [7, 7]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("timeout_seconds", 0), ("minimum_units", 0), ("status_command", ())],
+)
+def test_an_empty_limit_is_refused(field: str, value: object) -> None:
+    """A zero bound or an empty command would leave a battery unread."""
+    from omnimarket.nodes.node_lab_alarm.models.model_ups_batteries import (
+        ModelUpsBatteriesRule,
+    )
+    from omnimarket.nodes.node_lab_alarm.overlay import ModelUpsBatteriesSettings
+
+    model = (
+        ModelUpsBatteriesSettings
+        if field == "timeout_seconds"
+        else ModelUpsBatteriesRule
+    )
+    valid: dict[str, object] = (
+        {"timeout_seconds": 1}
+        if field == "timeout_seconds"
+        else {"minimum_units": 2, "status_command": ("upsc",)}
+    )
+    model.model_validate(valid)
+    with pytest.raises(ValueError, match=field):
+        model.model_validate(valid | {field: value})
