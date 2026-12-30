@@ -97,6 +97,17 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/contracts/test_installed_hook_requests_omn28191.py -q
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28191-ac5-launcher-pin
+  description: The customer package omninode-onex pins omnimarket 0.4.368 or later, the first release with the project folder code, which
+    its installed hook needs to send app.py. The test reads the pin only and fails at the merge base, which pins 0.4.366.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py -k project_folder_code -q -n 0 --no-cov -p no:cacheprovider
+    cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn28191-ac6
   description: Planted secrets, also spread over lines, are hidden, and the rest of the file stays readable.
   source: manual
