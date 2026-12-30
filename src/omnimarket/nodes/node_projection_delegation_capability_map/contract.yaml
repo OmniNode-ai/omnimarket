@@ -95,7 +95,7 @@ projection_api:
       topic_config:
         kafka_config:
           "cleanup.policy": "compact"
-      key_grain: "immutable"
+      key_grain: "mutable"
       table: delegation_capability_code_jobs
       schema: public
       columns:
