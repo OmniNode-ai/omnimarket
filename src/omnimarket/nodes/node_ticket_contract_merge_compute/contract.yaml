@@ -6,9 +6,10 @@ contract_version: {major: 1, minor: 0, patch: 0}
 node_version: {major: 1, minor: 0, patch: 0}
 description: >-
   Three-way merge of a ticket contract by entry. A top-level list merges by entry id, or by value
-  when its entries carry none; any other field merges whole. The result keeps the current side's
-  bytes and gains only the incoming side's changes. A duplicate id within a side, one thing changed
-  differently on both sides, or text that does not parse back to the merged structure is refused.
+  when its entries carry none; a mapping merges by key, recursively; any other value merges whole.
+  The result keeps the current side's bytes and gains only the incoming side's changes. A duplicate
+  id within a side, one entry or key changed differently on both sides, removed on one side and
+  changed on the other, or text that does not parse back to the merged structure is refused.
 input_model: omnimarket.nodes.node_ticket_contract_merge_compute.models.model_ticket_contract_merge.ModelTicketContractMergeRequest
 output_model: omnimarket.nodes.node_ticket_contract_merge_compute.models.model_ticket_contract_merge.ModelTicketContractMergeResult
 handler:
@@ -34,6 +35,9 @@ descriptor:
 terminal_event: onex.evt.omnimarket.ticket-contract-merged.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.ticket-contract-merge.v1
+  callers:
+    # the landing pass's contract heal runs this node's git merge driver command line
+    - path: src/omnimarket/handlers/scm/scm_contract_merge_driver.py
 event_bus:
   subscribe_topics: [onex.cmd.omnimarket.ticket-contract-merge.v1]
   publish_topics: [onex.evt.omnimarket.ticket-contract-merged.v1]

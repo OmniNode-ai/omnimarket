@@ -247,6 +247,98 @@ def test_error_chain_a_merge_that_breaks_the_contract_model_is_refused() -> None
     assert refusal_codes(result) == ["invalid_contract"]
 
 
+def provenance(*keys: str) -> str:
+    """``HEAD`` with a ``context.ac_binding_provenance`` mapping holding ``keys``."""
+    block = "context:\n  # who accepted each binding\n  ac_binding_provenance:\n"
+    for key in ("base", *keys):
+        block += (
+            f"    dod-{key}:\n      - label: AC1\n        accepted_by: lane-{key}\n"
+        )
+    return HEAD.replace("requirements:\n", block + "requirements:\n", 1)
+
+
+def bindings(text: str) -> dict[str, Any]:
+    return dict(yaml.safe_load(text)["context"]["ac_binding_provenance"])
+
+
+def test_different_keys_under_one_mapping_merge_and_keep_current_bytes() -> None:
+    base, current, incoming = provenance(), provenance("pr"), provenance("dev")
+    result = merged(base, current, incoming)
+
+    assert result.outcome is EnumTicketContractMergeOutcome.MERGED, result.refusals
+    assert list(bindings(result.merged_text)) == ["dod-base", "dod-pr", "dod-dev"]
+    added = "    dod-dev:\n      - label: AC1\n        accepted_by: lane-dev\n"
+    assert result.merged_text == current.replace(
+        "requirements:\n", added + "requirements:\n", 1
+    )
+    assert result.entries_from_incoming == ("context:ac_binding_provenance.dod-dev",)
+
+
+def test_a_mapping_added_on_both_sides_merges_by_key() -> None:
+    result = merged(HEAD, provenance("pr"), provenance("dev"))
+
+    assert result.outcome is EnumTicketContractMergeOutcome.MERGED, result.refusals
+    assert set(bindings(result.merged_text)) == {"dod-base", "dod-pr", "dod-dev"}
+
+
+def test_a_key_changed_or_removed_on_one_side_takes_that_side() -> None:
+    base = provenance("old", "gone")
+    current = provenance("old", "gone", "pr")
+    incoming = provenance("old").replace("lane-old", "lane-new")
+    result = merged(base, current, incoming)
+
+    assert result.outcome is EnumTicketContractMergeOutcome.MERGED, result.refusals
+    assert bindings(result.merged_text) == bindings(
+        provenance("old", "pr").replace("lane-old", "lane-new")
+    )
+
+
+@pytest.mark.parametrize(
+    ("current", "incoming", "code"),
+    [
+        (
+            provenance().replace("lane-base", "lane-one"),
+            provenance().replace("lane-base", "lane-two"),
+            "divergent_field",
+        ),
+        (
+            provenance("pr"),
+            provenance("pr").replace("lane-pr", "lane-other"),
+            "divergent_field",
+        ),
+        (
+            HEAD.replace(
+                "requirements:\n",
+                "context:\n  ac_binding_provenance: {}\nrequirements:\n",
+                1,
+            ),
+            provenance().replace("lane-base", "lane-two"),
+            "removed_and_changed",
+        ),
+    ],
+    ids=["changed", "added-differently", "removed-and-changed"],
+)
+def test_error_chain_one_mapping_key_changed_on_both_sides_is_refused(
+    current: str, incoming: str, code: str
+) -> None:
+    result = merged(provenance(), current, incoming)
+
+    assert result.merged_text == ""
+    assert refusal_codes(result) == [code]
+    assert result.refusals[0].section == "context"
+    assert result.refusals[0].entry.startswith("ac_binding_provenance.dod-")
+
+
+def test_golden_chain_git_merge_joins_different_mapping_keys(tmp_path: Path) -> None:
+    repo = _repository(tmp_path, provenance("pr"), provenance("dev"))
+
+    done = _git(repo, "merge", "--no-edit", "dev")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    text = (repo / "contracts" / "OMN-19998.yaml").read_text()
+    assert set(bindings(text)) == {"dod-base", "dod-pr", "dod-dev"}
+
+
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", "-C", str(repo), *args],
