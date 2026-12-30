@@ -10,11 +10,17 @@ sanctions this package for docker administration (AC172), as it does the host in
 from __future__ import annotations
 
 import subprocess
+from importlib import resources
+
+import yaml
 
 from omnimarket.models.docker_engine import (
     EnumDockerEngineOperation,
     ModelDockerEngineRequest,
     ModelDockerEngineResult,
+)
+from omnimarket.nodes.node_docker_engine_effect.models.model_container_limits import (
+    ModelContainerLimits,
 )
 
 _COMMANDS: dict[EnumDockerEngineOperation, tuple[str, ...]] = {
@@ -58,8 +64,23 @@ def _run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
     return done.returncode, done.stderr.strip(), done.stdout.strip()
 
 
+def _declared_limits() -> ModelContainerLimits:
+    """The node contract's run_container_limits; a missing or unlimited value raises."""
+    text = (
+        resources.files("omnimarket.nodes.node_docker_engine_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return ModelContainerLimits.model_validate(
+        yaml.safe_load(text).get("run_container_limits")
+    )
+
+
 def command_for(request: ModelDockerEngineRequest) -> tuple[str, ...]:
-    """The argv of one request; build_image, push_image and run_container carry their operands on the request."""
+    """The argv of one request; build_image, push_image and run_container carry their operands on the request.
+
+    run_container also carries the limits the node contract declares, so no caller can start an unbounded container.
+    """
     if request.operation is EnumDockerEngineOperation.BUILD_IMAGE:
         if not (request.reference and request.dockerfile and request.context):
             raise ValueError("build_image needs reference, dockerfile and context")
@@ -81,12 +102,23 @@ def command_for(request: ModelDockerEngineRequest) -> tuple[str, ...]:
     if request.operation is EnumDockerEngineOperation.RUN_CONTAINER:
         if not (request.reference and request.command):
             raise ValueError("run_container needs reference and command")
+        if request.reference.startswith("-"):
+            raise ValueError(
+                "run_container needs an image reference, not a docker option"
+            )
+        limits = _declared_limits()
         volumes = [part for mount in request.volumes for part in ("--volume", mount)]
         env = [part for value in request.env for part in ("--env", value)]
         return (
             "docker",
             "run",
             "--rm",
+            "--memory",
+            limits.memory,
+            "--memory-swap",
+            limits.memory_swap,
+            "--pids-limit",
+            str(limits.pids_limit),
             *volumes,
             *env,
             request.reference,
