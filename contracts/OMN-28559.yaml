@@ -86,7 +86,7 @@ dod_evidence:
     binds_ac: [AC2]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 0 -p no:randomly -k clause_fault_caught_for_the_right_reason
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_clause_faults.py -q --no-cov -n 4 -p no:randomly -k clause_fault_caught_for_the_right_reason
         cwd: .
   - id: dod-omn28559-assertion-line
     description: >-
@@ -206,7 +206,7 @@ dod_evidence:
     binds_ac: [AC7]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_uncompleted_reads.py -q --no-cov -n 0 -p no:randomly -k handover_uncompleted_read
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_uncompleted_reads.py -q --no-cov -n 4 -p no:randomly -k handover_uncompleted_read
         cwd: .
   - id: dod-omn28559-uncompleted-read-grounds
     description: >-
@@ -218,7 +218,7 @@ dod_evidence:
     binds_ac: [AC7]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_uncompleted_reads.py -q --no-cov -n 0 -p no:randomly -k "differs_by_run or another_red or stopped_early or hides_no_unrun or skipped_file or given_list"
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_uncompleted_reads.py -q --no-cov -n 4 -p no:randomly -k "differs_by_run or another_red or stopped_early or hides_no_unrun or skipped_file or given_list"
         cwd: .
   - id: dod-omn28559-second-run-keeps-a-red
     description: >-
@@ -229,7 +229,7 @@ dod_evidence:
     binds_ac: [AC7]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_uncompleted_reads.py -q --no-cov -n 0 -p no:randomly -k a_second_run
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_uncompleted_reads.py -q --no-cov -n 4 -p no:randomly -k a_second_run
         cwd: .
   - id: dod-omn28559-same-red
     description: >-
@@ -252,7 +252,7 @@ dod_evidence:
     binds_ac: [AC9]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_owed.py -q --no-cov -n 0 -p no:randomly -k handover_owed
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_owed.py -q --no-cov -n 4 -p no:randomly -k handover_owed
         cwd: .
   - id: dod-omn28559-owed-integration-proof
     description: Run the owed-test cases at the pushed revision on a lab worker. It binds no criterion.
