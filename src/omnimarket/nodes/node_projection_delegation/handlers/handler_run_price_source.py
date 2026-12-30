@@ -15,14 +15,13 @@ from collections.abc import Sequence
 from decimal import Decimal
 from typing import Final
 
-from omnibase_core.enums.enum_tier_cost_type import EnumTierCostType
 from pydantic import BaseModel, ConfigDict
 
 from omnimarket.enums.enum_cost_source import EnumCostSource
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     ModelDelegateSkillTerminalProjection,
 )
-from omnimarket.pricing import resolve_tier_cost
+from omnimarket.models.priced_spend import _free_run
 
 logger = logging.getLogger(__name__)
 
@@ -71,11 +70,8 @@ class ModelRunCall(BaseModel):
             return False
         if price.tokens_in == 0 and price.tokens_out == 0:
             return True
-        tier = resolve_tier_cost(self.tier)
-        return (
-            self.backend == self.model_id
-            and tier is not None
-            and tier.cost_type is EnumTierCostType.FREE_LOCAL
+        return self.backend == self.model_id and _free_run(
+            {"cost_tier_name": self.tier}
         )
 
     def source(self) -> tuple[str, str | None] | None:
