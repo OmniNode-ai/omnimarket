@@ -23,6 +23,26 @@ requirements:
         statement: "AC2: both decision bodies equal their stored model answers, which stand beside the node with question and answer digest, model name and run id, and the inventory covers every changed line of the repair at its present line number"
       - id: AC3
         statement: "AC3: a stage that is kept on the writer and never reset, a plugin that answers wired after a failed registration and a fallback that hides the error class each turn a test red"
+context:
+  ac_binding_provenance:
+    dod-omn28783-kept-requests:
+      - label: AC1
+        criterion_hash: 680aa6474be0d405a0ae712caa989fee3e672803101b31a84e33e1130472bba5
+        proposed_by: lane=q-rsd-noopevidence-1150
+        accepted_by: lane=q-rsd-noopauditread-1730
+        accepted_at: "2026-12-30T18:22:46Z"
+    dod-omn28783-stored-answers:
+      - label: AC2
+        criterion_hash: e1d9662188ee51086a22b004e94a6d324e46d5149732e6edbd7aefecbe55d2f2
+        proposed_by: lane=q-rsd-noopevidence-1150
+        accepted_by: lane=q-rsd-noopauditread-1730
+        accepted_at: "2026-12-30T18:22:46Z"
+    dod-omn28783-wrong-versions:
+      - label: AC3
+        criterion_hash: 25424fac980576320e9a8c5b3fa48452847d67f75b43b6b08f6eb4129f1510f2
+        proposed_by: lane=q-rsd-noopevidence-1150
+        accepted_by: lane=q-rsd-noopauditread-1730
+        accepted_at: "2026-12-30T18:22:46Z"
 evidence_requirements:
   - kind: tests
     description: Run the node's tests.
