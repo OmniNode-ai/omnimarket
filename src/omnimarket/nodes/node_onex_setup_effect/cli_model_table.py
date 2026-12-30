@@ -49,6 +49,9 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
 
+#: Between two parts of a help line.
+_BETWEEN = tui_design().footer.separator.strip()
+
 
 def _table() -> ModelTuiModelTable:
     return tui_design().model_table
@@ -241,7 +244,7 @@ def keycaps(help_line: str) -> Text:
     the first word of each part is its key.
     """
     text = Text()
-    for position, part in enumerate(p.strip() for p in help_line.split("·")):
+    for position, part in enumerate(p.strip() for p in help_line.split(_BETWEEN)):
         key, _, action = part.partition(" ")
         if position:
             text.append("   ")
@@ -482,7 +485,7 @@ class ModelTable(Widget):
         background: $background; color: $text-muted; text-style: bold;
     }
     ModelTable DataTable:ansi > .datatable--header {
-        background: ansi_default; color: ansi_bright_black; text-style: bold;
+        background: ansi_default; color: TERMINAL_MUTED; text-style: bold;
     }
     ModelTable DataTable > .datatable--header-hover { background: $background; }
     ModelTable DataTable:ansi > .datatable--header-hover { background: ansi_default; }
@@ -491,7 +494,7 @@ class ModelTable(Widget):
     /* A ruled layout's column names: above a line, as /config's (OMN-26688). */
     ModelTable #mt-head { display: none; height: 2; border-bottom: solid $border; }
     ModelTable #mt-head Static { width: auto; height: 1; color: $text-muted; text-style: bold; }
-    """
+    """.replace("TERMINAL_MUTED", str(tui_design().terminal_tokens["muted"]))
     BINDINGS = [
         Binding("space", "tick", "Tick", show=False),
         Binding("d,i", "details", tui_design().words["config_details"], show=False),

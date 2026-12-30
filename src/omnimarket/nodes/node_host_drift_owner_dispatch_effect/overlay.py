@@ -170,6 +170,10 @@ class ModelDriftOwnerOverlay(_Frozen):
     backend: Literal["inmemory", "runtime"]
     #: The host drift checker's state file.
     state_path: str = Field(min_length=1)
+    #: The host's failed-unit record, relative to the registry root: the path the lab alarm delivery contract's
+    #: ``config.unit_failure_alarm.open_items_path`` names. Its items get a repair lane like any other open item.
+    #: Empty: only the checker's items are read (the deployed overlay adds it in its own change).
+    failed_units_path: str = ""
     #: Cause key -> stamp of the last started dispatch, kept between passes.
     dispatch_record_path: str = Field(min_length=1)
     #: Items of these kinds are the liveness watchdog's, not an owner's (run staleness).

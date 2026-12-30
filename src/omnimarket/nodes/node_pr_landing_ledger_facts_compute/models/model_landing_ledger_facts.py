@@ -18,6 +18,9 @@ from omnimarket.models.landing_ledger_row import (
     ModelLandingLedgerRow,
     ModelLandingLedgerRows,
 )
+from omnimarket.models.model_landing_binding_verdict import (
+    ModelLandingBindingVerdictRow,
+)
 from omnimarket.models.model_landing_review import (
     ModelLandingReviewFacts,
 )
@@ -43,6 +46,15 @@ class ModelLandingCauseOwnerSkipped(BaseModel):
     reason: str
 
 
+class ModelLandingFixerHoldUnapplied(BaseModel):
+    """A fixer HOLD in force that the kill switch cannot apply, so it holds nothing."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ts: str = Field(description="The HOLD row's timestamp.")
+    reason: str
+
+
 class ModelLandingLedgerFacts(BaseModel):
     """The ledger-derived facts the landing controller reads that need only the rows."""
 
@@ -59,6 +71,10 @@ class ModelLandingLedgerFacts(BaseModel):
             "the rest of that repository stays held."
         ),
     )
+    fixer_hold_unapplied: tuple[ModelLandingFixerHoldUnapplied, ...] = Field(
+        default=(),
+        description="Fixer HOLDs in force that name no repository, so they hold nothing.",
+    )
     cause_owners: tuple[ModelLandingCauseOwner, ...]
     cause_owners_skipped: tuple[ModelLandingCauseOwnerSkipped, ...] = Field(
         default=(),
@@ -73,12 +89,17 @@ class ModelLandingLedgerFacts(BaseModel):
         default_factory=dict,
         description="repo#n -> the review fact of each PR a STATUS row marks as new work or a reviewer lane gave a verdict on. A PR named by no row has no entry: the caller sends new_work false for it.",
     )
+    binding_verdicts: dict[str, tuple[ModelLandingBindingVerdictRow, ...]] = Field(
+        default_factory=dict,
+        description="repo#n -> every accepting or refusing binding verdict a MSG or STATUS row recorded for it.",
+    )
     drain_lane: str = Field(description="The live repo drain lane, or ''.")
 
 
 __all__: list[str] = [
     "ModelLandingCauseFix",
     "ModelLandingCauseOwnerSkipped",
+    "ModelLandingFixerHoldUnapplied",
     "ModelLandingLedgerFacts",
     "ModelLandingLedgerRow",
     "ModelLandingLedgerRows",

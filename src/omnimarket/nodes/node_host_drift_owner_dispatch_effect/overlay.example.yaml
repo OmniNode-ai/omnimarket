@@ -5,6 +5,7 @@
 # live lanes from the ledger over the bus and starts a lane through the remote-lane runner.
 backend: inmemory
 state_path: .onex_state/example-drift/state.json
+failed_units_path: .onex_state/unit-failure-alarm/open.json
 dispatch_record_path: .onex_state/example-drift-owner/dispatched.json
 excluded_kinds: [heartbeat]
 excluded_keys: [unit:example-drift]

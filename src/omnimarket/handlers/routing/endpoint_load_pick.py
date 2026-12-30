@@ -50,4 +50,24 @@ def pick_least_busy_index(
     return best
 
 
-__all__: list[str] = ["pick_least_busy_index"]
+def pick_idle_index(
+    rung_ref: str, backend_refs: Sequence[str], load: ModelEndpointLoadSnapshot | None
+) -> int | None:
+    """Index of the first idle member of ``backend_refs`` while ``rung_ref`` is busy (OMN-19215).
+
+    Busy is a readable rung with a request running or waiting; idle is a readable member
+    with neither. ``None`` otherwise, so an idle or unread rung keeps the request.
+    """
+    if load is None:
+        return None
+    rung = load.load_of(rung_ref)
+    if rung is None or rung.waiting is None or rung.waiting + (rung.running or 0) == 0:
+        return None
+    for index, ref in enumerate(backend_refs):
+        reading = load.load_of(ref)
+        if reading is not None and reading.waiting == 0 and not reading.running:
+            return index
+    return None
+
+
+__all__: list[str] = ["pick_idle_index", "pick_least_busy_index"]

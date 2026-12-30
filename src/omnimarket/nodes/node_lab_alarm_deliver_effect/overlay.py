@@ -133,7 +133,11 @@ class ModelResponderOwners(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    conditions: tuple[str, ...]
+    conditions: frozenset[str]
+    #: Conditions whose owner row is written once per redispatch window (OMN-26322).
+    once_per_window: frozenset[str] = frozenset()
+    #: Conditions whose repeat is counted and not sent again (OMN-28112).
+    counted: frozenset[str] = frozenset()
     #: The two bounds of the responder's policy.
     owner_required_after_hours: float = Field(gt=0)
     redispatch_after_hours: float = Field(gt=0)
@@ -166,6 +170,17 @@ class ModelPlacementOutageSettings(BaseModel):
         return value
 
 
+class ModelDeliveryProbeSettings(BaseModel):
+    """Where the delivery probe reaches the running member (OMN-26619)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The bus lane the running delivery member reads its command topic on.
+    bus_lane: str = Field(min_length=1)
+    #: The time the completed event of the test alarm has to arrive in.
+    timeout_seconds: float = Field(gt=0)
+
+
 class ModelDeliveryOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -195,6 +210,10 @@ class ModelDeliveryOverlay(BaseModel):
     post_policy_state_path: str = ""
     #: The lab-wide placement outage. Absent means a request carrying placement attempts is a failed run.
     placement_outage: ModelPlacementOutageSettings | None = None
+
+    #: The delivery probe's bus and time. Absent means the probe refuses, naming this block. A build older than the key
+    #: refuses a document that carries it, so it is written only after every reader runs a build that knows it.
+    delivery_probe: ModelDeliveryProbeSettings | None = None
 
     @model_validator(mode="after")
     def _one_push_per_outage(self) -> ModelDeliveryOverlay:
@@ -237,6 +256,7 @@ __all__ = [
     "NODE_NAME",
     "ModelChannelSettings",
     "ModelDeliveryOverlay",
+    "ModelDeliveryProbeSettings",
     "ModelFallbackRoute",
     "ModelLedgerSettings",
     "ModelOwnerRoute",

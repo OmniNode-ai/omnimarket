@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import builtins
 import re
-import symtable
 from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
@@ -40,6 +39,7 @@ from omnimarket.delegation.identifier_grounding import (
     resolve_identifier_grounding_policy,
 )
 from omnimarket.handlers.counted_items import is_accounted_for
+from omnimarket.handlers.python_names import bound_and_read
 from omnimarket.inference.delegation_config_provenance import resolve_path_config
 from omnimarket.inference.request_instruction import instruction_text, is_negated
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_claim_grounding import (
@@ -265,7 +265,7 @@ def _source_values(source: str, policy: ModelNumericGroundingPolicy) -> set[str]
     values: set[str] = set()
     splitter = _compiled(policy.source_part_separators)
     for match in _compiled(policy.source_pattern).finditer(source):
-        run = match.group(0).rstrip(",")
+        run = match[0].rstrip(",")
         values.add(_canonical(run))
         for part in splitter.split(run):
             if part:
@@ -284,9 +284,7 @@ def _source_values(source: str, policy: ModelNumericGroundingPolicy) -> set[str]
 def _claim_text(content: str, policy: ModelNumericGroundingPolicy) -> str:
     """The answer with its declared non-claim spans blanked, offsets kept."""
     for pattern in policy.excluded_answer_spans:
-        content = _compiled(pattern, re.DOTALL).sub(
-            lambda m: " " * len(m.group(0)), content
-        )
+        content = _compiled(pattern, re.DOTALL).sub(lambda m: " " * len(m[0]), content)
     return content
 
 
@@ -295,8 +293,9 @@ def evaluate_numeric_grounding(
     content: str,
     grounding_source: str | None,
     policy: ModelNumericGroundingPolicy,
+    files_read: tuple[str, ...] = (),
 ) -> ModelNumericGroundingVerdict:
-    """Check every number ``content`` states against ``grounding_source``.
+    """Check every number ``content`` states against the source and ``files_read``.
 
     ``None`` -- a gate input that carried no source -- yields an unevaluated
     verdict. A source that states no number does too when the contract says to
@@ -311,23 +310,25 @@ def evaluate_numeric_grounding(
         and policy.failure_policy.on_source_without_numbers == "skip_and_record"
     ):
         return ModelNumericGroundingVerdict(evaluated=False)
+    # OMN-28676: below the skip above, so a file decides nothing but what is given.
+    for text in files_read:
+        grounded |= _source_values(text, policy)
 
     terminator = (
         resolve_identifier_grounding_policy().answer_segment.stray_trace_terminator
     )
     answer = _claim_text(answer_segment(content, terminator=terminator), policy)
     checked = 0
-    seen: set[str] = set()
     ungrounded: list[ModelUngroundedNumber] = []
 
     def _consider(value: str, as_written: str, end: int) -> None:
         nonlocal checked
         checked += 1
-        if value in grounded or value in seen:
+        if value in grounded or is_accounted_for(
+            value, grounding_source, answer, end, policy
+        ):
             return
-        if is_accounted_for(value, grounding_source, answer, end, policy):
-            return
-        seen.add(value)
+        grounded.add(value)  # reported once
         ungrounded.append(ModelUngroundedNumber(value=value, as_written=as_written))
 
     for match in _compiled(policy.claim_pattern).finditer(answer):
@@ -507,40 +508,6 @@ def _python_blocks(content: str, policy: ModelNameResolutionPolicy) -> list[str]
     return [body for lang, body in fenced if lang.strip().lower() in tags]
 
 
-def _bound_and_read(code: str) -> tuple[set[str], set[str]] | None:
-    """The module-scope names the code binds, and those it reads. None if unparseable.
-
-    A module-scope symbol that is assigned, imported or defined is bound.
-    Inside a function or class, a symbol the compiler resolved to the global
-    scope is read from the module, as is any symbol read at module scope.
-    """
-    try:
-        top = symtable.symtable(code, "<delegated-answer>", "exec")
-    except SyntaxError:
-        return None
-    bound = {
-        symbol.get_name()
-        for symbol in top.get_symbols()
-        if symbol.is_assigned() or symbol.is_imported() or symbol.is_namespace()
-    }
-    referenced: set[str] = set()
-
-    def _walk(table: symtable.SymbolTable) -> None:
-        for symbol in table.get_symbols():
-            if symbol.is_declared_global() and symbol.is_assigned():
-                # ``global x`` then ``x = ...`` inside a function binds x.
-                bound.add(symbol.get_name())
-            if not symbol.is_referenced():
-                continue
-            if table.get_type() == "module" or symbol.is_global():
-                referenced.add(symbol.get_name())
-        for child in table.get_children():
-            _walk(child)
-
-    _walk(top)
-    return bound, referenced
-
-
 def _free_names(blocks: list[str]) -> set[str]:
     """Names the answer's Python reads that none of its blocks binds.
 
@@ -556,7 +523,7 @@ def _free_names(blocks: list[str]) -> set[str]:
     for block in blocks:
         if _STAR_IMPORT_RE.search(block):
             return set()
-        names = _bound_and_read(block)
+        names = bound_and_read(block)
         if names is None:
             continue
         bound |= names[0]

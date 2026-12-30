@@ -23,6 +23,11 @@ OMN-28020: omnimemory moves on to dev-20261222023742-59b18477be54, which locks t
 dev-20261221092308-c0b38edbe005.
 
 OMN-28274: omnimemory moves on to dev-20261224163734-2226417de017, which locks the same core tag.
+OMN-27474: omnimemory moves on to dev-20261226030449-f8d86809fb51 (omnimemory#777), which locks the core tag
+dev-20261225082526-7225d4e68f40.
+
+OMN-18925: omnimemory moves on to dev-20261230024311-be2fb1d4653a (omnimemory#781), which locks the core tag
+dev-20261229235805-4deb63acedea.
 """
 
 from __future__ import annotations
@@ -35,8 +40,8 @@ import pytest
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MEMORY_TAG = "dev-20261224163734-2226417de017"
-MEMORY_COMMIT = "2226417de017002c0dde5f2b14d631bade503398"
+MEMORY_TAG = "dev-20261230024311-be2fb1d4653a"
+MEMORY_COMMIT = "be2fb1d4653a1841c6746b52f6a31258118b219c"
 
 
 def test_the_source_pin_names_the_omnimemory_dev_tag() -> None:

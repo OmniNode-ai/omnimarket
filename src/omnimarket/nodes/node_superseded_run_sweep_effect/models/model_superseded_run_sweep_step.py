@@ -42,6 +42,10 @@ class ModelSupersededRunSweepStepRequest(BaseModel):
         gt=0.0,
         description="Wall seconds one repository's run may take.",
     )
+    dry_run: bool = Field(
+        default=False,
+        description="Read and decide as usual; the cancel node cancels nothing.",
+    )
 
 
 class ModelSweepRun(BaseModel):

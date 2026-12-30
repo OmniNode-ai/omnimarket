@@ -7,8 +7,9 @@ The baseline is the one the delegation resolved (``resolve_baseline_model``),
 unless ``--baseline`` names another stored row.
 
 JSON is the stored row: every column of ``metering-summary.v1`` except
-``summary_json``, whose keys are printed at the top level. Money remains
-decimal strings or null. JSON is never truncated by ``--top``.
+``summary_json``, whose keys are printed at the top level, and the name of each
+provider in ``by_provider``. Money remains decimal strings or null. JSON is never
+truncated by ``--top``.
 
 The end of every ``onex delegate`` refreshes the rows. This command only reads
 them: it never folds, writes or prices. A row that is absent, or older than a
@@ -30,7 +31,7 @@ import click
 import yaml
 
 from omnimarket.handlers import metering_task_words as words
-from omnimarket.handlers.cli_failure import fail
+from omnimarket.handlers.cli_failure import fail, say
 from omnimarket.handlers.cli_identity_failure import fail_identity
 from omnimarket.handlers.metering_window import window_bounds
 from omnimarket.handlers.shown_values import shown_money, shown_time, times_shown
@@ -43,9 +44,15 @@ from omnimarket.models.model_metering_row_refusal import (
     EnumMeteringRowState,
     ModelMeteringRowRefusal,
 )
+from omnimarket.nodes.node_metering_summary_compute.handlers.handler_metering_provider_lines import (
+    HandlerMeteringProviderLines,
+    unnamed_notice,
+    with_provider_names,
+)
 from omnimarket.nodes.node_metering_summary_compute.models.model_metering_summary import (
     EnumBaselineState,
     ModelMeteringSummary,
+    ModelMeteringTablesRequest,
 )
 from omnimarket.nodes.node_metering_tenant_records_effect import read_tenant_records
 from omnimarket.nodes.node_projection_metering_summary.newest_baseline import (
@@ -79,16 +86,17 @@ def _usd(value: Decimal | None) -> str:
     return "unknown" if value is None else shown_money(value)
 
 
-def render_text(summary: ModelMeteringSummary, db_path: Path) -> str:
+def render_text(
+    summary: ModelMeteringSummary, db_path: Path, top: int | None = None
+) -> str:
     """Render the summary as the block a customer reads."""
     lines: list[str] = []
     window = summary.window
     start = shown_time(window.start) if window.start else "(all time)"
-    lines.append(f"Local delegation metering — window {window.label}")
+    lines.append(say("metering_title", window=window.label))
     lines.append(f"  from {start}")
     lines.append(f"  to   {shown_time(window.end)}")
-    lines.append(f"  source {db_path}")
-    lines.append("")
+    lines.append(f"  source {db_path}\n")
 
     lines.append(f"Runs                 {summary.runs_total:,}")
     lines.append(f"  fully measured     {summary.runs_measured:,}")
@@ -119,31 +127,17 @@ def render_text(summary: ModelMeteringSummary, db_path: Path) -> str:
             f"{base.source} v{base.pricing_manifest_version}"
         )
     else:
-        lines.append(
-            "  baseline           BASELINE_UNRESOLVED — the baseline model is not "
-            "in the pricing manifest, so no savings figure is computed"
-        )
+        lines.append(say("metering_no_baseline"))
     lines.append(
         f"  measured over      {summary.runs_measured:,} of {_runs(summary.runs_total)}"
     )
     lines.append("")
 
-    recon = summary.reconciliation
-    lines.extend(words.recorded_savings_lines(recon, _usd))
+    lines.extend(words.recorded_savings_lines(summary.reconciliation, _usd))
 
-    if summary.by_model:
-        lines.append("")
-        lines.append("By model")
-        lines.append(
-            f"  {'model':<40} {'runs':>8} {'measured':>9} {'tokens':>12} {'saved':>14}"
-        )
-        for row in summary.by_model:
-            tokens = row.tokens_in + row.tokens_out
-            lines.append(
-                f"  {row.model[:40]:<40} {row.runs:>8,} {row.runs_measured:>9,} "
-                f"{tokens:>12,} {_usd(row.savings_usd):>14}"
-            )
-    return "\n".join(lines)
+    handler = HandlerMeteringProviderLines()
+    tables = handler.handle(ModelMeteringTablesRequest(summary=summary, top=top))
+    return "\n".join([*lines, *tables.lines])
 
 
 _METERING_CONTRACT = (
@@ -344,7 +338,7 @@ def _refusal(refusal: ModelMeteringRowRefusal, *, as_json: bool) -> NoReturn:
     type=click.IntRange(min=0),
     default=10,
     show_default=True,
-    help="Models to break out.",
+    help="Rows to show by provider and by model.",
 )
 @click.option("--json", "as_json", is_flag=True, help="Emit the stored row as JSON.")
 @click.option(
@@ -428,11 +422,13 @@ def metering_command(
                 "manifest; savings_usd and counterfactual_usd are null, not 0.",
                 err=True,
             )
-        click.echo(json.dumps(row_payload(row), sort_keys=True))
+        payload = with_provider_names(row_payload(row))
+        if notice := unnamed_notice(payload):
+            click.echo(notice, err=True)
+        click.echo(json.dumps(payload, sort_keys=True))
         return
     summary = ModelMeteringSummary.model_validate(row["summary_json"])
-    summary = summary.model_copy(update={"by_model": summary.by_model[:top]})
-    click.echo(render_text(summary, resolved_db))
+    click.echo(render_text(summary, resolved_db, top))
     click.echo(f"  row as of          {shown_time(row['as_of'])}")
 
 

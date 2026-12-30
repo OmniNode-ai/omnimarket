@@ -6,8 +6,9 @@ title: "Every table a node contract declares has one owner in the ownership list
 summary: >-
   scripts/application-relation-ownership.yaml names the 38 application tables that node contracts declared and the list
   did not, written from the contracts by a program. A test refuses the next one and prints the entry to add. The third
-  criterion, the omnibase_infra check read on a lab host, stays open and is not listed here.
-delivers: [AC1, AC2]
+  criterion, the omnibase_infra check read on a lab host, stays open and is not listed here. A second change declares the owner
+  of each table that Python SQL writes, or lists it with its reason, and a test refuses a new undeclared one.
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,6 +20,11 @@ requirements:
         statement: "AC1: a test refuses a table of a node contract with database_ref application that scripts/application-relation-ownership.yaml does not name exactly once, with another schema, or with a migration path that has no file"
       - id: AC2
         statement: "AC2: the refusal names the table and its node and prints the lines to add, written from the contract by a program with no model call"
+  - id: req-omn28369-written-tables
+    statement: Every table that omnimarket Python SQL writes has a declaration or a listed reason.
+    acceptance:
+      - id: AC4
+        statement: "AC4: isolated: every table that omnimarket Python SQL writes is declared by a contract or listed with its reason (a local SQLite store, a one-off, or an owner in another repository's contract), and a new undeclared written table is refused"
 evidence_requirements:
   - kind: tests
     description: Run the ownership tests.
@@ -46,11 +52,20 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/contracts/test_contract_tables_have_an_owner.py -q -k planted
         cwd: .
+  - id: dod-omn28369-written-tables
+    description: Every table written by Python SQL is declared or listed with its reason, and a planted undeclared write is refused.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/contracts/test_sql_written_tables_are_declared.py -q
+        cwd: .
   - id: dod-omn28369-integration-proof
     description: Run the ownership tests at the pushed revision on a lab worker. It binds no criterion.
     source: manual
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28369 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/contracts/test_contract_tables_have_an_owner.py tests/unit/scripts/test_application_relation_inventory.py -q --no-cov -n 0 -p no:randomly'
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28369 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/contracts/test_contract_tables_have_an_owner.py tests/contracts/test_sql_written_tables_are_declared.py tests/unit/scripts/test_application_relation_inventory.py -q --no-cov -n 0 -p no:randomly'
         cwd: .

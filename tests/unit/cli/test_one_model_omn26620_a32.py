@@ -18,6 +18,8 @@ O9  a key counts as a model that can take over a follow-up, although its provide
     time is kept back for it
 O10 a key counts as a model that can take over although "own models only" is switched on:
     after an outage every task is refused for five minutes
+O11 a model is asked when no time is left: it gets its server's own long limit, and the task
+    is stopped from outside in the middle of the answer
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ import asyncio
 import json
 import socket
 import time
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -90,9 +93,15 @@ def _one_model(server: str) -> None:
 
 
 def _times(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, pin: str | None = None
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    pin: str | None = None,
+    off: Sequence[str] = (),
 ) -> list[tuple[str, float]]:
-    """The models one task asks, and the seconds each one is given. None of them answers."""
+    """The models one task asks, and the seconds each one is given. None of them answers:
+    those named in ``off`` fail within a second, the others use up what they are given.
+    """
     now = [1000.0]
     given: list[tuple[str, float]] = []
 
@@ -103,7 +112,7 @@ def _times(
         timeout_seconds: float,
     ) -> object:
         given.append((request.model_id, timeout_seconds))
-        now[0] += timeout_seconds
+        now[0] += 1 if request.model_id in off else timeout_seconds
         raise TimeoutError
 
     monkeypatch.setattr(port_mod, "_ladder_clock", lambda: now[0])
@@ -133,6 +142,7 @@ def _times(
         )
     )
     assert result["status"] == "failed", result
+    assert now[0] <= 1000 + _LIMIT, "the task went on after its time was over"
     return given
 
 
@@ -177,6 +187,14 @@ def test_ac209_with_two_models_the_second_still_gets_its_turn(
     assert rest >= 30, "too short for an answer"
 
 
+def _models_of(server: str, count: int) -> list[str]:
+    names = [f"model-{number}" for number in range(count)]
+    for name in names:
+        added = _models("add", "local", "--url", server, "--model", name)
+        assert added.exit_code == 0, added.output
+    return names
+
+
 def test_ac209_of_four_models_the_later_ones_get_a_turn_too(
     server: str,
     pinned: _Pinned,
@@ -184,19 +202,66 @@ def test_ac209_of_four_models_the_later_ones_get_a_turn_too(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """O2, O3: the first keeps most of the time, however many there are."""
-    names = [_A, _B, "small-model", "smaller-model"]
-    for name in names:
-        added = _models("add", "local", "--url", server, "--model", name)
-        assert added.exit_code == 0, added.output
+    """O2, O3: the first keeps half of the time, however many there are."""
+    names = _models_of(server, 4)
 
     asked = _times(monkeypatch, tmp_path)
 
-    turns = asked[:3]
-    assert [model for model, _ in turns] == names[:3]
-    assert turns[0][1] > _LIMIT / 2, asked
-    assert all(seconds >= 20 for _, seconds in turns), asked
-    assert sum(seconds for _, seconds in turns) <= _LIMIT, asked
+    assert [model for model, _ in asked] == names
+    assert asked[0][1] >= _LIMIT / 2 - 2, asked
+    assert all(seconds >= 25 for _, seconds in asked), asked
+
+
+def test_ac209_of_twelve_models_none_is_asked_without_time(
+    server: str,
+    pinned: _Pinned,
+    state: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """O11: all of them are silent, and one task has no time for twelve turns."""
+    names = _models_of(server, 12)
+
+    asked = _times(monkeypatch, tmp_path)
+
+    assert [model for model, _ in asked] == names[: len(asked)]
+    assert asked[0][1] >= _LIMIT / 2 - 2, asked
+    assert all(seconds >= 25 for _, seconds in asked), asked
+
+
+@pytest.mark.parametrize("off", [0, 1, 2])
+def test_ac209_the_fourth_model_is_asked_when_one_before_it_is_off(
+    server: str,
+    pinned: _Pinned,
+    state: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    off: int,
+) -> None:
+    """O2: whichever of the three it is."""
+    names = _models_of(server, 4)
+
+    asked = _times(monkeypatch, tmp_path, off=[names[off]])
+
+    assert [model for model, _ in asked] == names
+    silent = [seconds for model, seconds in asked if model != names[off]]
+    assert all(seconds > 40 for seconds in silent), asked
+
+
+def test_ac209_of_twelve_models_the_last_gets_what_the_others_left(
+    server: str,
+    pinned: _Pinned,
+    state: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """O3: moving on to the next own model is not counted as an escalation."""
+    names = _models_of(server, 12)
+
+    asked = _times(monkeypatch, tmp_path, off=names[:-1])
+
+    assert [model for model, _ in asked] == names
+    assert asked[-1][1] == _LIMIT - len(names[:-1])
 
 
 def test_ac209_a_model_the_person_left_out_takes_no_time(

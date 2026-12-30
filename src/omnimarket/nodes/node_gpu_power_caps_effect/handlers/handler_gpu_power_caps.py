@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: MIT
 """GPU power caps effect handler: ``handle(request) -> result`` (OMN-24042).
 
-Reads the host's GPU power caps from the gpu_power_caps settings, finds each card by product name
-over the host's declared transport, and applies a limit only where the card's limit differs from
-the cap. Anything the settings or the overlay do not cover is refused with a typed result before
-a write starts; every applied limit is read back from the card.
+Reads which cards of the host are capped from the gpu_power_caps settings and each card's limit from
+the settings store's gpu_power_limits record, the record the unit installer reads (OMN-28167). Finds
+each card by product name over the host's declared transport and applies a limit only where the card's
+limit differs from the stored one. A card with no stored limit, or anything else the settings or the
+overlay do not cover, is refused with a typed result before a write starts; every applied limit is
+read back from the card.
 """
 
 from __future__ import annotations
@@ -16,6 +18,11 @@ from collections.abc import Callable
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store.gpu_power_limits import (
+    POWER_LIMITS_OVERLAY_ID,
+    PowerLimitsReader,
+    read_power_limits,
 )
 from omnimarket.models.model_net_units_overlay import (
     ModelNetUnitDeclaration,
@@ -71,44 +78,34 @@ def select_backend(overlay: ModelGpuPowerCapsOverlay) -> ProtocolGpuPowerCapsBac
     )
 
 
-def caps_of_unit(
+def card_names_of_unit(
     unit: ModelNetUnitDeclaration, name_prefix: str, watts_prefix: str
-) -> tuple[ModelGpuCap, ...]:
-    """The caps a unit declares: a name key and its watts key share the pair id after the prefix."""
-    caps: list[ModelGpuCap] = []
-    card_names: set[str] = set()
+) -> tuple[str, ...]:
+    """The cards a unit caps, by name. A watts value in the unit is never read: the settings store holds the limits."""
+    names: list[str] = []
     for file in unit.files:
         for key in file.values:
             if key.startswith(watts_prefix) and (
                 name_prefix + key[len(watts_prefix) :] not in file.values
             ):
+                # A renamed name key would otherwise drop its card without a word.
                 raise ValueError("a watts key has no matching name key")
-        for key in file.values:
+        for key, name in file.values.items():
             if not key.startswith(name_prefix):
                 continue
-            watts_key = watts_prefix + key[len(name_prefix) :]
-            if watts_key not in file.values:
-                raise ValueError("a name key has no matching watts key")
-            watts_text = file.values[watts_key]
-            if (
-                not (watts_text.isascii() and watts_text.isdigit())
-                or int(watts_text) <= 0
-            ):
-                raise ValueError("a watts value is not a positive base-10 integer")
-            cap = ModelGpuCap(name=file.values[key], watts=int(watts_text))
-            if cap.name in card_names:
+            if name in names:
                 raise ValueError("a card name is declared twice")
-            card_names.add(cap.name)
-            caps.append(cap)
-    if not caps:
+            names.append(name)
+    if not names:
         raise ValueError("no caps declared")
-    return tuple(caps)
+    return tuple(names)
 
 
 class HandlerGpuPowerCaps:
-    """All four parts are injected by tests and the CLI; the runtime boots it bare and the
+    """All five parts are injected by tests and the CLI; the runtime boots it bare and the
     handler reads the overlay and builds the backend it names on the first request. The caps
-    settings are re-read on EVERY request, so a changed value applies without a restart. With
+    settings and the stored limits are re-read on EVERY request, so a changed value applies
+    without a restart. With
     the lab_work backend the run is sent to the host and nothing is read or written here."""
 
     def __init__(
@@ -117,11 +114,13 @@ class HandlerGpuPowerCaps:
         backend: ProtocolGpuPowerCapsBackend | None = None,
         caps_loader: Callable[[], ModelNetUnitsOverlay] | None = None,
         sender: ProtocolLabWorkSender | None = None,
+        power_limits_reader: PowerLimitsReader = read_power_limits,
     ) -> None:
         self._overlay_value = overlay
         self._backend_value = backend
         self._caps_loader_value = caps_loader
         self._sender_value = sender
+        self._power_limits_reader = power_limits_reader
 
     @property
     def _overlay(self) -> ModelGpuPowerCapsOverlay:
@@ -204,7 +203,7 @@ class HandlerGpuPowerCaps:
                 "the host is not listed in the unit's hosts",
             )
         try:
-            caps = caps_of_unit(
+            names = card_names_of_unit(
                 unit, overlay.name_value_prefix, overlay.watts_value_prefix
             )
         except ValueError as exc:
@@ -213,6 +212,29 @@ class HandlerGpuPowerCaps:
                 EnumGpuPowerCapsRefusal.CAPS_UNREADABLE,
                 f"the caps of the unit are malformed: {exc}",
             )
+        try:
+            limits = self._power_limits_reader()
+        except Exception as exc:  # any failure is the same fact: no limit was read
+            return self._refused(
+                request,
+                EnumGpuPowerCapsRefusal.LIMITS_UNREAD,
+                f"settings overlay {POWER_LIMITS_OVERLAY_ID} could not be read ({type(exc).__name__})",
+            )
+        stored = {
+            card.name: card.watts
+            for row in limits.hosts
+            if row.name == request.host
+            for card in row.cards
+        }
+        for name in names:
+            if name not in stored:
+                return self._refused(
+                    request,
+                    EnumGpuPowerCapsRefusal.LIMIT_UNSET,
+                    f"settings overlay {POWER_LIMITS_OVERLAY_ID} holds no limit for {name!r}"
+                    f" of {request.host!r}",
+                )
+        caps = tuple(ModelGpuCap(name=name, watts=stored[name]) for name in names)
         cards = self._backend.read_cards(host)
         if cards is None:
             return self._refused(

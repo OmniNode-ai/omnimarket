@@ -10,6 +10,7 @@ from omnimarket.handlers.routing.byok_model_discovery import (
     get_models_json,
     models_request_headers,
 )
+from omnimarket.handlers.routing.byok_model_listing import cannot_chat
 from omnimarket.models.model_endpoint_models import (
     ModelEndpointModelsRequest,
     ModelEndpointModelsResult,
@@ -69,6 +70,7 @@ class HandlerEndpointModels:
         ):
             rows = body.get("models")
         models: list[str] = []
+        hidden = False
         if isinstance(rows, list):
             for row in rows:
                 model = row.get("id") if isinstance(row, dict) else None
@@ -83,9 +85,19 @@ class HandlerEndpointModels:
                     or (secret is not None and secret in model)
                 ):
                     break
+                # OMN-26688: a provider's row can name listed models that cannot chat.
+                if backend is not None and cannot_chat(backend, model):
+                    hidden = True
+                    continue
                 if model not in models:
                     models.append(model)
             else:
+                if hidden and not models:
+                    return ModelEndpointModelsResult(
+                        url=request.url,
+                        status="unavailable",
+                        message="This key lists only models that cannot chat. Use a key that can use a chat model.",
+                    )
                 return ModelEndpointModelsResult(
                     url=request.url, status="ready", models=tuple(models)
                 )

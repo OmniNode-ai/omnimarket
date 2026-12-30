@@ -19,9 +19,10 @@ description: >
   over) and appended once to the rolling ledger as a FRICTION row (through the ledger host's bus append, the path
   the pin-friction effect writes over). A subject already in an episode is delivered again only past the overlay's
   repeat_interval_minutes, to the channel and its owner route, naming how long it has been open; with no interval
-  it is not. An episode ends
+  it is not. A counted condition (config.responder_owners.counted) is never sent again inside an episode: its
+  repeats raise the episode's count (OMN-28112). An episode ends
   only when its condition reads OK, and an INDETERMINATE read neither ends nor starts one. An OK request
-  can carry a recovery notice, which is sent through the same channel before its episode is cleared. A ledger row that could
+  can carry a recovery notice, which is sent once through the same channel before the episodes are cleared. A ledger row that could
   not be written is kept and retried on every later request until it lands; a subject that clears and re-raises
   inside the overlay's dedupe window appends no second row. A channel or ledger step that fails is a typed failure
   of the run, never a silent skip. A post the channel does not take, for want of a destination or by a refusal, also
@@ -119,9 +120,14 @@ broker_acl_grants:
 # The lab dev roll alarms whose owner node_alarm_owner_responder_compute answers (OMN-28302): each episode names
 # that lane in its alarm and writes one MSG row to it, with no owner route needed in the overlay. The two bounds
 # are the responder's policy. The repeat interval is the overlay's repeat_interval_minutes.
+# A once_per_window condition gets its owner row once the episode is older than owner_required_after_hours, on any
+# ALARM tick (also when the post is suppressed or refused), and no second one inside redispatch_after_hours.
 config:
   responder_owners:
-    conditions: [onex_dev_image_stale]
+    conditions: [onex_dev_image_stale, clone_local_work_refused, lab_unit_failed]
+    once_per_window: [clone_local_work_refused]
+    # OMN-28112: a failed unit's repeat raises the count of its open case and sends nothing.
+    counted: [lab_unit_failed, lab_unit_finding]
     owner_required_after_hours: 1
     redispatch_after_hours: 24
   # OMN-28112: how runtime_unit_failure_alarm names a unit's end. finding_exits are the exits by which a unit reports
@@ -129,6 +135,14 @@ config:
   unit_failure_alarm:
     failed_condition: lab_unit_failed
     finding_condition: lab_unit_finding
+    # The host's own record, relative to its registry root: one open item per failed unit and cause (read by
+    # node_host_drift_owner_dispatch_effect, which starts the repair lane) and each unit log's size at its last end.
+    open_items_path: .onex_state/unit-failure-alarm/open.json
+    # The first line of the ended run that matches is its error line; with no match, the run's last line.
+    error_line_pattern: '(?i)(\berror\b|\w(Error|Exception)\b|\brefused\b|\bfail(ed|ure)\b|\bfatal\b|\bdenied\b|did not|could not|cannot )'
+    log_tail_bytes: 65536
+    error_line_limit: 300
+    read_timeout_seconds: 20
     finding_exits:
       - {unit: onex-ledger-file-census.service, status: 1}
       - {unit: onex-disk-watermark.service, status: 2}
@@ -157,6 +171,24 @@ delivery_binding:
   handler:
     name: HandlerLabAlarmDeliver
     module: omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver
+
+# What one ended unit run says (OMN-28112), judged by runtime_unit_failure_alarm on the unit's host.
+unit_reading_binding:
+  handler:
+    name: HandlerUnitFailureReading
+    module: omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_unit_failure_reading
+  input_model: omnimarket.nodes.node_lab_alarm_deliver_effect.models.model_unit_failure_alarm.ModelUnitEnd
+  output_model: omnimarket.nodes.node_lab_alarm_deliver_effect.models.model_unit_failure_alarm.ModelUnitFailureReading
+
+# The delivery probe (OMN-26619): one test alarm through the running member, refused unless its completed event
+# reads channel and ledger delivered in time. The lab roll calls it after a roll; the bus lane and the time are the
+# overlay's delivery_probe block.
+probe_binding:
+  handler:
+    name: HandlerLabAlarmDeliveryProbe
+    module: omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_delivery_probe
+  input_model: omnimarket.models.lab_alarm_delivery.ModelDeliveryProbeRequest
+  output_model: omnimarket.models.lab_alarm_delivery.ModelDeliveryProbeResult
 
 metadata:
   ticket: OMN-23906

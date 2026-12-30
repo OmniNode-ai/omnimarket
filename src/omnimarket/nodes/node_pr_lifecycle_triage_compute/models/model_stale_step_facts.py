@@ -20,6 +20,8 @@ class ModelStaleStepFacts(BaseModel):
     kind: EnumStaleSummaryKind
     mem: ModelStaleRefreshMemory | None = None
     head: str
+    lab_line_head: str | None = None  # the head the PR's newest Lab line names
+    base_repaired: bool = False  # a failed check of the head reads success at the base tip, after its failure
 
 
 __all__: list[str] = ["ModelStaleStepFacts"]

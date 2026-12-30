@@ -77,7 +77,6 @@ from omnimarket.models.model_github_gateway_io import (
     ModelJobLogTailResult,
     ModelJobStep,
     ModelMergeCommitShaResult,
-    ModelMergedPrResult,
     ModelOpenPrFact,
     ModelOpenPrFactsResult,
     ModelOpenPrsResult,
@@ -113,7 +112,7 @@ _MAX_PAGES = 10
 
 logger = logging.getLogger(__name__)
 
-_OverallState = Literal["green", "red", "pending"]
+_OverallState = Literal["green", "red", "pending", "unread"]
 
 # Conclusions/statuses that mark a required check as passed or failed. Mirrors
 # node_merge_sweep_compute's required-check classification so the gateway agrees
@@ -170,6 +169,25 @@ def _classify_required_checks(
     return overall, failing_names, total, passed, failed, pending
 
 
+def _classify_pr_rollup(
+    pr: dict[str, Any],
+) -> tuple[_OverallState, list[str], int, int, int, int]:
+    """Classify a PR detail's contexts; a partial list is ``unread``.
+
+    Unread rows are counted as pending, so ``total`` is never 0 on a partial
+    list and a caller that reads only the counts cannot take it for "no checks".
+    """
+    overall, failing, total, passed, failed, pending = _classify_required_checks(
+        pr.get("statusCheckRollup") or []
+    )
+    unread = int(pr.get("rollupUnread") or 0)
+    if unread:
+        overall = "unread"
+        total += unread
+        pending += unread
+    return overall, failing, total, passed, failed, pending
+
+
 def _normalize_merge_state(value: object) -> str:
     normalized = str(value or "UNKNOWN").upper()
     return normalized or "UNKNOWN"
@@ -180,9 +198,7 @@ def read_pr_status(
 ) -> ModelPrStatusResult:
     """Merge-readiness summary for one PR."""
     pr = transport.fetch_pr_detail(repo, pr_number)
-    overall, failing, _total, _passed, _failed, _pending = _classify_required_checks(
-        pr.get("statusCheckRollup") or []
-    )
+    overall, failing, _total, _passed, _failed, _pending = _classify_pr_rollup(pr)
     merge_state = _normalize_merge_state(pr.get("mergeStateStatus"))
     blocked = overall != "green" or merge_state != "CLEAN"
     return ModelPrStatusResult(
@@ -201,9 +217,7 @@ def read_ci_checks(
 ) -> ModelCiChecksResult:
     """Required-check rollup with per-state counts for one PR."""
     pr = transport.fetch_pr_detail(repo, pr_number)
-    overall, failing, total, passed, failed, pending = _classify_required_checks(
-        pr.get("statusCheckRollup") or []
-    )
+    overall, failing, total, passed, failed, pending = _classify_pr_rollup(pr)
     return ModelCiChecksResult(
         repo=repo,
         pr_number=pr_number,
@@ -811,21 +825,29 @@ def read_pr_heads(
     """Every PR's head commit and merge outcome, newest first (OMN-20977).
 
     Reads pull requests in every state up to the request's limit, then keeps
-    those matching ``branch`` and ``head_sha`` when either is given.
+    those matching ``branch`` and ``head_sha`` when either is given. With a
+    ``branch`` the list itself is narrowed to that head branch of the
+    repository (OMN-26423), so the limit counts only its pull requests; a fork's
+    branch of the same name is not listed.
     """
     raw, total, cut = _collect(
         transport,
         pull_requests_request(
-            request.repo, state="all", per_page=min(request.limit, LIST_PAGE_SIZE)
+            request.repo,
+            state="all",
+            per_page=min(request.limit, LIST_PAGE_SIZE),
+            head=request.branch,
         ),
         item_key="value",
         limit=request.limit,
     )
-    prs = [pr for pr in (_pr_head(item) for item in raw) if pr is not None]
-    if request.branch is not None:
-        prs = [pr for pr in prs if pr.head_ref == request.branch]
-    if request.head_sha is not None:
-        prs = [pr for pr in prs if pr.head_oid == request.head_sha]
+    prs = [
+        pr
+        for pr in (_pr_head(item) for item in raw)
+        if pr is not None
+        and request.branch in (None, pr.head_ref)
+        and request.head_sha in (None, pr.head_oid)
+    ]
     return ModelPrHeadsResult(
         repo=request.repo, prs=prs, total_count=total, truncated=cut
     )
@@ -1163,36 +1185,6 @@ def read_repo_file(
     )
 
 
-def read_merged_pr(
-    transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
-) -> ModelMergedPrResult:
-    """PR state, head refs and actual merge details from REST (OMN-21146)."""
-    pr_number = _require(request.pr_number, "pr_number")
-    pr_request = pull_request_request(request.repo, pr_number)
-    pr = _checked(pr_request, transport.send_sync(pr_request))
-    merged = bool(pr.get("merged", False))
-    merge_sha = pr.get("merge_commit_sha")
-    if merged and not isinstance(merge_sha, str):
-        # OMN-19528: REST leaves the key out of a merged PR on the deployed
-        # lane; GraphQL still names the merge commit.
-        merge_sha = transport.fetch_pr_detail(request.repo, pr_number).get(
-            "mergeCommitOid"
-        )
-    merged_at = pr.get("merged_at")
-    return ModelMergedPrResult(
-        repo=request.repo,
-        pr_number=pr_number,
-        state="MERGED" if merged else str(pr.get("state", "")).upper(),
-        merged=merged,
-        head_sha=_nested_str(pr.get("head"), "sha"),
-        head_ref=_nested_str(pr.get("head"), "ref"),
-        base_ref=_nested_str(pr.get("base"), "ref"),
-        # GitHub also supplies a test merge SHA for an unmerged PR.
-        merge_commit_sha=merge_sha if merged and isinstance(merge_sha, str) else None,
-        merged_at=merged_at if isinstance(merged_at, str) else None,
-    )
-
-
 def read_pr_review_threads(
     transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
 ) -> ModelPrReviewThreadsResult:
@@ -1313,7 +1305,6 @@ __all__: list[str] = [
     "read_job_log_fill",
     "read_job_log_tail",
     "read_merge_commit_sha",
-    "read_merged_pr",
     "read_open_pr_facts",
     "read_open_prs_list",
     "read_pr_heads",

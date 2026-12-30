@@ -135,6 +135,14 @@ DELEGATION_VIEW_REPLACE_STEPS: tuple[tuple[str, tuple[str, str], str], ...] = (
         "priced a tier model's run on a free model or a free route with no cost at 0",
     ),
     (
+        "omn27474_model_routing_free_model_zero",
+        (
+            "projection_delegation_model_routing",
+            "sqlite/delegation_model_routing_view_v8.sql",
+        ),
+        "priced a tier model's run on a ':free' model id with a stored zero and tokens at 0 on any route",
+    ),
+    (
         "omn26623_delegation_quality_weekly_view",
         (
             "projection_delegation_quality_weekly",
@@ -149,6 +157,14 @@ DELEGATION_VIEW_REPLACE_STEPS: tuple[tuple[str, tuple[str, str], str], ...] = (
             "sqlite/delegation_quality_weekly_view_v2.sql",
         ),
         "served the third weekly figure, the runs that ended with Claude",
+    ),
+    (
+        "omn26688_model_routing_recorded_price",
+        (
+            "projection_delegation_model_routing",
+            "sqlite/delegation_model_routing_view_v9.sql",
+        ),
+        "priced a tier model's run at its stored cost when it recorded where its price came from",
     ),
 )
 

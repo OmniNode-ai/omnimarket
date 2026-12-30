@@ -37,6 +37,7 @@ from omnimarket.nodes.node_contract_projection_check_compute.handlers import (
 )
 from omnimarket.validators import projection_writer_contract
 from scripts.ci.ci_summary_gate import STRICT_GATE_JOBS
+from tests.ci.lint_jobs import check_job
 
 pytestmark = [pytest.mark.unit]
 
@@ -96,7 +97,7 @@ def _matches(hook: dict[str, Any], path: str) -> bool:
 def test_a_scan_that_left_the_local_stages_is_a_strict_ci_job(hook_id: str) -> None:
     job_id, module, baseline = CI_ONLY_SCANS[hook_id]
     hook = _hooks()[hook_id]
-    job = _yaml(".github/workflows/ci.yml")["jobs"][job_id]
+    job = check_job(_yaml(".github/workflows/ci.yml"), job_id)
     commands = "\n".join(str(step.get("run", "")) for step in job["steps"])
     local = f"{hook['entry']} {hook.get('args')}"
     for token in str(hook["entry"]).split():  # a wrapper script the entry names

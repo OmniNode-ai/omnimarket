@@ -5,9 +5,10 @@
 ``... runtime_lab_rollout_check --smoke-script PATH NAMESPACE`` prints one ``ModelRolloutCheck`` as JSON. It runs with
 the deploy kubeconfig in ``KUBECONFIG`` (the check port sets it).
 
-With ``--overlay-clone CLONE --ref REF`` the smoke script is the one committed at ``REF``, read from the clone's objects
-into a file of this run's own. The clone's checked-out files are never read: a clone with local changes stops following
-its branch, and the check then runs an old script against a new build (OMN-28151).
+With ``--overlay-clone CLONE --ref REF`` the smoke script is the one committed at ``REF``, unpacked with the whole tree
+of ``REF`` from the clone's objects into a folder of this run's own, so every file the script calls is there. The
+clone's checked-out files are never read: a clone with local changes stops following its branch, and the check then
+runs an old script against a new build (OMN-28151).
 
 * ``signin_ok``: the sign-in server and onex-api finished their rollout, so their readiness probes (onex-api
   ``/health``) pass, and the smoke script's workflow submission with the lane's own API key reached 202.
@@ -25,6 +26,7 @@ import json
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -176,19 +178,36 @@ def check_at_ref(
     rollout_timeout: str,
     run: Run = _run,
 ) -> ModelRolloutCheck:
-    """:func:`check` with the smoke script as committed at ``ref``; a script that cannot be read passes nothing."""
-    shown = run(
-        ("git", "-C", str(overlay_clone), "show", f"{ref}:{smoke_script}"), None
-    )
-    if shown.returncode != 0 or not shown.stdout.strip():
-        return ModelRolloutCheck(
-            signin_ok=False,
-            answer_ok=False,
-            detail=f"the smoke script {smoke_script} could not be read at {ref}: git exited {shown.returncode}",
-        )
+    """:func:`check` with the smoke script as committed at ``ref``; a script that cannot be read passes nothing.
+
+    The script is run from the whole tree of ``ref``, not alone: it calls the program beside it, which reads a file
+    of the config folder, and a script run alone then fails every build (OMN-27589).
+    """
     with tempfile.TemporaryDirectory(prefix="lab-rollout-check-") as scratch:
-        script = Path(scratch) / smoke_script.name
-        script.write_text(shown.stdout, encoding="utf-8")
+        packed = Path(scratch) / "tree.tar"
+        tree = Path(scratch) / "tree"
+        done = run(
+            (
+                "git",
+                "-C",
+                str(overlay_clone),
+                "archive",
+                "--format=tar",
+                f"--output={packed}",
+                ref,
+            ),
+            None,
+        )
+        if done.returncode == 0:
+            with tarfile.open(packed) as archive:
+                archive.extractall(tree, filter="data")
+        script = tree / smoke_script
+        if not script.is_file() or not script.read_text(encoding="utf-8").strip():
+            return ModelRolloutCheck(
+                signin_ok=False,
+                answer_ok=False,
+                detail=f"the smoke script {smoke_script} could not be read at {ref}: git exited {done.returncode}",
+            )
         return check(namespace, script, rollout_timeout, run)
 
 

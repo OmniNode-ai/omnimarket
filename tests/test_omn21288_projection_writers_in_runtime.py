@@ -50,6 +50,8 @@ EXPECTED_SUBSCRIPTIONS = {
         "onex.evt.omnibase-infra.routing-decision.v1",
         "onex.evt.omnibase-infra.inference-response.v1",
         "onex.evt.omnibase-infra.quality-gate-result.v1",
+        # OMN-18925: the gate record has its own topic, apart from the bus result.
+        "onex.evt.omnimarket.quality-gate-record.v1",
         "onex.evt.omnibase-infra.delegation-completed.v1",
         "onex.evt.omnibase-infra.delegation-failed.v1",
         "onex.cmd.omnimarket.node-generation-requested.v1",
@@ -65,6 +67,8 @@ EXPECTED_SUBSCRIPTIONS = {
     "tenant_credentials": (
         "onex.evt.omnimarket.credential-registered.v1",
         "onex.evt.omnimarket.credential-revoked.v1",
+        # OMN-28770: a models-only change of a saved key.
+        "onex.evt.omnimarket.credential-models-changed.v1",
         # OMN-21217: the node reads back its own two compacted state topics
         # (the registries' replay source), routed to the same runtime writer.
         "onex.evt.omnimarket.tenant-credential-state.v1",

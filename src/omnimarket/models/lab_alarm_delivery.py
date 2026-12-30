@@ -21,6 +21,8 @@ from pydantic import (
 
 #: The condition the delivery derives itself, from the placement attempts a request carries.
 PLACEMENT_OUTAGE_CONDITION = "lab_wide_placement_outage"
+#: The condition of the test alarm the delivery probe sends; its subject is the rolled image tag (OMN-26619).
+PROBE_CONDITION = "lab_alarm_delivery_probe"
 
 
 class EnumDeliveryCondition(StrEnum):
@@ -100,10 +102,15 @@ class ModelLabAlarmDeliveryRequest(BaseModel):
     alarms: tuple[ModelLabAlarm, ...] = ()
     #: The condition's own reading, quoted in the ledger row.
     evidence: str = ""
-    #: When set on an OK request, send this notice before clearing each active episode.
+    #: When set on an OK request, send this notice once before clearing the active episodes.
     recovery_detail: str = ""
     #: Subjects whose episodes this run ends, for a condition whose subjects clear one at a time (OMN-23242).
     cleared_subjects: tuple[str, ...] = ()
+    #: Subject prefixes the run read in full: an open episode under one ends when its subject neither alarms nor is
+    #: held, so a subject that no longer exists ends too (OMN-28033).
+    cleared_scopes: tuple[str, ...] = ()
+    #: Subjects under ``cleared_scopes`` the run could not judge; their episodes stay open.
+    held_subjects: tuple[str, ...] = ()
     #: False delivers nothing and keeps nothing (a probe or a drill).
     write: bool = True
     #: The pool's recent placement attempts, for ``lab_wide_placement_outage`` only. The delivery derives the
@@ -155,7 +162,17 @@ class ModelAlarmDelivery(BaseModel):
     fallback_request_id: str = ""
     #: The five whys lane start of a placement outage episode; NOT_DUE for every other condition.
     five_whys: EnumDeliveryStep = EnumDeliveryStep.NOT_DUE
+    #: How often a counted condition's open episode has been raised; zero for every other condition.
+    occurrences: int = 0
     failure: str = ""
+
+    def line(self) -> str:
+        """The subject's line in a run log: both steps and, when one was refused, why, on one line."""
+        steps = f"{self.key} channel={self.channel.value} ledger={self.ledger.value}"
+        if self.fallback is not EnumDeliveryStep.NOT_DUE:
+            steps = f"{steps} fallback={self.fallback.value}"
+        refusal = " ".join(self.failure.split())
+        return f"{steps} failure={refusal}" if refusal else steps
 
 
 class ModelLabAlarmDeliveryResult(BaseModel):
@@ -173,12 +190,53 @@ class ModelLabAlarmDeliveryResult(BaseModel):
     failure: str = ""
 
 
+class EnumProbeStep(StrEnum):
+    """The step a refused delivery probe failed at."""
+
+    #: The probe's own bus or time is not declared, or its ports could not be built; nothing was sent.
+    SETTINGS = "settings"
+    #: The request could not be put on the command topic.
+    REQUEST = "request"
+    #: No completed event of this request came back inside the declared time.
+    COMPLETED = "completed"
+    CHANNEL = "channel"
+    LEDGER = "ledger"
+
+
+class ModelDeliveryProbeRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    correlation_id: str = Field(min_length=1)
+    #: The image tag the roll just put on the member; the subject of the test alarm.
+    image_tag: str = Field(min_length=1)
+
+
+class ModelDeliveryProbeResult(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    correlation_id: str
+    image_tag: str
+    refused: bool
+    failed_step: EnumProbeStep | None = None
+    reason: str = ""
+    #: What the completed event read for the two steps; None when no event carried them.
+    channel: EnumDeliveryStep | None = None
+    ledger: EnumDeliveryStep | None = None
+    channel_ref: str = ""
+    #: A post or an episode the probe could not remove; it does not refuse a delivery that arrived.
+    cleanup_failure: str = ""
+
+
 __all__ = [
     "PLACEMENT_OUTAGE_CONDITION",
+    "PROBE_CONDITION",
     "EnumDeliveryCondition",
     "EnumDeliveryOutcome",
     "EnumDeliveryStep",
+    "EnumProbeStep",
     "ModelAlarmDelivery",
+    "ModelDeliveryProbeRequest",
+    "ModelDeliveryProbeResult",
     "ModelLabAlarm",
     "ModelLabAlarmDeliveryRequest",
     "ModelLabAlarmDeliveryResult",

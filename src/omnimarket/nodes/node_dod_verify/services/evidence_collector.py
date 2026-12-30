@@ -80,6 +80,7 @@ from omnimarket.handlers.closeout_boundary_reads import (
     registry_root_from_environment,
 )
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.operating_limits import LimitsUnreadError
 from omnimarket.models.model_criteria_drift import (
     ModelCriteriaCheck,
 )
@@ -95,13 +96,35 @@ from omnimarket.models.model_local_done_gate_receipt_store import (
     missing_receipt_reason,
     receipt_reads_verified,
 )
+from omnimarket.models.model_operating_limits import (
+    ModelCheckCeiling,
+    ModelCheckCeilingRequest,
+)
+from omnimarket.nodes.contract_topics import contract_section
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
     SCM_CACHE_DIR_ENV,
+)
+from omnimarket.nodes.node_dod_verify.handlers.handler_check_ceiling import (
+    HandlerCheckCeiling,
+)
+from omnimarket.nodes.node_dod_verify.handlers.handler_check_tree import (
+    CHECK_TREE_COPY_FAILED_MARKER,
+    CHECK_TREE_OFF_DEFAULT_MARKER,
+    HandlerCheckTree,
 )
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effect import (
     HandlerDodEvidenceGithubEffect,
     HandlerDurableEvidenceGateEffect,
     pypi_release_files,
+)
+from omnimarket.nodes.node_dod_verify.handlers.handler_missing_tool import (
+    missing_declared_tool,
+)
+from omnimarket.nodes.node_dod_verify.handlers.handler_occ_replay import (
+    HandlerOccReplay,
+)
+from omnimarket.nodes.node_dod_verify.models.model_check_tree import (
+    ModelCheckTreeRequest,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_acceptance_summary import (
     ModelDodAcceptanceSummary,
@@ -159,6 +182,7 @@ from omnimarket.nodes.node_dod_verify.services.check_proof_class import (
     classify_item_checks,
 )
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
+    VERIFIER_ABSENT_TOOLS,
     contract_structure_failure,
     missing_contract_message,
 )
@@ -171,6 +195,10 @@ from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
     evaluate_criteria,
     extract_criteria_pins,
     merge_criteria_pins,
+)
+from omnimarket.nodes.node_dod_verify.services.declared_external_tools import (
+    declared_external_tools,
+    hosted_item_absent_tool,
 )
 from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
     DISPATCH_BUDGET_MARKER,
@@ -187,15 +215,22 @@ from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
 )
 from omnimarket.nodes.node_dod_verify.services.gate_phase_trace import (
     DISABLED_TRACE,
+    GATE_LIMITS_RECORD,
     PHASE_BOUND_MARKER,
     PHASE_CLONE_FRESHNESS,
     PHASE_ITEM,
     PHASE_TICKET_READ,
     GatePhaseBoundExceeded,
     GatePhaseTrace,
+    read_gate_limits,
 )
 from omnimarket.nodes.node_dod_verify.services.integration_proof_budget import (
     integration_proof_ceiling_s,
+)
+from omnimarket.nodes.node_dod_verify.services.lab_host_reading import (
+    BusLabHostReader,
+    ProtocolLabHostReader,
+    read_on_lab_host,
 )
 from omnimarket.nodes.node_dod_verify.services.local_gh_reads import (
     REAL_GH_ENV,
@@ -242,14 +277,6 @@ _CANONICAL_DOD_ITEM_FIELDS = frozenset(ModelRepoContractDodItem.model_fields)
 # this consumer is their authority.
 _LOCAL_PR_BINDING_FIELDS = frozenset({"pr", "repo", "pr_number"})
 _LOCAL_DOD_ITEM_FIELDS = _CANONICAL_DOD_ITEM_FIELDS | _LOCAL_PR_BINDING_FIELDS
-
-
-def _dirty_detail(porcelain: str) -> str:
-    """Count the modified tracked paths and name the first few of them."""
-    lines = porcelain.splitlines()
-    names = ", ".join(line.strip().split(None, 1)[-1] for line in lines[:5])
-    more = f" (+{len(lines) - 5} more)" if len(lines) > 5 else ""
-    return f"{len(lines)} tracked path(s) modified: {names}{more}"
 
 
 def _draft_binding_labels(
@@ -362,26 +389,32 @@ def _git_op_timeout_s() -> float:
     op is the failure mode the ceiling exists to prevent.
     """
     raw = os.environ.get(_GIT_OP_TIMEOUT_ENV, "").strip()
+    return _seconds_or_default(raw, _GIT_OP_TIMEOUT_ENV, _DEFAULT_GIT_OP_TIMEOUT_S)
+
+
+_CHECK_CEILING = HandlerCheckCeiling()
+_CHECK_TREE = HandlerCheckTree()
+
+
+def _seconds_or_default(raw: str, env_name: str, default: int) -> float:
+    """``raw``, read from ``env_name``, as a positive number of seconds, else ``default``.
+
+    A malformed or non-positive value never removes the bound.
+    """
     if not raw:
-        return float(_DEFAULT_GIT_OP_TIMEOUT_S)
+        return float(default)
     try:
         value = float(raw)
     except ValueError:
+        value = 0.0
+    if value <= 0:
         logger.warning(
-            "%s=%r is not a number; using the %ss default.",
-            _GIT_OP_TIMEOUT_ENV,
+            "%s=%r is not a positive number; using the %ss default.",
+            env_name,
             raw,
-            _DEFAULT_GIT_OP_TIMEOUT_S,
+            default,
         )
-        return float(_DEFAULT_GIT_OP_TIMEOUT_S)
-    if value < 0:
-        logger.warning(
-            "%s=%r is negative; using the %ss default.",
-            _GIT_OP_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_GIT_OP_TIMEOUT_S,
-        )
-        return float(_DEFAULT_GIT_OP_TIMEOUT_S)
+        return float(default)
     return value
 
 
@@ -455,27 +488,7 @@ def _check_timeout_s() -> float:
     introduce while fixing how a trip is RECORDED.
     """
     raw = os.environ.get(_CHECK_TIMEOUT_ENV, "").strip()
-    if not raw:
-        return float(_DEFAULT_CHECK_TIMEOUT_S)
-    try:
-        value = float(raw)
-    except ValueError:
-        logger.warning(
-            "%s=%r is not a number; using the %ss default.",
-            _CHECK_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_CHECK_TIMEOUT_S,
-        )
-        return float(_DEFAULT_CHECK_TIMEOUT_S)
-    if value <= 0:
-        logger.warning(
-            "%s=%r is not positive; using the %ss default.",
-            _CHECK_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_CHECK_TIMEOUT_S,
-        )
-        return float(_DEFAULT_CHECK_TIMEOUT_S)
-    return value
+    return _seconds_or_default(raw, _CHECK_TIMEOUT_ENV, _DEFAULT_CHECK_TIMEOUT_S)
 
 
 # OMN-16846 D2: fail closed on the product clone a check's declared
@@ -486,6 +499,15 @@ _ALLOW_STALE_PRODUCT_CLONE_ENV = "DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"
 # OMN-26725: the runtime declares that a clean, behind-only product clone is
 # fast-forwarded before its verdict instead of being refused.
 _REFRESH_PRODUCT_CLONE_ENV = "DOD_VERIFY_REFRESH_PRODUCT_CLONE"
+
+
+def _with_command(message: str, command: str) -> str:
+    """``message`` ending in the command that failed (OMN-25856).
+
+    A verdict file and a Done-write refusal keep the tail of a message, so the
+    command goes last.
+    """
+    return f"{message}\nfailing command: {command[:_FAILING_COMMAND_CHARS]}"
 
 
 def _is_read_only_fetch_failure(stderr: str) -> bool:
@@ -507,6 +529,9 @@ def apply_execution_audience_defaults(
     if audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
         os.environ.setdefault(_REFRESH_PRODUCT_CLONE_ENV, "1")
 
+
+# The longest command a failed check's message repeats.
+_FAILING_COMMAND_CHARS = 600
 
 # OMN-20858: set by the OCC replay (``handler_occ_replay``) on the verifier it
 # runs against an already-merged head. The live ticket's criteria today are not
@@ -665,27 +690,9 @@ def _hermetic_sync_timeout_s() -> float:
     falls back to the default rather than disabling the bound.
     """
     raw = os.environ.get(_HERMETIC_SYNC_TIMEOUT_ENV, "").strip()
-    if not raw:
-        return float(_DEFAULT_HERMETIC_SYNC_TIMEOUT_S)
-    try:
-        value = float(raw)
-    except ValueError:
-        logger.warning(
-            "%s=%r is not a number; using the %ss default.",
-            _HERMETIC_SYNC_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_HERMETIC_SYNC_TIMEOUT_S,
-        )
-        return float(_DEFAULT_HERMETIC_SYNC_TIMEOUT_S)
-    if value <= 0:
-        logger.warning(
-            "%s=%r is not positive; using the %ss default.",
-            _HERMETIC_SYNC_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_HERMETIC_SYNC_TIMEOUT_S,
-        )
-        return float(_DEFAULT_HERMETIC_SYNC_TIMEOUT_S)
-    return value
+    return _seconds_or_default(
+        raw, _HERMETIC_SYNC_TIMEOUT_ENV, _DEFAULT_HERMETIC_SYNC_TIMEOUT_S
+    )
 
 
 def _uv_project_root(start: Path) -> Path | None:
@@ -841,11 +848,14 @@ _PNPM_INVOCATION_RE = re.compile(
 # OMN-26725: a command check that runs ``onex lab-work`` gets the verifier's bus lane in
 # ``ONEX_LAB_WORK_BUS_LANE``; the lane is the one its SCM reads use (``ONEX_DOD_VERIFY_SCM_BUS_LANE``,
 # default ``dev``).
+# OMN-25856: the head is the bare word or the canonical ``.../scripts/onex`` wrapper path, which
+# may close a quote. ``uv run onex`` is rewritten to that path before these patterns are read.
+_ONEX_HEAD: Final[str] = r"(?:(?<![\w./-])onex|/scripts/onex[\x22\x27]?)"
 _LAB_WORK_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![\w./-])onex\s+lab-work(?![\w-])"
+    _ONEX_HEAD + r"\s+lab-work(?![\w-])"
 )
 # OMN-26878: any command check that runs ``onex`` (not only ``onex lab-work``) resolves it.
-_ONEX_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(r"(?<![\w./-])onex(?![\w./-])")
+_ONEX_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(_ONEX_HEAD + r"(?![\w./-])")
 LAB_WORK_BUS_LANE_ENV: Final[str] = "ONEX_LAB_WORK_BUS_LANE"
 _VERIFIER_BUS_LANE_ENV: Final[str] = "ONEX_DOD_VERIFY_SCM_BUS_LANE"
 _VERIFIER_DEFAULT_BUS_LANE: Final[str] = "dev"
@@ -900,6 +910,32 @@ _BARE_PYTHON_INVOCATION_RE = re.compile(
 # about the verifier, not about the ticket. Same rule as
 # HERMETIC_ENV_UNAVAILABLE and GATE_VENV_IMPURE above.
 _VERIFIER_ENV_FAILURE_MARKER = "VERIFIER_ENVIRONMENT:"
+# OMN-28460: a declared external tool is absent, so the check was not run.
+_TOOL_NOT_AVAILABLE_MARKER = "TOOL_NOT_AVAILABLE:"
+_DATABASE_NOT_AVAILABLE_MARKER = "DATABASE_NOT_AVAILABLE:"
+_NOT_RUN_MARKERS = (
+    (
+        _HERMETIC_ENV_FAILURE_MARKER,
+        EnumEvidenceUnverifiableCause.HERMETIC_ENV_UNAVAILABLE,
+    ),
+    (_TOOL_NOT_AVAILABLE_MARKER, EnumEvidenceUnverifiableCause.TOOL_NOT_AVAILABLE),
+    (
+        _VERIFIER_ENV_FAILURE_MARKER,
+        EnumEvidenceUnverifiableCause.VERIFIER_ENVIRONMENT,
+    ),
+    (
+        _DATABASE_NOT_AVAILABLE_MARKER,
+        EnumEvidenceUnverifiableCause.DATABASE_NOT_AVAILABLE,
+    ),
+    (
+        CHECK_TREE_OFF_DEFAULT_MARKER,
+        EnumEvidenceUnverifiableCause.PRODUCT_CLONE_OFF_DEFAULT_BRANCH,
+    ),
+    (
+        CHECK_TREE_COPY_FAILED_MARKER,
+        EnumEvidenceUnverifiableCause.HERMETIC_ENV_UNAVAILABLE,
+    ),
+)
 
 # Reads a candidate module name OUT of a failure. Extraction only -- never the
 # deciding fact. See ``_verifier_environment_reason``.
@@ -2483,7 +2519,11 @@ class EvidenceCollector:
         must_fail_runner: ProtocolMustFailTreeRunner | None = None,
         ticket_reader: ProtocolDodTicketCriteriaReader | None = None,
         local_done_gate_receipts: ProtocolLocalDoneGateReceiptSource | None = None,
+        lab_reader: ProtocolLabHostReader | None = None,
     ) -> None:
+        # OMN-28460: sends an item whose tool is missing here to a lab host. None means
+        # the lab bus this node's contract declares, built on first use.
+        self._lab_reader = lab_reader
         # Receipts local Done gate runs published on the bus; None reads the
         # store under the evidence home, built on first use.
         self._local_done_gate_receipts = local_done_gate_receipts
@@ -2502,6 +2542,9 @@ class EvidenceCollector:
         # one with no ticket reader injected, left their comparison with the live
         # ticket to the trusted pre-merge check.
         self._criteria_delegated = False
+        # OMN-25856: this run's answers to ``_check_ceiling``, so it reads the
+        # stored per-check ceiling once.
+        self._ceilings: dict[ModelCheckCeilingRequest, ModelCheckCeiling] = {}
         # OMN-20858: what the criteria-drift check established for the last
         # ticket-contract collect(). None when the contract records no criteria
         # (nothing to drift from) or no contract was loaded, so "not measured"
@@ -2537,6 +2580,8 @@ class EvidenceCollector:
         # directory is never in the list, so ``close`` can remove everything in
         # it without touching an environment another run is still using.
         self._hermetic_uv_built: list[Path] = []
+        # OMN-25856: throwaway copies of read-only trees, removed after each check.
+        self._check_trees: list[Path] = []
         self._hermetic_run_token = uuid4().hex[:10]
         self._hermetic_close_registered = False
         # OMN-17863: the JS sibling of the memo above. Same shape, same
@@ -3092,10 +3137,9 @@ class EvidenceCollector:
         Returns:
             One ModelEvidenceCheckResult per dod_evidence item.
         """
-        self._trace = GatePhaseTrace(
-            enabled=execution_audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE
-        )
+        self._trace = DISABLED_TRACE
         self._gate_ended = None
+        self._ceilings.clear()
         self.acceptance_summary = None
         self.contract_subject = None
         self.contract_groups = []
@@ -3105,6 +3149,20 @@ class EvidenceCollector:
         self._criteria_read_before = None
         self._criteria_delegated = False
         self._last_contract = None
+        # OMN-28340: without its three stored bounds the local Done gate runs no check.
+        if execution_audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
+            try:
+                self._trace = GatePhaseTrace(read_gate_limits())
+            except LimitsUnreadError as exc:
+                return [
+                    ModelEvidenceCheckResult(
+                        evidence_id=GATE_LIMITS_RECORD,
+                        description="The local Done gate's stored bounds",
+                        status=EnumEvidenceCheckStatus.SKIPPED,
+                        unverifiable_cause=EnumEvidenceUnverifiableCause.GATE_BOUNDS_UNREAD,
+                        message=f"{exc}. No check was run; this still blocks a Done-flip.",
+                    )
+                ]
         raw: dict[str, Any] | None
         if loaded_contract is not None:
             # OMN-20886: a product-repository contract read at a merge commit.
@@ -3692,6 +3750,33 @@ class EvidenceCollector:
 
         return failures
 
+    @staticmethod
+    def _absent_tool_refusal(
+        item: Any, index: int, execution_audience: EnumDodVerifyExecutionAudience
+    ) -> ModelEvidenceCheckResult | None:
+        """OMN-25856: the local Done gate refuses what the Done write cannot run.
+
+        The closer's host may have a program the running verifier lacks, so a
+        hosted item starting with one is refused there without being run.
+        """
+        if execution_audience is not EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
+            return None
+        if not isinstance(item, dict):
+            return None
+        tool = hosted_item_absent_tool(item, VERIFIER_ABSENT_TOOLS)
+        if tool is None:
+            return None
+        label = str(item.get("id") or f"dod_evidence[{index}]")
+        return ModelEvidenceCheckResult(
+            evidence_id=label,
+            description=str(item.get("description", label)),
+            status=EnumEvidenceCheckStatus.FAILED,
+            message=(
+                f"VERIFIER_TOOL_NOT_AVAILABLE: '{tool}' is not on the running "
+                "verifier, so a Done write would refuse this item; it was not run."
+            ),
+        )
+
     def _local_done_gate_receipt_for(
         self, ticket_id: str, item_id: str
     ) -> ModelLocalDoneGateReceipt | None:
@@ -3854,6 +3939,16 @@ class EvidenceCollector:
                             disposition_checks,
                         )
                     ]
+            refused = self._absent_tool_refusal(item, index, execution_audience)
+            if refused is not None:
+                return [refused]
+            if isinstance(item, dict):
+                recorded = self._left_to_recorded_run(item, index)
+                if recorded is not None:
+                    return [
+                        recorded,
+                        *self._live_pr_checks_for_item(item, ticket_id, path),
+                    ]
             results = [self._check_evidence_item(item, ticket_id, path)]
             # OMN-25856: a check that finished at the budget's edge starts no
             # follow-up step (live-PR ``gh`` reads, the must-fail control run):
@@ -3891,6 +3986,46 @@ class EvidenceCollector:
                     ),
                 )
             ]
+
+    # OMN-28460: set by the lab-item job, which executes this one item and no other, and sends nothing to a lab host.
+    only_item: str | None = None
+
+    # OMN-28442: set when the caller answers lab checks from their recorded runs, so none is started here.
+    lab_checks_by_record: bool = False
+
+    def _left_to_recorded_run(
+        self, item: dict[str, Any], index: int
+    ) -> ModelEvidenceCheckResult | None:
+        """OMN-28442: for a caller that reads recorded runs, a lab check is not started here.
+
+        Returns an unrun result for an item holding a lab check, else None. ``lab_commands`` is set only when the
+        item's one check is the lab check, so a record never stands for another check of the same item.
+        """
+        if not self.lab_checks_by_record:
+            return None
+        checks = item.get("checks")
+        commands = [
+            str(c.get("command") or c.get("check_value") or "")
+            for c in (checks if isinstance(checks, list) else [])
+            if isinstance(c, dict)
+        ]
+        lab = [c for c in commands if integration_proof_ceiling_s(c) is not None]
+        if not lab:
+            return None
+        evidence_id = str(item.get("id") or f"dod_evidence[{index}]")
+        only = len(commands) == 1
+        return ModelEvidenceCheckResult(
+            evidence_id=evidence_id,
+            description=str(item.get("description", evidence_id)),
+            status=EnumEvidenceCheckStatus.SKIPPED,
+            proof_class=classify_item_checks(
+                checks if isinstance(checks, list) else []
+            ),
+            lab_commands=tuple(lab) if only else (),
+            message="NOT_STARTED: a lab check is answered by its recorded run"
+            if only
+            else "NOT_STARTED: the item mixes a lab check with other checks, which no record answers",
+        )
 
     def _clear_clone_missing_from_receipt(
         self,
@@ -3990,9 +4125,18 @@ class EvidenceCollector:
         )
         if self._gate_ended is not None:
             return [self._gate_phase_result(label, description, started=False)]
+        if self.only_item is not None and label != self.only_item:
+            return [
+                ModelEvidenceCheckResult(
+                    evidence_id=label,
+                    description=description,
+                    status=EnumEvidenceCheckStatus.SKIPPED,
+                    message="NOT_STARTED: this run reads another item only",
+                )
+            ]
         try:
             with self._trace.phase(f"item:{label}", PHASE_ITEM):
-                return self._execute_item(
+                group = self._execute_item(
                     item,
                     ticket_id,
                     path,
@@ -4001,6 +4145,18 @@ class EvidenceCollector:
                     goal_id,
                     contract_schema_version,
                 )
+            if (
+                self.only_item is None
+                and execution_audience is EnumDodVerifyExecutionAudience.HOSTED
+            ):
+                group[0] = read_on_lab_host(
+                    group[0],
+                    reader=self._lab_reader or BusLabHostReader(_CONTRACT_PATH),
+                    contract_path=_CONTRACT_PATH,
+                    ticket_id=ticket_id,
+                    subject=self.contract_subject,
+                )
+            return group
         except GatePhaseBoundExceeded as exc:
             self._gate_ended = exc
             return [self._gate_phase_result(label, description, started=True)]
@@ -4288,7 +4444,8 @@ class EvidenceCollector:
             facts=facts,
             runner=runner,
             repo_dir=repo_dir,
-            timeout_seconds=max(1, int(clamp_to_budget(_check_timeout_s()))),
+            timeout_seconds=max(1, int(clamp_to_budget(self._check_ceiling().seconds))),
+            cited_tickets=(ticket_id,),
         )
         return [self._with_control(head, control), *results[1:]]
 
@@ -4972,12 +5129,15 @@ class EvidenceCollector:
                 # and against the hosted gate by the same-named module in
                 # onex_change_control. Do not give this branch a meaning the
                 # table does not state.
-                ok, msg = self._run_command_check(
-                    check,
-                    ticket_id,
-                    contract_path,
-                    relax_merged_state=relax_merged_state,
-                )
+                try:
+                    ok, msg = self._run_command_check(
+                        check,
+                        ticket_id,
+                        contract_path,
+                        relax_merged_state=relax_merged_state,
+                    )
+                finally:
+                    self._remove_trees(self._check_trees)
                 if not ok:
                     # OMN-17795: this process killed the command at its own
                     # per-check ceiling. The command was cut off mid-flight, so
@@ -5000,7 +5160,7 @@ class EvidenceCollector:
                             "the %ss per-check budget and was killed, so it "
                             "never reached a verdict. %s",
                             evidence_id,
-                            _check_timeout_s(),
+                            self._check_ceiling().seconds,
                             msg,
                         )
                         return ModelEvidenceCheckResult(
@@ -5014,12 +5174,12 @@ class EvidenceCollector:
                             if msg.startswith(DISPATCH_BUDGET_MARKER)
                             else (
                                 "CHECK_BUDGET_EXCEEDED: this run killed the "
-                                f"command at its {_check_timeout_s()}s "
+                                f"command at its {self._check_ceiling().seconds}s "
                                 "per-check ceiling, so the command reached no "
                                 "verdict and this is not a statement about the "
                                 "ticket. The ceiling is the verifier's, not the "
                                 "product's: raise it with "
-                                f"{_CHECK_TIMEOUT_ENV} for this host, or make "
+                                f"{self._check_ceiling().raise_with}, or make "
                                 "the check cheaper. This still blocks a "
                                 f"Done-flip. Runner output: {msg}"
                             ),
@@ -5036,53 +5196,25 @@ class EvidenceCollector:
                     # (behavior_proving=0) purely because of a venv shape.
                     # Still blocking, never counted verified — the change is in
                     # HOW the block is recorded, not WHETHER it blocks.
-                    # OMN-16846 D1/AC3, applied to the local path's own
-                    # setup failure: the lock-exact environment could not be
-                    # built, so the command never executed and made no
-                    # statement about the product. Positively identified from
-                    # this process's own marker, emitted by
-                    # ``_ensure_hermetic_uv_env`` -- never grepped out of a
-                    # check's output, which a product under test could forge.
-                    if msg.startswith(_HERMETIC_ENV_FAILURE_MARKER):
+                    # Each marker is written by ``_run_command_check`` about what
+                    # it found itself (the environment, a tool, its own
+                    # interpreter, a database), never grepped from a check's
+                    # output. The command reached no verdict; Done stays blocked.
+                    not_run = next(
+                        (c for m, c in _NOT_RUN_MARKERS if msg.startswith(m)), None
+                    )
+                    if not_run is not None:
                         logger.error(
-                            "Recording %s as unverifiable: the lock-exact "
-                            "behaviour-check environment could not be built, "
-                            "so the check never executed. %s",
+                            "Recording %s as unverifiable (%s): %s",
                             evidence_id,
+                            not_run.value,
                             msg,
                         )
                         return ModelEvidenceCheckResult(
                             evidence_id=evidence_id,
                             description=description,
                             status=EnumEvidenceCheckStatus.SKIPPED,
-                            unverifiable_cause=(
-                                EnumEvidenceUnverifiableCause.HERMETIC_ENV_UNAVAILABLE
-                            ),
-                            message=msg,
-                            proof_class=item_proof_class,
-                            product_clones=tuple(clones),
-                        )
-                    # OMN-18756, the interpreter sibling of the marker branch
-                    # above and carried on the same terms: emitted by
-                    # ``_run_command_check``, which is the only frame that
-                    # knows it re-pointed the interpreter, and never grepped
-                    # out of a check's output.
-                    if msg.startswith(_VERIFIER_ENV_FAILURE_MARKER):
-                        logger.error(
-                            "Recording %s as unverifiable: the check was "
-                            "routed to this verifier's own interpreter, which "
-                            "cannot import a module the command needs, so the "
-                            "command made no statement about the product. %s",
-                            evidence_id,
-                            msg,
-                        )
-                        return ModelEvidenceCheckResult(
-                            evidence_id=evidence_id,
-                            description=description,
-                            status=EnumEvidenceCheckStatus.SKIPPED,
-                            unverifiable_cause=(
-                                EnumEvidenceUnverifiableCause.VERIFIER_ENVIRONMENT
-                            ),
+                            unverifiable_cause=not_run,
                             message=msg,
                             proof_class=item_proof_class,
                             product_clones=tuple(clones),
@@ -6312,7 +6444,8 @@ class EvidenceCollector:
                     freshness=EnumProductCloneFreshness.STALE,
                     detail="checkout HEAD differs from the deployment pin",
                 )
-            return self._finalise_product_clone(
+            return _CHECK_TREE.judge_clone(
+                self._run_git,
                 cwd_path,
                 repo_root=repo_root,
                 head_sha=head_sha,
@@ -6400,7 +6533,8 @@ class EvidenceCollector:
         # unresolved comparison SHA is worse than one without, but neither is a
         # reason to refuse a tree the predicate above already placed.
         _rc, comparison_sha, _stderr = self._run_git(cwd_path, "rev-parse", upstream)
-        return self._finalise_product_clone(
+        return _CHECK_TREE.judge_clone(
+            self._run_git,
             cwd_path,
             repo_root=repo_root,
             head_sha=head_sha,
@@ -6509,6 +6643,18 @@ class EvidenceCollector:
         self._product_clone_pins = pins
         return pins
 
+    def pin_checkout(self, repo_root: Path, revision: str) -> None:
+        """Compare this checkout against ``revision``, the one a lab-item job was asked to read (OMN-28460).
+
+        A lab job's tree is detached, with no upstream to compare against. A tree that
+        lacks the revision, is behind it or has modified tracked files is still refused.
+        """
+        root = os.path.realpath(repo_root)
+        self._product_clone_pins = {
+            **self._load_product_clone_pins(),
+            root: ModelProductClonePin(repo_root=root, pinned_sha=revision),
+        }
+
     def _pinned_product_clone_resolution(
         self,
         cwd_path: Path,
@@ -6566,7 +6712,8 @@ class EvidenceCollector:
                 ),
             )
 
-        return self._finalise_product_clone(
+        return _CHECK_TREE.judge_clone(
+            self._run_git,
             cwd_path,
             repo_root=repo_root,
             head_sha=head_sha,
@@ -6574,73 +6721,6 @@ class EvidenceCollector:
             comparison_sha=pin.pinned_sha,
             comparison_pinned=True,
             behind=int(behind_raw),
-        )
-
-    def _finalise_product_clone(
-        self,
-        cwd_path: Path,
-        *,
-        repo_root: str,
-        head_sha: str,
-        upstream_ref: str | None,
-        comparison_sha: str | None,
-        comparison_pinned: bool,
-        behind: int,
-    ) -> ModelProductCloneResolution:
-        """Turn a behind-count into a verdict, then apply the dirt check.
-
-        Shared by the live and pinned paths (OMN-18117) so the two cannot drift
-        on what counts as STALE or DIRTY — only on what they compare against.
-        """
-        if behind > 0:
-            return ModelProductCloneResolution(
-                repo_root=repo_root,
-                freshness=EnumProductCloneFreshness.STALE,
-                head_sha=head_sha,
-                upstream_ref=upstream_ref,
-                comparison_sha=comparison_sha,
-                comparison_pinned=comparison_pinned,
-                behind_count=behind,
-            )
-
-        # Tracked-file dirt only: untracked build artefacts and caches are
-        # present in every canonical clone and are not a misattribution risk,
-        # while a modified tracked file means the executed tree is no commit
-        # at all and ``head_sha`` would name something that was not run.
-        rc, porcelain, stderr = self._run_git(
-            cwd_path, "status", "--porcelain", "--untracked-files=no"
-        )
-        if rc != 0:
-            return ModelProductCloneResolution(
-                repo_root=repo_root,
-                freshness=EnumProductCloneFreshness.UNKNOWN,
-                head_sha=head_sha,
-                upstream_ref=upstream_ref,
-                comparison_sha=comparison_sha,
-                comparison_pinned=comparison_pinned,
-                behind_count=behind,
-                detail=f"git status failed: {stderr or f'exit {rc}'}",
-            )
-        if porcelain:
-            return ModelProductCloneResolution(
-                repo_root=repo_root,
-                freshness=EnumProductCloneFreshness.DIRTY,
-                head_sha=head_sha,
-                upstream_ref=upstream_ref,
-                comparison_sha=comparison_sha,
-                comparison_pinned=comparison_pinned,
-                behind_count=behind,
-                detail=_dirty_detail(porcelain),
-            )
-
-        return ModelProductCloneResolution(
-            repo_root=repo_root,
-            freshness=EnumProductCloneFreshness.FRESH,
-            head_sha=head_sha,
-            upstream_ref=upstream_ref,
-            comparison_sha=comparison_sha,
-            comparison_pinned=comparison_pinned,
-            behind_count=0,
         )
 
     @staticmethod
@@ -6694,15 +6774,20 @@ class EvidenceCollector:
         """
         built, self._hermetic_uv_built = self._hermetic_uv_built, []
         self._hermetic_uv_envs.clear()
-        for env_path in built:
+        self._remove_trees(built)
+
+    def _remove_trees(self, trees: list[Path]) -> None:
+        """Remove every listed folder and empty the list; one failure stops nothing."""
+        while trees:
+            path = trees.pop(0)
             try:
-                shutil.rmtree(env_path)
+                shutil.rmtree(path)
             except FileNotFoundError:
                 continue
             except OSError as exc:
                 logger.warning(
                     "OMN-23198: could not remove hermetic environment %s: %s",
-                    env_path,
+                    path,
                     exc,
                 )
 
@@ -7129,6 +7214,15 @@ class EvidenceCollector:
         shim.chmod(0o755)
         return bin_dir
 
+    def _check_ceiling(self) -> ModelCheckCeiling:
+        """This run's per-check ceiling; the store replaces the value given."""
+        request = ModelCheckCeilingRequest(
+            replaced_s=_check_timeout_s(), replaced_by=_CHECK_TIMEOUT_ENV
+        )
+        if request not in self._ceilings:
+            self._ceilings[request] = _CHECK_CEILING.handle(request)
+        return self._ceilings[request]
+
     def _run_command_check(
         self,
         check: dict[str, Any],
@@ -7200,6 +7294,22 @@ class EvidenceCollector:
         )
         if cwd_err is not None:
             return False, cwd_err
+        # OMN-25856: a tree on a read-only mount is run as a writable copy of its HEAD.
+        tree = _CHECK_TREE.handle(
+            ModelCheckTreeRequest(
+                run_cwd=run_cwd,
+                command=cmd_str,
+                run_token=self._hermetic_run_token,
+                scratch_root=tempfile.gettempdir(),
+            ),
+            self._run_git,
+            HandlerOccReplay.materialise,
+        )
+        if tree.remove_dir:
+            self._check_trees.append(Path(tree.remove_dir))
+        if tree.refusal:
+            return False, tree.refusal
+        source_cwd, run_cwd = run_cwd, tree.run_cwd
 
         # OMN-17863, the JS sibling of the uv block below. Same argument, same
         # typed failure, two structural differences.
@@ -7280,6 +7390,17 @@ class EvidenceCollector:
             cmd_str, cwd=run_cwd, path=staged_path
         )
         if invalid_reason is not None:
+            missing = missing_declared_tool(
+                cmd_str,
+                declared_tools=declared_external_tools(_CONTRACT_PATH),
+                search_path=staged_path,
+                exit_code=None,
+            )
+            if missing is not None:
+                return False, (
+                    f"{_TOOL_NOT_AVAILABLE_MARKER} '{missing}' is not on the "
+                    "verifier's search path, so this check was not run."
+                )
             return False, f"INVALID_CHECK_VALUE_NOT_A_COMMAND: {invalid_reason}"
 
         # OMN-13857: deterministically satisfy the ``$CONTRACT_REPO_DIR`` token
@@ -7290,7 +7411,7 @@ class EvidenceCollector:
         contract_repo_dir = self._resolve_contract_repo_dir(contract_path)
         if contract_repo_dir is not None:
             run_env = dict(os.environ)
-            run_env["CONTRACT_REPO_DIR"] = contract_repo_dir
+            run_env["CONTRACT_REPO_DIR"] = _CHECK_TREE.relocate(tree, contract_repo_dir)
 
         # OMN-16846 D1, local path. A check that invokes `uv` inside a locked
         # project resolves that project's environment -- on an operator
@@ -7383,7 +7504,7 @@ class EvidenceCollector:
             # does an --omnibase-path flag in the command (the flag beats the environment).
             if not run_env.get(LAB_WORK_WORKSPACE_ROOT_ENV):
                 workspace_root = _workspace_root_for(
-                    run_cwd or os.getcwd(), lab_work=lab_work
+                    source_cwd or os.getcwd(), lab_work=lab_work
                 )
                 if workspace_root is not None:
                     run_env[LAB_WORK_WORKSPACE_ROOT_ENV] = workspace_root
@@ -7420,7 +7541,8 @@ class EvidenceCollector:
         # OMN-26725: an integration proof declares its own wait; every other
         # command keeps the global ceiling, and the dispatch budget still clamps.
         proof_ceiling_s = integration_proof_ceiling_s(cmd_str)
-        timeout_s = clamp_to_budget(max(_check_timeout_s(), proof_ceiling_s or 0.0))
+        ceiling_s = max(self._check_ceiling().seconds, proof_ceiling_s or 0.0)
+        timeout_s = clamp_to_budget(ceiling_s)
         outcome_key: tuple[str, str | None, str, str | None, float] | None = None
         if (
             check.get("check_type") == "test_passes"
@@ -7434,7 +7556,7 @@ class EvidenceCollector:
                 # The unclamped ceiling: a different ceiling can change the verdict
                 # (a timeout), so it is part of the key; the clamped value shrinks
                 # every call and would defeat the memo.
-                max(_check_timeout_s(), proof_ceiling_s or 0.0),
+                ceiling_s,
             )
             remembered = self._command_outcomes.get(outcome_key)
             if remembered is not None:
@@ -7502,12 +7624,37 @@ class EvidenceCollector:
                 if env_reason is not None:
                     return (
                         False,
-                        f"{_VERIFIER_ENV_FAILURE_MARKER} {env_reason} "
-                        f"Runner output: {detail}",
+                        _with_command(
+                            f"{_VERIFIER_ENV_FAILURE_MARKER} {env_reason} "
+                            f"Runner output: {detail}",
+                            cmd_str,
+                        ),
                     )
-            return False, (
+            if result.returncode == contract_section(
+                _CONTRACT_PATH, "database_not_available", "exit_code"
+            ):
+                return False, _with_command(
+                    f"{_DATABASE_NOT_AVAILABLE_MARKER} no database could be had, "
+                    f"so this check was not run. Runner output: {detail}",
+                    cmd_str,
+                )
+            missing = missing_declared_tool(
+                cmd_str,
+                declared_tools=declared_external_tools(_CONTRACT_PATH),
+                search_path=None if run_env is None else run_env.get("PATH"),
+                exit_code=result.returncode,
+            )
+            if missing is not None:
+                return False, _with_command(
+                    f"{_TOOL_NOT_AVAILABLE_MARKER} '{missing}' is not on the "
+                    "verifier's search path, so this check was not run to a "
+                    f"verdict. Runner output: {detail}",
+                    cmd_str,
+                )
+            return False, _with_command(
                 f"FAILED {self._last_command_failure.summary()} "
-                f"({elapsed_ms}ms): {detail}"
+                f"({elapsed_ms}ms): {detail}",
+                cmd_str,
             )
 
         return True, f"OK ({elapsed_ms}ms): {stdout[:200]}"

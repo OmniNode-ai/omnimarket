@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from omnimarket.nodes.node_host_installer_net_units.handlers.handler_net_units import (
@@ -236,3 +237,73 @@ def test_service_slice_dropin_directory_is_created_by_the_privileged_write(
         tmp_path / "control.service.d" / "10-slice.conf", b"[Service]\n", 0o644
     )
     assert calls[0][:4] == ["sudo", "-n", "install", "-D"]
+
+
+class SlowStart(FakeSystemd):
+    """A start or restart that outlives the installer's wait for one command; ``states`` are the readings after."""
+
+    def __init__(self, fs: Path, states: list[tuple[str, str]]) -> None:
+        super().__init__(fs, cgroup=NEW)
+        self.states = states
+
+    def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+        if argv[:1] == ["systemctl"] and argv[1] in ("start", "restart"):
+            super().__call__(argv)
+            self.active = False
+            return subprocess.CompletedProcess(argv, 127, "", "timed out")
+        if argv[:2] == ["systemctl", "show"] and "ActiveState" in argv:
+            self.calls.append(argv)
+            state, sub = self.states.pop(0)
+            self.active = state == "active"
+            return subprocess.CompletedProcess(
+                argv, 0, f"ActiveState={state}\nSubState={sub}\n", ""
+            )
+        return super().__call__(argv)
+
+
+def test_start_wait_a_start_longer_than_one_command_is_followed_to_its_end(
+    tmp_path: Path,
+) -> None:
+    overlay = make_overlay(tmp_path / "overlay")
+    fs = tmp_path / "fs"
+    host = SlowStart(
+        fs,
+        [
+            ("deactivating", "stop-sigterm"),
+            ("activating", "start-post"),
+            ("active", "running"),
+        ],
+    )
+    result = handler(host, fs).handle(request(overlay))
+    assert result.status == "success", result.stderr
+    assert host.states == [], "the state was read until the start ended"
+    assert f"{SERVICE} active" in result.stdout
+
+
+def test_start_wait_a_long_start_of_a_down_service_is_followed_to_its_end(
+    tmp_path: Path,
+) -> None:
+    overlay = make_overlay(tmp_path / "overlay")
+    fs = tmp_path / "fs"
+    handler(FakeSystemd(fs, cgroup=NEW), fs).handle(request(overlay))
+    # the files are already as declared and the service is down, so the installer issues start, not restart
+    host = SlowStart(fs, [("activating", "start-post"), ("active", "running")])
+    host.active = False
+    result = handler(host, fs).handle(request(overlay))
+    assert result.status == "success", result.stderr
+    assert changes(host) == ["enable", "start"]
+    assert host.states == [], "the state was read until the start ended"
+
+
+@pytest.mark.parametrize(
+    "end", [("failed", "failed"), ("activating", "auto-restart"), ("inactive", "dead")]
+)
+def test_start_wait_a_long_start_that_fails_is_a_failure(
+    tmp_path: Path, end: tuple[str, str]
+) -> None:
+    overlay = make_overlay(tmp_path / "overlay")
+    fs = tmp_path / "fs"
+    host = SlowStart(fs, [("activating", "start-post"), end])
+    result = handler(host, fs).handle(request(overlay))
+    assert result.status == "failure"
+    assert "restart" in result.stderr

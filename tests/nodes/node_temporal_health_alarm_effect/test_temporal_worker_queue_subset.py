@@ -58,7 +58,8 @@ def unit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("ONEX_TEMPORAL_WORKER_PROJECT", str(tmp_path))
     monkeypatch.delenv("ONEX_TEMPORAL_ADDRESS", raising=False)
     monkeypatch.delenv("ONEX_TEMPORAL_NAMESPACE", raising=False)
-    monkeypatch.setattr(worker.shutil, "which", lambda _name: "uv")
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
     return tmp_path
 
 

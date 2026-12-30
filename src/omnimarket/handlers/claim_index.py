@@ -35,14 +35,10 @@ default for it.
 
 from __future__ import annotations
 
-import contextlib
-import errno
 import hashlib
 import json
-import os
 import re
-import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -52,11 +48,9 @@ __all__ = [
     "ARCHIVE_DIR_NAME",
     "INDEX_VERSION",
     "STALENESS_HOURS",
-    "ClaimCollisionError",
     "ClaimStoreIncompleteError",
     "Holder",
     "Source",
-    "append_transition",
     "archive_dir_for",
     "build_index",
     "build_index_from_sources",
@@ -69,7 +63,6 @@ __all__ = [
     "save_index",
     "sources_are_stale",
     "ticket_from_branch",
-    "transition_lock",
     "window_sources",
 ]
 
@@ -743,105 +736,3 @@ def refusal_for_push(
             + _release_paths(ticket, held, ledger_name)
         )
     return None
-
-
-# ---------------------------------------------------------------------------
-# Atomic transitions
-# ---------------------------------------------------------------------------
-
-
-class ClaimCollisionError(RuntimeError):
-    """A transition refused because another lane already holds the ticket."""
-
-
-_LOCK_POLL_SECONDS = 0.02
-
-
-@contextlib.contextmanager
-def transition_lock(ledger: Path, *, timeout: float = 300.0) -> Iterator[None]:
-    """One exclusive lock across the whole read-decide-append-reindex section.
-
-    An ATOMIC DIRECTORY, because macOS has no flock(1) and this has to work with
-    the standard library alone -- the same mechanism the ledger append tool
-    already uses, deliberately, so the two cannot drift into two different
-    notions of who holds the file.
-
-    The critical section has to cover the DECISION as well as the write. Two
-    lanes that each read the ledger, each see no holder, and then each append a
-    claim produce two holders with no error anywhere -- which is the collision
-    this index exists to remove, reintroduced by locking only the write.
-    """
-    lock = ledger.with_suffix(ledger.suffix + ".claimlock")
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            os.mkdir(lock)
-            break
-        except OSError as exc:
-            if exc.errno != errno.EEXIST:
-                raise
-            if time.monotonic() >= deadline:
-                raise TimeoutError(
-                    f"claim lock at {lock} held for more than {timeout}s"
-                ) from None
-            time.sleep(_LOCK_POLL_SECONDS)
-    try:
-        yield
-    finally:
-        with contextlib.suppress(OSError):
-            os.rmdir(lock)
-
-
-def append_transition(
-    ledger: Path,
-    row: str,
-    *,
-    ledger_name: str,
-    index_path: Path | None = None,
-    now: datetime | None = None,
-    timeout: float = 300.0,
-) -> dict[str, Any]:
-    """Append one transition row under the lock, then refresh the index.
-
-    Refuses with ClaimCollisionError when the row is a CLAIM on a ticket another live
-    lane holds. The refusal happens INSIDE the lock, against the ledger as it is
-    on disk at that instant, so a concurrent claimant cannot slip between the
-    check and the write.
-
-    Returns the refreshed index.
-    """
-    moment = now or datetime.now(UTC)
-    with transition_lock(ledger, timeout=timeout):
-        if ledger.exists():
-            text = ledger.read_text(encoding="utf-8")
-            # The WHOLE window, not just the live file. A collision refusal
-            # that could not see a rolled claim would let a second lane claim a
-            # ticket somebody is holding -- the same false negative as the push
-            # refusal, on the write path.
-            sources = window_sources(ledger, ledger_name, now=moment)
-        else:
-            text = ""
-            sources = [Source(ledger_name, text)]
-        index = build_index_from_sources(sources, now=moment)
-
-        if _row_class(row) == "CLAIM":
-            lane = _lane(row)
-            if lane is not None:
-                for ticket in _subjects(row):
-                    reason = refusal_for_claim(index, ticket, lane, now=moment)
-                    if reason is not None:
-                        raise ClaimCollisionError(reason)
-
-        if text and not text.endswith("\n"):
-            text += "\n"
-        text += row.rstrip("\n") + "\n"
-        tmp = ledger.with_suffix(ledger.suffix + ".tmp")
-        tmp.write_text(text, encoding="utf-8")
-        tmp.replace(ledger)
-
-        refreshed = build_index_from_sources(
-            [*sources[:-1], Source(ledger_name, text)], now=moment
-        )
-        if index_path is not None:
-            save_index(refreshed, index_path)
-        return refreshed
