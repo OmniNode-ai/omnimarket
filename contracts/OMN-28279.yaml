@@ -104,7 +104,7 @@ dod_evidence:
     binds_ac: [AC8]
     checks:
       - check_type: test_passes
-        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_code_job_list_served.py -k "code_job_list_served and not postgres" -q --no-cov -p no:randomly --refuse-skips
+        check_value: uv run pytest tests/test_code_job_list_served.py -k "code_job_list_served and not postgres" -q --no-cov -p no:randomly --refuse-skips
         cwd: .
   - id: dod-omn28279-final-tests-integration-proof
     description: "At the pushed sha on a lab host, the final-tests and served-list cases pass through the dev lab work runner. The models here are fakes; this does not prove the integrated criterion AC9."
