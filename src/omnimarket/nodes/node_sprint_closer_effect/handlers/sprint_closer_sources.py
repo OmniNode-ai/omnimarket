@@ -161,6 +161,7 @@ logger = logging.getLogger(__name__)
 
 _CRITERION = re.compile(r"^\s*[-*]\s*\[( |x|X)\]\s*\**\s*(AC\d+)\b", re.MULTILINE)
 _FP = re.compile(re.escape(FINGERPRINT_PREFIX) + r"([0-9a-f]{16})")
+_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 def parse_criteria(description: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -212,16 +213,27 @@ def only_retryable_unrun(checks: Sequence[ModelCheckResult]) -> bool:
 
 
 def _contract_revision(
-    item: Mapping[str, object], state: Mapping[str, object]
+    item: Mapping[str, object], state: Mapping[str, object], stamped: bool
 ) -> tuple[str, str] | None:
-    """Where the words of a lab check were read; None when the state names no one contract for it."""
-    repository = str(state.get("contract_repository") or "").rpartition("/")[2]
-    commit = str(state.get("contract_commit_sha") or "")
+    """Where the words of a lab check were read; None when no contract names it, or a stamped pair is not a whole commit."""
+    if stamped:
+        repository = item.get("contract_repository")
+        commit = item.get("contract_commit_sha")
+        if (
+            not isinstance(repository, str)
+            or not isinstance(commit, str)
+            or not _COMMIT.fullmatch(commit)
+        ):
+            return None
+    else:
+        repository = str(state.get("contract_repository") or "")
+        commit = str(state.get("contract_commit_sha") or "")
+    base = repository.rpartition("/")[2]
     # dod_verify names a check "<repo>:<id>" when a ticket's contracts come from several repositories.
     named, several, _ = str(item.get("evidence_id") or "").partition(":")
-    if not item.get("lab_commands") or not repository or not commit:
+    if not item.get("lab_commands") or not base or not commit:
         return None
-    return (repository, commit) if not several or named == repository else None
+    return (base, commit) if not several or named == base else None
 
 
 def _check_repositories(
@@ -291,8 +303,16 @@ def _unread_reason(reading: tuple[object, ...]) -> str | None:
 
 
 def map_dod_checks(state: dict[str, object]) -> DodReading:
-    """dod_verify's state JSON -> (contract ref, contract error, checks). verified is a pass, failed a fail."""
+    """dod_verify's state JSON -> (contract ref, contract error, checks). verified is a pass, failed a fail.
+
+    A state whose checks carry a contract pair of their own is stamped: each check takes its pair from itself alone.
+    """
     raw = state.get("checks")
+    stamped = isinstance(raw, list) and any(
+        isinstance(item, Mapping)
+        and ("contract_repository" in item or "contract_commit_sha" in item)
+        for item in raw
+    )
     checks: list[ModelCheckResult] = []
     for item in raw if isinstance(raw, list) else []:
         if not isinstance(item, dict):
@@ -325,7 +345,7 @@ def map_dod_checks(state: dict[str, object]) -> DodReading:
                 record_labels=tuple(str(b) for b in binds)
                 if item.get("lab_commands") and isinstance(binds, list)
                 else (),
-                contract_revision=_contract_revision(item, state),
+                contract_revision=_contract_revision(item, state, stamped),
             )
         )
     if checks and all(c.evidence_id == "contract" for c in checks):
