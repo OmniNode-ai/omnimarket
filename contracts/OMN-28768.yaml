@@ -29,6 +29,26 @@ emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
+context:
+  ac_binding_provenance:
+    dod-omn28768-same-run:
+      - label: AC1
+        criterion_hash: "17ef96ddcb1c2de127a2ad0d0185194fd35ea8d0836745c1a1232d62259157fa"
+        proposed_by: "lane=q-rsd-prefixbuild2-0900"
+        accepted_by: "lane=q-rsd-prefixoutread-1030r2"
+        accepted_at: "2026-12-30T11:41:59Z"
+    dod-omn28768-other-start:
+      - label: AC2
+        criterion_hash: "19363715307365f625fee6003a0d962f8d53811ccee35a5bbd41d82a406ff70d"
+        proposed_by: "lane=q-rsd-prefixbuild2-0900"
+        accepted_by: "lane=q-rsd-prefixoutread-1030r2"
+        accepted_at: "2026-12-30T11:41:59Z"
+    dod-omn28768-todays-readings:
+      - label: AC3
+        criterion_hash: "a70879a27d44e3bf32847174eb5a8a5e45bda4c167f13a602249969778584d1b"
+        proposed_by: "lane=q-rsd-prefixbuild2-0900"
+        accepted_by: "lane=q-rsd-prefixoutread-1030r2"
+        accepted_at: "2026-12-30T11:41:59Z"
 dod_evidence:
   - id: dod-omn28768-same-run
     description: A command of the closed form runs as the command without its beginning, with the variable at the head and at the control.
