@@ -111,3 +111,101 @@ def test_onex_connect_tui_matches_cli_the_connection_stays_with_its_environment(
         assert computer.state() == "connected"
         assert cloud.offered() == ["m"]
         assert staging.heard_at("gateway-token") == []
+
+
+@pytest.mark.parametrize("words", ["status", "connect", "disconnect"])
+def test_onex_connect_tui_matches_cli_when_the_connection_file_cannot_be_read(
+    computer: Computer, cloud: StandInCloud, words: str
+) -> None:
+    """After an onex that ended abruptly, whether one still holds the connection is not known."""
+    from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_state import (
+        OwnComputerRecord,
+    )
+
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        run = computer.connect()
+        connected = computer.record()
+        run.stop()
+        run.ended()
+        OwnComputerRecord(computer.onex).write(connected)
+        cloud.heard.clear()
+        lock = computer.onex / "own-computer.lock"
+        lock.chmod(0)
+        window = Terminal(words, terminal=False)
+        code = window.ends()
+    assert "Traceback" not in window.said, window.said[-600:]
+    said = f"onex cannot read the connection file {lock} (Permission denied)"
+    assert window.said.count(said) == 1, window.said
+    if words == "status":  # and the rest of what this command says
+        assert len(window.said.strip().splitlines()) > 1, window.said
+    else:
+        assert code == 1
+    assert cloud.heard_at("gateway-token") == []
+
+
+def test_onex_connect_tui_matches_cli_when_the_connection_file_cannot_be_written(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """A disconnect is asked for in that file: the person is told that it was not."""
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        computer.connect()
+        lock = computer.onex / "own-computer.lock"
+        lock.chmod(0o400)
+        window = Terminal("disconnect", terminal=False)
+        assert window.ends() == 1, window.said
+        assert "Traceback" not in window.said, window.said[-600:]
+        assert f"onex cannot write the connection file {lock}" in window.said
+        assert computer.state() == "connected"
+
+
+def test_onex_connect_tui_matches_cli_when_the_connection_file_cannot_be_opened(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """Something else is in its place: a connect ends in one sentence and sends nothing."""
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        lock = computer.onex / "own-computer.lock"
+        lock.mkdir()
+        window = Terminal("connect")
+        assert window.reads("Connect?"), window.said
+        window.types("y\n")
+        assert window.ends() == 1, window.said
+    assert "Traceback" not in window.said, window.said[-600:]
+    assert "onex cannot open the connection file" in window.said
+    assert cloud.heard == []
+
+
+def test_onex_connect_tui_matches_cli_when_the_sign_out_cannot_read_the_connection_file(
+    computer: Computer, cloud: StandInCloud
+) -> None:
+    """The person is signed out all the same, and hears that a connection may still run."""
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
+        StoreSignInSession,
+    )
+    from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_state import (
+        OwnComputerRecord,
+    )
+
+    with StandInModelServer(["m"]) as server:
+        computer.save_server("mine", server.url, ["m"])
+        run = computer.connect()
+        connected = computer.record()
+        run.stop()
+        run.ended()
+        OwnComputerRecord(computer.onex).write(connected)
+        lock = computer.onex / "own-computer.lock"
+        lock.chmod(0)
+        window = Terminal(group="logout", terminal=False)
+        code = window.ends()
+    assert "Traceback" not in window.said, window.said[-600:]
+    said = (
+        "This computer may still be connected to the cloud, as onex cannot read the "
+        f"connection file {lock} (Permission denied)"
+    )
+    assert window.said.count(said) == 1, window.said
+    assert "Signed out of" in window.said
+    assert StoreSignInSession(onex_home=computer.onex).load("dev") is None
+    # As when the server did not confirm the sign-out: it is said, and the command has done its work.
+    assert code == 0

@@ -94,6 +94,12 @@ class HandlerOwnComputerCli:
 
     def handle(self, request: ModelOwnComputerCommand) -> ModelOwnComputerRecord:
         """Do it and say how it went; the state afterwards comes back."""
+        try:
+            return self._done(request)
+        except ModelOnexError as exc:  # such as a connection file nobody can read
+            raise click.ClickException(str(exc.message)) from exc
+
+    def _done(self, request: ModelOwnComputerCommand) -> ModelOwnComputerRecord:
         if request.action == "connect":
             _connect(request.onex_home, request.server, request.model)
         else:
@@ -122,7 +128,12 @@ class HandlerOwnComputerCli:
 
         Nothing for a signed-out person whose computer was never connected: there is no state yet.
         """
-        if own_computer_state(onex_home).agreed is None and not _signed_in(onex_home):
+        try:
+            never = own_computer_state(onex_home).agreed is None
+        except ModelOnexError as exc:  # said, and the command goes on with the rest
+            click.echo(str(exc.message))
+            return
+        if never and not _signed_in(onex_home):
             return
         self.handle(ModelOwnComputerCommand(action="status", onex_home=onex_home))
 
@@ -220,6 +231,16 @@ def choose_own_computer(
     )
 
 
+def disconnect_before_sign_out(onex_home: Path, *, environment: str) -> None:
+    """End a connection to ``environment``. Trouble with it is said, and never stops a sign-out."""
+    try:
+        disconnect_own_computer(onex_home, environment=environment)
+    except ModelOnexError as exc:
+        click.echo(
+            f"This computer may still be connected to the cloud, as {exc.message}"
+        )
+
+
 def _chosen_server(
     servers: tuple[ModelOwnServer, ...], name: str | None
 ) -> ModelOwnServer:
@@ -264,10 +285,7 @@ def _connect(onex_home: Path, server: str | None, model: str | None) -> None:
     if now.state is not EnumOwnComputerState.NOT_CONNECTED:
         already = reason_words(EnumOwnComputerReason.ALREADY_CONNECTED, now)
         raise click.ClickException(f"{own_computer_words(now)} {already}")
-    try:
-        choice = choose_own_computer(onex_home, server=server, model=model)
-    except ModelOnexError as exc:
-        raise click.ClickException(str(exc.message)) from exc
+    choice = choose_own_computer(onex_home, server=server, model=model)
     if not choice.already_agreed:
         if not sys.stdin.isatty():
             raise click.ClickException(
@@ -444,5 +462,6 @@ __all__ = [
     "choose_own_computer",
     "connect_command",
     "create_own_computer_container",
+    "disconnect_before_sign_out",
     "disconnect_command",
 ]

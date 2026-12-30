@@ -96,12 +96,16 @@ class OwnComputerRecord:
     @contextlib.contextmanager
     def only_one(self, wait_seconds: float) -> Iterator[bool]:
         """True while this process alone may connect; False when another onex is connected."""
-        self._lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # Made here, for this person only: SQLite gives its side files the mode of the store.
-        for path in (self._lock, self.delivery_store):
-            path.touch(mode=0o600)
-            path.chmod(0o600)
-        with self._lock.open("a+", encoding="utf-8") as lock:
+        try:
+            self._lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # Made here, for this person only: SQLite gives its side files the mode of the store.
+            for path in (self._lock, self.delivery_store):
+                path.touch(mode=0o600)
+                path.chmod(0o600)
+            lock = self._lock.open("a+", encoding="utf-8")
+        except OSError as exc:
+            raise self._no_access("open", exc) from exc
+        with lock:
             yield self._take(lock, wait_seconds)
 
     @staticmethod
@@ -123,10 +127,22 @@ class OwnComputerRecord:
             return True
         except FileNotFoundError:
             return False
+        except OSError as exc:
+            raise self._no_access("read", exc) from exc
         return False
 
     def ask_to_stop(self, run_id: str) -> None:
-        self._lock.write_text(run_id, encoding="utf-8")
+        try:
+            self._lock.write_text(run_id, encoding="utf-8")
+        except OSError as exc:
+            raise self._no_access("write", exc) from exc
+
+    def _no_access(self, what: str, exc: OSError) -> ModelOnexError:
+        return ModelOnexError(
+            f"onex cannot {what} the connection file {self._lock} "
+            f"({exc.strerror or exc}): check its owner and its permissions.",
+            error_code=EnumCoreErrorCode.PERMISSION_DENIED,
+        )
 
     def asked_to_stop(self, run_id: str) -> bool:
         try:

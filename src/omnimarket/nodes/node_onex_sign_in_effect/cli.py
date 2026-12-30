@@ -801,11 +801,11 @@ def logout_command() -> None:
     environment = _current_environment(store)
     # OMN-28703: a connected computer detaches while its access still works. Imported here, as that
     # node reads the sign-in from this file.
-    from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_state import (
-        disconnect_own_computer,
+    from omnimarket.nodes.node_own_computer_connect_effect.handlers.handler_own_computer_cli import (
+        disconnect_before_sign_out,
     )
 
-    disconnect_own_computer(_onex_home(), environment=environment.name)
+    disconnect_before_sign_out(_onex_home(), environment=environment.name)
     try:
         session = store.load(environment.name)
     except ModelOnexError as unreadable:
