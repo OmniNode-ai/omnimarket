@@ -60,6 +60,8 @@ class ModelPlacementRules(BaseModel):
     unit_needs: tuple[ModelUnitNeedsRule, ...] = ()
     lab_lease: ModelLabLeaseRule | None = None
     command_needs: tuple[ModelCommandNeed, ...] = ()
+    #: The pytest options whose value is the next word, so that word is not read as a test path.
+    pytest_value_options: tuple[str, ...] = ()
 
     def check_needs(self, rules: tuple[ModelUnitNeedsRule, ...]) -> None:
         """Raise ``ValueError`` for a rule naming anything that is not a host capability column."""

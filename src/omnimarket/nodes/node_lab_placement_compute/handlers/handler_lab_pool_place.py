@@ -337,7 +337,10 @@ class HandlerLabPoolPlace:
             in heard_tools
         )
         command_needs = command_needs_of(
-            request.command, rules.command_needs, held_folders
+            request.command,
+            rules.command_needs,
+            held_folders,
+            frozenset(rules.pytest_value_options),
         )
         need |= frozenset(command_needs)
         leases: dict[str, frozenset[str]] = {}

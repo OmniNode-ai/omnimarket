@@ -420,6 +420,89 @@ def test_a_whole_run_of_part_of_the_folder_left_out_still_needs_kustomize() -> N
     assert placement.refusal is EnumRefusalReason.MISSING_TOOLS
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("uv", "run", "pytest", "tests/ci/../k8s"),
+        ("uv", "run", "pytest", "tests//k8s/test_render.py"),
+        ("uv", "run", "pytest", "././tests/./k8s"),
+        ("uv", "run", "pytest", "/srv/clone/tests/k8s/test_render.py::test_one"),
+        ("uv", "run", "pytest", "$PWD/tests/k8s"),
+        ("uv", "run", "pytest", "tests/k*"),
+        ("uv", "run", "pytest", "/srv/clone/tests"),
+        ("bash", "-lc", "cd x && uv run pytest tests/k8s; echo done"),
+        ("uv", "run", "pytest", "tests/k8s::test_one"),
+        ("uv", "run", "pytest", "-n4", "tests/k8s"),
+        ("uv", "run", "pytest", "-n4", "tests/k8s", "tests/ci"),
+        ("uv", "run", "pytest", "tests_integration"),
+        ("bash", "-c", "uv run pytest tests/k8s -k 'x"),
+    ],
+)
+def test_a_path_spelled_another_way_still_needs_kustomize(
+    command: tuple[str, ...],
+) -> None:
+    placement = _place(
+        _ad("pool-a", FOLDER_HELD, max_units=8),
+        _ad("pool-b", "kustomize", FOLDER_HELD),
+        repo=INFRA,
+        command=command,
+    )
+    assert placement.host_name == "pool-b"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("uv", "run", "pytest", "-k", "test_tests_render"),
+        ("uv", "run", "pytest", "--junitxml", "/srv/tests.xml"),
+        ("uv", "run", "pytest", "-qk", "tests"),
+        ("uv", "run", "pytest", "-m", "not tests"),
+        ("uv", "run", "pytest", "--cov", "tests/ci"),
+        ("uv", "run", "pytest", "--rootdir", "tests/ci"),
+        ("uv", "run", "pytest", "--ignore-glob", "tests/ci/*"),
+        ("uv", "run", "pytest", "--deselect", "tests/k8s::test_one"),
+        ("uv", "run", "--with", "pytest", "pytest", "tests"),
+        ("bash", "-c", "uv run pytest tests/ci && uv run pytest"),
+    ],
+)
+def test_an_option_value_is_not_read_as_a_test_path(
+    command: tuple[str, ...],
+) -> None:
+    placement = _place(
+        _ad("pool-a", FOLDER_HELD, max_units=8),
+        _ad("pool-b", "kustomize", FOLDER_HELD),
+        repo=INFRA,
+        command=command,
+    )
+    assert placement.host_name == "pool-b"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("uv", "run", "pytest", "tests/ci", "-k", "tests/k8s"),
+        ("uv", "run", "pytest", "-n4", "-p", "no:randomly", "tests/ci"),
+        ("uv", "run", "--with", "pytest", "pytest", "tests/ci"),
+        ("uv", "run", "pytest", "tests", "--ignore=$PWD/tests/k8s"),
+        ("uv", "run", "pytest", "tests/ci", "-k", "not pytest_k8s"),
+        ("bash", "-c", "uv run pytest tests/ci && echo tests/k8s"),
+        ("uv", "run", "pytest", "tests/ci", "--junitxml"),
+        ("bash", "-c", "uv run pytest tests/ci\necho tests/k8s"),
+        ("uv", "run", "pytest", "-k", "not pytest", "tests/ci"),
+        ("uv", "run", "pytest", "-k", "pytest", "tests/ci"),
+        ("uv", "run", "pytest", "-qk", "tests/k8s", "tests/ci"),
+        ("uv", "run", "pytest", "--cov", "--ignore=tests/k8s", "tests"),
+        ("uv", "run", "pytest", "test_one.py"),
+        ("uv", "run", "pytest", "scripts/test_one.py"),
+    ],
+)
+def test_option_values_and_later_commands_name_no_manifest_test(
+    command: tuple[str, ...],
+) -> None:
+    placement = _place(_ad("pool-a", FOLDER_HELD), repo=INFRA, command=command)
+    assert placement.host_name == "pool-a"
+
+
 # --- the host's side of the reading ------------------------------------------
 
 
