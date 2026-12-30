@@ -37,7 +37,6 @@ from omnimarket.handlers.ledger_fixture_row_refusal import (
     fixture_row_refusal,
 )
 from omnimarket.handlers.ledger_host_reads import without_worktree_disk
-from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.relay_admission import (
     CoreRelayAdmission,
     load_relay_requires_rule,
@@ -418,12 +417,17 @@ class HandlerWorkLedgerAppendEffect:
         ).plan_lane_checks
 
     def _read_lane_setting(self) -> EnumLaneSetting:
+        """What is known of the setting; a read or conversion that fails in any way says unread, never stops."""
         try:
             value = self._lane_open_setting()
-        except NodeOverlayError as exc:
-            logger.warning("work-ledger: lane_open_claims could not be read: %s", exc)
+            return EnumLaneSetting.ABSENT if value is None else EnumLaneSetting(value)
+        except Exception as exc:
+            # The class only: the text of a settings error can carry deployment facts.
+            logger.warning(
+                "work-ledger: lane_open_claims could not be read: %s",
+                type(exc).__name__,
+            )
             return EnumLaneSetting.UNREAD
-        return EnumLaneSetting.ABSENT if value is None else EnumLaneSetting(value)
 
     def _lane_open(
         self,
