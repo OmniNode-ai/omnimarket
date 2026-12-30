@@ -150,6 +150,10 @@ description: >
   unset or a namespace was not read. The identity behind kubectl_command needs list on deployments (apps) in each listed
   namespace and no other right for it; declared as a draft, applied by no script.
 
+  The ups-batteries condition reads ups.status on every host declared in nut_ups_limits. On battery power,
+  low battery, forced shutdown and unreadable status page the lab operator through the lab-alarm channel.
+  Each unit has its own episodes. The probe reads the same units without delivering or changing state.
+
   The host-down condition (HandlerHostDownAlarm, verb host-down, OMN-28167) connects to every available row of the lab host
   table from the host that runs it and applies node_host_down_compute's down rule. It is ALARM for each host silent past the
   overlay's bound, one subject per host, cleared by that host's next answer; ALARM about the observer when the table cannot
@@ -268,6 +272,10 @@ cli_handlers:
     handler:
       name: HandlerDeploymentNotReady
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_deployment_not_ready
+  - operation: ups_batteries
+    handler:
+      name: HandlerUpsBatteries
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_ups_batteries
   - operation: host_down
     handler:
       name: HandlerHostDownAlarm
@@ -421,6 +429,10 @@ topics:
   deployment_not_ready_run_started: onex.evt.omnimarket.lab-alarm-deployment-not-ready-started.v1
   deployment_not_ready_run_completed: onex.evt.omnimarket.lab-alarm-deployment-not-ready-completed.v1
   deployment_not_ready_run_failed: onex.evt.omnimarket.lab-alarm-deployment-not-ready-failed.v1
+  ups_batteries_requested: onex.cmd.omnimarket.lab-alarm-ups-batteries-requested.v1
+  ups_batteries_run_started: onex.evt.omnimarket.lab-alarm-ups-batteries-started.v1
+  ups_batteries_run_completed: onex.evt.omnimarket.lab-alarm-ups-batteries-completed.v1
+  ups_batteries_run_failed: onex.evt.omnimarket.lab-alarm-ups-batteries-failed.v1
   host_down_requested: onex.cmd.omnimarket.lab-alarm-host-down-requested.v1
   host_down_run_started: onex.evt.omnimarket.lab-alarm-host-down-started.v1
   host_down_run_completed: onex.evt.omnimarket.lab-alarm-host-down-completed.v1
@@ -480,6 +492,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-deployment-not-ready-started.v1
   - onex.evt.omnimarket.lab-alarm-deployment-not-ready-completed.v1
   - onex.evt.omnimarket.lab-alarm-deployment-not-ready-failed.v1
+  - onex.evt.omnimarket.lab-alarm-ups-batteries-started.v1
+  - onex.evt.omnimarket.lab-alarm-ups-batteries-completed.v1
+  - onex.evt.omnimarket.lab-alarm-ups-batteries-failed.v1
   - onex.evt.omnimarket.lab-alarm-host-down-started.v1
   - onex.evt.omnimarket.lab-alarm-host-down-completed.v1
   - onex.evt.omnimarket.lab-alarm-host-down-failed.v1
@@ -576,6 +591,11 @@ endpoints:
 pickup_wait_reading:
   exposure: onex.snapshot.projection.delegation.decisions.v1 # onex-topic-allow: projection snapshot exposure read over the projection API
 
+# AC144 covers both UPS units. The host names come from the installer's settings record.
+ups_batteries:
+  minimum_units: 2
+  status_command: [ssh, -o, BatchMode=yes, "--", "{target}", upsc, ups@localhost, ups.status]
+
 alarm_sources:
   # --- delivered through node_lab_alarm's delivery: routed by this table ---
   - {condition: consumer_group_lag, severity: drop, review_name: consumer_group_lag lag GREW, basis: named, posts_via: router, operation: broker_lag,
@@ -628,6 +648,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_rollout_no_room.py:1}
   - {condition: deployment_not_ready, severity: page, review_name: "none (a Deployment of a lab namespace short of ready copies past the bound)", basis: default, posts_via: router, operation: deployment_not_ready,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_deployment_not_ready.py:44}
+  - {condition: ups_batteries, severity: page, review_name: "UPS power or status requires the lab operator", basis: default, posts_via: router, operation: ups_batteries,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_ups_batteries.py:135}
   - {condition: host_down, severity: page, review_name: "none (a lab host stopped answering its observers)", basis: default, posts_via: router, operation: host_down,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_host_down_alarm.py:54}
   - {condition: idle_runner_waiting_job, severity: fix-cause, review_name: none (CI runners of one label idle while jobs of another wait past the bound), basis: default, posts_via: router, operation: idle_runner_waiting_job,

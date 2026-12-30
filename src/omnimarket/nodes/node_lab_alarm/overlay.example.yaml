@@ -263,6 +263,9 @@ deployment_not_ready:
   kubectl_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, example-user@example-host, sudo, -n, example-kubectl]
   timeout_seconds: 30
   state_path: .onex_state/lab-alarm/deployment-not-ready-since.json
+# One read per host in nut_ups_limits. The observer uses the target from the lab host table.
+ups_batteries:
+  timeout_seconds: 10
 # The host-down condition (OMN-28167). Needed by the host-down verbs only. Every available row of the lab host table is
 # connected to on probe_port from the host that runs the verb; a row silent for down_after_seconds is an ALARM. Run it on
 # more than one host (condition_schedules), so no single host's loss silences it.
@@ -547,6 +550,22 @@ condition_schedules:
     launchd_label: example.lab-alarm-deployment-not-ready
     state_directory: .onex_state/lab-alarm
     interval_seconds: 300
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  ups-batteries:
+    unit_name: example-lab-alarm-ups-batteries
+    launchd_label: example.lab-alarm-ups-batteries
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 60
     timeout_seconds: 120
     hosts:
       - name: example-mac
