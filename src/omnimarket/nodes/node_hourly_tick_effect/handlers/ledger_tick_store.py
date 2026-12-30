@@ -102,6 +102,20 @@ class LedgerTickStore:
         ]
         return max(found)[1] if found else None
 
+    def unreadable_pointer(self) -> str | None:
+        """Why the newest sweep pointer row holds no time; None when it does or no row is there."""
+        found = [
+            (_cells(x)[0], _cell_value(x, "sweep_since") or "")
+            for x in self.rows
+            if _is_state_row(x, POINTER_STATE)
+        ]
+        if not found:
+            return None
+        at, value = max(found, key=lambda row: row[0])
+        if TS.fullmatch(value):
+            return None
+        return f"hourly-tick: the sweep pointer row of {at} has no ISO-Z sweep_since: {value!r}"
+
     def record_checkpoint(self, now: str, text: str, sweep_since: str) -> str:
         return self._append(
             f"{now} | STATUS | {LANE_CELL} | {CHECKPOINT_STATE} | "

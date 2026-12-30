@@ -307,6 +307,7 @@ async def read_run(target: str, namespace: str, workflow_id: str) -> str:
     from temporalio.exceptions import ApplicationError
 
     from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
+        PLAN_REFUSED_TYPE,
         RUN_FAILED_TYPE,
     )
 
@@ -317,6 +318,8 @@ async def read_run(target: str, namespace: str, workflow_id: str) -> str:
         cause = exc.cause
         if isinstance(cause, ApplicationError) and cause.type == RUN_FAILED_TYPE:
             return str(cause.details[0])
+        if isinstance(cause, ApplicationError) and cause.type == PLAN_REFUSED_TYPE:
+            return cause.message
         raise
 
 

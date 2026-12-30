@@ -5,6 +5,15 @@ summary: node_dev_tag_lineage_effect and node_effect_backends_check_compute move
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: [AC4, AC5]
+context:
+  ac_binding_provenance:
+    dod-omn23932-ac5:
+    - label: AC5
+      criterion_hash: "sha256:8b03de6a6c2639a578b6b8c1373f94f67fb7e8fb82986a143ffcf720c28a7934"
+      proposed_by: lane=q-fix9418-2300
+      accepted_by: lane=q-rd9418-0900
+      accepted_at: "2026-12-29T14:38:00Z"
 requirements:
 - id: req-omn23932-moved
   statement: A node the runtime must register lives in omnimarket and is listed in the onex.nodes table, because the runtime discovers a contract only through that table and refuses nodes registered from core.
@@ -15,6 +24,13 @@ requirements:
     statement: "AC2: the moved handlers behave as they did in core, with the core tests moved with them -- falsifier: uv run pytest tests/nodes/node_dev_tag_lineage_effect tests/nodes/node_effect_backends_check_compute -q --no-cov -m \"not integration\" fails at origin/dev, where neither node exists"
   - id: AC3
     statement: "AC3: integrated: on the dev runtime rebuilt from the merged change both nodes are registered -- falsifier: a read of the running dev runtime's node registrations (read only) lacks node_dev_tag_lineage_effect or node_effect_backends_check_compute"
+- id: req-omn23932-consumer-time
+  statement: The consumer command line test stays inside a limit taken from measured run times.
+  acceptance:
+  - id: AC4
+    statement: "AC4: isolated: the consumer command line test of node_dev_tag_lineage_effect passes in the hosted form of the checks within a limit set from a measured run time, with the cause of its two hosted time-outs measured and no skip -- falsifier: uv run pytest tests/nodes/node_dev_tag_lineage_effect/live/test_dev_tag_lineage_live.py -q -k cli_from_external_directory"
+  - id: AC5
+    statement: "AC5: isolated: the dev tag consumer node installs its consumer once per process -- falsifier: uv run pytest tests/nodes/node_dev_tag_lineage_effect/test_consumer_install_once_omn23932.py -q fails at the merge base and passes on the change"
 evidence_requirements:
 - kind: tests
   description: The registration test and the moved node tests pass at the pushed head.
@@ -50,6 +66,24 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_core_move_node_registration.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn23932-ac4
+  description: 'AC4: the seven consumer command line cases pass after one install for the module, with no case skipped. Cause of the two hosted time-outs, read from the logs of jobs 161200060722 and 161190248804: each case installed into its own empty uv cache; one case of the seven ran 231 s and 229 s against a 230 s limit while the other workers kept finishing tests. The log does not name the transfer that stalled.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_dev_tag_lineage_effect/live/test_dev_tag_lineage_live.py -q -k cli_from_external_directory --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23932-ac5
+  description: 'AC5: a child pytest run of the consumer command line cases, with subprocess.run recorded, sees one install for the seven cases; with the live module of the merge base it sees seven and the test fails.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_dev_tag_lineage_effect/test_consumer_install_once_omn23932.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23932-integration-proof
   description: the registration test and the moved effect-backends tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check

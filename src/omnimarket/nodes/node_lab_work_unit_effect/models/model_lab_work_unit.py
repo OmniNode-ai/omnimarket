@@ -164,6 +164,16 @@ class ModelLabCodeDraft(BaseModel):
     code_interface: ModelCodeInterface | None = None
 
 
+class ModelLabWorkTimeLimitStop(BaseModel):
+    """The contract's ``time_limit_stop``: how long a unit that reached a limit
+    has to end by itself, and how often it is looked at (OMN-28657)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    grace_seconds: float = Field(..., gt=0)
+    poll_seconds: float = Field(..., gt=0)
+
+
 class ModelLabWorkUnitRequest(BaseModel):
     """One heavy command at one pushed commit, addressed to one pool host."""
 
@@ -343,6 +353,7 @@ __all__ = [
     "ModelHostCapacityProbeRequest",
     "ModelLabCodeDraft",
     "ModelLabWorkOutputFacts",
+    "ModelLabWorkTimeLimitStop",
     "ModelLabWorkUnitReceipt",
     "ModelLabWorkUnitRequest",
     "OutputRepresentation",

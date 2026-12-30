@@ -500,6 +500,9 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
     tier_for_backend,
     tier_max_retries,
 )
+from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
+    member_for_named_rung,
+)
 from omnimarket.nodes.node_delegation_shrink_retry_compute.handlers.handler_shrink_retry_policy import (
     next_best_configuration,
 )
@@ -2132,13 +2135,13 @@ class LocalDelegationDispatchPort:
         # binding overlay, defaulting to the canonical local SQLite target when no
         # overlay is configured — byte-identical to the prior hardcoded default, so
         # golden replays are unaffected).
-        self._evidence_db: DatabaseAdapter
-        if evidence_db is not None:
-            self._evidence_db = evidence_db
-        elif evidence_db_path is not None:
-            self._evidence_db = SqliteDatabaseAdapter(evidence_db_path)
-        else:
-            self._evidence_db = resolve_local_delegation_evidence_db()
+        self._evidence_db: DatabaseAdapter = (
+            evidence_db
+            if evidence_db is not None
+            else SqliteDatabaseAdapter(evidence_db_path)
+            if evidence_db_path is not None
+            else resolve_local_delegation_evidence_db()
+        )
         self._effect_process_boundary = effect_process_boundary
         # OMN-19998: the folder the model may read, read-only; None offers no tools.
         self._file_tools_root = file_tools_root
@@ -2921,13 +2924,11 @@ class LocalDelegationDispatchPort:
             later = local_rungs[ids.index(failed.backend_id) + 1 :]
             if later:
                 return later[0]
-            if ladder_entry.backend_id in ids:
-                return None
             # OMN-22179: the ladder's entry rung is the customer's to run only
             # if it is not a platform-owned key. Falling through to one raised
             # the customer-key refusal over the declared local model's own
             # failure; the run ends on that failure instead.
-            if not customer_may_run_backend(
+            if ladder_entry.backend_id in ids or not customer_may_run_backend(
                 tenant_id=resolved_tenant_id,
                 backend=ladder_entry,
                 house_refs=shipped_house_credential_refs(),
@@ -5577,7 +5578,16 @@ class LocalDelegationDispatchPort:
         if probe_walk is not None:
             return probe_walk.first()
         if backend_id is not None:
-            return resolve_delegation_backend(task_type, backend_id=backend_id)
+            # OMN-18925: a shared backend the run names is picked by load.
+            return resolve_delegation_backend(
+                task_type,
+                backend_id=member_for_named_rung(
+                    backend_id,
+                    task_type,
+                    spread_key,
+                    _ACTIVE_PROMPT.get(),
+                ),
+            )
         byok_routes = registered_byok_routes(quota_state=quota_state)
         byok_kwargs: _ByokRoutingKwargs = (
             {"byok_backends": byok_routes} if byok_routes else {}
@@ -7049,9 +7059,11 @@ class LocalDelegationDispatchPort:
         then refuses the code answer as INSUFFICIENT; with none named it is
         UNTESTED (OMN-17427).
         """
-        if named_tests is None or not resolve_task_class_execution_required(task_type):
-            return None
-        if not deliverable.strip():
+        if (
+            named_tests is None
+            or not resolve_task_class_execution_required(task_type)
+            or not deliverable.strip()
+        ):
             return None
         outcome = await asyncio.to_thread(
             self._named_test_runner,
