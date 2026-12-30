@@ -75,6 +75,12 @@ context:
         proposed_by: lane=q-rsd-windowtest-2005
         accepted_by: lane=q-rsd-grantreader-0200
         accepted_at: "2026-12-29T04:13:21Z"
+    dod-omn28609-two-changes-one-head:
+      - label: AC5
+        criterion_hash: "sha256:864975578b87ba73aac77d5cd09f8330806065c9ee9bd815edfba02e97ad1af0"
+        proposed_by: lane=q-rsd-landerfinish-2045
+        accepted_by: lane=q-rsd-landertworeader-2355
+        accepted_at: "2026-12-30T02:42:00Z"
     dod-omn28609-grant-in-the-window-document:
       - label: AC6
         criterion_hash: "sha256:a8eeed0aa0b44ff88131e2a6338dc5b3ecae9120f7b4aa036d8db8718dc8905b"
@@ -211,7 +217,7 @@ dod_evidence:
   - id: dod-omn28609-two-changes-one-head
     description: >-
       Two changes with one head, one granted: one squash for the granted one, no other write, and credit only when a
-      separate read agrees on head and merge commit. No second worker has checked this item yet.
+      separate read agrees on head and merge commit.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC5]
