@@ -197,7 +197,7 @@
       "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
       "lines": "185-200",
       "written_by": "hand",
-      "decides": "asks once; on an exception names the stage and error class, calls the fallback, and logs the class only if the fallback says so; chooses nothing itself",
+      "decides": "asks once; HAND CHOICES: every Exception, and nothing outside it, goes to the fallback; the fallback is told the stage read after the failure and the class name, not the message; an error of the fallback is not caught; the success path returns no name, so the caller logs nothing; the name is returned only if the fallback says to log it, else the caller writes no warning at all; what the fallback publishes and whether the class is logged is the model's",
       "sha256": "9b55bd326ec6ef1f52ce8818a44b9380220fe2542af6105882ae4e364445592c",
       "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
     },
@@ -205,7 +205,7 @@
       "file": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
       "lines": "206-261",
       "written_by": "hand",
-      "decides": "eligibility: only a delivery that left a capture is asked about; identity: projected is taken from the base writer's result; order: look up, call, take out; the duplicate delivery-context check at the start of handle stays because no test shows the slot is reset without it; chooses nothing about the reason",
+      "decides": "eligibility: only a delivery that left a capture is asked about; identity: projected is taken from the base writer's result; order: look up, call, take out; the duplicate delivery-context check at the start of handle stays because no test shows the slot is reset without it; which reason it is comes from the decision or the fallback; HAND CHOICES about publishing it: a reason of none is left out (no key, not a null), a reason is put into the result under the record's alias over any value there, and the warning for no answer is this writer's own level and text",
       "sha256": "a5a8fde32a9fb6ad157351a77686d384c8dc9b6b86226c5e08fb1bc7e75b0bd6",
       "file_sha256": "a886a4e14686c0c735be86725cb1dafddb49e94d15af643a9caed307507d2d8d"
     },
