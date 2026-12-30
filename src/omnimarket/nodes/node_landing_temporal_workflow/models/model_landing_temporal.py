@@ -43,6 +43,8 @@ class ModelLandingPassSteps(_Frozen):
     act: tuple[str, ...] = Field(min_length=1)
     # Empty: the pass runs no sweep shadow.
     sweep_shadow: tuple[str, ...] = ()
+    # Empty: the pass starts no contract heal.
+    contract_heal: tuple[str, ...] = ()
 
 
 class ModelLandingPassPlan(_Frozen):
@@ -110,6 +112,8 @@ class ModelLandingPassResult(_Frozen):
     decision: ModelLandingPassDecision
     acted: tuple[ModelLandingPassActAnswer, ...] = ()
     sweep_shadow: ModelSupersededRunSweepShadowRecord | None = None
+    # The contract heal step's answer line, or why it failed.
+    contract_heal: str = ""
 
 
 class ModelLandingPassStart(_Frozen):
