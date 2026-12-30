@@ -21,7 +21,7 @@ description: >
   repeat_interval_minutes, to the channel and its owner route, naming how long it has been open; with no interval
   it is not. An episode ends
   only when its condition reads OK, and an INDETERMINATE read neither ends nor starts one. An OK request
-  can carry a recovery notice, which is sent through the same channel before its episode is cleared. A ledger row that could
+  can carry a recovery notice, which is sent once through the same channel before the episodes are cleared. A ledger row that could
   not be written is kept and retried on every later request until it lands; a subject that clears and re-raises
   inside the overlay's dedupe window appends no second row. A channel or ledger step that fails is a typed failure
   of the run, never a silent skip. A post the channel does not take, for want of a destination or by a refusal, also
@@ -114,9 +114,12 @@ broker_acl_grants:
 # The lab dev roll alarms whose owner node_alarm_owner_responder_compute answers (OMN-28302): each episode names
 # that lane in its alarm and writes one MSG row to it, with no owner route needed in the overlay. The two bounds
 # are the responder's policy. The repeat interval is the overlay's repeat_interval_minutes.
+# A once_per_window condition gets its owner row once the episode is older than owner_required_after_hours, on any
+# ALARM tick (also when the post is suppressed or refused), and no second one inside redispatch_after_hours.
 config:
   responder_owners:
-    conditions: [onex_dev_image_stale]
+    conditions: [onex_dev_image_stale, clone_local_work_refused]
+    once_per_window: [clone_local_work_refused]
     owner_required_after_hours: 1
     redispatch_after_hours: 24
 

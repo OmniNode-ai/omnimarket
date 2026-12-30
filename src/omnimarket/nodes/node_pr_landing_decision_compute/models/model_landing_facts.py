@@ -487,7 +487,9 @@ class ModelLandingWorkerResult(BaseModel):
     fix_head: str | None = Field(
         default=None, pattern=SHA_PATTERN, description="cause_fix_submitted: its head."
     )
-    reason: str | None = Field(default=None, description="cause_not_shared: why.")
+    reason: str | None = Field(
+        default=None, description="Why the worker reported blocked or cause_not_shared."
+    )
     finding_dispositions: tuple[ModelReviewFindingDispositionEntry, ...] = Field(
         default=(),
         description=(

@@ -22,6 +22,8 @@ dependencies:
   - "omnibase-infra>=0.34.0"
   # OMN-20866: the arm decision reads the ledger and lab proof projections.
   - "asyncpg>=0.30.0"
+  # OMN-28612: the settings store protocol the goal binding switch reads.
+  - "omnibase-spi"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["orchestrator", "pr-landing", "fsm", "workflow"]

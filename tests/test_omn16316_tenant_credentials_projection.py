@@ -99,6 +99,8 @@ class TestContractShape:
         assert runner.subscribe_topics == [
             TOPIC_REGISTERED,
             TOPIC_REVOKED,
+            # OMN-28770: a models-only change of a saved key.
+            "onex.evt.omnimarket.credential-models-changed.v1",
             "onex.evt.omnimarket.tenant-credential-state.v1",
             "onex.evt.omnimarket.tenant-routing-overlay-state.v1",
             # OMN-19996: the delegation terminals, for each key's last use.

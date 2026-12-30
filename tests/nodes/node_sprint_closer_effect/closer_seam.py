@@ -20,6 +20,9 @@ from omnimarket.handlers.ticket.ticket_cli import load_ticket_topics
 from omnimarket.models.model_ticket_io import ModelTicketStateTransition
 from omnimarket.models.scm import ModelScmBusReceipt, ModelScmTerminal
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
+from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
+    HandlerCreateTicket,
+)
 from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ticket_write import (
     HandlerLinearTicketWriteEffect,
 )
@@ -43,6 +46,8 @@ RECORDED = (
     / "recorded_wrong_closes.json"
 )
 OWNER = "Owner"
+# An owner list for a live run whose tickets are all to stay collaborators' tickets: a live run with no name is refused.
+UNASSIGNED_OWNER = "An owner no ticket is assigned to"
 
 
 class AllowingCloseout:
@@ -144,6 +149,42 @@ def approval_of(*tickets: str) -> Any:
     return lambda: ModelLiveApprovalReading(approved_ticket_ids=tickets)
 
 
+# What the seam's stand-ins answer as the judged evidence of a ticket.
+JUDGED = {
+    "issue_id": "uuid-seam",
+    "state_id": "st-review",
+    "assignee_id": None,
+    "updated_at": "2026-12-01T00:00:00.000Z",
+}
+
+
+class JudgedAnswers(HandlerCreateTicket):
+    """The ticket node over an injected tracker, which answers no wire query.
+
+    It answers the judging read with ``JUDGED`` and takes a Done that carries exactly that
+    to the in-memory write. The guarded write itself runs over the wire stand-in in
+    ``tests/nodes/node_create_ticket`` and ``test_judged_evidence_sent``.
+    """
+
+    def _read(self, request: Any) -> Any:
+        result = super()._read(request)
+        if not getattr(request, "judging", False):
+            return result
+        from omnimarket.models.model_guarded_done import ModelExpectedTicket
+
+        return result.model_copy(
+            update={"judged": ModelExpectedTicket.model_validate(JUDGED)}
+        )
+
+    def _transition_guarded(self, request: Any, expected: Any, guard_path: str) -> Any:
+        assert expected.model_dump() == JUDGED
+        return self._transition(request.model_copy(update={"expected": None}))
+
+
+class _JudgedHandler(JudgedAnswers, _Handler):
+    pass
+
+
 def linear_client(
     tracker: Linear,
     state_dir: Path,
@@ -153,7 +194,7 @@ def linear_client(
 ) -> LinearTicketNode:
     """The closer's Linear client over the write node's own handler and terminal models."""
     node = node or HandlerLinearTicketWriteEffect(
-        handler_factory=lambda _lane: _Handler(tracker)
+        handler_factory=lambda _lane: _JudgedHandler(tracker)
     )
     topics = load_ticket_topics()
 

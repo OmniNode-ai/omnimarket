@@ -27,6 +27,7 @@ import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
 
@@ -41,7 +42,11 @@ from omnimarket.models.lane_settlement import (
     ModelLaneHost,
     ModelLaneHosts,
 )
+from omnimarket.models.model_host_capacity_advertisement import (
+    ModelHostCapacityAdvertisement,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    END_MARK,
     HandlerFloorFillWorkQueue,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
@@ -49,10 +54,6 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route import (
     HandlerLabAlarmDeliverRoute,
-)
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
-    drafts_from_config,
-    reader_from_config,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     AlreadyMet,
@@ -76,14 +77,18 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     placement_settings,
     plan_lines,
     runner_placer,
-    running_prs,
-    running_tickets,
     store_secrets,
     with_store_limits,
 )
 from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_placement import (
     HostTableError,
     load_host_table,
+)
+from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_pool_place import (
+    HandlerLabPoolPlace,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_fill_lane_plan import (
+    HandlerFillLanePlan,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_floor_backfill import (
     HandlerFloorBackfill,
@@ -116,7 +121,6 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
     Placer,
     ProtocolFloorKeeper,
     ProtocolLaneLauncher,
-    ProtocolLanePlanner,
     ProtocolLaneRowsReader,
     ProtocolLaneSettler,
     ProtocolPlacerFactory,
@@ -309,42 +313,6 @@ def carry_umbrella_tickets(
     return kept
 
 
-def lane_planner(
-    config: Mapping[str, Any],
-    queue: HandlerFloorFillWorkQueue,
-    env: Mapping[str, str],
-    now: Callable[[], datetime],
-    placer_id: str,
-    report: WaitingReport,
-    batch: LedgerRowBatch,
-) -> ProtocolLanePlanner:
-    bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
-
-    def plan(room: int, lanes: ModelLaneRows, /) -> ModelLaneQueuePlan:
-        return plan_lines(
-            queue,
-            placer=placer_id,
-            room=room,
-            claimed=lanes.claimed,
-            crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
-            why=lanes.why,
-            notes=lanes.notes,
-            on_queue_ended=report.closing(batch.ended(), "queue-ended: "),
-            now=now(),
-            bounds=bounds,
-            gone_pr=reader_from_config(config["pr_state"]),
-            draft_pr=drafts_from_config(config["pr_state"]),
-            on_refused=report.closing(batch.refused()),
-            busy_tickets=running_tickets(lanes),
-            busy_prs=running_prs(lanes),
-            no_host=lanes.no_host,
-            host_state=lanes.host_state,
-            runner_refused=lanes.runner_refused,
-        )
-
-    return plan
-
-
 def read_first_reader(
     config: Mapping[str, Any], env: Mapping[str, str], now: Callable[[], datetime]
 ) -> AlreadyMet | None:
@@ -422,10 +390,11 @@ def stored_lines(queue: HandlerFloorFillWorkQueue) -> int | None:
 
 
 def previous_pass(queue: HandlerFloorFillWorkQueue) -> ModelPreviousPass | None:
-    """The stored mark; one that cannot be read is named on stderr and the pass fills to the floor alone."""
+    """The stored mark, an empty one when none is stored. None for one that cannot be read: it is named on stderr, the
+    pass fills to the floor alone and writes over it only once it has placed."""
     try:
         text = queue.document(PREVIOUS_PASS_KEY)
-        return None if text is None else ModelPreviousPass.model_validate_json(text)
+        return ModelPreviousPass.model_validate_json(text or "{}")
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
         sys.stderr.write(
             f"fill-tick PREVIOUS-PASS-UNREAD {type(exc).__name__}: {exc}\n"
@@ -487,6 +456,9 @@ def main(
     limits_store: ProtocolOverlayStore | None = None,
     read_job_history: JobHistoryReader | None = None,
     read_notices: JobHistoryReader | None = None,
+    read_advertisements: Callable[[], Sequence[ModelHostCapacityAdvertisement]]
+    | None = None,
+    place_judge: HandlerLabPoolPlace | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="node_lane_fill_tick_effect", description=__doc__
@@ -728,7 +700,24 @@ def main(
                     args.scratch_dir,
                 )
             ),
-            plan=lane_planner(config, queue, env, clock, placer_id, report, batch),
+            plan=HandlerFillLanePlan(
+                config=config,
+                queue=queue,
+                plan_lines=partial(plan_lines, queue),
+                judge=place_judge
+                or HandlerLabPoolPlace(
+                    environ=env, table_source=partial(load_host_table, env)
+                ),
+                table_source=partial(load_host_table, env),
+                end_mark=END_MARK,
+                environ=env,
+                now=clock,
+                placer_id=placer_id,
+                report=report,
+                batch=batch,
+                hold_until=ends,
+                read_advertisements=read_advertisements,
+            ),
             launch=lane_launcher(config, queue, env, clock, last_start, report, batch),
             now=clock(),
             lookback_seconds=ModelLaneQueueBounds.model_validate(
