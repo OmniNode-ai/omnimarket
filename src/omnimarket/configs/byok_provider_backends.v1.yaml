@@ -635,6 +635,10 @@ providers:
         tags: [general, large_context]
     default_models:
       - "Beam-1.0-501B-A23B"
+    # OMN-26688 AC17: Reflection's docs state no price, and models.dev lists Beam
+    # at zero (read 2026-12-30). That zero is not a free model. A price above zero
+    # there, or a charge Reflection reports in its answer, counts.
+    models_dev_zero_is_unknown: true
     max_retries: 2
     token_limit_field: max_completion_tokens
     limit_model:

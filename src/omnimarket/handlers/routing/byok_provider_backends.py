@@ -393,6 +393,9 @@ class ModelByokProviderBackend(BaseModel):
     #: ``endpoint_url`` and ``models_url`` here are placeholders that never route
     #: (``omnimarket.handlers.openai_compatible_endpoint`` puts the URL in).
     endpoint_from_registration: bool = False
+    #: OMN-26688. ``true`` declares that this provider publishes no price, so a zero
+    #: on models.dev means "not known" and never "free".
+    models_dev_zero_is_unknown: bool = False
     #: OMN-26688. Listed models a menu leaves out, for a list that gives ids only.
     not_chat: ModelByokNotChatModels | None = None
 
