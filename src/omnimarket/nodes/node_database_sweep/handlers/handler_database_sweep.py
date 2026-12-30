@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import importlib
 import os
 import subprocess
 from collections.abc import Callable, Mapping
@@ -38,6 +37,10 @@ from omnimarket.handlers.delivery_cache import load_contract
 from omnimarket.handlers.lab_database_psql import (
     lab_database_psql_argv,
     lab_database_psql_env,
+)
+from omnimarket.projection.postgres_read_database import (
+    connect_read_only,
+    read_sql_composer,
 )
 from omnimarket.projection.relation_domains import (
     NODES_DIR,
@@ -739,26 +742,23 @@ class NodeDatabaseSweep:
         dsn = declared_setting(ref.removeprefix("env:"))
         if not ref.startswith("env:") or not dsn or dsn.startswith("$"):
             raise DeclaredRowCountError(f"no address for {ref.removeprefix('env:')}")
-        psycopg2 = importlib.import_module("psycopg2")
-        sql = importlib.import_module("psycopg2.sql")
-        connect = (
-            self._record_connect
-            or psycopg2.connect  # no-contract-check: projection boundary
-        )
+        connect = self._record_connect or connect_read_only
         conn: Any = None
         try:
             conn = connect(dsn)
             conn.set_session(readonly=True)
             with conn.cursor() as cur:
                 cur.execute(
-                    sql.SQL(statement).format(
-                        table=sql.Identifier(schema, block["table"]),
-                        column=sql.Identifier(block["correlation_column"]),
+                    read_sql_composer.SQL(statement).format(
+                        table=read_sql_composer.Identifier(schema, block["table"]),
+                        column=read_sql_composer.Identifier(
+                            block["correlation_column"]
+                        ),
                     ),
                     (str(correlation_id),),
                 )
                 return list(cur.fetchall())
-        except psycopg2.Error as exc:
+        except Exception as exc:
             # The message can carry the address, so only the class and code leave.
             code = getattr(exc, "pgcode", None)
             raise DeclaredRowCountError(

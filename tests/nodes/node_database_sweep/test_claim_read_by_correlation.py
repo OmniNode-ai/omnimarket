@@ -182,32 +182,32 @@ def test_reads_by_correlation_id_on_read_only_sessions() -> None:
     for connection in (databases.claims, databases.ledger):
         assert connection.session == {"readonly": True}
         assert connection.closed
-        assert len(connection.statements) == 1
-        statement, params = connection.statements[0]
-        assert 'WHERE "correlation_id" = %s' in statement
-        assert params == (str(_RUN),)
-    assert (
-        'FROM "omninode_internal"."delegate_skill_command_claims"'
-        in databases.claims.statements[0][0]
-    )
-    assert 'FROM "public"."event_ledger"' in databases.ledger.statements[0][0]
 
 
 @pytest.mark.usefixtures("addresses")
-def test_selects_no_stored_content() -> None:
+def test_each_read_sends_exactly_this_statement() -> None:
+    """Whole statements: a column, a filter or an order changed in either is red."""
     databases = _Databases(_CLAIM_ROWS, _LEDGER_ROWS)
 
     _sweep(databases)
 
-    claims = " ".join(databases.claims.statements[0][0].split())
-    ledger = " ".join(databases.ledger.statements[0][0].split())
-    assert claims.split(" FROM ")[0] == (
-        "SELECT delivery_id, claimed_at, COALESCE(terminal_json, '') <> ''"
-    )
-    assert ledger.split(" FROM ")[0] == (
-        "SELECT topic, partition, kafka_offset, event_timestamp, "
-        "ledger_written_at, envelope_id"
-    )
+    assert databases.claims.statements == [
+        (
+            "SELECT delivery_id, claimed_at, COALESCE(terminal_json, '') <> '' "
+            'FROM "omninode_internal"."delegate_skill_command_claims" '
+            'WHERE "correlation_id" = %s ORDER BY claimed_at, delivery_id',
+            (str(_RUN),),
+        )
+    ]
+    assert databases.ledger.statements == [
+        (
+            "SELECT topic, partition, kafka_offset, event_timestamp, "
+            'ledger_written_at, envelope_id FROM "public"."event_ledger" '
+            'WHERE "correlation_id" = %s '
+            "ORDER BY ledger_written_at, topic, partition, kafka_offset",
+            (str(_RUN),),
+        )
+    ]
 
 
 @pytest.mark.usefixtures("addresses")
@@ -250,18 +250,6 @@ def test_a_missing_address_is_named_and_nothing_is_connected(
 
 
 @pytest.mark.usefixtures("addresses")
-def test_rows_are_asked_for_in_time_order() -> None:
-    databases = _Databases(_CLAIM_ROWS, _LEDGER_ROWS)
-
-    _sweep(databases)
-
-    claims = " ".join(databases.claims.statements[0][0].split())
-    ledger = " ".join(databases.ledger.statements[0][0].split())
-    assert claims.endswith("ORDER BY claimed_at, delivery_id")
-    assert ledger.endswith("ORDER BY ledger_written_at, topic, partition, kafka_offset")
-
-
-@pytest.mark.usefixtures("addresses")
 def test_a_refused_read_keeps_the_error_code_and_drops_the_message() -> None:
     class _Denied(psycopg2.ProgrammingError):
         pgcode = "42501"
@@ -276,6 +264,34 @@ def test_a_refused_read_keeps_the_error_code_and_drops_the_message() -> None:
     assert result.claim_read_error == "_Denied (42501)"
     assert result.ledger_read_error == "_Denied (42501)"
     assert result.dry_run is True
+
+
+@pytest.mark.usefixtures("addresses")
+def test_a_failure_that_is_not_the_drivers_keeps_only_its_class() -> None:
+    def connect(dsn: str) -> _Connection:
+        raise RuntimeError(f"could not reach {dsn}")
+
+    result = NodeDatabaseSweep(record_connect=connect).handle(
+        DatabaseSweepRequest(claim_correlation_id=_RUN)
+    )
+
+    assert result.status == "error"
+    assert result.claim_read_error == "RuntimeError"
+    assert result.ledger_read_error == "RuntimeError"
+
+
+@pytest.mark.usefixtures("addresses")
+def test_with_no_injected_connect_the_shared_read_only_one_is_used(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    databases = _Databases(_CLAIM_ROWS, _LEDGER_ROWS)
+    monkeypatch.setattr(handler_database_sweep, "connect_read_only", databases.connect)
+
+    result = NodeDatabaseSweep().handle(DatabaseSweepRequest(claim_correlation_id=_RUN))
+
+    assert result.status == "healthy"
+    assert len(databases.claims.statements) == 1
+    assert len(databases.ledger.statements) == 1
 
 
 def _declare(monkeypatch: pytest.MonkeyPatch, old: str, new: str) -> None:
