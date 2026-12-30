@@ -13,10 +13,14 @@ context:
       - label: AC58
         criterion_hash: "b93d6d15b1249228e165d41d35529c6660b3eb1793bff21fceae413dbd1eb3ff"
         proposed_by: "lane=q-recordread18925-2105"
+        accepted_by: "lane=q-rd9652-2525-r2"
+        accepted_at: "2026-12-30T01:57:59Z"
     dod-omn18925-run-record-read-deploy:
       - label: AC58
         criterion_hash: "b93d6d15b1249228e165d41d35529c6660b3eb1793bff21fceae413dbd1eb3ff"
         proposed_by: "lane=q-recordread18925-2105"
+        accepted_by: "lane=q-rd9652-2525-r2"
+        accepted_at: "2026-12-30T01:57:59Z"
     dod-omn18925-refused-retry-checks:
       - label: AC42
         criterion_hash: "e1041aab411413f3e299fd176bea008abce67c2072df71103f5b187fdab1714b"
