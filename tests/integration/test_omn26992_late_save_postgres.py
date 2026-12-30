@@ -193,19 +193,22 @@ async def test_a_company_without_a_route_gets_the_older_one(driver: str) -> None
 
 @pytest.mark.integration
 @_DRIVERS
-async def test_an_emptied_route_holds_no_save_back(driver: str) -> None:
+async def test_a_late_save_leaves_an_emptied_route_empty(driver: str) -> None:
     async with _provisioned_runner() as (runner, conn, schema):
         send = _sender(runner, schema, driver)
-        # L14: the route is another provider's, emptied by a revoke.
-        emptied = _save("first", None, provider="openai", metadata={})
-        await send(TOPIC_REGISTERED, emptied)
-        await send(TOPIC_REVOKED, emptied)
-        assert (await _route(conn))[0] is None
-        await _store_new_key_only(conn)
-        await send(TOPIC_REGISTERED, _OLD)
-        assert await _route(conn) == ("old", _OLD_URL, ["old-model"])
+        # L14: another provider took the route and was revoked.
+        other = _save("other", None, provider="openai", metadata={})
         await send(TOPIC_REGISTERED, _NEW)
-        assert await _route(conn) == ("new", _NEW_URL, ["new-model"])
+        await send(TOPIC_REGISTERED, other)
+        await send(TOPIC_REVOKED, other)
+        assert (await _route(conn))[0] is None
+        await send(TOPIC_REGISTERED, _OLD)
+        secret_ref, endpoint_url, _models = await _route(conn)
+        assert secret_ref is None
+        assert endpoint_url != _OLD_URL
+        # What the customer does: save the key again.
+        await send(TOPIC_REGISTERED, _save("newest", 3))
+        assert await _route(conn) == ("newest", _NEW_URL, ["newest-model"])
 
 
 @pytest.mark.integration

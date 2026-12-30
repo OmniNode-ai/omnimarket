@@ -78,9 +78,10 @@ class HandlerCredentialRouteWrite:
         build still gets its route. An undone save is revoked and holds nothing
         back. ``'provider'`` is the selector's ``BETA_KEY_SLOT``.
 
-        A company without a route, or with one that a revoke has emptied, always
-        gets one: the newer save may have stored its key and failed before its
-        route.
+        Only a company without a route row always gets one: the newer save may
+        have stored its key and failed before its route. A row that a revoke has
+        emptied stays empty: the newer key would be used at the older save's
+        address, and nothing would put that right.
         """
         return (
             f"EXISTS (SELECT 1 FROM {credentials} mine JOIN {credentials} newest "
@@ -95,7 +96,7 @@ class HandlerCredentialRouteWrite:
             "AND (mine.winner_revision < newest.winner_revision "
             "OR (mine.winner_revision IS NULL AND mine.created_at <= newest.created_at)) "
             f"AND EXISTS (SELECT 1 FROM {routes} held WHERE held.tenant_id = {tenant} "
-            f"AND held.task_type = {task_type} AND held.secret_ref IS NOT NULL))"
+            f"AND held.task_type = {task_type}))"
         )
 
     @staticmethod
