@@ -559,7 +559,7 @@ db_io:
       role: delegation_lab_job_outbox
 
 metadata:
-  transport_type: kafka
+  transport_type: http
   demo_path: true  # OMN-12777: demo-path topic coherence gate scope marker
 
 # Direct host operation, deliberately no customer bus topic carrying prompts.
@@ -643,6 +643,14 @@ file_tools:
     - "credentials"
     - "credentials.json"
     - "*.tfvars"
+    - "creds.json"
+    - "secrets.yaml"
+    - "secrets.yml"
+    - "*.tfstate"
+    - "*.tfstate.*backup"
+    - "*.kdbx"
+    - ".htpasswd"
+    - ".bash_history"
   readable_names: [".env.example", ".env.sample", ".env.template"]
   # OMN-28191: the check for secrets inside a file looks at the time of the processor for its own thread at each step.
   # It refuses the text at the first step past this limit, or before a question that would pass it by the second

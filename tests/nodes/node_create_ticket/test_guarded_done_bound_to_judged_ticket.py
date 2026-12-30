@@ -19,6 +19,7 @@ import pytest
 from pydantic import ValidationError
 
 from omnimarket.handlers.ticket_read_copies import TicketReadCopies
+from omnimarket.models.model_guarded_done import ModelExpectedTicket
 from omnimarket.models.ticket_rate_limit import TicketRateLimitedError
 from omnimarket.models.ticket_write_io import (
     ModelTicketWriteCompleted,
@@ -42,6 +43,7 @@ from tests.nodes.node_create_ticket.linear_ticket_system_fake import (
     OWNER_ID,
     OWNER_NAME,
     TICKET,
+    UPDATED_AT,
     WRITER_ID,
     TicketSystem,
     edit,
@@ -53,7 +55,12 @@ from tests.nodes.node_create_ticket.unguarded_recorder import REQUESTS, record
 
 pytestmark = [pytest.mark.unit]
 
-EXPECTED = {"issue_id": ISSUE_ID, "state_id": "st-review", "assignee_id": OWNER_ID}
+EXPECTED = {
+    "issue_id": ISSUE_ID,
+    "state_id": "st-review",
+    "assignee_id": OWNER_ID,
+    "updated_at": UPDATED_AT,
+}
 
 # The adapter's own question inside its update that is about no issue: its answer
 # names a state, so another issue cannot stand in it. It has its own cases below.
@@ -172,6 +179,7 @@ def answer_text(**issue: Any) -> str:
         "description": "body",
         "state": {"id": "st-review"},
         "assignee": {"id": OWNER_ID},
+        "updatedAt": UPDATED_AT,
     }
     record.update(issue)
     return json.dumps({"data": {"viewer": {"id": WRITER_ID}, "issue": record}})
@@ -331,8 +339,10 @@ def test_expected_is_refused_at_the_entry(changes: dict[str, Any]) -> None:
         request(**changes)
 
 
-@pytest.mark.parametrize("missing", ["issue_id", "state_id", "assignee_id"])
-def test_all_three_keys_of_expected_are_required(missing: str) -> None:
+@pytest.mark.parametrize(
+    "missing", ["issue_id", "state_id", "assignee_id", "updated_at"]
+)
+def test_all_keys_of_expected_are_required(missing: str) -> None:
     fields = dict(EXPECTED)
     del fields[missing]
     with pytest.raises(ValidationError, match=missing):
@@ -383,6 +393,7 @@ def test_a_null_assignee_stays_inside_expected() -> None:
         "issue_id": ISSUE_ID,
         "state_id": "st-review",
         "assignee_id": None,
+        "updated_at": UPDATED_AT,
     }
 
 
@@ -568,7 +579,8 @@ def test_an_assignee_not_admitted_is_refused(
 
 def test_a_ticket_already_in_done_is_not_written_again(system: TicketSystem) -> None:
     system.person_moves("st-done")
-    assert run(expected={**EXPECTED, "state_id": "st-done"}) == (
+    judged = {**EXPECTED, "state_id": "st-done", "updated_at": system.updated_at}
+    assert run(expected=judged) == (
         "not_written",
         "done_already_in_state",
     )
@@ -624,7 +636,11 @@ async def test_together_requests_with_different_expectations_get_own_answers(
     system.history = system.history[:1]
     system.mutations.clear()
     write = effect()
-    answers = await asyncio.gather(send(write), send(write, requested_by_lane="lane-b"))
+    judged = {**EXPECTED, "updated_at": system.updated_at}
+    answers = await asyncio.gather(
+        send(write, expected=judged),
+        send(write, expected=judged, requested_by_lane="lane-b"),
+    )
     completed = sum(isinstance(a, ModelTicketWriteCompleted) for a in answers)
     assert completed == 1, "a request of another lane never takes this answer"
     assert sum(isinstance(a, ModelTicketWriteFailed) for a in answers) == 1
@@ -658,7 +674,9 @@ def closer_done_request(tmp_path: Path) -> dict[str, object]:
         sent.append(payload)
         return {}
 
-    LinearTicketNode(run=keep, state_dir=tmp_path).set_done(TICKET)
+    LinearTicketNode(run=keep, state_dir=tmp_path).set_done(
+        TICKET, ModelExpectedTicket.model_validate(EXPECTED)
+    )
     (payload,) = sent
     return payload
 

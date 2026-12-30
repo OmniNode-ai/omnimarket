@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_image_labels_read_effect
+version: "0.1.0"
+description: Read the labels behind one image digest from a registry, every manifest and config checked against its digest
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_image_labels_read_effect: omnimarket.nodes.node_image_labels_read_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: read_only
+dependencies:
+  - httpx>=0.27.0
+  - omnibase-spi>=0.23.15,<0.24.0
+  - pydantic>=2.11.0
+authors: [OmniNode Team]
+license: MIT
+tags: [effect, registry, image, labels]
+node_role: effect
+pack: "routing"
+display_name: "Image Labels Read"

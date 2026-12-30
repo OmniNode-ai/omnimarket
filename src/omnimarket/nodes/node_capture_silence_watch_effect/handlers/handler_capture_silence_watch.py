@@ -19,10 +19,8 @@ from omnibase_core.protocols.runtime.protocol_local_runtime_bus import (
     ProtocolLocalRuntimeBus,
 )
 
-from omnimarket.handlers.overlay_store.customer_path_settings import (
-    declared_store_from_inputs,
-    load_store_setting,
-)
+from omnimarket.handlers.operating_limits import LimitsUnreadError, read_limits
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
 from omnimarket.models.overlay_documents.model_capture_expected_hosts_overlay import (
     ModelCaptureExpectedHostsOverlay,
@@ -78,16 +76,45 @@ _SECONDS_PER_MINUTE = 60
 
 
 def load_expected_hosts(source: ModelCaptureSource) -> ModelCaptureExpectedHostsOverlay:
-    """Raise when the store is absent, does not answer, holds no record or holds a refused one.
+    """Raise when no store is declared, it does not answer, holds no record or holds a refused one.
 
-    The contract names the record; the list itself lives only in the store (OMN-28247).
+    The store is the one the process declares, else the lane's snapshot, and it is read anew on every tick. The contract
+    names the record; the list itself lives only in the store (OMN-28247). A refusal never carries an exception text.
     """
-    store = declared_store_from_inputs(
-        source.expected_hosts_record, bootstrap_overlay=True
-    )
-    return load_store_setting(
-        source.expected_hosts_record, ModelCaptureExpectedHostsOverlay, store=store
-    )
+    try:
+        return read_limits(
+            source.expected_hosts_record,
+            ModelCaptureExpectedHostsOverlay,
+            own_reader=True,
+        )
+    except LimitsUnreadError as exc:
+        raise NodeOverlayError(str(exc)) from None
+
+
+def names_to_look_up(
+    expected: tuple[ModelExpectedHost, ...], first_read: tuple[ModelActorNewest, ...]
+) -> tuple[str, ...]:
+    """Return all names of hosts with no name present as an actor in first_read."""
+    seen = {row.actor for row in first_read}
+    result: list[str] = []
+    for host in expected:
+        names = (host.name, *host.aliases)
+        if not any(name in seen for name in names):
+            result.extend(names)
+    return tuple(result)
+
+
+def rows_of_answered_hosts(
+    expected: tuple[ModelExpectedHost, ...], named: ModelCaptureNamedObservation
+) -> tuple[ModelActorNewest, ...]:
+    """Return rows whose actor belongs to a host with every name answered."""
+    answered = set(named.answered)
+    qualified: set[str] = set()
+    for host in expected:
+        names = (host.name, *host.aliases)
+        if all(name in answered for name in names):
+            qualified.update(names)
+    return tuple(row for row in named.rows if row.actor in qualified)
 
 
 def judge_expected_hosts(
@@ -158,7 +185,10 @@ class PostgresCaptureWatchReader(capture_watch_reader.PostgresCaptureWatchReader
     def read_named(
         self, source: ModelCaptureSource, *, names: tuple[str, ...]
     ) -> ModelCaptureNamedObservation:
-        """One row per asked name, taken from the name list, so a name without an event still answers."""
+        """One row per asked name, taken from the name list, so a name without an event still answers.
+
+        The newest row is taken per name, newest first, so an index on the name and time columns can serve it.
+        """
         relation = validate_identifier(source.relation)
         timestamp = validate_identifier(source.timestamp_column)
         actor = validate_identifier(source.actor_column)
@@ -166,10 +196,12 @@ class PostgresCaptureWatchReader(capture_watch_reader.PostgresCaptureWatchReader
             connection = self._connect()
             with connection.cursor() as cursor:
                 cursor.execute(
-                    f"SELECT asked.name, max(seen.{timestamp}) "
+                    "SELECT asked.name, newest.seen_at "
                     "FROM unnest(%s::text[]) AS asked(name) "
-                    f"LEFT JOIN {relation} AS seen ON seen.{actor} = asked.name "
-                    "GROUP BY asked.name",
+                    f"LEFT JOIN LATERAL (SELECT seen.{timestamp} AS seen_at "
+                    f"FROM {relation} AS seen "
+                    f"WHERE seen.{actor} = asked.name AND seen.{timestamp} IS NOT NULL "
+                    f"ORDER BY seen.{timestamp} DESC LIMIT 1) AS newest ON TRUE",
                     (list(names),),
                 )
                 rows = cursor.fetchall()
@@ -286,6 +318,7 @@ class HandlerCaptureSilenceWatch:
             error: str | None = None
             list_error: str | None = None
             expected: tuple[ModelExpectedHost, ...] = ()
+            look_beyond_window = False
             observation: ModelCaptureObservation | None = None
             named = ModelCaptureNamedObservation(answered=(), rows=())
             named_error: str | None = None
@@ -294,6 +327,7 @@ class HandlerCaptureSilenceWatch:
                 try:
                     listed = await asyncio.to_thread(load_expected_hosts, source)
                     expected = listed.hosts
+                    look_beyond_window = listed.look_beyond_window
                 except Exception as exc:
                     list_error = (
                         f"expected host list not read: {type(exc).__name__}: {exc}"
@@ -315,7 +349,9 @@ class HandlerCaptureSilenceWatch:
                     )
                 )
                 if expected:
-                    named, named_error = await self._read_listed(source, expected)
+                    named, named_error = await self._read_listed(
+                        source, expected, observation.actors, look_beyond_window
+                    )
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
             findings = classify_capture_silence(
@@ -387,14 +423,24 @@ class HandlerCaptureSilenceWatch:
         self,
         source: ModelCaptureSource,
         expected: tuple[ModelExpectedHost, ...],
+        first_read: tuple[ModelActorNewest, ...],
+        look_beyond_window: bool,
     ) -> tuple[ModelCaptureNamedObservation, str | None]:
-        """What the second read answered, and the names nobody answered for.
+        """The look beyond the window for the hosts the first read did not see, and what stayed unanswered.
 
-        It never fails the source: the first read's findings stand without it.
+        It never fails the source: the first read's findings stand without it. Switched off, it makes no database
+        call and the unseen hosts count as not answered.
         """
         assert self._reader is not None
-        names = tuple(name for host in expected for name in (host.name, *host.aliases))
         named = ModelCaptureNamedObservation(answered=(), rows=())
+        names = names_to_look_up(expected, first_read)
+        if not names:
+            return named, None
+        if not look_beyond_window:
+            return named, (
+                "the look beyond the window is switched off; "
+                f"not judged: {sorted(names)}"
+            )
         cause = ""
         try:
             named = ModelCaptureNamedObservation.model_validate(
@@ -460,7 +506,7 @@ class HandlerCaptureSilenceWatch:
                 )
                 for found in judge_expected_hosts(
                     judged,
-                    first_read + named.rows,
+                    first_read + rows_of_answered_hosts(expected, named),
                     active_since,
                     now,
                     source.actor_silence_seconds,

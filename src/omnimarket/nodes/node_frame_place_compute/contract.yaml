@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract: node_frame_place_compute (OMN-28743)
+---
+name: node_frame_place_compute
+lifecycle: experimental
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  Pure text tool: puts types into a shared file, an open function into its file and a model's answer into an open
+  function, changes no other byte, and refuses the whole request by a named reason. No disk, model, bus or clock.
+  The finished file is compared with the tree that the request and the answers describe; comments and blank lines
+  may differ or be lost. It refuses more than it must in two cases: a function that only declares a requested name
+  global and reads it, and a module level comprehension whose own variable has a requested name.
+
+lab_proof_surface:
+  runs_by: command
+  reason: "The node's tests call the handler in process; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's cases and the replay of kept requests at the change's exact head on a lab host"
+    host_classes: [lab]
+
+handler:
+  module: omnimarket.nodes.node_frame_place_compute.handlers.handler_frame_place_compute
+  class: HandlerFramePlaceCompute
+  input_model: omnimarket.nodes.node_frame_place_compute.models.model_frame_place_compute.ModelFramePlaceComputeRequest
+  output_model: omnimarket.nodes.node_frame_place_compute.models.model_frame_place_compute.ModelFramePlaceComputeResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: place
+      handler:
+        name: HandlerFramePlaceCompute
+        module: omnimarket.nodes.node_frame_place_compute.handlers.handler_frame_place_compute
+      input_model: omnimarket.nodes.node_frame_place_compute.models.model_frame_place_compute.ModelFramePlaceComputeRequest
+      output_model: omnimarket.nodes.node_frame_place_compute.models.model_frame_place_compute.ModelFramePlaceComputeResult
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  timeout_ms: 5000
+  runtime_profiles: []
+
+# Called in process by the code generation job that holds the request; no bus topic reaches it, so it declares the
+# typed local invocation and no topic or runtime profile.
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Pure text tool; the caller holds the files and writes the result, and no bus topic reaches it.
+  external_trigger: A code generation job hands the present files and the stored answers to the handler.
+  on_demand:
+    command: uv run onex node node_frame_place_compute --input <request.json>
+    owner: OmniNode Platform Team
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_profiles: []
+
+metadata:
+  ticket: OMN-28743
+  transport_type: local
