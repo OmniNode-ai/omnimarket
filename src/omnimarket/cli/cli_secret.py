@@ -37,6 +37,7 @@ import socket
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
+from functools import partial
 from getpass import getpass
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -251,7 +252,7 @@ def _central_secret_handler(environment: str | None = None) -> HandlerSecretStor
 
 
 _signed_in_gateway = signed_in_gateway
-_key_cloud = HandlerSetupSameCloud().handle
+_key_cloud = partial(HandlerSetupSameCloud().handle, local_keys.refuse_outside)
 
 
 def _tenant_key_event_bus() -> ProtocolCredentialEventBus | None:
@@ -457,12 +458,9 @@ def register_tenant_key(
         raise click.ClickException("--tenant must not be empty; nothing was stored.")
     check_secret_environment(secret_environment, store_choice, "stored")
     expires_at = parse_expires(expires)
-    signed_in = _key_cloud(_signed_in_gateway, host, store_choice, expect_cloud, tenant)
-    if signed_in is None and tenant is None:
-        raise click.ClickException(
-            "--tenant is required unless this machine is signed in to a gateway "
-            "(run 'onex cloud login'); nothing was stored."
-        )
+    signed_in = _key_cloud(
+        provider, _signed_in_gateway, host, store_choice, expect_cloud, tenant
+    )
     bound_host = _resolve_bound_host(host)
     value = _read_value(f"llm.{provider}.api_key")
     if not value:
