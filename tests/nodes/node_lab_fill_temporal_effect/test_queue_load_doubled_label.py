@@ -219,7 +219,7 @@ def test_two_lines_for_one_ticket_read_ticket_once(tmp_path: Path) -> None:
         store,
         {"ONEX_TICKET_READ_COMMAND": command},
         _line(first, 1),
-        _line(second, 1),
+        _line(second, 1, "A second task of the same ticket."),
     )
     assert code == 0
     assert "proves: AC1" in _stored(store, first)

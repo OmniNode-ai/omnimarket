@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -19,6 +20,12 @@ class ModelQueueTicketRefusalsRequest(BaseModel):
     read_ticket: Callable[[str], Any]
     #: The load's environment, which names the settings store and may name the admitted assignees.
     env: dict[str, str]
+    #: The lane queue the lines go into; None judges no line against the work it holds.
+    queue: Any = None
+    #: The node's contract config: the ledger read, the change state and the clones.
+    config: dict[str, Any] = {}
+    #: The load's clock.
+    now: Callable[[], datetime] | None = None
 
 
 class ModelQueueTicketRefusal(BaseModel):
