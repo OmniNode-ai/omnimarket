@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC130: a test unit that writes only to a volume under its disk mark is not refused because a
-  different volume of the host is over its mark.
-delivers: ["AC130"]
+  This change delivers AC99: the settings command declares the worktree root of a lab host row, so the value is set and
+  removed through the store.
+delivers: ["AC99"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -170,6 +170,21 @@ requirements:
     acceptance:
       - id: "AC128"
         statement: "AC128: isolated: every lab work unit sets UV_PYTHON_INSTALL_DIR to the host's real uv Python folder, so a command that runs under a temporary HOME cannot rewrite the Python version links -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect/test_uv_python_install_dir_omn28167.py -q fails at the merge base, where the unit sets no such variable, and passes on the change"
+  - id: "req-omn28167-system-volume-grows"
+    statement: "A host's system volume grows to its stated size by a declared step, and never shrinks."
+    acceptance:
+      - id: "AC131"
+        statement: "AC131: isolated: the host installer node grows a host's system volume to the size its settings row states, reads it back, and refuses when the volume group has too little free room, when the host name is not the stated one, when the size would shrink or when the filesystem does not grow online; a dry run prints both numbers; never a shrink, another volume or a restart -- falsifier: uv run pytest tests/nodes/node_host_installer_serve_units/test_grow_system_volume_omn28167.py -q fails at the merge base, where no step grows a volume, and passes on the change with a planted wrong host and a planted smaller size refused"
+  - id: "req-omn28167-test-line-waits-for-a-place"
+    statement: "A queued job whose task is a test run waits until a pool host can take a test unit."
+    acceptance:
+      - id: "AC142"
+        statement: "AC142: isolated: the automatic fill leaves stored, with a named reason, a queue line that declares its task is a test run while no pool host admits a test unit -- falsifier: a test under tests/nodes/node_lane_fill_tick_effect with every advertisement full or past its disk mark leases no such line, and with one free place leases it; it fails at the merge base"
+  - id: "req-omn28167-worktree-root-settable"
+    statement: "A lab host's worktree root is set and removed through the settings command."
+    acceptance:
+      - id: "AC99"
+        statement: "AC99: isolated: the settings command declares hosts.{name}.lab_worktree_root of the lab_hosts overlay with the same document model as lab_tmp_root, so one host value is set and removed and an undeclared key is still refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root fails without the declaration"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -449,4 +464,36 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_work_unit_effect/test_uv_python_install_dir_omn28167.py -q"
+        cwd: "."
+  - id: "dod-omn28167-system-volume-grows"
+    description: >-
+      A modelled volume group and root volume behind a recording runner: a grow and its read-back, a dry run with both
+      numbers, a planted wrong host, a planted smaller size, too little free room, a filesystem that does not grow online
+      and a failed command. No volume of a machine is read. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC131"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_serve_units/test_grow_system_volume_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-test-line-waits-for-a-place"
+    description: >-
+      The fill tick's own entry with the real pool placement judge: with every advertisement full or past its disk mark a
+      line declaring a test run stays stored under a named reason, with one free place it is leased, and the second-reader
+      line the fill writes declares it. At the merge base the entry takes no advertisement and leases the line.
+    source: "manual"
+    binds_ac: ["AC142"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_fill_tick_effect/test_test_run_line_places_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-worktree-root-settable"
+    description: >-
+      A test store: one host row takes the value and gives it back on removal, other rows are unchanged, an undeclared
+      key and a path that does not end in omni_worktrees are refused. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC99"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root"
         cwd: "."

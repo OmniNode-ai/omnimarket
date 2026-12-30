@@ -54,6 +54,7 @@ event_bus:
     - onex.evt.omnibase-infra.delegation-completed.v1
     - onex.evt.omnibase-infra.delegation-failed.v1
     - onex.evt.omnimarket.function-generation-test-run-completed.v1
+    - onex.evt.omnimarket.function-generation-earlier-run-found.v1
   publish_topics:
     - onex.evt.omnimarket.function-generation-call-sent.v1
     - onex.evt.omnimarket.function-generation-reply-arrived.v1
@@ -119,7 +120,9 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-failed.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.delegation-failed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-earlier-run-found.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-test-run-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.function-generation-earlier-run-found.v1, operation: DESCRIBE}
 handler_routing:
   routing_strategy: "payload_type_match"
   handlers:
@@ -173,6 +176,16 @@ handler_routing:
         module: "omnimarket.models.function_generation"
       topic: onex.evt.omnimarket.function-generation-test-run-completed.v1
       description: "A test verdict: passed on with its arrival time."
+    - operation: "function_generation.earlier_run"
+      message_category: "event"
+      handler:
+        name: "HandlerFunctionGenerationOrchestrator"
+        module: "omnimarket.nodes.node_function_generation_orchestrator.handlers.handler_function_generation_orchestrator"
+      event_model:
+        name: "ModelGenerationEarlierRunFound"
+        module: "omnimarket.models.function_generation"
+      topic: onex.evt.omnimarket.function-generation-earlier-run-found.v1
+      description: "An earlier pass and its arrival time."
 metadata:
   description: "Function generation orchestrator."
   author: "OmniNode Team"

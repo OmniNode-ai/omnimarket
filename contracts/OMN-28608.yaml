@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28608
+title: "A guarded Done request is consumed at the ticket handler's last step and never sent twice"
+summary: >-
+  A transition to Done can name the issue id, state id and assignee id it was judged on. The writer reads the three
+  fields fresh, compares them and writes only for exactly these and one completed state named Done, read in the same
+  last request; an unread or changed field is refused before the call. No caller sends the new field.
+delivers: [AC6]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28608-judged-ticket-only:
+      - label: AC6
+        criterion_hash: "sha256:f7f601c249b292f7eb8cb1703cdc3cce7eca7c10dcb2789147cdedf1a6e1df75"
+        proposed_by: lane=q-rsd-guardchecks-1150
+        accepted_by: lane=q-rsd-guardlastreader-0900r2
+        accepted_at: "2026-12-29T10:58:00Z"
+    dod-omn28608-judged-fields-decisions:
+      - label: AC6
+        criterion_hash: "sha256:f7f601c249b292f7eb8cb1703cdc3cce7eca7c10dcb2789147cdedf1a6e1df75"
+        proposed_by: lane=q-rsd-guardchecks-1150
+        accepted_by: lane=q-rsd-guardlastreader-0900r2
+        accepted_at: "2026-12-29T10:58:00Z"
+    dod-omn28608-read-right-before-write:
+      - label: AC6
+        criterion_hash: "sha256:f7f601c249b292f7eb8cb1703cdc3cce7eca7c10dcb2789147cdedf1a6e1df75"
+        proposed_by: lane=q-rsd-guardfix-2325
+        accepted_by: lane=q-rsd-guardlastreader-0900r2
+        accepted_at: "2026-12-29T10:58:00Z"
+    dod-omn28608-every-answer-and-one-last-read:
+      - label: AC6
+        criterion_hash: "sha256:f7f601c249b292f7eb8cb1703cdc3cce7eca7c10dcb2789147cdedf1a6e1df75"
+        proposed_by: lane=q-rsd-guardlast-0500
+        accepted_by: lane=q-rsd-guardlastreader-0900r2
+        accepted_at: "2026-12-29T10:58:00Z"
+requirements:
+  - id: req-omn28608-guarded-done
+    statement: A guarded Done is written only for what it was judged on, and at most once.
+    acceptance:
+      - id: AC6
+        statement: "AC6: a Done request that names the issue id, state id and assignee id it was judged on is written only while a fresh read directly before the call still shows exactly these and one target state named Done of type completed, every remote answer on that road is used only when it carries the named issue id, and an answer that is missing, foreign, cut or ambiguous gives a named refusal before the call and unresolved after it, with no write back and no comment"
+evidence_requirements:
+  - kind: tests
+    description: Run the checks of the guarded Done.
+    command: uv run --frozen pytest tests/nodes/node_create_ticket -q --no-cov -n 0 -k guarded_done_bound_to_judged_ticket
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28608-judged-ticket-only
+    description: A Done is written only for the judged issue, state and assignee, and is unresolved, never undone, when not confirmed.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_create_ticket -q --no-cov -n 0 -k guarded_done_bound_to_judged_ticket
+        cwd: .
+  - id: dod-omn28608-judged-fields-decisions
+    description: The reading of the three judged fields and their comparison, over whole and partial tracker answers.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py -q --no-cov -n 0 -k "verdict_on_a_whole_answer or not_whole or reassignment_before_a_judged_read"
+        cwd: .
+  - id: dod-omn28608-read-right-before-write
+    description: The ticket is read again after the receipt gate, right before it is written, and the adapter's own read must name the issue.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py -q --no-cov -n 0 -k "written_in_this_order or changed_during_the_gate or adapters_own_read"
+        cwd: .
+  - id: dod-omn28608-every-answer-and-one-last-read
+    description: Every remote answer is checked against what was asked, and the target state is in the last read before the write.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_create_ticket/test_guarded_done_bound_to_judged_ticket.py -q --no-cov -n 0 -k "table_of_answers or whole_answer or target_state_changed or state_answer or rate_limit_at_the_last_read"
+        cwd: .
+  - id: dod-omn28608-integration-proof
+    description: Run the ticket node and ticket write tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28608 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_create_ticket tests/nodes/node_linear_ticket_write_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

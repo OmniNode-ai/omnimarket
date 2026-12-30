@@ -35,7 +35,11 @@ from pathlib import Path
 import pytest
 
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from tests.shipped_stack_guard import shipped_stack_guard
 from tests.unit.nodes.node_onex_setup_effect import tui_parts
+
+# The guard stands before every test of this file.
+__all__ = ["shipped_stack_guard"]
 
 pytestmark = pytest.mark.unit
 

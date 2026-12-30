@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from omnimarket.models.model_guarded_done import EnumGuardedAnswer
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
     ModelCreateTicketRequest,
@@ -60,6 +61,11 @@ class ModelTicketWriteFailed(_TicketTerminal):
         default=None,
         exclude_if=lambda value: value is None,
         description="rate_limited: the UTC time Linear's allowance returns (OMN-27938).",
+    )
+    guarded_answer: EnumGuardedAnswer | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Set for a request that carried expected: not_written or unresolved.",
     )
 
 

@@ -632,6 +632,13 @@ file_tools:
     - "credentials.json"
     - "*.tfvars"
   readable_names: [".env.example", ".env.sample", ".env.template"]
+  # OMN-28191: the check for secrets inside a file looks at the time of the processor for its own thread at each step.
+  # It refuses the text at the first step past this limit, or before a question that would pass it by the second
+  # number, an estimate of the time for each character and no bound. A question that runs is not stopped and can take
+  # longer, so a check can end past the limit. So the limit is below the timeout_ms of node_file_secret_hide_compute.
+  check_time_limit:
+    most_seconds: 7.5
+    seconds_for_a_character: 0.00001
   secret_folders: [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".onex", ".omninode", ".git", ".config/gcloud"]
 
 # Credential probe (OMN-21626): one Claude Code call that proves the credential in the host's environment.

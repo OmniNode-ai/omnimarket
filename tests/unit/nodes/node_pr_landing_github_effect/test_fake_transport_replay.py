@@ -40,6 +40,7 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     load_scenario,
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    bound,
     passing_gate_facts,
     pending_command,
 )
@@ -57,13 +58,15 @@ def _command(
     scenario: ModelFixtureScenario,
     mode: EnumPrLandingGithubMode = EnumPrLandingGithubMode.ENFORCE,
 ) -> ModelPrLandingGithubRequest:
-    return ModelPrLandingGithubRequest.model_validate(
-        {
-            **scenario.command,
-            "correlation_id": _CORRELATION,
-            "operation": scenario.operation,
-            "mode": mode,
-        }
+    return bound(
+        ModelPrLandingGithubRequest.model_validate(
+            {
+                **scenario.command,
+                "correlation_id": _CORRELATION,
+                "operation": scenario.operation,
+                "mode": mode,
+            }
+        )
     )
 
 

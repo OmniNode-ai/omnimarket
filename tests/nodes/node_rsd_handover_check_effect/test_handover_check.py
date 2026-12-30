@@ -207,7 +207,7 @@ def _ran(result: ModelRsdHandoverCheckResult) -> str:
 def test_selects_the_always_run_triggered_and_changed_tests(tmp_path: Path) -> None:
     result = _check(_repo(tmp_path, contract=_contract()))
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     ran = _ran(result)
     assert "tests of every change, 1 (1): 0 red" in ran
     assert "tests of every change, 2 (1): 0 red" in ran
@@ -225,7 +225,7 @@ def test_selects_the_tests_that_name_a_changed_file(tmp_path: Path) -> None:
     result = _check(root)
 
     assert result.line == (
-        "RSD-HANDOVER NOT-READY item=tests/deep/test_named.py::test_named"
+        "RSD-HANDOVER NOT-READY item=tests/deep/test_named.py::test_named owed=0"
     ), result
 
 
@@ -234,7 +234,10 @@ def test_selects_and_names_a_failing_changed_test(tmp_path: Path) -> None:
     result = _check(root)
 
     assert result.verdict is EnumHandoverVerdict.NOT_READY, result
-    assert result.line == "RSD-HANDOVER NOT-READY item=tests/test_selected.py::test_it"
+    assert (
+        result.line
+        == "RSD-HANDOVER NOT-READY item=tests/test_selected.py::test_it owed=0"
+    )
     assert "assert False" in result.tail
 
 
@@ -259,7 +262,7 @@ def test_recorded_contract_fault_names_the_unbound_delivered_label(
     result = _check(root)
 
     assert result.line == (
-        "RSD-HANDOVER NOT-READY item=contracts/OMN-1.yaml:unbound:AC2"
+        "RSD-HANDOVER NOT-READY item=contracts/OMN-1.yaml:unbound:AC2 owed=not-selected"
     ), result
 
 
@@ -268,7 +271,7 @@ def test_recorded_contract_fault_in_an_evidence_command(tmp_path: Path) -> None:
     root = _repo(tmp_path, contract=contract)
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value", result
+    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value owed=0", result
     assert result.tail
 
 
@@ -276,7 +279,7 @@ def test_cannot_check_a_missing_contract(tmp_path: Path) -> None:
     result = _check(_repo(tmp_path))
 
     assert result.line == (
-        "RSD-HANDOVER CANNOT-CHECK why=missing contract contracts/OMN-1.yaml"
+        "RSD-HANDOVER CANNOT-CHECK why=missing contract contracts/OMN-1.yaml owed=not-selected"
     )
 
 
@@ -361,7 +364,7 @@ def test_the_command_line_prints_the_verdict(tmp_path: Path) -> None:
 
     assert done.returncode == 2, done.stdout + done.stderr
     assert (
-        "RSD-HANDOVER CANNOT-CHECK why=missing contract contracts/OMN-1.yaml"
+        "RSD-HANDOVER CANNOT-CHECK why=missing contract contracts/OMN-1.yaml owed=not-selected"
         in done.stdout.splitlines()
     )
 
@@ -393,7 +396,7 @@ def test_bounded_minutes_a_hook_reads_the_whole_change_as_staged(
     )
     result = _check(root, policy=_policy(_checks(hooks=["staged-word"])))
 
-    assert result.line == "RSD-HANDOVER NOT-READY item=staged-word", result
+    assert result.line == "RSD-HANDOVER NOT-READY item=staged-word owed=0", result
     listed = subprocess.run(
         ["git", "-C", str(root), "worktree", "list"],
         capture_output=True,
@@ -445,7 +448,7 @@ def test_bounded_minutes_a_declared_test_may_be_one_test_of_a_file(
         for name in ("test_it", "test_other")
     )
 
-    assert one.line == "RSD-HANDOVER READY", one
+    assert one.line == "RSD-HANDOVER READY owed=0", one
     assert "test_two.py::test_other: red on the base too" in _ran(other)
 
 
@@ -459,7 +462,7 @@ def test_bounded_minutes_a_slow_test_file_is_left_to_ci(tmp_path: Path) -> None:
     )
     result = _check(root, policy=_policy(heavy_test_seconds=60))
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert "test files left to CI: 1" in result.notes
 
 
@@ -478,7 +481,7 @@ def test_bounded_minutes_runs_only_the_evidence_the_change_adds(
     )
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert "evidence dod-fixture-value" in _ran(result)
     assert "evidence dod-old" not in _ran(result)
 
@@ -493,14 +496,14 @@ def test_bounded_minutes_a_second_run_takes_over_what_passed_on_the_same_tree(
 
     first = _check(root, policy=_policy(checks))
     second = _check(root, policy=_policy(checks))
-    assert first.line == second.line == "RSD-HANDOVER READY", (first, second)
+    assert first.line == second.line == "RSD-HANDOVER READY owed=0", (first, second)
     assert counter.read_text() == "x"
     assert any("passed before on this tree" in note for note in second.notes)
 
     _write(root, "value.txt", "3\n")
     _git(root, "commit", "-qam", "again")
     _git(root, "push", "-q", "origin", "change")
-    assert _check(root, policy=_policy(checks)).line == "RSD-HANDOVER READY"
+    assert _check(root, policy=_policy(checks)).line == "RSD-HANDOVER READY owed=0"
     assert counter.read_text() == "xx", "a changed tree takes nothing over"
 
 
@@ -513,15 +516,18 @@ def test_bounded_minutes_a_red_is_named_although_another_part_ran_out_of_time(
     )
     result = _check(root, policy=_policy(checks, time_limit_s=25.0))
 
-    assert result.line == "RSD-HANDOVER NOT-READY item=tests/test_selected.py::test_it"
+    assert (
+        result.line
+        == "RSD-HANDOVER NOT-READY item=tests/test_selected.py::test_it owed=0"
+    )
     assert any(note.startswith("slow: did not finish") for note in result.notes)
 
 
-def test_bounded_minutes_the_version_2_steps_hand_off_on_cannot_check() -> None:
+def test_bounded_minutes_the_version_2_steps_finish_on_cannot_check() -> None:
     steps = contract_default_settings().v2_steps
 
     assert "On NOT-READY fix every `red:` it names" in steps
-    assert "On CANNOT-CHECK hand off too" in steps
+    assert "On CANNOT-CHECK it is finished too" in steps
     assert "rsd-handover=<READY|NOT-READY|CANNOT-CHECK>" in steps
 
 
@@ -579,7 +585,7 @@ def test_bounded_minutes_a_red_command_shows_only_what_the_base_does_not_print(
         root, policy=_policy(_checks(commands={"scan": ["{python}", "-c", probe]}))
     )
 
-    assert result.line == "RSD-HANDOVER NOT-READY item=scan", result
+    assert result.line == "RSD-HANDOVER NOT-READY item=scan owed=0", result
     assert result.tail == "new finding"
 
 
@@ -614,7 +620,7 @@ def test_evidence_that_passes_at_base_is_not_ready(
     )
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value", result
+    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value owed=0", result
     assert "passes on the merge base" in result.tail
     assert "red: dod-fixture-value" in result.notes
 
@@ -651,7 +657,7 @@ def test_evidence_that_passes_at_base_is_not_one_that_fails_there(
     )
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     listed = subprocess.run(
         ["git", "-C", str(root), "worktree", "list"],
         capture_output=True,
@@ -678,7 +684,7 @@ def test_evidence_that_passes_at_base_is_allowed_where_the_item_declares_it(
     )
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert any("pure-refactor" in note for note in result.notes)
 
 
@@ -706,7 +712,7 @@ def test_merge_base_control_refuses_a_wrapped_pytest_that_passes_there(
     )
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value", result
+    assert result.line == "RSD-HANDOVER NOT-READY item=dod-fixture-value owed=0", result
     assert "passes on the merge base" in result.tail
 
 
@@ -724,7 +730,7 @@ def test_merge_base_control_accepts_a_wrapped_pytest_that_fails_there(
     )
     result = _check(root)
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
     assert any("base control controlled" in note for note in result.notes), result
 
 

@@ -4,12 +4,10 @@ schema_version: 1.0.0
 ticket_id: OMN-28496
 title: A live run of the ticket closer writes only for a ticket that a stored approval names
 summary: A live run reads the stored approval before every write to the ticket system, the Done change, the comment
-  and the resend of an unanswered Done alike, and writes only for a ticket the approval names in full. AC4 stays
-  open.
+  and the resend of an unanswered Done alike, and writes only for a ticket the approval names in full. A run
+  whose owner list can match nobody is refused. AC4 stays open.
 delivers:
-- AC1
-- AC2
-- AC3
+- AC5
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -33,6 +31,12 @@ context:
       proposed_by: lane=q-rsd-liveapproval-1115
       accepted_by: lane=closeraccept-1735
       accepted_at: '2026-12-26T17:38:47Z'
+    dod-omn28496-owner-list:
+    - label: AC5
+      criterion_hash: d21e7782cf2cc17f9a34cbc5a619775832fe0293d4dc5c4b138fc3ffe233e7b5
+      proposed_by: lane=q-rsd-ownerlist-0820
+      accepted_by: lane=q-rsd-ownerlastreader-1930
+      accepted_at: '2026-12-29T21:05:00Z'
 requirements:
 - id: req-omn28496-named-approval
   statement: A live run of the closer writes only for a ticket a stored approval names.
@@ -52,6 +56,8 @@ requirements:
       ticket is being judged stops it, and a dry run never needs an approval and still writes nothing with one --
       falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q -k approval_is_read_at_the_write`
       fails at the merge base'
+  - id: AC5
+    statement: 'AC5: a run whose owner list holds an entry shaped like an id, or a live run whose owner list is empty, is refused before any ticket is listed and the refusal says why, because the closer compares names and such a list would close nothing without saying so; a dry run with an empty list still runs -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q -k owner_list_that_matches_nobody` fails at the merge base'
 evidence_requirements:
 - kind: tests
   description: Run the approval tests.
@@ -94,6 +100,21 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q --no-cov
       -n 0 -p no:randomly -k approval_is_read_at_the_write
+    cwd: .
+- id: dod-omn28496-owner-list
+  description: "An owner list of ids, or an empty one in a live run, is refused with its reason, by hand and on schedule."
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_live_write_approval.py -q --no-cov
+      -n 0 -p no:randomly -k owner_list_that_matches_nobody
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_workflow.py -q --no-cov
+      -n 0 -p no:randomly -k owner_list_that_matches_nobody
     cwd: .
 - id: dod-omn28496-deploy-head-content
   description: 'Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the

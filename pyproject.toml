@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.368"
+version = "0.4.369"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -511,6 +511,7 @@ node_ci_checkout_effect = "omnimarket.nodes.node_ci_checkout_effect"
 node_ci_fix_effect = "omnimarket.nodes.node_ci_fix_effect"
 node_ci_job_record_collect_effect = "omnimarket.nodes.node_ci_job_record_collect_effect"
 node_ci_overflow_compute = "omnimarket.nodes.node_ci_overflow_compute"
+node_ci_overflow_reducer = "omnimarket.nodes.node_ci_overflow_reducer"
 node_ci_red_decision_score_compute = "omnimarket.nodes.node_ci_red_decision_score_compute"
 node_ci_red_decision_shadow_effect = "omnimarket.nodes.node_ci_red_decision_shadow_effect"
 node_ci_red_decision_train_effect = "omnimarket.nodes.node_ci_red_decision_train_effect"
@@ -547,6 +548,7 @@ node_closeout_effect = "omnimarket.nodes.node_closeout_effect"
 node_closeout_verifier_compute = "omnimarket.nodes.node_closeout_verifier_compute"
 node_closer_orphan_claim_compute = "omnimarket.nodes.node_closer_orphan_claim_compute"
 node_closer_run_verdict_compute = "omnimarket.nodes.node_closer_run_verdict_compute"
+node_cloud_provider_sync_effect = "omnimarket.nodes.node_cloud_provider_sync_effect"
 node_cloud_run_local_record_effect = "omnimarket.nodes.node_cloud_run_local_record_effect"
 node_cloud_session_placement_effect = "omnimarket.nodes.node_cloud_session_placement_effect"
 node_cloud_smoke_check_effect = "omnimarket.nodes.node_cloud_smoke_check_effect"
@@ -845,6 +847,7 @@ node_failure_alarm_router_effect = "omnimarket.nodes.node_failure_alarm_router_e
 node_feature_dashboard_compute = "omnimarket.nodes.node_feature_dashboard_compute"
 node_federation_edge_decision_compute = "omnimarket.nodes.node_federation_edge_decision_compute"
 node_federation_egress_gate_compute = "omnimarket.nodes.node_federation_egress_gate_compute"
+node_file_secret_hide_compute = "omnimarket.nodes.node_file_secret_hide_compute"
 node_filesystem_crawler_effect = "omnimarket.nodes.node_filesystem_crawler_effect"
 node_finding_aggregator_compute = "omnimarket.nodes.node_finding_aggregator_compute"
 node_fixer_dispatcher = "omnimarket.nodes.node_fixer_dispatcher"
@@ -1018,6 +1021,7 @@ node_house_routing_overlay_effect = "omnimarket.nodes.node_house_routing_overlay
 node_hybrid_codegen_orchestrator = "omnimarket.nodes.node_hybrid_codegen_orchestrator"
 node_idle_slot_fill_effect = "omnimarket.nodes.node_idle_slot_fill_effect"
 node_ilo_redfish_effect = "omnimarket.nodes.node_ilo_redfish_effect"
+node_image_labels_read_effect = "omnimarket.nodes.node_image_labels_read_effect"
 node_inference_credentials = "omnimarket.nodes.node_inference_credentials"
 node_insights_to_plan_compute = "omnimarket.nodes.node_insights_to_plan_compute"
 node_install_canary_effect = "omnimarket.nodes.node_install_canary_effect"
@@ -1294,6 +1298,7 @@ node_onex_ledger_admission_compute = "omnimarket.nodes.node_onex_ledger_admissio
 node_onex_pillar_owner_compute = "omnimarket.nodes.node_onex_pillar_owner_compute"
 node_onex_release_parts_effect = "omnimarket.nodes.node_onex_release_parts_effect"
 node_onex_setup_effect = "omnimarket.nodes.node_onex_setup_effect"
+node_open_project_effect = "omnimarket.nodes.node_open_project_effect"
 node_open_work_roll_compute = "omnimarket.nodes.node_open_work_roll_compute"
 node_operator_access_mode_effect = "omnimarket.nodes.node_operator_access_mode_effect"
 node_operator_ask_register_compute = "omnimarket.nodes.node_operator_ask_register_compute"
@@ -1495,6 +1500,7 @@ node_projection_receipt_gate = "omnimarket.nodes.node_projection_receipt_gate"
 node_projection_receipt_gate_pin_friction = "omnimarket.nodes.node_projection_receipt_gate_pin_friction"
 node_projection_registration = "omnimarket.nodes.node_projection_registration"
 node_projection_replay_check_compute = "omnimarket.nodes.node_projection_replay_check_compute"
+node_projection_request_noop_compute = "omnimarket.nodes.node_projection_request_noop_compute"
 node_projection_required_contexts = "omnimarket.nodes.node_projection_required_contexts"
 node_projection_routing_decision = "omnimarket.nodes.node_projection_routing_decision"
 node_projection_routing_feedback = "omnimarket.nodes.node_projection_routing_feedback"
@@ -1664,6 +1670,7 @@ node_self_healing_dispatch_orchestrator = "omnimarket.nodes.node_self_healing_di
 node_semantic_analyzer_compute = "omnimarket.nodes.node_semantic_analyzer_compute"
 node_semantic_antipattern_classifier_compute = "omnimarket.nodes.node_semantic_antipattern_classifier_compute"
 node_semantic_antipattern_validator_orchestrator = "omnimarket.nodes.node_semantic_antipattern_validator_orchestrator"
+node_sent_key_removal_compute = "omnimarket.nodes.node_sent_key_removal_compute"
 node_service_principal_mint_effect = "omnimarket.nodes.node_service_principal_mint_effect"
 node_session_bootstrap = "omnimarket.nodes.node_session_bootstrap"
 node_session_checkpoint_compute = "omnimarket.nodes.node_session_checkpoint_compute"
@@ -2128,6 +2135,8 @@ delegation = "omnimarket.nodes.node_delegation_orchestrator.plugin:PluginDelegat
 # entry point node_code_embedding_effect / node_code_enrichment_effect resolve
 # nothing at their effect boundary and fail on first dispatch.
 code_entity_repository = "omnimarket.plugins.plugin_code_entity_repository:PluginCodeEntityRepository"
+# Registers ProtocolProjectionRequestNoop, the decision the delegation writer asks for a zero-row delivery.
+projection_request_noop = "omnimarket.nodes.node_projection_request_noop_compute.handlers.handler_projection_request_noop_compute:PluginProjectionRequestNoop"
 # Registers ProtocolBusRecordReader over the runtime's own event bus, for a node that reads the bus by position
 # (node_gateway_batch_pull_effect). Its HTTP mount does not start without it.
 bus_record_reader = "omnimarket.handlers.plugin_bus_record_reader:PluginBusRecordReader"

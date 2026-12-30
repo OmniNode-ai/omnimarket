@@ -55,7 +55,10 @@ class ModelDelegationEscalationAttempt(BaseModel):
     )
     deterministic_failure_rules: tuple[str, ...] = Field(
         default=(),
-        description="Failed blocking deterministic rules, retained across retries.",
+        description=(
+            "Failed blocking deterministic rules, and any failed blocking rule "
+            "a re-ask states, retained across retries."
+        ),
     )
     # OMN-13535: per-attempt served usage + measured metered cost. On a metered
     # tier that is ATTEMPTED-but-rejected (quality gate fails) and escalates to a

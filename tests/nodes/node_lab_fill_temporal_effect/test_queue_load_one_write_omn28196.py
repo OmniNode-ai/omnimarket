@@ -8,6 +8,7 @@ import argparse
 import json
 import threading
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,11 +30,17 @@ from omnimarket.nodes.node_floor_fill_orchestrator.tests.support_sqlite_store im
 from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_step_admission import (
+    HandlerQueueStepAdmission,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines import (
     TicketFacts,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     delivers_of,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_step_admission import (
+    ModelQueueStepAdmissionRequest,
 )
 from tests.nodes.node_lab_fill_temporal_effect.test_queue_intake_continuation_delivers import (
     _Door,
@@ -1229,3 +1236,40 @@ def test_delivers_corrected_one_write_refused_job_with_new_work_still_starts_fre
     assert (door.queue.row(LANE) or {}).get("state") == "refused"
     assert _activate(door, LANE) == 1
     assert door.queue.row(LANE) == {"state": "released"}
+
+
+def test_delivers_corrected_one_write_a_fenced_step_keeps_both_rules() -> None:
+    """A Temporal step's store writes a load's group, and an older attempt's group writes nothing."""
+    store = InMemoryFloorStateStore()
+
+    def step(attempt: int) -> HandlerFloorFillWorkQueue:
+        admitted = HandlerQueueStepAdmission().handle(
+            ModelQueueStepAdmissionRequest(
+                verb="queue-plan",
+                env={
+                    "ONEX_RUN_STEP_KEY": "run/plan",
+                    "ONEX_RUN_STEP_ATTEMPT": str(attempt),
+                    "PATH": "/usr/bin:/bin",
+                },
+                config={
+                    "second_filler": {"job": "fill-tick", "read_argv": ["true"]},
+                    "lane_rows": {"timeout_seconds": 30},
+                },
+                store=store,
+            )
+        )
+        return HandlerFloorFillWorkQueue(
+            store=admitted.store,
+            now=lambda: datetime(2026, 12, 30, tzinfo=UTC),
+            lease_ttl_seconds=600,
+        )
+
+    def load(queue: HandlerFloorFillWorkQueue, text: str) -> bool:
+        job = queue.read_job("a", "list-a", "at-a")
+        return queue.load_job("a", job, text, "[]", "2026-12-30T00:00:00Z", None)
+
+    older, newer = step(1), step(2)
+    assert load(older, "first")
+    assert load(newer, "second")
+    assert not load(older, "third")
+    assert older.document("a") == "second"

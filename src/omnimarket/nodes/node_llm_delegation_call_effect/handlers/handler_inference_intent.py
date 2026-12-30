@@ -83,6 +83,7 @@ from omnimarket.inference.provider_finish_reason import (
 )
 from omnimarket.inference.provider_response_error import (
     IN_BODY_ERROR_MESSAGE_PREFIX,
+    ModelProviderResponseError,
     describe_provider_refusal,
     failure_class_for_status,
     mark_do_not_retry,
@@ -273,13 +274,61 @@ class ProviderRefusalError(RuntimeError):
         )
 
 
+class ProviderStatusError(RuntimeError):
+    """The provider answered an error status, and this is what it means (OMN-28736).
+
+    The class comes from the status. A number or a word in the provider's own text
+    never makes an outage a refused key, and a key refused with HTTP 400 is one.
+    """
+
+    def __init__(self, failure_class: EnumDelegationFailureClass, message: str) -> None:
+        self.failure_class = failure_class
+        super().__init__(message)
+
+
+def _class_of_status(
+    status_code: int, refusal: EnumDelegationFailureClass | None
+) -> EnumDelegationFailureClass:
+    """``refusal`` when the status names one, else an outage, or no known class."""
+    if refusal is not None:
+        return refusal
+    if status_code in (408, 504):
+        return EnumDelegationFailureClass.TIMEOUT
+    if status_code >= 500:
+        return EnumDelegationFailureClass.MODEL_UNAVAILABLE
+    return EnumDelegationFailureClass.UNKNOWN
+
+
+def _class_of_error_in_a_200(
+    error: ModelProviderResponseError,
+) -> EnumDelegationFailureClass:
+    """The class of the same error sent as an HTTP status (OMN-28736)."""
+    found = error.failure_class
+    if (
+        found is EnumDelegationFailureClass.MODEL_UNAVAILABLE
+        and error.code is not None
+        and 400 <= error.code < 600
+    ):
+        return _class_of_status(error.code, None)
+    return found
+
+
 def _wire_failure_class(exc: Exception) -> CoreDelegationFailureClass | None:
-    """The typed class of a provider refusal, as the inference response carries it.
+    """The typed class of a provider's answer, as the inference response carries it.
 
     OMN-20612. ``None`` for any other failure, and for a class the core enum does
     not declare; the orchestrator then reads the message.
     """
-    if not isinstance(exc, ProviderRefusalError):
+    if (
+        not isinstance(
+            exc,
+            ProviderRefusalError
+            | ProviderStatusError
+            | ProviderThrottledError
+            | InferenceUsageError,
+        )
+        or exc.failure_class is None
+    ):
         return None
     try:
         return CoreDelegationFailureClass(exc.failure_class.value)
@@ -289,6 +338,8 @@ def _wire_failure_class(exc: Exception) -> CoreDelegationFailureClass | None:
 
 class ProviderThrottledError(RuntimeError):
     """The provider answered HTTP 429, keeping its existing error text (OMN-20555)."""
+
+    failure_class = EnumDelegationFailureClass.RATE_LIMITED
 
 
 class UnexpectedToolFormatError(RuntimeError):
@@ -380,6 +431,8 @@ class InferenceUsageError(RuntimeError):
 
     A transport failure / non-2xx response (raised before any ``response.json()``)
     carries no usage and remains a plain exception with zero-token fallback.
+
+    ``failure_class`` is what an error inside a 200 means, when that is the failure.
     """
 
     def __init__(
@@ -389,8 +442,10 @@ class InferenceUsageError(RuntimeError):
         prompt_tokens: int,
         completion_tokens: int,
         total_tokens: int,
+        failure_class: EnumDelegationFailureClass | None = None,
     ) -> None:
         super().__init__(message)
+        self.failure_class = failure_class
         self.prompt_tokens = prompt_tokens
         self.completion_tokens = completion_tokens
         self.total_tokens = total_tokens
@@ -725,10 +780,13 @@ def _provider_http_error_message(
     # capacity refusal lasts, and this message is the only thing the
     # orchestrator receives, so the header rides in it (before the body, whose
     # text is free-form).
-    retry_after = (response.headers.get("retry-after") or "").strip()
+    # OMN-28736: a server can repeat the key in a header or in the words of the status.
+    retry_after = scrub_secrets(response.headers.get("retry-after") or "", secrets)
+    retry_after = retry_after.strip()
     retry_part = f"retry_after={retry_after}; " if retry_after else ""
     return (
-        f"provider HTTP {response.status_code} {response.reason_phrase} "
+        f"provider HTTP {response.status_code} "
+        f"{scrub_secrets(response.reason_phrase, secrets)} "
         f"for {response.request.url}; {retry_part}response_body={body}"
     )
 
@@ -752,9 +810,8 @@ def _re_aim_intent(
 
     OMN-20157. Raises :class:`ProviderRefusalError` when no model can be
     resolved: the provider refused the key's billing, lists no other preferred
-    model, or could not be read. A key the provider rejects outright raises the
-    same class with ``PROVIDER_AUTH_FAILED``'s wording, which the orchestrator
-    already classifies as an auth failure.
+    model, or could not be read. A key the provider rejects outright raises
+    :class:`ProviderStatusError` with ``PROVIDER_AUTH_FAILED``.
     """
     discovery = discover_byok_model_sync(
         byok, api_key, exclude=exclude, exclude_families_of=exclude_families_of
@@ -781,8 +838,10 @@ def _re_aim_intent(
             reason or "provider_account_refused",
         )
     if discovery.outcome == "rejected":
-        # Worded so the orchestrator's text classifier reads an auth failure.
-        raise RuntimeError(reason or "provider_auth_failed: 401 unauthorized")
+        raise ProviderStatusError(
+            EnumDelegationFailureClass.PROVIDER_AUTH_FAILED,
+            reason or "provider_auth_failed: 401 unauthorized",
+        )
     if discovery.outcome == "no_match" and reason is not None:
         raise ProviderRefusalError(
             EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND, reason
@@ -1219,7 +1278,8 @@ class HandlerInferenceIntent:
         # not name, and ``None`` ("no evidence") never refuses the call. A keyless
         # local server is checked as before.
         served_ids: frozenset[str] | None = None
-        if not secrets_from_headers(headers):
+        sent_keys = secrets_from_headers(headers)
+        if not sent_keys:
             served_ids = transport.get_served_model_ids(base_url, extra_headers=headers)
         if served_ids is not None and intent.model not in served_ids:
             served_ids = (
@@ -1324,7 +1384,12 @@ class HandlerInferenceIntent:
                 resolved_timeout=timeout,
                 ceiling_seconds=ceiling_seconds,
             ) from exc
-        except httpx.TimeoutException as exc:
+        except httpx.TransportError as exc:
+            # OMN-28736: httpx can name the key, as in "Illegal header value".
+            said = scrub_secrets(str(exc), sent_keys)
+            if not isinstance(exc, httpx.TimeoutException):
+                raise type(exc)(said) from None
+            exc.args = (said,)
             raise _inference_timeout_error(
                 intent,
                 exc,
@@ -1341,7 +1406,7 @@ class HandlerInferenceIntent:
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
-            sent_keys = secrets_from_headers(headers)
+            exc.args = (scrub_secrets(str(exc), sent_keys),)
             refusal = failure_class_for_status(
                 exc.response.status_code, exc.response.text
             )
@@ -1380,8 +1445,9 @@ class HandlerInferenceIntent:
                         )
                     ),
                 ) from exc
-            raise RuntimeError(
-                keep(_provider_http_error_message(exc, sent_keys))
+            raise ProviderStatusError(
+                _class_of_status(exc.response.status_code, refusal),
+                keep(_provider_http_error_message(exc, sent_keys)),
             ) from exc
         data: dict[str, Any] = response.json()
 
@@ -1405,10 +1471,12 @@ class HandlerInferenceIntent:
         provider_error = provider_error_from_body(data)
         if provider_error is not None:
             raise InferenceUsageError(
-                provider_error.as_error_message(),
+                # OMN-28736: a server can repeat the key, whatever form it has.
+                provider_error.as_error_message(sent_keys),
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
+                failure_class=_class_of_error_in_a_200(provider_error),
             )
 
         choices = data.get("choices") or []

@@ -20,6 +20,8 @@ class ModelCaptureSource(BaseModel):
     actor_pattern: str | None
     actor_silence_seconds: int = Field(..., gt=0, strict=True)
     source_stale_seconds: int = Field(..., gt=0, strict=True)
+    # the settings record whose listed hosts this source judges, however long they are silent
+    expected_hosts_record: str = Field(default="", pattern=r"^([a-z_][a-z0-9_]*)?$")
 
     @field_validator("actor_pattern")
     @classmethod
