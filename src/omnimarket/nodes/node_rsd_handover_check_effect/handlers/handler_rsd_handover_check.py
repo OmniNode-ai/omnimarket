@@ -17,6 +17,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -39,6 +40,10 @@ from omnibase_core.models.ticket.model_contract_delivered_by import (
 )
 from pydantic import ValidationError
 
+from omnimarket.delegated_test_loop.must_fail_control import (
+    ModelMustFailRunRequest,
+    ModelMustFailRunResult,
+)
 from omnimarket.handlers.ledger_row_parser import (
     LedgerRowRefusalError,
     parse_ledger_row,
@@ -107,11 +112,14 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.bounded_commands i
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import (
     ChangeParts,
+    PytestRun,
     Red,
     junit_cases,
+    pytest_run,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.clause_faults import (
     ClauseFaultReading,
+    _Copy,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.services.criteria_at_head import (
     check_criteria_at_head,
@@ -144,7 +152,7 @@ from omnimarket.occ_contract_pin import canonical_ac_label
 # A part's name, its run and what it selects: a pass is remembered for exactly these.
 Part = tuple[str, Callable[[], list[Red]], Sequence[str]]
 # What the selection and the judging of a part mean; another one takes no earlier pass over.
-_SELECTION_VERSION = "selection-5"
+_SELECTION_VERSION = "selection-6"
 _NODES = "omnimarket.nodes."
 _RECORDED_READ_MODULE = (
     f"{_NODES}node_rsd_handover_check_effect.runtime_rsd_recorded_contract_read"
@@ -481,8 +489,52 @@ class PartlyDoneError(CannotCheckError):
         self.reds = reds
 
 
+def _run_key(run: PytestRun) -> tuple[tuple[str, ...] | None, tuple[str, ...]]:
+    return run.launcher, tuple(run.arguments)
+
+
 class SplitCommands(BoundedCommands):
-    """Keeps standard error apart, so that a diagnostic is never read as a value."""
+    """Keeps standard error apart, so that a diagnostic is never read as a value.
+
+    An evidence command that selects by name is also asked to write its report, which is kept
+    for the narrowing of its merge base control.
+    """
+
+    def __init__(self, root: Path, budget: DispatchBudget, tail_lines: int) -> None:
+        super().__init__(root, budget, tail_lines)
+        self.head_reports: dict[
+            tuple[tuple[str, ...] | None, tuple[str, ...]], str
+        ] = {}
+
+    def run(
+        self,
+        argv: Sequence[str],
+        label: str,
+        *,
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> tuple[int, str]:
+        head = None
+        if label.startswith("evidence ") and list(argv[:2]) == ["bash", "-c"]:
+            head = pytest_run(argv[2])
+        # A command with a report of its own is left alone: a pytest its tests start would
+        # inherit the request and could write another run's cases into ours.
+        if head is None or any(
+            a.startswith(("--junitxml", "--junit-xml")) for a in head.arguments
+        ):
+            return super().run(argv, label, cwd=cwd, env=env)
+        with tempfile.TemporaryDirectory(prefix="rsd-head-") as folder:
+            report = Path(folder) / "head.xml"
+            if not any(a.startswith("-k") for a in head.arguments) or (
+                shlex.quote(str(report)) != str(report)
+            ):
+                return super().run(argv, label, cwd=cwd, env=env)
+            asked = f'export PYTEST_ADDOPTS="${{PYTEST_ADDOPTS:-}} --junitxml={report}"'
+            script = ["bash", "-c", f"{asked}\n{argv[2]}"]
+            code, output = super().run(script, label, cwd=cwd, env=env)
+            if code == 0 and report.is_file():
+                self.head_reports[_run_key(head)] = report.read_text(encoding="utf-8")
+        return code, output
 
     def git(self, *args: str, cwd: Path | None = None) -> str:
         label = f"git {args[0]}"
@@ -511,6 +563,110 @@ class SplitCommands(BoundedCommands):
             return out.decode("utf-8").strip()
         except UnicodeDecodeError:
             raise CannotCheckError(f"the {label} output is not UTF-8") from None
+
+
+# The options a narrowed run may carry. Any other bare option might take the next word as its
+# value, so a run with one is left as it is.
+_BARE_OPTIONS = frozenset(
+    [
+        "-q",
+        "-qq",
+        "-v",
+        "-vv",
+        "-x",
+        "-s",
+        "-l",
+        "--no-cov",
+        "--exitfirst",
+        "--strict-markers",
+        "--strict-config",
+        "--no-header",
+        "--continue-on-collection-errors",
+    ]
+)
+_VALUED_OPTIONS = frozenset(
+    [
+        "-k",
+        "-m",
+        "-n",
+        "-p",
+        "-o",
+        "-W",
+        "--timeout",
+        "--tb",
+        "--maxfail",
+        "--durations",
+        "--dist",
+    ]
+)
+
+
+def _positionals(arguments: Sequence[str]) -> list[int] | None:
+    """Where the paths stand among the arguments; None when an option is not one known here."""
+    found: list[int] = []
+    value_next = False
+    for index, word in enumerate(arguments):
+        if value_next:
+            value_next = False
+        elif word in _VALUED_OPTIONS:
+            value_next = True
+        elif not word.startswith("-"):
+            found.append(index)
+        elif not (
+            word in _BARE_OPTIONS
+            or (word.startswith("--") and "=" in word)
+            or (word[:2] in _VALUED_OPTIONS and len(word) > 2)
+        ):
+            return None
+    return found
+
+
+def narrow_to_selected(
+    run: PytestRun, head_xml: str, head_tree: Path, tree: Path
+) -> PytestRun:
+    """A ``folder -k expression`` run with each folder replaced by the files in it that the head
+    run's report names, so the same tests run and the other files are not collected.
+
+    The run is returned as it is when that cannot be read for certain: no report, an option not
+    known here, a case that belongs to no file of the paths, or a selected file that ``tree``
+    does not hold.
+    """
+    arguments = run.arguments
+    places = _positionals(arguments)
+    if not head_xml or places is None or not any(a.startswith("-k") for a in arguments):
+        return run
+    modules: dict[str, str] = {}
+    folders: dict[int, str] = {}
+    for index in places:
+        path = Path(arguments[index].partition("::")[0])
+        if path.is_absolute() or ".." in path.parts:
+            return run
+        target = head_tree / path
+        if target.is_dir():
+            folders[index] = path.as_posix()
+            found = [p.relative_to(head_tree) for p in target.rglob("*.py")]
+        else:
+            found = [path]
+        for file in found:
+            name = file.as_posix()
+            modules[name.removesuffix(".py").replace("/", ".")] = name
+    selected: set[str] = set()
+    for case in ET.fromstring(head_xml).iter("testcase"):
+        key = f"{case.get('classname') or case.get('name') or ''}."
+        holding = [module for module in modules if key.startswith(f"{module}.")]
+        if not holding:
+            return run
+        selected.add(modules[max(holding, key=len)])
+    if not folders or not selected or any(not (tree / f).is_file() for f in selected):
+        return run
+    narrowed: list[str] = []
+    for index, word in enumerate(arguments):
+        if index not in folders:
+            narrowed.append(word)
+            continue
+        inside = Path(folders[index])
+        narrowed += sorted(f for f in selected if Path(f).is_relative_to(inside))
+    return PytestRun(run.launcher, list(dict.fromkeys(narrowed)))
 
 
 def _cases(junit_xml: str, entry: str) -> list[ET.Element]:
@@ -555,6 +711,50 @@ def new_findings(head: str, base: str, folders: Sequence[str]) -> tuple[str, ...
         else:
             new.append(line)
     return tuple(new)
+
+
+class _SelectedFileParts(ChangeParts):
+    """The merge base control, over only the files the head run selected from."""
+
+    runner: SplitCommands
+
+    def control_run(
+        self, run: PytestRun, request: ModelMustFailRunRequest
+    ) -> ModelMustFailRunResult:
+        report = self.runner.head_reports.get(_run_key(run), "")
+        narrowed = narrow_to_selected(run, report, self.runner.root, request.repo_dir)
+        if narrowed != run:
+            self.notes.append(
+                "base control collects only the files the head selected from: "
+                + shlex.join(run.arguments)
+            )
+        return super().control_run(narrowed, request)
+
+
+class _SelectedFileCopy(_Copy):
+    """The fault runs, over only the files the clean run selected from."""
+
+    def __init__(self, runner: BoundedCommands) -> None:
+        super().__init__(runner)
+        self._selected: dict[
+            tuple[tuple[tuple[str, ...] | None, tuple[str, ...]], ...], list[PytestRun]
+        ] = {}
+
+    def _run(self, runs: list[PytestRun], limit_s: float) -> tuple[int, str]:
+        # The first runs of an item are its clean ones; a fault run only follows a passed one.
+        key = tuple(map(_run_key, runs))
+        if key in self._selected:
+            return super()._run(self._selected[key], limit_s)
+        code, xml = super()._run(runs, limit_s)
+        if code == 0:
+            self._selected[key] = [
+                narrow_to_selected(run, xml, self._tree, self._tree) for run in runs
+            ]
+        return code, xml
+
+
+class _SelectedFileReading(ClauseFaultReading):
+    copy_type = _SelectedFileCopy
 
 
 class ChangeRuns:
@@ -1055,7 +1255,9 @@ class HandlerRsdHandoverCheck:
                     f"the environment sync exited {code}: {runner.tail(output)}"
                 )
         with tempfile.TemporaryDirectory(prefix="rsd-handover-") as scratch:
-            parts = ChangeParts(runner, base, checks, Path(scratch).resolve(), notes)
+            parts = _SelectedFileParts(
+                runner, base, checks, Path(scratch).resolve(), notes
+            )
             settings = request.model_dump_json(
                 exclude={
                     "correlation_id",
@@ -1447,7 +1649,7 @@ def _clause_report(
             timeout_seconds=request.ticket_read_timeout_s,
         )
         return (
-            ClauseFaultReading(reader)
+            _SelectedFileReading(reader)
             .report(
                 ModelClauseFaultRequest(
                     correlation_id=request.correlation_id,

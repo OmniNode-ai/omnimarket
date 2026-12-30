@@ -42,6 +42,9 @@ from omnimarket.nodes.node_rsd_handover_check_effect.runtime_rsd_handover_check 
     load_policy,
     resolve_policy,
 )
+from omnimarket.nodes.node_rsd_handover_check_effect.services.change_parts import (
+    PytestRun,
+)
 from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
 
 pytestmark = pytest.mark.unit
@@ -745,3 +748,88 @@ def test_merge_base_control_it_cannot_run_is_could_not_check(tmp_path: Path) -> 
 
     assert result.verdict is EnumHandoverVerdict.CANNOT_CHECK, result
     assert "no control on the base for dod-fixture-value" in result.why
+
+
+# An evidence command that selects by name from a folder: the control collects only the files the
+# head run selected tests from (OMN-28559). Every file of the folder records each tree it is read in.
+_SUITE = "tests/suite"
+_OTHERS = tuple(f"{_SUITE}/test_other_{number}.py" for number in range(6))
+_CHOSEN = f"{_SUITE}/test_needs_change.py"
+
+
+def _recording(log: Path, body: str) -> str:
+    return (
+        "import pathlib\n\n"
+        f"with pathlib.Path({str(log)!r}).open('a') as seen:\n"
+        "    seen.write(__file__ + '\\n')\n\n"
+    ) + body
+
+
+def _control_collected(
+    tmp_path: Path, selection: str
+) -> tuple[ModelRsdHandoverCheckResult, set[str], set[str]]:
+    """The result, and the folder's files read in the control tree and in the job's own tree."""
+    log = tmp_path / "collected.log"
+    contract = _contract().replace("tests/test_value.py -q", selection)
+    root = _repo(
+        tmp_path,
+        contract=contract,
+        base_files={
+            **_SOURCE_AT_BASE,
+            **{path: _recording(log, PASSES) for path in _OTHERS},
+        },
+        change_files={**_SOURCE_AT_HEAD, _CHOSEN: _recording(log, _NEEDS_CHANGE)},
+    )
+    result = _check(root)
+    read = log.read_text(encoding="utf-8").splitlines()
+    control = {Path(line).name for line in read if "/control/" in line}
+    job = {Path(line).name for line in read if line.startswith(f"{root.resolve()}/")}
+    return result, control, job
+
+
+def test_handover_declared_folder_of_an_evidence_command_control_collects_selected(
+    tmp_path: Path,
+) -> None:
+    result, control, job = _control_collected(tmp_path, f"{_SUITE}/ -q -k needs_change")
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    assert any("base control controlled" in note for note in result.notes), result
+    assert control == {"test_needs_change.py"}
+    assert {Path(path).name for path in _OTHERS} <= job
+
+
+def test_handover_declared_folder_of_an_evidence_command_unread_option_keeps_folder(
+    tmp_path: Path,
+) -> None:
+    result, control, _ = _control_collected(
+        tmp_path, f"{_SUITE} -q --import-mode prepend -k needs_change"
+    )
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    assert control == {Path(path).name for path in (*_OTHERS, _CHOSEN)}
+
+
+def test_handover_declared_folder_narrowing_needs_every_file_on_the_merge_base(
+    tmp_path: Path,
+) -> None:
+    # Imported here so that the other cases still run, and fail, on the earlier code.
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        narrow_to_selected,
+    )
+
+    head, base = tmp_path / "head", tmp_path / "base"
+    for tree in (head, base):
+        _write(tree, "tests/suite/test_there.py", PASSES)
+    _write(head, "tests/suite/test_only_here.py", PASSES)
+    case = (
+        '<testsuite><testcase classname="tests.suite.{0}" name="test_it"/></testsuite>'
+    )
+    run = PytestRun(None, ["tests/suite", "-k", "it"])
+
+    there = narrow_to_selected(run, case.format("test_there"), head, base)
+    absent = narrow_to_selected(run, case.format("test_only_here"), head, base)
+    unknown = narrow_to_selected(run, case.format("test_elsewhere"), head, base)
+
+    assert there.arguments == ["tests/suite/test_there.py", "-k", "it"]
+    assert absent == run
+    assert unknown == run
