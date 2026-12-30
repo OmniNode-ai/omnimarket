@@ -4,11 +4,14 @@
 
 from __future__ import annotations
 
+import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
@@ -127,3 +130,40 @@ def test_a_changelog_under_another_release_heading_stays_when_the_tag_lacks_it(
 
     assert remove_cut_changelog(repo, "0.4.330", apply=True) is False
     assert (repo / "CHANGELOG.md").is_file()
+
+
+def test_done_gate_lint_check_reads_a_fixed_head_and_requires_success() -> None:
+    contract = yaml.safe_load(
+        (
+            Path(__file__).resolve().parents[2] / "contracts" / "OMN-26500.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    command = next(
+        item["checks"][0]["check_value"]
+        for item in contract["dod_evidence"]
+        if item["id"] == "dod-omn26500-ac3-lint-success"
+    )
+    words = shlex.split(command)
+    head = words[words.index("--head-sha") + 1]
+    assert len(head) == 40
+    assert set(head) <= set("0123456789abcdef")
+    program = words[words.index("jq") + 2]
+
+    def passes(runs: list[tuple[str, str | None]]) -> bool:
+        answer = {
+            "result": {"check_runs": [{"status": s, "conclusion": c} for s, c in runs]}
+        }
+        done = subprocess.run(
+            ["jq", "-e", program],
+            input=json.dumps(answer),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return done.returncode == 0
+
+    assert passes([("completed", "success")])
+    assert not passes([("completed", "failure")])
+    assert not passes([("in_progress", None)])
+    assert not passes([("completed", "success"), ("completed", "failure")])
+    assert not passes([])
