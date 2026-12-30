@@ -14,6 +14,7 @@ ignoring `allowed` dispatch a refused rollback.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -24,14 +25,14 @@ from omnimarket.events.runtime_deployment import (
     ModelProdHealthFact,
     ModelProdPromotionGrant,
 )
-from omnimarket.events.runtime_rollback import (
-    EnumProdRollbackOutcome,
-    ModelProdRollbackGateCommand,
-    ModelProdRollbackGateDecision,
-)
 from omnimarket.nodes.node_prod_rollback_gate_compute.handlers.handler_prod_rollback_gate import (
     HandlerProdRollbackGate,
     evaluate_gate,
+)
+from omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate import (
+    EnumProdRollbackOutcome,
+    ModelProdRollbackGateCommand,
+    ModelProdRollbackGateDecision,
 )
 
 NOW = datetime(2026, 12, 30, 18, 0, 0, tzinfo=UTC)
@@ -43,18 +44,26 @@ DISPATCHER = "jake"
 
 
 def _grant(**overrides: object) -> ModelProdPromotionGrant:
-    """A valid second grant for the rollback target, overridable per test."""
-    base: dict[str, object] = {
-        "grant_id": "grant-rollback-1",
-        "approved_lane": EnumRuntimeLane.PROD,
-        "approved_image_digest": TARGET,
-        "approved_promotion_batch_id": BATCH,
-        "approved_by": APPROVER,
-        "created_at": NOW - timedelta(minutes=10),
-        "expires_at": NOW + timedelta(hours=1),
-    }
-    base.update(overrides)
-    return ModelProdPromotionGrant(**base)  # type: ignore[arg-type]
+    """A valid second grant for the rollback target, overridable per test.
+
+    Built as a typed instance then overridden with ``model_copy``, so the
+    keyword names are checked against the model instead of being splatted from
+    an untyped dict. A test that misspells a field fails here, not silently.
+    """
+    base = ModelProdPromotionGrant(
+        grant_id="grant-rollback-1",
+        approved_lane=EnumRuntimeLane.PROD,
+        approved_image_digest=TARGET,
+        approved_promotion_batch_id=BATCH,
+        approved_by=APPROVER,
+        created_at=NOW - timedelta(minutes=10),
+        expires_at=NOW + timedelta(hours=1),
+    )
+    if not overrides:
+        return base
+    unknown = set(overrides) - set(type(base).model_fields)
+    assert not unknown, f"not fields of ModelProdPromotionGrant: {sorted(unknown)}"
+    return base.model_copy(update=dict(overrides))
 
 
 def _command(**overrides: object) -> ModelProdRollbackGateCommand:
@@ -73,7 +82,9 @@ def _command(**overrides: object) -> ModelProdRollbackGateCommand:
         "correlation_id": uuid4(),
     }
     base.update(overrides)
-    return ModelProdRollbackGateCommand(**base)  # type: ignore[arg-type]
+    unknown = set(base) - set(ModelProdRollbackGateCommand.model_fields)
+    assert not unknown, f"not fields of ModelProdRollbackGateCommand: {sorted(unknown)}"
+    return ModelProdRollbackGateCommand.model_validate(base)
 
 
 def test_allows_a_fully_authorized_rollback() -> None:
@@ -256,3 +267,48 @@ async def test_handler_defb_dispatch_returns_the_decision_directly() -> None:
     decision = await HandlerProdRollbackGate().handle(_command())
     assert isinstance(decision, ModelProdRollbackGateDecision)
     assert decision.allowed is True
+
+
+class TestContractTopics:
+    """The contract's declared topics are the node's wire surface.
+
+    A rename here silently orphans every subscriber, and the handler holds no
+    topic string of its own (the repo forbids that), so the contract is the
+    only place the wire names live and the only place a test can pin them.
+    """
+
+    @staticmethod
+    def _contract() -> dict[str, object]:
+        import yaml
+
+        path = (
+            Path(__file__).resolve().parents[4]
+            / "src"
+            / "omnimarket"
+            / "nodes"
+            / "node_prod_rollback_gate_compute"
+            / "contract.yaml"
+        )
+        loaded = yaml.safe_load(path.read_text())
+        assert isinstance(loaded, dict)
+        return loaded
+
+    def test_the_evaluated_event_is_the_terminal_event_and_is_published(self) -> None:
+        contract = self._contract()
+        evaluated = "onex.evt.omnimarket.prod-rollback-gate-evaluated.v1"
+
+        assert contract["terminal_event"] == evaluated
+        event_bus = contract["event_bus"]
+        assert isinstance(event_bus, dict)
+        assert evaluated in event_bus["publish_topics"]
+        # The gate must not subscribe to what it emits: that is a feedback loop.
+        assert evaluated not in event_bus["subscribe_topics"]
+
+    def test_the_gate_is_started_only_by_its_own_command_topic(self) -> None:
+        contract = self._contract()
+        event_bus = contract["event_bus"]
+        assert isinstance(event_bus, dict)
+
+        assert event_bus["subscribe_topics"] == [
+            "onex.cmd.omnimarket.prod-rollback-gate-evaluate.v1"
+        ]

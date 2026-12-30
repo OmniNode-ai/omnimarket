@@ -1,4 +1,4 @@
-from omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate_command import (
+from omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate import (
     ModelProdRollbackGateCommand,
 )
 

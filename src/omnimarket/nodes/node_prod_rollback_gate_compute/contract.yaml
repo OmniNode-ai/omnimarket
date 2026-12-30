@@ -41,21 +41,21 @@ handler_routing:
       description: "Evaluate the prod rollback gate for one rollback request."
       input_model:
         name: ModelProdRollbackGateCommand
-        module: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate_command
+        module: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate
         description: "Deterministic prod-rollback facts for one request."
 
 handler:
   module: omnimarket.nodes.node_prod_rollback_gate_compute.handlers.handler_prod_rollback_gate
   class: HandlerProdRollbackGate
-  input_model: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate_command.ModelProdRollbackGateCommand
+  input_model: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate.ModelProdRollbackGateCommand
 
 input_model:
   name: ModelProdRollbackGateCommand
-  module: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate_command
+  module: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate
   description: "Deterministic prod-rollback facts for one rollback request."
 output_model:
   name: ModelProdRollbackGateDecision
-  module: omnimarket.events.runtime_rollback
+  module: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate
   description: "Rollback decision: allowed + resolved target + typed outcome + reason."
 
 # Nothing on the bus starts this node: it subscribes to a command topic only,

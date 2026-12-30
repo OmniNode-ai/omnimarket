@@ -14,7 +14,7 @@ acts. A node that could both authorize and perform a prod rollback would be a
 gate able to bypass itself.
 
 The rules, and why each one is where it is, are in the module docstring of
-``omnimarket.events.runtime_rollback``, which owns the shared types and the gate
+``.models.model_prod_rollback_gate``, which owns this node's types and the gate
 function. Three are worth naming here because they differ from promotion:
 dual control is enforced, probed health decides nothing, and a promotion that
 never deployed is redirected to the corridor's abort path instead of refused.
@@ -31,12 +31,10 @@ Dispatch (canonical definition B, OMN-14355):
 
 from __future__ import annotations
 
-from omnimarket.events.runtime_rollback import (
+from omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate import (
+    ModelProdRollbackGateCommand,
     ModelProdRollbackGateDecision,
     evaluate_prod_rollback_gate,
-)
-from omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate_command import (
-    ModelProdRollbackGateCommand,
 )
 
 HANDLER_ID = "prod-rollback-gate-compute"

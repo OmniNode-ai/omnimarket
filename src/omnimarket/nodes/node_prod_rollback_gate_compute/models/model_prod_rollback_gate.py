@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2025 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Shared wire types and the pure gate for a production ROLLBACK.
+"""Wire types and the pure gate for a production ROLLBACK.
 
 WHY THIS EXISTS
     The prod-promotion gate already computes a ``rollback_target`` on every
@@ -38,6 +38,11 @@ THREE RULES HERE THAT ARE NOT THE PROMOTION GATE'S
        not with a refusal the caller has to interpret.
 """
 
+# These types live in the node rather than in ``omnimarket.events`` beside
+# ``runtime_deployment``: operator ruling 2026-10-01 (OMN-20304) refuses a new
+# code file outside a canonical location, and the events package is not one.
+# The sibling module there is grandfathered by the shrink-only baseline, not a
+# pattern to copy. A second node needing these imports them from here.
 from __future__ import annotations
 
 from datetime import datetime
