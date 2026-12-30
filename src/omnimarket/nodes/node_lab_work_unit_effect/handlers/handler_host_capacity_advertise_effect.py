@@ -51,6 +51,7 @@ from omnimarket.models.model_host_capacity import (
     ModelHostCapacityReading,
     ModelHostCapacityRequest,
 )
+from omnimarket.models.model_host_capacity_advertisement import DISK_WAIT_TOOL_PREFIX
 from omnimarket.nodes.node_host_capacity_compute.handlers.handler_host_capacity import (
     HandlerHostCapacity,
 )
@@ -176,6 +177,7 @@ class HandlerHostCapacityAdvertiseEffect:
         registry_root: Callable[[], Path | None] = default_registry_root,
         work_root: Callable[[], Path | None] = _served_work_root,
         device_of: Callable[[Path], int | None] = _device_of,
+        proc_root: Path = Path("/proc"),
     ) -> None:
         self._reader = reader or LocalHostReader()
         self._now = now
@@ -186,6 +188,7 @@ class HandlerHostCapacityAdvertiseEffect:
         # Where this process's units run (OMN-28167); a process that runs none never says a marked volume is clear of them.
         self._work_root = work_root
         self._device_of = device_of
+        self._proc_root = proc_root
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -208,6 +211,9 @@ class HandlerHostCapacityAdvertiseEffect:
             spare = _spare_tool(root, mark, unit_environment(), self._device_of)
             if spare:
                 tools.add(spare)
+        waiting = self._disk_wait_tasks()
+        if waiting is not None:
+            tools.add(f"{DISK_WAIT_TOOL_PREFIX}{waiting}")
         writable = read_run_root_writable(self._run_root())
         if writable is not None:
             tools.add(f"{RUN_ROOT_WRITABLE_TOOL_PREFIX}{str(writable).lower()}")
@@ -237,6 +243,33 @@ class HandlerHostCapacityAdvertiseEffect:
             slot_cap_record=record,
             capacity_refusal=refusal,
         )
+
+    def _disk_wait_tasks(self) -> int | None:
+        """The threads in state ``D`` (disk wait, OMN-22990); None when no thread's state could be read, never zero.
+
+        Only ``stat`` is read: unlike ``cmdline`` it does not wait on a stuck task's memory lock. A host with no
+        process table, such as macOS, reads none.
+        """
+        try:
+            pids = [name for name in os.listdir(self._proc_root) if name.isdecimal()]
+        except OSError:
+            return None
+        seen = waiting = 0
+        for pid in pids:
+            tasks = self._proc_root / pid / "task"
+            try:
+                threads = os.listdir(tasks)
+            except OSError:  # the process ended between the two reads
+                continue
+            for tid in threads:
+                try:
+                    stat = (tasks / tid / "stat").read_bytes()
+                except OSError:
+                    continue
+                seen += 1
+                # The state follows the command name, which may itself hold spaces and brackets.
+                waiting += stat.rpartition(b")")[2].split()[:1] == [b"D"]
+        return waiting if seen else None
 
     def _slot_cap(
         self, request: ModelHostCapacityProbeRequest, reading: HostReading

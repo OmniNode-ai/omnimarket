@@ -49,6 +49,20 @@ handler_routing:
     handler:
       name: HandlerLabReconcileLockProbe
       module: omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_reconcile_lock_probe
+# OMN-22990: the two limits on a host that is piling up. Their values live in the settings store, in the record of overlay id
+# node_lab_placement_compute, and nowhere else: this block names each key and holds no value. A limit the store does not
+# hold is not judged; a store that cannot be read, or an invalid value, refuses the placement by name.
+settings:
+  store_overlay: node_lab_placement_compute
+  keys:
+    pile.max_disk_wait_tasks:
+      type: int
+      unit: threads in uninterruptible sleep
+      meaning: a host over it takes no unit, whatever its pressures read
+    pile.max_load_per_core:
+      type: float
+      unit: one-minute load per logical core
+      meaning: a host over it takes no unit, whatever its pressures read
 event_bus:
   subscribe_topics: []
   publish_topics: []
