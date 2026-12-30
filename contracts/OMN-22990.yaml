@@ -8,7 +8,9 @@ summary: >-
   The handler of node_lane_guard_unit_effect counts the host's running lane units under a lock local to that host and
   refuses a start at or over the cap. This delivers the placement cap test of AC1 and the refusal it tests. It does
   not deliver the placement read on a host at its cap, and the lane runner does not call the new start yet.
-delivers: [AC1]
+  AC3 is delivered by node_lab_fill_temporal_effect: a queued order's allows line reaches the worker as its one
+  named exception.
+delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,16 +22,28 @@ context:
         proposed_by: lane=q-slotcap22990-0635
         accepted_by: lane=q-rd9477b-1040
         accepted_at: '2026-12-28T11:47:02Z'
+    dod-omn22990-allows-line:
+      - label: AC3
+        criterion_hash: "sha256:28cc3e367249574c425fa743e32520b9e64a25d2918d27f97dd3d9bce3a7b54f"
+        proposed_by: lane=q-allows22990-0550
 requirements:
   - id: req-target-host-cap
     statement: A lane start is refused on the target host when the host already runs its cap of lane units.
     acceptance:
       - id: AC1
         statement: "AC1: placement counts a host's running lane engines against its cap (including engines whose lane wrote a TERMINAL but whose process lives) and refuses or moves a lane past the cap, with a failing control replaying tonight's 17-on-12 -- falsifier: uv run pytest of the placement cap test plus a placement read on the named host at its cap"
+  - id: req-allows-line
+    statement: A queued order may name one act as the exception to its standing rules, within fixed limits.
+    acceptance:
+      - id: AC3
+        statement: "AC3: isolated: a queued order with an allows line reaches the worker with that one act named as the exception to the standing rules, an order without it reads as today, and an allows line for production, staging, cloud, merge, check or secret is refused -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k allows_line fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The host cap cases pass at the pushed head.
     command: uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_host_cap.py -q --no-cov -p no:randomly
+  - kind: tests
+    description: The allows line cases pass at the pushed head.
+    command: uv run pytest tests/nodes/node_lab_fill_temporal_effect -q -k allows_line --no-cov -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ""
@@ -51,4 +65,21 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22990 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn22990-allows-line
+    description: "An allows line is written after the rule block and in 3a.7; without it the order is unchanged; barred acts are refused at load."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k allows_line --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn22990-allows-integration-proof
+    description: "On a lab host, at the pushed sha, the allows line cases run through the lab work unit."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22990 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q -k allows_line --no-cov -n 0 -p no:randomly
         cwd: .
