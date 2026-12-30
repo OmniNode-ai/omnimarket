@@ -694,12 +694,13 @@ def question_facts(
     *,
     replaces: bool,
     open_save: bool = False,
+    agreed: bool = False,
 ) -> tuple[str, ...]:
-    """What a yes means, before it is asked for."""
+    """What a yes means, before it is asked for or, when ``agreed``, before the key is sent."""
     label, cloud = provider_label(provider), cloud_name(environment)
     earlier = (
         "An earlier try to save this key there ended without a clear answer. "
-        f"Look first with: {_look(environment)}"
+        f"{'You can look' if agreed else 'Look first'} with: {_look(environment)}"
     )
     return (
         *((earlier,) if open_save else ()),
@@ -889,6 +890,7 @@ class HandlerCloudKeyOffer:
                     listed.team or "",
                     replaces=bool(self._now(offer).in_cloud),
                     open_save=open_save,
+                    agreed=request.agreed,
                 ),
             }
         )
@@ -1052,12 +1054,14 @@ def _tested(provider: str) -> bool:
 
 
 def _offer(
-    provider: str, key: SecretStr
+    provider: str, key: SecretStr, *, agreed: bool
 ) -> tuple[HandlerCloudKeyOffer, ModelCloudKeyOffer]:
     offers = cloud_key_offers()
     models = credential_store.resolve_local_byok_credential_models(provider)
     return offers, offers.handle(
-        ModelCloudKeyOfferRequest(provider=provider, models=tuple(models), key=key)
+        ModelCloudKeyOfferRequest(
+            provider=provider, models=tuple(models), key=key, agreed=agreed
+        )
     )
 
 
@@ -1142,4 +1146,4 @@ def add_command(provider: str, yes: bool) -> None:
         )
     if not yes and not _terminal():
         _stop("Without a terminal, onex sends a key only with --yes.", NOTHING_SENT)
-    _ask_and_send(*_offer(provider, key), yes=yes)
+    _ask_and_send(*_offer(provider, key, agreed=yes), yes=yes)

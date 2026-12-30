@@ -54,6 +54,8 @@ class ModelCloudKeyOfferRequest(_Frozen):
     provider: str
     models: tuple[str, ...] = ()
     key: SecretStr = Field(exclude=True, repr=False)
+    #: The yes was given beforehand, so the key is sent right after the facts.
+    agreed: bool = False
 
 
 class ModelCloudKeyOffer(_Frozen):
