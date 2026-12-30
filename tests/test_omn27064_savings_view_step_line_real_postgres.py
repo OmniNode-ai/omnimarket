@@ -27,6 +27,7 @@ from tests.test_omn17426_savings_aggregate_views_per_tenant import (
     SAVINGS,
 )
 from tests.test_omn27064_savings_publish_read_temp_bytes_real_postgres import (
+    _MIGRATION_LOCK,
     _migrations,
     _prepared,
 )
@@ -62,6 +63,7 @@ async def line(
     last: str | None = getattr(request, "param", None)
     conn = postgres_fixture
     schema = f"omn27064_line_{uuid.uuid4().hex[:12]}"
+    await conn.execute(_MIGRATION_LOCK)
     await conn.execute(_ENSURE_ROLES)
     await conn.execute("CREATE SCHEMA IF NOT EXISTS omninode_internal")
     await conn.execute(f'CREATE SCHEMA "{schema}"')

@@ -119,6 +119,9 @@ def _prepared(sql: str, *, suffix: str = "") -> str:
     return sql
 
 
+_MIGRATION_LOCK = "SELECT pg_advisory_lock(27064)"
+
+
 def _migrations() -> list[Any]:
     return [
         migration
@@ -133,6 +136,9 @@ def _migrations() -> list[Any]:
 async def views(postgres_fixture: asyncpg.Connection) -> Any:
     conn = postgres_fixture
     schema = f"omn27064_{uuid.uuid4().hex[:12]}"
+    # Two test processes granting on shared objects at once fail; the closing
+    # connection releases the lock.
+    await conn.execute(_MIGRATION_LOCK)
     await conn.execute(_ENSURE_ROLES)
     await conn.execute("CREATE SCHEMA IF NOT EXISTS omninode_internal")
     await conn.execute(f'CREATE SCHEMA "{schema}"')
