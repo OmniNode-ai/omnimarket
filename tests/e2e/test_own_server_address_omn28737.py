@@ -545,12 +545,25 @@ def test_a_short_key_is_no_way_to_an_inner_server(
     assert net.dialled == []
 
 
-def test_a_short_key_is_sent_with_the_task_only(
-    net: Net, ask: Callable[..., Any]
+@pytest.mark.parametrize(
+    ("key", "fields"),
+    [
+        pytest.param(KEY, {}, id="a-key-to-a-guarded-server"),
+        pytest.param("lm-1234", {}, id="a-short-key-to-a-guarded-server"),
+        pytest.param(
+            KEY,
+            {"route": OWN_MACHINE_ROUTE, "provider": "m1"},
+            id="a-key-without-the-guard",
+        ),
+    ],
+)
+def test_the_guard_or_a_key_is_enough_to_send_the_task_only(
+    key: str, fields: dict[str, Any], net: Net, ask: Callable[..., Any]
 ) -> None:
+    """Either one stops the question for the model list; the next test has neither."""
     net.point(NAME, [PUBLIC])
     with server() as (port, seen):
-        answer = ask(f"http://{NAME}:{port}/v1/chat/completions", key="lm-1234")
+        answer = ask(f"http://{NAME}:{port}/v1/chat/completions", key=key, **fields)
     assert answer.content == "hello", answer.error_message
     assert [one["path"] for one in seen] == ["/v1/chat/completions"]
 
