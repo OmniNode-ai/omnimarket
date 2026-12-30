@@ -1088,8 +1088,9 @@ def test_handover_uncompleted_read_of_approvals_on_a_ticket_with_many_rows(
 def test_handover_uncompleted_read_of_approvals_names_the_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Rows that name the job itself cannot be left out, so this answer is still too large.
-    stored = _Stored([_claim("AC1", stored=True), *_peer_rows(400, to=LANE)])
+    # One row that names the job and is larger than an answer cannot be read in parts either.
+    huge = _peer_rows(1, to=LANE)[0] + " " + "x" * 1_000_000
+    stored = _Stored([_claim("AC1", stored=True), huge])
 
     result = _run(tmp_path, monkeypatch, stored)
 
