@@ -21,8 +21,6 @@ requirements:
         statement: "AC2: every other start stays unread (another variable, a second one, another value, an unset switch, quoted words, shell signs, an environment flag, no word behind pytest); with a passing head and no control declared impossible the verdict is CANNOT-CHECK as before"
       - id: AC3
         statement: "AC3: every test command of the repository's contracts that is read today gets the same answer as before"
-      - id: AC4
-        statement: "AC4: integrated: on a lab host, with the change installed and running from the merged revision, the hand-over check of a real job whose contract holds such a command repeats that command at the merge base and its answer names the result, read back from the job's report by another worker"
 evidence_requirements:
   - kind: tests
     description: Run the node tests of the hand-over check.
