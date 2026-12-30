@@ -142,20 +142,12 @@ class LaneDlqTransport:
     def __init__(self, client_kwargs: Callable[[], dict[str, Any]]) -> None:
         self.client_kwargs = client_kwargs
         self._consumer: Any = None
-        self._admin: Any = None
-        self._partitions: dict[str, list[int]] = {}
 
     async def __aenter__(self) -> LaneDlqTransport:
         from aiokafka import AIOKafkaConsumer
-        from aiokafka.admin import AIOKafkaAdminClient
 
         kwargs = self.client_kwargs()
         security_protocol = kwargs.pop("security_protocol", "PLAINTEXT")
-        self._admin = AIOKafkaAdminClient(
-            client_id="dlq-depth-alarm-admin",
-            security_protocol=security_protocol,
-            **kwargs,
-        )
         self._consumer = AIOKafkaConsumer(  # no-contract-check: offsets read for the lane's own broker; port boundary behind ProtocolDlqDepthTransport
             client_id="dlq-depth-alarm-consumer",
             group_id=None,
@@ -163,7 +155,6 @@ class LaneDlqTransport:
             security_protocol=security_protocol,
             **kwargs,
         )
-        await self._admin.start()
         await self._consumer.start()
         return self
 
@@ -174,17 +165,16 @@ class LaneDlqTransport:
         traceback: TracebackType | None,
     ) -> None:
         await self._consumer.stop()
-        await self._admin.close()
 
     async def list_topics(self) -> Sequence[str]:
-        self._partitions = {
-            entry["topic"]: sorted(p["partition"] for p in entry["partitions"])
-            for entry in await self._admin.describe_topics()
-        }
-        return sorted(self._partitions)
+        return sorted(await self._consumer.topics())
 
     async def partitions_for_topic(self, topic: str) -> Sequence[int]:
-        return self._partitions[topic]
+        # A consumer that subscribes to nothing holds no partition list: one offset read of the topic makes the
+        # client fetch its metadata, after which it names every partition.
+        if self._consumer.partitions_for_topic(topic) is None:
+            await self._consumer.end_offsets(self._wire([(topic, 0)]))
+        return sorted(self._consumer.partitions_for_topic(topic) or ())
 
     async def beginning_offsets(
         self, partitions: Sequence[TopicPartition]

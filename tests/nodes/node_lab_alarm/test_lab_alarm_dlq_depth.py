@@ -333,27 +333,20 @@ def test_dlq_depth_the_lane_transport_reads_without_a_group(
 ) -> None:
     seen: dict[str, object] = {}
 
-    class _Admin:
-        def __init__(self, **kwargs: object) -> None:
-            seen["admin"] = kwargs
-
-        async def start(self) -> None:
-            return None
-
-        async def close(self) -> None:
-            seen["admin_closed"] = True
-
-        async def describe_topics(self) -> list[dict[str, object]]:
-            return [
-                {"topic": _OTHER, "partitions": [{"partition": 1}, {"partition": 0}]}
-            ]
-
     class _Offset:
         offset = 7
 
     class _Consumer:
         def __init__(self, **kwargs: object) -> None:
             seen["consumer"] = kwargs
+            self.known = False
+
+        async def topics(self) -> set[str]:
+            return {_OTHER}
+
+        def partitions_for_topic(self, topic: str) -> set[int] | None:
+            # As the real client: nothing is known of a topic until its offsets were asked for.
+            return {1, 0} if self.known else None
 
         async def start(self) -> None:
             return None
@@ -365,6 +358,7 @@ def test_dlq_depth_the_lane_transport_reads_without_a_group(
             return dict.fromkeys(parts, 2)
 
         async def end_offsets(self, parts: list[object]) -> dict[object, int]:
+            self.known = True
             return dict.fromkeys(parts, 10)
 
         async def offsets_for_times(
@@ -373,7 +367,6 @@ def test_dlq_depth_the_lane_transport_reads_without_a_group(
             first, second = wanted
             return {first: _Offset(), second: None}
 
-    monkeypatch.setattr("aiokafka.admin.AIOKafkaAdminClient", _Admin)
     monkeypatch.setattr("aiokafka.AIOKafkaConsumer", _Consumer)
     transport = LaneDlqTransport(lambda: {"bootstrap_servers": "b:1"})
     handler = HandlerDlqDepth(
@@ -386,11 +379,9 @@ def test_dlq_depth_the_lane_transport_reads_without_a_group(
     # Partition 0 took 10 - 7 = 3; partition 1 had no record in the window.
     assert result.alarms == (f"{_OTHER}: 3 record(s) in 1800s (bound 0), 16 retained",)
     assert seen["consumer"]["security_protocol"] == "PLAINTEXT"
-    assert seen["admin"]["security_protocol"] == "PLAINTEXT"
     assert seen["consumer"]["group_id"] is None
     assert seen["consumer"]["enable_auto_commit"] is False
     assert seen["consumer_stopped"]
-    assert seen["admin_closed"]
 
 
 def test_dlq_depth_the_window_is_the_declared_one() -> None:
