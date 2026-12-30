@@ -52,6 +52,10 @@ descriptor:
   timeout_ms: 300000
 runtime_dispatch:
   external_trigger: true
+  # A person or a lane runs the read by hand; nothing on the bus starts this node.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_release_sibling_premise_effect read --repo <repo>
+    owner: OmniNode Platform Team
   receipt_topic: "onex.evt.omnimarket.dev-merge-redeploy-receipt.v1"
   terminal_events:
     success: "onex.evt.omnimarket.release-sibling-premise-read.v1"
