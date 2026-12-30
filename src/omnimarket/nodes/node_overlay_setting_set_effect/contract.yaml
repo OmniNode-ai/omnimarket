@@ -84,6 +84,13 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.models.overlay_documents.model_capture_expected_hosts_overlay:ModelCaptureExpectedHostsOverlay"
     first_document: {}
+  # OMN-28247: whether the watch looks up a listed host unseen inside its window at any age. Absent reads as off.
+  - overlay_id: capture_expected_hosts
+    loader_asserted: false
+    key: look_beyond_window
+    path: look_beyond_window
+    document_model: "omnimarket.models.overlay_documents.model_capture_expected_hosts_overlay:ModelCaptureExpectedHostsOverlay"
+    first_document: {}
   # OMN-27211: the lab provers the landing controller runs side by side for one repository; with no record it runs one.
   - overlay_id: node_pr_landing_lab_prover_effect
     loader_asserted: false
