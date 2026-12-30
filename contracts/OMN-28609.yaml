@@ -87,6 +87,12 @@ context:
         proposed_by: lane=q-rsd-grantsetting-2345
         accepted_by: lane=q-rsd-grantreader-0200
         accepted_at: "2026-12-29T04:13:21Z"
+    dod-omn28609-goal-read-is-last:
+      - label: AC3
+        criterion_hash: "sha256:533b714df51667d327ffed3fc2f4d43ed517f00ea79f1ede7e122eac9f2caca4"
+        proposed_by: lane=q-rsd-windowfix-1000r2
+        accepted_by: lane=q-rsd-windowlastreader-1040
+        accepted_at: "2026-12-30T11:14:36Z"
 requirements:
   - id: req-omn28609-limited-writes
     statement: The lander can be limited to one granted change at one head.
