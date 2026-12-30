@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC99: the settings command declares the worktree root of a lab host row, so the value is set and
-  removed through the store.
-delivers: ["AC99"]
+  This change delivers AC147: a container the Docker engine node runs starts with the memory, memory-swap and process
+  limits the node contract declares.
+delivers: ["AC147"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -185,6 +185,11 @@ requirements:
     acceptance:
       - id: "AC99"
         statement: "AC99: isolated: the settings command declares hosts.{name}.lab_worktree_root of the lab_hosts overlay with the same document model as lab_tmp_root, so one host value is set and removed and an undeclared key is still refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root fails without the declaration"
+  - id: "req-omn28167-container-run-is-bounded"
+    statement: "A container the Docker engine node runs cannot take a whole host's memory or process table."
+    acceptance:
+      - id: "AC147"
+        statement: "AC147: isolated: every container that node_docker_engine_effect runs starts with the memory, memory-swap and process limits its contract declares (8g, 8g and 512), a declaration with a missing or unlimited value starts no container, and an image reference cannot pass docker an option -- falsifier: uv run pytest tests/nodes/node_docker_engine_effect/test_run_container_limits_omn28167.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -496,4 +501,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root"
+        cwd: "."
+  - id: "dod-omn28167-container-run-is-bounded"
+    description: >-
+      The argv the node hands the operating system carries the declared limits; other declared values are followed; a
+      missing or unlimited value and an image reference that is a docker option start nothing; a run that hits its
+      time limit, ends non-zero or raises removes its named container. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC147"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_docker_engine_effect/test_run_container_limits_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."

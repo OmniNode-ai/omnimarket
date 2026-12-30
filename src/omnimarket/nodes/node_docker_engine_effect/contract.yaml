@@ -17,8 +17,24 @@ runtime_profiles: []
 description: >
   Makes one Docker engine call per request: reads whether Docker answers, whether docker compose is installed and
   whether Docker Desktop has its own command, and starts or quits Docker Desktop. It also builds and pushes an
-  image, and runs one removed-after-exit container for the install canary. It returns the exit code and the
-  program's own text, which onex writes to its log and never shows.
+  image, and runs one removed-after-exit container, bounded by run_container_limits below, for the install canary
+  or a lab replay. That container is named, and a run that does not end with code 0 (the time limit included) or
+  raises removes it by name. A SIGTERM to the node's process during that run removes it too, then ends the
+  process by the signal, unless the process ignores or handles SIGTERM itself. It returns the exit code and the program's own text, which onex writes to its log and
+  never shows.
+
+# The limits every container of run_container starts with (OMN-28167). memory_swap equal to memory allows no swap
+# beyond it. A missing or unlimited value starts no container.
+run_container_limits:
+  memory: 8g
+  memory_swap: 8g
+  pids_limit: 512
+
+# A SIGTERM can reach the node before docker has created the container, so the removal is then repeated every poll_s
+# until the container is there or wait_s has passed (OMN-28167).
+sigterm_removal:
+  wait_s: 5.0
+  poll_s: 0.2
 
 handler:
   module: omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine
@@ -36,12 +52,12 @@ handler_routing:
       input_model: omnimarket.nodes.node_docker_engine_effect.models.model_docker_engine.ModelDockerEngineRequest
       output_model: omnimarket.nodes.node_docker_engine_effect.models.model_docker_engine.ModelDockerEngineResult
 
-# Run on the customer's machine from onex stack and the /docker page, never over the bus.
+# Run in process, from onex stack, the /docker page and onex node; never over the bus.
 event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "onex stack start, stop and restart, and the /docker page's keys, which build the handler in process"
+  external_trigger: "onex stack start, stop and restart and the /docker page's keys, which build the handler in process; onex node node_docker_engine_effect for a lab replay"
   on_demand:
     command: onex stack start
     owner: OmniNode Platform Team
