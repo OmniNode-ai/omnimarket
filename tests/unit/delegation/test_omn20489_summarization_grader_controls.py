@@ -20,6 +20,8 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_qual
     _check_accurate_summary,
     _check_within_sentence_limit,
     _count_prose_sentences,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_stated_limit import (
     _sentence_limit,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (

@@ -7,6 +7,8 @@ via URLs/errors; a partial or failed response masquerades as a current catalog;
 listing invokes inference/provisioning; endpoint identity is lost between reads.
 """
 
+import importlib
+import sys
 from pathlib import Path
 
 import httpx
@@ -14,6 +16,7 @@ import pytest
 from click.testing import CliRunner
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.handlers.routing import byok_model_discovery
 from omnimarket.models.model_endpoint_models import (
     ModelEndpointModelsRequest,
 )
@@ -160,3 +163,28 @@ def test_catalog_cli_json_contains_all_ids_without_banner_or_writes(
     assert result.output.startswith("{")
     assert "server-only:latest" in result.output
     assert not list(tmp_path.iterdir())
+
+
+def test_a_first_import_under_a_swapped_transport_does_not_keep_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The handler reads the transport of the moment, not the one at its import."""
+    name = HandlerEndpointModels.__module__
+    request = ModelEndpointModelsRequest(url="https://models.example.test")
+
+    def swapped(**_: object) -> object:
+        return {"data": [{"id": "swapped-model"}]}
+
+    def later(**_: object) -> object:
+        return {"data": [{"id": "later-model"}]}
+
+    with monkeypatch.context() as first:
+        first.setattr(byok_model_discovery, "get_models_json", swapped)
+        # Importing again rebinds the parent package's attribute; both are restored.
+        parent, _, leaf = name.rpartition(".")
+        first.setattr(sys.modules[parent], leaf, sys.modules[name])
+        first.delitem(sys.modules, name)
+        imported = importlib.import_module(name)
+    monkeypatch.setattr(byok_model_discovery, "get_models_json", later)
+
+    assert imported.HandlerEndpointModels().handle(request).models == ("later-model",)
