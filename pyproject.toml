@@ -1533,6 +1533,7 @@ node_prompt_cost_estimate_compute = "omnimarket.nodes.node_prompt_cost_estimate_
 node_prompt_intent_classify_compute = "omnimarket.nodes.node_prompt_intent_classify_compute"
 node_prove_running_workflow = "omnimarket.nodes.node_prove_running_workflow"
 node_provider_model_catalogue_effect = "omnimarket.nodes.node_provider_model_catalogue_effect"
+node_provider_request_fields_compute = "omnimarket.nodes.node_provider_request_fields_compute"
 node_provider_rung_canary_effect = "omnimarket.nodes.node_provider_rung_canary_effect"
 node_prrp_snapshot_publish_effect = "omnimarket.nodes.node_prrp_snapshot_publish_effect"
 node_prune_binding_effect = "omnimarket.nodes.node_prune_binding_effect"

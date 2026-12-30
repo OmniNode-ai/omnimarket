@@ -123,12 +123,16 @@ _BEHIND = re.compile(
     r"(?:_(?:\d{1,3}|prod|production|dev|staging|test|old|new|live|main|backup|value"
     r"|data|raw|base|base64|b64))+$"
 )
+#: Whose "pass" is a password.
+PASS_OWNERS = (
+    "db|database|user|admin|root|my|mysql|pg|postgres|smtp|imap|ftp|mail"
+    "|email|sudo|ssh|redis|mongo|login|auth|app|http|proxy|api|web"
+)
 _SECRET_NAME = re.compile(
     r"(?:^|_)(?:secret|secret_?key|access_?key|private_?key|auth_?key|token|passcode"
     r"|pwd|credentials?)$|(?:api_?key|password|passwd|passphrase)$"
     # "first_pass" is a result, "db_pass" is a password.
-    r"|(?:^|(?:^|_)(?:db|database|user|admin|root|my|mysql|pg|postgres|smtp|imap|ftp|mail"
-    r"|email|sudo|ssh|redis|mongo|login|auth|app|http|proxy|api|web)_)pass$"
+    rf"|(?:^|(?:^|_)(?:{PASS_OWNERS})_)pass$"
 )
 _KEY_NAME = re.compile(r"(?:^|_)key$")
 _NAMES_NO_SECRET = re.compile(
@@ -219,7 +223,7 @@ def _mixed(text: str) -> bool:
 
 
 @lru_cache(maxsize=256)
-def _plain(name: str) -> tuple[str, bool]:
+def plain_name(name: str) -> tuple[str, bool]:
     """The name in one spelling, without what stands behind it, and whether it is plural."""
     plain = _CAMEL.sub("_", name).replace("-", "_").lower()
     plain = _BEHIND.sub("", plain)
@@ -241,7 +245,7 @@ def _looks_random(text: str) -> bool:
 def _named(name: str, text: str, *, quoted: bool, given: bool) -> bool:
     """Whether ``text`` is the secret of ``name``. ``given`` says that nothing but a value
     can stand there: an environment line, a flag, a command."""
-    plain, several = _plain(name)
+    plain, several = plain_name(name)
     if not _may_hold_one(plain) or not _is_value(text):
         return False
     if not quoted and _CALL.match(text):
@@ -282,7 +286,7 @@ def _dotted(text: str) -> bool:
 def _in_assignments(text: str) -> Iterator[bool]:
     for found in _NAMED.finditer(text):
         name, sign = found.groups()
-        if not _may_hold_one(_plain(name)[0]):
+        if not _may_hold_one(plain_name(name)[0]):
             continue
         start = found.end()
         if ":" in sign and (typed := _TYPE.match(text, start)):
@@ -384,4 +388,4 @@ def gives_a_named_secret(text: str) -> bool:
     return any(_in_assignments(text)) or any(_in_commands(text))
 
 
-__all__ = ["gives_a_named_secret"]
+__all__ = ["PASS_OWNERS", "gives_a_named_secret", "plain_name"]

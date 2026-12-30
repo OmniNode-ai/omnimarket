@@ -16,6 +16,8 @@ import pytest
 
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate import (
     _check_within_word_limit,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_stated_limit import (
     _word_limit,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
