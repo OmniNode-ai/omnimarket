@@ -237,7 +237,7 @@ def _assert_goes_on(run: Run) -> None:
 _DIFFERENCES: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
     "function": ({}, {"function": "discounted"}),
     "arguments": ({}, {"arguments": ()}),
-    "expected": ({}, {"expected": None, "returns_type": "int"}),
+    "expected": ({}, {"expected": ModelTypedValue(type="int", value=7)}),
     "expected_error": (
         {"expected": None, "expected_error": "ValueError"},
         {"expected": None, "expected_error": "KeyError"},
