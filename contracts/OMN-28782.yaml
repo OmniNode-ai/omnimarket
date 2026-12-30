@@ -6,7 +6,8 @@ title: "The lander asks the goal directly before its merge request, with nothing
 summary: >-
   On the windowed merge road the reader of the last goal read opens its database pool and takes its connection before
   the last look, and closes them after the merge request has its answer or was refused. A close that fails is logged by
-  its class and changes no result. Every other read of the landing row is unchanged. The lab criterion stays open.
+  its class and changes no result. Every other read of the landing row is unchanged. The ticket's third criterion, the lab proof by a second worker, stays
+  open and is not listed here.
 delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
@@ -19,8 +20,6 @@ requirements:
         statement: "AC1: between the answer of the last goal read and the merge request the program waits for nothing but the request itself: the reader's connection is opened before and closed after, a failing close changes no result, and a goal withdrawn during a slow close sends nothing"
       - id: AC2
         statement: "AC2: every other road that reads the landing row keeps its answers, and no connection stays open after a refusal, an error, a cancelled run or a sent request"
-      - id: AC3
-        statement: "AC3: integrated: on a lab host with a real test database, the goal is withdrawn while the reader's close is held for a second and the recording stand-in of GitHub gets no request"
 evidence_requirements:
   - kind: tests
     description: Run the landing row reader tests.
