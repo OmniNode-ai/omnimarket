@@ -176,3 +176,130 @@ def test_closing_cause_that_opens_with_a_word_that_is_also_a_verb_is_named(
     cause: str,
 ) -> None:
     assert read_closing_cause(_row(f"blocker={cause}")).cause == cause
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [
+        "install request publish refused, overlay file not found",
+        "rebase conflict in the contract",
+        "read timed out after 30 s",
+        "verify job red at the head with exit 1",
+        "run 100 step 10 fails because the store identity is unset",
+        "check reads a stale head",
+    ],
+)
+def test_closing_cause_same_label_from_each_cell_keeps_a_cause_that_opens_with_a_verb(
+    cause: str,
+) -> None:
+    for cell in ("blocker", "cause", "reason"):
+        reading = read_closing_cause(_row(f"{cell}={cause}"))
+        assert (reading.cause, reading.source_cell) == (cause, cell)
+
+
+def test_closing_cause_conflict_is_ambiguous_when_the_second_opens_with_a_verb() -> (
+    None
+):
+    reading = read_closing_cause(
+        _row("blocker=lab placement refused", "reason=run 100 fails with exit 75")
+    )
+    assert reading.state is EnumClosingCauseState.AMBIGUOUS
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "flip the pull request ready and hand off after the other merges",
+        "the operator places the runner group and gives the host a store identity",
+        "It needs a rerun on another host",
+        "the next lane should rerun it",
+        "To clear it, rerun on another host",
+        "The next step is to rerun the unit",
+        "rerun lint at the head",
+        "wait for a slot",
+        "mark the draft ready",
+    ],
+)
+def test_closing_cause_metadata_is_not_a_cause_and_neither_is_a_next_step(
+    step: str,
+) -> None:
+    reading = read_closing_cause(_row(f"reason={step}"))
+    assert reading.state is EnumClosingCauseState.CANNOT_TELL, reading
+
+
+@pytest.mark.parametrize(
+    "behind",
+    [
+        ". It needs a rerun on another host",
+        "; the next lane should rerun it",
+        ". To clear it, rerun on another host",
+        "; The next step is to rerun the unit",
+        " (next: rerun the unit)",
+        " (next step: rerun the unit)",
+        " (then rerun the unit)",
+        " [next=rerun the unit]",
+    ],
+)
+def test_closing_cause_same_label_from_each_cell_cuts_the_next_step_behind_it(
+    behind: str,
+) -> None:
+    reading = read_closing_cause(_row(f"blocker={_CAUSE}{behind}"))
+    assert (reading.cause, reading.label) == (_CAUSE, _CAUSE)
+
+
+def test_closing_cause_conflict_is_ambiguous_only_when_the_words_differ() -> None:
+    reading = read_closing_cause(
+        _row(f"blocker={_CAUSE.capitalize()}", f"reason={_CAUSE}")
+    )
+    assert (reading.state, reading.label) == (EnumClosingCauseState.NAMED, _CAUSE)
+
+
+def test_closing_cause_same_label_from_each_cell_after_normalising() -> None:
+    row = _row(
+        "blocker=the unit on alpha-host was refused",
+        "reason=the unit on beta-host was refused",
+    )
+    assert read_closing_cause(row).state is EnumClosingCauseState.AMBIGUOUS
+    reading = read_closing_cause(row, _normaliser())
+    assert reading.state is EnumClosingCauseState.NAMED, reading
+    assert reading.label == reading.repair_key != ""
+
+
+def test_closing_cause_label_drops_punctuation_the_normaliser_leaves() -> None:
+    reading = read_closing_cause(_row(f"blocker={_CAUSE}"), lambda text: f"{text}. ")
+    assert reading.label == _CAUSE
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "run the lint groups, the last run failed",
+        "run lint groups 1 and 2 at the head with a longer timeout",
+        "rerun hand-off once the refused read is back",
+        "install branch x, then read why it failed",
+        "wait for the failed job",
+        "update lock file",
+        "rerun lint unit at head to see what failed",
+        "install branch `omn-1-readers-unread` with `--isolated`",
+        "Read",
+    ],
+)
+def test_closing_cause_metadata_is_not_a_cause_when_a_next_step_mentions_a_failure(
+    step: str,
+) -> None:
+    reading = read_closing_cause(_row(f"blocker={step}"))
+    assert reading.state is EnumClosingCauseState.CANNOT_TELL, reading
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [
+        "push to the branch refused (GH006)",
+        "run 47623481590 holds the concurrency group",
+        "start condition unmet: the other change has not merged",
+    ],
+)
+def test_closing_cause_same_label_from_each_cell_keeps_a_cause_that_opens_with_a_noun(
+    cause: str,
+) -> None:
+    assert read_closing_cause(_row(f"blocker={cause}")).cause == cause

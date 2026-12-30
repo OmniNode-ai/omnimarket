@@ -129,26 +129,60 @@ _STATUS_WORDS = frozenset(
         "blocked-unstated",
     }
 )
-# A clause that opens with one of these is an instruction.
+# A clause that opens with one of these is an instruction, unless it goes on to say what failed.
 _VERBS = (
     "run|rerun|re-run|read|re-read|confirm|apply|open|wait|install|get|decide|add|send|rebase|retry|verify|ask|write|"
     "finish|prove|measure|update"
 )
 # These also open a cause ("merge conflict", "commit hook refused"), so they are an instruction only before an object.
-_NOUN_VERBS = "arm|build|check|commit|deploy|dispatch|file|fix|hand|land|merge|post|publish|push|repair|replay|restart|trigger"
+_NOUN_VERBS = (
+    "arm|build|check|commit|deploy|dispatch|file|fix|hand|land|merge|post|publish|push|repair|replay|restart|trigger|"
+    "flip|mark|set|close|reopen|remove|change|move|bump|switch|start|stop|enable|declare|register|provide|create|clear|"
+    "resolve|give|place|grant"
+)
 _OBJECT = r"(?:the|a|an|this|that|these|those|it|its|them|and|both|all|each|again|[\w./-]*#\d+)"
-_NEXT_OPENING_RE = re.compile(
-    r"^(?:(?:next|then|to unblock|someone|(?:the )?launching host|wants|after|once|left:)(?![\w-])"
-    rf"|(?:{_VERBS})(?=\s|$)|(?:{_NOUN_VERBS})\s+{_OBJECT}(?=[\s,]|$))",
+_PREPOSITION = r"(?:for|on|to|until|whether|if|that|against|before|after)"
+# The words by which a clause that opens with a verb says it is a cause after all ("read timed out"). They count only
+# in the clause's opening words: further on they belong to what the instruction is about.
+_FAILURE_RE = re.compile(
+    r"(?<![\w-])(?:refus\w*|fail\w*|conflict\w*|error\w*|timed out|timeout|red|stale|unset|unread|missing|denied|reject\w*|"
+    r"violat\w*|answered|blocked|cannot|could not|exit \d+)\b",
     re.IGNORECASE,
+)
+_OPENING_WORDS = 6
+_OPENING_END_RE = re.compile(r"[,(:]|\s(?:once|when|and)\s")
+_RUN_ID_RE = re.compile(r"^run \d{2,}\b", re.IGNORECASE)
+_NEXT_OPENING_RE = re.compile(
+    r"^(?:(?:next|then|to (?:unblock|clear|fix|land|finish|resolve|proceed|continue)|someone|(?:the )?launching host|"
+    r"wants|after|once|left:)(?![\w-])"
+    r"|(?:it|this) (?:needs|should|must|has to)\b"
+    r"|(?:the )?next (?:lane|step|writer|reader|worker|move|action)\b"
+    r"|(?:the )?(?:operator|orchestrator|owner) (?:places|gives|decides|runs|adds|grants|sets|must|should|needs to|has to)\b"
+    rf"|(?:{_VERBS}|{_NOUN_VERBS})\s+{_OBJECT}(?=[\s,]|$))",
+    re.IGNORECASE,
+)
+_VERB_OPENING_RE = re.compile(rf"^(?:{_VERBS})(?=\s|$)", re.IGNORECASE)
+_VERB_PREPOSITION_RE = re.compile(
+    rf"^(?:{_VERBS})\s+{_PREPOSITION}(?=\s|$)", re.IGNORECASE
 )
 _INLINE_NEXT_RE = re.compile(
     rf"(?:\bnext(?:[ -]step)?\s*[:=]|[,(]\s*next step\b|[,(:]\s*to unblock\b|"
-    rf",\s*(?:and\s+)?then\s+(?:{_VERBS}|{_NOUN_VERBS})(?=\s|$))",
+    rf"(?:,|\()\s*(?:and\s+)?then\s+(?:{_VERBS}|{_NOUN_VERBS})(?=\s|$))",
     re.IGNORECASE,
 )
 _CLAUSE_RE = re.compile(r";|(?<=\w[\w)`])\.\s+|\s+(?:—|--)\s+")
 _TRAILING = " .,;:!—-"
+# What is left open in front of a next step that was cut off.
+_OPENERS = _TRAILING + "(["
+
+
+def _is_next_step(clause: str) -> bool:
+    if _NEXT_OPENING_RE.match(clause) or _VERB_PREPOSITION_RE.match(clause):
+        return True
+    if not _VERB_OPENING_RE.match(clause) or _RUN_ID_RE.match(clause):
+        return False
+    opening = _OPENING_END_RE.split(clause, maxsplit=1)[0].split()[:_OPENING_WORDS]
+    return not _FAILURE_RE.search(" ".join(opening))
 
 
 def _cause_of(value: str) -> str:
@@ -158,13 +192,13 @@ def _cause_of(value: str) -> str:
         return ""
     inline = _INLINE_NEXT_RE.search(text)
     if inline is not None:
-        text = text[: inline.start()]
+        text = text[: inline.start()].rstrip(_OPENERS)
     clauses: list[str] = []
     for raw in _CLAUSE_RE.split(text):
         clause = raw.strip(_TRAILING)
         if not clause:
             continue
-        if _NEXT_OPENING_RE.match(clause):
+        if _is_next_step(clause):
             break
         clauses.append(clause)
     cause = "; ".join(clauses)
