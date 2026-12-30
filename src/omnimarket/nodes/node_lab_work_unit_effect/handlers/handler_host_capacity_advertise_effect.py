@@ -33,6 +33,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from importlib import resources
 from pathlib import Path
 from typing import Literal
 
@@ -51,6 +52,7 @@ from omnimarket.models.model_host_capacity import (
     ModelHostCapacityReading,
     ModelHostCapacityRequest,
 )
+from omnimarket.models.model_lab_pool_place import TEST_FOLDER_TOOL_PREFIX
 from omnimarket.nodes.node_host_capacity_compute.handlers.handler_host_capacity import (
     HandlerHostCapacity,
 )
@@ -99,6 +101,29 @@ def _watermark_tools(host_name: str) -> tuple[str, ...]:
             for line in read_paged_volumes(host_name)
         ),
     )
+
+
+def _test_folder_tools(registry_root: Path | None, folders: list[str]) -> list[str]:
+    """One pseudo-tool for each git clone directly under ``registry_root`` that holds one of ``folders``."""
+    if registry_root is None or not registry_root.is_dir():
+        return []
+    return [
+        f"{TEST_FOLDER_TOOL_PREFIX}{entry.name}:{folder}"
+        for entry in sorted(registry_root.iterdir())
+        if (entry / ".git").exists()
+        for folder in folders
+        if (entry / folder).is_dir()
+    ]
+
+
+def _command_needs() -> list[dict[str, str]]:
+    """The placement node contract's ``command_needs``, the one place the folders and their tools are declared."""
+    text = (
+        resources.files("omnimarket.nodes.node_lab_placement_compute")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return list(yaml.safe_load(text)["placement"].get("command_needs") or [])
 
 
 def _served_work_root() -> Path | None:
@@ -200,7 +225,9 @@ class HandlerHostCapacityAdvertiseEffect:
     ) -> ModelHostCapacityAdvertisement:
         # The declared advertised tools (node and pnpm) are always probed, whatever the host overlay's probe list names (OMN-20266).
         declared = load_lane_toolchain_table().advertised
-        reading = self._reader.read(sorted({*request.tools, *declared}))
+        needs = _command_needs()
+        probed = {*request.tools, *declared, *(need["tool"] for need in needs)}
+        reading = self._reader.read(sorted(probed))
         tools = set(reading.tools)
         mark = self._watermark(request.host_name)
         tools.update(mark)
@@ -213,6 +240,8 @@ class HandlerHostCapacityAdvertiseEffect:
             tools.add(f"{RUN_ROOT_WRITABLE_TOOL_PREFIX}{str(writable).lower()}")
         registry_root = self._registry_root()
         tools.update(read_clone_tools(registry_root))
+        folders = [need["folder"] for need in needs]
+        tools.update(_test_folder_tools(registry_root, folders))
         tools.update(read_environment_tools(registry_root, environment_layout()))
         tools.update(
             tools_for_drain_and_lanes(request.draining_until, request.running_lanes)

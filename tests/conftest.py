@@ -277,6 +277,21 @@ def lab_admit_limits(
 
 
 @pytest.fixture(autouse=True)
+def _no_live_lab_leases(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads the real work ledger for landing leases (OMN-28167).
+
+    A test of the lease gives its own rows to the placement handler.
+    """
+    # The evidence gate runs this file over an older merged fix, whose tree has no
+    # node to stand in for.
+    name = "omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_pool_place"
+    if importlib.util.find_spec(name) is None:
+        return
+    handler = importlib.import_module(name).HandlerLabPoolPlace
+    monkeypatch.setattr(handler, "_ledger_lease_rows", lambda _self: (), raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_live_model_servers(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test asks a real model server for its window or token count (OMN-23885).
 

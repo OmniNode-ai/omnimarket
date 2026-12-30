@@ -125,6 +125,72 @@ placement:
     max_weight: heavy
     speed: 1.0
   unit_needs: []
+  # LANDING LEASE (OMN-28167). The landing's lab proof takes a host with a HOLD row that carries a `surface=`
+  # cell and the words of `marker`, followed by the host's name. While that HOLD stands, only a unit of the lane
+  # that wrote it is placed on the host. The HOLD and RELEASE rows are read by the work-ledger reader node under
+  # the reader name `reader`, which its overlay has to name as moved, as far back as the settings store's
+  # `landing_priority` record reads a HOLD (`hold_window_hours`). When the rows or that record cannot be read, no
+  # host is taken out for a lease, and the placement says so.
+  lab_lease:
+    marker: lab-pool lease on host
+    reader: landing-controller
+  # COMMAND NEEDS (OMN-28167). A pytest run that names `folder` or a path in it is placed only on a host that
+  # advertises `tool`. A run of a parent folder, or one naming no test path, needs it too when a pool host reads
+  # that the repository holds `folder`; `--ignore` of the whole folder lifts it.
+  # The pytest options (and those of the plugins the repositories use) whose value is the next word. Without the
+  # list a value like `-k tests` reads as a test path.
+  pytest_value_options:
+    - "-k"
+    - "-m"
+    - "-p"
+    - "-c"
+    - "-o"
+    - "-W"
+    - "-n"
+    - "-r"
+    - "--maxfail"
+    - "--tb"
+    - "--durations"
+    - "--durations-min"
+    - "--junitxml"
+    - "--junit-xml"
+    - "--junit-prefix"
+    - "--cov"
+    - "--cov-report"
+    - "--cov-config"
+    - "--cov-fail-under"
+    - "--rootdir"
+    - "--confcutdir"
+    - "--config-file"
+    - "--basetemp"
+    - "--override-ini"
+    - "--pythonwarnings"
+    - "--ignore-glob"
+    - "--import-mode"
+    - "--capture"
+    - "--show-capture"
+    - "--color"
+    - "--log-level"
+    - "--log-file"
+    - "--log-cli-level"
+    - "--timeout"
+    - "--timeout-method"
+    - "--dist"
+    - "--numprocesses"
+    - "--maxprocesses"
+    - "--max-worker-restart"
+    - "--splits"
+    - "--group"
+    - "--durations-path"
+    - "--splitting-algorithm"
+    - "--reruns"
+    - "--reruns-delay"
+    - "--asyncio-mode"
+    - "--randomly-seed"
+  command_needs:
+    - folder: tests/k8s
+      tool: kustomize
+      reason: the tests of the cluster manifests render them with the standalone kustomize binary
 # LANE PRIORITY (OMN-22124, OMN-22122). The classes a lane takes at placement, highest first (`other` last), and
 # the repositories and tickets of each. `holdback` is, per class, the most free pool slots a unit of the class
 # leaves to the classes above it that have a unit waiting; a class that holds back 0 takes any free slot. A lane
