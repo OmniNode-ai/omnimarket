@@ -62,8 +62,9 @@ capture_sources:
     actor_pattern: null
     actor_silence_seconds: 14400
     source_stale_seconds: 900
-    # OMN-28247: the hosts of this settings record (key hosts: a list of canonical name plus aliases) are judged at any age;
-    # every other host only inside active_window_seconds. The list lives only in the store.
+    # OMN-28247: the hosts of this settings record (key hosts: a list of canonical name plus aliases) are judged by name; one
+    # unseen inside active_window_seconds is looked up at any age only while the record's look_beyond_window is true.
+    # Every other host is judged only inside the window. The record lives only in the store.
     expected_hosts_record: capture_expected_hosts
 
 db_io:

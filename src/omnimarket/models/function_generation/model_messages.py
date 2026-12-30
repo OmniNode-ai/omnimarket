@@ -370,6 +370,23 @@ class ModelFailedAnswer(BaseModel):
     check_id: str = Field(default="", description="The check the error is of.")
 
 
+class ModelCheckRow(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    check_id: str
+    text: str
+
+
+class ModelRequestIds(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    check_ids: tuple[str, ...]
+
+
 class ModelGateState(BaseModel):
     """The progress of one judged item: a function, a part or the workflow."""
 

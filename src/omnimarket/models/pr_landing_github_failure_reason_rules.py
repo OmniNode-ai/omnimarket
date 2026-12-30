@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
-from omnimarket.enums.enum_pr_landing_withheld_reason import EnumPrLandingWithheldReason
+from omnimarket.enums.enum_pr_landing_refusal_detail import is_known_refusal
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_failure_reason import (
     EnumPrLandingGithubFailureReason as Reason,
 )
@@ -90,4 +90,5 @@ def check_failure_reason_rules(f: _FailureFields) -> None:
             f.head_sha,
         ):
             raise ValueError("gate_withheld needs the policy read for this PR and head")
-        EnumPrLandingWithheldReason(f.detail)
+        if not is_known_refusal(f.detail):
+            raise ValueError("gate_withheld detail is a known reason and detail")
