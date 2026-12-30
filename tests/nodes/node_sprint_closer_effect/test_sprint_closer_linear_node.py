@@ -64,6 +64,12 @@ class RecordingRunner:
                 "description_body": "d",
                 "ticket_status": "In Review",
                 "assignee": "Owner",
+                "judged": {
+                    "issue_id": "uuid-7",
+                    "state_id": "st-review",
+                    "assignee_id": "user-owner",
+                    "updated_at": "2026-12-01T00:00:00.000Z",
+                },
             }
         return {"status": "ok"}
 
@@ -76,7 +82,9 @@ def test_activities_call_nodes_every_linear_call_is_a_node_request(
     issue = client.read_issue("OMN-7")
     assert (issue.state, issue.assignee, issue.closed) == ("In Review", "Owner", False)
     client.comment("OMN-7", "actor: x\nbody")
-    client.set_done("OMN-7")
+    assert issue.read is not None
+    assert issue.read.judged is not None
+    client.set_done("OMN-7", issue.read.judged)
     assert [r["operation"] for r in runner.requests] == [
         "read",
         "comment",

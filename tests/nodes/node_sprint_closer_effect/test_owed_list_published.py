@@ -340,6 +340,7 @@ async def test_dry_run_sends_nothing_about_the_tickets_either(
             "ticket_id": payload["ticket_id"],
             "description_body": closer_seam.one_criterion(),
             "ticket_status": "In Review",
+            "judged": closer_seam.JUDGED,
         }
 
     bus = _Bus()
