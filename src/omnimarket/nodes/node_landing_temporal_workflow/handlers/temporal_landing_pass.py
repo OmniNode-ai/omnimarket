@@ -145,8 +145,8 @@ class LandingShadowWorkflow:
 class LandingPassWorkflow:
     """decide (the bus tick node) -> one act step per action of a declared kind, when the plan acts.
 
-    A plan with a sweep shadow step then runs it for the decided controller tick; its failure is recorded in the
-    result and never fails the pass.
+    A plan with a sweep shadow step then runs it for the decided controller tick, and a plan with a contract heal
+    step runs that last; a failure of either is recorded in the result and never fails the pass.
     """
 
     @workflow.run
@@ -223,7 +223,21 @@ class LandingPassWorkflow:
                     status="error",
                     detail=str(exc.cause)[:300],
                 )
+        healed = ""
+        if plan.steps.contract_heal:
+            try:
+                healed = await step(
+                    "contract_heal",
+                    plan.steps.contract_heal,
+                    None,
+                    tick=decision.tick,
+                )
+            except ActivityError as exc:
+                if isinstance(exc.cause, CancelledError):
+                    raise
+                healed = f"error: {str(exc.cause)[:300]}"
         return ModelLandingPassResult(
+            contract_heal=healed,
             sweep_shadow=shadow,
             workflow_id=wf_id,
             run_id=run_id,
@@ -233,21 +247,22 @@ class LandingPassWorkflow:
         ).model_dump_json()
 
 
-async def start_pass(
+async def _start(
     client: Any,
-    plan: ModelLandingPassPlan,
+    workflow_name: str,
+    plan_json: str,
     *,
     workflow_id: str,
     task_queue: str,
-    execution_timeout: timedelta = DEFAULT_EXECUTION_TIMEOUT,
+    execution_timeout: timedelta,
 ) -> ModelLandingPassStart:
-    """Start one pass under ``workflow_id``; while a pass with that id runs, start nothing and answer ``pass_running``."""
+    """Start one run under ``workflow_id``; while one with that id runs, start nothing and answer ``pass_running``."""
     from temporalio.exceptions import WorkflowAlreadyStartedError
 
     try:
         handle = await client.start_workflow(
-            WORKFLOW_NAME,
-            plan.model_dump_json(),
+            workflow_name,
+            plan_json,
             id=workflow_id,
             task_queue=task_queue,
             id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
@@ -268,6 +283,25 @@ async def start_pass(
     )
 
 
+async def start_pass(
+    client: Any,
+    plan: ModelLandingPassPlan,
+    *,
+    workflow_id: str,
+    task_queue: str,
+    execution_timeout: timedelta = DEFAULT_EXECUTION_TIMEOUT,
+) -> ModelLandingPassStart:
+    """Start one pass under ``workflow_id``; while a pass with that id runs, start nothing and answer ``pass_running``."""
+    return await _start(
+        client,
+        WORKFLOW_NAME,
+        plan.model_dump_json(),
+        workflow_id=workflow_id,
+        task_queue=task_queue,
+        execution_timeout=execution_timeout,
+    )
+
+
 async def start_shadow(
     client: Any,
     plan: ModelLandingShadowPlan,
@@ -277,27 +311,11 @@ async def start_shadow(
     execution_timeout: timedelta = DEFAULT_EXECUTION_TIMEOUT,
 ) -> ModelLandingPassStart:
     """Start one shadow run under ``workflow_id``; while one with that id runs, start nothing."""
-    from temporalio.exceptions import WorkflowAlreadyStartedError
-
-    try:
-        handle = await client.start_workflow(
-            SHADOW_WORKFLOW_NAME,
-            plan.model_dump_json(),
-            id=workflow_id,
-            task_queue=task_queue,
-            id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
-            execution_timeout=execution_timeout,
-        )
-    except WorkflowAlreadyStartedError as exc:
-        return ModelLandingPassStart(
-            started=False,
-            workflow_id=workflow_id,
-            run_id=str(getattr(exc, "run_id", "") or ""),
-            detail=PASS_RUNNING,
-        )
-    return ModelLandingPassStart(
-        started=True,
+    return await _start(
+        client,
+        SHADOW_WORKFLOW_NAME,
+        plan.model_dump_json(),
         workflow_id=workflow_id,
-        run_id=str(handle.result_run_id or ""),
-        detail="started",
+        task_queue=task_queue,
+        execution_timeout=execution_timeout,
     )
