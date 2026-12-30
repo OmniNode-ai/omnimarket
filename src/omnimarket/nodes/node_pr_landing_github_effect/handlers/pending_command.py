@@ -54,7 +54,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authoriza
 LoadLanding = Callable[[str], Awaitable[tuple[str, int] | None]]
 
 
-async def _load(key: str) -> tuple[str, int] | None:
+async def load_landing_row(key: str) -> tuple[str, int] | None:
     with CONTRACT_PATH.open(encoding="utf-8") as stream:
         source = yaml.load(stream, Loader=YAML_LOADER)["state_io"]
     if source["database"] != "omnibase_infra":
@@ -80,7 +80,7 @@ async def is_command_pending(
     command: ModelPrLandingGithubRequest,
     policy_read: ModelGithubPrStateFact,
     *,
-    load: LoadLanding = _load,
+    load: LoadLanding = load_landing_row,
 ) -> PendingAnswer:
     """The first read of a queued command; the answer is false when it refuses.
 

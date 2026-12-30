@@ -4,14 +4,15 @@
 
 A red PR whose required contexts are still running gets no worker yet (worker 2945 on omnibase_infra#4576 found only
 ``CI Summary`` pending). An unread required set fails closed (any pending check holds); a context pending longer than
-the contract's ``pending_required.bound_minutes`` holds nothing.
+the contract's ``pending_required.pending_bound_minutes`` holds nothing.
 
 A summary check left red by an older run is still being decided too (OMN-19998). Marking a draft ready starts a new run
 at the same head, and the draft run's ``CI Summary`` and ``lint`` stay red until that run gets to them:
 omnimarket#9298, #9352, #9443 and #9445 were each given two workers that found nothing to repair. The proof of a newer
 run is a check the summary waits for (``pending_required.summed_checks``) still running in a later workflow run than the
 summary's own. A time proves nothing: where ``CI Summary`` polls and ends at the first red gate, splits of the same run
-start after it. It holds under the same bound as a pending context.
+start after it. It holds for up to ``pending_required.bound_minutes``, set apart from the pending context's bound
+because a test split may run longer than an ordinary check should stay pending.
 """
 
 from __future__ import annotations
@@ -31,11 +32,14 @@ from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_pending_requ
     ModelPendingRequiredVerdict,
 )
 
-# The controller's decision runtime holds pydantic and this node's files only, so the one setting is read from
+# The controller's decision runtime holds pydantic and this node's files only, so the settings are read from
 # the contract through the module's own loader, with no YAML parser.
 _BOUND_RE = re.compile(
     r"^pending_required:[ \t]*\n(?:[ \t]*#.*\n)*[ \t]+bound_minutes:[ \t]*([0-9.]+)[ \t]*$",
     re.MULTILINE,
+)
+_PENDING_BOUND_RE = re.compile(
+    r"^[ \t]+pending_bound_minutes:[ \t]*([0-9.]+)[ \t]*$", re.MULTILINE
 )
 # one line of JSON, which is also a YAML mapping
 _SUMMED_RE = re.compile(r"^[ \t]+summed_checks:[ \t]*(\{.*\})[ \t]*$", re.MULTILINE)
@@ -52,11 +56,15 @@ def load_pending_required_policy(
     found = _BOUND_RE.search(contract_text)
     if found is None:
         raise ValueError("contract declares no pending_required.bound_minutes")
+    pending = _PENDING_BOUND_RE.search(contract_text)
+    if pending is None:
+        raise ValueError("contract declares no pending_required.pending_bound_minutes")
     summed = _SUMMED_RE.search(contract_text)
     if summed is None:
         raise ValueError("contract declares no pending_required.summed_checks")
     return ModelPendingRequiredPolicy(
         bound_minutes=float(found.group(1)),
+        pending_bound_minutes=float(pending.group(1)),
         summed_checks=summed.group(1),
     )
 
@@ -114,7 +122,12 @@ def pending_required_of(
 def _run_number(value: Any) -> int:
     """A workflow run id as a number (a later run has a higher one), 0 for a check no known run posted."""
     text = str(value or "")
-    return int(text) if text.isdecimal() else 0
+    try:
+        return int(text) if text.isdecimal() else 0
+    except (
+        ValueError
+    ):  # A decimal beyond the interpreter's conversion limit is not a run id.
+        return 0
 
 
 def reds_awaiting_newer_run(
@@ -144,8 +157,10 @@ def reds_awaiting_newer_run(
         own, summed = _run_number(run_id), policy.summed_checks.get(name)
         if not own or not at or summed is None:
             return []
+        # A pending fact can arrive before the run row with its start stamp.
+        # Only checks with a run id can establish that this is a later run.
         going = pending_required_of(
-            {**ci, "last_red_completed_at": at},
+            {**ci, "pending": run_of.keys(), "last_red_completed_at": at},
             head,
             None,
             now=now,
@@ -168,7 +183,7 @@ class HandlerListPendingRequired:
             request.head,
             request.required,
             now=request.now,
-            bound_minutes=policy.bound_minutes,
+            bound_minutes=policy.pending_bound_minutes,
         )
         waiting = reds_awaiting_newer_run(
             ci, request.head, request.required, now=request.now, policy=policy

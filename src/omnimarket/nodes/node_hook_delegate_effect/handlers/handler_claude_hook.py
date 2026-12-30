@@ -10,6 +10,8 @@ it on, screen the prompt, classify it and pass it to the prompt handler.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING
 
 from omnimarket.handlers.prompt_screening.sensitivity_gate import SensitivityGate
@@ -19,6 +21,7 @@ from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate i
 )
 from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_prompt_delegate import (
     HandlerPromptDelegate,
+    resolve_session_id,
 )
 from omnimarket.nodes.node_hook_delegate_effect.models.model_claude_hook import (
     ModelClaudeHookRequest,
@@ -38,6 +41,21 @@ class HandlerClaudeHook:
     def __init__(self, container: ModelONEXContainer) -> None:
         self._container = container
 
+    def respond(
+        self, request: ModelClaudeHookRequest, log: Callable[[str], None]
+    ) -> Callable[[], None]:
+        """Decide one event and log it; the returned call writes the output and
+        only then consumes what it handed over."""
+        result = self.handle(request)
+        for line in result.log_lines:
+            log(line)
+        return partial(self.deliver, result, log)
+
+    @staticmethod
+    def deliver(result: ModelClaudeHookResult, log: Callable[[str], None]) -> None:
+        for line in HandlerPromptDelegate.deliver(result.stdout, result.receipt):
+            log(line)
+
     def handle(self, request: ModelClaudeHookRequest) -> ModelClaudeHookResult:
         try:
             fields = json.loads(request.payload)
@@ -48,15 +66,15 @@ class HandlerClaudeHook:
             or fields.get("hook_event_name") != "UserPromptSubmit"
         ):
             return ModelClaudeHookResult(log_lines=("pass not_a_prompt",))
-        session_id = str(fields.get("session_id") or request.session_id_fallback)
+        session_id = resolve_session_id(fields, request.session_id_fallback)
         # Even a disabled prompt starts a new turn, so switching delegation on
         # again never reuses an older turn's answers.
         HandlerHookDelegate(self._container).begin_turn(session_id)
         if not request.switch_on:
-            history = (
-                HandlerPromptDelegate.drain_history(session_id) if session_id else ""
+            history, receipt = HandlerPromptDelegate.drain_history(session_id)
+            return ModelClaudeHookResult(
+                stdout=history, receipt=receipt, log_lines=("pass off",)
             )
-            return ModelClaudeHookResult(stdout=history, log_lines=("pass off",))
         if request.muted:
             return ModelClaudeHookResult(log_lines=("pass muted",))
         prompt = str(fields.get("prompt") or "")
@@ -75,5 +93,7 @@ class HandlerClaudeHook:
             ).model_copy(update={"project_folder": fields.get("cwd")})
         )
         return ModelClaudeHookResult(
-            stdout=result.hook_output, log_lines=(result.log_line,)
+            stdout=result.hook_output,
+            receipt=result.receipt,
+            log_lines=(result.log_line,),
         )

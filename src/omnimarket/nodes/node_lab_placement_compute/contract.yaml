@@ -49,6 +49,30 @@ handler_routing:
     handler:
       name: HandlerLabReconcileLockProbe
       module: omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_reconcile_lock_probe
+  - operation: unit_wait
+    handler:
+      name: HandlerNodeLabUnitWait
+      module: omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_unit_wait
+    input_model: omnimarket.models.model_lab_unit_wait.ModelNodeLabUnitWaitRequest
+    output_model: omnimarket.models.model_lab_unit_wait.ModelNodeLabUnitWaitResult
+  - operation: place_admission
+    handler:
+      name: HandlerNodeLabPlaceAdmission
+      module: omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_place_admission
+    input_model: omnimarket.models.model_lab_place_admission.ModelNodeLabPlaceAdmissionRequest
+    output_model: omnimarket.models.model_lab_place_admission.ModelNodeLabPlaceAdmissionResult
+  - operation: unit_ask_again
+    handler:
+      name: HandlerNodeLabUnitAskAgain
+      module: omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_unit_ask_again
+    input_model: omnimarket.models.model_lab_unit_ask_again.ModelNodeLabUnitAskAgainRequest
+    output_model: omnimarket.models.model_lab_unit_ask_again.ModelNodeLabUnitAskAgainResult
+  - operation: start_now_token
+    handler:
+      name: HandlerNodeLabStartNowToken
+      module: omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_start_now_token
+    input_model: omnimarket.models.model_lab_start_now_token.ModelNodeLabStartNowTokenRequest
+    output_model: omnimarket.models.model_lab_start_now_token.ModelNodeLabStartNowTokenResult
 event_bus:
   subscribe_topics: []
   publish_topics: []
