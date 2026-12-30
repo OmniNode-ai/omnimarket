@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Typed request, state and result of the landing pass's contract heal."""
+"""Typed request, state and result of the landing pass's heals."""
 
 from __future__ import annotations
 
@@ -55,6 +55,16 @@ class ModelHealRepoState(BaseModel):
     running: dict[str, str] = Field(default_factory=dict)
 
 
+class ModelAutobindDispatch(BaseModel):
+    """One autobind re-drive the node asked for, for one head and the batch window that declined it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    window: int
+    at: str = ""
+    outcome: str
+
+
 class ModelHealState(BaseModel):
     """The heal's memory between ticks; it travels on the request and the result, never in a file on one host."""
 
@@ -62,17 +72,43 @@ class ModelHealState(BaseModel):
 
     memo: dict[str, ModelHealEntry] = Field(default_factory=dict)
     repos: dict[str, ModelHealRepoState] = Field(default_factory=dict)
+    window_memo: dict[str, ModelHealEntry] = Field(default_factory=dict)
+    autobind_seen: dict[str, int] = Field(
+        default_factory=dict,
+        description="subject@head to the batch window that declined that head.",
+    )
+    autobind_dispatched: dict[str, tuple[ModelAutobindDispatch, ...]] = Field(
+        default_factory=dict
+    )
+
+
+class ModelHealMergeRow(BaseModel):
+    """The cells of one of the tick's earlier outcome rows that the merge-conflict heal reads."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    kind: str
+    subject: str
+    head_sha: str = ""
+    outcome: str
+    detail: str = ""
 
 
 class ModelPrLandingHealRequest(BaseModel):
-    """The conflicted product PRs of one tick the heal may push to, with what the controller read about each."""
+    """The pull requests of one tick an operation may act on, with what the caller read about each."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    operation: Literal["contract_heal"]
+    operation: Literal[
+        "contract_heal", "window_heal", "merge_conflict_heal", "autobind_redrive"
+    ]
     tick: int = 0
     targets: dict[str, str] = Field(
-        description="Subject (repo#n) to the head the tick read it at."
+        description=(
+            "Subject (repo#n) to the head the tick read it at: the conflicting product PRs (contract_heal), the "
+            "conflicting batch windows (window_heal), the PRs a heal may push to (merge_conflict_heal) or the "
+            "landable PRs with no companion (autobind_redrive)."
+        )
     )
     head_refs: dict[str, str] = Field(default_factory=dict)
     bases: dict[str, str] = Field(default_factory=dict)
@@ -88,6 +124,35 @@ class ModelPrLandingHealRequest(BaseModel):
         default_factory=ModelHealState,
         description="The state the previous pass returned.",
     )
+    open_subjects: tuple[str, ...] = Field(
+        default=(),
+        description="Subjects still open beyond the targets; their memory is kept.",
+    )
+    base_head: str = Field(
+        default="",
+        description="window_heal: the windows' base head; empty when unread, so no backed-off window is retried.",
+    )
+    merge_rows: tuple[ModelHealMergeRow, ...] = Field(
+        default=(), description="merge_conflict_heal: this tick's earlier rows."
+    )
+    elapsed_s: float | None = Field(
+        default=None, description="merge_conflict_heal: seconds the tick has spent."
+    )
+    tick_budget_s: float | None = Field(
+        default=None, description="merge_conflict_heal: the tick's seconds."
+    )
+    declines: dict[str, str] = Field(
+        default_factory=dict,
+        description="autobind_redrive: subject to the newest autobind outcome summary read on its current head.",
+    )
+    window_states: dict[int, str] = Field(
+        default_factory=dict,
+        description="autobind_redrive: batch window number to MERGED, CLOSED, OPEN or UNKNOWN.",
+    )
+    read_budget: int | None = Field(
+        default=None, description="autobind_redrive: dispatches the quota leaves."
+    )
+    now: str = Field(default="", description="autobind_redrive: the tick's time.")
 
 
 class ModelHealOutcome(BaseModel):
@@ -103,6 +168,9 @@ class ModelHealOutcome(BaseModel):
     detail: str = ""
     elapsed_s: float = 0.0
     suspended_repo: bool = False
+    merge_refused: bool = False
+    window: str = ""
+    window_state: str = ""
 
 
 class ModelPrLandingHealResult(BaseModel):

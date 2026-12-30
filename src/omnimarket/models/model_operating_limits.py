@@ -98,11 +98,23 @@ class ModelIntegrationPublishLimits(BaseModel):
     )
 
 
+class ModelPrLandingHealLimits(BaseModel):
+    """The ``pr_landing_heal_limits`` record of the settings store."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    autobind_max_per_head: int = Field(
+        ge=1,
+        description="Autobind re-drives one pull request head may get.",
+    )
+
+
 __all__ = [
     "ModelCheckCeiling",
     "ModelCheckCeilingRequest",
     "ModelDodVerifyCheckLimits",
     "ModelDodVerifyGateLimits",
     "ModelIntegrationPublishLimits",
+    "ModelPrLandingHealLimits",
     "ModelSprintCloserRunLimits",
 ]

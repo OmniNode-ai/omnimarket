@@ -3,7 +3,7 @@
 #
 # Port unit cheal (OMN-27684): the landing controller's contract heal as a node of the landing pass workflow, the
 # private contract heal and heal job nodes moved in, composed over node_ticket_contract_merge_compute. The window,
-# merge-conflict and change-control re-drives are added to this node by the portheal unit.
+# merge-conflict and autobind heals (port unit portheal, OMN-27685) are further operations of this node.
 name: node_pr_landing_heal_effect
 lifecycle: experimental
 node_type: EFFECT_GENERIC
@@ -18,7 +18,9 @@ description: >
   landing decision: one heal per head, a head that made no progress backing off 3, 6, 12 ... ticks, a head a lane or
   worker holds left alone, heals past the tick budget deferred, and a repository whose heals keep failing suspended
   so its conflict goes to the conflict worker. Settings and the previous pass's backoff state arrive on the request and the
-  new state is returned, never in a file on one host. The heal port is resolved from the container.
+  new state is returned, never in a file on one host. The same node heals conflicting batch windows, heals in the
+  same tick a PR whose merge was refused for conflicts, and re-drives the autobind of a PR a batch window declined.
+  The heal and dispatch ports are resolved from the container.
 input_model:
   name: ModelPrLandingHealRequest
   module: omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal
@@ -35,6 +37,18 @@ handler_routing:
   default_handler: omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal:HandlerPrLandingHeal
   handlers:
   - operation: contract_heal
+    handler:
+      name: HandlerPrLandingHeal
+      module: omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal
+  - operation: window_heal
+    handler:
+      name: HandlerPrLandingHeal
+      module: omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal
+  - operation: merge_conflict_heal
+    handler:
+      name: HandlerPrLandingHeal
+      module: omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal
+  - operation: autobind_redrive
     handler:
       name: HandlerPrLandingHeal
       module: omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal
@@ -87,6 +101,9 @@ invariants:
   - A head that made no progress backs off N, 2N, 4N ticks up to a cap and is tried again when it moves.
   - The first heal of a tick always starts; heals past the tick budget are deferred.
   - A repository whose last repo_trip heals failed is suspended; one probe heal runs after its backoff.
+  - A window refused at one head is retried when the head moves, its backoff passes, or the base advance changed its files.
+  - A head gets one autobind re-drive per blocking window, only once that window merged or closed, up to the cap in the
+    settings store's pr_landing_heal_limits record; with that record unread no re-drive is asked.
 metadata:
   transport_type: kafka
   created: '2026-12-15'

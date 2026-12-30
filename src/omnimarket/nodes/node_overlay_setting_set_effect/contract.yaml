@@ -1540,6 +1540,14 @@ settable_settings:
     document_model: "omnimarket.models.model_operating_limits:ModelIntegrationPublishLimits"
     first_document: {}
     whole_document: true
+  # OMN-27685: the autobind re-drives one pull request head may get. With no record the landing heal asks none.
+  - overlay_id: pr_landing_heal_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelPrLandingHealLimits"
+    first_document: {}
+    whole_document: true
   # OMN-28343: the bar a judgement trial is read against. The set value replaces the record whole, and the model needs all
   # its keys, so a record that lacks one is refused. No file and no code holds a value.
   - overlay_id: judgement_trial_bar

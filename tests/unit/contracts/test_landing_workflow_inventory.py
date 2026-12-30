@@ -230,6 +230,27 @@ def test_the_contract_heal_step_replaces_the_controller_step_with_its_own_topic(
     assert "contract_heals" in steps[0]["role"]
 
 
+@pytest.mark.parametrize(
+    ("step_id", "controller_step"),
+    [
+        ("window_heal", "window_heals"),
+        ("merge_conflict_heal", "merge_conflict_heals"),
+        ("autobind_redrive", "autobind_redrives"),
+    ],
+)
+def test_the_heal_steps_replace_the_controller_steps_with_the_node_topic(
+    step_id: str, controller_step: str
+) -> None:
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    assert step_id in steps, f"the workflow has no {step_id} step"
+    step = steps[step_id]
+    assert step["node"] == "node_pr_landing_heal_effect"
+    contract = (NODES / step["node"] / "contract.yaml").read_text(encoding="utf-8")
+    assert step["command_topic"] in contract
+    assert f"- operation: {step_id}\n" in contract
+    assert controller_step in step["role"]
+
+
 QUEUE_STEPS = {
     "queue_plan": (
         "node_pr_landing_queue_plan_compute",
