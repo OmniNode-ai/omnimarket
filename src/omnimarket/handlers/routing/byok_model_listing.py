@@ -20,6 +20,7 @@ credential shapes before it is returned.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 import httpx
@@ -28,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.handlers.routing import byok_model_discovery as discovery
 from omnimarket.handlers.routing.byok_provider_backends import (
+    ModelByokProviderBackend,
     resolve_byok_provider_backend,
 )
 from omnimarket.handlers.routing.provider_client_headers import client_headers
@@ -150,15 +152,14 @@ def _rate(block: dict[str, Any], field: str) -> float | None:
     return round(value / 1000, 6)
 
 
-def _extension(entry: dict[str, Any]) -> dict[str, Any]:
-    """Hopscotch's ``uniblock`` block on a listed model (OMN-26688), or nothing."""
-    block = entry.get("uniblock")
-    return block if isinstance(block, dict) else {}
+def _object(entry: dict[str, Any], field: str) -> dict[str, Any]:
+    """The JSON object ``entry`` states under ``field``, or an empty one."""
+    value = entry.get(field)
+    return value if isinstance(value, dict) else {}
 
 
 def _said(block: dict[str, Any], words: dict[str, str]) -> tuple[str, ...]:
-    raw = block.get("capabilities")
-    stated: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    stated = _object(block, "capabilities")
     return tuple(name for word, name in words.items() if stated.get(word) == "yes")
 
 
@@ -173,8 +174,7 @@ _ANTHROPIC_INPUTS = {"image_input": "image", "pdf_input": "file"}
 
 def _supported(entry: dict[str, Any], names: dict[str, str]) -> tuple[str, ...]:
     """Anthropic's capability objects: only ``supported`` exactly true counts."""
-    raw = entry.get("capabilities")
-    stated: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    stated = _object(entry, "capabilities")
     return tuple(
         name
         for key, name in names.items()
@@ -232,26 +232,20 @@ _MEDIA_WORDS = {
 def _opencode_price(entry: dict[str, Any], side: str) -> float | None:
     """``cost.text.<side>.price``: USD per 1M tokens (the docs' pricing). A
     price OpenCode does not state is unknown, never free."""
-    cost = entry.get("cost")
-    text = cost.get("text") if isinstance(cost, dict) else None
-    block = text.get(side) if isinstance(text, dict) else None
-    price = block.get("price") if isinstance(block, dict) else None
+    price = _object(_object(_object(entry, "cost"), "text"), side).get("price")
     if isinstance(price, bool) or not isinstance(price, int | float) or price < 0:
         return None
     return round(float(price), 6)
 
 
 def _opencode_limit(entry: dict[str, Any], field: str) -> int | None:
-    limit = entry.get("limit")
-    return _whole(limit.get(field)) if isinstance(limit, dict) else None
+    return _whole(_object(entry, "limit").get(field))
 
 
 def _opencode_inputs(entry: dict[str, Any]) -> tuple[str, ...]:
     """``modalities.input`` media types ("image/png") as words ("image")."""
-    modalities = entry.get("modalities")
-    raw = modalities.get("input") if isinstance(modalities, dict) else None
     words: list[str] = []
-    for media in _strings(raw):
+    for media in _strings(_object(entry, "modalities").get("input")):
         word = _MEDIA_WORDS.get(media.split("/", 1)[0])
         if word is not None and word not in words:
             words.append(word)
@@ -260,8 +254,7 @@ def _opencode_inputs(entry: dict[str, Any]) -> tuple[str, ...]:
 
 def _opencode_parameters(entry: dict[str, Any]) -> tuple[str, ...]:
     said = _supported(entry, _OPENCODE_PARAMETERS)
-    capabilities = entry.get("capabilities")
-    if isinstance(capabilities, dict) and capabilities.get("structured_output") is True:
+    if _object(entry, "capabilities").get("structured_output") is True:
         said += ("structured_outputs",)
     return said
 
@@ -293,6 +286,16 @@ def _chats(entry: dict[str, Any]) -> bool:
     return True
 
 
+def cannot_chat(backend: ModelByokProviderBackend, model_id: str) -> bool:
+    """An id of a kind or a model (or its dated snapshot) that ``not_chat`` names;
+    never a fine-tuned one (``ft:<model>:<its owner's words>``)."""
+    said = backend.not_chat
+    if said is None or ":" in model_id:
+        return False
+    model = re.sub(r"-[0-9]{4}-[0-9]{2}-[0-9]{2}$", "", model_id)
+    return model in said.models or not said.kinds.isdisjoint(model.split("-"))
+
+
 def _listed(entry: dict[str, Any]) -> ModelByokListedModel | None:
     if not _chats(entry):
         return None
@@ -300,13 +303,10 @@ def _listed(entry: dict[str, Any]) -> ModelByokListedModel | None:
     if not isinstance(raw, str) or not raw.strip():
         return None
     model_id = raw.strip().removeprefix("models/")
-    pricing_raw = entry.get("pricing")
-    pricing: dict[str, Any] = pricing_raw if isinstance(pricing_raw, dict) else {}
-    top_raw = entry.get("top_provider")
-    top: dict[str, Any] = top_raw if isinstance(top_raw, dict) else {}
-    arch_raw = entry.get("architecture")
-    arch: dict[str, Any] = arch_raw if isinstance(arch_raw, dict) else {}
-    block = _extension(entry)
+    pricing = _object(entry, "pricing")
+    top = _object(entry, "top_provider")
+    arch = _object(entry, "architecture")
+    block = _object(entry, "uniblock")  # Hopscotch (OMN-26688)
     if _OPENCODE_MARK in entry:
         return _opencode_listed(model_id, entry)
     label = (
@@ -453,7 +453,7 @@ def list_byok_models(
     unique: dict[str, ModelByokListedModel] = {}
     for entry in (e for body in bodies for e in _entries(body)):
         listed = _listed(entry)
-        if listed is not None:
+        if listed is not None and not cannot_chat(backend, listed.id):
             unique.setdefault(listed.id, listed)
     return ModelByokModelListing(
         provider=provider,

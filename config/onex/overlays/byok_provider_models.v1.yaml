@@ -73,3 +73,40 @@ rows:
         source: >-
           platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22:
           Claude Opus 5.6, base input $4 / MTok, output $20 / MTok.
+  # OMN-26688. OpenAI's list gives ids only, and onex sends every task to Chat
+  # Completions. These are the models whose own page says "Not supported" in the
+  # row "Chat Completions" of its table "Endpoints"
+  # (developers.openai.com/api/docs/models/<id>.md), as read on `read_on`. A menu
+  # leaves out every id that has one of `kinds` as a whole word, and each of
+  # `models` with its dated snapshots. An id named by neither is offered, so a new
+  # model shows until its page is read and this setting is updated.
+  - provider: openai
+    plan: api
+    not_chat:
+      read_on: 2026-12-30
+      kinds: [embedding, moderation, transcribe, whisper, tts, image, realtime, live]
+      models:
+        - "babbage-002"
+        - "codex-mini-latest"
+        - "computer-use-preview"
+        - "davinci-002"
+        - "gpt-5-codex"
+        - "gpt-5-pro"
+        - "gpt-5.1-codex"
+        - "gpt-5.1-codex-max"
+        - "gpt-5.1-codex-mini"
+        - "gpt-5.2-codex"
+        - "gpt-5.2-pro"
+        - "gpt-5.3-codex"
+        - "gpt-5.4-pro"
+        - "gpt-5.5-pro"
+        - "gpt-5.6-cyber"
+        - "gpt-6-cyber"
+        - "gpt-daybreak-blue-latest"
+        - "gpt-daybreak-red-latest"
+        - "gpt-oss-120b"
+        - "gpt-oss-20b"
+        - "o1-pro"
+        - "o3-deep-research"
+        - "o3-pro"
+        - "o4-mini-deep-research"
