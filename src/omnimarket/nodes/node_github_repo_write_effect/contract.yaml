@@ -11,9 +11,9 @@
 # (metadata side_effect_class read_only, descriptor idempotent true); a write
 # needs a mode, a quota floor and guards a read never does.
 name: node_github_repo_write_effect
-contract_version: {major: 1, minor: 16, patch: 0}
+contract_version: {major: 1, minor: 17, patch: 0}
 node_type: EFFECT_GENERIC
-node_version: {major: 1, minor: 14, patch: 0}
+node_version: {major: 1, minor: 15, patch: 0}
 
 description: >
   EFFECT: the PR authoring writes a lane makes. One ModelRepoWriteRequest on
@@ -33,6 +33,9 @@ description: >
   none there, the claim the caller took (lane, run, action, taken-at,
   heartbeat) and carried on the command is checked against the request and the
   registry's liveness rule. A close with neither is refused.
+  A title, body or check summary that lists or counts open weaknesses is
+  refused public_text_refused before any write, unless the repository reads as
+  private (the public_text_refusal block).
   Before creating an M4 pull request, the cited ticket contracts are read at
   the branch head and checked through node_dod_verify's static prerequisites.
   Missing or invalid evidence is refused with contract_required, naming the
@@ -297,6 +300,38 @@ ready_right:
   # requesters that are automations opening a release or version change: pr_create keeps the draft state they ask.
   automations:
     - receipt-gate-pin-advance
+
+public_text_refusal:
+  # A title, body or check summary bound for a repository that is not private is refused (public_text_refused) when
+  # it lists or counts open weaknesses (OMN-26736). The repository's visibility is read only for such a text, and one
+  # that cannot be read counts as public. The refusal names the field and line, never the text.
+  operations:
+    - pr_create
+    - pr_edit
+    - pr_comment
+    - pr_thread_reply
+    - pr_review_post
+    - check_run_create
+  subjects:
+    - weakness
+    - weaknesses
+    - vulnerability
+    - vulnerabilities
+    - security hole
+    - security holes
+    - security gap
+    - security gaps
+    - security flaw
+    - security flaws
+    - isolation gap
+    - isolation gaps
+  open_words:
+    - open
+    - known
+    - remaining
+    - unfixed
+    - unpatched
+    - unresolved
 
 quota_floor:
   # The landing effect's rule (OMN-19826): quota is read only from response

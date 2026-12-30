@@ -215,6 +215,7 @@ class EnumRepoWriteRefusal(StrEnum):
     TRANSPORT_ERROR = "transport_error"
     IDEMPOTENCY_KEY_CONFLICT = "idempotency_key_conflict"
     READY_NOT_ALLOWED = "ready_not_allowed"
+    PUBLIC_TEXT_REFUSED = "public_text_refused"
 
 
 _PR_SCOPED = frozenset(
