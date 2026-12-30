@@ -36,12 +36,24 @@ context:
       proposed_by: lane=q-rsd-strictapproval-1920
       accepted_by: lane=q-rsd-claimreader-2359
       accepted_at: '2026-12-27T00:45:00Z'
+    dod-omn28562-order-of-sources:
+    - label: AC4
+      criterion_hash: daf50765eb99d8136c700f2b8fbf36ee4d2915a415324dfe510e49dbd215ed2d
+      proposed_by: lane=q-rsd-strictapproval-1920
+      accepted_by: lane=q-rsd-claimlastread-2032
+      accepted_at: '2026-12-30T21:23:43Z'
     dod-omn28562-decision-point:
     - label: AC5
       criterion_hash: e647745e25d7ccea1b1ba6d5ab62d0eff6894bad1306422b803772e02c109105
       proposed_by: lane=q-rsd-strictapproval-1920
       accepted_by: lane=q-rsd-claimreader-2359
       accepted_at: '2026-12-27T00:45:00Z'
+    dod-omn28562-genuine-notice:
+    - label: AC8
+      criterion_hash: 636cccbec28803bc2618f1d281a9616da829cc7c23b706ff911835edea74097c
+      proposed_by: lane=q-rsd-oneclose-2150
+      accepted_by: lane=q-rsd-claimlastread-2032
+      accepted_at: '2026-12-30T21:23:43Z'
     dod-omn28562-entry-by-revision:
     - label: AC9
       criterion_hash: 0d644adc05bbbef862e4478e84c65e2425d8b977dbe15b6921b0dbb561c63bf9
