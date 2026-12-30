@@ -482,7 +482,7 @@ async def test_one_row_per_message_empty_then_late(tmp_path: Path) -> None:
 
 
 def _pending_record(root: Path) -> Path:
-    checkpoints = list(root.glob("node_concord_ledger_effect/*/pending.json"))
+    checkpoints = list(root.glob("node_concord_ledger_effect/*/pending/*.json"))
     assert len(checkpoints) == 1
     return checkpoints[0]
 
@@ -535,7 +535,7 @@ async def test_resumes_after_a_stop_preserves_a_busy_or_unreadable_outbox(
     checkpoint = _pending_record(tmp_path)
     saved = checkpoint.read_bytes()
 
-    with outbox.try_hold_drain_lock(checkpoint.parent) as held:
+    with outbox.try_hold_drain_lock(checkpoint.parent.parent) as held:
         assert held
         busy = await _record(tmp_path, concord, ledger)
         assert busy.status == "failed"
@@ -608,6 +608,44 @@ async def test_resumes_after_a_stop_and_a_refused_retry(tmp_path: Path) -> None:
     assert resumed.recorded == ("m1", "m2")
     assert [e.message_id for e in ledger.events] == ["m1", "m2"]
     assert len(ledger.rows()) == 2
+
+
+async def test_resumes_after_a_stop_when_the_retried_row_is_refused(
+    tmp_path: Path,
+) -> None:
+    """A row the ledger program keeps refusing holds back no later message."""
+    rows = [message("m1", "made-up refused words"), *_THREE[1:]]
+    concord, ledger = Concord(tmp_path, rows), Ledger(tmp_path)
+    ledger.fail_append_at = 1
+    assert (await _record(tmp_path, concord, ledger)).status == "failed"
+
+    ledger.refuses_text = "refused words"
+    for expected in (("m2", "m3"), ()):
+        result = await _record(tmp_path, concord, ledger)
+        assert (result.status, result.refused) == ("failed", ("m1",))
+        assert (result.recorded, result.missing) == (expected, ("m1",))
+        assert [e.message_id for e in ledger.events] == ["m2", "m3"]
+
+    ledger.refuses_text = None
+    assert (await _record(tmp_path, concord, ledger)).recorded == ("m1",)
+    assert [e.message_id for e in ledger.events] == ["m2", "m3", "m1"]
+    assert len(ledger.rows()) == 3
+
+
+async def test_resumes_after_a_stop_keeps_nothing_for_a_fresh_refusal(
+    tmp_path: Path,
+) -> None:
+    """A row refused on its first attempt is read again from the list, not kept."""
+    concord = Concord(tmp_path, [message("m1", "made-up refused words")])
+    ledger = Ledger(tmp_path)
+    ledger.refuses_text = "refused words"
+    assert (await _record(tmp_path, concord, ledger)).refused == ("m1",)
+
+    ledger.refuses_text = None
+    concord.set([])
+    result = await _record(tmp_path, concord, ledger)
+    assert (result.status, result.recorded) == ("ok", ())
+    assert (ledger.rows(), ledger.events) == ([], [])
 
 
 @pytest.mark.parametrize("other", ["workspace_root", "bus_lane", "ledger_lane"])

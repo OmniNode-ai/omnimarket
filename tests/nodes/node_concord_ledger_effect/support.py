@@ -95,8 +95,11 @@ class Concord:
 class _FileRunner:
     def __init__(self, path: Path) -> None:
         self.path = path
+        self.refuses_text: str | None = None
 
     def append(self, rows: str) -> ModelAppendCommandResult:
+        if self.refuses_text is not None and self.refuses_text in rows:
+            return ModelAppendCommandResult(exit_code=65)
         with self.path.open("a", encoding="utf-8") as stream:
             stream.write(rows + "\n")
         return ModelAppendCommandResult(exit_code=0)
@@ -108,8 +111,9 @@ class Ledger:
     def __init__(self, folder: Path) -> None:
         self.path = folder / "ledger.md"
         self.path.write_text("")
+        self.runner = _FileRunner(self.path)
         self.host = HandlerWorkLedgerAppendEffect(
-            _FileRunner(self.path),
+            self.runner,
             LocalLedgerFile(self.path),
             "ledger",
             writer_principals=(_PRINCIPAL,),
@@ -126,6 +130,14 @@ class Ledger:
         self.lose_receipt_at: int | None = None
         self.appends = 0
         self.publishes = 0
+
+    @property
+    def refuses_text(self) -> str | None:
+        return self.runner.refuses_text
+
+    @refuses_text.setter
+    def refuses_text(self, value: str | None) -> None:
+        self.runner.refuses_text = value
 
     def rows(self) -> list[str]:
         return [r for r in self.path.read_text().splitlines() if r]

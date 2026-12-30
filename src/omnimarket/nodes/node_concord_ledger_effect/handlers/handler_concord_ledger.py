@@ -411,9 +411,7 @@ class ConcordLedgerPass:
             with outbox.try_hold_drain_lock(state) as held:
                 if not held:
                     return _failed(request, "another Concord pass holds the outbox")
-                return await self._drain(
-                    request, messages, absent, state / "pending.json"
-                )
+                return await self._drain(request, messages, absent, state / "pending")
         except (OSError, ValidationError) as exc:
             return _failed(request, f"Concord outbox unavailable: {type(exc).__name__}")
 
@@ -422,19 +420,15 @@ class ConcordLedgerPass:
         request: ModelConcordLedgerRequest,
         messages: list[ModelConcordListedMessage],
         absent: list[ModelConcordListedMessage],
-        checkpoint: Path,
+        pending_dir: Path,
     ) -> ModelConcordLedgerResult:
         # An unanswered append may already be visible. Finish its event first,
         # even if Concord has since reordered or removed the original message.
         todo: dict[str, ModelConcordPendingRecord | ModelConcordListedMessage] = {}
-        try:
-            pending = ModelConcordPendingRecord.model_validate_json(
-                checkpoint.read_bytes()
-            )
-        except FileNotFoundError:
-            pass
-        else:
+        for path in sorted(pending_dir.glob("*.json")):
+            pending = ModelConcordPendingRecord.model_validate_json(path.read_bytes())
             todo[pending.event.message_id] = pending
+        pending_ids = set(todo)
         for message in absent:
             todo.setdefault(message.message_id, message)
 
@@ -450,6 +444,7 @@ class ConcordLedgerPass:
             item = todo[message_id]
             if isinstance(item, ModelConcordListedMessage):
                 item = self._prepare(item, replies, request.now)
+            checkpoint = pending_dir / f"{uuid5(NAMESPACE_URL, message_id)}.json"
             try:
                 status = await self._deliver(item, checkpoint)
             except ConcordLedgerBusError as exc:
@@ -458,14 +453,15 @@ class ConcordLedgerPass:
             if status is EnumWorkLedgerAppendStatus.REFUSED:
                 refused.append(message_id)
                 # A refusal on replay says nothing about the first attempt.
-                # Preserve its checkpoint until the host can settle it.
-                if isinstance(todo[message_id], ModelConcordPendingRecord):
-                    break
+                # Preserve its checkpoint until the host can settle it, and
+                # continue with the next message.
+                if message_id not in pending_ids:
+                    checkpoint.unlink(missing_ok=True)
             else:
                 del todo[message_id]
                 if status in _OWN_APPEND:
                     written.append(message_id)
-            checkpoint.unlink(missing_ok=True)
+                checkpoint.unlink(missing_ok=True)
         return ModelConcordLedgerResult(
             mode=request.mode,
             status="failed" if error or refused else "ok",
