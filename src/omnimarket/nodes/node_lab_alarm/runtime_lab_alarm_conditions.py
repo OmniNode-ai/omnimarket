@@ -385,7 +385,6 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelLaneCensusSettings,
     ModelNodeUnreachableSettings,
     ModelOnexDevImageStaleSettings,
-    ModelPodRestartSettings,
     ModelStaleIndeterminateSettings,
     load_deployment_not_ready_bound,
 )
@@ -403,7 +402,6 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolK3sDatastoreReader,
     ProtocolLabHostTable,
     ProtocolNodeKubeletReader,
-    ProtocolPodRestartReader,
     ProtocolQueuedJobReader,
     ProtocolRestartBoundSource,
     ProtocolRolloutPodReader,
@@ -761,43 +759,23 @@ def build_container_restarts_handler(
     overlay: ModelLabAlarmOverlay, settings: ModelContainerRestartsSettings
 ) -> HandlerContainerRestarts:
     """The restarts handler wired to the overlay's backend: the lane manifest and ssh docker on the runtime backend, fixtures in memory."""
-    bounds, reader = _RESTART_SOURCES[overlay.bus.backend](settings)
+    bounds, reader = (
+        _RESTART_SOURCES[overlay.bus.backend](settings)
+        if settings.docker_command
+        else [None] * 2
+    )
     return HandlerContainerRestarts(
         settings=settings,
         bounds=bounds,
         reader=reader,
         delivery=_delivery_for(overlay),
-        pods=_pod_restart_reader(overlay, settings),
+        # A cluster API read needs no reader: the handler does it itself.
+        pods=None
+        if not (cluster := settings.kubernetes) or cluster.cluster_api
+        else InMemoryPodRestartReader()
+        if overlay.bus.backend == "inmemory"
+        else KubectlPodRestartReader(cluster.kubectl_command),
     )
-
-
-def _inmemory_pod_restart_reader(
-    settings: ModelPodRestartSettings,
-) -> ProtocolPodRestartReader:
-    return InMemoryPodRestartReader()
-
-
-def _runtime_pod_restart_reader(
-    settings: ModelPodRestartSettings,
-) -> ProtocolPodRestartReader:
-    return KubectlPodRestartReader(settings.kubectl_command)
-
-
-_POD_RESTART_READERS: dict[
-    str, Callable[[ModelPodRestartSettings], ProtocolPodRestartReader]
-] = {
-    "inmemory": _inmemory_pod_restart_reader,
-    "runtime": _runtime_pod_restart_reader,
-}
-
-
-def _pod_restart_reader(
-    overlay: ModelLabAlarmOverlay, settings: ModelContainerRestartsSettings
-) -> ProtocolPodRestartReader | None:
-    """None when the settings declare no cluster; else the reader of the overlay's backend."""
-    if settings.kubernetes is None:
-        return None
-    return _POD_RESTART_READERS[overlay.bus.backend](settings.kubernetes)
 
 
 def _inmemory_job_reader(settings: ModelFailedJobsSettings) -> ProtocolJobReader:
