@@ -169,6 +169,8 @@ def _facts(case: ET.Element) -> FailureFacts | None:
 class ClauseFaultReading:
     """Run the planted faults of one clause file and print what the bound tests noticed."""
 
+    copy_type: type[_Copy]
+
     def __init__(self, reader: ProtocolDodTicketCriteriaReader) -> None:
         self._reader = reader
 
@@ -227,7 +229,7 @@ class ClauseFaultReading:
             tail = f": {' '.join(text.split())}" if text else ""
             lines.append(f"{_PREFIX} {where} {word}{detail}{tail}")
 
-        with _Copy(runner) as copy:
+        with self.copy_type(runner) as copy:
             for label in delivered:
                 if not bound.get(label):
                     say(label, "unproven", ", no binding")
@@ -466,7 +468,7 @@ class _Copy:
             cases = junit_cases(xml, test_id)
             if code != 0:
                 self._clean[key] = "the clean run did not pass"
-            elif not cases or any(_problems(case) for case in cases):
+            elif not cases or any(e.tag in _UNCLEAN for c in cases for e in c):
                 self._clean[key] = "the intended test did not run clean"
             else:
                 self._clean[key] = ""
@@ -525,8 +527,8 @@ def _pytest_runs(item: dict[str, Any]) -> list[PytestRun]:
     return runs
 
 
-def _problems(case: ET.Element) -> list[ET.Element]:
-    return [e for e in case if e.tag in ("failure", "error", "skipped")]
+ClauseFaultReading.copy_type = _Copy
+_UNCLEAN = ("failure", "error", "skipped")
 
 
 __all__ = ["ClauseFaultReading", "classify_fault_run"]
