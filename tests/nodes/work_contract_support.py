@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 from omnimarket.handlers.work_contracts.bindings import finish_check, prepare_check
-from omnimarket.handlers.work_contracts.loader import load_corpus
 from omnimarket.nodes.node_model_work_contract_compute.handlers.checks import (
     evaluate_schema,
 )
@@ -54,38 +53,3 @@ def run_control(contract, answer):
             f"{contract.contract_id}: evaluator failure {result.returncode}: {result.stderr.decode()[-2000:]} {result.stdout.decode()[-1000:]}"
         )
     return finish_check(contract, ROOT, exit_code=result.returncode).passed
-
-
-# The corpus, cut for the three test files that share it (OMN-19684). A dod_evidence control
-# runs pytest in a child process and those contracts were most of one file's run time, so
-# they are dealt alternately to two files. The rest is every other contract.
-CONTRACTS = load_corpus(CORPUS, input_root=ROOT)
-DOD_CONTRACTS = [c for c in CONTRACTS if c.acceptance.kind == "dod_evidence"]
-OTHER_CONTRACTS = [c for c in CONTRACTS if c.acceptance.kind != "dod_evidence"]
-
-
-def check_negative_control_and_determinism(contract):
-    assert {c.acceptance.kind for c in CONTRACTS} == {
-        "command",
-        "schema",
-        "dod_evidence",
-        "seeded_bug",
-    }
-    assert contract.controls is not None
-    for control, expected in [
-        (contract.controls.positive, True),
-        (contract.controls.negative, False),
-    ]:
-        first = run_control(contract, ROOT / control.path)
-        second = run_control(contract, ROOT / control.path)
-        assert first == second == expected, contract.contract_id
-
-
-def check_controls_and_evaluator_immutability(contract):
-    assert contract.controls
-    assert run_control(contract, ROOT / contract.controls.positive.path), (
-        contract.contract_id
-    )
-    assert not run_control(contract, ROOT / contract.controls.negative.path), (
-        contract.contract_id
-    )
