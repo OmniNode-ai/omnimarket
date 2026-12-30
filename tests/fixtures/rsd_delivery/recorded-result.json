@@ -1,0 +1,54 @@
+{
+  "correlation_id": "ef0c49c3-7442-5dfc-8acb-2d3ca1c89f30",
+  "evidence_mode": "observation",
+  "repo": "OmniNode-ai/omnimarket",
+  "pr": 9723,
+  "ticket": "OMN-28768",
+  "head_sha": "934546cc65dd574ce262a4cb52d9df85b0e19870",
+  "merge_sha": null,
+  "worker": null,
+  "job_id": null,
+  "state": "repair_needed",
+  "terminal": false,
+  "repairs": 0,
+  "failed_check": "CI Summary",
+  "observed_at": "2026-12-30T07:52:37-05:00",
+  "reason": "Run 52748615751 failed. The Settings help test could not find #saccount on two attempts. Four test selection cases measured 95.69–95.72 against a limit of 51.0.",
+  "accepts": [
+    "check_red",
+    "check_pending",
+    "check_green",
+    "head_replaced"
+  ],
+  "path": [
+    {
+      "event_id": "actions-52748615751-124215",
+      "before": "awaiting_checks",
+      "trigger": "check_pending",
+      "after": "awaiting_checks",
+      "source": "https://github.com/OmniNode-ai/omnimarket/actions/runs/52748615751"
+    },
+    {
+      "event_id": "actions-52748615751-124910",
+      "before": "awaiting_checks",
+      "trigger": "check_pending",
+      "after": "awaiting_checks",
+      "source": "https://github.com/OmniNode-ai/omnimarket/actions/runs/52748615751"
+    },
+    {
+      "event_id": "actions-52748615751-125237",
+      "before": "awaiting_checks",
+      "trigger": "check_red",
+      "after": "repair_needed",
+      "source": "https://github.com/OmniNode-ai/omnimarket/actions/runs/52748615751"
+    }
+  ],
+  "next_action": {
+    "owner": "Claude",
+    "command": "repair_current_failure",
+    "description": "Fix the named failure before a new attempt."
+  },
+  "action_key": "4747a85180b80d98fa5492dabe2e33205011bb6ab8ed954d46ae7b3feb1defe2",
+  "dispatched": false,
+  "work_decision": null
+}
