@@ -1,0 +1,289 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Whether this computer is connected, said the same everywhere, and how any onex on it ends that (OMN-28703).
+
+``own-computer.json`` is written only by the process that holds ``own-computer.lock``. A state without
+a holder is not believed: that process was killed. The lock file's text is the run asked to stop, so
+any onex on this computer can end the connection without knowing which process holds it.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import secrets
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import IO
+
+from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
+from omnibase_core.errors.model_onex_error import ModelOnexError
+from pydantic import ValidationError
+
+from omnimarket.cloud.model_cloud_delegation import ModelCloudDelegationReceipt
+from omnimarket.models.model_own_computer import (
+    EnumOwnComputerReason,
+    EnumOwnComputerState,
+    ModelOwnComputerRecord,
+    ModelOwnComputerSettings,
+    ModelOwnComputerStateRequest,
+)
+from omnimarket.models.model_tenant_machine_model import OWN_MACHINE_AWAY_RULE
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    badge_for,
+    sign_in_command,
+)
+
+_LOCK_TRIES = 20
+
+
+class HandlerOwnComputerState:
+    """Reads the state. It asks nobody and sends nothing."""
+
+    def handle(self, request: ModelOwnComputerStateRequest) -> ModelOwnComputerRecord:
+        return OwnComputerRecord(request.onex_home).read()
+
+
+class OwnComputerRecord:
+    """Reads, writes and guards this computer's connection state."""
+
+    def __init__(self, onex_home: Path) -> None:
+        self.path = onex_home / "own-computer.json"
+        self.delivery_store = onex_home / "own-computer-delivery.sqlite3"
+        self._lock = onex_home / "own-computer.lock"
+
+    def read(self) -> ModelOwnComputerRecord:
+        """What is true now; a computer never connected gets a new random name, not saved yet."""
+        record = self._saved() or _never_connected()
+        if record.state is EnumOwnComputerState.NOT_CONNECTED or self.held():
+            return record
+        # Read again: the holder may have ended properly between the two looks.
+        record = self._saved() or record
+        if record.state is EnumOwnComputerState.NOT_CONNECTED:
+            return record
+        return record.model_copy(
+            update={
+                "state": EnumOwnComputerState.NOT_CONNECTED,
+                "reason": EnumOwnComputerReason.STOPPED_ABRUPTLY,
+            }
+        )
+
+    def named(self) -> ModelOwnComputerRecord:
+        """The state, with this computer's random name kept from now on, also after a damaged file."""
+        record = self.read()
+        if self._saved() is None:
+            self.write(record)
+        return record
+
+    def write(self, record: ModelOwnComputerRecord) -> None:
+        """Replace the file in one step: a crash leaves the old state or the new one."""
+        part = self.path.with_name(f".{self.path.name}.{secrets.token_hex(6)}")
+        try:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            part.touch(mode=0o600)
+            part.write_text(record.model_dump_json(indent=2), encoding="utf-8")
+            part.replace(self.path)
+        except OSError as exc:
+            part.unlink(missing_ok=True)
+            raise ModelOnexError(
+                f"onex cannot write {self.path} ({exc.strerror or exc}). Check the folder's "
+                "permissions and free space.",
+                error_code=EnumCoreErrorCode.PERMISSION_DENIED,
+            ) from exc
+
+    @contextlib.contextmanager
+    def only_one(self, wait_seconds: float) -> Iterator[bool]:
+        """True while this process alone may connect; False when another onex is connected."""
+        self._lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Made here, for this person only: SQLite gives its side files the mode of the store.
+        for path in (self._lock, self.delivery_store):
+            path.touch(mode=0o600)
+            path.chmod(0o600)
+        with self._lock.open("a+", encoding="utf-8") as lock:
+            yield self._take(lock, wait_seconds)
+
+    @staticmethod
+    def _take(lock: IO[str], wait_seconds: float) -> bool:
+        for _ in range(_LOCK_TRIES):
+            # A look at the state holds the lock for a moment; a connection holds it on.
+            with contextlib.suppress(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return True
+            time.sleep(wait_seconds / _LOCK_TRIES)
+        return False
+
+    def held(self) -> bool:
+        """Whether some onex on this computer holds the connection."""
+        try:
+            with self._lock.open("r", encoding="utf-8") as lock:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except FileNotFoundError:
+            return False
+        return False
+
+    def ask_to_stop(self, run_id: str) -> None:
+        self._lock.write_text(run_id, encoding="utf-8")
+
+    def asked_to_stop(self, run_id: str) -> bool:
+        try:
+            return self._lock.read_text(encoding="utf-8") == run_id
+        except OSError:
+            # The folder is gone, and the sign-in with it: end the connection.
+            return True
+
+    def _saved(self) -> ModelOwnComputerRecord | None:
+        """None: there is no file, or nobody can read it."""
+        with contextlib.suppress(OSError, ValidationError):
+            return ModelOwnComputerRecord.model_validate_json(self.path.read_bytes())
+        return None
+
+
+def _never_connected() -> ModelOwnComputerRecord:
+    return ModelOwnComputerRecord(computer_id=f"onex-{secrets.token_hex(8)}")
+
+
+def own_computer_state(onex_home: Path) -> ModelOwnComputerRecord:
+    reader = HandlerOwnComputerState()
+    return reader.handle(ModelOwnComputerStateRequest(onex_home=onex_home))
+
+
+def disconnect_own_computer(
+    onex_home: Path, *, environment: str | None = None
+) -> bool | None:
+    """End the connection, whichever onex on this computer holds it, and wait for its detach.
+
+    None: nothing was connected (to ``environment``, when one is named). False: it did not end in time.
+    """
+    state = OwnComputerRecord(onex_home)
+    record = state.read()
+    if not state.held():
+        return None
+    if environment is not None and record.environment != environment:
+        return None
+    settings = ModelOwnComputerSettings.model_validate({})
+    asked: str | None = None
+    until = time.monotonic() + settings.stop_check_seconds + 2 * settings.detach_seconds
+    while time.monotonic() < until:
+        if not state.held():
+            return True
+        # A connection that has just taken the lock writes its run next: until then the file names
+        # the run before it, so look again and ask each run that is named.
+        run_id = state.read().run_id
+        if run_id is not None and run_id != asked:
+            state.ask_to_stop(run_id)
+            asked = run_id
+        time.sleep(settings.stop_check_seconds / 5)
+    return False
+
+
+def own_computer_words(record: ModelOwnComputerRecord) -> str:
+    """One sentence for the state, the same wherever it is shown. It names the environment."""
+    if record.state is EnumOwnComputerState.NOT_CONNECTED:
+        reason = record.reason or EnumOwnComputerReason.DISCONNECTED
+        # That sentence names the 900 seconds itself, so it is said only while they run.
+        abrupt = reason is EnumOwnComputerReason.STOPPED_ABRUPTLY
+        if abrupt and not still_counted(record):
+            reason = EnumOwnComputerReason.DISCONNECTED
+        said = reason_words(reason, record)
+        if abrupt or not still_counted(record):
+            return said
+        settings = ModelOwnComputerSettings.model_validate({})
+        note = settings.still_counted.format(
+            seconds=f"{settings.still_counted_seconds:.0f}"
+        )
+        return f"{said} {note}"
+    where = _where(record.environment)
+    if record.state is EnumOwnComputerState.CONNECTING:
+        return f"This computer is connecting to {where}; it gets no cloud tasks yet."
+    return (
+        f"This computer is connected to {where}: {record.model} on {record.server} "
+        "answers the cloud tasks of this account."
+    )
+
+
+def still_counted(record: ModelOwnComputerRecord) -> bool:
+    """Whether the cloud can still send tasks here after a disconnect it did not confirm."""
+    return any(datetime.now(UTC) < until for until in record.sessions.values())
+
+
+def reason_words(reason: EnumOwnComputerReason, record: ModelOwnComputerRecord) -> str:
+    return (
+        ModelOwnComputerSettings.model_validate({})
+        .reasons[reason]
+        .format(
+            server=record.server,
+            model=record.model,
+            where=_where(record.environment),
+            sign_in=sign_in_command(record.environment or "prod"),
+        )
+    )
+
+
+def told_plainly(receipt: ModelCloudDelegationReceipt) -> ModelCloudDelegationReceipt:
+    """The receipt as it is shown: one sentence where the cloud wrote a code of a person's own computer.
+
+    The same object comes back when no own computer was involved. The saved receipt stays as it came.
+    """
+    notes = ModelOwnComputerSettings.model_validate({}).task_notes
+    said = " ".join(
+        text
+        for text in (
+            receipt.terminal_failure_code,
+            receipt.terminal_failure_class,
+            receipt.terminal_failure_reason,
+            receipt.terminal_remediation,
+        )
+        if text
+    )
+    code = next((code for code in notes if code in said), None)
+    if code is not None:
+        return receipt.model_copy(
+            update={
+                "terminal_failure_code": None,
+                "terminal_failure_class": None,
+                "terminal_failure_reason": None,
+                "terminal_remediation": notes[code],
+            }
+        )
+    if receipt.own_machine_away is None:
+        return receipt
+    return receipt.model_copy(
+        update={
+            "own_machine_away": notes[OWN_MACHINE_AWAY_RULE],
+            "rule_evaluations": tuple(
+                evaluation
+                for evaluation in receipt.rule_evaluations
+                if evaluation.rule != OWN_MACHINE_AWAY_RULE
+            ),
+        }
+    )
+
+
+def own_computer_lines(receipt: ModelCloudDelegationReceipt) -> tuple[str, ...]:
+    """The sentence of a task that needed the person's own computer; none for every other task."""
+    told = told_plainly(receipt)
+    if told is receipt:
+        return ()
+    return (str(told.own_machine_away or told.terminal_remediation),)
+
+
+def _where(environment: str | None) -> str:
+    badge = badge_for(environment) if environment else ""
+    return f"cloud {environment}" if badge else "the cloud"
+
+
+__all__ = [
+    "HandlerOwnComputerState",
+    "OwnComputerRecord",
+    "disconnect_own_computer",
+    "own_computer_lines",
+    "own_computer_state",
+    "own_computer_words",
+    "reason_words",
+    "still_counted",
+    "told_plainly",
+]
