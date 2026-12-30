@@ -88,7 +88,7 @@ dod_evidence:
   - AC8
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/delegation/test_provider_request_fields_omn26688.py tests/test_golden_chain_provider_request_fields_compute.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/delegation/test_provider_request_fields_omn26688.py tests/test_golden_chain_provider_request_fields_compute.py -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-provider-in-metering
   description: 'The whole test file behind the names of AC3. At the merge base onex metering named only the model, never the provider, so this item fails there. Two of its tests also pass there and are regression guards: the row of the shared store stays the same byte for byte, and a store without the column can still be read. The prices of AC3 are not proved here: metering still shows a run as unknown when its model is not in the built-in price list.'
@@ -115,7 +115,7 @@ dod_evidence:
   - AC7
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/cli/test_omn26688_key_refusal.py tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/cli/test_omn26688_key_refusal.py tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-openai-menu
   description: 'The whole test file behind AC9, on 180 model ids from 116 of OpenAI''s own model pages, the 111 that its index links and 5 old ones that it does not (90 ids that Chat Completions supports, 90 that it does not, read 2026-12-30; two more ids that it does not support are left out, because a rule of this repository allows the name of their family in no file, and an invented id tests the kind that hides them). At the merge base the menus of the TUI and of onex setup offered all 90 and the invented one, so this item fails there. The tests that also pass there are regression guards: every supported model, an unknown one and a fine-tuned one stay in the menu, and the same names at another provider and at an own address stay.'
@@ -142,7 +142,7 @@ dod_evidence:
   - AC10
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/delegation/test_claude_in_the_cloud_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/delegation/test_claude_in_the_cloud_omn26688.py -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_workspace_of_the_key_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
@@ -154,7 +154,7 @@ dod_evidence:
   - AC11
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/delegation/test_cut_and_failed_answers_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/delegation/test_cut_and_failed_answers_omn26688.py -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac13-ac14-zai-key
   description: 'Real runs of the plan check, onex secret set, onex models add and the cloud intake against a stand-in for Z.AI below the real HTTP client. At the merge base a key without credit is called refused and a key with code 1315 is undecided, so this item fails there. The tests for a wrong key and for other plan keys also pass there and are regression guards. No real provider is asked, so this does not prove what a real key without credit answers.'
@@ -173,7 +173,7 @@ dod_evidence:
   - AC15
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/delegation/test_opencode_session_in_the_cloud_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/delegation/test_opencode_session_in_the_cloud_omn26688.py -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-zero-price-unknown
   description: 'The whole test file behind AC17, on the entry of models.dev for the one model of Reflection AI, read on 2026-12-30, and on the shipped price list. At the merge base a run on a Reflection AI key was stored at $0 on this computer and in the cloud record, the model row showed $0.00, and the cloud record of a run without a price, at any provider, stored the whole comparison price as a saving, so this item fails there. The tests that also pass there are regression guards: a price above zero, a charge that the provider reports, a zero in the provider''s own list, a free model at another provider, and the saving of a run with a price still count. AC17 is not fully proved here: the savings table (savings_estimates) still books a saving for a cloud run without a price.'
@@ -182,7 +182,7 @@ dod_evidence:
   - AC17
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_zero_price_unknown.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/routing/test_omn26688_zero_price_unknown.py -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-zai-prices
   description: 'The whole test file behind AC18, on the 18 text models of the page docs.z.ai/guides/overview/pricing, read 2026-12-30. At the merge base only glm-4.5-flash and glm-5.3-flash have a price, so this item fails there for the other 16. The tests that also pass there are regression guards: no price for a model that the page does not name, the address and the date at each price, and no price on the Coding Plan row. The page''s lower price for cached input has no field in the catalogue, so a run with cached input looks dearer than it was. No real key is used, so this does not prove that the bill of Z.AI is the same.'
@@ -191,7 +191,7 @@ dod_evidence:
   - AC18
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/routing/test_omn26688_zai_prices.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/routing/test_omn26688_zai_prices.py -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac6
   description: 'Regression guard, bound to no criterion: the Config tab lists the ten. The listing was on dev before this change (omnimarket#8163), so this item also passes at the merge base. The local Done gate runs it. It does not prove AC6, which also needs the live run in dod-omn26688-live-provider-run.'
