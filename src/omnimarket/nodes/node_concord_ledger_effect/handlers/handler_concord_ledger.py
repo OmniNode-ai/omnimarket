@@ -160,6 +160,21 @@ _GIVES = re.compile(
     r"\b(?:use[sd]?|using|set|type[sd]?|enter(?:ed|s)?|try|pick|choose|put)\s{1,4}\Z",
     re.IGNORECASE,
 )
+#: Markdown and HTML marks that style a label or open a list item. The message keeps them; the
+#: label rules read past them. An underscore inside a name (``DB_PASS``) is no mark.
+_STYLE_MARKS = re.compile(
+    r"\*+|`+|~~|</?(?:b|strong|i|em|u|code|kbd)>|(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])"
+    r"|(?m:^[ \t]{0,8}[-+\u2022](?=[ \t]))"
+)
+#: What a label rule can take for a value when a label is styled: a closing or list mark.
+_ONLY_MARKS = re.compile(rf"(?:[\s+\u2022-]|{_STYLE_MARKS.pattern})+")
+#: A dash after a password label that is styled or opens a list item, with one word left on the line.
+_DASH_LABEL = re.compile(
+    r"(?:^[ \t]{0,8}[-*+\u2022][ \t]{1,4}[*_`]{0,3}|[*_`]{1,3})"
+    r"(?:password|passwd|passcode|pwd|pw)[*_`]{0,3}[ \t]{1,4}"
+    r"(?P<dash>[-\u2013\u2014])(?=[ \t]{1,4}\S+[ \t]*$)",
+    re.IGNORECASE | re.MULTILINE,
+)
 # A random string under no name: a long run read as many short fragments, or a long unbroken word of
 # letters and digits. A run that carries a date stamp is a file, lane or image name.
 _LONG_RUN = re.compile(r"[A-Za-z0-9+/=_-]{24,}")
@@ -304,15 +319,6 @@ def _collect(text: str) -> list[tuple[int, int]]:
     for match in _USER_FLAG.finditer(text):
         if ":" in match.group(1):
             spans.append(_quoted_span(text, *match.span(1)))
-    for pattern in (_NAMED, _FLAG):
-        for match in pattern.finditer(text):
-            name = match.group("name")
-            short = _is_short_password_name(name)
-            if not (short or is_credential_field_name(name)):
-                continue
-            value = _VALUE.match(text, match.end())
-            if value is not None and not _is_no_login(match, value.group()):
-                spans.append(_quoted_span(text, *value.span()))
     for start, limit in _command_value_bounds(text):
         value = _VALUE.match(text, start)
         if value is None:
@@ -322,8 +328,33 @@ def _collect(text: str) -> list[tuple[int, int]]:
         if limit < end and not text[limit:end].strip(";&|"):
             end = limit
         spans.append(_quoted_span(text, start, end))
-    spans.extend(_said_spans(text))
+    spans.extend(_label_spans(text))
     return spans
+
+
+def _unstyled(text: str) -> str:
+    """``text`` with each style mark made spaces, so what is found still fits the text."""
+    chars = list(text)
+    for found in _DASH_LABEL.finditer(text):
+        chars[found.start("dash")] = ":"
+    return _STYLE_MARKS.sub(lambda m: " " * len(m[0]), "".join(chars))
+
+
+def _label_spans(text: str) -> list[tuple[int, int]]:
+    """Where a named field, a long flag or a sentence gives a password, styled label or not."""
+    spans: list[tuple[int, int]] = []
+    for view in dict.fromkeys((text, _unstyled(text))):
+        for pattern in (_NAMED, _FLAG):
+            for match in pattern.finditer(view):
+                name = match.group("name")
+                short = _is_short_password_name(name)
+                if not (short or is_credential_field_name(name)):
+                    continue
+                value = _VALUE.match(view, match.end())
+                if value is not None and not _is_no_login(match, value.group()):
+                    spans.append(_quoted_span(view, *value.span()))
+        spans.extend(_said_spans(view))
+    return [s for s in spans if not _ONLY_MARKS.fullmatch(text, *s)]
 
 
 def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:

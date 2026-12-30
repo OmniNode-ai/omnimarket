@@ -82,6 +82,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_concord_ledger_effect -q --no-cov --tb=line -k withholds_a_login
         cwd: .
+  - id: dod-omn28762-ac3-styled-label
+    description: >-
+      A password under a bold, code or list label is withheld, and the label stays as written.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_concord_ledger_effect -q --no-cov --tb=line -k withholds_a_login
+        cwd: .
   - id: dod-omn28762-ac4
     description: The check names what is missing.
     source: manual
