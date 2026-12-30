@@ -38,6 +38,9 @@ context:
   # with unknown usage adds nothing to the spent budget; a pass that ended before retesting loses the carried bodies;
   # two continuations of one run each get the whole remaining budget; no test fails when a repaired function stays
   # listed as kept.
+  # Read at e0f28c006fef5d0dc655b879642fdf5a22321235: AC23 is accepted below, and the AC18, AC19 and AC20 records
+  # stand. Follow-ups, not refusals: no test fails when a run command that has another run id and another contract
+  # is told the contract first; a stored run this code cannot read is told that reason and not its clashing ids.
   ac_binding_provenance:
     dod-omn28423-refusals-close:
       - label: AC3
@@ -206,6 +209,18 @@ context:
         proposed_by: "lane=q-rsd-looptwofix-1345"
         accepted_by: "lane=q-rsd-looplastreader-1735"
         accepted_at: "2026-12-29T18:51:37Z"
+    dod-omn28423-check-id:
+      - label: AC23
+        criterion_hash: "3336fc0e8710e3d44ad77b086417a3a2513e05a75797e477cf1ac45396ecfe10"
+        proposed_by: "lane=q-rsd-checkidbuild-2110"
+        accepted_by: "lane=q-rsd-checkidlast-0800"
+        accepted_at: "2026-12-30T08:20:52Z"
+    dod-omn28423-check-id-refusal-order:
+      - label: AC23
+        criterion_hash: "3336fc0e8710e3d44ad77b086417a3a2513e05a75797e477cf1ac45396ecfe10"
+        proposed_by: "lane=q-rsd-checkidtest-0640"
+        accepted_by: "lane=q-rsd-checkidlast-0800"
+        accepted_at: "2026-12-30T08:20:52Z"
 delivers: [AC18, AC19, AC20, AC23]
 is_seam_ticket: false
 interface_change: true
