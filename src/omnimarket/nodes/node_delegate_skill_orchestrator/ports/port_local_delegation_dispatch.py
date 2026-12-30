@@ -290,6 +290,9 @@ from omnimarket.models.delegation.delegation_attempt_lineage import (
 from omnimarket.models.delegation.delegation_caller_lane import (
     DELEGATION_CALLER_LANE_METADATA_KEY,
 )
+from omnimarket.models.delegation.delegation_failed_check_names import (
+    failed_check_names,
+)
 from omnimarket.models.delegation.delegation_lineage import LINEAGE_KEYS
 from omnimarket.models.delegation.delegation_ticket_id import (
     DELEGATION_TICKET_METADATA_KEY,
@@ -496,6 +499,9 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
     sibling_backend_available_in_tier,
     tier_for_backend,
     tier_max_retries,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
+    member_for_named_rung,
 )
 from omnimarket.nodes.node_delegation_shrink_retry_compute.handlers.handler_shrink_retry_policy import (
     next_best_configuration,
@@ -2129,13 +2135,13 @@ class LocalDelegationDispatchPort:
         # binding overlay, defaulting to the canonical local SQLite target when no
         # overlay is configured — byte-identical to the prior hardcoded default, so
         # golden replays are unaffected).
-        self._evidence_db: DatabaseAdapter
-        if evidence_db is not None:
-            self._evidence_db = evidence_db
-        elif evidence_db_path is not None:
-            self._evidence_db = SqliteDatabaseAdapter(evidence_db_path)
-        else:
-            self._evidence_db = resolve_local_delegation_evidence_db()
+        self._evidence_db: DatabaseAdapter = (
+            evidence_db
+            if evidence_db is not None
+            else SqliteDatabaseAdapter(evidence_db_path)
+            if evidence_db_path is not None
+            else resolve_local_delegation_evidence_db()
+        )
         self._effect_process_boundary = effect_process_boundary
         # OMN-19998: the folder the model may read, read-only; None offers no tools.
         self._file_tools_root = file_tools_root
@@ -2918,13 +2924,11 @@ class LocalDelegationDispatchPort:
             later = local_rungs[ids.index(failed.backend_id) + 1 :]
             if later:
                 return later[0]
-            if ladder_entry.backend_id in ids:
-                return None
             # OMN-22179: the ladder's entry rung is the customer's to run only
             # if it is not a platform-owned key. Falling through to one raised
             # the customer-key refusal over the declared local model's own
             # failure; the run ends on that failure instead.
-            if not customer_may_run_backend(
+            if ladder_entry.backend_id in ids or not customer_may_run_backend(
                 tenant_id=resolved_tenant_id,
                 backend=ladder_entry,
                 house_refs=shipped_house_credential_refs(),
@@ -3296,6 +3300,8 @@ class LocalDelegationDispatchPort:
         state_acceptance_directives = True
         # OMN-28277: set once, when the last rung spent its budget thinking.
         thinking_off = False
+        # OMN-15808: the checks the latest attempt the gate refused had failed.
+        refused_checks: tuple[str, ...] = ()
         while True:
             reached.add(identity(backend))
             attempt_temperature, attempt_max_tokens = temperature, max_tokens
@@ -3492,6 +3498,8 @@ class LocalDelegationDispatchPort:
                 if skip_rule == "earlier_answers":
                     sent = [a for a in attempts if "input_token_budget" not in a]
                     why = str(sent[-1]["error_message"] or why) if sent else why
+                if refused_checks:
+                    why = f"{why}; failed_checks={','.join(refused_checks)}"
                 _settle_final_rung_as_terminate(attempts)
                 run_steps.terminal(
                     succeeded=False,
@@ -4914,6 +4922,10 @@ class LocalDelegationDispatchPort:
 
             # --- Quality-gate FAIL: evaluate escalation (mirror bus loop) -------
             gate_failure_message = "; ".join(gate_result.failure_reasons)
+            refused_checks = failed_check_names(
+                rule_evaluations=gate_result.rule_evaluations,
+                failure_reasons=gate_result.failure_reasons,
+            )
             current_tier = attempt_tier
 
             # OMN-19016: a veto that is a deterministic function of the
@@ -4973,7 +4985,12 @@ class LocalDelegationDispatchPort:
                 and redraft_leaves_reserve()
                 # OMN-23329: a lead rung's miss is not redrafted on itself; the
                 # exclusion below moves the tier on to its next rung.
-                and backend.backend_id not in lead_backend_refs()
+                # OMN-15808: a pinned run has no next rung, so a lead rung the
+                # caller pinned keeps the tier's redraft budget.
+                and (
+                    backend.backend_id == pinned_backend_id
+                    or backend.backend_id not in lead_backend_refs()
+                )
                 else 0
             )
             quality_transition = self._decide_transition(
@@ -5561,7 +5578,16 @@ class LocalDelegationDispatchPort:
         if probe_walk is not None:
             return probe_walk.first()
         if backend_id is not None:
-            return resolve_delegation_backend(task_type, backend_id=backend_id)
+            # OMN-18925: a shared backend the run names is picked by load.
+            return resolve_delegation_backend(
+                task_type,
+                backend_id=member_for_named_rung(
+                    backend_id,
+                    task_type,
+                    spread_key,
+                    _ACTIVE_PROMPT.get(),
+                ),
+            )
         byok_routes = registered_byok_routes(quota_state=quota_state)
         byok_kwargs: _ByokRoutingKwargs = (
             {"byok_backends": byok_routes} if byok_routes else {}
@@ -7033,9 +7059,11 @@ class LocalDelegationDispatchPort:
         then refuses the code answer as INSUFFICIENT; with none named it is
         UNTESTED (OMN-17427).
         """
-        if named_tests is None or not resolve_task_class_execution_required(task_type):
-            return None
-        if not deliverable.strip():
+        if (
+            named_tests is None
+            or not resolve_task_class_execution_required(task_type)
+            or not deliverable.strip()
+        ):
             return None
         outcome = await asyncio.to_thread(
             self._named_test_runner,

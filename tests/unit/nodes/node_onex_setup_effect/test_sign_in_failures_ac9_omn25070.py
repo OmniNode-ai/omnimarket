@@ -45,7 +45,7 @@ from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session impo
 )
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import choose
-from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _Runner, _type
+from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _root, _Runner, _type
 
 pytestmark = pytest.mark.unit
 
@@ -370,6 +370,22 @@ class _RealLogout(_Runner):
 UNCONFIRMED = "the sign-in server did not confirm it"
 
 
+def _app(runner: _Runner) -> cli_tui.OnexTui:
+    """The TUI with a status that says who is signed in, as every read in onex does."""
+
+    async def status() -> cli_tui.ModelTuiStatus:
+        account = cli_tui.signed_in_account()
+        return cli_tui.ModelTuiStatus(
+            models=3,
+            delegation="hook",
+            hooks={"prompt_hook": "installed"},
+            signed_in=account is not None,
+            account=account,
+        )
+
+    return cli_tui.OnexTui(root=_root, runner=runner, load_status=status)
+
+
 def _shown(app: cli_tui.OnexTui) -> str:
     """The sign-in screen's own line when it is up, else the screen; on one line."""
     if isinstance(app.screen, cli_tui.SignInScreen):
@@ -391,7 +407,7 @@ async def test_a_logout_the_server_did_not_confirm_says_so(
 ) -> None:
     caplog.set_level(logging.DEBUG, logger=cli_tui.__name__)
     monkeypatch.setattr(cli_tui, "sign_in_required", lambda: gated)
-    app = sup.app(_RealLogout([]))
+    app = _app(_RealLogout([]))
     async with app.run_test(size=size) as pilot:
         await sup.settle(pilot)
         await _run_command(pilot, app, "/logout")
@@ -466,7 +482,9 @@ async def test_a_settings_read_that_works_starts_the_count_again(
     def view(environment: str | None, say: object) -> dict[str, object]:
         if not outcomes.pop(0):
             raise OSError("cannot read")
-        return {"environment": "dev", "environments": ["dev"]}
+        # The page names who is signed in, as in onex: both read one saved file.
+        account = cli_tui.signed_in_account()
+        return {"environment": "dev", "account": account, "environments": ["dev"]}
 
     monkeypatch.setattr(cli_tui, "settings_view", view)
     app = sup.app(_Runner([]))

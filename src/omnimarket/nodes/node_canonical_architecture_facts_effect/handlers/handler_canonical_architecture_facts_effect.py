@@ -20,6 +20,8 @@ from omnimarket.models.canonical_architecture.model_canonical_architecture_check
     ModelArchitectureCommit,
     ModelArchitectureFileChange,
     ModelCanonicalArchitectureCheckRequest,
+    ModelSharedHandlerRevision,
+    ModelSharedHandlers,
 )
 from omnimarket.nodes.node_canonical_architecture_facts_effect.models.model_canonical_architecture_facts import (
     ModelCanonicalArchitectureFactsRequest,
@@ -30,6 +32,7 @@ NODE_NAME = "node_canonical_architecture_facts_effect"
 CONTRACT = resources.files(f"omnimarket.nodes.{NODE_NAME}") / "contract.yaml"
 CONTRACT_IN_GIT = f"src/omnimarket/nodes/{NODE_NAME}/contract.yaml"
 LOG = logging.getLogger(__name__)
+SHARED_HANDLER = re.compile(r"src/([^/]+)/handlers/handler_[^/]+\.py")
 
 
 def git_bytes(
@@ -49,9 +52,19 @@ def git_bytes(
     return result.stdout
 
 
+def git_name(raw: bytes, kind: str) -> str:
+    """Reject ambiguous names before indexing them or sending line-based requests."""
+    if b"\n" in raw or b"\r" in raw or b"\0" in raw:
+        raise RuntimeError(f"invalid {kind}: line break or NUL in {raw!r}")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise RuntimeError(f"invalid UTF-8 in {kind}: {raw!r}") from exc
+
+
 def parse_raw_diff(raw: bytes) -> list[tuple[str, str, str, str]]:
     """Parse NUL-separated `git diff --raw -z -M` output into path and mode tuples."""
-    fields = raw.decode("utf-8", errors="replace").split("\0")
+    fields = raw.split(b"\0")
     results: list[tuple[str, str, str, str]] = []
     index = 0
     while index < len(fields):
@@ -59,7 +72,7 @@ def parse_raw_diff(raw: bytes) -> list[tuple[str, str, str, str]]:
         if not header:
             index += 1
             continue
-        parts = header.split()
+        parts = header.decode("ascii").split()
         if len(parts) < 3:
             index += 1
             continue
@@ -67,7 +80,8 @@ def parse_raw_diff(raw: bytes) -> list[tuple[str, str, str, str]]:
         new_mode = parts[1]
         status = parts[-1]
         if status.startswith(("R", "C")) and index + 2 < len(fields):
-            old_path, new_path = fields[index + 1], fields[index + 2]
+            old_path = git_name(fields[index + 1], "old path")
+            new_path = git_name(fields[index + 2], "new path")
             results.append(
                 (
                     "" if status.startswith("C") else old_path,
@@ -78,7 +92,7 @@ def parse_raw_diff(raw: bytes) -> list[tuple[str, str, str, str]]:
             )
             index += 3
         elif index + 1 < len(fields):
-            path = fields[index + 1]
+            path = git_name(fields[index + 1], "changed path")
             if status.startswith("D"):
                 results.append((path, "", old_mode, new_mode))
             elif status.startswith("A"):
@@ -91,9 +105,9 @@ def parse_raw_diff(raw: bytes) -> list[tuple[str, str, str, str]]:
     return results
 
 
-def parse_blobs(raw: bytes, names: Sequence[str]) -> dict[str, str | None]:
+def parse_blobs(raw: bytes, names: Sequence[str]) -> dict[str, bytes | None]:
     """Parse git cat-file --batch output for the requested names in order."""
-    result: dict[str, str | None] = {}
+    result: dict[str, bytes | None] = {}
     pos = 0
     for name in names:
         end = raw.find(b"\n", pos)
@@ -117,7 +131,7 @@ def parse_blobs(raw: bytes, names: Sequence[str]) -> dict[str, str | None]:
         if size < 0 or pos + size > len(raw):
             result[name] = None
             break
-        result[name] = raw[pos : pos + size].decode("utf-8", errors="replace")
+        result[name] = raw[pos : pos + size]
         pos += size
         if pos < len(raw) and raw[pos : pos + 1] == b"\n":
             pos += 1
@@ -144,16 +158,21 @@ def may_hold_code(path: str) -> bool:
 
 def link_target(path: str, target: str) -> str:
     """Return the repository path a symbolic link points to, or '' if it escapes."""
-    result = posixpath.normpath(posixpath.join(posixpath.dirname(path), target.strip()))
+    result = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
     if result == ".." or result.startswith("../") or result.startswith("/"):
         return ""
     return result
 
 
-def read_texts(
+def read_blobs(
     root: str, names: Sequence[str], timeout: float
-) -> dict[str, str | None]:
-    """Read git object texts by name."""
+) -> dict[str, bytes | None]:
+    """Read raw blobs, with exactly one object name per batch line."""
+    for name in names:
+        try:
+            git_name(name.encode("utf-8"), "object name")
+        except UnicodeEncodeError as exc:
+            raise RuntimeError(f"invalid UTF-8 in object name: {name!r}") from exc
     unique = list(dict.fromkeys(names))
     if not unique:
         return {}
@@ -161,11 +180,21 @@ def read_texts(
     return parse_blobs(git_bytes(root, ["cat-file", "--batch"], timeout, stdin), unique)
 
 
+def read_texts(
+    root: str, names: Sequence[str], timeout: float
+) -> dict[str, str | None]:
+    """Keep the existing decoding policy for ordinary source files."""
+    return {
+        name: blob.decode("utf-8", errors="replace") if blob is not None else None
+        for name, blob in read_blobs(root, names, timeout).items()
+    }
+
+
 def read_side(
     root: str, revision: str, files: Sequence[tuple[str, str]], timeout: float
 ) -> dict[str, str | None]:
     """Read file texts at a revision, resolving symbolic links."""
-    texts = read_texts(
+    blobs = read_blobs(
         root, [f"{revision}:{path}" for path, _ in files if path], timeout
     )
     result: dict[str, str | None] = {}
@@ -173,10 +202,14 @@ def read_side(
     for path, mode in files:
         if not path:
             continue
-        text = texts.get(f"{revision}:{path}")
-        result[path] = text
-        if mode == "120000" and text is not None:
-            links.append((path, link_target(path, text)))
+        blob = blobs.get(f"{revision}:{path}")
+        if mode == "120000" and blob is not None:
+            target = git_name(blob, f"link target of {path}")
+            links.append((path, link_target(path, target)))
+        else:
+            result[path] = (
+                blob.decode("utf-8", errors="replace") if blob is not None else None
+            )
     if links:
         targets = [target for _, target in links if target]
         target_texts = read_texts(
@@ -191,10 +224,58 @@ def read_side(
     return result
 
 
+def shared_revision(
+    root: str, revision: str, files: Sequence[tuple[str, str]], timeout: float
+) -> ModelSharedHandlerRevision:
+    """Read the regular node contracts for just the packages on this side."""
+    packages: set[str] = set()
+    regular: list[str] = []
+    for path, mode in files:
+        match = SHARED_HANDLER.fullmatch(path)
+        if match:
+            packages.add(match[1])
+            if mode in ("100644", "100755"):
+                regular.append(path)
+    objects: dict[str, str] = {}
+    if packages:
+        folders = [f"src/{package}/nodes/" for package in sorted(packages)]
+        listing = (
+            ["ls-tree", "-r", "-z", revision]
+            if revision
+            else ["ls-files", "--stage", "-z"]
+        )
+        raw = git_bytes(
+            root, ["--literal-pathspecs", *listing, "--", *folders], timeout
+        )
+        for row in raw.split(b"\0"):
+            if not row:
+                continue
+            meta, _, raw_path = row.partition(b"\t")
+            if not re.fullmatch(rb"src/[^/]+/nodes/[^/]+/contract\.yaml", raw_path):
+                continue
+            path = git_name(raw_path, "contract path")
+            # ls-tree emits mode/type/oid, ls-files emits mode/oid/stage.
+            file_mode, second, third = meta.split()
+            if file_mode not in (b"100644", b"100755"):
+                continue
+            if not revision and third != b"0":
+                continue
+            objects[path] = (third if revision else second).decode("ascii")
+    blobs = read_blobs(root, list(objects.values()), timeout)
+    contracts: dict[str, str | None] = {}
+    for path, oid in objects.items():
+        data = blobs.get(oid)
+        try:
+            contracts[path] = data.decode("utf-8") if data is not None else None
+        except UnicodeDecodeError:
+            contracts[path] = None
+    return ModelSharedHandlerRevision(contracts=contracts, regular=sorted(regular))
+
+
 def read_changes(
     root: str, merge_base: str, head: str, timeout: float
-) -> list[ModelArchitectureFileChange]:
-    """Read code-bearing file changes between merge_base and head."""
+) -> tuple[list[ModelArchitectureFileChange], ModelSharedHandlers | None]:
+    """Read the change and its optional shared handler evidence."""
     if head:
         raw = git_bytes(
             root,
@@ -218,9 +299,24 @@ def read_changes(
     head_files = [(new, new_mode) for _, new, _, new_mode in rows] + [
         (contract_path(new), "100644") for _, new, _, _ in rows
     ]
+    inventory = None
+    if any(
+        SHARED_HANDLER.fullmatch(path) for old, new, _, _ in rows for path in (old, new)
+    ):
+        inventory = ModelSharedHandlers(
+            base=shared_revision(
+                root,
+                merge_base,
+                [(old or new, mode) for old, new, mode, _ in rows],
+                timeout,
+            ),
+            head=shared_revision(
+                root, head, [(new or old, mode) for old, new, _, mode in rows], timeout
+            ),
+        )
     before = read_side(root, merge_base, base_files, timeout)
     after = read_side(root, head, head_files, timeout)
-    return [
+    changes = [
         ModelArchitectureFileChange(
             path=new or old,
             old_path=old if old and new and old != new else None,
@@ -231,6 +327,7 @@ def read_changes(
         )
         for old, new, _, _ in rows
     ]
+    return changes, inventory
 
 
 def base_modules(module: str, text: str) -> list[str]:
@@ -444,6 +541,7 @@ class HandlerCanonicalArchitectureFactsEffect:
         error = ""
         opened_at = ""
         modules: dict[str, str] = {}
+        inventory = None
         try:
             base_contract: str | None = None
             if request.since:
@@ -454,7 +552,9 @@ class HandlerCanonicalArchitectureFactsEffect:
                 merge_base = find_merge_base(
                     request.root, request.base, request.head, timeout
                 )
-                changes = read_changes(request.root, merge_base, request.head, timeout)
+                changes, inventory = read_changes(
+                    request.root, merge_base, request.head, timeout
+                )
                 opened_at = request.opened_at or change_opened_at(
                     request.root, merge_base, request.head, timeout
                 )
@@ -487,7 +587,10 @@ class HandlerCanonicalArchitectureFactsEffect:
                     modules=modules,
                     commits=commits,
                     opened_at=opened_at,
-                ).model_dump_json(),
+                    shared_handlers=inventory,
+                ).model_dump_json(
+                    exclude={"shared_handlers"} if inventory is None else set()
+                ),
                 encoding="utf-8",
             )
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:

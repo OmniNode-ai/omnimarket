@@ -101,13 +101,58 @@ for i in range({count}):
 """
 
 
-def test_test_run_gets_retention_none_and_count_zero(tmp_path: Path) -> None:
+def test_test_run_gets_retention_failed_and_count_one(tmp_path: Path) -> None:
     script = "import os\nprint(os.environ.get('PYTEST_ADDOPTS'))\nprint(os.environ['TMPDIR'])\n"
     receipt = _run(tmp_path, script, budget=None)
     assert receipt.exit_code == 0, receipt
-    assert "-o tmp_path_retention_policy=none" in receipt.output_tail
-    assert "-o tmp_path_retention_count=0" in receipt.output_tail
+    assert "-o tmp_path_retention_policy=failed" in receipt.output_tail
+    assert "-o tmp_path_retention_count=1" in receipt.output_tail
     assert str(tmp_path / "work" / "tmp") in receipt.output_tail
+
+
+# A suite run by the unit: its second test starts a pytest of its own, which
+# inherits the temp root and the options, and its third test needs tmp_path.
+_SUITE_WITH_A_NESTED_PYTEST = '''
+import pathlib, subprocess, sys
+
+suite = """
+import subprocess, sys
+
+PASSED = []
+
+def test_first(tmp_path):
+    PASSED.append(tmp_path)
+
+def test_second_starts_a_nested_pytest():
+    subprocess.run(
+        [sys.executable, "-m", "pytest", "test_nested.py", "-q", "-p", "no:cacheprovider"],
+        check=True,
+    )
+
+def test_third_uses_tmp_path(tmp_path):
+    assert not PASSED[0].exists(), "a passed test's folder is removed during the run"
+    (tmp_path / "x").write_text("x")
+"""
+pathlib.Path("pytest.ini").write_text("[pytest]\\n")
+pathlib.Path("test_suite.py").write_text(suite)
+pathlib.Path("test_nested.py").write_text("def test_inner(tmp_path):\\n    pass\\n")
+sys.exit(
+    subprocess.run(
+        [sys.executable, "-m", "pytest", "test_suite.py", "-q", "-p", "no:cacheprovider"]
+    ).returncode
+)
+'''
+
+
+def test_nested_pytest_does_not_remove_the_running_suites_temp_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Only the contract's options, not those of the run this test is part of.
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    receipt = _run(tmp_path, _SUITE_WITH_A_NESTED_PYTEST, budget=None, timeout=300)
+    assert receipt.exit_code == 0, receipt.output_tail
+    assert "3 passed" in receipt.output_tail
+    assert _leftovers(tmp_path) == []
 
 
 def test_pytest_temp_root_of_the_host_does_not_lead_copies_outside(

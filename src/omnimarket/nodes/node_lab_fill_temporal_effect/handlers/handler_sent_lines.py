@@ -830,6 +830,7 @@ class HandlerSentLines:
         runner_refused: Mapping[str, tuple[datetime, int, str]] | None = None,
         busy_tickets: Collection[str] = (),
         busy_prs: Collection[str] = (),
+        cap_refused: Collection[str] = (),
         draft_pr: DraftPrReader | None = None,
         places: ProtocolQueuePlaces,
         send_reader: SendReader,
@@ -846,7 +847,7 @@ class HandlerSentLines:
         second time, or a ``kind: analysis`` line the first time, is closed and ``on_queue_ended(lane, ticket, outcome)`` told once.
         ``no_host`` maps a lane to the reason of its newest ``status=no-host`` STATUS row: a never-started line refused after the
         maximum sends carries it, not the bare phrase. ``host_state`` maps a lane to the stamp and status of its newest exit-75 STATUS
-        row (``no-host`` among them); a never-started line with one newer than its send is reopened at once and never spends a send: the hosts failed,
+        row (``no-host`` among them) or of the host lane cap's refusal; a never-started line with one newer than its send is reopened at once and never spends a send: the hosts failed,
         not the line. From the ``bounds.max_host_state_ends``th in a row it waits ``bounds.host_state_delay_seconds`` first. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
         ``runner_refused`` maps a lane to the stamp, exit code and words of its runner's refusal on the host: the line, already answered placed, gets the
         verdict a refused placement gets. ``busy_tickets`` are the tickets a running lane holds: no line of one is leased,
@@ -969,6 +970,30 @@ class HandlerSentLines:
             if became == "refused":
                 gave_up.append(lane)
             elif became:
+                never_started.append(lane)
+                changed.append(lane)
+        # The lane cap refuses a start after its CLAIM was written, so a pass may settle the send as started before it
+        # reads the refusal. The refusal is a row later than the send that proves the start failed (OMN-26673).
+        for lane in sorted(cap_refused):
+            row = queue.row(lane) or {}
+            refused_at = (host_state or {}).get(lane)
+            if (
+                refused_at is None
+                or row.get("state") != queue.state_done
+                or row.get("start") != queue.start_started
+                or not row.get("started_at")
+                or refused_at[0] <= datetime.fromisoformat(str(row["started_at"]))
+                or str(row.get("reason", "")).startswith(
+                    (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
+                )
+            ):
+                continue
+            if queue.reopen(
+                lane,
+                f"host-state: {refused_at[1]}",
+                counted=False,
+                start_failed=True,
+            ):
                 never_started.append(lane)
                 changed.append(lane)
         # An end of this send takes the road of ends: a placed line whose lane crashed is opened again, never by judging.

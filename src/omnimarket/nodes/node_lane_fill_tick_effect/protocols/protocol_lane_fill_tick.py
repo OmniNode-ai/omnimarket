@@ -4,12 +4,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 from omnimarket.models.lane_settlement import (
     ModelLaneSettlement,
+)
+from omnimarket.models.model_lab_pool_place import (
+    ModelLabPoolPlaceRequest,
+    ModelPlacement,
 )
 from omnimarket.models.queue_backfill import (
     ModelQueueBackfillRequest,
@@ -76,6 +80,43 @@ class ProtocolLanePlanner(Protocol):
     """Leases this pass's lines: the room, the lanes read, and the placer's run id are already bound."""
 
     def __call__(self, room: int, lanes: ModelLaneRows, /) -> ModelLaneQueuePlan: ...
+
+
+class ProtocolHeldLineQueue(Protocol):
+    """What the plan step asks of the fill queue to read a waiting line and to keep it stored."""
+
+    def rows(self) -> dict[str, dict[str, Any]]: ...
+
+    def pending(
+        self, rows: Mapping[str, Mapping[str, Any]] | None = None
+    ) -> Sequence[str]: ...
+
+    def document(self, item: str) -> str | None: ...
+
+    def lease(self, item: str, placer: str) -> bool: ...
+
+    def release(
+        self,
+        item: str,
+        placer: str,
+        reason: str,
+        *,
+        delay_seconds: int,
+        counted: bool,
+    ) -> bool: ...
+
+
+class ProtocolPoolPlaceJudge(Protocol):
+    """The pool placement's admit or refuse per host, from the advertisements."""
+
+    def handle(self, request: ModelLabPoolPlaceRequest) -> ModelPlacement: ...
+
+
+class ProtocolBusLaneTable(Protocol):
+    """The part of the lab host table the plan step reads: the bus lane the capacity advertisements are on."""
+
+    @property
+    def bus_lane(self) -> str | None: ...
 
 
 class ProtocolLaneLauncher(Protocol):

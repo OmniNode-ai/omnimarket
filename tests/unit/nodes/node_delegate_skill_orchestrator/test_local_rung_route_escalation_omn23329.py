@@ -113,7 +113,9 @@ class _Effect:
         )
 
 
-def _dispatch(port: LocalDelegationDispatchPort) -> dict[str, object]:
+def _dispatch(
+    port: LocalDelegationDispatchPort, *, backend_id: str | None = None
+) -> dict[str, object]:
     return asyncio.run(
         port.dispatch(
             prompt="explain the tradeoff",
@@ -128,17 +130,21 @@ def _dispatch(port: LocalDelegationDispatchPort) -> dict[str, object]:
             quality_contract_mode="extend_task_class",
             acceptance_criteria=(),
             tenant_id=None,
+            backend_id=backend_id,
         )
     )
 
 
-def _run(tmp_path: Path, effect: _Effect) -> dict[str, object]:
+def _run(
+    tmp_path: Path, effect: _Effect, *, backend_id: str | None = None
+) -> dict[str, object]:
     return _dispatch(
         LocalDelegationDispatchPort(
             effect_handler=effect,
             evidence_db_path=tmp_path / "d.sqlite",
             effect_process_boundary=False,
-        )
+        ),
+        backend_id=backend_id,
     )
 
 

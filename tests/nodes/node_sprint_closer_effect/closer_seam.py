@@ -43,6 +43,8 @@ RECORDED = (
     / "recorded_wrong_closes.json"
 )
 OWNER = "Owner"
+# An owner list for a live run whose tickets are all to stay collaborators' tickets: a live run with no name is refused.
+UNASSIGNED_OWNER = "An owner no ticket is assigned to"
 
 
 class AllowingCloseout:
@@ -188,7 +190,6 @@ def run_closer(
     )
     plan = ModelSprintCloserPlan.model_validate(
         {
-            "project_id": "p",
             "owner_assignees": (OWNER,),
             "actor": "test (none)",
             "dry_run": False,

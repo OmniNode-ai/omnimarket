@@ -870,9 +870,17 @@ class HandlerFloorFillWorkQueue:
             return None
         return str(row.get("holder"))
 
-    def reopen(self, item: str, reason: str, *, counted: bool = True) -> bool:
+    def reopen(
+        self,
+        item: str,
+        reason: str,
+        *,
+        counted: bool = True,
+        start_failed: bool = False,
+    ) -> bool:
         """Put a placed ``item`` back on the queue: its lane never started. Adds one to its restarts, or, when
-        ``counted`` is false (the host refused the start), one to its host_state_ends instead."""
+        ``counted`` is false (the host refused the start), one to its host_state_ends instead. ``start_failed`` takes
+        back a send already stored as started: a row read later proves that it did not start."""
         row, version = self._lease_row(item)
         if row is None or row.get("state") != STATE_DONE:
             return False
@@ -881,6 +889,7 @@ class HandlerFloorFillWorkQueue:
             version,
             {
                 **{k: row[k] for k in _SEND_KEYS if k in row},
+                **({"start": START_FAILED} if start_failed else {}),
                 "attempts": int(row.get("attempts", 0)),
                 "restarts": int(row.get("restarts", 0)) + (1 if counted else 0),
                 "host_state_ends": int(row.get("host_state_ends", 0))
