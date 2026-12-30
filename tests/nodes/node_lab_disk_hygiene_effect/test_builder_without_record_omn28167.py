@@ -9,7 +9,6 @@ keeps the builder.
 
 from __future__ import annotations
 
-import re
 import subprocess
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -48,7 +47,8 @@ NO_RECORD = 'ERROR: no builder "{}" found\n'
 def _rendered(template: str, node: str) -> str:
     """The engine renders the handler's own template, so a wrong separator in it shows."""
     out = template.replace("{{.Created}}", OLD).replace("{{json .ExecIDs}}", "null")
-    return re.sub(r"\{\{range .*\{\{end\}\}", f"{node}_state", out) + "\n"
+    mount = '{{range .Mounts}}{{if eq .Destination "/var/lib/buildkit"}}{{.Name}}{{end}}{{end}}'
+    return out.replace(mount, f"{node}_state") + "\n"
 
 
 class Engine:
