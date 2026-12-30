@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.models.lane_settlement import ModelOpenClaim
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
@@ -23,11 +24,15 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fill
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_pr_holders import (
+    HandlerPrHolders,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     ModelResendRuling,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_pr_holders import (
     ModelPrHolder,
+    ModelPrHoldersRequest,
 )
 from tests.nodes.node_lab_fill_temporal_effect.test_lane_queue_fill import (
     _ledger_row,
@@ -387,3 +392,115 @@ def test_a_second_reader_in_flight_holds_the_next_one_and_no_writer(
             places=runtime_lane_queue_fill.HandlerQueuePlaces(),
         )
         assert plan.take == taken, name
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        pytest.param(
+            [_claim(cells=_CONTROLLER.replace("omnimarket#", "Org/OmniMarket#"))],
+            id="another-spelling",
+        ),
+        pytest.param(
+            [
+                _ledger_row(
+                    "TERMINAL",
+                    "landing-L71165",
+                    CLAIMED_AT - timedelta(minutes=5),
+                    "outcome=done",
+                ),
+                _claim(),
+            ],
+            id="claimed-again-after-it-ended",
+        ),
+    ],
+)
+def test_live_writer_holds_the_line_however_it_is_spelled_or_claimed(
+    tmp_path: Path, rows: list[dict[str, str]]
+) -> None:
+    assert _plan(tmp_path, rows, _line("q-next")).take == ()
+
+
+def test_a_claim_with_an_unreadable_stamp_still_holds() -> None:
+    held = HandlerPrHolders().handle(
+        ModelPrHoldersRequest(
+            starts=(CLAIMED_AT,),
+            digests={
+                CLAIMED_AT: {
+                    "claims": [["q-a", "unread", False, ["", "", "OMN-1", PR]]]
+                }
+            },
+            alive_since=CLAIMED_AT,
+        )
+    )
+    assert held.holders[PR].writers == ("q-a",)
+
+
+def test_only_a_running_lane_holds_a_ticket_and_only_ticket_cells_name_one() -> None:
+    claims = [
+        ModelOpenClaim(
+            lane=lane,
+            at=CLAIMED_AT,
+            host="h1",
+            run="r",
+            ticket=ticket,
+            pr="",
+        )
+        for lane, ticket in (("q-run", f"OMN-1,{PR}"), ("q-gone", "OMN-2"))
+    ]
+    places = runtime_lane_queue_fill.HandlerQueuePlaces()
+    assert places.running_holders(claims, {"q-run"}) == {"OMN-1": "q-run"}
+
+
+def test_live_writer_holds_the_line_of_its_ticket_in_the_queue_plan_verb(
+    tmp_path: Path,
+) -> None:
+    now = datetime.now(UTC)
+    store = InMemoryFloorStateStore()
+    queue = _queue(store, _line("q-next", pr="-"), now=now)
+    queue.put_document(
+        runtime_lane_queue_fill.SETTINGS_KEY,
+        lane_queue.ModelLaneQueueSettings(
+            max_running_lanes=6,
+            runner="/runner.py",
+            place_flags=("--parent", "p"),
+            secret_folder="/folder",
+            secret_names=(),
+        ).model_dump_json(),
+    )
+    cells = "ticket=OMN-26961 | host=h1 | run=rlane-q-other-1"
+    config = _rows_config(tmp_path)
+    row = _claim(
+        "q-other",
+        f"{cells} | {config['remote_lane_cell']}h1",
+        at=now - timedelta(minutes=6),
+    )
+    environ = {
+        str(config["command_env"]): _reader(tmp_path, [row], truncated=False),
+        runtime_lane_queue_fill.ENV_STEP_KEY: "run-1/plan",
+    }
+    output = io.StringIO()
+    with redirect_stdout(output):
+        assert (
+            _run(["queue-plan", "--registry-root", str(tmp_path)], store, environ) == 0
+        )
+    assert (
+        lane_queue.ModelLaneQueuePlan.model_validate_json(output.getvalue()).take == ()
+    )
+
+
+def test_an_ended_claim_is_neither_open_nor_read_as_a_crash(tmp_path: Path) -> None:
+    marker = _rows_config(tmp_path)["remote_lane_cell"]
+    claim = _claim("q-a", f"ticket=OMN-1 | host=h1 | run=r1 | {marker}h1")
+    ended = _ledger_row(
+        "TERMINAL", "q-a", CLAIMED_AT + timedelta(minutes=1), "outcome=done"
+    )
+    for name in ("open", "ended"):
+        (tmp_path / name).mkdir()
+    queue = _queue(InMemoryFloorStateStore())
+    running = _lanes(tmp_path / "open", queue, [claim])
+    assert [each.lane for each in running.open_claims] == ["q-a"]
+    queue = _queue(InMemoryFloorStateStore())
+    lanes = _lanes(tmp_path / "ended", queue, [claim, ended])
+    assert lanes.open_claims == ()
+    assert lanes.crashed == frozenset()
