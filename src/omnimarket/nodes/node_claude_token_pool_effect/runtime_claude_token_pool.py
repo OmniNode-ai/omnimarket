@@ -27,7 +27,9 @@ Usage, on the lab host whose pool it is:
         label goes to stderr, never the value.
     python -m omnimarket.nodes.node_claude_token_pool_effect reorder --labels <a>,<b>,...
         draws these labels first, in this order, then every other token as it stands
-    python -m omnimarket.nodes.node_claude_token_pool_effect status [--json] [--labels]
+    python -m omnimarket.nodes.node_claude_token_pool_effect status [--json] [--labels] [--usage]
+    python -m omnimarket.nodes.node_claude_token_pool_effect record-usage --label L
+        --window seven_day|five_hour [--utilization 0..1] [--resets-at EPOCH]
         --labels prints one line naming every account label with its limit state, the reset it reads and the
         hosts whose login is on it (read from the marks source and the login board each tick fills)
     python -m omnimarket.nodes.node_claude_token_pool_effect tick --host <name> [--dry-run]
@@ -111,6 +113,9 @@ from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_claude_toke
     HandlerClaudeTokenAssign,
     HandlerClaudeTokenRotation,
 )
+from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_command_line import (
+    HandlerPoolCommandLine,
+)
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_steering import (
     HandlerPoolSteering,
 )
@@ -122,6 +127,9 @@ from omnimarket.nodes.node_claude_token_pool_effect.handlers.schedule import (
 from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool import (
     ModelClaudeTokenPoolRequest,
     ModelPoolLabelLanes,
+)
+from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool_command_line import (
+    ModelPoolCommandLineRequest,
 )
 from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool_status_view import (
     ModelPoolHostLogin,
@@ -146,132 +154,6 @@ EXIT_REFUSED = 2
 EXIT_EMPTY = 3
 EXIT_ALL_LIMITED = 4
 EXIT_START_REFUSED = 5
-
-
-_ACTOR_HELP = (
-    "who asked for this change, written on its mark event; left out, the variable the overlay's mark_events.actor_env "
-    "names says, and without one the event reads unattributed"
-)
-
-
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="node_claude_token_pool_effect")
-    verbs = parser.add_subparsers(dest="verb", required=True)
-    add = verbs.add_parser(
-        "add", help="store a token from `claude setup-token` output read on stdin"
-    )
-    add.add_argument("--label", required=True, help="the account the token belongs to")
-    add.add_argument(
-        "--force", action="store_true", help="replace the token stored under this label"
-    )
-    resolve = verbs.add_parser(
-        "resolve", help="write the first unlimited token to stdout (never a terminal)"
-    )
-    resolve.add_argument(
-        "--drain-labels",
-        default="",
-        help="comma-separated labels a new lane start stays off while another is usable",
-    )
-    resolve.add_argument(
-        "--lanes",
-        default=None,
-        help="the lanes running under each label, as <label>=<n>,...; empty means none are running",
-    )
-    export = verbs.add_parser(
-        "export",
-        help="write the stored token of --label to stdout, for a pipe into the secret store (never a terminal)",
-    )
-    export.add_argument("--label", required=True)
-    export.add_argument(
-        "--name",
-        default=None,
-        help="write NAME=value instead of the bare value, the dotenv line the secret seed node reads from stdin",
-    )
-    mark = verbs.add_parser(
-        "mark-limited", help="the account behind --label hit its usage limit"
-    )
-    mark.add_argument("--label", required=True)
-    mark.add_argument("--actor", default=None, help=_ACTOR_HELP)
-    mark.add_argument("--seconds", required=True, type=float)
-    mark.add_argument(
-        "--exact",
-        action="store_true",
-        help="--seconds is the reset the limit notice itself names: it replaces the label's stamp, even an earlier one",
-    )
-    revoke = verbs.add_parser(
-        "mark-revoked",
-        help="the OAuth token behind --label was revoked; skip it until re-added",
-    )
-    revoke.add_argument("--label", required=True)
-    revoke.add_argument("--actor", default=None, help=_ACTOR_HELP)
-    revoke.add_argument(
-        "--evidence-stdin",
-        action="store_true",
-        help=(
-            "the failing engine's closing output is read on stdin; the pool decides "
-            "whether the mark is a real revoke or a 403 challenge page"
-        ),
-    )
-    order = verbs.add_parser(
-        "reorder", help="draw --labels first, in order, then every other token"
-    )
-    order.add_argument("--labels", required=True, help="comma-separated labels")
-    verbs.add_parser(
-        "release",
-        help="drop the pin an assign or the spread rule set, so the tick's draw order stands",
-    )
-    tick = verbs.add_parser(
-        "tick",
-        help="re-sync marks, spread the draw order, swap a limited or revoked login",
-    )
-    tick.add_argument("--host", required=True, help="this host's name in the overlay")
-    tick.add_argument("--dry-run", action="store_true")
-    assign = verbs.add_parser(
-        "assign", help="install the pool token named --label on this host's login"
-    )
-    assign.add_argument("--host", required=True, help="this host's name in the overlay")
-    assign.add_argument(
-        "--label", required=True, help="the account to put on this host"
-    )
-    assign.add_argument("--dry-run", action="store_true")
-    login = verbs.add_parser(
-        "login", help="name the pool token whose fingerprint equals this host's login"
-    )
-    login.add_argument("--host", required=True, help="this host's name in the overlay")
-    login.add_argument(
-        "--record",
-        action="store_true",
-        help="also count the use of that token in the pool",
-    )
-    status = verbs.add_parser(
-        "status",
-        help=(
-            "print the pool status line; on a host the overlay does not declare it reads the marks from the "
-            "overlay's marks source, or says plainly it reads an unsynced local copy and names no limited or "
-            "revoked label"
-        ),
-    )
-    status.add_argument(
-        "--json", action="store_true", help="the whole result as JSON (no token)"
-    )
-    status.add_argument(
-        "--labels",
-        dest="show_labels",
-        action="store_true",
-        help=(
-            "print the one line naming every account label with its limit state, the reset it reads and the "
-            "hosts whose login is on it, and rewrite the labels mirror from that fresh read"
-        ),
-    )
-    status.add_argument(
-        "--entries",
-        action="store_true",
-        help=(
-            "print this host's own pool entries (labels, fingerprints, marks) as the pool "
-            "holds them, with no marks-source view; with --json the whole pool result"
-        ),
-    )
-    return parser
 
 
 def _pasted() -> str:
@@ -739,7 +621,9 @@ def main(
         except (NodeOverlayError, ValidationError, ValueError, OSError) as exc:
             sys.stderr.write(f"INDETERMINATE: {type(exc).__name__}: {exc}\n")
             return EXIT_EMPTY
-    args = _parser().parse_args(arguments)
+    command_line = HandlerPoolCommandLine()
+    parsed = command_line.handle(ModelPoolCommandLineRequest(argv=tuple(arguments)))
+    args = argparse.Namespace(**parsed.values)
     if args.verb == "tick":
         try:
             return _tick(args)
@@ -758,7 +642,12 @@ def main(
         except (NodeOverlayError, ValidationError, ValueError, OSError) as exc:
             sys.stderr.write(f"INDETERMINATE: {type(exc).__name__}: {exc}\n")
             return EXIT_EMPTY
-    if args.verb == "status" and handler is None and not args.entries:
+    if (
+        args.verb == "status"
+        and handler is None
+        and not args.entries
+        and not args.usage
+    ):
         # A caller that hands in its own pool (a test, an embedding process) asked that pool, so the plain read below answers it.
         try:
             return _status(args)
@@ -806,6 +695,11 @@ def main(
             ),
             lane_counts=parse_lane_counts(getattr(args, "lanes", None)),
             actor=getattr(args, "actor", None),
+            window=getattr(args, "window", None),
+            utilization=getattr(args, "utilization", None),
+            resets_at=datetime.fromtimestamp(args.resets_at, UTC)
+            if getattr(args, "resets_at", None)
+            else None,
         )
         if handler is None and args.verb == "resolve":
             cap, cap_read = read_lane_cap()
@@ -852,6 +746,8 @@ def main(
         )
     if getattr(args, "json", False):
         sys.stdout.write(result.model_dump_json(indent=2) + "\n")
+    elif getattr(args, "usage", False):
+        sys.stdout.write("".join(f"{line}\n" for line in result.usage_lines))
     else:
         sys.stdout.write(result.status_line + "\n")
     if result.alert:

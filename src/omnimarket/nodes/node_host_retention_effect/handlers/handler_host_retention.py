@@ -80,6 +80,7 @@ from omnimarket.nodes.node_host_retention_effect.models.model_host_retention imp
     ModelTrimRule,
     ModelUvBucketBound,
     ModelUvCache,
+    ModelUvCacheCap,
     ModelUvFreeDiskRule,
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention_settings import (
@@ -1070,6 +1071,35 @@ def _runner_group(
     _wait_for_gaps(group, pending, bounds, ports, out)
 
 
+def _present_buckets[Rule: (ModelUvCacheCap, ModelUvFreeDiskRule)](
+    cache_path: str, rule: Rule, out: _Pass
+) -> Rule:
+    """``rule`` over the bucket folders that exist; a missing one has no entry and is reported absent.
+
+    Only a folder that does not exist is left out: one that cannot be read stays in the rule, so the scan records its error.
+    """
+    present: list[str] = []
+    for bucket in rule.buckets:
+        bucket_dir = str(Path(cache_path) / bucket)
+        try:
+            os.lstat(bucket_dir)
+        except FileNotFoundError:
+            out.absent.append(bucket_dir)
+            continue
+        except OSError:
+            pass
+        present.append(bucket)
+    return rule.model_copy(update={"buckets": tuple(present)})
+
+
+def _scannable(cache: ModelUvCache, out: _Pass) -> ModelUvCache:
+    """``cache`` with its cap rule over the bucket folders that exist at the time of the scan."""
+    if cache.cap is None:
+        return cache
+    cap = _present_buckets(cache.path, cache.cap, out)
+    return cache.model_copy(update={"cap": cap})
+
+
 def _uv_cache_free_disk(
     cache: ModelUvCache,
     rule: ModelUvFreeDiskRule,
@@ -1093,7 +1123,7 @@ def _uv_cache_free_disk(
     out.under_bar = out.under_bar or not dry_run
     evict_for_free_disk(
         cache,
-        rule,
+        _present_buckets(cache.path, rule, out),
         free_bytes=free,
         now=now,
         dry_run=dry_run,
@@ -1158,7 +1188,7 @@ def _uv_cache(
     if dry_run:
         # The prune never ran, so the cap pass measures with the size read before it.
         evict_over_cap(
-            cache,
+            _scannable(cache, out),
             size_after=size,
             now=now,
             dry_run=True,
@@ -1189,7 +1219,7 @@ def _uv_cache(
     else:
         out.done(UV_CACHE, max(0, size - after))
     evict_over_cap(
-        cache,
+        _scannable(cache, out),
         size_after=after,
         now=now,
         dry_run=False,

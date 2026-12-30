@@ -55,6 +55,14 @@ handler_routing:
         name: ModelPrMergedEvent
         module: omnimarket.events.github
 
+# OMN-25856: the seconds one check command may run, in every run, are check_timeout_s of
+# the settings store record dod_verify_check_limits. With no record the value the store
+# replaces stands. The dispatch budget still clamps each check.
+check_ceiling:
+  handler:
+    module: omnimarket.nodes.node_dod_verify.handlers.handler_check_ceiling
+    class: HandlerCheckCeiling
+
 # OMN-28460: a command check that needs one of these programs on a host that has
 # none is recorded as not run (cause tool_not_available), not failed. The names are
 # the external programs seen as the first word of a command check in the
@@ -84,6 +92,12 @@ missing_tool:
     - trivy
     - uv
     - uvx
+
+# OMN-21217: a command check that exits with this code says no database could be
+# had for it. It is recorded as not run (cause database_not_available), never
+# passed and never failed. The database checks themselves start a throwaway one.
+database_not_available:
+  exit_code: 86
 
 # OMN-28460: an item recorded tool_not_available is sent, as a lab work unit of
 # node_lab_work_unit_effect, to a pool host that has the tool; only the receipt
@@ -284,6 +298,13 @@ secrets:
   LINEAR_API_KEY:
     description: "Linear API key the rebind-criteria CLI mode reads a ticket body with; resolved from the lab key store, never a repository secret."
     required: false
+
+# OMN-27905: the covered-verdict window this node reads through ModelDodVerifyCoveredSettings.
+env_dependencies:
+  DOD_VERIFY_COVERED_WINDOW_S:
+    required: false
+    default: ""
+    description: "Seconds a kept verdict answers repeat dod-verify-start records of the same ticket. Empty, not a number or not above zero means no window, and every record verifies. The value comes from the runtime's settings; no number is set here."
 
 event_bus:
   subscribe_topics:

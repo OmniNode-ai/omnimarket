@@ -187,6 +187,8 @@ def test_a_node_with_no_declared_broker_is_a_typed_refusal(
         "ONEX_SKILL_OVERLAY_ROOTS",
     ):
         monkeypatch.delenv(name, raising=False)
+    # A test run declares a spool folder of its own, or the emit handler refuses.
+    monkeypatch.setenv("ONEX_EMIT_EFFECT_SPOOL_DIR", str(tmp_path / "spool"))
     install_broker_overlays(
         tmp_path, monkeypatch, None, nodes=("node_agent_message_effect",)
     )

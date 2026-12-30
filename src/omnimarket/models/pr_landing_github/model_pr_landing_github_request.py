@@ -59,6 +59,9 @@ from omnimarket.github_landing.model_github_http_exchange import (
 from omnimarket.models.pr_landing_github.landing_job_requests import (
     rerun_job_request,
 )
+from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
+    ModelPrLandingGoalBinding,
+)
 
 _REPO_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$")
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -160,6 +163,12 @@ class ModelPrLandingGithubRequest(BaseModel):
         gt=0,
         description="rerun_cancelled_job and rerun_summary_job only: the job to re-run.",
     )
+    goal_binding: ModelPrLandingGoalBinding | None = Field(
+        default=None,
+        # Left out, not written as null: a reader from before refuses the field.
+        exclude_if=lambda value: value is None,
+        description="The goal judgment this command was made from; absent is unbound.",
+    )
 
     @field_validator("repository")
     @classmethod
@@ -184,6 +193,12 @@ class ModelPrLandingGithubRequest(BaseModel):
         ):
             raise ValueError(f"{op.value} requires head_sha")
         self._ghops_fields_fit(op)
+        if (binding := self.goal_binding) is not None and (
+            binding.repository,
+            binding.pr_number,
+            binding.head_sha,
+        ) != (self.repository, self.pr_number, self.head_sha):
+            raise ValueError("goal_binding names another subject than the command")
         if op is EnumPrLandingGithubOperation.RERUN_CHECK_COPY:
             if len(self.run_ids) != 1 or self.run_ids[0] <= 0:
                 raise ValueError("rerun_check_copy requires exactly one run id")

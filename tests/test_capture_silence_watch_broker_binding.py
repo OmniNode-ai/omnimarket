@@ -32,10 +32,12 @@ from omnimarket.nodes.node_capture_silence_watch_effect.handlers.handler_capture
 )
 from omnimarket.nodes.node_capture_silence_watch_effect.models import (
     ModelActorNewest,
+    ModelCaptureNamedObservation,
     ModelCaptureObservation,
     ModelCaptureSource,
     ModelCaptureWatchEvaluation,
 )
+from tests.nodes.node_capture_silence_watch_effect.support import use_expected_list
 
 pytestmark = pytest.mark.unit
 NODES = Path(__file__).resolve().parents[1] / "src/omnimarket/nodes"
@@ -65,6 +67,14 @@ class _SilentActorReader:
             ),
         )
 
+    def read_named(
+        self, source: ModelCaptureSource, *, names: tuple[str, ...]
+    ) -> ModelCaptureNamedObservation:
+        seen = self.read(source, active_since=NOW).actors
+        return ModelCaptureNamedObservation(
+            answered=names, rows=tuple(a for a in seen if a.actor in names)
+        )
+
 
 class _FakeProducer:
     instances: list[_FakeProducer] = []
@@ -83,6 +93,11 @@ class _FakeProducer:
 
     async def stop(self) -> None:
         self.stopped = True
+
+
+@pytest.fixture
+def _expected_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_expected_list(monkeypatch, "principal-a")
 
 
 @pytest.fixture(autouse=True)
@@ -160,6 +175,7 @@ def test_no_declared_broker_ends_exit_3_with_every_alarm_unpublished(
     assert captured.err == ""
 
 
+@pytest.mark.usefixtures("_expected_list")
 def test_dry_run_never_resolves_a_broker(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

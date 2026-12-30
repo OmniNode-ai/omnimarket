@@ -662,6 +662,20 @@ state_machine:
       from_state: NEEDS_AGENT
       to_state: NEEDS_AGENT
       trigger: completion_bound_expired
+# OMN-28612: the goal judgment a command and its flight were made from. The
+# readers accept it; it is written only while the stored setting below is true.
+# Unset, unreadable or false leaves the field out. This contract names the
+# setting and holds no value.
+# Way back: once a binding was written, the version before this one must not run
+# again until every row and delivery that carries one is worked off or
+# reconciled, because its readers refuse the field. Switching the setting off
+# only stops new bindings.
+landing_goal_binding:
+  setting:
+    overlay_id: node_pr_landing_orchestrator_goal_binding
+    key: write_goal_binding
+    type: boolean
+    meaning: "Whether a winning arm or enqueue dispatch writes its goal binding."
 # OMN-20866: the orchestrator's operator config, read by the handler at start
 # (orchestration/contract_config.py). The canary is omnimarket:
 #   * reads are always sent. The arm is sent only where a lane's overlay binds
@@ -775,6 +789,15 @@ published_events:
   - event_type: "PrLandingConflictCommand"
     topic: onex.cmd.omnimarket.pr-lifecycle-fix-start.v1
     description: "One conflict request per (PR, head, base head) for a PR GitHub reports armed and dirty; dry_run with update_branch (OMN-20750)."
+# OMN-28612: the node's second handler. It routes nothing: a dispatch of the
+# workflow handler asks it for its binding in process.
+secondary_handlers:
+  goal_binding:
+    handler:
+      name: HandlerPrLandingGoalBinding
+      module: omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding
+    input_model: omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_goal_binding_dispatch.ModelPrLandingGoalBindingRequest
+    output_model: omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_goal_binding_dispatch.ModelPrLandingGoalBindingResult
 handler_routing:
   routing_strategy: "payload_type_match"
   handlers:

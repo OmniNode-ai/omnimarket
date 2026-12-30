@@ -59,6 +59,7 @@ from omnimarket.handlers.provider_no_retry_marker import (
 )
 from omnimarket.handlers.provider_refusal_classification import (
     CLASS_OF_REFUSAL,
+    REFUSED_KEY_IN_A_200,
     describe_provider_refusal,
     provider_refusal_kind,
     says_too_long,
@@ -71,8 +72,6 @@ from omnimarket.handlers.provider_secret_scrubbing import (
 
 #: Tokens in the vendor's ``code`` / ``error_type`` that name a throttle.
 _RATE_LIMIT_TOKENS: frozenset[str] = frozenset({"rate", "throttl", "quota"})
-#: Tokens that name a credential problem rather than an availability one.
-_AUTH_TOKENS: frozenset[str] = frozenset({"auth", "unauthorized", "forbidden", "key"})
 
 
 #: How every 200-delivered provider error message opens (see ``as_error_message``).
@@ -94,22 +93,22 @@ class ModelProviderResponseError(BaseModel):
     code: int | None = None
     error_type: str | None = None
 
-    def as_error_message(self) -> str:
+    def as_error_message(self, secrets: tuple[str, ...] = ()) -> str:
         """Compose the error text the delegation paths raise and classify.
 
-        The prefix names the shape explicitly, because "the provider failed"
-        and "the model answered with nothing" are different facts and a reader
-        of a terminal record must be able to tell which one happened. The
-        vendor's own words follow verbatim so the record is not a paraphrase.
+        The prefix says that the provider failed: that is not the same as "the model
+        answered with nothing", and a reader of a terminal record must see which. The
+        vendor's own words follow, without ``secrets``, the keys that were sent. Those
+        are cut out before the known key forms, never out of our own words (OMN-28736).
         """
         detail: list[str] = []
         if self.code is not None:
-            detail.append(f"provider code {self.code}")
+            detail.append(f"provider code {scrub_secrets(str(self.code), secrets)}")
         if self.error_type:
-            detail.append(f"error_type={self.error_type}")
+            detail.append(f"error_type={scrub_secrets(self.error_type, secrets)}")
         detail.append(f"failure_class={self.failure_class.value}")
-        suffix = f" ({', '.join(detail)})"
-        return f"{IN_BODY_ERROR_MESSAGE_PREFIX}: {scrub_secrets(self.message)}{suffix}"
+        said = scrub_secrets(self.message, secrets)
+        return f"{IN_BODY_ERROR_MESSAGE_PREFIX}: {said} ({', '.join(detail)})"
 
     @property
     def failure_class(self) -> EnumDelegationFailureClass:
@@ -121,23 +120,24 @@ class ModelProviderResponseError(BaseModel):
         bucket as a parse failure and lose that.
         """
         haystack = f"{self.error_type or ''} {self.message}".lower()
-        by_status = failure_class_for_status(self.code)
+        by_status = failure_class_for_status(self.code, self.message)
         if by_status is not None:
             return by_status
         if says_too_long(self.message):
             return EnumDelegationFailureClass.CONTEXT_TOO_LARGE
         # An upstream server failure remains retryable even when the vendor's
-        # sentence mentions its key, authorization or quota service (OMN-18265).
-        if self.code is not None and 500 <= self.code < 600:
+        # sentence mentions its key, authorization or quota service (OMN-18265). So does
+        # a refused request: with a status, no word beside it says more (OMN-28736).
+        if self.code is not None and 400 <= self.code < 600:
             return EnumDelegationFailureClass.MODEL_UNAVAILABLE
         # The provider can declare an upstream outage without a numeric code.
         # Its error type outranks incidental key/quota words in the message.
         if self.error_type == "provider_unavailable":
             return EnumDelegationFailureClass.MODEL_UNAVAILABLE
+        if REFUSED_KEY_IN_A_200.search(haystack):
+            return EnumDelegationFailureClass.PROVIDER_AUTH_FAILED
         if any(token in haystack for token in _RATE_LIMIT_TOKENS):
             return EnumDelegationFailureClass.RATE_LIMITED
-        if any(token in haystack for token in _AUTH_TOKENS):
-            return EnumDelegationFailureClass.PROVIDER_AUTH_FAILED
         return EnumDelegationFailureClass.MODEL_UNAVAILABLE
 
 
@@ -188,8 +188,8 @@ def failure_class_for_status(
       for billing words: Google's free-tier daily cap says "check your plan and
       billing details" on a 429, and that is a throttle with a reset, owned by
       the quota policy (OMN-16891).
-    * 404: ``PROVIDER_MODEL_NOT_FOUND``. Google answers a model a key may not
-      use ("no longer available to new users") with 404 NOT_FOUND.
+    * 404, or a 400, 401, 403 or 429 that says this key may not use this model
+      (OMN-28736): ``PROVIDER_MODEL_NOT_FOUND``. Google sends 404 NOT_FOUND.
     * 400 whose text says the API key is not valid: ``PROVIDER_AUTH_FAILED``.
       Google answers a bad key with 400 INVALID_ARGUMENT, not 401.
     * 413, or a refusal that says the task is longer than the model takes:
@@ -246,9 +246,7 @@ def provider_error_from_body(
     # A provider may send the code as a string; a non-numeric one is dropped
     # rather than coerced, because a wrong number is worse than no number.
     code: int | None = None
-    if isinstance(code_raw, bool):
-        code = None
-    elif isinstance(code_raw, int):
+    if type(code_raw) is int:  # not a bool, which is an int too
         code = code_raw
     elif isinstance(code_raw, str) and code_raw.strip().isdigit():
         code = int(code_raw.strip())

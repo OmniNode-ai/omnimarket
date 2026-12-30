@@ -6,8 +6,9 @@ title: "One slow ticket no longer holds up the ticket closer's run"
 summary: >-
   The sprint closer workflow reads tickets in places that each take the next ticket when free. A ticket read sends a
   heartbeat, so a read cut by an ended worker starts again, and a read past its own time limit is not read again in
-  that run. The scheduled runs named by the fourth criterion are not read here.
-delivers: [AC1, AC2, AC3, AC5]
+  that run. A dry run keeps its own reading order and list of unread tickets. The scheduled runs named by the fourth
+  criterion are not read here.
+delivers: [AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -43,6 +44,12 @@ context:
         proposed_by: lane=q-closerslotsreader-1335
         accepted_by: lane=closeraccept-1735
         accepted_at: '2026-12-26T18:31:30Z'
+    dod-omn28510-dry-run-order:
+      - label: AC6
+        criterion_hash: b5a40d97596ea03dad22db8a38b1dd4a75e1172686af9682c1041c5e39a10980
+        proposed_by: lane=q-closerdrytests-1705
+        accepted_by: lane=q-closerdryreader3-0720
+        accepted_at: '2026-12-30T08:23:00Z'
 requirements:
   - id: req-omn28510-closer-places
     statement: A scheduled run loses no time to one slow ticket and little time to a worker restart.
@@ -55,6 +62,8 @@ requirements:
         statement: "AC3: a run in progress when the worker changes to this version ends well, and a ticket that was not reached is still read first by the next run -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect/test_ticket_slots.py -q -k running_workflow_survives_the_change` fails at the merge base"
       - id: AC5
         statement: "AC5: isolated: a sleep of another live thread is not read as the closer's wait in its clock test -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_unrun_retry.py -q -k another_threads_sleep` fails with the stand-in clock given to the whole process"
+      - id: AC6
+        statement: "AC6: a scheduled dry run of the closer goes on in its own reading order and never changes the live runs' order or their list of unread tickets, also when it reads or refuses a ticket again -- falsifier: `uv run pytest tests/nodes/node_sprint_closer_effect/test_unread_ticket_is_read_again.py -q -k dry_run_keeps_its_own_order` fails at the merge base"
 evidence_requirements:
   - kind: tests
     description: Run the closer's place and heartbeat tests.
@@ -125,4 +134,22 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_unrun_retry.py -q --no-cov -n 0 -p no:randomly -k another_threads_sleep
+        cwd: .
+  - id: dod-omn28510-dry-run-order
+    description: A dry run goes on in its own reading order and leaves the live order and unread list as they were.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_unread_ticket_is_read_again.py -q --no-cov -n 0 -p no:randomly -k dry_run_keeps_its_own_order
+        cwd: .
+  - id: dod-omn28510-deploy-dry-order
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      dry run's own unread file name.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/sprint_closer_sources.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'DRY_UNREAD_FILE = ' > /dev/null"
         cwd: .

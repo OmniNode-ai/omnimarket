@@ -44,6 +44,7 @@ from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.function_generation import (
     TYPE_CHECK,
     EnumCheckFailure,
+    ModelCaseObservation,
     ModelCheckResult,
     ModelTestRunCompleted,
     ModelTestRunRequest,
@@ -133,7 +134,7 @@ def _errors_of(source: str, limit_seconds: int) -> str:
             f"mypy exit {done.returncode} without a verdict: "
             f"{(done.stdout + done.stderr).strip()[-300:]}"
         )
-    return "\n".join(found[:5])
+    return "\n".join(found)
 
 
 def _module_files(name: str) -> list[Path]:
@@ -155,9 +156,9 @@ def _module_files(name: str) -> list[Path]:
     return [origin] if origin.is_file() else []
 
 
-def _revisions(source: str) -> str:
-    """One digest over every module the source imports."""
-    names: set[str] = set()
+def _revisions(source: str, defining: tuple[str, ...] = ()) -> str:
+    """Pin the same files before and after a reachable type is imported."""
+    names = set(defining)
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom) and node.module:
             names.add(node.module)
@@ -172,7 +173,9 @@ def _revisions(source: str) -> str:
     return digest.hexdigest()
 
 
-def check_types(sources: tuple[str, ...], limit_seconds: int) -> ModelCheckResult:
+def check_types(
+    sources: tuple[str, ...], limit_seconds: int, defining: tuple[str, ...] = ()
+) -> ModelCheckResult:
     """One result for all sources, bound to them, the settings and the tool version."""
     tool = _tool()
     errors = "\n".join(e for s in sources if (e := _errors_of(s, limit_seconds)))
@@ -181,7 +184,7 @@ def check_types(sources: tuple[str, ...], limit_seconds: int) -> ModelCheckResul
         settings=hashlib.sha256(SETTINGS.encode("utf-8")).hexdigest(),
         tool=tool,
         # The last source is the assembled one, with the run's own import lines.
-        modules=_revisions(sources[-1]),
+        modules=_revisions(sources[-1], defining),
     )
     return ModelCheckResult(
         check_id=TYPE_CHECK,
@@ -222,7 +225,13 @@ def _all_failed(
     failure: EnumCheckFailure = EnumCheckFailure.ERROR,
 ) -> tuple[ModelCheckResult, ...]:
     return tuple(
-        ModelCheckResult(check_id=c, passed=False, error=error, failure=failure)
+        ModelCheckResult(
+            check_id=c,
+            passed=False,
+            error=error,
+            failure=failure,
+            observation_missing="the tests did not run to a verdict of one case",
+        )
         for c in request.check_ids
     )
 
@@ -305,6 +314,13 @@ def _grade(
         case.get("name", ""): prop.get("value", "")
         for case in cases
         for prop in case.iter("property")
+        if prop.get("name", "") != "observation"
+    }
+    observations = {
+        case.get("name", ""): prop.get("value", "")
+        for case in cases
+        for prop in case.iter("property")
+        if prop.get("name", "") == "observation"
     }
     for case in cases:
         name = case.get("name", "")
@@ -333,6 +349,13 @@ def _grade(
             failure = EnumCheckFailure.NOT_RUN
         else:
             failure = failure_of(said_by.get(f"test_{check_id}", ""), check_id)
+        recorded = observations.get(f"test_{check_id}", "")
+        observed: ModelCaseObservation | None = None
+        if recorded:
+            try:
+                observed = ModelCaseObservation.model_validate_json(recorded)
+            except ValueError:
+                observed = None
         results.append(
             ModelCheckResult(
                 check_id=check_id,
@@ -340,6 +363,12 @@ def _grade(
                 error=error,
                 failure=failure,
                 detail=details.get(f"test_{check_id}", ""),
+                observation=observed,
+                observation_missing=(
+                    ""
+                    if not error or observed is not None
+                    else "the case recorded no typed observation"
+                ),
             )
         )
     return tuple(results)
@@ -380,7 +409,13 @@ class HandlerFunctionGenerationTest:
         types: tuple[ModelCheckResult, ...] = ()
         if request.type_sources:
             try:
-                types = (check_types(request.type_sources, limit.test_timeout_seconds),)
+                types = (
+                    check_types(
+                        request.type_sources,
+                        limit.test_timeout_seconds,
+                        request.type_modules,
+                    ),
+                )
             except TypeCheckNotRunError as exc:
                 return answer(unrun=f"not judged: {exc}")
         if not tested:

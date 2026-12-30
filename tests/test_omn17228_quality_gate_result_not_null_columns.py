@@ -70,7 +70,8 @@ at offsets 258/259, verdict 2026-09-10T05:01:33.932Z, terminal 1.589s later --
 so the verdict is usually the row's creator and must produce a valid INSERT.
 The terminal event that follows names ``task_type`` and ``delegated_to`` and
 holds neither insert-only, so it overwrites the placeholders with the real
-values through the DO UPDATE arm. Keeping them out of the verdict's own
+values through the DO UPDATE arm. A terminal whose own task type is blank or
+"unknown" holds that one column insert-only (OMN-28755). Keeping them out of the verdict's own
 DO UPDATE SET is what stops the reverse: a verdict arriving after its terminal
 must never erase a recorded task type with an empty string.
 """
@@ -100,6 +101,7 @@ _Capture = Callable[[str, bytes], Any]
 
 _ENVELOPE_TIMESTAMP = datetime(2026, 9, 10, 5, 1, 33, 932000, tzinfo=UTC)
 _TENANT = "beta-business-proof"
+_TERMINAL_TARGET = "the-answering-target"
 _MIGRATION_0007 = (
     Path(__file__).resolve().parents[1]
     / "src"
@@ -161,7 +163,7 @@ def _quality_gate_delivery(*, correlation_id: str) -> dict[str, Any]:
     return unwrapped
 
 
-def _mock_db(*, correlation_id: str) -> AsyncMock:
+def _mock_db(*, correlation_id: str, **stored: Any) -> AsyncMock:
     db = AsyncMock()
     terminal = {
         "correlation_id": correlation_id,
@@ -176,6 +178,7 @@ def _mock_db(*, correlation_id: str) -> AsyncMock:
         "actual_score": 0.4,
         "timestamp": datetime(2026, 9, 9, tzinfo=UTC),
         "score_source": None,
+        **stored,
     }
 
     async def execute(sql: str, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
@@ -231,6 +234,29 @@ def _run_verdict(mock_db: AsyncMock, *, correlation_id: str, offset: int) -> boo
         "score_source",
     }
     return bool(result)
+
+
+def _run_terminal(
+    mock_db: AsyncMock, *, correlation_id: str, task_type: str, offset: int
+) -> None:
+    """Project a ``task-delegated`` terminal for the verdict's tenant."""
+    tenant = "91c74442-1233-4c97-b191-911a10346fdf"
+    mock_db.fetchval.return_value = tenant
+    _published, capture = _capture_publishes()
+    runner = DelegationProjectionRunner(publish_fn=capture)
+    runner._db = mock_db
+    assert asyncio.run(
+        runner.project_event(
+            runner._topic_delegated,
+            {
+                "correlation_id": correlation_id,
+                "tenant_id": tenant,
+                "task_type": task_type,
+                "delegated_to": _TERMINAL_TARGET,
+            },
+            MessageMeta(partition=0, offset=offset, fallback_id=correlation_id),
+        )
+    )
 
 
 def _delegation_insert_calls(mock_db: AsyncMock) -> list[Any]:
@@ -469,51 +495,43 @@ class TestThePlaceholdersNeverOverwriteARecordedValue:
         }
 
     def test_the_terminal_path_still_overwrites_them(self) -> None:
-        """The other half of the self-healing claim, asserted on the shipped
-        code rather than described in a comment: the terminal write path names
-        both columns and holds neither insert-only, so the real values land
-        over the placeholders when the terminal follows its verdict."""
-        source = (
-            Path(__file__).resolve().parents[1]
-            / "src"
-            / "omnimarket"
-            / "nodes"
-            / "node_projection_delegation"
-            / "handlers"
-            / "handler_delegation.py"
-        ).read_text()
-        assert '"task_type": event.task_type' in source
-        assert '"delegated_to": event.delegated_to' in source
-        # OMN-18140 routed both full-row write paths through
-        # `_write_delegation_row`, so the terminal's upsert arguments now live
-        # in that one method rather than inline at the call site. Assert on the
-        # method that issues the statement -- following the indirection instead
-        # of pinning the old textual shape, which would pass again the moment
-        # someone re-inlined it with insert_only_columns.
-        #
-        # OMN-18565 added ONE insert-only column to that call -- the tenant, and
-        # only on the arm where the writer could not resolve one. The assertion
-        # follows the indirection rather than the old textual shape, and is
-        # paired with a behavioural check that the set can never grow to cover
-        # either column this test is about.
-        terminal_call = source.split('"delegated_to": event.delegated_to', 1)[1]
-        assert "_write_delegation_row(" in terminal_call
-        assert "insert_only_columns=tenant_insert_only" in terminal_call
+        """A terminal that follows its verdict writes the real task type and
+        target over the verdict's placeholders, through the real write path."""
+        # A text search of the writer's source was replaced: it failed on a
+        # correct change to the write method and never ran the write.
+        correlation_id = str(uuid4())
+        mock_db = _mock_db(correlation_id=correlation_id, task_type="", delegated_to="")
+        assert _run_verdict(mock_db, correlation_id=correlation_id, offset=213) is True
+        assert _proposed_row(mock_db)["task_type"] == ""
+        assert _proposed_row(mock_db)["delegated_to"] == ""
+
+        _run_terminal(
+            mock_db,
+            correlation_id=correlation_id,
+            task_type="code-review",
+            offset=214,
+        )
+
+        overwritten = _do_update_columns(mock_db)
+        assert {"task_type", "delegated_to", "tenant_id"} <= overwritten
+        row = _proposed_row(mock_db)
+        assert row["task_type"] == "code-review"
+        assert row["delegated_to"] == _TERMINAL_TARGET
         assert "task_type" not in TENANT_INSERT_ONLY_COLUMNS
         assert "delegated_to" not in TENANT_INSERT_ONLY_COLUMNS
-        # The shared write method now TAKES an insert-only set, so its mere
-        # presence no longer says anything. What must stay true is that the
-        # terminal never holds these two columns back: a verdict-created
-        # placeholder row is healed by the terminal overwriting them, and a
-        # hardcoded set here would silently stop that. Asserted on the only
-        # value the terminal can pass -- the tenant set, checked above -- and on
-        # the method forwarding the caller's set rather than composing its own.
-        terminal_upsert = source.split("    async def _write_delegation_row(", 1)[
-            1
-        ].split("await self._publish_row_snapshot", 1)[0]
-        assert "insert_only_columns=insert_only_columns" in terminal_upsert, (
-            "the shared write method must forward the CALLER's insert-only set "
-            "rather than compose one of its own"
+
+    @pytest.mark.parametrize("sparse", ["  ", "unknown"], ids=["blank", "unknown"])
+    def test_a_sparse_terminal_keeps_the_known_task_type(self, sparse: str) -> None:
+        """A terminal with no task type to tell updates the target and leaves the
+        recorded task type alone."""
+        correlation_id = str(uuid4())
+        mock_db = _mock_db(correlation_id=correlation_id)
+
+        _run_terminal(
+            mock_db, correlation_id=correlation_id, task_type=sparse, offset=215
         )
-        assert '"task_type"' not in terminal_upsert
-        assert '"delegated_to"' not in terminal_upsert
+
+        overwritten = _do_update_columns(mock_db)
+        assert "task_type" not in overwritten
+        assert "delegated_to" in overwritten
+        assert _proposed_row(mock_db)["delegated_to"] == _TERMINAL_TARGET

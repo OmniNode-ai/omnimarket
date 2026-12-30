@@ -501,7 +501,22 @@ def results_class(
     return class_fields
 
 
+def _make_declared_buckets(uv_caches: Sequence[dict[str, Any]]) -> None:
+    """Give an empty cache folder, one whose entries the fake archive port holds, its declared bucket folders.
+
+    A real cache has them and the handler leaves out one that does not exist. A cache folder a test filled is left as it is.
+    """
+    for cache in uv_caches:
+        root = Path(cache["path"])
+        if not root.is_dir() or any(root.iterdir()):
+            continue
+        rules = (cache.get("cap"), cache.get("free_disk"))
+        for bucket in (name for rule in rules if rule for name in rule["buckets"]):
+            (root / bucket).mkdir(parents=True, exist_ok=True)
+
+
 def overlay_file(tmp_path: Path, **host_fields: Any) -> str:
+    _make_declared_buckets(host_fields.get("uv_caches", ()))
     path = tmp_path / "overlay.yaml"
     path.write_text(
         yaml.safe_dump(

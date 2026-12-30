@@ -30,7 +30,6 @@ import hashlib
 import json
 import os
 import shutil
-import signal
 import stat
 import subprocess
 import time
@@ -74,6 +73,7 @@ class _TestRunBudgetSetting(BaseModel):
 
 class _TestRunConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
+    uv_python_install_dir: str
     pytest_addopts: str
     file_entry_budget_setting: _TestRunBudgetSetting
     budget_poll_seconds: float
@@ -417,6 +417,11 @@ class LocalShellLabWorkExecutor:
         *,
         file_entry_budget: int | None = None,
     ) -> ModelLabWorkUnitReceipt:
+        # Imported here: the handler's package imports this module.
+        from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect import (
+            HandlerLabWorkUnitEffect,
+        )
+
         env = _env()
         tmp_dir = (
             self._root
@@ -452,11 +457,6 @@ class LocalShellLabWorkExecutor:
                     tuple(seed.path for seed in request.code_draft.seed_files),
                 )
                 loop_result = self._loop_result(state_dir, request.work_unit_id)
-            # Imported here: the handler's package imports this module.
-            from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect import (
-                HandlerLabWorkUnitEffect,
-            )
-
             built = ModelLabWorkUnitReceipt(
                 diff=diff,
                 diff_truncated=truncated,
@@ -534,17 +534,19 @@ class LocalShellLabWorkExecutor:
                             f"on {host_name}: {fetched.stderr.strip()[:500]}"
                         ),
                     )
-            added = self._git(
-                "-C",
-                str(bare),
-                "worktree",
-                "add",
-                "--detach",
-                "-q",
-                str(tree),
-                request.commit_sha,
-                env=env,
-            )
+            # Git fails an add while another unit writes this cache's worktrees.
+            with self._cache_setup_lock(bare):
+                added = self._git(
+                    "-C",
+                    str(bare),
+                    "worktree",
+                    "add",
+                    "--detach",
+                    "-q",
+                    str(tree),
+                    request.commit_sha,
+                    env=env,
+                )
             if added.returncode != 0:
                 return receipt(
                     EnumLabWorkUnitStatus.INFRA_ERROR,
@@ -571,10 +573,9 @@ class LocalShellLabWorkExecutor:
                 f"{env.get('PYTEST_ADDOPTS', '')} {test_run.pytest_addopts}".strip()
             )
             env.update(
-                LAB_WORK_UNIT_ID=request.work_unit_id,
-                LAB_WORK_SHA=request.commit_sha,
-                LAB_WORK_REPO=request.repo,
-                LAB_WORK_LANE=request.lane,
+                HandlerLabWorkUnitEffect.unit_environment(
+                    request, test_run.uv_python_install_dir
+                )
             )
             if request.code_draft is not None:
                 for seed in request.code_draft.seed_files:
@@ -619,8 +620,9 @@ class LocalShellLabWorkExecutor:
                     except subprocess.TimeoutExpired:
                         ended_over_budget = over_budget()
                         if ended_over_budget or time.monotonic() >= deadline:
-                            os.killpg(process.pid, signal.SIGKILL)
-                            process.wait()
+                            HandlerLabWorkUnitEffect.stop_unit(
+                                process, request.work_unit_id
+                            )
                             if not ended_over_budget:
                                 return receipt(
                                     EnumLabWorkUnitStatus.TIMED_OUT,
@@ -649,11 +651,9 @@ class LocalShellLabWorkExecutor:
             if tmp_dir.exists():
                 self._remove_tree(tmp_dir)
             if tree.exists():
-                self._git(
-                    "-C", str(bare), "worktree", "remove", "--force", str(tree), env=env
-                )
                 shutil.rmtree(tree, ignore_errors=True)
-                self._git("-C", str(bare), "worktree", "prune", env=env)
+                with self._cache_setup_lock(bare):
+                    self._git("-C", str(bare), "worktree", "prune", env=env)
 
 
 __all__ = ["LocalShellLabWorkExecutor", "ProtocolLabWorkRunner"]
