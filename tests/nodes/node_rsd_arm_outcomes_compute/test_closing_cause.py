@@ -321,7 +321,7 @@ def test_closing_cause_same_label_from_each_cell_keeps_a_cause_that_opens_with_a
         "push 88bae8852 then open the draft",
         "bump the pin in the dev overlay to `1a2b3c4d5e` then redeploy",
         "switch lab dev to head 1a2b3c4d and rerun",
-        "set the dev lane to 1a2b3c4d",
+        "set dev lane to 1a2b3c4d",
         "change dev pin to 1a2b3c4d",
         "flip PR #2569 ready and hand off",
         "hand off #2646 after the release hold",
@@ -358,6 +358,48 @@ def test_closing_cause_metadata_is_not_a_cause_when_a_next_step_names_a_commit_o
     ],
 )
 def test_closing_cause_same_label_from_each_cell_keeps_a_cause_that_names_a_commit(
+    cause: str,
+) -> None:
+    assert read_closing_cause(_row(f"blocker={cause}")).cause == cause
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "merge `dev` into the branch and push",
+        "merge origin/dev, keep both import blocks",
+        "push branch `omn-1-reader` from the worktree",
+        "land one of the two drafts and close the other",
+        "trigger one request per change",
+        "repair AC1 and AC5",
+        "repair points 1 and 2, then a second reading",
+        "repair point 3",
+        "fix line 454's schedule",
+        "check who owns the head",
+        "remove or rebind that check",
+        "commit (hooks still running), push, open the draft",
+        "commit, push, then hand off",
+    ],
+)
+def test_closing_cause_metadata_is_not_a_cause_when_a_next_step_names_its_object(
+    step: str,
+) -> None:
+    reading = read_closing_cause(_row(f"reason={step}"))
+    assert reading.state is EnumClosingCauseState.CANNOT_TELL, reading
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [
+        "push `88bae8852` was refused",
+        "merge `dev` conflicts in the contract",
+        "push hold on the repository",
+        "commit (hooks still running) is not on the remote",
+        "commit, then the push hook refused",
+        "check `lint` is red at the head",
+    ],
+)
+def test_closing_cause_same_label_from_each_cell_keeps_a_cause_that_names_an_object(
     cause: str,
 ) -> None:
     assert read_closing_cause(_row(f"blocker={cause}")).cause == cause

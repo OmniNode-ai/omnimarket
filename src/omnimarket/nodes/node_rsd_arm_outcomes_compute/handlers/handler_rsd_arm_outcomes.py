@@ -180,6 +180,13 @@ _INLINE_NEXT_RE = re.compile(
     rf"(?:,|\()\s*(?:and\s+)?then\s+(?:{_VERBS}|{_NOUN_VERBS})(?=\s|$))",
     re.IGNORECASE,
 )
+# Other objects a step names. A failure word in the opening words keeps such a clause as a cause.
+_STEP_OBJECT_RE = re.compile(
+    rf"^(?:{_NOUN_VERBS})"
+    r"(?:\s+(?:(?:branch\s+)?`|origin/|one (?:of|request)(?![\w-])|AC\d|points? \d|line \d|who |or (?=[a-z]))"
+    rf"|(?:\s*\([^)]*\))?,\s*(?:{_NOUN_VERBS})(?![\w-]))",
+    re.IGNORECASE,
+)
 _CLAUSE_RE = re.compile(r";|(?<=\w[\w)`])\.\s+|\s+(?:—|--)\s+")
 _TRAILING = " .,;:!—-"
 # What is left open in front of a next step that was cut off.
@@ -189,9 +196,12 @@ _OPENERS = _TRAILING + "(["
 def _is_next_step(clause: str) -> bool:
     if _NEXT_OPENING_RE.match(clause) or _VERB_PREPOSITION_RE.match(clause):
         return True
-    if not _VERB_OPENING_RE.match(clause) or _RUN_ID_RE.match(clause):
+    if _STEP_OBJECT_RE.match(clause):
+        opening = clause.split()[:_OPENING_WORDS]
+    elif _VERB_OPENING_RE.match(clause) and not _RUN_ID_RE.match(clause):
+        opening = _OPENING_END_RE.split(clause, maxsplit=1)[0].split()[:_OPENING_WORDS]
+    else:
         return False
-    opening = _OPENING_END_RE.split(clause, maxsplit=1)[0].split()[:_OPENING_WORDS]
     return not _FAILURE_RE.search(" ".join(opening))
 
 
