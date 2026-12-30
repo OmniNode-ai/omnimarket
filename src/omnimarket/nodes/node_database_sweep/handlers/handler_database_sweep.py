@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import importlib
 import logging
 import os
 import subprocess
@@ -40,6 +39,7 @@ from omnimarket.handlers.lab_database_psql import (
     lab_database_psql_argv,
     lab_database_psql_env,
 )
+from omnimarket.projection.postgres_read_database import connect_read_only
 from omnimarket.projection.relation_domains import NODES_DIR
 from omnimarket.projection.runner import ModelProjectionRuntimeBinding
 
@@ -218,9 +218,14 @@ _COUNT_TEXT_EMPTY_SQL = "SELECT count(*) FROM {} WHERE {} IS NULL OR {} = ''"
 _COUNT_NULLABLE_SQL = "SELECT count(*) FROM {} WHERE {} IS NULL"
 
 
+def _quoted(identifier: str) -> str:
+    """Quote a contract-declared identifier as PostgreSQL reads it."""
+    escaped = identifier.replace('"', '""')
+    return f'"{escaped}"'
+
+
 def _read_one_record_key(cur: Any, entry: Mapping[str, Any]) -> ModelRecordKeyReading:
     """Answer one declared key's state with booleans and a count only."""
-    pg_sql = importlib.import_module("psycopg2.sql")
     schema = str(entry["schema"])
     table = str(entry["table"])
     index = str(entry["index"])
@@ -241,17 +246,17 @@ def _read_one_record_key(cur: Any, entry: Mapping[str, Any]) -> ModelRecordKeyRe
     else:
         not_null, is_text = bool(column_state[0]), bool(column_state[1])
         if is_text:
-            query = pg_sql.SQL(_COUNT_TEXT_EMPTY_SQL).format(
-                pg_sql.Identifier(schema, table),
-                pg_sql.Identifier(column),
-                pg_sql.Identifier(column),
+            query = _COUNT_TEXT_EMPTY_SQL.format(
+                f"{_quoted(schema)}.{_quoted(table)}",
+                _quoted(column),
+                _quoted(column),
             )
             cur.execute(query)
             rows_with_empty = int(cur.fetchone()[0])
         elif not not_null:
-            query = pg_sql.SQL(_COUNT_NULLABLE_SQL).format(
-                pg_sql.Identifier(schema, table),
-                pg_sql.Identifier(column),
+            query = _COUNT_NULLABLE_SQL.format(
+                f"{_quoted(schema)}.{_quoted(table)}",
+                _quoted(column),
             )
             cur.execute(query)
             rows_with_empty = int(cur.fetchone()[0])
@@ -299,16 +304,15 @@ def read_declared_record_keys(
     if not dsn or dsn.startswith("$"):
         _log.error("ALARM %s: %s has no address (%s)", UNBOUND_ALARM, name, ref)
         return ModelRecordKeysRead(database=name, alarm=UNBOUND_ALARM)
-    psycopg2 = importlib.import_module("psycopg2")
     if connect is None:
-        connect = psycopg2.connect  # no-contract-check: projection boundary
+        connect = connect_read_only
     conn: Any = None
     try:
         conn = connect(dsn)
         conn.set_session(readonly=True)
         with conn.cursor() as cur:
             keys = [_read_one_record_key(cur, entry) for entry in block.get("keys", [])]
-    except psycopg2.Error as exc:
+    except Exception as exc:
         # The message can carry the address or row data, so only the class and
         # code leave.
         code = getattr(exc, "pgcode", None)
