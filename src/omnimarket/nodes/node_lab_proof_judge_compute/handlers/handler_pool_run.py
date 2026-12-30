@@ -45,7 +45,7 @@ _FOCUSED_EXIT = re.compile(
     re.M,
 )
 _PASSED = re.compile(r"\b[1-9]\d* passed\b")
-_SKIPPED = re.compile(r"\b[1-9]\d* skipped\b")
+_NOT_PASSED = re.compile(r"\b[1-9]\d* (?:skipped|xfailed|deselected)\b")
 
 
 def _test_files(run: ModelPoolFocusedRun, bare: str) -> tuple[str, ...]:
@@ -87,9 +87,9 @@ def _passed_at(
     if not _PASSED.search(output):
         raise ValueError("the focused tests report no passed test")
     # The pool prints one summary per repository. All passes could belong to the other files.
-    if not only_node_tests and _SKIPPED.search(output):
+    if not only_node_tests and _NOT_PASSED.search(output):
         raise ValueError(
-            "the mixed run skipped tests and cannot attribute a pass to the node"
+            "the mixed run skipped, xfailed or deselected tests and cannot attribute a pass to the node"
         )
     return exits[0].group("at")
 

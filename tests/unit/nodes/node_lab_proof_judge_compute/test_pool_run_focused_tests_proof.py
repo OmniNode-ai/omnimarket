@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_changed_path_live import (
     HandlerChangedPathLive,
@@ -21,7 +22,11 @@ from omnimarket.nodes.node_lab_proof_judge_compute.models.model_changed_path_liv
     ModelChangedPathLiveResult,
     ModelSubstituteReceipt,
 )
+from omnimarket.nodes.node_lab_proof_judge_compute.models.model_contract_surface import (
+    ModelSurfaceSubstituteProof,
+)
 from omnimarket.nodes.node_lab_proof_judge_compute.models.model_pool_run import (
+    ModelPoolFocusedRun,
     ModelPoolRunRequest,
 )
 from omnimarket.nodes.node_lab_proof_judge_compute.overlay import (
@@ -206,6 +211,53 @@ def test_a_declaration_with_no_later_reading_owes_nothing() -> None:
             "ran no test of the node",
         ),
         (_run(host_class="laptop"), OPTED, "host class"),
+        *[
+            (
+                _run(
+                    tests=_tests(summary=f"2 passed, 3 {left} in 0.5s"),
+                    test_files=[
+                        f"omnimarket:{TEST}",
+                        f"omnimarket:tests/{OTHER}/test_x.py",
+                    ],
+                ),
+                OPTED,
+                "cannot attribute a pass",
+            )
+            for left in ("xfailed", "deselected")
+        ],
+        (
+            _run(test_files=[f"omnimarket:scripts/{NODE}/test_places.py"]),
+            OPTED,
+            "ran no test of the node",
+        ),
+        (
+            _run(test_files=[f"omnimarket:tests/nodes/{NODE}/conftest.py"]),
+            OPTED,
+            "ran no test of the node",
+        ),
+        (_run(tests=_tests(summary="0 passed in 0.1s")), OPTED, "no passed test"),
+        (
+            _run(tests=_tests() + f"omnimarket focused rc=1 {DONE_AT}\n"),
+            OPTED,
+            "no single focused-tests exit line",
+        ),
+        (
+            _run(tests=_tests().replace(DONE_AT, f"{DONE_AT} cut off")),
+            OPTED,
+            "no single focused-tests exit line",
+        ),
+        (
+            _run(
+                tests=_tests().replace("omnimarket focused", "echo omnimarket focused")
+            ),
+            OPTED,
+            "no single focused-tests exit line",
+        ),
+        (
+            _run(tests=_tests(summary="3 skipped") + "3 passed in 0.5s\n"),
+            OPTED,
+            "no passed test",
+        ),
     ],
 )
 def test_a_run_that_does_not_prove_the_node_records_nothing(
@@ -222,7 +274,11 @@ def test_a_run_that_does_not_prove_the_node_records_nothing(
 
 @pytest.mark.parametrize(
     ("other_node", "summary"),
-    [(NODE, "2 passed, 3 skipped in 0.5s"), (OTHER, "3 passed in 0.5s")],
+    [
+        (NODE, "2 passed, 3 skipped in 0.5s"),
+        (OTHER, "3 passed in 0.5s"),
+        (OTHER, "3 passed, 0 skipped in 0.5s"),
+    ],
 )
 def test_mixed_files_count_when_the_node_has_a_pass(
     other_node: str, summary: str
@@ -252,6 +308,49 @@ def test_a_pass_in_another_section_does_not_count() -> None:
     assert recorded == []
 
 
+@pytest.mark.parametrize("pathless", ["omnimarket", "omnimarket:"])
+def test_an_entry_with_no_path_is_not_a_test_file(pathless: str) -> None:
+    result, recorded = _judge(
+        _run(
+            tests=_tests(summary="2 passed, 3 skipped in 0.5s"),
+            test_files=[pathless, f"omnimarket:{TEST}"],
+        )
+    )
+
+    assert result.verdict.value == "NOT_APPLICABLE"
+    (receipt,) = recorded
+    assert (
+        receipt.command == f"uv run --frozen pytest {TEST} -q -rf -p no:cacheprovider"
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"host": ""},
+        {"host_class": ""},
+        {"log_path": ""},
+        {"unknown_key": "x"},
+    ],
+)
+def test_a_focused_run_that_is_not_whole_is_refused(bad: dict[str, str]) -> None:
+    with pytest.raises(ValidationError):
+        ModelPoolFocusedRun.model_validate(_run(**bad))
+
+
+def test_a_focused_run_that_names_no_test_files_is_refused() -> None:
+    run = _run()
+    del run["test_files"]
+
+    with pytest.raises(ValidationError):
+        ModelPoolFocusedRun.model_validate(run)
+
+
+def test_an_empty_reading_after_deploy_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        ModelSurfaceSubstituteProof(how="x", host_classes=("lab",), after_deploy="")
+
+
 def test_a_request_with_no_focused_run_is_judged_as_before() -> None:
     result, recorded = _judge(None)
 
@@ -268,11 +367,11 @@ def test_one_proven_node_does_not_cover_another() -> None:
     assert [r.node for r in recorded] == [NODE]
 
 
-def test_a_stored_receipt_is_used_and_nothing_is_written_over_it() -> None:
-    stored = ModelSubstituteReceipt(
+def _stored(node: str) -> ModelSubstituteReceipt:
+    return ModelSubstituteReceipt(
         receipt_id="by-hand",
         repo=REPO,
-        node=NODE,
+        node=node,
         head=HEAD,
         host="labhost",
         host_class="lab",
@@ -281,7 +380,20 @@ def test_a_stored_receipt_is_used_and_nothing_is_written_over_it() -> None:
         finished_at="2026-12-29T19:00:00+00:00",
         log_path="/scratch/hand.log",
     )
-    result, recorded = _judge(_run(), stored=(stored,))
+
+
+def test_only_the_unproven_node_gets_a_receipt_beside_a_stored_one() -> None:
+    files = [f"omnimarket:{TEST}", f"omnimarket:tests/{OTHER}/test_x.py"]
+    result, recorded = _judge(
+        _run(test_files=files), nodes=(NODE, OTHER), stored=(_stored(OTHER),)
+    )
+
+    assert result.verdict.value == "NOT_APPLICABLE"
+    assert [receipt.node for receipt in recorded] == [NODE]
+
+
+def test_a_stored_receipt_is_used_and_nothing_is_written_over_it() -> None:
+    result, recorded = _judge(_run(), stored=(_stored(NODE),))
 
     assert result.verdict.value == "NOT_APPLICABLE"
     assert result.substitute_proofs[0].receipt_id == "by-hand"
