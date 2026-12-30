@@ -15,6 +15,8 @@ Failure modes, each with a test:
   L5 onex setup, which reads the list in another place, offers a model that
      cannot work, with either field or both.
   L6 onex setup hides a model of another provider or of an own address.
+  L7 when nothing is left, the person reads that the provider listed nothing, or that
+     free models cannot chat. Neither is true.
 """
 
 from __future__ import annotations
@@ -91,6 +93,14 @@ def test_l1_l2_the_menu_is_the_same_without_one_of_the_fields(
     assert all(m.context_tokens and m.input_usd_per_million for m in menu)
 
 
+@pytest.mark.parametrize("api", [None, "", {}])
+@pytest.mark.parametrize("provider", sorted(_LISTS))
+def test_l2_an_empty_api_field_still_names_opencode(provider: str, api: object) -> None:
+    recorded = _recorded(provider)
+    entries = [{**entry, "api": api} for entry in _without(recorded, "recommended_api")]
+    assert _menu(provider, entries) == _menu(provider, recorded)
+
+
 @pytest.mark.parametrize("api", ["chat", {"chat-completions": {}}])
 def test_l3_another_providers_api_field_is_not_opencodes(api: object) -> None:
     entry = {
@@ -111,14 +121,14 @@ def test_l4_an_entry_with_openais_fields_only_stays(provider: str) -> None:
     assert [model.id for model in _menu(provider, [entry])] == ["example"]
 
 
-def _setup(
+def _ask(
     monkeypatch: pytest.MonkeyPatch,
     provider: str,
     entries: list[dict[str, Any]],
     url: str | None = None,
-) -> set[str]:
-    """The models that ``onex setup`` goes on to test, and then to offer: its own
-    questions, with the real reader of the list."""
+) -> tuple[set[str], str]:
+    """The models that ``onex setup`` goes on to test, and then to offer, and what it
+    says: its own questions, with the real reader of the list."""
     monkeypatch.setattr(
         handler_endpoint_models, "get_models_json", lambda **_: {"data": entries}
     )
@@ -139,8 +149,30 @@ def _setup(
             read_key=lambda *_: SecretStr("unused-fixture"),
         )
 
-    CliRunner().invoke(setup, input="y\n")
-    return tested
+    said = CliRunner().invoke(setup, input="y\n").output
+    return tested, said
+
+
+def _setup(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    entries: list[dict[str, Any]],
+    url: str | None = None,
+) -> set[str]:
+    return _ask(monkeypatch, provider, entries, url)[0]
+
+
+@pytest.mark.parametrize("side", ["input", "output"])
+def test_l2_a_model_with_one_paid_side_is_not_free(
+    monkeypatch: pytest.MonkeyPatch, side: str
+) -> None:
+    (entry,) = [
+        {**e, "cost": {"text": {**e["cost"]["text"], side: {"price": 0}}}}
+        for e in _recorded("opencode")
+        if e["id"] == min(_paid_chat(_recorded("opencode")))
+    ]
+    assert [model.id for model in _menu("opencode", [entry])] == [entry["id"]]
+    assert _setup(monkeypatch, "opencode", [entry]) == {entry["id"]}
 
 
 @pytest.mark.parametrize("missing", [None, "recommended_api", "api"])
@@ -170,3 +202,30 @@ def test_l6_setup_hides_nothing_elsewhere(
 ) -> None:
     entry = {"id": "example", "owned_by": "vendor", "type": "model", "api": "chat"}
     assert _setup(monkeypatch, provider, [entry], url) == {"example"}
+
+
+@pytest.mark.parametrize("provider", sorted(_LISTS))
+def test_l6_setup_hides_nothing_of_opencodes_list_at_an_own_address(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    recorded = _recorded(provider)
+    tested = _setup(monkeypatch, "local", recorded, "http://192.0.2.1:8000")
+    assert tested == {entry["id"] for entry in recorded}
+
+
+@pytest.mark.parametrize("provider", sorted(_LISTS))
+def test_l7_a_list_with_no_usable_model_says_so(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    recorded = _recorded(provider)
+    paid = _paid_chat(recorded)
+    unusable = [entry for entry in recorded if entry["id"] not in paid]
+    assert unusable
+    said = "This key lists no model that onex can use."
+    listing = list_byok_models(
+        provider, "unused-fixture", get=lambda **_: {"data": unusable}
+    )
+    assert (listing.outcome, listing.models, listing.message) == ("listed", (), said)
+    tested, setup_said = _ask(monkeypatch, provider, unusable)
+    assert tested == set()
+    assert said in setup_said
