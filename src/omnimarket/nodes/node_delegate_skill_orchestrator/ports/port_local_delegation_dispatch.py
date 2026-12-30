@@ -120,6 +120,7 @@ from omnimarket.delegation.rubric.attempt_verdict import (
 from omnimarket.delegation.structured_output import (
     provider_response_format_for_contract,
 )
+from omnimarket.enums.enum_chosen_model_failure import EnumChosenModelFailure
 from omnimarket.enums.enum_delegation_acceptance import (
     EnumDelegationAcceptanceDecision,
     EnumDelegationAcceptanceReason,
@@ -383,6 +384,9 @@ from omnimarket.models.model_usage_call_event import ModelUsageCallEvent
 from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_files_read import (
     FILES_READ,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.container.container_local_transport_cause import (
+    LOCAL_TRANSPORT_CAUSE,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     current_dispatch_progress,
     dispatch_stage,
@@ -455,6 +459,9 @@ from omnimarket.nodes.node_delegation_answer_gate_compute.handlers.judge_selecti
 from omnimarket.nodes.node_delegation_escalation_decision_compute.handlers.handler_escalation_decision import (
     HandlerEscalationDecision,
 )
+from omnimarket.nodes.node_delegation_orchestrator.container.container_customer_model_list import (
+    CUSTOMER_MODEL_LIST,
+)
 
 # OMN-13849: the SAME required-bar authority the bus orchestrator applies
 # (``handler_delegation_workflow.handle_gate_result`` :1240-1253). The quality-gate
@@ -499,6 +506,9 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
     sibling_backend_available_in_tier,
     tier_for_backend,
     tier_max_retries,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
+    member_for_named_rung,
 )
 from omnimarket.nodes.node_delegation_shrink_retry_compute.handlers.handler_shrink_retry_policy import (
     next_best_configuration,
@@ -1104,46 +1114,6 @@ def _routing_tier_name(backend: ModelResolvedDelegationBackend) -> str:
     if _ACTIVE_PROBE_LADDER.get() is not None:
         return backend.tier
     return tier_for_backend(backend.backend_id) or backend.tier
-
-
-def local_transport_cause(
-    failure_class: EnumDelegationFailureClass | None,
-    *,
-    customer_route: bool,
-    typed_refusal: bool,
-    error_message: str = "",
-) -> EnumEscalationCause:
-    """Classify a failed provider call on the local port (OMN-21213).
-
-    A customer's own route re-asks the same backend within its declared budget
-    for any retryable failure, so every retryable class is transient there; a
-    typed account or model refusal ends it, since a customer has no house
-    fallback (INV-068). A house route names a timeout and a rate limit, and
-    moves on any other retryable class once its retry budget of zero is spent.
-    A task that is too long for a model is not sent to it again (OMN-26620 AC208).
-    """
-    no_answer = (
-        failure_class is EnumDelegationFailureClass.INVALID_JSON
-        and error_message.strip().lower()
-        in {
-            "api returned empty choices array",
-            "api returned empty content array",
-            "api returned empty message content",
-        }
-    )
-    if (not no_answer and not _is_retryable_transport_failure(failure_class)) or (
-        customer_route and typed_refusal
-    ):
-        return EnumEscalationCause.NON_RETRYABLE_FAILURE
-    if failure_class is EnumDelegationFailureClass.CONTEXT_TOO_LARGE:
-        return EnumEscalationCause.RETRY_BUDGET_SPENT
-    if customer_route:
-        return EnumEscalationCause.TRANSIENT_PROVIDER_ERROR
-    if failure_class is EnumDelegationFailureClass.TIMEOUT:
-        return EnumEscalationCause.RUNG_TIMEOUT
-    if failure_class is EnumDelegationFailureClass.RATE_LIMITED:
-        return EnumEscalationCause.RATE_LIMITED
-    return EnumEscalationCause.TRANSIENT_PROVIDER_ERROR
 
 
 def local_quality_cause(
@@ -2132,13 +2102,13 @@ class LocalDelegationDispatchPort:
         # binding overlay, defaulting to the canonical local SQLite target when no
         # overlay is configured — byte-identical to the prior hardcoded default, so
         # golden replays are unaffected).
-        self._evidence_db: DatabaseAdapter
-        if evidence_db is not None:
-            self._evidence_db = evidence_db
-        elif evidence_db_path is not None:
-            self._evidence_db = SqliteDatabaseAdapter(evidence_db_path)
-        else:
-            self._evidence_db = resolve_local_delegation_evidence_db()
+        self._evidence_db: DatabaseAdapter = (
+            evidence_db
+            if evidence_db is not None
+            else SqliteDatabaseAdapter(evidence_db_path)
+            if evidence_db_path is not None
+            else resolve_local_delegation_evidence_db()
+        )
         self._effect_process_boundary = effect_process_boundary
         # OMN-19998: the folder the model may read, read-only; None offers no tools.
         self._file_tools_root = file_tools_root
@@ -2921,13 +2891,11 @@ class LocalDelegationDispatchPort:
             later = local_rungs[ids.index(failed.backend_id) + 1 :]
             if later:
                 return later[0]
-            if ladder_entry.backend_id in ids:
-                return None
             # OMN-22179: the ladder's entry rung is the customer's to run only
             # if it is not a platform-owned key. Falling through to one raised
             # the customer-key refusal over the declared local model's own
             # failure; the run ends on that failure instead.
-            if not customer_may_run_backend(
+            if ladder_entry.backend_id in ids or not customer_may_run_backend(
                 tenant_id=resolved_tenant_id,
                 backend=ladder_entry,
                 house_refs=shipped_house_credential_refs(),
@@ -3041,6 +3009,8 @@ class LocalDelegationDispatchPort:
         # ends with the list. ``excluded_backend_refs`` cannot say this: it names
         # the key, not the model.
         tried_byok_models: set[tuple[str, str]] = set()
+        # OMN-28736: why each model on the customer's own key last gave no answer.
+        customer_model_failures: dict[str, EnumChosenModelFailure] = {}
         # OMN-19215: a sibling hop must remember every exhausted quality
         # rejection, including when the intervening sibling fails transport.
         quality_rejected_model_ids: set[str] = set()
@@ -3900,8 +3870,9 @@ class LocalDelegationDispatchPort:
 
                 # OMN-20157: a customer's own route is retried only on itself and
                 # only for a transient failure, within its declared budget. A
-                # typed refusal about the account or the model terminalises it:
-                # there is no house fallback for a customer (INV-068).
+                # typed refusal about the account terminalises it, and so does
+                # one about the last model on their list (OMN-28736): there is
+                # no house fallback for a customer (INV-068).
                 customer_route = _is_customer_byok_route(backend)
                 # OMN-25506: a customer's own key the provider refused states
                 # the typed reason, never the provider's sentence.
@@ -3914,12 +3885,31 @@ class LocalDelegationDispatchPort:
                 typed_refusal = (
                     transport_failure_class in _TYPED_ACCOUNT_OR_MODEL_REFUSALS
                 )
+                # OMN-21059: the customer chose more than one model for this
+                # key. The next one in their order answers before any other
+                # responder; it stays on the same key, so it is not an
+                # escalation. A model the caller named is never swapped.
+                tried_byok_models.add((backend.backend_id, backend.model_id))
+                untried_chosen_model: ModelResolvedDelegationBackend | None = None
+                if customer_route:
+                    customer_model_failures[backend.model_id] = CUSTOMER_MODEL_LIST.why(
+                        transport_failure_class, transport_failure_message
+                    )
+                    if model is None:
+                        untried_chosen_model = next_chosen_model_route(
+                            backend,
+                            tried_models=frozenset(tried_byok_models),
+                            quota_state=self._quota_snapshot(quota_observations),
+                        )
                 # OMN-21213: the class's declared lists decide the transition.
-                transport_cause = local_transport_cause(
+                transport_cause = LOCAL_TRANSPORT_CAUSE.handle(
                     transport_failure_class,
+                    retryable=_is_retryable_transport_failure(transport_failure_class),
                     customer_route=customer_route,
                     typed_refusal=typed_refusal,
                     error_message=transport_failure_message,
+                    next_chosen_model_untried=untried_chosen_model is not None,
+                    chosen_model_failure=customer_model_failures.get(backend.model_id),
                 )
                 spent = byok_retry_counts.get(backend.backend_id, 0)
                 rung_retry_budget = 0
@@ -3999,18 +3989,7 @@ class LocalDelegationDispatchPort:
                     backend = local_next
                     continue
 
-                # OMN-21059: the customer chose more than one model for this
-                # key. The next one in their order answers before any other
-                # responder; it stays on the same key, so it is not an
-                # escalation. A model the caller named is never swapped.
-                tried_byok_models.add((backend.backend_id, backend.model_id))
-                next_chosen_model: ModelResolvedDelegationBackend | None = None
-                if customer_route and may_move_on and model is None:
-                    next_chosen_model = next_chosen_model_route(
-                        backend,
-                        tried_models=frozenset(tried_byok_models),
-                        quota_state=self._quota_snapshot(quota_observations),
-                    )
+                next_chosen_model = untried_chosen_model if may_move_on else None
 
                 # OMN-13640: exclude the BACKEND first, and only give up on the
                 # TIER once the routing authority reports it has no untried
@@ -4262,6 +4241,12 @@ class LocalDelegationDispatchPort:
                 # Cannot escalate (non-retryable failure_class, budget exhausted,
                 # or no higher eligible/resolvable tier): terminal FAILED, carrying
                 # the cumulative metered cost of every attempt made so far.
+                if customer_route:
+                    transport_failure_message = (
+                        CUSTOMER_MODEL_LIST.name_the_models_tried(
+                            transport_failure_message, customer_model_failures
+                        )
+                    )
                 _settle_final_rung_as_terminate(attempts)
                 self._project_evidence(
                     correlation_id=correlation_id,
@@ -5577,7 +5562,16 @@ class LocalDelegationDispatchPort:
         if probe_walk is not None:
             return probe_walk.first()
         if backend_id is not None:
-            return resolve_delegation_backend(task_type, backend_id=backend_id)
+            # OMN-18925: a shared backend the run names is picked by load.
+            return resolve_delegation_backend(
+                task_type,
+                backend_id=member_for_named_rung(
+                    backend_id,
+                    task_type,
+                    spread_key,
+                    _ACTIVE_PROMPT.get(),
+                ),
+            )
         byok_routes = registered_byok_routes(quota_state=quota_state)
         byok_kwargs: _ByokRoutingKwargs = (
             {"byok_backends": byok_routes} if byok_routes else {}
@@ -7049,9 +7043,11 @@ class LocalDelegationDispatchPort:
         then refuses the code answer as INSUFFICIENT; with none named it is
         UNTESTED (OMN-17427).
         """
-        if named_tests is None or not resolve_task_class_execution_required(task_type):
-            return None
-        if not deliverable.strip():
+        if (
+            named_tests is None
+            or not resolve_task_class_execution_required(task_type)
+            or not deliverable.strip()
+        ):
             return None
         outcome = await asyncio.to_thread(
             self._named_test_runner,

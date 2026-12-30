@@ -295,3 +295,17 @@ def test_types_are_stated_and_checked_with_the_repository_settings() -> None:
     assert {k: used.getboolean("pydantic-mypy", k) for k in used["pydantic-mypy"]} == (
         tool["pydantic-mypy"]
     )
+
+
+def test_type_identity_covers_defining_files_before_an_import_is_needed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = tmp_path / "status_source.py"
+    module.write_text("class Status: ...\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    modules = ("status_source",)
+    before = type_check._revisions(_GOOD, modules)
+    repaired = "from status_source import Status\n" + _GOOD
+    assert type_check._revisions(repaired, modules) == before
+    module.write_text("class Status: value: int\n", encoding="utf-8")
+    assert type_check._revisions(repaired, modules) != before

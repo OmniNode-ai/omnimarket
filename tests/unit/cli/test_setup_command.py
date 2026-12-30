@@ -51,6 +51,10 @@ from omnimarket.nodes.node_runtime_bus_forward_effect.adapter_core_forwarder imp
     CoreRuntimeBusForwarder,
 )
 from tests.helpers.setup_shell_environment import isolate_setup_shell
+from tests.shipped_stack_guard import shipped_stack_guard
+
+# The guard stands before every test of this file.
+__all__ = ["shipped_stack_guard"]
 
 _UNSET_ENV: dict[str, str | None] = {"OMNIBASE_PATH": None, "OMNI_HOME": None}
 # The model step has its own tests (tests/unit/nodes/node_onex_setup_effect); here it

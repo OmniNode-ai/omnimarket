@@ -1,0 +1,338 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The gate the scheduled roll passes before it starts (OMN-27589).
+
+The gate does no I/O of its own: it asks the injected ports for the roll window, the record of the day's start and the
+delegation runs in flight. A hold on a member this namespace does not keep, or a roll window, day record or run list
+that cannot be read, is a failure that applies nothing; outside the window, on a day the roll already started on, or
+while a held member's Deployment still drains runs, the roll only waits. Otherwise the gate names the day the roll may
+start on.
+"""
+
+from __future__ import annotations
+
+import json
+import shlex
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time
+from pathlib import Path
+
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    DeclaredApplier,
+    ImageTagReader,
+    LabRolloutContext,
+    ModelRuntimeContainer,
+    ProtocolCommandRunner,
+    ProtocolLabSettingsReader,
+    WorkloadReader,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.failure_lines import (
+    failure_summary,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    LEAVE_OUT_FLAG,
+    ModelLabMemberHold,
+    ModelLabMemberHolds,
+    ModelLabRollDay,
+    ModelLabRollGateRequest,
+    ModelLabRollGateResult,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_rollout_ports import (
+    ProtocolRecordWriter,
+    ProtocolRollDay,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_delegation_runs_in_flight import (
+    runs_in_flight,
+)
+
+#: The records in the state directory: the member holds, and the window day the last roll started on.
+MEMBER_HOLDS_FILE = "member-holds.json"
+ROLL_DAY_FILE = "roll-day.json"
+
+
+def _one_line(text: str) -> str:
+    """One line with no pipe: a reason that lands in a ledger row holds neither."""
+    return " ".join(text.split()).replace("|", "/")
+
+
+def window_day(window: str, now: datetime) -> date | None:
+    """The day the window ``HH:MM-HH:MM`` (UTC) holding ``now`` opened on, or ``None`` outside it.
+
+    A window may cross midnight. Text that is not such a window raises ``ValueError``.
+    """
+    first, _, last = window.strip().partition("-")
+    start = time.fromisoformat(first.strip())
+    end = time.fromisoformat(last.strip())
+    if start == end:
+        raise ValueError("a roll window starts and ends at different times")
+    at = now.astimezone(UTC)
+    # Counted from the window's opening, the window is the first part of a day, whether or not it crosses midnight.
+    opening = datetime.combine(at.date(), start, tzinfo=UTC) - datetime.combine(
+        at.date(), time(), tzinfo=UTC
+    )
+    since = at - opening
+    until = datetime.combine(at.date(), end, tzinfo=UTC) - opening
+    return since.date() if since.time() < until.time() else None
+
+
+class FileMemberHolds:
+    """The member holds as one JSON file. No file holds nothing; a file that does not load raises."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        #: The names held by the last ``load``, which the workload reader and the applier read.
+        self.names: frozenset[str] = frozenset()
+
+    def load(self, now: datetime) -> tuple[ModelLabMemberHold, ...]:
+        self.names = frozenset()
+        try:
+            text = self._path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return ()
+        held = tuple(
+            hold
+            for hold in ModelLabMemberHolds.model_validate_json(text).holds
+            if hold.expires_at > now
+        )
+        self.names = frozenset(hold.member for hold in held)
+        return held
+
+
+class FileRollDay:
+    """The day of the last start as one JSON file; a file that does not load raises, so no second roll starts."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def read(self) -> ModelLabRollDay | None:
+        try:
+            text = self._path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        return ModelLabRollDay.model_validate_json(text)
+
+    def write(self, day: ModelLabRollDay | None) -> None:
+        if day is None:
+            self._path.unlink(missing_ok=True)
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        staged = self._path.with_name(self._path.name + ".tmp")
+        staged.write_text(day.model_dump_json(), encoding="utf-8")
+        staged.replace(self._path)
+
+
+class KeepingWorkloadReader(WorkloadReader):
+    """A held member takes no part in any read, as a declared exception does; the record writer never follows."""
+
+    def __init__(
+        self, ctx: LabRolloutContext, holds: FileMemberHolds, record_writer: str
+    ) -> None:
+        super().__init__(ctx)
+        self._holds = holds
+        self._record_writer = record_writer
+
+    def declared_exceptions(self, namespace: str) -> frozenset[str]:
+        return super().declared_exceptions(namespace) | self._holds.names
+
+    def read_runtime_containers(
+        self, namespace: str
+    ) -> tuple[ModelRuntimeContainer, ...]:
+        return tuple(
+            found
+            for found in super().read_runtime_containers(namespace)
+            if found.name != self._record_writer
+        )
+
+
+class _KeepingCommand(LabRolloutContext):
+    """The applier's context: the declared apply command also names each held member to keep."""
+
+    def __init__(
+        self,
+        reader: ProtocolLabSettingsReader,
+        keys: Mapping[str, str],
+        runner: ProtocolCommandRunner,
+        holds: FileMemberHolds,
+        declared: Mapping[str, object],
+    ) -> None:
+        super().__init__(reader, keys, runner)
+        self._holds = holds
+        self._member_prefix = str(declared["member_prefix"])
+        self._dir_prefix = str(declared["overlay_dir_prefix"])
+
+    def value(self, logical: str) -> str:
+        raw = super().value(logical)
+        if logical != "apply_command":
+            return raw
+        left_out = [
+            part
+            for name in sorted(self._holds.names)
+            if name.startswith(self._member_prefix)
+            for part in (
+                LEAVE_OUT_FLAG,
+                self._dir_prefix + name.removeprefix(self._member_prefix),
+            )
+        ]
+        return shlex.join([*shlex.split(raw), *left_out])
+
+
+class DelegationRunReader:
+    """The runs each named Deployment has in flight, from its own log over the stored number of seconds.
+
+    A Deployment the namespace does not run has none.
+    """
+
+    def __init__(self, ctx: LabRolloutContext) -> None:
+        self._ctx = ctx
+
+    def read(self, namespace: str, deployments: tuple[str, ...]) -> tuple[str, ...]:
+        since = int(self._ctx.value("drain_log_since_seconds"))
+        found: list[str] = []
+        base = ("kubectl", "--namespace", namespace)
+        for name in deployments:
+            present = self._ctx.run_with_kubeconfig(
+                "read_kubeconfig",
+                (*base, "get", "deployment", name, "--ignore-not-found", "-o", "json"),
+            )
+            if not present.strip() or not json.loads(present):
+                continue
+            log = self._ctx.run_with_kubeconfig(
+                "read_kubeconfig",
+                (*base, "logs", f"deployment/{name}", f"--since={since}s"),
+            )
+            found.extend(run["run_id"] for run in runs_in_flight(log.splitlines()))
+        return tuple(found)
+
+
+class HandlerLabRollGate:
+    """Say whether the roll due now may start, and why not when it may not; the ports do the reading."""
+
+    def __init__(
+        self,
+        *,
+        window: Callable[[], str],
+        day: ProtocolRollDay,
+        runs: DelegationRunReader,
+        member_prefix: str,
+        record_writer: str,
+        drain_deployments: tuple[str, ...],
+    ) -> None:
+        self._window = window
+        self._day = day
+        self._runs = runs
+        self._member_prefix = member_prefix
+        self._record_writer = record_writer
+        self._drain_deployments = drain_deployments
+
+    def handle(self, request: ModelLabRollGateRequest) -> ModelLabRollGateResult:
+        """The window day the roll may start on, or why the roll waits, or why it failed.
+
+        The rules run in order and the first that applies answers: a hold on a workload that is
+        neither a member nor the record writer fails before anything is read, and so does a roll
+        window, day record or run list that cannot be read; every other case only waits.
+        """
+        unkept = [
+            hold
+            for hold in request.holds
+            if not hold.member.startswith(self._member_prefix)
+            and hold.member != self._record_writer
+        ]
+        if unkept:
+            named = ", ".join(f"{hold.member} ({hold.owner})" for hold in unkept)
+            return ModelLabRollGateResult(
+                failed=True,
+                reason=f"cannot keep the holds of {named}; nothing was applied",
+            )
+        try:
+            window = self._window()
+            day = window_day(window, request.now)
+        except Exception as exc:
+            return self._unread("the roll window could not be read", exc)
+        if day is None:
+            return ModelLabRollGateResult(
+                reason=f"outside the roll window {_one_line(window)} UTC"
+            )
+        try:
+            record = self._day.read()
+        except Exception as exc:
+            return self._unread("the record of the day's start could not be read", exc)
+        if record is not None and record.day == day:
+            at = record.started_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            return ModelLabRollGateResult(
+                reason=f"today's roll already started at {at}"
+            )
+        held = {hold.member for hold in request.holds}
+        deployments = tuple(
+            name for name in self._drain_deployments if name not in held
+        )
+        try:
+            in_flight = self._runs.read(request.namespace, deployments)
+        except Exception as exc:
+            return self._unread("the delegation runs in flight could not be read", exc)
+        if in_flight:
+            ids = _one_line(", ".join(in_flight))
+            return ModelLabRollGateResult(
+                reason=f"waiting for {len(in_flight)} delegation runs in flight: {ids}"
+            )
+        return ModelLabRollGateResult(day=day)
+
+    @staticmethod
+    def _unread(what: str, exc: Exception) -> ModelLabRollGateResult:
+        """A failed read, its reason carrying the exception as one redacted line with no pipe."""
+        text = failure_summary(str(exc))
+        reason = f"{what}: {text}" if text else what
+        return ModelLabRollGateResult(failed=True, reason=reason)
+
+
+@dataclass(frozen=True)
+class ScheduledRoll:
+    """What a scheduled roll adds to a run: the keeping reader and applier, the records, the gate and the writer."""
+
+    workloads: KeepingWorkloadReader
+    applier: DeclaredApplier
+    holds: FileMemberHolds
+    day: FileRollDay
+    gate: HandlerLabRollGate
+    writer: ProtocolRecordWriter
+
+
+def scheduled_roll(
+    *,
+    reader: ProtocolLabSettingsReader,
+    keys: Mapping[str, str],
+    runner: ProtocolCommandRunner,
+    tags: ImageTagReader,
+    records: Path,
+    declared: Mapping[str, object],
+    gate: type[HandlerLabRollGate],
+    writer: Callable[[FileMemberHolds], ProtocolRecordWriter],
+) -> ScheduledRoll:
+    """Bind the scheduled roll from the contract's ``lab_roll_gate`` block and the state directory."""
+    ctx = LabRolloutContext(reader, keys, runner)
+    holds = FileMemberHolds(records / MEMBER_HOLDS_FILE)
+    day = FileRollDay(records / ROLL_DAY_FILE)
+    member_prefix = str(declared["member_prefix"])
+    record_writer = str(declared["record_writer_deployment"])
+    drained = declared["drain_deployments"]
+    assert isinstance(drained, list)
+    workloads = KeepingWorkloadReader(ctx, holds, record_writer)
+    command = _KeepingCommand(reader, keys, runner, holds, declared)
+    return ScheduledRoll(
+        workloads=workloads,
+        applier=DeclaredApplier(command, tags, workloads),
+        holds=holds,
+        day=day,
+        gate=gate(
+            window=lambda: ctx.value("roll_window"),
+            day=day,
+            runs=DelegationRunReader(ctx),
+            member_prefix=member_prefix,
+            record_writer=record_writer,
+            drain_deployments=tuple(str(name) for name in drained),
+        ),
+        writer=writer(holds),
+    )
+
+
+__all__: list[str] = ["HandlerLabRollGate"]

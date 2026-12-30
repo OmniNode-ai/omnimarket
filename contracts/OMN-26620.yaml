@@ -1019,6 +1019,32 @@ dod_evidence:
     check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/e2e/test_paste_into_onex_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'the_model_gets_the_task_before or five_pasted_lines_reach or a_file_goes_along_with or too_much_text_is_refused or bytes_that_are_no_text or after_the_switch_no_provider or a_stopped_update_leaves or a_stopped_install_leaves or a_new_version_that_cannot_start or onex_answers_all_the_time or a_full_disk_leaves or cannot_go_wholly or the_only_whole_onex or in_the_middle_of_the_swap or a_message_names_the_onex or command_and_installer_name_the_step or the_bar_moves_with_what_arrives or a_long_wait_is_explained or an_update_that_runs_at_the_same_time or esc_and_ctrl_c_stop_the_update or the_tui_names_the_step or the_first_screen_says_why' -q -n 4 --no-cov -p no:cacheprovider
     cwd: .
 
+- id: dod-omn26620-line-keeps-tokens-and-dash-first
+  description: 'AC199, AC208: at 80x24 the line of a finished task keeps the tokens, for a usual answer and for a long model name, and leaves out what was saved before them; a zero cost that nobody measured is no amount; and the dash that asks for the piped text is read before a task too, also before one that starts with a dash. Both commands fail on the code of the merge base: the line has no tokens there, and that task is refused.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC199
+  - AC208
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_result_line_omn26620_a30.py -k "with_the_tokens or keeps_the_tokens or place_stays_whole or nobody_measured_is_no_amount" -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/cli/test_piped_sign_omn26620_a32.py -k "the_dash_may_stand_before_the_task" -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+
+- id: dod-omn26620-line-short-words-keep-tokens
+  description: 'AC199, for AC251 of the ticket: at 80x24 the line of a finished Cloud task (dev, staging, prod), of a task sent to two providers and of a task whose cost nobody measured keeps the tokens. Where they have no room beside the usual words, the cost and the place are said in short words, and both providers stay on the line. The card and the copied text keep the usual words. Each of these tests fails on the code of the merge base, where the tokens are left out.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC199
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_result_line_omn26620_a30.py -k "cloud_task_shows_its_tokens or both_stay_beside_the_tokens or place_stays_whole or unmeasured_cost_claims_nothing" -q -n 0 --no-cov -p no:cacheprovider'
+    cwd: .
+
 - id: dod-omn26620-ac209
   description: 'AC209: when only one model is set up, a task gets the whole time limit. Time is kept back only when another model could take over.'
   source: manual
@@ -1216,13 +1242,33 @@ dod_evidence:
     cwd: .
 
 - id: dod-omn26620-ac228
-  description: 'AC228: an update or a repeated install never takes away the working onex before the new one is complete. Stopped or failed at any moment, onex --version still answers, and onex says which version is installed. The bar names the step and the time, and after a minute onex says why it takes long and that it can be stopped.'
+  description: 'AC228: an update or a repeated install never takes away the working onex before the new one is complete. Stopped or failed at any moment, onex --version still answers, and onex says which version is installed. The bar names the step and the time, and after a minute onex says why it takes long and that it can be stopped. In the onex TUI, esc and ctrl+c stop the update. The commands run every test with ac228 in its name.'
   source: manual
   binds_ac:
   - AC228
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/e2e/test_follow_up_omn26620_a30.py tests/e2e/test_paste_into_onex_omn26620_a32.py tests/e2e/test_piped_text_omn26620_a32.py tests/e2e/test_only_own_models_omn26620_a32.py tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py -k 'the_model_gets_the_task_before or five_pasted_lines_reach or a_file_goes_along_with or too_much_text_is_refused or bytes_that_are_no_text or after_the_switch_no_provider or a_stopped_update_leaves or a_stopped_install_leaves or a_new_version_that_cannot_start or onex_answers_all_the_time or a_full_disk_leaves or cannot_go_wholly or the_only_whole_onex or in_the_middle_of_the_swap or a_message_names_the_onex or command_and_installer_name_the_step or the_bar_moves_with_what_arrives or a_long_wait_is_explained or an_update_that_runs_at_the_same_time or esc_and_ctrl_c_stop_the_update or the_tui_names_the_step or the_first_screen_says_why' -q -n 4 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/e2e/test_onex_update_keeps_onex_omn26620_e2e.py -k ac228 -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_installer_exact_parts_omn26620_a34.py tests/e2e/test_onex_installer_menu_omn26620_a34.py -k ac228 -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_onex_update_effect/test_onex_update_bar_dumb_terminal_omn25070.py tests/nodes/node_onex_update_effect/test_onex_update_steps_omn26620_a33.py tests/unit/nodes/node_onex_setup_effect/test_tui_sign_in_typed_update_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py tests/unit/nodes/node_onex_setup_effect/test_update_window_omn26620_a34.py -k ac228 -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_onex_stopped_for_real_omn26620_e2e.py -k ac228 -q -n 4 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac228-ctrl-c-in-a-menu
+  description: 'AC228: ctrl+c stops a menu of the installer whenever it comes: alone, right behind another key, also behind enter and a long pasted text, while the menu draws itself, while it closes and after it, and also when stty fails once. While a menu is there the terminal hands ctrl+c over as a key and sends no signal, because bash can stand still for good when a signal comes as it begins to wait for a program. The tests are new, so the command fails at the merge base.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC228
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run pytest tests/e2e/test_onex_install_keeps_onex_omn26620_e2e.py tests/e2e/test_onex_installer_menu_omn26620_a34.py -k "before_its_program_ends or never_stays_a_key or sends_no_signal_in_a_menu" -q -n 0 --no-cov -p no:cacheprovider'
     cwd: .
 
 - id: dod-omn26620-ac229
@@ -1377,6 +1423,26 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_e2e_names_only_its_own_projects_omn26620.py tests/unit/nodes/node_onex_setup_effect/test_run_never_starts_the_shipped_stack_omn26620.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-stack-guard-everywhere
+  description: 'AC253: the onex setup tests in four places outside the folder of the setup node run with the stand-in for docker too, and a refused command fails the test that asked for it. The test file is new, so the command fails at the merge base.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC253
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_the_stack_guard_is_everywhere_omn26620.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-stack-guard-three-more-files
+  description: 'AC253: every test of two end-to-end files of the local stack and of the install canary runs with the stand-in for docker too, so a test there that loses its fake is refused and fails, also when the test replaces shutil.which. The test file is new, so the command fails at the merge base.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC253
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_the_stack_guard_in_three_more_files_omn26620.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26620-stack-guard-reads-only
   description: 'AC242: the stand-in for docker lets only commands that read through, also when a test sets another PATH or gives the whole path, and Docker Desktop is not started or quit by another program. A program of a test''s own still runs. The tests it selects are new, so the command fails at the merge base.'

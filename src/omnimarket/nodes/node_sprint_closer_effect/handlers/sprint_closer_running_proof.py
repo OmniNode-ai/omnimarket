@@ -6,7 +6,7 @@
 proves the build running now carries that repository's code: the lab-pass receipts, the
 commit the running image's labels record, the revisions the lock at that commit pins, or
 the revisions the plugin installation record holds. A source that cannot be read is a
-reason on the reading, never a guessed receipt; ``repository_holds`` then names every
+reason on the reading, never a guessed receipt; the decision handler's ``repository_holds`` then names every
 repository a ticket's merge is not yet proven running in.
 """
 
@@ -22,7 +22,6 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.handlers.runtime_proof_close_rules import GitRevisionContainment
 from omnimarket.models.closeout_scope_overlay import (
     EnumRunningReceiptSource,
     ModelCloseoutScopeOverlay,
@@ -40,6 +39,9 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_repositor
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
     RunningImageSettingUnreadError,
+)
+from omnimarket.nodes.node_sprint_closer_effect.models.model_running_build import (
+    ModelRunningBuildObservation,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.contract_candidate_source import (
     ProtocolCloserRuntimeReceipts,
@@ -63,6 +65,10 @@ _NOT_RELEASE = "the running image was not built from releases"
 _LAB_UNREAD = "the lab-pass receipts were not read"
 _NO_RECORD = "no plugin installation record"
 _RECORD_UNREAD = "the plugin installation record was not read"
+
+
+# Answers the running image's labels alone, or the observation of every expected workload, which carries them.
+ImageReader = Callable[[], Mapping[str, str] | ModelRunningBuildObservation | None]
 
 
 def _git(clone: Path, *args: str) -> str | None:
@@ -111,13 +117,16 @@ class ModelRunningReading(BaseModel):
     reasons: dict[str, str] = Field(default_factory=dict)
     # Repository name -> the unread setting that keeps it unproven, whatever receipts it has.
     unread_settings: dict[str, str] = Field(default_factory=dict)
+    # The expected workloads as observed; None when the image reader bound gives labels alone, or none is bound.
+    observation: ModelRunningBuildObservation | None = None
 
 
 class _ImageLabels:
     """The running image's labels, read at most once per ``read`` call."""
 
-    def __init__(self, reader: Callable[[], Mapping[str, str] | None] | None) -> None:
+    def __init__(self, reader: ImageReader | None) -> None:
         self._reader = reader
+        self.observation: ModelRunningBuildObservation | None = None
         self._labels: Mapping[str, str] | None = None
         self._read = False
         # What a reader that names why it read nothing said, after the plain sentence.
@@ -131,10 +140,18 @@ class _ImageLabels:
             self._read = True
             if self._reader is not None:
                 try:
-                    self._labels = self._reader()
+                    got = self._reader()
+                    self.observation = (
+                        got if isinstance(got, ModelRunningBuildObservation) else None
+                    )
+                    self._labels = (
+                        got.labels
+                        if isinstance(got, ModelRunningBuildObservation)
+                        else got
+                    )
                 except (OSError, ValueError, LookupError, RuntimeError) as exc:
-                    self._labels = None
                     self.unread = f"{_LABELS_UNREAD}: {exc}"
+                    self.observation = ModelRunningBuildObservation(unread=self.unread)
                     if isinstance(exc, RunningImageSettingUnreadError):
                         self.unread_setting = self.unread
         return self._labels
@@ -164,7 +181,7 @@ class RunningBuildReader:
     receipt is read from; the reader reads each source at most once per call and
     answers with every receipt found and, per repository, why it was left with none.
     Every receipt is a passing one naming its repository, so ``repository_holds`` can
-    check a merge against the receipt of the repository it merged into.
+    check a merge against the receipt of the repository it merged into (``repository_holds``).
     """
 
     def __init__(
@@ -173,7 +190,7 @@ class RunningBuildReader:
         overlay: ModelCloseoutScopeOverlay,
         *,
         lab_pass: ProtocolCloserRuntimeReceipts | None,
-        image_labels: Callable[[], Mapping[str, str] | None] | None = None,
+        image_labels: ImageReader | None = None,
         plugin_record: Path | None = None,
     ) -> None:
         self._home = home
@@ -205,6 +222,7 @@ class RunningBuildReader:
             receipts=tuple(receipts),
             reasons=reasons,
             unread_settings=unread_settings,
+            observation=labels.observation,
         )
 
     def _receipts_of_entry(
@@ -385,12 +403,13 @@ class RunningBuildReader:
         rows = plugins.get(entry.plugin_id)
         if not isinstance(rows, list):
             return [], holds_none
-        shas: list[str] = []
-        for row in rows:
-            if isinstance(row, dict):
-                sha = row.get("gitCommitSha")
-                if isinstance(sha, str) and sha:
-                    shas.append(sha)
+        shas = [
+            sha
+            for row in rows
+            if isinstance(row, dict)
+            and isinstance(sha := row.get("gitCommitSha"), str)
+            and sha
+        ]
         if not shas:
             return [], holds_none
         return (
@@ -402,76 +421,9 @@ class RunningBuildReader:
         )
 
 
-def repository_holds(
-    merges: Mapping[str, tuple[str, str]],
-    overlay: ModelCloseoutScopeOverlay,
-    reading: ModelRunningReading,
-) -> tuple[str, ...]:
-    """One hold line per repository whose merge the running build does not prove.
-
-    ``merges`` maps a repository's name to its clone and the ticket's newest merge
-    there; the lines come in that order. A repository is proven when a passing receipt
-    of its own (of the lab's unnamed one, for a lab-pass entry) is at a revision that
-    contains the merge; a verifier check is never proof of running.
-    """
-    entries = {entry.name: entry for entry in overlay.pr_repositories}
-    holds: list[str] = []
-    for name, (clone, sha) in merges.items():
-        entry = entries.get(name)
-        if entry is None or entry.running_receipt is None:
-            holds.append(f"{name}: no source of a running receipt is set on its entry")
-            continue
-        if entry.running_receipt is EnumRunningReceiptSource.EXCUSED:
-            continue
-        if name in reading.unread_settings:
-            holds.append(
-                f"{name}: the running build is not read for merge {sha[:12]} "
-                f"({reading.unread_settings[name]})"
-            )
-            continue
-        candidates = [
-            receipt
-            for receipt in reading.receipts
-            if receipt.passed
-            and receipt.kind is not EnumRuntimeReceiptKind.DOD_VERIFY_PASS
-            and (
-                receipt.repository == name
-                or (
-                    entry.running_receipt is EnumRunningReceiptSource.LAB_PASS
-                    and not receipt.repository
-                )
-            )
-        ]
-        if not candidates:
-            holds.append(
-                f"{name}: no receipt of the running build for merge {sha[:12]} "
-                f"({reading.reasons.get(name, 'none was read')})"
-            )
-            continue
-        answers = [
-            GitRevisionContainment(clone).contains(
-                change_sha=sha, revision=receipt.revision
-            )
-            for receipt in candidates
-        ]
-        if any(answer is True for answer in answers):
-            continue
-        if any(answer is None for answer in answers):
-            holds.append(
-                f"{name}: whether the running revision contains merge {sha[:12]} "
-                "could not be read"
-            )
-            continue
-        holds.append(
-            f"{name}: the running revision {candidates[0].revision[:12]} "
-            f"lacks merge {sha[:12]}"
-        )
-    return tuple(holds)
-
-
 __all__ = [
+    "ImageReader",
     "ModelRunningReading",
     "RunningBuildReader",
-    "repository_holds",
     "with_declared_sources",
 ]

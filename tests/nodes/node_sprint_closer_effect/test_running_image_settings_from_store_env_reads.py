@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 from typing import Any
 
@@ -26,14 +27,15 @@ from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.overlay_store.backend_postgres import BackendPostgres
 from omnimarket.nodes.node_secret_store_effect.adapters import local_database_store
 from omnimarket.nodes.node_secret_store_effect.handlers import handler_secret_store
-from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
-    RunningImageLabels,
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read import (
+    HandlerRunningBuildRead,
 )
 from tests.nodes.node_sprint_closer_effect import closeout_seam
 from tests.nodes.node_sprint_closer_effect.env_reads import EnvReads, Read
 from tests.nodes.node_sprint_closer_effect.test_running_image_settings_from_store import (
     ADDRESS,
     ADDRESS_NAME,
+    CLUSTER_READS,
     PATHS,
     RECORD,
     _decide,
@@ -162,18 +164,18 @@ OTHER: dict[tuple[str, str], set[str]] = {
 }
 
 
-# A library reading a switch of its own, which it hands to no caller: asyncio's debug flag, pydantic's plugin
-# switch, and the locale and terminal size behind argparse's messages.
-_LIBRARY_SWITCHES = (
-    "asyncio/coroutines.py",
-    "pydantic/plugin/_loader.py",
-    "/gettext.py",
-    "/shutil.py",
-)
+# The standard library's own folder; installed packages lie below it in ``site-packages``. A read one of its own files
+# makes (argparse's colour switch, the locale, asyncio's debug flag) is not a read made by omnimarket's code.
+_STDLIB = sysconfig.get_paths()["stdlib"] + "/"
+
+# A library reading a switch of its own, which it hands to no caller: pydantic's plugin switch.
+_LIBRARY_SWITCHES = ("pydantic/plugin/_loader.py",)
 
 
 def _asked_by(read: Read) -> tuple[str, str] | None:
-    """The line under ``src`` that asked; None for the harness, a module's own import or a library's switch."""
+    """The line under ``src`` that asked; None for the harness, a module's own import or a library's own read."""
+    if read.path.startswith(_STDLIB) and "site-packages" not in read.path:
+        return None
     if read.path.endswith(_LIBRARY_SWITCHES):
         return None
     for path, line in read.stack:
@@ -248,25 +250,26 @@ class _Entry:
     ) -> None:
         self.world = closeout_seam.World(tmp_path, monkeypatch)
         self.seam = _Seam(monkeypatch)
+        self.seam.commit = self.world.sha
         _real_connections(self.seam, tmp_path, monkeypatch)
         self.monkeypatch, self.capsys = monkeypatch, capsys
         self.during_settings: list[Read] = []
         self.otherwise: list[Read] = []
 
     def decide(self, path: str) -> tuple[Any, closeout_seam.Linear]:
-        real_call = RunningImageLabels.__call__
+        real_call = HandlerRunningBuildRead.handle
         with self.monkeypatch.context() as patch:
             reads = EnvReads(patch)
             spans: list[tuple[int, int]] = []
 
-            def call(labels: RunningImageLabels) -> Any:
+            def call(handler: HandlerRunningBuildRead, request: Any) -> Any:
                 start = len(reads.seen)
                 try:
-                    return real_call(labels)
+                    return real_call(handler, request)
                 finally:
                     spans.append((start, len(reads.seen)))
 
-            patch.setattr(RunningImageLabels, "__call__", call)
+            patch.setattr(HandlerRunningBuildRead, "handle", call)
             decided = _decide(path, self.world, self.monkeypatch, self.capsys)
         assert spans, "the settings of the running image were never read"
         inside = {i for start, end in spans for i in range(start, end)}
@@ -310,10 +313,8 @@ def test_running_image_settings_from_store_stored_values_ask_only_the_connection
 ) -> None:
     outcome, linear = entry.decide(path)
     closeout_seam.assert_done(outcome, linear)
-    assert entry.seam.commands == [
-        ["invented-cluster-read", "get", "pods", "-n", "invented-space", "-o", "json"]
-    ]
-    assert entry.seam.registries == [ADDRESS]
+    assert entry.seam.commands == CLUSTER_READS
+    assert set(entry.seam.registries) == {ADDRESS}
     entry.assert_only_listed()
 
 
@@ -337,7 +338,7 @@ def test_running_image_settings_from_store_environment_address_beside_a_stored_o
     monkeypatch.setenv(ADDRESS_NAME, INVENTED_ADDRESS)
     outcome, linear = entry.decide(path)
     closeout_seam.assert_done(outcome, linear)
-    assert entry.seam.registries == [ADDRESS]
+    assert set(entry.seam.registries) == {ADDRESS}
     entry.assert_only_listed()
 
 
@@ -392,3 +393,19 @@ def test_running_image_settings_from_store_import_reads_no_new_name() -> None:
     ours = [r for r in reads if (_asked_by(r) or ("", ""))[0].startswith("omnimarket/")]
     assert ours, "nothing was recorded, so the import was not watched"
     assert _unlisted(ours, AT_IMPORT) == []
+
+
+def test_running_image_settings_from_store_env_reads_count_omnimarkets_own_only() -> (
+    None
+):
+    """A read by the standard library's own file is not counted; one by omnimarket's code still is."""
+    line = (str(SOURCE / "omnimarket" / "planted.py"), "parser.print_help()")
+    of_the_library = Read(
+        "FORCE_COLOR",
+        ((sysconfig.get_paths()["stdlib"] + "/_colorize.py", "planted"), line),
+    )
+    planted = Read("PLANTED_NAME", ((line[0], 'os.environ["PLANTED_NAME"]'),))
+    assert _unlisted([of_the_library], CONNECTION, OTHER) == []
+    assert _unlisted([of_the_library, planted], CONNECTION, OTHER) == [
+        'PLANTED_NAME read at omnimarket/planted.py: os.environ["PLANTED_NAME"]'
+    ]

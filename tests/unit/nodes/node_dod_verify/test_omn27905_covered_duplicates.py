@@ -21,12 +21,19 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+import yaml
 
 from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience,
 )
+from omnimarket.enums.enum_dod_verify_unresolved_cause import (
+    EnumDodVerifyUnresolvedCause,
+)
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
     HandlerDodVerify,
+)
+from omnimarket.nodes.node_dod_verify.models.model_dod_verify_covered_settings import (
+    ModelDodVerifyCoveredSettings,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command import (
     ModelDodVerifyStartCommand,
@@ -42,8 +49,14 @@ from omnimarket.nodes.node_dod_verify.services import covered_verdicts
 from omnimarket.nodes.node_dod_verify.services.covered_verdicts import (
     COVERED_WINDOW_ENV,
 )
+from omnimarket.nodes.node_dod_verify.services.dispatch_budget import (
+    DISPATCH_BUDGET_MARKER,
+)
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
+)
+from omnimarket.nodes.node_undeclared_read_check_compute.handlers.handler_undeclared_read_check import (
+    contract_declares,
 )
 
 pytestmark = pytest.mark.unit
@@ -298,3 +311,92 @@ def test_other_ticket_and_dry_run_and_other_audience_are_not_covered() -> None:
         "OMN-17427",
         "OMN-17427",
     ]
+
+
+def test_a_dispatch_budget_deferral_is_kept_beside_any_other_cause() -> None:
+    """OMN-27905: the production deferral carries the dispatch-budget marker.
+
+    It makes the verdict UNRESOLVED, and on the recorded ticket a dirty product clone refuses four
+    more checks. The repeat would still spend the same budget, so it is answered from the verdict.
+    """
+    deferred = ModelEvidenceCheckResult(
+        evidence_id="dod-1",
+        description="a check the dispatch budget did not start",
+        status=EnumEvidenceCheckStatus.SKIPPED,
+        message=f"{DISPATCH_BUDGET_MARKER} the budget was spent",
+        unverifiable_cause=EnumEvidenceUnverifiableCause.CHECK_BUDGET_EXCEEDED,
+    )
+    dirty = ModelEvidenceCheckResult(
+        evidence_id="dod-2",
+        description="a check whose product clone reads dirty",
+        status=EnumEvidenceCheckStatus.SKIPPED,
+        message="product clone is dirty",
+        unverifiable_cause=EnumEvidenceUnverifiableCause.PRODUCT_CLONE_FRESHNESS_UNKNOWN,
+    )
+
+    class _Deferred(_Collector):
+        def collect(
+            self,
+            ticket_id: str,
+            contract_path: str | None = None,
+            execution_audience: EnumDodVerifyExecutionAudience = (
+                EnumDodVerifyExecutionAudience.HOSTED
+            ),
+        ) -> list[ModelEvidenceCheckResult]:
+            type(self).collected.append(ticket_id)
+            return [deferred, dirty]
+
+    class _DeferredHandler(HandlerDodVerify):
+        def _make_collector(self) -> EvidenceCollector:
+            return _Deferred()
+
+    first = _DeferredHandler()._handle_typed(_command("OMN-17427"))
+    second = _DeferredHandler()._handle_typed(_command("OMN-17427"))
+
+    assert first.status is EnumDodVerifyStatus.UNRESOLVED
+    assert _Collector.collected == ["OMN-17427"]
+    assert second.status is first.status
+    assert second.checks == first.checks
+
+
+def test_node_contract_declares_the_window_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The contract declares the covered-window setting the settings model reads."""
+    env_prefix = ModelDodVerifyCoveredSettings.model_config["env_prefix"]
+    declared_envs = [
+        (env_prefix + field_name).upper()
+        for field_name in ModelDodVerifyCoveredSettings.model_fields
+    ]
+    assert declared_envs == [COVERED_WINDOW_ENV]
+    contract_path = Path(covered_verdicts.__file__).parents[1] / "contract.yaml"
+    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    assert contract_declares(contract, COVERED_WINDOW_ENV)
+    entry = contract["env_dependencies"][COVERED_WINDOW_ENV]
+    assert entry["required"] is False
+    assert (
+        entry["default"]
+        == ModelDodVerifyCoveredSettings.model_fields["covered_window_s"].default
+    )
+    monkeypatch.setenv(COVERED_WINDOW_ENV, entry["default"])
+    assert covered_verdicts.covered_window_s() is None
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"status": EnumDodVerifyStatus.UNRESOLVED},
+        {"unresolved_cause": next(iter(EnumDodVerifyUnresolvedCause))},
+    ],
+)
+def test_an_undecided_verdict_is_not_kept(update: dict[str, object]) -> None:
+    """An undecided verdict is not kept for covering repeats."""
+    command = _command("OMN-17427")
+    _Collector.result = _decided()
+    decided = _Handler()._handle_typed(command)
+    covered_verdicts.clear()
+    covered_verdicts.keep(command, decided)
+    assert covered_verdicts.covering_verdict(command) is not None
+    covered_verdicts.clear()
+    covered_verdicts.keep(command, decided.model_copy(update=update))
+    assert covered_verdicts.covering_verdict(command) is None

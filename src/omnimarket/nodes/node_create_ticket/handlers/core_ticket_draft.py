@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Literal, Protocol, runtime_checkable
@@ -90,10 +91,17 @@ class ProtocolLinearDraftTicketGateway(Protocol):
     def project_gateway(self) -> TicketProjectGatewayProtocol: ...
 
 
+# What Linear changes in transit: CRLF line endings, and a fence keeps only its
+# language word (measured on a real create).
+_TRANSPORT_ONLY = re.compile(
+    r"\r(?=\n)|(?<=```yaml) onex-ticket-contract(?=\r?$)", re.MULTILINE
+)
+
+
 def _normalize_description(body: str) -> str:
-    # Line endings and trailing whitespace at the end of the body are transport details.
-    # Keep interior whitespace, Markdown, filing lines and the fenced block significant.
-    return body.replace("\r\n", "\n").rstrip()
+    # Trailing whitespace at the end of the body is a transport detail too.
+    # Keep interior whitespace, Markdown, filing lines and the block's content significant.
+    return _TRANSPORT_ONLY.sub("", body).rstrip()
 
 
 class DraftTicketCreate:
