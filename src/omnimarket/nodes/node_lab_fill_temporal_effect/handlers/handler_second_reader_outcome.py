@@ -57,13 +57,23 @@ class HandlerSecondReaderOutcome:
         refused = request.load(text) if text else ()
         for each in refused:
             sys.stderr.write(f"lane-queue SECOND-READER-REFUSED {each.reason}\n")
+        left = {
+            each.lane: each.reason for each in refused if request.left_out(each.lane)
+        }
+        refused = tuple(each for each in refused if each.lane not in left)
         # A refused line has its own ledger row; it is settled too, so a head is answered once.
+        # A line the load left is not settled: the next pass loads it.
         for line in result.lines:
-            request.settle(line.key, line.lane)
+            if line.lane not in left:
+                request.settle(line.key, line.lane)
 
         explained = {line.key.partition("@")[0] for line in result.lines}
         explained |= {why.partition(": ")[0] for why in result.unread}
-        passed_over: list[str] = []
+        passed_over: list[str] = [
+            f"{line.key.partition('@')[0]}: {left[line.lane]}"
+            for line in result.lines
+            if line.lane in left
+        ]
         for pr, (named_head, _, _) in asked(read.rows, read.phrase).items():
             facts = read.drafts.get(pr, ModelSecondReaderDraft())
             waiting = (
@@ -86,7 +96,7 @@ class HandlerSecondReaderOutcome:
                     f"{pr}: over the limit of {read.max_lines} lines a pass"
                 )
 
-        not_stored = {each.lane for each in refused}
+        not_stored = {each.lane for each in refused} | set(left)
         return ModelSecondReaderOutcome(
             loaded=tuple(x.lane for x in result.lines if x.lane not in not_stored),
             refused=tuple(f"{each.lane}: {each.reason}" for each in refused),

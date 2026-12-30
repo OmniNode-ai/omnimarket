@@ -141,6 +141,20 @@ def test_a_second_read_of_the_same_merge_produces_none(tmp_path: Path) -> None:
     assert len(_queue(store).rows()) == 1
 
 
+def test_a_line_the_load_did_not_store_stays_owed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _merge(tmp_path, 7, TICKET, 'delivers: ["AC2"]\n')
+    store = InMemoryFloorStateStore()
+    with monkeypatch.context() as held:
+        held.setattr(HandlerFloorFillWorkQueue, "load_holder", lambda *_: "another")
+        assert _read(tmp_path, store)["not_loaded"] == ["owed-omnimarket-7"]
+
+    later = _read(tmp_path, store)
+
+    assert later["stored_names"] == ["owed-omnimarket-7"], "the owed line was settled"
+
+
 @pytest.mark.parametrize(
     ("contract", "state"),
     [
@@ -259,7 +273,7 @@ def test_the_queue_plan_step_the_fill_tick_runs_reads_the_owed_criteria(
     """The wiring: the schedule's plan step runs the read before it leases, so the line can be taken in the same pass."""
     calls: list[str] = []
 
-    def read(*_args: object) -> dict[str, object]:
+    def read(*_args: object, **_kwargs: object) -> dict[str, object]:
         calls.append("owed")
         return {"stored_names": [], "unread": []}
 

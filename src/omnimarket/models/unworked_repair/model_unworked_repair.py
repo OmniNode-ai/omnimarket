@@ -47,7 +47,7 @@ class ModelUnworkedRepair(BaseModel):
     conflicting: bool
     failing: tuple[str, ...] = ()
     ticket_state: str
-    criteria: tuple[str, ...] = ()
+    criteria: tuple[str, ...] | None = ()
     lane: str
     #: The notice's ``reason=`` and ``handoff-lane=`` cells.
     reason: str

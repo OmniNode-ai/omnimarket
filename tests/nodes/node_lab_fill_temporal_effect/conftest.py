@@ -13,6 +13,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lane_queue_fi
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limits import (
     ModelLaneQueueLimits,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_placement_check import (
+    ModelPlacementLook,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -46,3 +49,20 @@ def _resend_store(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda *_: None,
         raising=False,
     )
+
+
+@pytest.fixture(autouse=True)
+def _placement_clear(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The placement check answers clear; test_intake_placement_parity turns this off."""
+
+    def clear(
+        config: Any,
+        queue: Any,
+        env: Any,
+        now: Any,
+        lines: Mapping[str, str],
+        limits_store: Any = None,
+    ) -> tuple[dict[str, str], list[Any], ModelPlacementLook]:
+        return dict(lines), [], ModelPlacementLook()
+
+    monkeypatch.setattr(runtime_lane_queue_fill, "_placement_check", clear)

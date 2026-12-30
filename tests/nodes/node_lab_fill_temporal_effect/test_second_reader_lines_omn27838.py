@@ -34,6 +34,10 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_second_reader_
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     HeadDelivers,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_placement_check import (
+    ModelPlacementLineNote,
+    ModelPlacementLook,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderDraft,
     ModelSecondReaderLimits,
@@ -598,3 +602,24 @@ def test_the_built_line_names_the_criteria_it_reads() -> None:
     assert "proves: AC1, AC2" in result.lines[0].raw
     # A reader runs the bound checks, so its line waits for a test place (OMN-28167).
     assert declares_test_run(result.lines[0].raw, END_MARK)
+
+
+def test_intake_placement_parity_a_second_reader_line_stored_unknown_is_settled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    draft = _Draft(tmp_path)
+    asked: list[str] = []
+
+    def unread(*args: Any) -> Any:
+        asked.extend(args[4])
+        notes = tuple(
+            ModelPlacementLineNote(lane=lane, reason="placement-unknown")
+            for lane in args[4]
+        )
+        look = ModelPlacementLook(looked=len(notes), unknown=notes)
+        return dict(args[4]), [], look
+
+    monkeypatch.setattr(fill, "_placement_check", unread)
+    assert draft.plan() == [f"{LANE_STEM}{draft.head[:8]}-v"]
+    draft.plan()
+    assert asked == [f"{LANE_STEM}{draft.head[:8]}-v"], "a settled head is not reloaded"

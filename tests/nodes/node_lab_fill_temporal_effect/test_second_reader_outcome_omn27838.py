@@ -15,10 +15,14 @@ from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_placement_check import (
+    ModelPlacementLook,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderLimits,
 )
 from tests.nodes.node_lab_fill_temporal_effect.test_second_reader_lines_omn27838 import (
+    ASK,
     LANE_STEM,
     PR,
     REMOTE,
@@ -148,3 +152,56 @@ def test_no_open_draft_says_the_ledger_was_not_read(
     assert _outcome(draft, capsys)["passed_over"] == [
         "no open draft: the ledger was not read"
     ]
+
+
+def test_intake_placement_parity_a_line_the_load_left_is_asked_again(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One line loaded, one refused, one left: two are settled and the third is loaded by the next pass, once."""
+    draft = _Draft(tmp_path)
+    changes = (PR, "omnimarket#8", "omnimarket#9")
+    for pr in changes[1:]:
+        draft.others[pr] = dict(draft.facts)
+        draft.rows.append(
+            draft.ask(text=f"OmniNode-ai/{pr} (draft) head {draft.head} {ASK}.")
+        )
+    loaded, refused, left = (
+        f"reading2-{pr.replace('#', '-')}-{draft.head[:8]}-v" for pr in changes
+    )
+
+    def one_refused(*args: Any) -> Any:
+        lines = {lane: raw for lane, raw in args[4].items() if lane != refused}
+        said = [
+            lane_queue.ModelLineRefusal(lane=refused, ticket="OMN-1", reason="nope")
+        ]
+        return lines, said if refused in args[4] else [], ModelPlacementLook()
+
+    monkeypatch.setattr(fill, "_placement_check", one_refused)
+    asked: list[list[str]] = []
+    real_load = fill.load_text
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        asked.append([line.split("\t")[0] for line in args[4].splitlines()])
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr(fill, "load_text", spy)
+    assert draft.queue().lease(left, "another-load")
+
+    first = _outcome(draft, capsys)
+    assert first["loaded"] == [loaded]
+    assert first["refused"] == [f"{refused}: nope"]
+    (why,) = first["passed_over"]
+    assert why.startswith(f"{changes[2]}: NOT-LOADED: {left} is held by another-load")
+    settled = [
+        draft.queue().document(f"{fill.SECOND_READER_PREFIX}{pr}@{draft.head}")
+        for pr in changes
+    ]
+    assert settled == [loaded, refused, None]
+
+    assert draft.queue().release(left, "another-load", "its load ended")
+    assert _outcome(draft, capsys)["loaded"] == [left]
+    assert _outcome(draft, capsys)["loaded"] == []
+    assert asked == [[loaded, refused, left], [left]]
+    assert draft.queue().document(left) is not None

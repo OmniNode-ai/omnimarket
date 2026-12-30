@@ -5,7 +5,7 @@
 It implements ``ProtocolFloorStateStore`` over the table migration 113 creates (key ``scope``, sequence column
 ``version``). The write is one statement: an insert that does nothing when the row exists (version 0 is "no row"), or
 an update that lands only when the stored version is the one the writer read. A lost race is a refused write
-(``False``), never a lock. A store that cannot be reached or read raises ``FloorFillUnreadableError``: an absent row
+(``False``), never a lock. A group write (``compare_and_set_many``) is one transaction over several rows. A store that cannot be reached or read raises ``FloorFillUnreadableError``: an absent row
 answers ``ModelStateRead(None, 0)``, an unreadable store never does.
 
 The columns the runtime adapter derives from the payload (``tenant_id``, ``state``, ``in_flight``) take the
@@ -24,6 +24,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_store
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     FloorFillUnreadableError,
+    ModelStateChange,
     ModelStateRead,
 )
 
@@ -61,6 +62,13 @@ class PostgresFloorStateStore:
         """The conditional update: it lands only on the version the writer read."""
         return sql.SQL(
             "UPDATE {relation} SET payload = %s::jsonb, version = %s WHERE scope = %s AND version = %s"
+        ).format(relation=self._relation)
+
+    def _insert_statement(self) -> Any:
+        """The insert that does nothing when the row exists."""
+        return sql.SQL(
+            "INSERT INTO {relation} (scope, tenant_id, state, in_flight, payload, version) "
+            "VALUES (%s, '', '', FALSE, %s::jsonb, %s) ON CONFLICT (scope) DO NOTHING"
         ).format(relation=self._relation)
 
     def load(self, key: str) -> ModelStateRead:
@@ -104,11 +112,7 @@ class PostgresFloorStateStore:
             with closing(self._connect()) as connection, connection.cursor() as cursor:
                 if expected_version == 0:
                     cursor.execute(
-                        sql.SQL(
-                            "INSERT INTO {relation} (scope, tenant_id, state, in_flight, payload, version) "
-                            "VALUES (%s, '', '', FALSE, %s::jsonb, %s) ON CONFLICT (scope) DO NOTHING"
-                        ).format(relation=self._relation),
-                        (key, payload, new_version),
+                        self._insert_statement(), (key, payload, new_version)
                     )
                 else:
                     cursor.execute(
@@ -116,6 +120,35 @@ class PostgresFloorStateStore:
                         (payload, new_version, key, expected_version),
                     )
                 return bool(cursor.rowcount == 1)
+        except psycopg2.Error as error:
+            raise self._unreadable(error) from error
+
+    def compare_and_set_many(self, changes: Sequence[ModelStateChange]) -> bool:
+        """Every change in one transaction, in sorted key order so two writers cannot wait on each other for ever."""
+        try:
+            with closing(self._connect()) as connection, connection.cursor() as cursor:
+                connection.autocommit = False
+                for change in sorted(changes, key=lambda change: change.key):
+                    if change.expected_version == 0:
+                        cursor.execute(
+                            self._insert_statement(),
+                            (change.key, change.payload, change.new_version),
+                        )
+                    else:
+                        cursor.execute(
+                            self._update_statement(),
+                            (
+                                change.payload,
+                                change.new_version,
+                                change.key,
+                                change.expected_version,
+                            ),
+                        )
+                    if cursor.rowcount != 1:
+                        connection.rollback()
+                        return False
+                connection.commit()
+                return True
         except psycopg2.Error as error:
             raise self._unreadable(error) from error
 

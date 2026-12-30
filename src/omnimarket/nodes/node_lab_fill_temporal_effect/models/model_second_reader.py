@@ -92,6 +92,8 @@ class ModelSecondReaderOutcomeRequest(BaseModel):
     load: Callable[[str], Sequence[Any]]
     #: Record a ``repo#number@head`` as answered by a lane.
     settle: Callable[[str, str], None]
+    #: Whether the load neither stored nor refused this lane's line: its refusal then says why it was left.
+    left_out: Callable[[str], bool] = lambda _lane: False
 
 
 class ModelSecondReaderOutcome(BaseModel):

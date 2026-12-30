@@ -9,9 +9,11 @@ lock. The crash, race and process tests run against it.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     FloorFillUnreadableError,
+    ModelStateChange,
     ModelStateRead,
 )
 
@@ -75,6 +77,39 @@ class SqliteFloorStateStore:
                         (new_version, payload, key, expected_version),
                     )
                 return cursor.rowcount == 1
+            finally:
+                db.close()
+        except sqlite3.Error as error:
+            raise FloorFillUnreadableError(f"store-unreachable:{error}") from error
+
+    def compare_and_set_many(self, changes: Sequence[ModelStateChange]) -> bool:
+        try:
+            db = self._connect()
+            try:
+                db.execute("BEGIN IMMEDIATE")
+                for change in sorted(changes, key=lambda change: change.key):
+                    if change.expected_version == 0:
+                        cursor = db.execute(
+                            f"INSERT INTO {_TABLE} (scope, version, payload) VALUES (?, ?, ?) "
+                            "ON CONFLICT(scope) DO NOTHING",
+                            (change.key, change.new_version, change.payload),
+                        )
+                    else:
+                        cursor = db.execute(
+                            f"UPDATE {_TABLE} SET version = ?, payload = ? "
+                            "WHERE scope = ? AND version = ?",
+                            (
+                                change.new_version,
+                                change.payload,
+                                change.key,
+                                change.expected_version,
+                            ),
+                        )
+                    if cursor.rowcount != 1:
+                        db.execute("ROLLBACK")
+                        return False
+                db.execute("COMMIT")
+                return True
             finally:
                 db.close()
         except sqlite3.Error as error:

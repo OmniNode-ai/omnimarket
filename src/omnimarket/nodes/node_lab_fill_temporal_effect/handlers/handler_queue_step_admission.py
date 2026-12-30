@@ -18,7 +18,9 @@ from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
+    ModelStateChange,
     ProtocolFloorStateBulkReader,
+    ProtocolFloorStateGroupWriter,
     ProtocolFloorStateStore,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
@@ -69,14 +71,37 @@ class _FencedStore:
             return self._store.compare_and_set(
                 key, expected_version, new_version, payload
             )
+        fenced = self._fenced(key, expected_version, payload)
+        return fenced is not None and self._store.compare_and_set(
+            key, expected_version, new_version, fenced
+        )
+
+    def compare_and_set_many(self, changes: Sequence[ModelStateChange]) -> bool:
+        """A group write under the same rule: one queue row it may not change stops the whole group."""
+        if not isinstance(self._store, ProtocolFloorStateGroupWriter):
+            raise TypeError("queue-store-writes-no-group")
+        kept: list[ModelStateChange] = []
+        for change in changes:
+            if change.key.startswith(LEASE_PREFIX):
+                fenced = self._fenced(
+                    change.key, change.expected_version, change.payload
+                )
+                if fenced is None:
+                    return False
+                change = change.model_copy(update={"payload": fenced})
+            kept.append(change)
+        return self._store.compare_and_set_many(tuple(kept))
+
+    def _fenced(self, key: str, expected_version: int, payload: str) -> str | None:
+        """The queue row this attempt writes over ``key``, or None when it may not write it."""
         read = self._store.load(key)
         if read.version != expected_version:
-            return False
+            return None
         current = json.loads(read.payload) if read.payload else {}
         row = json.loads(payload)
         stamp = current.get("run_attempt")
         if stamp and stamp["run"] == self._run and stamp["rank"] > self._mine["rank"]:
-            return False
+            return None
         if "started_at" in current:
             mark = current.get("started_by") or {
                 "run": current.get("holder"),
@@ -84,15 +109,13 @@ class _FencedStore:
             }
             unmarks = "started_at" not in row and current.get("state") == STATE_LEASED
             if unmarks and mark["run"] == self._run and mark != self._mine:
-                return False
+                return None
             if "started_at" in row:
                 row["started_by"] = mark
         elif "started_at" in row:
             row["started_by"] = self._mine
         row["run_attempt"] = self._mine
-        return self._store.compare_and_set(
-            key, expected_version, new_version, json.dumps(row)
-        )
+        return json.dumps(row)
 
 
 class _FencedBulkStore(_FencedStore):

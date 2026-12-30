@@ -111,6 +111,28 @@ class ProtocolFloorStateBulkReader(Protocol):
         ...
 
 
+class ModelStateChange(BaseModel):
+    """One row of a group write: ``payload`` lands as ``new_version`` over ``expected_version`` (0: no row)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    key: str
+    expected_version: int
+    new_version: int
+    payload: str
+
+
+@runtime_checkable
+class ProtocolFloorStateGroupWriter(Protocol):
+    """A store that writes several rows in one transaction."""
+
+    def compare_and_set_many(self, changes: Sequence[ModelStateChange]) -> bool:
+        """Write every change iff every row still has its expected version, else none; False when one does not.
+
+        Raises ``FloorFillUnreadableError`` as ``load`` does; the outcome is then unknown to the caller."""
+        ...
+
+
 @runtime_checkable
 class ProtocolFloorPool(Protocol):
     """The free lane slots across the pool; bound to ``ProtocolLaneHostPool.read_pool``."""
@@ -203,12 +225,14 @@ __all__: list[str] = [
     "ModelLaneStartSpec",
     "ModelMintResult",
     "ModelRunOutcome",
+    "ModelStateChange",
     "ModelStateRead",
     "ProtocolFactSource",
     "ProtocolFloorBriefs",
     "ProtocolFloorClock",
     "ProtocolFloorLedger",
     "ProtocolFloorPool",
+    "ProtocolFloorStateGroupWriter",
     "ProtocolFloorStateStore",
     "ProtocolFloorTickets",
     "ProtocolLaneProcessRunner",
