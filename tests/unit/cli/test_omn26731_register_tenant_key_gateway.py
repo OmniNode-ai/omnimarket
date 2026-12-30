@@ -3,9 +3,11 @@
 """A signed-in customer registers a provider key through the gateway (OMN-26731).
 
 One test body, the transport injected (ruling 2026-11-27T03:29:55Z): the fixture
-hands every test an ``httpx.Client`` bound to a gateway. The unit run drives the
-real gateway app with a fake identity and fake stores through the client's own
-ASGI transport; the integration run sets ``ONEX_DEV_GATEWAY_URL`` plus the two
+hands every test an ``httpx.Client`` bound to a gateway. The command saves a key at
+``/v1/tenants/me/inference-credentials`` (OMN-27629 AC16), which the stand-in for
+onex-api answers in the unit run. The runtime's own route,
+``/v1/workflows/tenant-keys``, is tested directly, on the real gateway app with a
+fake identity and fake stores. The integration run sets ``ONEX_DEV_GATEWAY_URL`` plus the two
 sign-in keys (``ONEX_DEV_GATEWAY_KEY_A``, ``ONEX_DEV_GATEWAY_KEY_B``) and drives
 the dev gateway with the same bodies.
 """
@@ -24,6 +26,9 @@ import httpx
 import pytest
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
+from omnibase_infra.gateway.client.store_gateway_credential import (
+    StoreGatewayCredential,
+)
 from pydantic import SecretStr
 
 from omnimarket.cli import cli_secret
@@ -34,6 +39,7 @@ from omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_tenant_key_r
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.http_app import create_app
 from tests.nodes.node_workflow_gateway_effect.fakes import build_gateway
+from tests.unit.cli.onex_api_stand_in import OnexApiStandIn
 
 pytestmark = pytest.mark.unit
 
@@ -131,7 +137,11 @@ def _fake_gateway() -> Iterator[Gateway]:
         api_key_header="x-api-key",
         tenant_keys=handler,
     )
-    with TestClient(create_app(dependencies=deps), base_url="http://gateway") as client:
+    api = OnexApiStandIn({_KEY_A: str(_TENANT_A), _KEY_B: str(_TENANT_B)})
+    api.store.secrets, api.bus.events = store.secrets, bus.events
+    app = create_app(dependencies=deps)
+    app.mount("", api.app)  # every address the runtime does not serve itself
+    with TestClient(app, base_url="http://gateway") as client:
         yield Gateway(
             client,
             "http://gateway",
@@ -171,6 +181,10 @@ def gateway(
     # A clean customer machine: no broker settings, an empty home.
     for name in ("KAFKA_BOOTSTRAP_SERVERS", "KAFKA_BROKER", "ONEX_LAB_RUN_HOSTS"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    StoreGatewayCredential(onex_home=tmp_path / ".onex").save_api_key(
+        tenant_slug="tenant-a", api_key=gw.key_a, base_url=gw.base_url
+    )
     monkeypatch.setattr(cli_secret, "_stdin_is_tty", lambda: False)
     monkeypatch.setattr(
         cli_secret,
@@ -259,10 +273,6 @@ def test_an_unknown_sign_in_is_refused_before_the_body_is_read(
 def test_an_api_key_sign_in_on_disk_reads_back_as_signed_in(tmp_path: Path) -> None:
     """``onex cloud login`` / ``onex auth login --api-key-stdin`` store an API key
     and no client id; the signed-in reader must still see that sign-in."""
-    from omnibase_infra.gateway.client.store_gateway_credential import (
-        StoreGatewayCredential,
-    )
-
     from omnimarket.handlers.routing.gateway_tenant_key_client import (
         load_signed_in_gateway,
     )

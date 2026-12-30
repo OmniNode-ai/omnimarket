@@ -50,6 +50,15 @@ _VIEWS = (
         "omnimarket.nodes.node_projection_savings",
         "migrations/107_delegation_savings_byok_price.sql",
     ),
+    # OMN-26688 AC3 revisions, of the local store only.
+    (
+        "omnimarket.nodes.node_projection_savings",
+        "sqlite/delegation_savings_view_recorded_price.sql",
+    ),
+    (
+        "omnimarket.nodes.node_projection_delegation",
+        "sqlite/delegation_model_routing_view_v9.sql",
+    ),
 )
 _LIST = re.compile(r"cost_tier_name, ''\)\)\) IN \(([^)]*)\)")
 

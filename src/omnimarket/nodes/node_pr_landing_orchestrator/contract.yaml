@@ -56,7 +56,7 @@ contract_name: "node_pr_landing_orchestrator"
 node_name: "node_pr_landing_orchestrator"
 contract_version:
   major: 0
-  minor: 4
+  minor: 5
   patch: 0
 node_version:
   major: 0
@@ -85,6 +85,10 @@ output_model:
   name: "ModelPrLandingTransitioned"
   module: "omnimarket.nodes.node_pr_landing_orchestrator.models"
   description: "The transition taken, with its per-key seq and intents."
+env_dependencies:
+  OMNIBASE_INFRA_DB_URL:
+    required: false
+    description: "With landing_window active, read and make the window's rows and settle a window dispatch."
 runtime_profiles:
   - main
 runtime_lanes:
@@ -96,6 +100,23 @@ state_io:
   codec:
     module: "omnimarket.nodes.node_pr_landing_orchestrator.state_codec"
     name: "StateIoCodec"
+# The one-target window (OMN-28609). Off unless the settings store holds an
+# active record; no value of it lives here. Its part `grant` allows one merge and
+# is written with the settings command by a person or the main session, never by
+# the lander, which holds no write of the settings store. The issuer's name in it
+# is for audit and proves nothing about who wrote it. This node makes the window
+# row from the grant; the rows are in the conditional-row table omnibase_infra
+# ships.
+settings:
+  landing_window:
+    overlay_id: landing_window
+    fields:
+      active: {type: boolean, unit: none}
+      store_connect_timeout_seconds: {type: integer, unit: seconds}
+      grant: {type: object, unit: none}
+window_store:
+  schema: public
+  table: floor_fill_state
 state_machine:
   version: {major: 2, minor: 0, patch: 0}
   state_machine_name: pr_landing_workflow

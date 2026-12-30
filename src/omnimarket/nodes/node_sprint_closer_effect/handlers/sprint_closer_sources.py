@@ -116,11 +116,6 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requirements import (
     read_requirements,
 )
-from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
-    RunningImageLabels,
-    read_registry_address,
-    read_running_image_settings,
-)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
     with_declared_sources,
 )
@@ -419,6 +414,9 @@ READINGS_OWED_KEY = b"sprint-closer-readings-owed"
 READINGS_OWED_HELD_BY_DRY_RUN = "a dry run sends no list of owed readings"
 READ_ORDER_FILE = "closer-read-order.json"
 UNREAD_FILE = "closer-read-unread.json"
+# A dry run's own two files, beside the live ones; neither kind of run reads or writes the other's.
+DRY_READ_ORDER_FILE = "closer-read-order.dry-run.json"
+DRY_UNREAD_FILE = "closer-read-unread.dry-run.json"
 
 
 @dataclass
@@ -434,44 +432,44 @@ class TicketReadOrder:
     _lock: threading.Lock = field(
         default_factory=threading.Lock, repr=False, compare=False
     )
+    read_file: str = READ_ORDER_FILE
+    unread_file: str = UNREAD_FILE
 
-    def _numbers(self) -> dict[str, int]:
-        path = self.state_dir / READ_ORDER_FILE
-        if not path.is_file():
-            return {}
-        return cast(dict[str, int], json.loads(path.read_text(encoding="utf-8")))
+    def _stored(self, name: str) -> dict[str, int]:
+        """One of this order's files: a ticket and its number. A file that does not read is refused by its name."""
+        path = self.state_dir / name
+        try:
+            stored: dict[str, int] = json.loads(
+                path.read_text(encoding="utf-8") if path.is_file() else "{}"
+            )
+        except ValueError as exc:
+            raise RuntimeError(name, exc) from exc
+        return stored
 
     def numbers(self) -> dict[str, int]:
         """The number to sort each ticket by: an unread one below zero, so it precedes a ticket with no number (zero)."""
-        numbers = self._numbers()
-        unread = self._unread()
+        numbers = self._stored(self.read_file)
+        unread = self._stored(self.unread_file)
         above = max(numbers.values(), default=0) + 1
         return numbers | {i: numbers.get(i, 0) - above for i in unread}
 
-    def _unread(self) -> dict[str, int]:
-        """Each unread ticket and the number its refused read took."""
-        path = self.state_dir / UNREAD_FILE
-        if not path.is_file():
-            return {}
-        return cast(dict[str, int], json.loads(path.read_text(encoding="utf-8")))
-
     def mark_unread(self, ticket_id: str) -> None:
         with self._lock:
-            unread = self._unread()
-            unread[ticket_id] = self._numbers().get(ticket_id, 0)
-            write_state(self.state_dir / UNREAD_FILE, unread)
+            unread = self._stored(self.unread_file)
+            unread[ticket_id] = self._stored(self.read_file).get(ticket_id, 0)
+            write_state(self.state_dir / self.unread_file, unread)
 
     def mark_read(self, ticket_id: str) -> None:
         with self._lock:
-            unread = self._unread()
+            unread = self._stored(self.unread_file)
             if unread.pop(ticket_id, None) is not None:
-                write_state(self.state_dir / UNREAD_FILE, unread)
+                write_state(self.state_dir / self.unread_file, unread)
 
     def mark(self, ticket_id: str) -> None:
         with self._lock:
-            numbers = self._numbers()
+            numbers = self._stored(self.read_file)
             numbers[ticket_id] = max(numbers.values(), default=0) + 1
-            write_state(self.state_dir / READ_ORDER_FILE, numbers)
+            write_state(self.state_dir / self.read_file, numbers)
 
 
 class ProtocolCriterionReadings(Protocol):
@@ -1027,7 +1025,9 @@ class LiveSprintCloserSources:
         choice = self.ticket_choice.handle(
             ModelTicketChoiceRequest(
                 snapshot=read.snapshot,
-                read_numbers=self.read_order.numbers() if self.read_order else {},
+                read_numbers=order.numbers()
+                if (order := self._run_order(plan))
+                else {},
             )
         )
         return ModelTicketSelection(
@@ -1142,9 +1142,14 @@ class LiveSprintCloserSources:
             f"set Done did not read back as Done: the ticket reads {read_back or 'no state'}",
         )
 
-    def _marked_order(self, plan: ModelSprintCloserPlan) -> TicketReadOrder | None:
-        """The order this run marks: none when its plan is dry, so a preview leaves the next live run's order as it was."""
-        return None if plan.dry_run else self.read_order
+    def _run_order(self, plan: ModelSprintCloserPlan) -> TicketReadOrder | None:
+        """The order this run sorts by and marks. A dry run's is over its own two files, under the live one's lock, so
+        previews move on through the list and a live run's order stays as it was."""
+        return (
+            replace(order, read_file=DRY_READ_ORDER_FILE, unread_file=DRY_UNREAD_FILE)
+            if (order := self.read_order) and plan.dry_run
+            else order
+        )
 
     def _unread(
         self,
@@ -1153,9 +1158,9 @@ class LiveSprintCloserSources:
         reason: str,
         assignee: str | None = None,
     ) -> ModelTicketOutcome:
-        """The ticket was not read: it is not judged, nothing is written, and after a live run the next takes it first."""
+        """The ticket was not read: it is not judged, nothing is written, and the next run of the same kind takes it first."""
         logger.warning("%s: ticket not read: %s", ticket_id, reason)
-        if order := self._marked_order(plan):
+        if order := self._run_order(plan):
             order.mark_unread(ticket_id)
         return ModelTicketOutcome(
             ticket_id=ticket_id,
@@ -1178,7 +1183,7 @@ class LiveSprintCloserSources:
         """Read, judge and write one ticket with these sources' own limits: ``run_ticket`` calls it on its copy."""
         started = time.monotonic()
         # Numbered before the read, so a ticket whose activity fails does not stay first.
-        order = self._marked_order(plan)
+        order = self._run_order(plan)
         if order:
             order.mark(ticket_id)
         try:
@@ -1378,10 +1383,9 @@ def _registry_address_name() -> str:
 
 
 def _running_image_declared() -> dict[str, Any]:
-    """The pod the node's contract says runs the runtime, and the folder the rollout's setting is held in."""
+    """The read's time limit and the folder the rollout's setting is held in, as the node's contract declares them."""
     declared = _own_contract()["sprint_closer"]["running_image"]
     return {
-        "deployment": str(declared["deployment"]),
         "timeout_seconds": int(declared["timeout_seconds"]),
         "registry_setting_folder": str(declared["registry_setting_folder"]),
     }
@@ -1413,6 +1417,7 @@ def live_sources_from_env(
     *,
     closeout_node: ProtocolCloseoutNode | None = None,
     verifier_receipt: VerifierReceipt | None = None,
+    running: tuple[Any, ...] | None = None,
     ticket_list: ProtocolTicketListRead | None = None,
     ticket_choice: ProtocolTicketChoice | None = None,
 ) -> LiveSprintCloserSources:
@@ -1459,23 +1464,22 @@ def live_sources_from_env(
         return state
 
     closeout = None
-    if closeout_node is not None and verifier_receipt is not None:
-        running_image = _running_image_declared()
-        registry_folder = running_image.pop("registry_setting_folder")
-        registry_name = _registry_address_name()
+    if closeout_node is not None and verifier_receipt is not None and running:
+        compose, *handlers = running
+        declared_overlay = with_declared_sources(overlay, _declared_running_receipts())
         closeout = CloseoutDecision(
             node=closeout_node,
             verifier_receipt=verifier_receipt,
             home_root=home_root,
-            overlay=with_declared_sources(overlay, _declared_running_receipts()),
+            overlay=declared_overlay,
             verdicts=DoneVerdictStore(state_dir),
             receipts=build_runtime_receipts(process_environment()),
-            image_labels=RunningImageLabels(
-                settings=read_running_image_settings,
-                registry_address=lambda: read_registry_address(
-                    registry_name, registry_folder
-                ),
-                **running_image,
+            **compose(
+                *handlers,
+                _running_image_declared(),
+                _registry_address_name(),
+                home_root,
+                declared_overlay,
             ),
             plugin_record=Path(
                 setting("ONEX_SPRINT_CLOSER_PLUGIN_RECORD")

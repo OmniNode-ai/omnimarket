@@ -94,7 +94,8 @@ def parse_reset(
 ) -> datetime | None:
     """The reset instant a limit answer names, plus the settings' margin; ``None`` when it names none.
 
-    The year is taken from ``now``; a date that would already be more than a day past is read as next year.
+    The answer names no year, so the date takes the year that puts its month nearest ``now``'s: a January date read
+    in December is next year's, a December date read in January is last year's, and so already past.
     """
     found = re.search(settings.reset_pattern, text, re.IGNORECASE)
     if found is None:
@@ -111,7 +112,7 @@ def parse_reset(
         hour = 0
     try:
         reset = datetime(
-            now.year,
+            now.year + round((now.month - month) / 12),
             month,
             int(groups["day"]),
             hour,
@@ -120,8 +121,6 @@ def parse_reset(
         )
     except ValueError:
         return None
-    if reset < now - timedelta(days=1):
-        reset = reset.replace(year=reset.year + 1)
     return reset + timedelta(seconds=settings.reset_margin_seconds)
 
 
