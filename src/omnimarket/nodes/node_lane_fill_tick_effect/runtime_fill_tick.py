@@ -390,10 +390,11 @@ def stored_lines(queue: HandlerFloorFillWorkQueue) -> int | None:
 
 
 def previous_pass(queue: HandlerFloorFillWorkQueue) -> ModelPreviousPass | None:
-    """The stored mark; one that cannot be read is named on stderr and the pass fills to the floor alone."""
+    """The stored mark, an empty one when none is stored. None for one that cannot be read: it is named on stderr, the
+    pass fills to the floor alone and writes over it only once it has placed."""
     try:
         text = queue.document(PREVIOUS_PASS_KEY)
-        return None if text is None else ModelPreviousPass.model_validate_json(text)
+        return ModelPreviousPass.model_validate_json(text or "{}")
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
         sys.stderr.write(
             f"fill-tick PREVIOUS-PASS-UNREAD {type(exc).__name__}: {exc}\n"

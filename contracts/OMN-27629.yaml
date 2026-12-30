@@ -158,6 +158,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_signed_out_edge_cases_omn27629.py -k "other_window" -x -q -n 4 --no-cov -p no:cacheprovider'
         cwd: "."
+  - id: "dod-omn27629-ac13-pictures"
+    description: "Tests only, part of AC13: the cases that saved no picture of the screen, or an empty one, now save one at 80x24 and 140x40, and a case without a picture, or with a nearly blank one, fails the run. No product code changes, so there is no earlier behaviour to compare with. AC13 also asks for words on the screen that come in a later change."
+    source: "manual"
+    binds_ac: ["AC13"]
+    checks:
+      - check_type: "test_passes"
+        check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_signed_out_edge_cases_omn27629.py -k "no_line or catches_up or task_end_bad_look or status_read_bad_look or read_mid_local or keychain" -q -n 0 --no-cov -p no:cacheprovider'
+        cwd: "."
   - id: "dod-omn27629-ac15"
     description: "Binds AC15: its tests pass at the head and fail on onex 0.0.5 as released."
     source: "manual"
