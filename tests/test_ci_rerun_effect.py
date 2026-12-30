@@ -372,3 +372,60 @@ def test_rerun_run_mode_requires_run_id_github() -> None:
             total_prs=1,
             retrigger_mode="rerun_run",
         )
+
+
+@pytest.mark.parametrize(
+    ("current", "job", "allow"),
+    [
+        pytest.param(2, 1, False, id="previous-attempt"),
+        pytest.param(2, 3, False, id="future-attempt"),
+        pytest.param(2, None, False, id="unstamped-job"),
+        pytest.param(1, True, False, id="boolean-job"),
+        pytest.param(True, 1, False, id="boolean-run"),
+        pytest.param(0, 0, False, id="zero-attempt"),
+        pytest.param(2, "2", False, id="wrong-type"),
+        pytest.param(2, 2, True, id="current-ghost"),
+    ],
+)
+def test_completed_success_requires_same_attempt_ghost(
+    monkeypatch: pytest.MonkeyPatch, current: object, job: object, allow: bool
+) -> None:
+    row: dict[str, object] = {"status": "in_progress"}
+    if job is not None:
+        row["run_attempt"] = job
+    event, sent = _run_whole_run_mode(
+        monkeypatch,
+        {"status": "completed", "conclusion": "success", "run_attempt": current},
+        [row],
+    )
+    assert event.rerun_triggered is allow
+    assert sum(method == "POST" for method, _ in sent) == int(allow)
+
+
+@pytest.mark.parametrize("later", [False, True])
+def test_combined_attempts_need_consistent_run_observation(
+    monkeypatch: pytest.MonkeyPatch, later: bool
+) -> None:
+    event, sent = _run_whole_run_mode(
+        monkeypatch,
+        {"status": "completed", "conclusion": "success", "run_attempt": 2},
+        [
+            {"status": "completed", "run_attempt": 3 if later else 1},
+            {"status": "in_progress", "run_attempt": 2},
+        ],
+    )
+    assert event.rerun_triggered is (not later)
+    assert sum(method == "POST" for method, _ in sent) == int(not later)
+
+
+def test_same_attempt_ghost_needs_the_run_to_name_its_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    event, sent = _run_whole_run_mode(
+        monkeypatch,
+        {"status": "completed", "conclusion": "success"},
+        [{"status": "in_progress", "run_attempt": 1}],
+    )
+
+    assert event.rerun_triggered is False
+    assert not any(method == "POST" for method, _ in sent)

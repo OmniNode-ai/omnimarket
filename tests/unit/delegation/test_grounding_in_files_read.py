@@ -7,11 +7,12 @@ gate; only the model's replies are scripted. What can go wrong, and the test
 that sees it:
 
 * the right number of a file that was read is refused, in a single answer or in
-  one put together from parts, or because the file writes it as 30_000
-  (``number_from_file``);
-* an invented number passes, or one that stands only in a file that was not
-  read, whose read was refused, that was only listed, or that was read for an
-  answer that is not in the whole (``invented_number``);
+  one put together from parts, or because the file writes it as 30_000 or
+  31,000, or in a list without spaces (``number_from_file``);
+* an invented number passes, or one whose digits a comma parts in a list, or one
+  that stands only in a file that was not read, whose read was refused, that was
+  only listed, or that was read for an answer that was refused or is not in the
+  whole (``invented_number``);
 * a file decides whether the check runs (``file_is_no_instruction``);
 * a run that read no file is judged differently, or names one wrong number twice
   (``no_files_read``);
@@ -160,9 +161,11 @@ class _Run:
             latency_ms=1,
         )
 
-    async def ask(self, prompt: str, task_type: str, turn: _Turn) -> Any:
+    async def ask(
+        self, prompt: str, task_type: str, turn: _Turn | Callable[[str], _Turn]
+    ) -> Any:
         """One delegated task; returns the gate's first verdict and the run's response."""
-        self.model = lambda _: turn
+        self.model = turn if callable(turn) else lambda _: turn
         response = await HandlerDelegateSkill(dispatch_port=self.port).handle(
             ModelDelegateSkillRequest(
                 prompt=prompt,
@@ -250,6 +253,40 @@ async def test_number_from_file_passes_when_the_file_writes_it_with_underscores(
     assert "RETRIES = 30_000" in run.shown[0]
     assert _rules(verdict)["numbers_grounded"] is True, verdict.failure_reasons
     assert response.status == "completed"
+
+
+@pytest.mark.parametrize(
+    ("written", "stated"),
+    [
+        pytest.param("31,000", "31000", id="thousands"),
+        pytest.param("1,234,567", "1234567", id="millions"),
+        pytest.param("'31,000, then 1,234.5'", "31000 and 1234.5", id="in_a_text"),
+        pytest.param("[3,5]", "3 and 5", id="list"),
+        pytest.param("[1000,3000]", "1000 and 3000", id="long_values"),
+        pytest.param("rgb(255,0,0)", "255 and 0", id="arguments"),
+        pytest.param("(1_000,5)", "1000 and 5", id="underscores"),
+        pytest.param("'''\n17,29\n'''", "17 and 29", id="csv_row"),
+        pytest.param("0  # _31,000_ at most", "31000", id="between_underscores"),
+        pytest.param("0  # 900-1,400", "1400", id="end_of_a_range"),
+        pytest.param("0  # 0/1,604", "1604", id="after_a_slash"),
+        pytest.param("0  # 0..4,990", "4990", id="after_two_dots"),
+        pytest.param("0  # 1,920x1,080", "1080", id="end_of_a_size"),
+        pytest.param("0  # 1920x1,080", "1080", id="end_of_a_plain_size"),
+        pytest.param("0  # Rs.5,300", "5300", id="after_a_short_word"),
+        pytest.param("0  # 1:10:1,000", "1000", id="end_of_a_ratio"),
+    ],
+)
+async def test_number_from_file_passes_beside_a_comma(
+    run: _Run, written: str, stated: str
+) -> None:
+    (run.project / "conf" / "settings.py").write_text(f"RETRIES = {written}\n")
+
+    verdict, _ = await run.ask(
+        _QUESTION, "document", ((_SETTINGS,), _RIGHT.replace("4", stated))
+    )
+
+    assert written in run.shown[0]
+    assert _rules(verdict)["numbers_grounded"] is True, verdict.failure_reasons
 
 
 #: The whole question states a number: with none in it the check is skipped.
@@ -356,6 +393,101 @@ async def test_invented_number_is_refused_when_only_a_name_holds_its_digits(
     assert verdict.ungrounded_identifiers == ("number:30000",)
 
 
+@pytest.mark.parametrize(
+    ("written", "number"),
+    [
+        pytest.param("[3,5]", "35", id="list"),
+        pytest.param("rgb(255,0,0)", "25500", id="arguments"),
+        pytest.param("[1000,3000]", "10003000", id="long_values"),
+        pytest.param("[0.25,100,200]", "100200", id="after_a_decimal"),
+        pytest.param("(1_000,5)", "10005", id="underscores_before"),
+        # Half of a number with underscores must not make a thousands form.
+        pytest.param("(1_500,300)", "500300", id="end_of_underscores"),
+        pytest.param("[5,300_000]", "5300", id="start_of_underscores"),
+        pytest.param("'''\n17,29\n'''", "1729", id="csv_row"),
+        pytest.param("'''\n17,,29\n'''", "1729", id="csv_row_with_an_empty_field"),
+        # What stands beside the comma is only a piece of a longer number or name.
+        pytest.param("[.5,300]", "5300", id="no_leading_zero"),
+        pytest.param("[1e05,300]", "5300", id="exponent"),
+        pytest.param("[1E-5,300]", "5300", id="negative_exponent"),
+        pytest.param("[1e+5,300]", "5300", id="signed_exponent"),
+        pytest.param("[0xFFFFA5,300]", "5300", id="hex_number"),
+        pytest.param("[0x5,300]", "5300", id="short_hex_number"),
+        pytest.param("[ab1c5,300]", "5300", id="id"),
+        pytest.param("sonnet-5-5,400", "5400", id="version"),
+        pytest.param("0  # x_5,300", "5300", id="name"),
+        pytest.param("0  # 2026-12-29,100", "29100", id="date"),
+        pytest.param("0  # 2026/12/29,100", "29100", id="date_with_slashes"),
+        pytest.param("0  # 12:30:05,123", "5123", id="time"),
+        pytest.param("0  # 192.0.2.0/24,198.51.100.0", "24198.51", id="address"),
+        pytest.param("[5,300e-2]", "5300", id="exponent_after"),
+        pytest.param("[3,500,5]", "3500", id="list_that_begins_like_thousands"),
+        pytest.param("[5,5300]", "55300", id="four_digits_after"),
+        pytest.param("[1000,300]", "1000300", id="four_digits_before"),
+        pytest.param("rgba(185,174,151,.45)", "185174151", id="colour"),
+    ],
+)
+async def test_invented_number_is_refused_when_a_comma_parts_its_digits(
+    run: _Run, written: str, number: str
+) -> None:
+    (run.project / "conf" / "settings.py").write_text(f"RETRIES = {written}\n")
+
+    verdict, _ = await run.ask(
+        _QUESTION, "document", ((_SETTINGS,), _RIGHT.replace("4", number))
+    )
+
+    assert written in run.shown[0]
+    assert verdict.ungrounded_identifiers == (f"number:{number}",)
+
+
+async def test_invented_number_is_refused_when_its_file_begins_with_a_dot(
+    run: _Run,
+) -> None:
+    (run.project / "conf" / "settings.py").write_text(".5,300\n")
+
+    verdict, _ = await run.ask(
+        _QUESTION, "document", ((_SETTINGS,), "The file holds 5300.")
+    )
+
+    assert run.shown[0].startswith(".5,300")
+    assert verdict.ungrounded_identifiers == ("number:5300",)
+
+
+async def test_invented_number_is_refused_when_a_comma_parts_its_digits_in_a_part(
+    run: _Run,
+) -> None:
+    """The first try at a part joins the list. The next one states 31,000, and passes."""
+    (run.project / "conf" / "settings.py").write_text("RETRIES = [3,5]  # 31,000\n")
+    tries: list[_Turn] = [
+        ((_SETTINGS,), "The file sets 35 retries."),
+        ((_SETTINGS,), "The file sets 31000 retries."),
+    ]
+    run.model = _parts(lambda: tries.pop(0))
+
+    settled = await run.ask_in_parts(_IN_PARTS)
+
+    assert tries == []
+    assert ("number:35",) in [v.ungrounded_identifiers for v in run.verdicts]
+    assert settled.resolution is EnumShrinkRetryResolution.ACCEPTED
+    assert "31000 retries" in settled.answer
+
+
+async def test_invented_number_is_refused_when_only_a_refused_try_read_its_file(
+    run: _Run,
+) -> None:
+    """The first try read other.py and was refused. The next one did not read it."""
+    tries: list[_Turn] = [((("read_file", "other.py"),), _RIGHT.replace("4", "9"))]
+    second = ((_SETTINGS,), _RIGHT.replace("4", "7"))
+
+    _, response = await run.ask(
+        _QUESTION, "document", lambda _: tries.pop() if tries else second
+    )
+
+    named = [verdict.ungrounded_identifiers for verdict in run.verdicts]
+    assert named[:2] == [("number:9",), ("number:7",)]
+    assert response.status == "failed"
+
+
 async def test_invented_number_is_refused_when_only_a_dropped_answer_read_its_file(
     run: _Run,
 ) -> None:
@@ -451,6 +583,12 @@ async def test_no_files_read_run_is_judged_as_before(run: _Run, name: str) -> No
             "30000",
             id="underscores_in_the_question",
         ),
+        pytest.param(
+            "The limit is 0.5 s. Report on it.",
+            "The limit is 0.50 s.",
+            "0.50",
+            id="trailing_zero",
+        ),
     ],
 )
 async def test_no_files_read_wrong_number_is_named_as_before(
@@ -460,6 +598,31 @@ async def test_no_files_read_wrong_number_is_named_as_before(
 
     assert run.shown == []
     assert verdict.ungrounded_identifiers == (f"number:{named}",)
+
+
+async def test_no_files_read_list_in_the_question_is_read_as_before(run: _Run) -> None:
+    """Only in a file does the comma of a list part two numbers."""
+    verdict, _ = await run.ask(
+        "User message:\nThe lanes are [3,5]. Report on them.\n",
+        "document",
+        ((), "The lanes are 35."),
+    )
+
+    assert run.shown == []
+    assert _rules(verdict)["numbers_grounded"] is True, verdict.failure_reasons
+
+
+async def test_no_files_read_question_without_a_number_skips_the_check(
+    run: _Run,
+) -> None:
+    verdict, _ = await run.ask(
+        "User message:\nSummarize the report.\n",
+        "document",
+        ((), "The report names 9 errors."),
+    )
+
+    assert run.shown == []
+    assert "numbers_grounded" in verdict.skipped_checks
 
 
 def test_no_files_read_calibration_cases_are_judged_as_before() -> None:
