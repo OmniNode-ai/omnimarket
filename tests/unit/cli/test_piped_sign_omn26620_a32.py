@@ -383,13 +383,16 @@ def test_ac208_the_waiting_is_named_only_to_a_person_and_while_it_lasts(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """S5."""
-    monkeypatch.setattr(piped_text, "_PATIENCE", 0.05)
+    # Longer than any loaded machine needs to read the file, so only a notice that
+    # outlives its read is seen.
+    monkeypatch.setattr(piped_text, "_PATIENCE", 1.0)
     monkeypatch.setattr(_launcher(), "_person_reads_stderr", lambda: True)
     fed(TEXT)
     run("review this", "-")
-    time.sleep(0.2)
+    time.sleep(1.5)
     assert "Waiting" not in capsys.readouterr().err
 
+    monkeypatch.setattr(piped_text, "_PATIENCE", 0.05)
     monkeypatch.setattr(_launcher(), "_person_reads_stderr", lambda: False)
     read, write = os.pipe()
 

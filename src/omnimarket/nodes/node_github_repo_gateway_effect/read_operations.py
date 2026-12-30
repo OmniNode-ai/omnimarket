@@ -77,7 +77,6 @@ from omnimarket.models.model_github_gateway_io import (
     ModelJobLogTailResult,
     ModelJobStep,
     ModelMergeCommitShaResult,
-    ModelMergedPrResult,
     ModelOpenPrFact,
     ModelOpenPrFactsResult,
     ModelOpenPrsResult,
@@ -1186,36 +1185,6 @@ def read_repo_file(
     )
 
 
-def read_merged_pr(
-    transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
-) -> ModelMergedPrResult:
-    """PR state, head refs and actual merge details from REST (OMN-21146)."""
-    pr_number = _require(request.pr_number, "pr_number")
-    pr_request = pull_request_request(request.repo, pr_number)
-    pr = _checked(pr_request, transport.send_sync(pr_request))
-    merged = bool(pr.get("merged", False))
-    merge_sha = pr.get("merge_commit_sha")
-    if merged and not isinstance(merge_sha, str):
-        # OMN-19528: REST leaves the key out of a merged PR on the deployed
-        # lane; GraphQL still names the merge commit.
-        merge_sha = transport.fetch_pr_detail(request.repo, pr_number).get(
-            "mergeCommitOid"
-        )
-    merged_at = pr.get("merged_at")
-    return ModelMergedPrResult(
-        repo=request.repo,
-        pr_number=pr_number,
-        state="MERGED" if merged else str(pr.get("state", "")).upper(),
-        merged=merged,
-        head_sha=_nested_str(pr.get("head"), "sha"),
-        head_ref=_nested_str(pr.get("head"), "ref"),
-        base_ref=_nested_str(pr.get("base"), "ref"),
-        # GitHub also supplies a test merge SHA for an unmerged PR.
-        merge_commit_sha=merge_sha if merged and isinstance(merge_sha, str) else None,
-        merged_at=merged_at if isinstance(merged_at, str) else None,
-    )
-
-
 def read_pr_review_threads(
     transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
 ) -> ModelPrReviewThreadsResult:
@@ -1336,7 +1305,6 @@ __all__: list[str] = [
     "read_job_log_fill",
     "read_job_log_tail",
     "read_merge_commit_sha",
-    "read_merged_pr",
     "read_open_pr_facts",
     "read_open_prs_list",
     "read_pr_heads",
