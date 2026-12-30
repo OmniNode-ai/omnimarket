@@ -201,6 +201,14 @@ class KubeStoreDumps:
             raise CopyStepError("target", "the second host's name could not be read")
         return name
 
+    def target_addresses(self) -> tuple[str, ...]:
+        addresses = tuple(self._on_target("target-address", "hostname -I").split())
+        if not addresses:
+            raise CopyStepError(
+                "target-address", "the second host's addresses could not be read"
+            )
+        return addresses
+
     def free_bytes(self) -> int:
         directory = shlex.quote(self._s.directory)
         out = self._on_target(

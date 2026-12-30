@@ -97,9 +97,11 @@ class ModelDailyStoreDumps(BaseModel):
     # the second lab host: it must not be the node that runs a store's pod
     ssh_target: str = Field(min_length=1)
     # every machine that holds a copy of the lab cluster's database, by host name or address (OMN-27588). No store
-    # copy goes to one of them: that copy holds the cluster's secrets, so one machine would hold the stores and their
-    # keys. Empty, no target can be judged and every store is refused.
-    cluster_copy_hosts: tuple[Annotated[str, StringConstraints(min_length=1)], ...] = ()
+    # copy goes to one of them. Empty, no target can be judged and every store is refused.
+    # an entry is a bare host name or address: any other spelling would match no machine, so it is refused at load
+    cluster_copy_hosts: tuple[
+        Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:-]+$")], ...
+    ] = ()
     directory: str = Field(min_length=1)
     keep: int = Field(ge=1)
     min_free_bytes: int = Field(ge=1)

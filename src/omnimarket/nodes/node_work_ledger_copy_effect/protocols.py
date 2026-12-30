@@ -54,6 +54,9 @@ class ProtocolStoreDumps(Protocol):
     def target_destination(self) -> str:
         """The second host as the setting spells it."""
 
+    def target_addresses(self) -> tuple[str, ...]:
+        """The addresses the second host holds; ``CopyStepError`` if unreadable."""
+
     def cluster_copy_hosts(self) -> tuple[str, ...]:
         """The machines the setting says hold a copy of the cluster database; empty when it names none."""
 

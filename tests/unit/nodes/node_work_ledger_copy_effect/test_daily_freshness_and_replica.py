@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -540,6 +541,8 @@ def test_ledger_copy_none_verified_names_its_step_of_the_newest_run(
 ) -> None:
     _place_run(tmp_path, "20261214T000000Z", _DUMP, _FUNCTIONS)
     _place_run(tmp_path, "20261215T200000Z", *files)
+    # a folder that is no run never stands in for the newest run
+    _place_run(tmp_path, "zz-notes", _DUMP)
     result = _judge_directory(tmp_path)
     assert result.outcome is EnumFreshnessOutcome.NONE_VERIFIED, result.detail
     assert result.alert
@@ -556,6 +559,22 @@ def test_ledger_copy_none_verified_names_its_step_and_an_old_failed_run_hides_no
     result = _judge_directory(tmp_path)
     assert result.outcome is EnumFreshnessOutcome.FRESH, result.detail
     assert result.newest_verified == "20261215T200000Z"
+
+
+def test_ledger_copy_none_verified_names_its_step_when_the_directory_cannot_be_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "ls").write_text("#!/bin/sh\nexit 2\n")
+    (bin_dir / "ls").chmod(0o755)
+    directory = tmp_path / "copies"
+    _place_run(directory, "20261215T200000Z", _DUMP)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    result = _judge_directory(directory)
+    assert result.outcome is EnumFreshnessOutcome.NONE_VERIFIED
+    assert "the step could not be read" in result.detail
+    assert "no run directory" not in result.detail
 
 
 def test_ledger_copy_none_verified_names_its_step_when_the_step_cannot_be_read() -> (

@@ -20,10 +20,9 @@ def host_key(name: str) -> str:
     """The name two spellings of one host share: case, a trailing dot and the domain suffix do not tell hosts apart."""
     bare = name.strip().rstrip(".").lower()
     try:
-        ipaddress.ip_address(bare)
+        return ipaddress.ip_address(bare).compressed
     except ValueError:
         return bare.split(".", 1)[0]
-    return bare
 
 
 class EnumSnapshotOutcome(StrEnum):

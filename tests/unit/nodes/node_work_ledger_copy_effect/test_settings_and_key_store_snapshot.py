@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_daily import (
     DailyReporter,
@@ -115,6 +116,7 @@ class _Lab:
         ssh.write_text(
             '#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done\nshift\n'
             'if [ "$1" = hostname ]; then echo "$FAKE_TARGET"; exit 0; fi\n'
+            'if [ "$1" = "hostname -I" ]; then echo "$FAKE_ADDRESSES"; exit "$FAKE_ADDRESS_EXIT"; fi\n'
             'exec sh -c "$1"\n'
         )
         for path in (kubectl, ssh):
@@ -127,6 +129,8 @@ class _Lab:
         monkeypatch.setenv("FAKE_STATE", str(self.state_file))
         monkeypatch.setenv("FAKE_LOG", str(self.log))
         monkeypatch.setenv("FAKE_TARGET", "second-host")
+        monkeypatch.setenv("FAKE_ADDRESSES", "192.0.2.20 2001:db8::20 ")
+        monkeypatch.setenv("FAKE_ADDRESS_EXIT", "0")
         self.state: dict[str, object] = {
             "node": "holder-node",
             "tables": {"public.a": 3, "public.b": 0},
@@ -379,6 +383,54 @@ def test_store_copy_colocation_allows_a_target_that_holds_no_cluster_copy(
 ) -> None:
     result = lab.run(cluster_copy_hosts=["another-host", "192.0.2.9"])
     assert lab.outcomes(result) == dict.fromkeys(LAB_STORES, "store-verified")
+
+
+@pytest.mark.parametrize(
+    "declared",
+    ["192.0.2.20", "2001:db8::20", "2001:0DB8:0000:0000:0000:0000:0000:0020"],
+)
+def test_store_copy_colocation_refuses_a_target_listed_by_address_and_reached_by_name(
+    lab: _Lab, declared: str
+) -> None:
+    result = lab.run(cluster_copy_hosts=[declared])
+    _assert_refused_without_a_copy(lab, result)
+
+
+def test_store_copy_colocation_refuses_a_target_listed_by_the_name_it_reports(
+    lab: _Lab,
+) -> None:
+    result = lab.run(ssh_target="copier@192.0.2.30", cluster_copy_hosts=["second-host"])
+    _assert_refused_without_a_copy(lab, result)
+
+
+@pytest.mark.parametrize(("addresses", "code"), [("", "0"), ("192.0.2.20", "1")])
+def test_store_copy_colocation_makes_no_copy_when_the_addresses_are_unread(
+    lab: _Lab, monkeypatch: pytest.MonkeyPatch, addresses: str, code: str
+) -> None:
+    monkeypatch.setenv("FAKE_ADDRESSES", addresses)
+    monkeypatch.setenv("FAKE_ADDRESS_EXIT", code)
+    result = lab.run()
+    assert lab.outcomes(result) == dict.fromkeys(LAB_STORES, "store-unread")
+    assert result.alert
+    assert not lab.directory.exists()
+
+
+@pytest.mark.parametrize(
+    "declared",
+    ["", " ", " second-host", "copier@second-host", "192.0.2.20/24", "[2001:db8::20]"],
+)
+def test_store_copy_colocation_refuses_a_setting_entry_that_names_no_machine(
+    lab: _Lab, declared: str
+) -> None:
+    with pytest.raises(ValidationError):
+        lab.settings(cluster_copy_hosts=[declared])
+
+
+def test_store_copy_colocation_setting_is_dumped_only_when_it_names_a_machine(
+    lab: _Lab,
+) -> None:
+    assert "cluster_copy_hosts" not in lab.settings(cluster_copy_hosts=[]).model_dump()
+    assert lab.settings().model_dump()["cluster_copy_hosts"] == ("cluster-copy-host",)
 
 
 # --- the workflow server's SQLite file (OMN-18944) -----------------------------------------------------------------

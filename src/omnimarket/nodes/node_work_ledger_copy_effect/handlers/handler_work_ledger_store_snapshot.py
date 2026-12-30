@@ -30,6 +30,26 @@ from omnimarket.nodes.node_work_ledger_copy_effect.protocols import (
 )
 
 
+def cluster_copy_refusal(
+    holders: tuple[str, ...],
+    reported_name: str,
+    destination: str,
+    addresses: tuple[str, ...],
+) -> str:
+    """Why no store copy may go to the second host; empty when it may."""
+    if not holders:
+        return "the setting names no machine that holds a cluster database copy, so no second host can be judged"
+
+    destination_host = destination.rsplit("@", 1)[-1]
+    candidates = (reported_name, destination_host, *addresses)
+
+    holder_keys = {host_key(holder) for holder in holders}
+    if any(host_key(candidate) in holder_keys for candidate in candidates):
+        return f"the second host {reported_name} holds a copy of the cluster database"
+
+    return ""
+
+
 class HandlerWorkLedgerStoreSnapshot:
     def __init__(
         self,
@@ -50,21 +70,6 @@ class HandlerWorkLedgerStoreSnapshot:
         )
         self._reporter.report_stores(result)
         return result
-
-    @staticmethod
-    def _cluster_copy_refusal(dumps: ProtocolStoreDumps, target: str) -> str:
-        """Why no store copy may go to the second host; empty when it may.
-
-        The host is compared by the name it reports and by the destination the setting gives, so a machine declared by
-        either is found.
-        """
-        holders = {host_key(name) for name in dumps.cluster_copy_hosts()}
-        if not holders:
-            return "the setting names no machine that holds a cluster database copy, so no second host can be judged"
-        destination = dumps.target_destination().rpartition("@")[2]
-        if holders & {host_key(target), host_key(destination)}:
-            return f"the second host {target} holds a copy of the cluster database"
-        return ""
 
     def _one(self, store: str, run_id: str) -> ModelStoreResult:
         def end(
@@ -88,7 +93,12 @@ class HandlerWorkLedgerStoreSnapshot:
                     EnumStoreOutcome.REFUSED_SHARED_NODE,
                     f"the second host {target} is the node that runs the store",
                 )
-            refusal = self._cluster_copy_refusal(dumps, target)
+            refusal = cluster_copy_refusal(
+                dumps.cluster_copy_hosts(),
+                target,
+                dumps.target_destination(),
+                dumps.target_addresses(),
+            )
             if refusal:
                 return end(EnumStoreOutcome.REFUSED_CLUSTER_COPY, refusal)
             free = dumps.free_bytes()
