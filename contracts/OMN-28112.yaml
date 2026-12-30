@@ -6,7 +6,8 @@ title: "A failed lab user unit publishes one alarm request to the lab alarm deli
 summary: >-
   A host command in the delivery node publishes one request per failed unit and cause over the host's bus login, with
   the run's first error line and credentials masked. The delivery counts repeats without sending them again and names
-  the owner, and the host's owner dispatch turns each open item into one repair lane. AC1 to AC4 are delivered
+  the owner, and the host's owner dispatch turns each open item into one repair lane, starting at most the number of
+  lanes its overlay sets per pass. AC1 to AC4 are delivered
   elsewhere. Wiring the command into the unit template, and naming the failed-unit record in the dispatch's deployed
   overlay, are later changes.
 delivers: [AC5]

@@ -8,7 +8,8 @@ saying ``dispatched=no``. This pass reads the checker's open items, renders each
 owner responder reads, asks the responder which causes need a lane (no live lane covers them, past the policy's
 bound, not dispatched inside its window), writes a brief per cause and starts one lane per cause through the
 injected runner. A placement that failed is a lane entry that says so and is not recorded, so the next pass
-retries it. Every value is the overlay's; the ports are injected.
+retries it. A pass starts at most the overlay's ``max_lanes_per_pass`` lanes and defers the causes past it (OMN-28112).
+Every value is the overlay's; the ports are injected.
 
 On a host the overlay enables, the pass also reads the fleet record: a required host whose heartbeat is stale or
 was never received is one more open item, under one cause key per host (OMN-27878).
@@ -466,6 +467,9 @@ class HandlerHostDriftOwnerDispatch:
         recorded = recorded_parked
         # A read that judged nothing keeps the silence stamps it cannot confirm.
         stamps_changed = False
+        # Lanes started, or that a dry run would start: what the overlay's per-pass limit counts.
+        limit = overlay.max_lanes_per_pass
+        taken = 0
         if judged and not silence.unread:
             never = {
                 f"{cause_key_of(item, overlay.alarm)}{SILENT_SINCE_SUFFIX}": item.first_seen_at
@@ -484,6 +488,16 @@ class HandlerHostDriftOwnerDispatch:
         for dispatch in answer.dispatches:
             item = by_cause[dispatch.cause_key]
             left = overlay.pass_budget_seconds - (self._clock() - began).total_seconds()
+            if limit is not None and taken >= limit:
+                lanes.append(
+                    self._deferred(
+                        dispatch,
+                        request,
+                        "",
+                        f"the pass reached its limit of {limit} lanes; a later pass places it",
+                    )
+                )
+                continue
             if left <= 0:
                 lanes.append(self._deferred(dispatch, request, ""))
                 continue
@@ -520,6 +534,7 @@ class HandlerHostDriftOwnerDispatch:
                 )
                 continue
             if request.dry_run:
+                taken += 1
                 lanes.append(
                     ModelDriftLanePlaced(
                         cause_key=dispatch.cause_key,
@@ -536,6 +551,7 @@ class HandlerHostDriftOwnerDispatch:
                 continue
             outcome = self._runner.place(argv)
             if outcome.started:
+                taken += 1
                 recorded[dispatch.cause_key] = now
                 recorded[f"{dispatch.cause_key}{LANE_SUFFIX}"] = dispatch.lane
                 recorded[f"{dispatch.cause_key}{ATTEMPTS_SUFFIX}"] = ",".join(
@@ -591,8 +607,9 @@ class HandlerHostDriftOwnerDispatch:
         dispatch: ModelCauseDispatch,
         request: ModelDriftOwnerRequest,
         brief_path: str,
+        reason: str = "",
     ) -> ModelDriftLanePlaced:
-        """A lane the pass ran out of time for: not refused, not recorded, placed by the next pass."""
+        """A lane the pass had no time or no room for: not refused, not recorded, placed by a later pass."""
         return ModelDriftLanePlaced(
             cause_key=dispatch.cause_key,
             lane=dispatch.lane,
@@ -603,8 +620,10 @@ class HandlerHostDriftOwnerDispatch:
             started=False,
             dry_run=request.dry_run,
             deferred=True,
-            detail=(
-                f"deferred: the pass budget of {self._overlay.pass_budget_seconds:g} s ended before this brief "
+            detail="deferred: "
+            + (
+                reason
+                or f"the pass budget of {self._overlay.pass_budget_seconds:g} s ended before this brief "
                 "was checked; the next pass places it"
             ),
         )

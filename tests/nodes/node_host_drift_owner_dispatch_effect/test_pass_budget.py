@@ -9,6 +9,9 @@ the unit; the pass was killed with a lane already started and unrecorded, and th
 Failing controls: a pass whose first briefs take the whole budget checks no further brief, places no lane for it, is not a
 failure (exit 0) and records nothing for it; a lane started before the unit's end is on the record the moment it starts;
 no brief command is given more time than the pass has left.
+
+A pass also starts no more lanes than the overlay's ``max_lanes_per_pass`` (OMN-28112): the causes past it are
+deferred and unrecorded, a later pass places them, and an overlay that names the failed-unit record names the limit.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from subprocess import CompletedProcess, TimeoutExpired
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.runtime_adapters import (
     LaneBriefPreparer,
@@ -26,6 +30,9 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.runtime_ada
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelDriftOpenItem,
     ModelDriftOwnerRequest,
+)
+from omnimarket.nodes.node_host_drift_owner_dispatch_effect.overlay import (
+    ModelDriftOwnerOverlay,
 )
 
 from .support import NOW, causes, item, overlay, rig
@@ -155,3 +162,85 @@ def test_a_command_cut_by_the_budget_defers_the_brief_and_one_the_budget_did_not
 
 def test_the_example_overlay_declares_a_budget_inside_the_units_limit() -> None:
     assert 0 < overlay().pass_budget_seconds < 600
+
+
+def _limited(limit: int | None) -> ModelDriftOwnerOverlay:
+    return overlay().model_copy(update={"max_lanes_per_pass": limit})
+
+
+def test_a_pass_starts_no_more_lanes_than_the_limit_and_later_passes_place_the_rest() -> (
+    None
+):
+    r = rig(_three_items(), changed=_limited(2))
+
+    first = r.handler.handle(ModelDriftOwnerRequest(dry_run=False))
+
+    assert [lane.started for lane in first.lanes] == [True, True, False]
+    third = first.lanes[2]
+    assert third.deferred is True
+    assert "limit of 2" in third.detail
+    assert third.cause_key not in r.record.load()
+    assert len(r.briefs.budgets) == 2
+
+    second = r.handler.handle(ModelDriftOwnerRequest(dry_run=False))
+
+    assert [lane.cause_key for lane in second.lanes] == [third.cause_key]
+    assert second.lanes[0].started is True
+
+
+def test_a_dry_run_shows_the_same_limit() -> None:
+    r = rig(_three_items(), changed=_limited(1))
+
+    result = r.handler.handle(ModelDriftOwnerRequest(dry_run=True))
+
+    assert [lane.deferred for lane in result.lanes] == [False, True, True]
+
+
+def test_a_lane_that_did_not_start_does_not_use_up_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    r = rig(_three_items(), changed=_limited(1))
+    place = r.runner.place
+    calls: list[tuple[str, ...]] = []
+
+    def first_refused(argv: tuple[str, ...]) -> Any:
+        calls.append(argv)
+        outcome = place(argv)
+        if len(calls) == 1:
+            return outcome.model_copy(update={"started": False})
+        return outcome
+
+    monkeypatch.setattr(r.runner, "place", first_refused)
+
+    result = r.handler.handle(ModelDriftOwnerRequest(dry_run=False))
+
+    assert [lane.started for lane in result.lanes] == [False, True, False]
+    assert [lane.deferred for lane in result.lanes] == [False, False, True]
+
+
+def test_an_overlay_without_a_limit_starts_every_lane() -> None:
+    r = rig(_three_items(), changed=_limited(None))
+
+    result = r.handler.handle(ModelDriftOwnerRequest(dry_run=False))
+
+    assert [lane.started for lane in result.lanes] == [True, True, True]
+
+
+@pytest.mark.parametrize("limit", [None, 0])
+def test_an_overlay_naming_the_failed_unit_record_needs_a_limit_of_one_or_more(
+    limit: int | None,
+) -> None:
+    document = overlay().model_dump()
+    assert document["failed_units_path"]
+    document["max_lanes_per_pass"] = limit
+
+    with pytest.raises(ValidationError, match="max_lanes_per_pass"):
+        ModelDriftOwnerOverlay.model_validate(document)
+
+
+def test_an_overlay_without_the_failed_unit_record_needs_no_limit() -> None:
+    document = overlay().model_dump()
+    document["failed_units_path"] = ""
+    del document["max_lanes_per_pass"]
+
+    assert ModelDriftOwnerOverlay.model_validate(document).max_lanes_per_pass is None

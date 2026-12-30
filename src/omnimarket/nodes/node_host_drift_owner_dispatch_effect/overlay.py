@@ -174,6 +174,9 @@ class ModelDriftOwnerOverlay(_Frozen):
     #: ``config.unit_failure_alarm.open_items_path`` names. Its items get a repair lane like any other open item.
     #: Empty: only the checker's items are read (the deployed overlay adds it in its own change).
     failed_units_path: str = ""
+    #: The most lanes one pass starts; a cause past it is deferred and a later pass places it (OMN-28112). Absent: no
+    #: limit, which is refused once ``failed_units_path`` is named (one pass would start a lane per failed unit).
+    max_lanes_per_pass: int | None = Field(default=None, ge=1)
     #: Cause key -> stamp of the last started dispatch, kept between passes.
     dispatch_record_path: str = Field(min_length=1)
     #: Items of these kinds are the liveness watchdog's, not an owner's (run staleness).
@@ -199,6 +202,12 @@ class ModelDriftOwnerOverlay(_Frozen):
     pass_budget_seconds: float = Field(default=480, gt=0)
     #: Absent: the pass reads no fleet record (the deployed overlay adds it in its own change).
     silent_hosts: ModelSilentHostSettings | None = None
+
+    @model_validator(mode="after")
+    def _failed_units_need_a_lane_limit(self) -> ModelDriftOwnerOverlay:
+        if self.failed_units_path and self.max_lanes_per_pass is None:
+            raise ValueError("failed_units_path is named without max_lanes_per_pass")
+        return self
 
 
 def load_overlay(environ: Mapping[str, str] | None = None) -> ModelDriftOwnerOverlay:

@@ -6,6 +6,8 @@
 backend: inmemory
 state_path: .onex_state/example-drift/state.json
 failed_units_path: .onex_state/unit-failure-alarm/open.json
+# The most lanes one pass starts (synthetic value); required once failed_units_path is named.
+max_lanes_per_pass: 8
 dispatch_record_path: .onex_state/example-drift-owner/dispatched.json
 excluded_kinds: [heartbeat]
 excluded_keys: [unit:example-drift]

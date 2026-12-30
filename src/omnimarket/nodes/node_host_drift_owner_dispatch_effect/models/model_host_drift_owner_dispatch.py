@@ -110,8 +110,8 @@ class ModelDriftLanePlaced(_Frozen):
     started: bool
     dry_run: bool
     detail: str
-    #: True when the pass's time budget ended before this lane's brief was checked; nothing was refused, nothing is
-    #: recorded, and the next pass places it (OMN-24239).
+    #: True when the pass's time budget ended before this lane's brief was checked, or the pass had already started its
+    #: limit of lanes; nothing was refused, nothing is recorded, and a later pass places it (OMN-24239, OMN-28112).
     deferred: bool = False
 
 
