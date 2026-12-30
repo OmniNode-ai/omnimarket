@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27211
 title: "The landing controller sends a fix worker only when there is something to fix: required checks finished and read at the current head"
 summary: "The triage node's pending-required operation names a head's required summary reds as still being decided while a newer run of their own workflow is going, so the controller sends no fix worker to a change whose only reds are leftovers of an older run."
-delivers: [AC8]
+delivers: [AC12]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,7 +25,15 @@ requirements:
     acceptance:
       - id: AC8
         statement: "AC8: isolated: the merge controller does not skip its gate for checks that still run while a finished lease is not yet released -- falsifier: uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_finished_lease_and_running_checks_omn27211.py -q fails at the merge base and passes on the change"
+  - id: req-omn27211-provers-per-repo-is-a-setting
+    statement: The number of lab provers side by side per repository is a declared setting of the settings store.
+    acceptance:
+      - id: AC12
+        statement: "AC12: isolated: the settings store accepts provers_per_repo of the lab prover record as a whole number of 1 or more and refuses any other value -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_provers_per_repo_setting_omn27211.py -q fails at the merge base and passes on the change"
 evidence_requirements:
+  - kind: tests
+    description: The provers-per-repository setting tests pass at the pushed head.
+    command: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_provers_per_repo_setting_omn27211.py -q --no-cov -n 0 -p no:randomly
   - kind: tests
     description: The pending-required rule tests pass at the pushed head.
     command: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 -p no:randomly
@@ -68,4 +76,12 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27211 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute -q --no-cov
+        cwd: .
+  - id: dod-omn27211-provers-per-repo-setting
+    binds_ac: [AC12]
+    description: "AC12: the settings store accepts provers_per_repo of the lab prover record as a whole number of 1 or more and refuses anything else. This does not assert that the running landing controller reads it."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_provers_per_repo_setting_omn27211.py -q --no-cov -n 0 -p no:randomly
         cwd: .

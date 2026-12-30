@@ -430,3 +430,25 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac44 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_oversized_prompt_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn28116-ac44-inbox-row-effect"
+    description: >-
+      The inbox message row of a prompt whose words changed to fit one cell names effect=informs and its target, and the
+      real append handler takes all of that prompt's rows under the declared relay rule, judged by the existing contract
+      double for the core-owned evaluator, both for a short prompt and for one whose rows take several requests. It does
+      not cover the evaluator installed on a runtime. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC44"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_inbox_row_effect_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac44-inbox-row-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the inbox-row test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac44-inbox --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_inbox_row_effect_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."

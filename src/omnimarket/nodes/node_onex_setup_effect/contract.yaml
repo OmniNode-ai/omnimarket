@@ -268,6 +268,11 @@ metadata:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_sign_command"
         class: "HandlerSetupSignCommand"
       description: "Runs onex login or onex logout for the TUI and says how it ended."
+    - operation: "tui_result_line"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_result_line"
+        class: "HandlerSetupResultLine"
+      description: "OMN-26620 AC199, AC218, AC251: what the one line of a finished task says in a small window, and what is shortened or left out there."
 
 # OMN-23413: the HTTP this node makes. Every URL comes from the user's setup
 # choice or a loopback service setup started; none is written here.

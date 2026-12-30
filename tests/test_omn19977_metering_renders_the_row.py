@@ -219,6 +219,9 @@ def test_every_printed_field_is_the_served_rows_field(
     assert "summary_json" not in printed
     # Nothing printed that the row does not carry, and nothing it carries left out.
     assert set(printed) == (set(served) - {"summary_json"}) | set(summary)
+    # OMN-26688 AC3: the name of each provider is the one thing added to the row.
+    names = [entry.pop("name") for entry in printed["by_provider"]]
+    assert all(names)
     for key, value in printed.items():
         expected = served[key] if key in served else summary[key]
         assert value == expected, key
