@@ -1420,7 +1420,8 @@ def test_repair_order_a_restart_does_not_repeat_the_whole_attempt() -> None:
     assert run.state.whole_attempt == "rejected"
     assert run.state.bodies["line_total"] == _A
     run.state = ModelGenerationState.model_validate_json(run.state.model_dump_json())
-    _turns(run, more["line_total"], _B, _A, _B, _A)
+    # Alternating further would repeat a question, which ends the run instead (OMN-28619).
+    _turns(run, more["line_total"], _B, _A)
     assert len(_wholes(run)) == 1
 
 

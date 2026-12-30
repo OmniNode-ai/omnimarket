@@ -47,12 +47,14 @@ from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_fo
 from omnimarket.handlers.metering_records_unavailable import (
     MeteringRecordsUnavailableError,
 )
+from omnimarket.nodes.node_metering_summary_compute.handlers.handler_metering_provider_lines import (
+    record_with_provider,
+)
 from omnimarket.nodes.node_metering_summary_compute.models.model_metering_record_row import (
     METERING_CALLS_PRESENT,
     METERING_COLUMNS,
     METERING_LOCAL_OPTIONAL_COLUMNS,
     metering_events_select,
-    metering_record_from_row,
     normalise_occurred_at,
 )
 from omnimarket.nodes.node_metering_summary_compute.models.model_metering_summary import (
@@ -64,7 +66,6 @@ __all__ = [
     "METERING_COLUMNS",
     "MeteringRecordsUnavailableError",
     "default_metering_db_path",
-    "metering_record_from_row",
     "normalise_occurred_at",
     "read_metering_records",
 ]
@@ -85,11 +86,6 @@ def default_metering_db_path() -> Path:
     the writer cannot disagree about which file is the evidence store.
     """
     return default_evidence_db_path()
-
-
-def _to_record(row: sqlite3.Row) -> ModelMeteringRecord | None:
-    # sqlite3.Row iterates values; keys() names the columns.
-    return metering_record_from_row(dict(zip(row.keys(), row, strict=True)))
 
 
 def _iter_rows(db_path: Path) -> Iterator[sqlite3.Row]:
@@ -164,7 +160,7 @@ def read_metering_records(
         source = dict(row).get(_DATA_SOURCE_COLUMN)
         if source == _EXPERIMENT or (source == _FIXTURE and not include_fixtures):
             continue
-        record = _to_record(row)
+        record = record_with_provider(dict(row))
         if record is None:
             continue
         if window_start is not None and record.occurred_at < window_start:

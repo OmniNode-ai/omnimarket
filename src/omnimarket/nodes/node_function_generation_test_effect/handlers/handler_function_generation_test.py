@@ -44,6 +44,7 @@ from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.function_generation import (
     TYPE_CHECK,
     EnumCheckFailure,
+    ModelCaseObservation,
     ModelCheckResult,
     ModelTestRunCompleted,
     ModelTestRunRequest,
@@ -224,7 +225,13 @@ def _all_failed(
     failure: EnumCheckFailure = EnumCheckFailure.ERROR,
 ) -> tuple[ModelCheckResult, ...]:
     return tuple(
-        ModelCheckResult(check_id=c, passed=False, error=error, failure=failure)
+        ModelCheckResult(
+            check_id=c,
+            passed=False,
+            error=error,
+            failure=failure,
+            observation_missing="the tests did not run to a verdict of one case",
+        )
         for c in request.check_ids
     )
 
@@ -307,6 +314,13 @@ def _grade(
         case.get("name", ""): prop.get("value", "")
         for case in cases
         for prop in case.iter("property")
+        if prop.get("name", "") != "observation"
+    }
+    observations = {
+        case.get("name", ""): prop.get("value", "")
+        for case in cases
+        for prop in case.iter("property")
+        if prop.get("name", "") == "observation"
     }
     for case in cases:
         name = case.get("name", "")
@@ -335,6 +349,13 @@ def _grade(
             failure = EnumCheckFailure.NOT_RUN
         else:
             failure = failure_of(said_by.get(f"test_{check_id}", ""), check_id)
+        recorded = observations.get(f"test_{check_id}", "")
+        observed: ModelCaseObservation | None = None
+        if recorded:
+            try:
+                observed = ModelCaseObservation.model_validate_json(recorded)
+            except ValueError:
+                observed = None
         results.append(
             ModelCheckResult(
                 check_id=check_id,
@@ -342,6 +363,12 @@ def _grade(
                 error=error,
                 failure=failure,
                 detail=details.get(f"test_{check_id}", ""),
+                observation=observed,
+                observation_missing=(
+                    ""
+                    if not error or observed is not None
+                    else "the case recorded no typed observation"
+                ),
             )
         )
     return tuple(results)

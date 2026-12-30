@@ -60,7 +60,10 @@ import yaml
 from omnibase_infra.adapters.project_tracker.linear_graphql_project_tracker_adapter import (
     AdapterLinearGraphQLProjectTracker,
 )
-from omnibase_infra.handlers.done_write_receipt_guard import DoneWriteRefusedError
+from omnibase_infra.handlers.done_write_receipt_guard import (
+    DoneWriteReceiptGuard,
+    DoneWriteRefusedError,
+)
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.config.service_endpoints import service_endpoint_url
@@ -808,8 +811,9 @@ class _JudgedDoneTracker(AdapterLinearGraphQLProjectTracker):
         ticket_id: str,
         read_body: Callable[[Any, bool], str | None],
         last_read: Callable[[_JudgedDoneTracker], Awaitable[str]],
+        done_write_guard: DoneWriteReceiptGuard | None = None,
     ) -> None:
-        super().__init__(api_key)
+        super().__init__(api_key, done_write_guard=done_write_guard)
         self._issue_id = issue_id
         self._ticket_id = ticket_id
         self._read_body = read_body
@@ -1379,6 +1383,8 @@ class HandlerCreateTicket:
           raises. There is no stub fallback.
         - ``linear_client``, ``tracker`` and ``ticket_guard`` are injection
           seams for tests; when given, they are used directly.
+        - ``done_write_guard`` is the Done-write gate both adapters run; without
+          one the adapter builds its own, under the process's limits.
     """
 
     def __init__(
@@ -1396,7 +1402,9 @@ class HandlerCreateTicket:
         require_description_stamp: bool = False,
         read_copies: TicketReadCopies | None = None,
         requirement_reporter: Callable[[str], ModelRequirementReport] | None = None,
+        done_write_guard: DoneWriteReceiptGuard | None = None,
     ) -> None:
+        self._done_write_guard = done_write_guard
         self._injectable_requirement_reporter = requirement_reporter
         self._copies = read_copies or SHARED_TICKET_READ_COPIES
         self._lane_id = lane_id
@@ -1421,7 +1429,9 @@ class HandlerCreateTicket:
     def _get_tracker(self) -> TicketTrackerProtocol:
         if self._injectable_tracker is not None:
             return self._injectable_tracker
-        return AdapterLinearGraphQLProjectTracker(api_key=self._linear_api_key())
+        return AdapterLinearGraphQLProjectTracker(
+            api_key=self._linear_api_key(), done_write_guard=self._done_write_guard
+        )
 
     def _get_open_lister(self) -> OpenIssueListerProtocol:
         if self._injectable_client is not None and hasattr(
@@ -2195,6 +2205,7 @@ class HandlerCreateTicket:
                 response, written=written
             ),
             last_read=last_read,
+            done_write_guard=self._done_write_guard,
         )
         unresolved = answer(EnumGuardedAnswer.UNRESOLVED, "done_unresolved")
         try:

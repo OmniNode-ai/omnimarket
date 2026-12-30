@@ -77,6 +77,8 @@ class ModelDodVerifyCompletedEvent(BaseModel):
     budget_checks_not_run: int | None = Field(
         default=None, ge=0, exclude_if=lambda value: value is None
     )
+    # OMN-27905: mirrors the state field (OMN-19998 seam); never published.
+    dispatch_budget_s: float | None = Field(default=None, exclude=True)
     # OMN-15391: executed, exited 0, but exit-status-invariant over the product
     # change. Provenance, never completion — see ModelDodVerifyState.
     non_probative_count: int = Field(default=0, ge=0)
