@@ -67,6 +67,8 @@ EXPECTED_SUBSCRIPTIONS = {
     "tenant_credentials": (
         "onex.evt.omnimarket.credential-registered.v1",
         "onex.evt.omnimarket.credential-revoked.v1",
+        # OMN-28770: a models-only change of a saved key.
+        "onex.evt.omnimarket.credential-models-changed.v1",
         # OMN-21217: the node reads back its own two compacted state topics
         # (the registries' replay source), routed to the same runtime writer.
         "onex.evt.omnimarket.tenant-credential-state.v1",

@@ -361,6 +361,13 @@ requirements:
       - id: "AC65"
         statement: |-
           AC65: isolated: the C16 gateway submit node sends a submit answered 503 authentication is temporarily unavailable once more under a new correlation id and returns both sends, and a 503 on both stays refused -- falsifier: uv run pytest tests/unit/nodes/node_c16_gateway_submit_effect/test_c16_gateway_submit_omn18925.py -q in omnimarket fails at the merge base and passes on the change
+  - id: "req-absent-row-limit"
+    statement: |-
+      A backend row that names no output limit is accepted and takes its model's own.
+    acceptance:
+      - id: "AC64"
+        statement: |-
+          AC64: isolated: a backend row that names no output limit is accepted by the delegation backend resolver and by the routing reducer, which both give it the documented maximum output of its model (the declared catalogue fallback where no source states one), a limit the row declares is kept, and the resolver still refuses a value that is not a positive integer -- falsifier: uv run pytest tests/unit/routing/test_omn18925_absent_output_limit.py -q fails at the merge base and passes on the change
   - id: "req-probe-prompts-ask-no-length"
     statement: |-
       A delegation probe prompt asks for no length that nothing grades.
@@ -1003,6 +1010,31 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_c16_gateway_submit_effect/test_c16_gateway_submit_omn18925.py -q --no-cov -n 0 -p no:randomly -k command_resubmits"
         cwd: "."
+  - id: "dod-omn18925-absent-row-limit"
+    description: "A row with no output limit resolves with its model's own, in the resolver and the routing reducer; a declared limit is kept and a bad one refused."
+    source: "manual"
+    binds_ac: ["AC64"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/routing/test_omn18925_absent_output_limit.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-absent-row-limit-deploy"
+    description: "Deploy-gate evidence: the routing reducer's own endpoint load, run at the checked-out head over a contract file whose row names no limit, gives that row its model's limit. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC64"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/routing/test_omn18925_absent_output_limit.py -q --no-cov -n 0 -p no:randomly -k routing_reducer"
+        cwd: "."
+  - id: "dod-omn18925-absent-row-limit-integration-proof"
+    description: "The same tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-absent-row-limit-omn18925 --kind test -- uv run --frozen pytest tests/unit/routing/test_omn18925_absent_output_limit.py -q --no-cov -n 0 -p no:randomly"
   - id: "dod-omn18925-probe-prompts-ask-no-length"
     description: "No delegation probe prompt of the repository asks for a number of words or sentences unless the probe grades that length."
     source: "manual"
