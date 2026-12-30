@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr
 
 from omnimarket.models.model_claude_pool_limit_recheck import (
     ModelLimitRecheckCommand,
@@ -23,6 +23,7 @@ from omnimarket.models.model_claude_pool_revoke_recheck import (
 from omnimarket.models.model_claude_pool_revoke_staleness import (
     ModelClearRevokeCommand,
 )
+from omnimarket.models.model_pool_label_reading import ModelPoolLabelReading
 from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool_mark_event import (
     ModelPoolMarkEvent,
 )
@@ -81,7 +82,8 @@ class ModelClaudeTokenPoolRequest(BaseModel):
     (see ``limit_commands``). ``apply_revoke_rechecks``: execute the typed ``revoke_commands`` the revoke recheck
     compute decided after a probe of a revoked label (see ``revoke_commands``). ``export``: hand the stored
     token of ``label`` to the caller's pipe, for adopting a host-held label into the secret store; the value
-    is never in a result, only in ``token``.
+    is never in a result, only in ``token``. ``record_usage``: a lane's stream reported ``label``'s ``window``; store
+    the share used (``utilization``, a fraction), the reset (``resets_at``) and the read time.
 
     ``resolve`` for a NEW lane start also takes ``drain_labels`` (the usage verdict's list of labels close
     to their limit: skipped while any other label is usable, used only when nothing else is) and
@@ -106,6 +108,7 @@ class ModelClaudeTokenPoolRequest(BaseModel):
         "apply_limit_rechecks",
         "apply_revoke_rechecks",
         "export",
+        "record_usage",
     ]
     label: str | None = None
     #: Who asked for the operation (the lane or principal), carried on the mark event the operation leaves; unset, the
@@ -136,6 +139,11 @@ class ModelClaudeTokenPoolRequest(BaseModel):
     dry_run: bool = False
     setup_token_output: SecretStr | None = None
     seconds: float | None = Field(default=None, gt=0)
+    #: ``record_usage``: the usage window the report names, the fraction of its limit used (``None``: the report
+    #: stated none) and when the window resets (``None``: the report stated none).
+    window: Literal["five_hour", "seven_day"] | None = None
+    utilization: float | None = Field(default=None, ge=0, le=1)
+    resets_at: AwareDatetime | None = None
     #: ``mark_limited``: ``seconds`` comes from the reset a limit notice itself names, not from a backoff estimate.
     #: An exact notice replaces the label's stamp (a newer notice wins even when earlier); an estimate never shortens one.
     exact: bool = False
@@ -196,6 +204,7 @@ class ModelClaudeTokenPoolResult(BaseModel):
         "apply_limit_rechecks",
         "apply_revoke_rechecks",
         "export",
+        "record_usage",
     ]
     host: str
     tokens: tuple[ModelClaudeTokenPoolEntry, ...] = ()
@@ -237,6 +246,10 @@ class ModelClaudeTokenPoolResult(BaseModel):
     refusal: ModelClaudeTokenPoolRefusal | None = None
     #: ``resolve``: the chosen label was in ``drain_labels`` and nothing else was usable.
     drained_fallback: bool = False
+    #: ``status`` and ``record_usage``: one row per pool label in the usage verdict compute's own shape, and
+    #: the one line per label the operator reads (percent used, reset, age of the login).
+    readings: tuple[ModelPoolLabelReading, ...] = ()
+    usage_lines: tuple[str, ...] = ()
 
 
 __all__ = [

@@ -111,6 +111,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_place
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_ticket_refusals import (
     HandlerQueueTicketRefusals,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_refused_starts import (
+    HandlerRefusedStarts,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_reader_outcome import (
     HandlerSecondReaderOutcome,
 )
@@ -208,6 +211,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings i
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_ticket_refusals import (
     ModelQueueTicketRefusalsRequest,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_refused_starts import (
+    ModelRefusedStartsRequest,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderDraft,
@@ -364,6 +370,7 @@ def with_store_limits(
 
 #: One plan of the lane queue, with the handler that shares its places out.
 plan_lines = partial(plan_tick, places=HandlerQueuePlaces())
+read_refused_starts = HandlerRefusedStarts().handle
 
 #: The most characters of rows one append carries: under the request's 65536, with room for each row's ``req`` cell.
 _APPEND_CHARS = 60000
@@ -876,7 +883,7 @@ _SAVED_PATCH = re.compile(
     re.IGNORECASE,
 )
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 11
+_DIGEST_SHAPE = 12
 
 
 class ModelLaneRows(NamedTuple):
@@ -894,7 +901,7 @@ class ModelLaneRows(NamedTuple):
     notes: Mapping[str, Mapping[str, str]] = {}
     #: For a lane whose newest ``status=no-host`` STATUS row was read: the admission reason that row carries.
     no_host: Mapping[str, str] = {}
-    #: For a lane whose newest STATUS row ended exit=75 (``no-host`` or a start check a host failed): that row's stamp and status.
+    #: For a lane a host refused to start (``HandlerRefusedStarts``): that refusal's stamp and status.
     host_state: Mapping[str, tuple[datetime, str]] = {}
     #: For a lane its runner refused on the host before any CLAIM: the newest refusal's stamp, exit code and words.
     runner_refused: Mapping[str, tuple[datetime, int, str]] = {}
@@ -1125,14 +1132,15 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
             for reason in [cells.get("reason", "")]
             if cells.get("status") == "no-host" and reason
         ],
-        "host_state": [
-            [str(r["row_lane"]), _stamp_of(r), status]
-            for r in rows
-            if r["row_type"] == "STATUS"
-            for cells in [_cells(r)]
-            for status in [cells.get("status", "")]
-            if cells.get("exit") == "75" and status
-        ],
+        "starts": read_refused_starts(
+            ModelRefusedStartsRequest(
+                rows=[
+                    (str(r["row_lane"]), _stamp_of(r), str(r["raw_row"]))
+                    for r in rows
+                    if r["row_type"] == "STATUS"
+                ]
+            )
+        ).kept,
         "runner_refused": [
             [
                 str(r["row_lane"]),
@@ -1281,17 +1289,14 @@ def lane_rows(
             for lane, stamp, reason in digests[start]["no_host"]
         )
     }
-    host_state = {
-        lane: (
-            datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC),
-            status,
+    starts_said = read_refused_starts(
+        ModelRefusedStartsRequest(
+            rows=[row for start in starts for row in digests[start]["starts"]],
+            claim_at=claim_at,
+            refusal_exit=config["refused_start_exit"],
+            refusal_code=config["refused_start_code"],
         )
-        for stamp, lane, status in sorted(
-            (stamp, lane, status)
-            for start in starts
-            for lane, stamp, status in digests[start]["host_state"]
-        )
-    }
+    )
     runner_refused = {
         lane: (at, code, said)
         for at, lane, code, said in sorted(
@@ -1324,7 +1329,7 @@ def lane_rows(
         if row["raw_row"] and _may_run(row, alive_since)
     }
     return ModelLaneRows(
-        claimed=claimed,
+        claimed=claimed - starts_said.unclaimed,
         running=frozenset(remote - ended),
         claim_at=claim_at,
         terminal_at=terminal_at,
@@ -1334,7 +1339,7 @@ def lane_rows(
             lane: row["note"] for lane, row in newest_terminal.items() if row["why"]
         },
         no_host=no_host,
-        host_state=host_state,
+        host_state=starts_said.host_state,
         runner_refused=runner_refused,
         open_claims=tuple(
             ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket, pr=pr)
