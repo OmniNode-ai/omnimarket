@@ -7,7 +7,7 @@ summary: >-
   The hand-over check reads a file of clauses and planted faults that the ticket contract names with its digest, runs
   each bound item clean and then once per fault in a throwaway copy of the head, and prints which faults the intended
   assertion caught. It only reports. The replay over recorded refusals stays open.
-delivers: [AC8]
+delivers: [AC7, AC8]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -250,6 +250,9 @@ dod_evidence:
       Every test file that the map or an edited node picks and that is not run is named with its recorded seconds, the
       verdict line carries their count, and a changed node contract or handler picks the coordinate test.
     source: manual
+    delivered_by:
+      - label: AC9
+        change: OmniNode-ai/omnimarket#9268
     execution_scope: hosted_and_local
     binds_ac: [AC9]
     checks:
@@ -291,4 +294,15 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28559 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q --no-cov -n 4 -p no:randomly -k handover_declared_folder'
+        cwd: .
+  - id: dod-omn28559-ac7-rows-of-the-job
+    description: >-
+      The list the job was given is read on a ticket with more rows than one answer holds, a refused answer is named
+      by its refusal, and other jobs' CLAIMs that were not read are said.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_delivers_differs.py -q --no-cov -n 4 -p no:randomly -k handover_uncompleted_read
         cwd: .
