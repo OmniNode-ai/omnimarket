@@ -172,11 +172,10 @@ class HandlerCheckTree:
 
     def handle(self, request: ModelCheckTreeRequest) -> ModelCheckTree:
         cwd = Path(request.cwd).resolve()
-        rc, out = _git(cwd, "rev-parse", "--show-toplevel")
-        if rc != 0:
-            return ModelCheckTree()
-        root = Path(out.strip())
-        if os.access(root, os.W_OK):
+        root = next((p for p in (cwd, *cwd.parents) if (p / ".git").exists()), None)
+        # A mounted input is read-only as a whole, its .git included. Any other tree
+        # runs as before, without a git call.
+        if root is None or os.access(root / ".git", os.W_OK):
             return ModelCheckTree()
         rc, out = _git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
         if rc != 0:

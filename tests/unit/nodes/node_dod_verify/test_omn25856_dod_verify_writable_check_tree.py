@@ -221,6 +221,15 @@ def test_a_writable_tree_is_the_tree_the_check_runs_in(clone: Path) -> None:
     assert (clone / "marker.txt").exists()
 
 
+def test_a_tree_whose_repository_is_writable_is_the_tree_the_check_runs_in(
+    clone: Path,
+) -> None:
+    _git(clone, "checkout", "-q", "main")
+    clone.chmod(0o555)
+
+    _verified(_run(clone, f'test "$PWD" = {clone}'))
+
+
 def test_a_directory_that_is_no_repository_is_left_alone(
     clone: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
