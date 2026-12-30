@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 
+import pytest
 import yaml
 
 from omnimarket.nodes.node_exception_queue_effect.container.container_exception_queue_effect import (
@@ -25,6 +26,7 @@ from omnimarket.nodes.node_exception_queue_effect.container.container_exception_
 
 ROOT = Path(__file__).resolve().parents[3]
 NODE = "omnimarket.nodes.node_exception_queue_effect"
+UNSENT_ALARM_CLASS = "mechanize-unsent"
 handler = importlib.import_module(f"{NODE}.handler")
 models = importlib.import_module(f"{NODE}.models")
 
@@ -289,7 +291,7 @@ def test_a_resolved_row_leaves_the_queue_and_its_recurrence_counts_as_a_new_occu
 def test_no_runner_never_dispatches_and_says_so(tmp_path):
     emit(tmp_path, row(key="a"))
     second = emit(tmp_path, row(key="b"))
-    assert second.mechanize == "unsent:no-runner"
+    assert second.mechanize.startswith("unsent:no-runner: ")
 
 
 def test_the_contract_names_the_handlers_and_their_topics():
@@ -458,3 +460,214 @@ def test_a_class_with_no_ticket_anywhere_is_never_sent_under_the_umbrella(tmp_pa
     )
     assert second.mechanize.startswith("unsent:no-ticket")
     assert not seen.exists()
+
+
+# ---- OMN-28092: the runner the contract declares ----
+
+RUNNER_PATH = "skills/remote-lane/scripts/onex_remote_lane.py"
+
+
+@pytest.fixture
+def no_host_setting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each test declares its own setting: no variable and an empty home."""
+    monkeypatch.delenv("ONEX_EXCEPTION_RUNNER", raising=False)
+    monkeypatch.delenv("OMNI_PLUGIN_ROOT", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+
+
+def _declared_row(
+    key: str, cls: str = "lab-fill-backlog-empty", ticket: str = "OMN-30003"
+) -> models.ModelExceptionRow:
+    return models.ModelExceptionRow(
+        cls=cls,
+        key=key,
+        source="fixture",
+        evidence="evidence",
+        tried="tried",
+        proposed_fix="fix",
+        ticket=ticket,
+    )
+
+
+def _declared_emit(
+    tmp_path: Path, row: models.ModelExceptionRow, now: str = "2026-10-19T00:00:00Z"
+) -> models.ModelExceptionEmitResult:
+    return create_handler_exception_emit().handle(
+        models.ModelExceptionEmitRequest(tmp_path / "q", row, now)
+    )
+
+
+def _record(tmp_path: Path, cls: str = "lab-fill-backlog-empty") -> dict[str, object]:
+    records = json.loads((tmp_path / "q" / handler.MECHANIZE_FILE).read_text("utf-8"))
+    return dict(records[cls])
+
+
+def _plugin(root: Path) -> Path:
+    """A plugin tree whose runner records its arguments and reports a detached lane."""
+    seen = root / "argv.jsonl"
+    runner = root / RUNNER_PATH
+    runner.parent.mkdir(parents=True)
+    runner.write_text(
+        "import json, sys\n"
+        f"open({str(seen)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "print('DETACHED lane=x')\n",
+        encoding="utf-8",
+    )
+    return seen
+
+
+def _alarms(tmp_path: Path) -> list[dict[str, object]]:
+    listed = create_handler_exception_queue().handle(
+        models.ModelExceptionQueueRequest(tmp_path / "q", "operator")
+    )
+    return [r for r in listed.rows if r["cls"] == UNSENT_ALARM_CLASS]
+
+
+@pytest.mark.usefixtures("no_host_setting")
+def test_exception_queue_declared_runner_starts_the_lane_with_no_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _plugin(tmp_path / "plugin")
+    monkeypatch.setenv("OMNI_PLUGIN_ROOT", str(tmp_path / "plugin"))
+    _declared_emit(tmp_path, _declared_row("a"))
+    second = _declared_emit(tmp_path, _declared_row("b"))
+    assert second.mechanize == "sent:mechanize-lab-fill-backlog-empty"
+    assert _record(tmp_path)["sent"] is True
+    assert len(seen.read_text("utf-8").splitlines()) == 1
+
+
+@pytest.mark.usefixtures("no_host_setting")
+def test_exception_queue_declared_runner_under_the_home_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    seen = _plugin(home / ".claude/plugins/marketplaces/omninode-internal/plugins/omni")
+    monkeypatch.setenv("HOME", str(home))
+    _declared_emit(tmp_path, _declared_row("a"))
+    assert _declared_emit(tmp_path, _declared_row("b")).mechanize.startswith("sent:")
+    assert seen.exists()
+
+
+@pytest.mark.usefixtures("no_host_setting")
+def test_exception_queue_declared_runner_environment_override_stays_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    declared = _plugin(tmp_path / "plugin")
+    override = _plugin(tmp_path / "override")
+    monkeypatch.setenv("OMNI_PLUGIN_ROOT", str(tmp_path / "plugin"))
+    monkeypatch.setenv(
+        "ONEX_EXCEPTION_RUNNER", str(tmp_path / "override" / RUNNER_PATH)
+    )
+    _declared_emit(tmp_path, _declared_row("a"))
+    _declared_emit(tmp_path, _declared_row("b"))
+    assert override.exists()
+    assert not declared.exists()
+
+
+@pytest.mark.usefixtures("no_host_setting")
+def test_exception_queue_declared_runner_missing_names_the_setting(
+    tmp_path: Path,
+) -> None:
+    _declared_emit(tmp_path, _declared_row("a"))
+    second = _declared_emit(tmp_path, _declared_row("b"))
+    detail = str(_record(tmp_path)["detail"])
+    assert second.mechanize == f"unsent:{detail}"
+    assert detail.startswith("no-runner: ")
+    assert "ONEX_EXCEPTION_RUNNER" in detail
+    assert "OMNI_PLUGIN_ROOT" in detail
+
+
+@pytest.mark.usefixtures("no_host_setting")
+def test_exception_queue_declared_runner_no_dispatch_starts_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _plugin(tmp_path / "plugin")
+    monkeypatch.setenv("OMNI_PLUGIN_ROOT", str(tmp_path / "plugin"))
+    for key in ("a", "b"):
+        create_handler_exception_cli().handle(
+            models.ModelExceptionCliRequest(
+                [
+                    "emit",
+                    "--no-dispatch",
+                    "--state-dir",
+                    str(tmp_path / "q"),
+                    "--class",
+                    "lab-fill-backlog-empty",
+                    "--key",
+                    key,
+                    "--source",
+                    "s",
+                    "--evidence",
+                    "e",
+                    "--tried",
+                    "t",
+                    "--proposed-fix",
+                    "f",
+                    "--ticket",
+                    "OMN-30003",
+                ]
+            )
+        )
+    assert not seen.exists()
+
+
+@pytest.mark.parametrize(("minutes", "expected"), [(59, 0), (61, 1)])
+@pytest.mark.usefixtures("no_host_setting")
+def test_exception_queue_declared_runner_unsent_alarm_after_one_hour(
+    tmp_path: Path, minutes: int, expected: int
+) -> None:
+    _declared_emit(tmp_path, _declared_row("a"))
+    _declared_emit(tmp_path, _declared_row("b"))
+    later = f"2026-10-19T{minutes // 60:02d}:{minutes % 60:02d}:00Z"
+    # Another class's emit: the class that stays unsent needs no further occurrence of its own.
+    _declared_emit(tmp_path, _declared_row("c", cls="other-class"), now=later)
+    assert len(_alarms(tmp_path)) == expected
+
+
+@pytest.mark.usefixtures("no_host_setting")
+def test_exception_queue_declared_runner_alarm_is_raised_once(tmp_path: Path) -> None:
+    _declared_emit(tmp_path, _declared_row("a"))
+    _declared_emit(tmp_path, _declared_row("b"))
+    for hour, key in ((2, "c"), (3, "d"), (4, "e")):
+        _declared_emit(
+            tmp_path, _declared_row(key), now=f"2026-10-19T{hour:02d}:00:00Z"
+        )
+    alarms = _alarms(tmp_path)
+    assert len(alarms) == 1
+    assert alarms[0]["key"] == "lab-fill-backlog-empty"
+    assert "no-runner" in str(alarms[0]["evidence"])
+
+
+@pytest.mark.usefixtures("no_host_setting")
+def test_exception_queue_declared_runner_alarm_dates_an_older_record(
+    tmp_path: Path,
+) -> None:
+    """A record written before the alarm existed carries no ``unsent_since``; its ``at`` dates it."""
+    _declared_emit(tmp_path, _declared_row("a"))
+    _declared_emit(tmp_path, _declared_row("b"))
+    path = tmp_path / "q" / handler.MECHANIZE_FILE
+    records = json.loads(path.read_text("utf-8"))
+    del records["lab-fill-backlog-empty"]["unsent_since"]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    _declared_emit(
+        tmp_path, _declared_row("c", cls="other-class"), now="2026-10-19T02:00:00Z"
+    )
+    assert len(_alarms(tmp_path)) == 1
+
+
+@pytest.mark.usefixtures("no_host_setting")
+def test_exception_queue_declared_runner_alarm_closes_when_the_lane_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declared_emit(tmp_path, _declared_row("a"))
+    _declared_emit(tmp_path, _declared_row("b"))
+    _declared_emit(
+        tmp_path, _declared_row("c", cls="other-class"), now="2026-10-19T02:00:00Z"
+    )
+    assert len(_alarms(tmp_path)) == 1
+    _plugin(tmp_path / "plugin")
+    monkeypatch.setenv("OMNI_PLUGIN_ROOT", str(tmp_path / "plugin"))
+    assert _declared_emit(
+        tmp_path, _declared_row("d"), now="2026-10-19T03:00:00Z"
+    ).mechanize.startswith("sent:")
+    assert _alarms(tmp_path) == []

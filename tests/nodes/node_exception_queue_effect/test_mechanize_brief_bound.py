@@ -133,7 +133,7 @@ def test_the_emit_handler_bounds_the_history_it_passes_to_mechanize(
         )
     )
     assert result.status == "appended"
-    assert result.mechanize == "unsent:no-runner"
+    assert result.mechanize.startswith("unsent:no-runner: ")
     text = (tmp_path / "briefs" / "mechanize-class-a.md").read_text(encoding="utf-8")
     assert len(text.encode("utf-8")) <= exception_queue.BRIEF_MAX_BYTES
     assert f"id: {result.id}" in text
