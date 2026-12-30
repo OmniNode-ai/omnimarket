@@ -51,7 +51,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
+from omnimarket.enums.enum_provider_finish_reason import (
+    END_WORDS,
+    EnumProviderFinishReason,
+)
 
 #: The wire key an OpenAI-compatible provider reports the stop reason under.
 _FINISH_REASON_KEY = "finish_reason"
@@ -109,10 +112,7 @@ def parse_finish_reason(raw: object) -> EnumProviderFinishReason:
         return EnumProviderFinishReason.ABSENT
     if not isinstance(raw, str):
         return EnumProviderFinishReason.UNRECOGNISED
-    try:
-        return EnumProviderFinishReason(raw.strip().lower())
-    except ValueError:
-        return EnumProviderFinishReason.UNRECOGNISED
+    return END_WORDS.get(raw.strip().lower(), EnumProviderFinishReason.UNRECOGNISED)
 
 
 def finish_reason_from_choice(choice: Mapping[str, object]) -> EnumProviderFinishReason:

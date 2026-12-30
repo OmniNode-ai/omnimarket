@@ -40,10 +40,15 @@ import yaml
 from omnibase_core.models.delegation.wire import ModelDelegationRawResponse
 
 from omnimarket.delegation.reasoning_preamble import strip_leading_inline_reasoning
+from omnimarket.enums.enum_anthropic_stop_reason import EnumAnthropicStopReason
 from omnimarket.enums.enum_cost_basis import EnumCostBasis
 from omnimarket.enums.enum_cost_source import EnumCostSource
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
-from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
+from omnimarket.enums.enum_provider_finish_reason import (
+    BROKEN_OFF_MESSAGE,
+    REFUSED_BY_PROVIDER_MESSAGE,
+    EnumProviderFinishReason,
+)
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.events.provider_quota import (
@@ -58,6 +63,8 @@ from omnimarket.handlers.model_catalog import (
     models_dev_provider_id,
     runtime_catalog_entry,
 )
+from omnimarket.handlers.provider_secret_scrubbing import scrub_key_values
+from omnimarket.handlers.routing import delegation_backend_resolution
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -81,7 +88,9 @@ from omnimarket.inference.local_byok_credential_adapter import (
     record_local_byok_model,
     resolve_local_byok_model_chooser,
 )
-from omnimarket.inference.provider_finish_reason import finish_reason_from_choice
+from omnimarket.inference.provider_finish_reason import (
+    finish_reason_from_choice,
+)
 from omnimarket.inference.provider_quota_observation import (
     build_quota_observation,
     observe_failed_call,
@@ -117,6 +126,9 @@ from omnimarket.models.delegation.llm_cost_routing.model_llm_delegation_model_de
 from omnimarket.models.delegation.local_credential_refusal import (
     EnumLocalCredentialRefusalReason,
     ModelLocalCredentialRefusal,
+)
+from omnimarket.models.delegation.model_provider_request_fields import (
+    ModelProviderRequestFieldsRequest,
 )
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.models.provider_payload_digest import provider_payload_sha256
@@ -163,6 +175,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegatio
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
     provider_reported_cost,
+)
+from omnimarket.nodes.node_provider_request_fields_compute.container.container_provider_request_fields import (
+    PROVIDER_REQUEST_FIELDS,
 )
 from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
     SENT_KEY_REMOVAL,
@@ -707,6 +722,65 @@ def _raw_reply_record(
     if not origin:
         return record
     return ModelDelegationRawResponse.model_validate({**record.model_dump(), **origin})
+
+
+def _provider_of_row(request: ModelLlmDelegationCallRequest) -> str | None:
+    """The provider the row of this backend names (OMN-26688 AC8).
+
+    The request carries only the backend's id. The row is read when there are options
+    whose sending depends on it, and not for every call.
+    """
+    if not request.provider_request_options:
+        return None
+    for row in delegation_backend_resolution.load_bifrost_backends(announce=False):
+        if row.get("backend_id") == request.provider:
+            return str(row.get("provider") or "") or None
+    return None
+
+
+def _as_it_ended(
+    request: ModelLlmDelegationCallRequest,
+    result: ModelLlmDelegationCallResult,
+    choice: dict[str, Any],
+    sent_keys: tuple[str, ...],
+) -> ModelLlmDelegationCallResult:
+    """``result``, or a failure when the provider broke off or refused (OMN-26688 AC11).
+
+    The tokens and the cost stay, because the call was paid. A cut answer is left to the
+    quality gate, as before. An end word that is not known changes nothing and is logged.
+    A review (OMN-20910) and a trial that pins its request judge a refusal themselves.
+    """
+    end = result.finish_reason
+    if end is EnumProviderFinishReason.UNRECOGNISED:
+        word = choice.get("finish_reason") or choice.get("stop_reason")
+        logger.warning(
+            "unknown end word from %s for %s: %s",
+            request.provider,
+            request.model_id,
+            scrub_key_values(SENT_KEY_REMOVAL.cut(str(word), sent_keys))[:64],
+        )
+    if end is EnumProviderFinishReason.ERROR or choice.get("error"):
+        failure = EnumDelegationFailureClass.MODEL_UNAVAILABLE
+        message = BROKEN_OFF_MESSAGE
+    elif (
+        end is EnumProviderFinishReason.CONTENT_FILTER
+        and request.review is None
+        and request.expected_payload_sha256 is None
+    ):
+        failure = EnumDelegationFailureClass.UNKNOWN
+        message = REFUSED_BY_PROVIDER_MESSAGE
+    else:
+        return result
+    return result.model_copy(
+        update={
+            "success": False,
+            "failure_class": failure,
+            "error_message": message,
+            "content": "",
+            "raw_response": None,
+            "quality_gate_passed": False,
+        }
+    )
 
 
 class HandlerLlmDelegationCall:
@@ -1330,6 +1404,15 @@ class HandlerLlmDelegationCall:
                     tenant_id=None,
                     correlation_id=request.correlation_id,
                 )
+            if not native and request.expected_payload_sha256 is None:
+                payload = PROVIDER_REQUEST_FIELDS.handle(
+                    ModelProviderRequestFieldsRequest(
+                        endpoint_url=endpoint_url,
+                        model_id=request.model_id,
+                        provider=_provider_of_row(request),
+                        fields=payload,
+                    )
+                ).fields
 
             # OMN-16419: fail-closed model-attribution guard. A live GET
             # /v1/models reconciliation runs BEFORE the chat-completion POST —
@@ -1698,7 +1781,11 @@ class HandlerLlmDelegationCall:
         # conflated (live: correlation c1838c39, 2026-09-12T19:11:59Z).
         # OMN-28736: a server can repeat the key, whatever form it has.
         sent_keys = secrets_from_headers(outbound_headers)
-        provider_error = provider_error_from_body(response_json)
+        # OMN-26688 AC11: an answer that broke off has its error inside the choice.
+        first = next(iter(response_json.get("choices") or ()), None)
+        provider_error = provider_error_from_body(
+            response_json
+        ) or provider_error_from_body(first)
         if provider_error is not None:
             error_text = provider_error.as_error_message(sent_keys)
             # OMN-20154: an aggregator's in-body refusal is a provider call
@@ -1736,8 +1823,13 @@ class HandlerLlmDelegationCall:
                 secret_source=secret_source,
                 model_entry=model_entry,
             )
-            return native_result.model_copy(
-                update={"inference_posts": inference_posts[0]}
+            return _as_it_ended(
+                request,
+                native_result.model_copy(
+                    update={"inference_posts": inference_posts[0]}
+                ),
+                response_json,
+                sent_keys,
             )
 
         choices = response_json.get("choices") or []
@@ -1854,7 +1946,7 @@ class HandlerLlmDelegationCall:
         result = result.model_copy(update={"quota_observation": observation})
         result.record_charge_evidence(anthropic_messages.charge_evidence(response_json))
 
-        return result
+        return _as_it_ended(request, result, choices[0], sent_keys)
 
     def _finish_native_call(
         self,
@@ -1873,7 +1965,15 @@ class HandlerLlmDelegationCall:
         whether a cut reply is usable belongs to the caller's parser, which
         receives it typed and not as a string it would have to recognise.
         """
-        reading = anthropic_messages.parse_messages_response(response_json)
+        body = response_json
+        end = EnumAnthropicStopReason.parse(body.get("stop_reason")).to_finish_reason()
+        if body.get("content") == [] and end in (
+            EnumProviderFinishReason.CONTENT_FILTER,
+            EnumProviderFinishReason.LENGTH,
+        ):
+            # OMN-26688 AC11: Claude refused, or was cut, before its first word.
+            body = {**body, "content": [{"type": "text", "text": ""}]}
+        reading = anthropic_messages.parse_messages_response(body)
         if reading is None:
             return self._failure_result(
                 request,
