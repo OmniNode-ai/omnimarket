@@ -17,7 +17,11 @@ requirements:
     statement: A receipt names the origin of an answer only as the reply itself reported it.
     acceptance:
       - id: AC2
-        statement: "AC2: the model call fills the response id and the reported model only from the reply it parsed, and another model than the requested one shows in the caller's receipt beside the digest of the answer"
+        statement: >-
+          AC2: the model call fills both only from the reply it parsed: a reply with an id and no model name keeps the name
+          absent although the model listed by the server was requested, and a reply that names another model than the
+          requested one shows that other name in the caller's receipt beside the digest of the answer -- falsifier:
+          `uv run pytest tests/nodes -q -k receipt_names_answer_origin` fails at the merge base
 evidence_requirements:
   - kind: tests
     description: Run the answer origin tests.
