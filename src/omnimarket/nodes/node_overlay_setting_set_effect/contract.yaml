@@ -76,6 +76,13 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-26773: the Codex model ids node_codex_model_compute accepts for a lane; any other asked id is refused.
+  - overlay_id: node_codex_model_compute
+    loader_asserted: false
+    key: codex_models
+    path: codex_models
+    document_model: "omnimarket.nodes.node_codex_model_compute.models.model_codex_model:ModelCodexModelDeclaration"
+    first_document: {}
   # OMN-28247: the hosts the capture silence watch expects, each a canonical name with its aliases. The list lives only in
   # the store; the watch ends its run failed without it.
   - overlay_id: capture_expected_hosts

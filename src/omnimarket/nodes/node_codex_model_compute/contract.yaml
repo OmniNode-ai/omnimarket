@@ -10,9 +10,9 @@ description: >
   Which Codex model a lane runs. A lane that asks for no model gets none, so Codex
   runs the account default; a lane that asks for a declared id gets it; any other id
   is refused with the declared ids named. The declared ids are the node's overlay
-  (<root>/node_codex_model_compute/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS,
-  field codex_models); the node holds no id, and with no overlay it refuses to
-  build rather than guess.
+  (field codex_models: the settings store's record, set with onex settings set,
+  else <root>/node_codex_model_compute/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS);
+  the node holds no id, and with neither it refuses to build rather than guess.
 input_model:
   name: ModelCodexModelRequest
   module: omnimarket.nodes.node_codex_model_compute.models.model_codex_model
