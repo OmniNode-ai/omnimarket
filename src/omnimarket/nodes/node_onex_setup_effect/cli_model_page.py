@@ -14,6 +14,14 @@ from dataclasses import dataclass
 from rich.cells import cell_len
 from rich.text import Text
 
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    tui_design,
+)
+
+_BETWEEN = tui_design().footer.separator
+#: Where a long value may fold inside a run of letters: after one of these.
+_FOLD_AFTER = tui_design().drawing.fold_after
+
 Say = Callable[..., str]
 Style = Callable[[str], str]
 
@@ -83,10 +91,6 @@ class Lines:
         self.text.append("\n")
 
 
-#: Where a long value may fold inside a run of letters: after one of these.
-_FOLD_AFTER = ".:/·,"
-
-
 def _chars_in(text: str, cells: int) -> int:
     """How many of ``text``'s first letters fit in ``cells`` cells."""
     used = 0
@@ -140,7 +144,7 @@ def details(
             "model_why_no_key" if model.status == "unavailable" else why(model.reason)
         )
         state = say("model_not_working_why", reason=say(reason))
-    pick = f" · {say('model_your_pick')}" if model.your_pick else ""
+    pick = _BETWEEN + say("model_your_pick") if model.your_pick else ""
     panel.line((model.dot + " ", model.role), (state + pick, "foreground"))
     if model.status in ("failed", "unavailable"):
         panel.line((say("model_press_test"), "warning"))

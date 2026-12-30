@@ -4,6 +4,7 @@
 
 import json
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -16,6 +17,14 @@ from omnimarket.nodes.node_landing_placement_wait_effect.handlers import (
 from omnimarket.nodes.node_landing_placement_wait_effect.models import (
     ModelLandingPlacementWaitRequest,
     ModelLandingPlacementWaitResult,
+)
+from omnimarket.nodes.node_pr_landing_worker_lease_effect.handlers.handler_worker_lease import (
+    HandlerWorkerLease,
+)
+from omnimarket.nodes.node_pr_landing_worker_lease_effect.models.model_worker_lease import (
+    ModelStartRecord,
+    ModelWorkerLeaseRequest,
+    ModelWorkerLeaseResult,
 )
 
 pytestmark = pytest.mark.unit
@@ -188,3 +197,67 @@ def test_admission_refusal_names_the_cause_over_the_no_capacity_line(
 def test_every_other_not_placed_gate_ages_out(tmp_path: Path, cause: str) -> None:
     entries = {"repo#1": gate(cause)}
     assert pw.settle_gate_records(entries, tmp_path, "2030-01-01T02:00:00Z") == {}
+
+
+class Ports:
+    """The lease store and the detached starter of the worker lease node."""
+
+    def __init__(self) -> None:
+        self.briefs: list[int] = []
+        self.started: list[int] = []
+
+    def write_brief(self, lease_id: int, brief: dict[str, object]) -> None:
+        self.briefs.append(lease_id)
+
+    def find_resume_patch(self, short: str, head_sha: str, lease_id: int) -> None:
+        return None
+
+    def start(self, lease_id: int, subject: str) -> ModelStartRecord:
+        self.started.append(lease_id)
+        return ModelStartRecord(pid=4242)
+
+
+def send(
+    subject: str, brief: dict[str, str], cloned_repos: list[str] | None
+) -> tuple[ModelWorkerLeaseResult, Ports]:
+    ports = Ports()
+    container = MagicMock()
+    container.get_service.return_value = ports
+    request = ModelWorkerLeaseRequest(
+        operation="dispatch_worker",
+        tick=1,
+        subject=subject,
+        head_sha="a" * 40,
+        lease_id=1,
+        brief=brief,
+        cloned_repos=cloned_repos,
+    )
+    return HandlerWorkerLease(container).handle(request), ports
+
+
+SUBJECTS = [
+    ("OmniNode-ai/widget#7", {}),
+    ("cause:OmniNode-ai/widget:0123456789ab", {"repo": "OmniNode-ai/widget"}),
+]
+
+
+@pytest.mark.parametrize(("subject", "brief"), SUBJECTS, ids=["pr", "cause"])
+def test_no_worker_is_sent_to_a_target_without_a_clone(
+    subject: str, brief: dict[str, str]
+) -> None:
+    got, ports = send(subject, brief, ["other"])
+    assert (got.row.outcome, got.row.detail) == (
+        "not_placed",
+        "no-clone: the target holds no clone of widget",
+    )
+    assert (ports.briefs, ports.started) == ([], [])
+
+
+@pytest.mark.parametrize("cloned", [["widget"], None], ids=["cloned", "not-read"])
+@pytest.mark.parametrize(("subject", "brief"), SUBJECTS, ids=["pr", "cause"])
+def test_a_worker_is_sent_unless_the_target_is_shown_without_a_clone(
+    subject: str, brief: dict[str, str], cloned: list[str] | None
+) -> None:
+    got, ports = send(subject, brief, cloned)
+    assert got.row.outcome == "spawned"
+    assert ports.started == [1]

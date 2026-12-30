@@ -30,6 +30,9 @@ import yaml
 from pydantic import BaseModel, ConfigDict
 
 from omnimarket.handlers.flock_wait import wait_for_flock
+from omnimarket.nodes.node_metering_summary_compute.handlers.handler_metering_provider_lines import (
+    unnamed_rows_reason,
+)
 from omnimarket.nodes.node_metering_tenant_records_effect import read_tenant_records
 from omnimarket.nodes.node_projection_metering_summary import (
     HandlerProjectionMeteringSummary,
@@ -73,9 +76,8 @@ def refresh_metering_summary(
     records = read_tenant_records(
         tenant_id, db_path, window_end=now, include_fixtures=include_fixtures
     )
-    requested_days = days
     if days is not None:
-        requested_days = days | {r.occurred_at.astimezone(UTC).date() for r in records}
+        days = days | {r.occurred_at.astimezone(UTC).date() for r in records}
     result = HandlerProjectionMeteringSummary().handle(
         ModelMeteringSummaryFoldRequest(
             tenant_id=tenant_id,
@@ -83,7 +85,7 @@ def refresh_metering_summary(
             baseline=resolve_baseline(baseline_model),
             baseline_model=baseline_model,
             as_of=now,
-            days=requested_days,
+            days=days,
         )
     )
     store_rows(SqliteDatabaseAdapter(db_path), result.rows)
@@ -166,7 +168,7 @@ class ModelMeteringRefreshOutcome(BaseModel):
     baseline_model: str
     as_of: datetime
     # None: every recorded day, because the tenant's rows were folded under
-    # another baseline or manifest version (or none exist yet).
+    # another baseline or manifest version, or without a provider (or none exist yet).
     days: frozenset[date] | None
     whole_tenant_reason: str | None
 
@@ -213,7 +215,8 @@ def refresh_metering_after_terminal(
     When the tenant's all row under the run's baseline is missing or was
     priced against another manifest version, the request covers the whole
     tenant (``days=None``): a baseline or pricing change recomputes every row
-    (ruling D-A), and a first refresh backfills every recorded day.
+    (ruling D-A), and a first refresh backfills every recorded day. So does the
+    first refresh after rows were stored without a provider (OMN-26688 AC3).
 
     Only real runs are folded, never the dev seed's rows (OMN-19970).
     """
@@ -228,7 +231,7 @@ def refresh_metering_after_terminal(
         newest = max([terminal_at, *(r.occurred_at for r in records)])
         as_of = newest.astimezone(UTC) + _AFTER_NEWEST_RUN
         stored = read_summary_row(db_path, tenant_id, "all", "", model)
-        reason: str | None = None
+        reason = unnamed_rows_reason(stored, records)
         if stored is None:
             reason = f"no stored all row for baseline {model}"
         elif stored.pricing_manifest_version != version:
@@ -236,11 +239,7 @@ def refresh_metering_after_terminal(
                 f"rows priced against manifest {stored.pricing_manifest_version}, "
                 f"current {version}"
             )
-        days = (
-            None
-            if reason is not None
-            else frozenset({terminal_at.astimezone(UTC).date()})
-        )
+        days = None if reason else frozenset({terminal_at.astimezone(UTC).date()})
         sink.publish(
             refresh_metering_summary_topic(),
             ModelMeteringSummaryFoldRequest(

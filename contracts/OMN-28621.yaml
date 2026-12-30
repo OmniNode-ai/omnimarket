@@ -1,0 +1,175 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28621
+title: "The early check writes down a wrong scope of an RSD job when it is sent, without touching the sending"
+summary: >-
+  The queue pass hands each finished job text to one look just before the runner starts. The look judges it with the
+  early check's own rules, writes one row to a local file and can neither stop, delay nor change a start. It is off
+  until a settings record switches it on. AC1 to AC3 were delivered by an earlier change. This change proposes the
+  evidence for AC4, a run of twenty invented jobs with a counting placer; a second worker has read it.
+delivers: [AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+# Second-worker readings of the acceptance records: AC3 at head 24dbc46042873722b49bc65c141ddd828590c83e, AC1 and AC2
+# at head 05a93ca5a8e72b57cc7f918d66c2d8402185eb0c. A third reading of AC1, AC2 and AC3, after the logic moved into
+# handler files, at head 08e3b493a69c73d9b0e488144b224bd81c82cdde. A later reading of AC1, AC2 and AC3, with the three
+# tests added after it, at head 380125ef847065777fe6f539c3aa4c29e5e5e8a9. AC4 read at head f6d478f7f80f0b96b305935e24b6a71b5a135aa7,
+# with that reader's own jobs run in the lab test runtime with and without the look.
+context:
+  ac_binding_provenance:
+    dod-omn28621-exact-inputs:
+      - label: AC1
+        criterion_hash: "e61bdce832b3e6540c26f692c87721cb3a1854555b41a8a534987a0403e7ce7b"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startreader2-1710"
+        accepted_at: "2026-12-27T18:20:00Z"
+      - label: AC1
+        criterion_hash: "e61bdce832b3e6540c26f692c87721cb3a1854555b41a8a534987a0403e7ce7b"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startmovereader2-0015"
+        accepted_at: "2026-12-28T01:13:00Z"
+      - label: AC1
+        criterion_hash: "e61bdce832b3e6540c26f692c87721cb3a1854555b41a8a534987a0403e7ce7b"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startthreereader2-0425"
+        accepted_at: "2026-12-28T05:35:00Z"
+    dod-omn28621-changes-nothing:
+      - label: AC2
+        criterion_hash: "a226b8a4f74a07db97f84d1f619e8a09c430e2512d612f713f5ab208bb049799"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startreader2-1710"
+        accepted_at: "2026-12-27T18:20:00Z"
+      - label: AC2
+        criterion_hash: "a226b8a4f74a07db97f84d1f619e8a09c430e2512d612f713f5ab208bb049799"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startmovereader2-0015"
+        accepted_at: "2026-12-28T01:13:00Z"
+      - label: AC2
+        criterion_hash: "a226b8a4f74a07db97f84d1f619e8a09c430e2512d612f713f5ab208bb049799"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startthreereader2-0425"
+        accepted_at: "2026-12-28T05:35:00Z"
+    dod-omn28621-names-the-difference:
+      - label: AC3
+        criterion_hash: "b553532c1e993056d5235df3987d6e21cf9e8943bd924ecf069d92747fe832bb"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startreader-1415"
+        accepted_at: "2026-12-27T15:08:00Z"
+      - label: AC3
+        criterion_hash: "b553532c1e993056d5235df3987d6e21cf9e8943bd924ecf069d92747fe832bb"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startmovereader2-0015"
+        accepted_at: "2026-12-28T01:13:00Z"
+      - label: AC3
+        criterion_hash: "b553532c1e993056d5235df3987d6e21cf9e8943bd924ecf069d92747fe832bb"
+        proposed_by: "lane=q-rsd-startseen-1225"
+        accepted_by: "lane=q-rsd-startthreereader2-0425"
+        accepted_at: "2026-12-28T05:35:00Z"
+    dod-omn28621-unguarded-places:
+      - label: AC1
+        criterion_hash: "e61bdce832b3e6540c26f692c87721cb3a1854555b41a8a534987a0403e7ce7b"
+        proposed_by: "lane=q-rsd-startjoin-0155"
+        accepted_by: "lane=q-rsd-startthreereader2-0425"
+        accepted_at: "2026-12-28T05:35:00Z"
+      - label: AC2
+        criterion_hash: "a226b8a4f74a07db97f84d1f619e8a09c430e2512d612f713f5ab208bb049799"
+        proposed_by: "lane=q-rsd-startjoin-0155"
+        accepted_by: "lane=q-rsd-startthreereader2-0425"
+        accepted_at: "2026-12-28T05:35:00Z"
+    dod-omn28621-counted-starts:
+      - label: AC4
+        criterion_hash: "fd200a377b6a2d8764ebf981767fb32924df428b2e89fecb52dcef4ebd045892"
+        proposed_by: "codex"
+        accepted_by: "lane=q-rsd-startreader-0015"
+        accepted_at: "2026-12-29T01:38:00Z"
+requirements:
+  - id: req-omn28621-start-look
+    statement: One look at the finished job text writes down what it saw and changes no start.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the look takes the exact finished job text with its digest, the attempt, the ticket revision, the original order, the continued head, the claimed labels, an allowed smaller part and pending additions, and a missing piece is named and not judged"
+      - id: AC2
+        statement: "AC2: a full store, a crash, a slow answer, a missing module and a repeated receipt change nothing in command, environment, time limit, lease, queue state, number of sends or retries"
+      - id: AC3
+        statement: "AC3: an unknown label, a doubled one and an unexplained difference are each named, an allowed smaller part is clean and a pending addition is not counted as a catch"
+      - id: AC4
+        statement: "AC4: integrated: in a lab runtime with a counting placer the same jobs run once with and once without the look, the starts are the same in number, order and command, also when the look crashes, and every start without a stored look is counted as unknown"
+evidence_requirements:
+  - kind: tests
+    description: Run the start look tests.
+    command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -n 0 -p no:randomly -k start_look
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28621-exact-inputs
+    description: The bytes, run, attempt and order of each start are on its row, and every piece the pass does not hold is named.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_start_look_inputs.py -q --no-cov -n 0 -p no:randomly -k "start_look and exact_inputs"
+        cwd: .
+  - id: dod-omn28621-changes-nothing
+    description: The same jobs start the same way with and without the look, and with each fault inside it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_start_look_parity.py -q --no-cov -n 0 -p no:randomly -k "start_look and changes_nothing"
+        cwd: .
+  - id: dod-omn28621-names-the-difference
+    description: Unknown, doubled and unexplained labels are named; a repair with its acceptances is clean; a pending addition is pending.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_start_look_difference.py -q --no-cov -n 0 -p no:randomly -k "start_look and names_the_difference"
+        cwd: .
+  - id: dod-omn28621-unguarded-places
+    description: >-
+      The pass hands the look the labels the text appends and whether it declares a repair, and the placer waits the
+      declared time limit with and without the look.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_start_look_inputs.py tests/nodes/node_lab_fill_temporal_effect/test_start_look_parity.py -q --no-cov -n 0 -p no:randomly -k "pending_additions_are_what or repair_declared_is_what or placers_time_limit"
+        cwd: .
+  - id: dod-omn28621-counted-starts
+    description: >-
+      Twenty invented jobs go through the queue-place step once without and once with the look, each pass its own
+      process and each start a real process of a counting placer. The starts are compared by number, order, argument,
+      environment and task text, also with each fault inside the look, and each start with no stored row is counted
+      as unknown.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_start_look_counted_starts.py -q --no-cov -n 0 -p no:randomly -k "start_look and counted_starts"
+        cwd: .
+  - id: dod-omn28621-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      start look handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/handler_start_look.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerStartLook' > /dev/null"
+        cwd: .
+  - id: dod-omn28621-integration-proof
+    description: Run the queue pass and start look tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28621 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

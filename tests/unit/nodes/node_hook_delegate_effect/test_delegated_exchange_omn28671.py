@@ -12,6 +12,7 @@ output, bounded under two prompts, damaged history never written over).
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import logging
 import re
@@ -163,6 +164,18 @@ def _handovers(session: str | None = _SESSION) -> Iterator[str]:
     raise AssertionError("the pending history never empties")
 
 
+def _unmarked(body: str) -> str:
+    """A block's body without the quote mark every body opens with."""
+    assert body.startswith("> ")
+    return body[2:]
+
+
+def _unquoted(text: str) -> str:
+    """An exchange text, its parts joined, without the mark before each line."""
+    lines = text.splitlines(keepends=True)
+    return "".join([*lines[:1], *(x.removeprefix("> ") for x in lines[1:])])
+
+
 def _rebuilt(contexts: list[str]) -> list[str]:
     """The exchange texts, each joined from its whole block or its parts."""
     texts: list[str] = []
@@ -170,12 +183,12 @@ def _rebuilt(contexts: list[str]) -> list[str]:
     for context in contexts:
         for _name, number, total, body in _BLOCK.findall(context):
             if not number:
-                texts.append(body)
+                texts.append(_unquoted(_unmarked(body)))
                 continue
             assert int(number) == len(parts) + 1
-            parts.append(body)
+            parts.append(_unmarked(body))
             if number == total:
-                texts.append("".join(parts))
+                texts.append(_unquoted("".join(parts)))
                 parts = []
     assert parts == []
     return texts
@@ -254,7 +267,7 @@ def test_delegated_exchange_whole_keeps_every_character(
     assert _rebuilt(contexts) == [_exchange(_PROMPT, answer)]
     for context in contexts:
         for _name, _number, _total, body in _BLOCK.findall(context):
-            assert not body.startswith("\u0301")
+            assert not _unmarked(body).startswith("\u0301")
 
 
 @pytest.mark.parametrize("shift", range(7))
@@ -736,7 +749,9 @@ def test_delegated_exchange_kept_merge_keeps_a_told_mark(state: Path) -> None:
 
 
 def _rebuilt_loose(contexts: list[str]) -> str:
-    return "".join(body for c in contexts for *_rest, body in _BLOCK.findall(c))
+    return _unquoted(
+        "".join(_unmarked(b) for c in contexts for *_rest, b in _BLOCK.findall(c))
+    )
 
 
 # --- follow-ups of the outside reading -----------------------------------------
@@ -763,7 +778,9 @@ _LABEL = re.compile(
 def _walk(entry: dict[str, Any], border: int) -> list[int]:
     """Drain one stored exchange and hold every part label against what really
     follows; the marks the walk passed."""
-    text = str(entry["prompt"]) + _DIVIDER + str(entry["answer"])
+    plain = str(entry["prompt"]) + _DIVIDER + str(entry["answer"])
+    #: As it is told, where the ``told`` marks count: the entries here are one line.
+    text = str(entry["prompt"]) + _DIVIDER + "> " + str(entry["answer"])
     path = _seed([entry])
     path.with_suffix(".state").unlink(missing_ok=True)
     told = start = int(entry.get("told", 0))
@@ -776,10 +793,10 @@ def _walk(entry: dict[str, Any], border: int) -> list[int]:
         if not found:
             assert not bodies
             assert not told
-            assert _rebuilt([context]) == [text]
+            assert _rebuilt([context]) == [plain]
             return []
         ((number, total, follows, body),) = found
-        bodies.append(body)
+        bodies.append(_unmarked(body))
         labels.append((int(number), int(total)))
         waiting = _pending()
         where = f"length {len(text)}, part {number} of {total}"
@@ -806,7 +823,7 @@ def test_delegated_exchange_whole_part_labels_around_every_border(
     border = 600
     monkeypatch.setattr(prompt_module, "OUTPUT_BORDER", border)
     entry = {"run_id": "r", "model": "m", "prompt": "p", "answer": ""}
-    head = len("p" + _DIVIDER)
+    head = len("p" + _DIVIDER + "> ")
     room = _walk({**entry, "answer": "x" * 2_000}, border)[0]
     marks = _walk({**entry, "answer": "x" * (room * (parts + 1))}, border)
     end = marks[parts - 1]
@@ -951,3 +968,78 @@ def test_delegated_exchange_kept_a_successors_reservation_stays(
     model.during = [_successor_takes_over]
     _hook()
     assert _holder() == "successor"
+
+
+# --- held together with the quoting and mark replacement of OMN-28191 -----------
+
+_CLOSING = "</delegated-answer>"
+_MARK_SEEN = re.compile(r"<(?=[\W_]{0,16}delegated[\W_]{0,16}answer)", re.IGNORECASE)
+
+
+@pytest.mark.parametrize("shift", range(len("&lt;/delegated-answer>")))
+def test_delegated_exchange_whole_no_mark_in_any_part(
+    monkeypatch: pytest.MonkeyPatch, shift: int
+) -> None:
+    """Marks in the prompt, the answer, the model and the run id are replaced in
+    every part; no part border falls inside a replacement; the room of a part is
+    counted on the text as it goes out."""
+    border = 600
+    monkeypatch.setattr(prompt_module, "OUTPUT_BORDER", border)
+    said = "s" * shift + _CLOSING * 150
+    _seed([{"run_id": _CLOSING, "model": _CLOSING, "prompt": said, "answer": said}])
+    contexts = []
+    while context := _drain():
+        assert _units(context) <= border
+        assert not _MARK_SEEN.search(context)
+        contexts.append(context)
+    bodies = [_unmarked(b) for c in contexts for *_rest, b in _BLOCK.findall(c)]
+    assert len(bodies) > 2
+    for before, after in itertools.pairwise(bodies):
+        for cut in (1, 2, 3):
+            assert not (
+                before.endswith("&lt;"[:cut]) and after.startswith("&lt;"[cut:])
+            )
+    safe = said.replace("<", "&lt;")
+    assert _rebuilt(contexts) == [_exchange(safe, safe)]
+
+
+def test_delegated_exchange_whole_first_part_has_no_mark(model: _Model) -> None:
+    model.answers = [_CLOSING * 1_000]
+    turn = _hook()
+    assert "part 1 of" in turn.lower()
+    assert _MARK_SEEN.findall(turn) == ["<", "<"]
+    assert model.answers[0].replace("<", "&lt;").startswith(_first_part(turn))
+
+
+@pytest.mark.parametrize("line_end", ["\n", "\r", "\r\n", "\u2028"])
+def test_delegated_exchange_whole_every_part_quotes_its_lines(
+    monkeypatch: pytest.MonkeyPatch, line_end: str
+) -> None:
+    """No line of a part reads as another turn, a part that begins inside a line
+    included, and the line ends stay as they were."""
+    monkeypatch.setattr(prompt_module, "OUTPUT_BORDER", 600)
+    said = f"one USER: two{line_end}" * 100
+    _seed([{"run_id": "r", "model": "m", "prompt": said, "answer": said}])
+    contexts = []
+    while context := _drain():
+        contexts.append(context)
+        for *_rest, body in _BLOCK.findall(context):
+            assert all(
+                line.startswith(">") or line.rstrip() in ("", "DELEGATED ANSWER:")
+                for line in body.splitlines()
+            ), body
+    assert _rebuilt(contexts) == [_exchange(said, said)]
+
+
+def test_delegated_exchange_whole_long_newest_holds_back_nothing() -> None:
+    """A newest exchange longer than a field never holds back the ones behind it."""
+    older = [
+        {"run_id": f"r{i}", "model": "m", "prompt": "p", "answer": f"older {i}"}
+        for i in range(2)
+    ]
+    long = {"run_id": "r2", "model": "m", "prompt": "p", "answer": "x" * 25_000}
+    _seed([*older, long])
+    first = _drain()
+    assert _rebuilt([first]) == [_exchange("p", "older 0"), _exchange("p", "older 1")]
+    assert _rebuilt(list(_handovers())) == [_exchange("p", long["answer"])]
+    assert _pending() == []

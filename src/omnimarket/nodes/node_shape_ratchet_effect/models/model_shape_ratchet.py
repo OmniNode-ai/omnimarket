@@ -17,6 +17,7 @@ class EnumShapeRule(StrEnum):
     ORCHESTRATOR_STATE_IO = "orchestrator_state_io"
     ORCHESTRATOR_OUTSIDE_WORK = "orchestrator_outside_work"
     NODE_KIND_UNREADABLE = "node_kind_unreadable"
+    SCENARIO_DEBT = "scenario_debt"
 
 
 class ModelShapeRatchetPolicy(BaseModel):

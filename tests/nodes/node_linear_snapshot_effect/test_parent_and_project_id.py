@@ -10,6 +10,9 @@ from typing import Any
 
 import pytest
 
+from omnimarket.models.model_linear_snapshot import (
+    ModelLinearSnapshot,
+)
 from omnimarket.nodes.node_linear_snapshot_effect.handlers import (
     handler_linear_snapshot,
 )
@@ -17,7 +20,6 @@ from omnimarket.nodes.node_linear_snapshot_effect.handlers.handler_linear_snapsh
     HandlerLinearSnapshot,
 )
 from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
-    ModelLinearSnapshot,
     ModelLinearSnapshotRequest,
 )
 from tests.nodes.node_linear_snapshot_effect.test_snapshot_json_shape import (

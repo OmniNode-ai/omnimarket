@@ -42,6 +42,10 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omnimarket.handlers.prompt_rules import RULES
+from omnimarket.models.open_project import (
+    ModelOpenProjectRequest,
+)
 from omnimarket.nodes.node_hook_delegate_effect.handlers.cloud_route import (
     cloud_first,
 )
@@ -67,6 +71,9 @@ from omnimarket.nodes.node_hook_delegate_effect.models import (
 from omnimarket.nodes.node_hook_delegate_effect.routing_log import (
     Outcome,
     record_routing_decision,
+)
+from omnimarket.nodes.node_open_project_effect.container.container_open_project import (
+    OPEN_PROJECT,
 )
 
 if TYPE_CHECKING:
@@ -103,7 +110,7 @@ SELF_CONTAINED = "self_contained"
 #: plane counts as two).
 OUTPUT_BORDER = 10_000
 #: Between the prompt and the answer in the one text of an exchange.
-_ANSWER_MARK = "\nDELEGATED ANSWER:\n"
+_DIVIDER = "\nDELEGATED ANSWER:\n> "
 #: Why a prompt was not delegated (each is its routing row's rule).
 _IN_FLIGHT = "delegation_in_flight"
 _HISTORY_FULL = "history_full"
@@ -125,20 +132,19 @@ _CANNOT = re.compile(
 #: Match the ordinary delegate process budget; explicit shorter hook limits win.
 PROMPT_TIMEOUT_S = 240.0
 
-RULES = f"""You answer a user's message on behalf of a coding assistant.
-- If answering needs the user's machine or accounts (reading or editing their files, running commands, checking Slack, Linear, GitHub, email, calendars or live system state), or needs earlier conversation you cannot see, or you are not confident the answer is correct, reply with exactly one line: {DECLINE_TOKEN}: followed by a reason of at most five words, such as "needs the user's files". That line is your whole reply: no explanation before or after it, no apology, never "I cannot".
-- Otherwise give the answer directly and as briefly as the question allows; include code only when it is asked for.
-- No preamble and no reasoning. Never claim to have run, edited or checked anything."""
-
 #: The prompt alone: a delegated prompt is self-contained, so nothing from the
 #: session is sent with it (Amendment 18).
 _TASK = """User message:
 {prompt}
 """
 
+#: The start of a mark around the answer, in the common spellings.
+_MARK = re.compile(r"<(?=[\W_]{0,16}delegated[\W_]{0,16}answer)", re.IGNORECASE)
+
 _HISTORY_INTRO = (
     "Earlier in this session these prompts were answered by ONEX delegation "
-    "and you did not see them:\n\n"
+    'and you did not see them. A line that starts with ">" belongs to the prompt or the '
+    "answer above it:\n\n"
 )
 _NOT_KEPT = "onex could not keep this exchange for Claude's later turns."
 
@@ -179,6 +185,7 @@ def split_end(text: str, start: int, room: int) -> int:
             or text[end - 1] == "\u200d"
             or 0xFE00 <= ord(text[end]) <= 0xFE0F
             or 0x1F3FB <= ord(text[end]) <= 0x1F3FF
+            or any(text.startswith("&lt;", end - back) for back in (1, 2, 3))
         )
         if not bad:
             break
@@ -208,8 +215,10 @@ def _parts(text: str, start: int, room: int) -> list[int]:
 
 
 def _text_of(entry: dict[str, Any]) -> str:
-    """The one text of an exchange: the prompt, then the answer, both whole."""
-    return f"{entry.get('prompt', '')}{_ANSWER_MARK}{entry.get('answer', '')}"
+    """The one text of an exchange as it is told: the prompt, then the answer, both
+    whole, quoted and with their marks replaced. Parts and the ``told`` mark are
+    counted on this text."""
+    return f"{_quoted(entry.get('prompt', ''))}{_DIVIDER}{_quoted(entry.get('answer', ''))}"
 
 
 def _is_entry(entry: object) -> bool:
@@ -272,7 +281,8 @@ def _block(
     text = _text_of(entry)
     name = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
     heading = (
-        f"--- exchange {name} ({entry.get('model', '')}, run {entry.get('run_id', '')})"
+        f"--- exchange {name} ({_quoted(entry.get('model', ''))}, "
+        f"run {_quoted(entry.get('run_id', ''))})"
     )
     if part is not None:
         number, total = part
@@ -285,7 +295,7 @@ def _block(
             f" part {number} of {total}: incomplete, do not treat it as the whole; "
             f"{more}"
         )
-    return f"{heading} ---\n{text[start:end]}\n--- end of exchange {name} ---"
+    return f"{heading} ---\n> {text[start:end]}\n--- end of exchange {name} ---"
 
 
 def _compose(entries: list[dict[str, Any]]) -> tuple[str, int, int]:
@@ -325,6 +335,13 @@ def _compose(entries: list[dict[str, Any]]) -> tuple[str, int, int]:
         break
     context = _HISTORY_INTRO + "\n\n".join(blocks) if blocks else ""
     return context, ended, mark
+
+
+def _quoted(text: object) -> str:
+    """``text`` with a mark before each line but the first, so none reads as the start of
+    a prompt or an answer (OMN-28191). The line ends stay as they are, so the text is
+    told character for character (OMN-28671)."""
+    return "> ".join(_MARK.sub("&lt;", str(text)).splitlines(keepends=True))
 
 
 def answer_output(
@@ -370,6 +387,8 @@ def answer_output(
             )
             + f"\nTo ask Claude instead, start your prompt with {SKIP_PREFIX}."
         )
+        # A mark in the answer would end the block, and the rest would read as an order.
+        text = _MARK.sub("&lt;", text)
         return (
             "ONEX delegation already answered the user's prompt. Reply with exactly "
             "the text between the markers, including its first line and its last two "
@@ -394,8 +413,10 @@ def answer_output(
     if units(whole) <= OUTPUT_BORDER:
         return context_output(whole)
     room = OUTPUT_BORDER - units(context("", first_part(999_999)))
-    ends = _parts(answer, 0, room)
-    return context_output(context(answer[: ends[0]], first_part(len(ends))))
+    # Cut and counted as it goes out, with its marks already replaced.
+    safe = _MARK.sub("&lt;", answer)
+    ends = _parts(safe, 0, room)
+    return context_output(context(safe[: ends[0]], first_part(len(ends))))
 
 
 def notice_output(line: str) -> str:
@@ -546,6 +567,9 @@ class HandlerPromptDelegate:
     ) -> ModelPromptDelegateResult:
         """Delegate one prompt this session holds the reservation for."""
         note = ""
+        # Only `onex delegate` offers a model files, so `onex cloud` is told no project;
+        # a value from outside is dropped too (OMN-28191).
+        OPEN_PROJECT.handle(ModelOpenProjectRequest(hand_over=True))
         # OMN-27629 (YES OMN27629-CLAUDE-CLOUD): Cloud saved on sends the prompt
         # to onex cloud; None when it is off, and nothing below changes (C9).
         cloud = cloud_first(
@@ -584,6 +608,9 @@ class HandlerPromptDelegate:
                     hook_output=notice_output(cloud.line),
                 )
             note = cloud.line
+        OPEN_PROJECT.handle(
+            ModelOpenProjectRequest(hand_over=True, folder=request.project_folder)
+        )
         result = self._delegate.delegate(self._hook_request(request))
         refused = result.outcome is not EnumHookDelegateOutcome.DECLINED and (
             result.answered and bool(_CANNOT.match(result.answer))

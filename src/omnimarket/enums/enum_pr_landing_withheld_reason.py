@@ -25,8 +25,13 @@ class EnumPrLandingWithheldReason(StrEnum):
     LAB_PASS_UNKNOWN = "lab_pass_unknown"
     # The goal-scope rule keeps the PR out (OMN-20866).
     GOAL_HELD = "goal_held"
-    # No goal judgment of this head, or one older than its bound.
+    # No usable goal judgment of this head: missing, of another subject, from
+    # the future or older than its bound.
     GOAL_UNKNOWN = "goal_unknown"
+    # The authority that holds the judgment could not be read (OMN-20866).
+    GOAL_UNREADABLE = "goal_unreadable"
+    # The judgment the command was made from is no longer the newest one.
+    GOAL_REPLACED = "goal_replaced"
 
 
 __all__: list[str] = ["EnumPrLandingWithheldReason"]

@@ -12,7 +12,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar, NamedTuple
 from urllib.parse import urlparse
 
-from rich.cells import cell_len
 from rich.console import Console, ConsoleOptions, Group, RenderableType
 from rich.console import RenderResult as ConsoleResult
 from rich.markdown import CodeBlock, Heading, Markdown, MarkdownElement
@@ -32,7 +31,6 @@ from textual.widgets.option_list import Option
 
 from omnimarket.handlers.shown_values import shown_money
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import run_environment
-from omnimarket.nodes.node_onex_setup_effect.cli_model_table import cut_middle
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import SELECT, RowBar, prefix
 from omnimarket.nodes.node_onex_setup_effect.cli_state_names import (
     DASH,
@@ -48,6 +46,12 @@ from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
 from omnimarket.nodes.node_onex_setup_effect.cli_welcome_cards import (
     flow_diagram,
     setup_cards,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_result_line import (
+    HandlerSetupResultLine,
+)
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_result_line import (
+    ModelSetupResultLine,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     ModelTuiFooterKey,
@@ -887,8 +891,8 @@ class RunCard:
 
     #: A narrower card puts its facts under each other.
     _WIDE = 72
-    #: The least of a name that a small window shows.
-    _NAME = 8
+    #: What the one line of a small window says; built once, for every card.
+    _result_line = HandlerSetupResultLine()
 
     def __init__(
         self, record: Mapping[str, object], saved: float | None, run: str
@@ -987,56 +991,32 @@ class RunCard:
         return head
 
     def _line(self, width: int) -> Text:
-        """The facts in one row, for a small window (OMN-26620 AC199). What has no
-        room is left out, the run's name first; then the names are cut in their middle,
-        the model's before the server's. Where the text went is never left out
-        (AC218)."""
+        """The facts in one row, for a small window (OMN-26620 AC199)."""
         facts = {word: (value, role) for _, word, value, role in self._facts()}
-        model, _ = facts.get(_say("card_model"), ("", ""))
-        tokens, _ = facts.get(_say("card_tokens"), ("", ""))
-        cost, paid = facts[_say("card_cost")]
-        saved, gain = facts.get(_say("card_saved"), ("", ""))
-        if not isinstance(self._record.get("cost"), float):
-            cost, saved = _say("run_cost_unmeasured"), ""
+        cost, cost_colour = facts[_say("card_cost")]
+        saved, saved_colour = facts.get(_say("card_saved"), ("", ""))
+        measured = isinstance(self._record.get("cost"), float)
         seconds = self._record.get("seconds")
-        took = f"{seconds:.1f}" if isinstance(seconds, float) else ""
-        run = self._run.removeprefix("run-")
-        where = str(self._record.get("where") or "")
-        #: Each part, its colour, and its turn to be left out; 0: never.
-        parts = [
-            (f"{tui_design().glyphs.done} {_say('card_done')}", "success", 0),
-            (model, "info", 0),
-            (_say("run_tokens", tokens=tokens) if tokens else "", "foreground", 2),
-            (_say("run_seconds", seconds=took) if took else "", "foreground", 0),
-            (cost, paid, 0),
-            (_say("line_saved", saved=saved) if saved else "", gain, 3),
-            (where, "accent", 0),
-            (_say("card_run", run=run) if run else "", "muted", 1),
-        ]
-        between = _say("hint_separator")
-        shown = [part for part in parts if part[0]]
-
-        def over() -> int:
-            words = sum(cell_len(part[0]) for part in shown)
-            return words + cell_len(between) * (len(shown) - 1) - width
-
-        for turn in range(1, 4):
-            if over() > 0:
-                shown = [part for part in shown if part[2] != turn]
-        for name in (model, where):  # each keeps its two ends
-            if name and (cut := over()) > 0:
-                room = max(cell_len(name) - cut, min(cell_len(name), self._NAME))
-                shown = [
-                    (cut_middle(Text(name), room).plain, *part[1:])
-                    if part[0] == name
-                    else part
-                    for part in shown
-                ]
+        said = self._result_line.handle(
+            ModelSetupResultLine(
+                width=width,
+                model=str(self._record.get("model") or ""),
+                tokens=self._tokens(),
+                seconds=seconds if isinstance(seconds, float) else None,
+                cost=cost if measured else "",
+                cost_colour=cost_colour,
+                saved=saved if measured else "",
+                saved_colour=saved_colour,
+                place=str(self._record.get("where") or ""),
+                run=self._run.removeprefix("run-"),
+            )
+        )
         line = Text(no_wrap=True, overflow="ellipsis")
-        for index, (words, role, _) in enumerate(shown):
+        for index, part in enumerate(said.parts):
             if index:
-                line.append(between, _style("muted"))
-            line.append(words, _style(role, "bold") if index < 2 else _style(role))
+                line.append(_say("hint_separator"), _style("muted"))
+            bold = ("bold",) if index < 2 else ()
+            line.append(part.words, _style(part.colour, *bold))
         return line
 
     @staticmethod

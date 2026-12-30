@@ -7,6 +7,11 @@ that time) and every reading from that time on is above ``lag_bound_events``. A 
 bound anywhere in the window clears it. A window the readings do not cover, or a newest reading older
 than ``max_reading_age_minutes``, does not fire: it answers the cause, so an unread group is never read
 as a lagging one. The reading at the boundary itself counts: lag equal to the bound is not above it.
+
+With ``stall_after_seconds`` set (OMN-24939) the readings are one partition's, and the rule is no progress:
+records wait and the committed offset has not passed the highest value it held for that long. A rewind
+and a re-read of the same record pass nothing, so they are not progress. ``above_bound_since`` is then the
+time the offset last passed its high value, or records began to wait; None with nothing waiting.
 """
 
 from __future__ import annotations
@@ -53,6 +58,25 @@ class HandlerProjectionLagAlarm:
             minutes=request.max_reading_age_minutes
         ):
             return answer(False, "newest lag reading is stale")
+        if request.stall_after_seconds is not None:
+            since: datetime | None = None
+            high: int | None = None
+            for reading in readings:
+                committed = reading.committed_offset or 0
+                if reading.lag_events == 0:
+                    since = None
+                elif since is None or (high is not None and committed > high):
+                    since = reading.observed_at
+                high = committed if high is None else max(high, committed)
+            if since is None:
+                return answer(False, "no record waits")
+            still = int((latest.observed_at - since).total_seconds())
+            return answer(
+                still >= request.stall_after_seconds,
+                f"committed offset {latest.committed_offset} has not passed {high} "
+                f"for {still} seconds with {latest.lag_events} records waiting",
+                since=since,
+            )
         anchor = [r for r in readings if r.observed_at <= window_start]
         if not anchor:
             return answer(

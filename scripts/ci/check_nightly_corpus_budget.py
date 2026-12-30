@@ -26,10 +26,6 @@ making the budget too small:
 and the arithmetic itself is ``runner.corpus_wall_clock_ceiling_s`` -- the
 probe's own function, not a second copy of it. A checker that reimplemented the
 formula could agree with a probe that had changed, which is worth nothing.
-
-Runs as the ``nightly-corpus-budget`` pre-commit hook and, through
-``tests/test_delegation_nightly_budget.py``, inside the repo's required pytest
-job. Same predicate on both sides.
 """
 
 from __future__ import annotations

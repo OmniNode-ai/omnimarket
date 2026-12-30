@@ -62,14 +62,19 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     ResumeRefusedError,
     WorkspacePathError,
     bound_error,
-    parse_turn_reply,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.delegate_run_receipt import (
     read_delegate_receipt,
 )
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.handler_delegate_answer import (
+    turn_reply,
+)
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.pin_receipt import (
     delegate_run,
     pin_violation,
+)
+from omnimarket.nodes.node_delegated_code_edit_orchestrator.models.model_delegate_answer import (
+    ModelDelegateAnswerRequest,
 )
 from omnimarket.nodes.node_delegation_rubric_check_compute.models import (
     EnumToolCallStatus,
@@ -161,11 +166,19 @@ def _run_subprocess(argv: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _text_or_empty(path: Path) -> str:
-    """The file's text, or an empty text when it cannot be read."""
+def _bytes_or_empty(path: Path) -> bytes:
+    """The file's bytes, or none when it cannot be read."""
     try:
-        return path.read_text()
-    except (OSError, UnicodeError):
+        return path.read_bytes()
+    except OSError:
+        return b""
+
+
+def _snapshot(path: Path) -> str:
+    """One strict UTF-8 reading of a receipt, or an empty text."""
+    try:
+        return _bytes_or_empty(path).decode("utf-8")
+    except UnicodeError:
         return ""
 
 
@@ -649,14 +662,18 @@ class DelegatedCodeEditPorts:
         # A path is built only from an id that is a UUID, and the receipt in it
         # must name this very run; an unverifiable run yields no text, no tokens
         # and no run id, whatever else is on disk.
-        verified = delegate_run(result.stdout, result.stderr, self._state_root)
+        verified = delegate_run(
+            result.stdout, result.stderr, self._state_root, _snapshot
+        )
         run_id, problem = verified.run_id, verified.problem
         run_dir = self._state_root / "runs" / (run_id or "-")
         if self._pin is not None and (
             result.returncode == 0
             or (bool(run_id) and (run_dir / "receipt.json").is_file())
         ):
-            violation = problem or pin_violation(run_dir / "receipt.json", self._pin)
+            violation = problem or pin_violation(
+                run_dir / "receipt.json", self._pin, verified.receipt_text
+            )
             if violation:
                 raise DelegatePinViolationError(
                     f"turn pinned to backend {self._pin.backend_id!r} on host "
@@ -676,54 +693,15 @@ class DelegatedCodeEditPorts:
             return ModelTurnReply(
                 run_id="", ok=False, invalid_reason=bound_error(reason)
             ), ""
-        text = ""
-        if (run_dir / "result.txt").is_file():
-            text = (run_dir / "result.txt").read_text()
-        receipt = read_delegate_receipt(_text_or_empty(run_dir / "receipt.json"))
-        cut_off = receipt.retry_cause == retry_causes.TIMED_OUT_CAUSE
-        # A run past its time limit can leave part of its answer: never read it.
-        cut_text = cut_off and bool(text)
-        if cut_text:
-            text = ""
-        if not text:
-            reason = (
-                f"onex delegate exited {result.returncode}: {result.stderr.rstrip()}"
-                if result.returncode != 0
-                else f"onex delegate run {run_id} returned no result text"
-            )
-            if cut_text:
-                reason = f"onex delegate run {run_id} passed its time limit"
-            if receipt.failure:
-                reason += f" | receipt: {receipt.failure}"
-            # A pinned run whose answer a gate refused is the model's unusable
-            # reply: it is fed back for another turn, not counted as a delegate
-            # that never answered (the loop reads raw_text to tell the two apart).
-            refused = receipt.vetoed and self._pin is not None
-            return ModelTurnReply(
-                run_id=run_id,
-                ok=False,
-                raw_text=bound_error(reason) if refused else "",
-                tokens_in=receipt.tokens_in,
-                tokens_out=receipt.tokens_out,
-                model=receipt.model,
-                model_revision=receipt.model_revision,
-                invalid_reason=bound_error(reason),
-                backend_id=receipt.backend_id,
-                cut_off=cut_off,
-            ), "" if cut_text else receipt.retry_cause
-        actions, reason = parse_turn_reply(text)
-        return ModelTurnReply(
+        answer = ModelDelegateAnswerRequest(
             run_id=run_id,
-            ok=not reason,
-            actions=actions,
-            invalid_reason=reason,
-            raw_text=text[:200_000],
-            tokens_in=receipt.tokens_in,
-            tokens_out=receipt.tokens_out,
-            model=receipt.model,
-            model_revision=receipt.model_revision,
-            backend_id=receipt.backend_id,
-        ), ""
+            correlation_id=verified.correlation_id,
+            exit_code=result.returncode,
+            receipt_text=verified.receipt_text,
+            result_bytes=_bytes_or_empty(run_dir / "result.txt"),
+        )
+        receipt = read_delegate_receipt(verified.receipt_text)
+        return turn_reply(answer, receipt, result.stderr, self._pin is not None)
 
     # -- score ----------------------------------------------------------------
 

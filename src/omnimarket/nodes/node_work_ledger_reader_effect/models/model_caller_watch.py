@@ -13,3 +13,6 @@ class ModelCallerWatchSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     poll_seconds: float = Field(gt=0)
+    bound_env: str
+    bound_margin_seconds: float = Field(gt=0)
+    bound_margin_max_fraction: float = Field(gt=0, le=1)
