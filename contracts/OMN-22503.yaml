@@ -5,6 +5,8 @@ summary: The criteria of omnimarket#5087, moved unchanged from the shared contra
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC13
 context:
   ac_binding_provenance:
     dod-omn22503-ac13-accepted-20261124t0745z:
