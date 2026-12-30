@@ -6,6 +6,7 @@ push, what it records and that nothing is pushed while the push switch is off.""
 from __future__ import annotations
 
 import fcntl
+import io
 import json
 import os
 import subprocess
@@ -35,6 +36,7 @@ from omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal i
 )
 from omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal_targets import (
     ModelHealChange,
+    ModelHealPassAnswer,
     ModelHealPassRecord,
     ModelHealPassRequest,
     ModelHealPassSettings,
@@ -357,6 +359,7 @@ def _records(host: _Host) -> list[dict[str, Any]]:
 
 def test_cheal_the_contract_ships_with_the_push_switch_off() -> None:
     assert HandlerPrLandingHealPass.pass_settings().push is False
+    assert HandlerPrLandingHealPass.pass_settings().never_lanes == ("rsd-takeover",)
 
 
 def test_cheal_shadow_pass_pushes_nothing_and_writes_what_it_would_do(
@@ -510,6 +513,7 @@ def test_cheal_step_starts_a_run_and_answers_the_previous_record(
     handler = _pass(host, _Runner())
     first = handler.handle(ModelHealPassRequest(verb="heal-step", tick=1))
     assert (first.status, first.record, host.started) == ("started", None, [1])
+    assert first.detail == ""
     _run(handler, host)
     again = handler.handle(ModelHealPassRequest(verb="heal-step", tick=2))
     assert again.record is not None
@@ -613,6 +617,7 @@ def test_cheal_command_line_step_starts_a_detached_run_that_records(
         time.sleep(0.2)
     record = json.loads(records.read_text().splitlines()[-1])
     assert record["status"] == "unread"
+    assert records.stat().st_mode & 0o077 == 0
 
 
 def test_cheal_host_without_an_installed_controller_starts_nothing(
@@ -743,3 +748,73 @@ def test_cheal_a_second_run_during_a_run_is_refused(tmp_path: Path) -> None:
 
     _run(_pass(host, Reentering()), host)
     assert seen == ["running"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "why"),
+    [
+        ("queued", {"position": 1}, "in a merge queue"),
+        ("red", ["ci"], "not green"),
+        ("pending", ["ci"], "not green"),
+    ],
+)
+def test_cheal_watcher_state_of_a_change_reaches_the_pick(
+    tmp_path: Path, field: str, value: Any, why: str
+) -> None:
+    host, runner = _Host(tmp_path), _Runner()
+    state = json.loads(_watcher((1,)))
+    record = state["prs"]["alpha#1"]
+    (record if field == "queued" else record["ci"])[field] = value
+    host.watcher = json.dumps(state)
+    found = _run(_pass(host, runner), host)
+    assert (found.targets, found.skipped) == (0, {why: 1})
+
+
+def test_cheal_host_reads_pr_claims_under_the_declared_state_directory(
+    tmp_path: Path,
+) -> None:
+    claims = tmp_path / "pr-queue" / "claims"
+    claims.mkdir(parents=True)
+    (claims / "o--alpha--2.json").write_text('{"pr_key": "o/alpha#2"}')
+    host = runtime.TickHostHealPass(
+        {"HOME": str(tmp_path), "ONEX_STATE_DIR": str(tmp_path)},
+        HandlerPrLandingHealPass.pass_settings(),
+    )
+    assert host.claim_records() == ('{"pr_key": "o/alpha#2"}',)
+
+
+def test_cheal_detached_run_takes_the_tick_commands_environment_over_the_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[dict[str, str]] = []
+    command = tmp_path / "tick_command.json"
+    command.write_text('{"env": {"OMNI_HOME": "from-command"}}', encoding="utf-8")
+    host = runtime.TickHostHealPass(
+        {
+            "HOME": str(tmp_path),
+            "OMNI_HOME": "from-step",
+            "ONEX_LANDING_CONTROLLER_TICK_COMMAND": str(command),
+        },
+        HandlerPrLandingHealPass.pass_settings(),
+    )
+    monkeypatch.setattr(
+        runtime.subprocess, "Popen", lambda _argv, **kw: started.append(kw["env"])
+    )
+    host.start_run(4)
+    assert started[0]["OMNI_HOME"] == "from-command"
+
+
+def test_cheal_step_command_takes_its_tick_from_the_step_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[ModelHealPassRequest] = []
+
+    def handle(_self: HandlerPrLandingHealPass, request: ModelHealPassRequest) -> Any:
+        seen.append(request)
+        return ModelHealPassAnswer(status="started")
+
+    monkeypatch.setattr(HandlerPrLandingHealPass, "handle", handle)
+    monkeypatch.setattr(runtime, "wire_pass", lambda *_a, **_k: None)
+    monkeypatch.setattr(runtime.sys, "stdin", io.StringIO('{"tick": 41}'))
+    assert runtime.heal_pass_main(["heal-step"]) == 0
+    assert seen == [ModelHealPassRequest(verb="heal-step", tick=41)]

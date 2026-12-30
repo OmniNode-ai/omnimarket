@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import uuid
 from collections.abc import AsyncIterator
@@ -13,13 +14,14 @@ from pathlib import Path
 import pytest
 from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import CancelledError
-from temporalio.testing import WorkflowEnvironment
+from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Worker
 
 from omnimarket.nodes.node_landing_temporal_workflow.handlers.temporal_landing_pass import (
     WORKFLOW_NAME,
     LandingPassStepActivity,
     LandingPassWorkflow,
+    LandingShadowStepActivity,
 )
 from omnimarket.nodes.node_landing_temporal_workflow.models import (
     ModelLandingPassPlan,
@@ -95,6 +97,44 @@ async def test_pass_runs_the_heal_step_and_its_failure_never_fails_the_pass(
     result = ModelLandingPassResult.model_validate_json(str(raw))
     assert result.contract_heal.startswith(answer)
     assert result.decision.status == "OK"
+
+
+@pytest.mark.parametrize(
+    ("activity_name", "step_input", "step_name"),
+    [
+        (
+            "landing_pass_step",
+            {
+                "step": "contract_heal",
+                "step_key": "k",
+                "workflow_id": "w",
+                "run_id": "r",
+            },
+            "contract_heal",
+        ),
+        ("landing_shadow_step", {"step_key": "k", "tick": 1}, "shadow"),
+    ],
+)
+async def test_step_activity_names_its_step_to_the_command(
+    tmp_path: Path,
+    activity_name: str,
+    step_input: dict[str, object],
+    step_name: str,
+) -> None:
+    argv = _script(
+        tmp_path, "name.py", "import os\nprint(os.environ['ONEX_RUN_STEP'])\n"
+    )
+    owner = (
+        LandingPassStepActivity({})
+        if activity_name == "landing_pass_step"
+        else LandingShadowStepActivity({})
+    )
+    if activity_name == "landing_shadow_step":
+        step_input = {**step_input, "snapshot_path": "s", "fair_share": 1}
+    answer = await ActivityEnvironment().run(
+        getattr(owner, activity_name), list(argv), json.dumps(step_input)
+    )
+    assert answer == step_name
 
 
 async def test_pass_cancelled_during_the_heal_step_ends_cancelled(
