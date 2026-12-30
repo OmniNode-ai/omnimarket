@@ -6,12 +6,49 @@ title: "The run folder of an ended job goes whole, with its environment, or stay
 summary: >-
   The removal of an ended run folder: the run folder goes whole with its environment only when every decision passes,
   and stays untouched otherwise. The checks run the complete generated host program over real folders and a scratch
-  clone. AC1 to AC3 are proposed and no second worker has accepted them yet. AC4, the reading of one real job on a lab
+  clone. A second worker accepted AC1 to AC3. AC4, the reading of one real job on a lab
   host, stays open and is not listed below because no check binds it.
 delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28741-run-folder-ends:
+      - label: AC1
+        criterion_hash: "sha256:20f012fbc2ae7a8c770f25a3e62f9572eaf146f6df25fb213242e506e72299a8"
+        proposed_by: lane=q-rsd-endfolderchecks-1340
+        accepted_by: lane=q-rsd-endfolderfour-0505
+        accepted_at: "2026-12-30T05:57:00Z"
+    dod-omn28741-run-folder-kept:
+      - label: AC2
+        criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
+        proposed_by: lane=q-rsd-endfolderchecks-1340
+        accepted_by: lane=q-rsd-endfolderfour-0505
+        accepted_at: "2026-12-30T05:57:00Z"
+    dod-omn28741-run-folder-only:
+      - label: AC3
+        criterion_hash: "sha256:db249b2665149601a33c1f49ae5b6de861eaaafa1ae37f960b6c06e4f93423a9"
+        proposed_by: lane=q-rsd-endfolderchecks-1340
+        accepted_by: lane=q-rsd-endfolderfour-0505
+        accepted_at: "2026-12-30T05:57:00Z"
+    dod-omn28741-container-read:
+      - label: AC2
+        criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
+        proposed_by: lane=q-rsd-endfolderdocker-1925
+        accepted_by: lane=q-rsd-endfolderfour-0505
+        accepted_at: "2026-12-30T05:57:00Z"
+    dod-omn28741-end-lines:
+      - label: AC1
+        criterion_hash: "sha256:20f012fbc2ae7a8c770f25a3e62f9572eaf146f6df25fb213242e506e72299a8"
+        proposed_by: lane=q-rsd-endfoldertests-0410
+        accepted_by: lane=q-rsd-endfolderfour-0505
+        accepted_at: "2026-12-30T05:57:00Z"
+      - label: AC2
+        criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
+        proposed_by: lane=q-rsd-endfoldertests-0410
+        accepted_by: lane=q-rsd-endfolderfour-0505
+        accepted_at: "2026-12-30T05:57:00Z"
 requirements:
   - id: req-omn28741-ended-run-folder
     statement: The run folder of an ended job is removed whole after a verified archive, or left untouched.
