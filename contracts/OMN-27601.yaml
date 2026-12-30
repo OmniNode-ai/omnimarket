@@ -8,9 +8,11 @@ summary: >-
   verified token's tenant, read from the runtime's event bus through a reader the container supplies, from a cursor the
   machine holds (AC1 to AC3, merged earlier). After a delegation went round that path on the lab, the command door node and
   its poller were removed (AC4, merged earlier). The batch ingest door binds its broker from the lane file its own
-  settings record names (AC14, merged earlier). This change delivers AC17: a read by time on the bus reader returns the
-  records at or after that time also when the broker gives no offset for the time.
-delivers: ["AC17"]
+  settings record names (AC14, merged earlier). A read by time on the bus reader returns the records at or after that
+  time also when the broker gives no offset for the time (AC17, merged earlier). This change delivers AC18: an answer
+  given by another model while the tenant's own machine is not attached says so in the answer and names that model. A
+  customer who keeps tasks on their own models is refused by name in the onex client before anything is sent.
+delivers: ["AC18"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
@@ -38,8 +40,18 @@ requirements:
     acceptance:
       - id: "AC17"
         statement: "AC17: isolated: a read by time returns every record at or after that time and none older when the broker gives no offset for the time -- falsifier: uv run pytest tests/handlers/test_bus_record_reader_since_no_offset.py -q fails at the merge base and passes on the change"
+  - id: "req-omn27601-own-machine-said"
+    statement: >-
+      An answer given while the customer's own machine is not attached says so.
+    acceptance:
+      - id: "AC18"
+        statement: "AC18: isolated: a delegation routed to a customer's own machine that is not connected tells the customer in the answer that the machine was not reachable and which model answered, and a customer who chose only their own model gets a named refusal, never a provider answer -- falsifier: `uv run pytest tests/unit/delegation/test_own_machine_unreachable_omn27601.py -q` fails at the merge base and passes on the change"
 context:
   ac_binding_provenance:
+    dod-omn27601-own-machine-said-in-answer:
+      - label: "AC18"
+        criterion_hash: "sha256:72e9a38cb73a96fc6fa9b98f1834fb1d71157d21bd4c83f2ccfc373cc5943988"
+        proposed_by: "lane=q-ownmachine27601-1445"
     dod-omn27601-read-by-time:
       - label: "AC17"
         criterion_hash: "sha256:3866d7f2abcd1de76d57ab06fae4aa9b6ba73ab15c71e78567095dd947d0d22e"
@@ -131,6 +143,26 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/handlers/test_bus_record_reader_since_no_offset.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27601-own-machine-said-in-answer"
+    description: >-
+      Over the in-memory bus, a request routed after the tenant's machine left is answered by the provider model and the
+      answer names the machine, that it was not reachable, and the model; an answer a program reads is not added to; the
+      onex client refuses by name under the own-models rule. The file does not exist at the merge base.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC18"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_own_machine_unreachable_omn27601.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27601-own-machine-integration-proof"
+    description: "On a lab host at the pushed sha, the unreachable suite and the away suite run together; only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27601 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_own_machine_unreachable_omn27601.py tests/unit/delegation/test_away_machine_answer_says_so_omn27599.py -q --no-cov"
         cwd: "."
   - id: "dod-omn27601-deploy-probe"
     description: >-

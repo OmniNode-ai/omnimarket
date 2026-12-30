@@ -1785,6 +1785,21 @@ _TEXT_OUTPUT_SHAPES = frozenset(
 )
 
 
+def _answer_read_by_a_program(workflow: DelegationWorkflowState | None) -> bool:
+    """Whether the answer has a declared machine shape that added words would break."""
+    if workflow is None:
+        return False
+    request = workflow.request
+    if request is not None and (
+        request.response_format is not None
+        or request.response_contract is not None
+        or request.output_schema_key is not None
+    ):
+        return True
+    contract = workflow.effective_deliverable_contract
+    return contract is not None and contract.output_shape not in _TEXT_OUTPUT_SHAPES
+
+
 def _load_reask_directives() -> Mapping[str, str]:
     """The contract's rule text per blocking rule a re-ask states (OMN-18925)."""
     with _CONTRACT_PATH.open(encoding="utf-8") as handle:
@@ -7162,6 +7177,14 @@ class HandlerDelegationWorkflow:
                     detail=away,
                 ),
             )
+        # OMN-27601: the same fact is said in the answer itself, with the model
+        # that answered, unless a program reads the answer.
+        content = inputs.content
+        if inputs.completed and away and not _answer_read_by_a_program(workflow):
+            content = (
+                f"{content}\n\n[Your own machine was not reachable. This answer is "
+                f"from the model {inputs.model_used}. {away}]"
+            )
         run_facts = _terminal_run_facts(workflow, inputs)
         try:
             delegation_result = _terminal_cls(
@@ -7170,7 +7193,7 @@ class HandlerDelegationWorkflow:
                 task_type=inputs.task_type,
                 model_used=inputs.model_used,
                 endpoint_url=inputs.endpoint_url,
-                content=inputs.content,
+                content=content,
                 quality_passed=inputs.quality_passed,
                 quality_score=inputs.quality_score,
                 operational_outcome=inputs.operational_outcome,
