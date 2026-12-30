@@ -145,6 +145,9 @@ from omnimarket.occ_contract_pin import canonical_ac_label
 Part = tuple[str, Callable[[], list[Red]], Sequence[str]]
 # What the selection and the judging of a part mean; another one takes no earlier pass over.
 _SELECTION_VERSION = "selection-5"
+# The inputs a real caller can send that a change must refuse or survive: one listed case at
+# least of each, with what was sent and what came of it, under context.caller_inputs.
+_INPUT_CASES = ("empty", "missing", "twice", "late", "too_large", "called_part_error")
 _NODES = "omnimarket.nodes."
 _RECORDED_READ_MODULE = (
     f"{_NODES}node_rsd_handover_check_effect.runtime_rsd_recorded_contract_read"
@@ -1357,6 +1360,47 @@ class HandlerRsdHandoverCheck:
             raise NotReadyError(
                 f"{rel}:evidence-binds", runner.tail("\n".join(violations))
             )
+        _caller_inputs(text, before, rel)
+
+
+def _caller_inputs(text: str, before: str | None, rel: str) -> None:
+    """NOT-READY unless this change wrote its own list of caller inputs and their results.
+
+    The list the merge base already holds belongs to an earlier change and does not count.
+    """
+
+    def listed(document: str | None) -> object:
+        loaded = yaml.safe_load(document) if document else None
+        context = loaded.get("context") if isinstance(loaded, dict) else None
+        return context.get("caller_inputs") if isinstance(context, dict) else None
+
+    cell = listed(text)
+    run = {
+        entry.get("case")
+        for entry in (cell if isinstance(cell, list) else ())
+        if isinstance(entry, dict)
+        and all(
+            isinstance(entry.get(key), str) and entry[key].strip()
+            for key in ("case", "input", "result")
+        )
+    }
+    missing = [case for case in _INPUT_CASES if case not in run]
+    if missing:
+        fault = f"missing={','.join(missing)}"
+    elif cell == listed(before):
+        fault = "unchanged"
+    else:
+        return
+    raise NotReadyError(
+        f"{rel}:caller-inputs:{fault}",
+        f"List under context.caller_inputs of {rel} the inputs a real caller can send that "
+        "this change must refuse or survive, run each, and write what was sent and what came "
+        "of it. Every case needs an entry written by this change; for one that no caller can "
+        "send, say why:\n"
+        + "\n".join(
+            f"    - {{case: {case}, input: ..., result: ...}}" for case in _INPUT_CASES
+        ),
+    )
 
 
 def _node_command(

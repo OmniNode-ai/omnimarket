@@ -736,6 +736,37 @@ def test_handover_declared_folder_entry_of_the_contract() -> None:
     assert entry.not_run, "what is left of the folder is said as not run"
 
 
+SETTINGS_RECORD_TEST = (
+    "tests/nodes/node_overlay_setting_set_effect/test_unsettable_record_omn28283.py"
+)
+
+
+def test_handover_declared_folder_entry_runs_the_settings_record_test(
+    tmp_path: Path,
+) -> None:
+    """A red of the repository's settings records is found before the hand-over."""
+    entry = load_policy().repositories["omnimarket"]
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={SETTINGS_RECORD_TEST: PASSES},
+        change_files={SETTINGS_RECORD_TEST: FAILS},
+    )
+    listed = [test for test in entry.tests if test == SETTINGS_RECORD_TEST]
+
+    result = _check(root, policy=_policy(_checks(tests=listed)))
+
+    assert result.verdict is NOT_READY, result
+    assert result.item == f"{SETTINGS_RECORD_TEST}::test_it", result
+
+
+def test_handover_declared_folder_entry_of_the_deployment_repository() -> None:
+    entry = load_policy().repositories["omnibase_infra"]
+
+    assert entry.tests, "what was measured to end inside the time limit is named"
+    assert entry.not_run, "what is left of the folder is said as not run"
+
+
 # --- the same red on both trees --------------------------------------------------------------
 
 

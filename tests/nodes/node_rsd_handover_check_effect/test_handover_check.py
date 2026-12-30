@@ -88,6 +88,12 @@ def _contract(*, delivers: str = '["AC1"]') -> str:
     return one_criterion.replace('["AC1", "AC2"]', delivers)
 
 
+def _before_caller_inputs(contract: str) -> str:
+    """The contract as a merge base holds it, with no list of this change's caller inputs."""
+    start = contract.index("context:\n")
+    return contract[:start] + contract[contract.index("evidence_requirements:") :]
+
+
 def _repo(
     tmp_path: Path,
     *,
@@ -477,7 +483,7 @@ def test_bounded_minutes_runs_only_the_evidence_the_change_adds(
     root = _repo(
         tmp_path,
         contract=contract + old[start:],
-        base_files={"contracts/OMN-1.yaml": old},
+        base_files={"contracts/OMN-1.yaml": _before_caller_inputs(old)},
     )
     result = _check(root)
 

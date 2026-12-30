@@ -17,6 +17,14 @@ requirements:
         statement: "AC1: the file holds the value"
       - id: "AC2"
         statement: "AC2: the second behaviour"
+context:
+  caller_inputs:
+    - {case: "empty", input: "fixture", result: "fixture"}
+    - {case: "missing", input: "fixture", result: "fixture"}
+    - {case: "twice", input: "fixture", result: "fixture"}
+    - {case: "late", input: "fixture", result: "fixture"}
+    - {case: "too_large", input: "fixture", result: "fixture"}
+    - {case: "called_part_error", input: "fixture", result: "fixture"}
 evidence_requirements: []
 emergency_bypass:
   enabled: false
