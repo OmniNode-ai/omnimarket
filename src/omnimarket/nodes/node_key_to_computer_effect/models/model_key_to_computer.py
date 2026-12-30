@@ -8,7 +8,7 @@ import base64
 import binascii
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -17,6 +17,12 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 )
 
 Environment = Literal["dev", "staging", "prod"]
+#: The one way to write a request id. onex must check it before it shows a code or
+#: opens a page: a browser drops what follows "#", so a longer id opens the same page.
+RequestId = Annotated[
+    str,
+    Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
+]
 
 
 class _Frozen(BaseModel):
@@ -30,7 +36,8 @@ class ModelKeyToComputerLimits(_Frozen):
     time_to_collect_s: int = Field(gt=0, strict=True)
     ask_every_s: int = Field(gt=0, strict=True)
     starts_per_hour: int = Field(gt=0, strict=True)
-    wrong_codes: int = Field(gt=0, strict=True)
+    #: The table counts to 5; a try that cannot be counted would be free.
+    wrong_codes: int = Field(gt=0, le=5, strict=True)
     sign_in_max_age_s: int = Field(gt=0, strict=True)
     sign_in_ahead_s: int = Field(gt=0, strict=True)
     lock_wait_s: float = Field(gt=0)
@@ -86,7 +93,7 @@ class ModelKeyToComputerStart(_Frozen):
 
 
 class ModelKeyToComputerStarted(_Frozen):
-    request_id: str
+    request_id: RequestId
     account_id: str
     environment: str
     collect_secret: str
@@ -135,17 +142,17 @@ class ModelStartCall(_Call):
 
 
 class ModelAnswerCall(_Call):
-    request_id: str
+    request_id: RequestId
     #: The claims of the verified token.
     claims: Mapping[str, Any]
     body: ModelKeyToComputerAnswer
 
 
 class ModelCollectCall(_Call):
-    request_id: str
+    request_id: RequestId
     body: ModelKeyToComputerCollect
 
 
 class ModelShowCall(_Call):
-    request_id: str
+    request_id: RequestId
     claims: Mapping[str, Any]

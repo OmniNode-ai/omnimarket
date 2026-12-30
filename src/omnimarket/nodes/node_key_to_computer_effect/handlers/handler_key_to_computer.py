@@ -155,8 +155,10 @@ class KeyToComputerRequests:
         return signed_in_person(claims, self._host.web_client())
 
     def _person(self, claims: Mapping[str, Any]) -> str:
-        person = self.person_of(claims)
-        if person is None:
+        """Who answers or looks, or a refusal. A token that has ended says nothing here."""
+        person, end = self.person_of(claims), claims.get("exp")
+        ended = type(end) not in (int, float) or end <= time.time()
+        if person is None or ended:
             raise KeySendRefusedError(EnumKeySendRefusal.NEEDS_SIGN_IN)
         return person
 
@@ -351,13 +353,15 @@ class KeyToComputerRequests:
                 if not current or disconnected(api_key_ref):
                     self._close(db, mine, EnumKeySendRefusal.KEY_CHANGED)
                     return EnumKeySendRefusal.KEY_CHANGED
-            db.execute(
+            # The look at the key list can take longer than the time that was left.
+            written = db.execute_returning(
                 "UPDATE public.tenant_key_to_computer_requests"
                 " SET state = %s, answered_at = clock_timestamp(), answered_by_sub = %s"
-                " WHERE request_id = %s AND tenant_id = %s",
+                " WHERE request_id = %s AND tenant_id = %s"
+                " AND expires_at > clock_timestamp() RETURNING request_id",
                 ("approved" if yes else "denied", person, *mine),
             )
-        return None
+        return EnumKeySendRefusal.EXPIRED if written is None else None
 
     def _count_wrong_code(
         self, db: ProtocolControlDatabase, mine: tuple[str, str]

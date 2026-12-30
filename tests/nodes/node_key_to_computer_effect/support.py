@@ -169,6 +169,9 @@ class Host:
     database_uses: int = 0
     key_reads: list[str] = field(default_factory=list)
     while_reading: Callable[[], Awaitable[object]] | None = None
+    #: References that the key list shows as disconnected.
+    disconnected: set[str] = field(default_factory=set)
+    while_listing: Callable[[], object] | None = None
 
     def database(self) -> Database:
         self.database_uses += 1
@@ -185,7 +188,11 @@ class Host:
         return self.keys[api_key_ref]
 
     def listed_key(self, api_key_ref: str, account: str) -> Mapping[str, Any] | None:
-        return None
+        if self.while_listing is not None:
+            self.while_listing()
+        if api_key_ref not in self.disconnected:
+            return None
+        return {"revoked_at": datetime.now(UTC)}
 
     def web_client(self) -> str:
         return WEB_CLIENT
@@ -193,6 +200,27 @@ class Host:
     def sql(self, statement: str, *args: object) -> list[tuple[Any, ...]]:
         """For the tests' own looks; not counted."""
         return Database(self.dsn).fetch_all(statement, args)
+
+    def replace_key(self) -> None:
+        """Another key becomes the current one, as after a second save."""
+        self.sql(
+            "UPDATE tenant_inference_credential_winners SET api_key_ref = %s",
+            f"cred-{uuid4().hex}",
+        )
+
+    def end_in(self, seconds: float) -> None:
+        """The time of every request ends so many seconds from now."""
+        self.sql(
+            "UPDATE tenant_key_to_computer_requests SET expires_at ="
+            " clock_timestamp() + make_interval(secs => %s)",
+            seconds,
+        )
+
+    def states(self) -> list[str]:
+        return [
+            row[0]
+            for row in self.sql("SELECT state FROM tenant_key_to_computer_requests")
+        ]
 
     def account_with_key(self) -> str:
         account, ref = str(uuid4()), f"cred-{uuid4().hex}"

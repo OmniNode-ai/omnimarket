@@ -11,6 +11,7 @@ import base64
 import binascii
 import hashlib
 import json
+from uuid import UUID
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import (
     X25519PrivateKey,
@@ -85,7 +86,17 @@ class HandlerKeyLock:
 
         It is no secret by itself. If somebody swapped the public key on the way,
         the code onex shows and the one worked out here differ.
+
+        Only the exact form of an id has a code. A browser drops a tail after "#",
+        so with a free tail somebody on onex's connection could search until the
+        code for onex's own key equals the code for a swapped one.
         """
+        try:
+            exact = str(UUID(request_id)) == request_id
+        except ValueError:
+            exact = False
+        if not exact:
+            raise ValueError("not the exact form of a request id")
         parts = (_CODE_VERSION, request_id.encode("ascii"), public_key)
         number = int.from_bytes(hashlib.sha256(b"\0".join(parts)).digest(), "big")
         code = ""

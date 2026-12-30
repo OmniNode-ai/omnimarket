@@ -33,6 +33,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
+from starlette.exceptions import HTTPException as AnyHTTPException
 
 from omnimarket.nodes.node_key_to_computer_effect.enums.enum_key_send_refusal import (
     EnumKeySendRefusal,
@@ -54,6 +55,7 @@ from omnimarket.nodes.node_key_to_computer_effect.models.model_key_to_computer i
     ModelKeyToComputerSwitch,
     ModelShowCall,
     ModelStartCall,
+    RequestId,
 )
 from omnimarket.nodes.node_key_to_computer_effect.protocols.protocol_key_to_computer_handlers import (
     ANSWER_REQUEST,
@@ -101,7 +103,7 @@ _REFUSALS: dict[EnumKeySendRefusal, tuple[int, str]] = {
     _Code.DENIED: (409, "The answer was no. Nothing was sent."),
     _Code.EXPIRED: (410, "The 5 minutes are over. Nothing was sent."),
     _Code.ANSWERED: (409, "This request already has an answer."),
-    _Code.USED: (409, "This key was already sent once. Start again in onex."),
+    _Code.USED: (409, "This request is used up. Start again in onex."),
     _Code.KEY_CHANGED: (
         409,
         "This key was replaced or disconnected. Nothing was sent.",
@@ -277,6 +279,12 @@ class HandlerKeyToComputerApi:
         except RequestValidationError:
             # The stock answer repeats what was sent.
             refused = KeySendRefusedError(EnumKeySendRefusal.WRONG_FORM)
+        except AnyHTTPException as exc:
+            # FastAPI's own for a body that it cannot read, or a check of the API.
+            if not isinstance(exc.__cause__, (UnicodeDecodeError, RecursionError)):
+                exc.headers = {**(exc.headers or {}), "Cache-Control": "no-store"}
+                raise
+            refused = KeySendRefusedError(EnumKeySendRefusal.WRONG_FORM)
         except Exception as exc:
             last = traceback.extract_tb(exc.__traceback__)[-1]
             logger.error(
@@ -336,7 +344,7 @@ class HandlerKeyToComputerApi:
 
         @router.post("/{request_id}/answer", dependencies=list(person))
         def answer_request(
-            request_id: UUID, body: ModelKeyToComputerAnswer, request: Request
+            request_id: RequestId, body: ModelKeyToComputerAnswer, request: Request
         ) -> ModelKeyToComputerAnswered:
             """The person who saved the key says yes, with the code from onex, or no."""
             return self._answer.handle(
@@ -344,7 +352,7 @@ class HandlerKeyToComputerApi:
                     environment=self._environment(),
                     account=self._account(request),
                     claims=self._claims(request),
-                    request_id=str(request_id),
+                    request_id=request_id,
                     body=body,
                 )
             )
@@ -355,27 +363,32 @@ class HandlerKeyToComputerApi:
             response_model_exclude_none=True,
         )
         async def collect_key(
-            request_id: UUID, body: ModelKeyToComputerCollect, request: Request
+            request_id: RequestId, body: ModelKeyToComputerCollect, request: Request
         ) -> ModelKeyToComputerCollected:
             """onex asks whether there is an answer, and gets the key once after a yes."""
-            return await self._collect.handle(
-                ModelCollectCall(
-                    environment=self._environment(),
-                    account=self._account_of_cloud_key(request),
-                    request_id=str(request_id),
-                    body=body,
-                )
+            call = ModelCollectCall(
+                environment=self._environment(),
+                account=self._account_of_cloud_key(request),
+                request_id=request_id,
+                body=body,
             )
+            try:
+                return await self._collect.handle(call)
+            except AnyHTTPException as exc:
+                # The key store's, not a check of the API: its text can hold the key.
+                raise RuntimeError(type(exc).__name__) from None
 
         @router.get("/{request_id}", dependencies=list(person))
-        def show_request(request_id: UUID, request: Request) -> ModelKeyToComputerShown:
+        def show_request(
+            request_id: RequestId, request: Request
+        ) -> ModelKeyToComputerShown:
             """What the page shows. Never the code, the public key or the key's reference."""
             return self._show.handle(
                 ModelShowCall(
                     environment=self._environment(),
                     account=self._account(request),
                     claims=self._claims(request),
-                    request_id=str(request_id),
+                    request_id=request_id,
                 )
             )
 
