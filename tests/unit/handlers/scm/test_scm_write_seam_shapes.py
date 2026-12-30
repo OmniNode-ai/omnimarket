@@ -162,6 +162,7 @@ _FAILED_FIELDS = frozenset(
 )
 _REFUSAL_REASONS = frozenset(
     {
+        "ready_not_allowed",
         "claim_not_held",
         "contract_required",
         "credential_unavailable",

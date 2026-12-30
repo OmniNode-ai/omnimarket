@@ -448,19 +448,22 @@ def recompute_run_savings(conn: sqlite3.Connection) -> None:
     # Imported here: the handler reaches this module through the store it writes.
     from omnimarket.nodes.node_projection_delegation.handlers.handler_run_savings import (
         RUN_SAVINGS_DERIVED_COLUMNS,
-        RUN_SAVINGS_INPUT_COLUMNS,
         modelled_run_savings_columns,
+    )
+    from omnimarket.nodes.node_projection_delegation.models.model_run_savings_columns import (
+        LOCAL_RUN_SAVINGS_INPUT_COLUMNS,
     )
     from omnimarket.nodes.node_projection_metering_summary.baseline import (
         baseline_resolution_cache,
     )
 
-    have = {
-        str(info[1]) for info in conn.execute("PRAGMA table_info(delegation_events)")
-    }
+    have = {info[1] for info in conn.execute("PRAGMA table_info(delegation_events)")}
     if not set(RUN_SAVINGS_DERIVED_COLUMNS) <= have:
         return
-    read = ["correlation_id", *(c for c in RUN_SAVINGS_INPUT_COLUMNS if c in have)]
+    read = [
+        "correlation_id",
+        *(c for c in LOCAL_RUN_SAVINGS_INPUT_COLUMNS if c in have),
+    ]
     assignments = ", ".join(f"{column} = ?" for column in RUN_SAVINGS_DERIVED_COLUMNS)
     rows = conn.execute(
         f"SELECT rowid, {', '.join(read)} FROM delegation_events"
@@ -502,20 +505,28 @@ def refresh_local_priced_models(conn: sqlite3.Connection, db_path: object) -> No
 # counting one serves backends NULL until a recount finds every call stated. backends
 # holds a JSON array, which the exposure declares in json_columns.
 USAGE_BY_MODEL_DAY_BACKENDS_STEP = "omn25861_usage_by_model_day_backends"
-_USAGE_BY_MODEL_DAY_BACKEND_COLUMNS = (
+# The delegation_events pair, OMN-26688 AC3: where a run's stored cost came from, and when that
+# price was read. Not in DELEGATION_EVENTS_DECLARED_COLUMNS: a store this process cannot write
+# has to open without them. No shared store has them.
+_LATER_ADDED_COLUMNS = (
     ("usage_by_model_day_calls", "backend", "TEXT"),
     ("usage_by_model_day", "backends", "TEXT"),
+    ("delegation_events", "price_source", "TEXT"),
+    ("delegation_events", "price_read_at", "TEXT"),
 )
 
 
-def add_usage_by_model_day_backends(conn: sqlite3.Connection) -> None:
-    """OMN-25861: give the usage-by-model-day tables 0004's backend columns, once per store.
+def add_later_columns(conn: sqlite3.Connection) -> None:
+    """Give a store the columns above that it lacks.
 
-    It runs after the OMN-21015 tier step, which rebuilds the day table. Nullable with no
+    Run by the step below and, before it, by every step that creates the savings view, so the
+    columns are there before a view reads them. Both come after the OMN-21015 tier step,
+    which rebuilds the day table. Nullable with no
     default, so every kept call and row reads NULL: nothing recorded which backend a stored
-    call was reached through. The columns are read under the step's write lock.
+    call was reached through (OMN-25861), or where a stored run's price came from (OMN-26688).
+    The columns are read under the step's write lock.
     """
-    for table, column, declaration in _USAGE_BY_MODEL_DAY_BACKEND_COLUMNS:
+    for table, column, declaration in _LATER_ADDED_COLUMNS:
         existing = {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})")}
         if column not in existing:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
@@ -561,8 +572,8 @@ LOCAL_RUN_STORE_STEPS: tuple[
     ),
     (
         USAGE_BY_MODEL_DAY_BACKENDS_STEP,
-        add_usage_by_model_day_backends,
-        "added the usage-by-model-day backend columns",
+        add_later_columns,
+        "added the usage-by-model-day backend columns and the source of a run's price",
     ),
     (
         "omn23413_hook_routing_decisions",
@@ -574,6 +585,9 @@ LOCAL_RUN_STORE_STEPS: tuple[
 
 # OMN-25863: the version of the per-run savings rule, handler_run_savings.modelled_run_savings_columns. Change it
 # whenever that function changes what it computes; every local store then recomputes its stored savings once.
+# One exception, OMN-26688 AC3: a run that recorded its price source counts at its stored cost. No stored run had a
+# source when that rule came, so none reads differently, and a recompute would only have restated old savings
+# against the baseline of that day. The version was left as it is.
 RUN_SAVINGS_RULE_VERSION = (
     "2026-12-21: priced by the model that ran (model_name, then delegated_to), spend from a named price only;"
     " a free model or free_local route with a cost of 0 or none and tokens recorded is spend 0; a run on the"

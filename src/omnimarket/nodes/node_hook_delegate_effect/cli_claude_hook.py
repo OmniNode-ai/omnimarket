@@ -15,6 +15,7 @@ import io
 import os
 import signal
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
@@ -50,7 +51,7 @@ def _limit() -> float:
     return float(os.environ.get("ONEX_HOOK_DELEGATE_TIMEOUT_S") or _DEFAULT_TIMEOUT_S)
 
 
-def _answer(payload: str, limit: float) -> str:
+def _answer(payload: str, limit: float) -> Callable[[], None]:
     # Imported here so a package that cannot load is caught like any failure.
     from omnimarket.handlers.delegation_hook_switch import delegation_switch_enabled
     from omnimarket.nodes.node_hook_delegate_effect.container import (
@@ -63,26 +64,24 @@ def _answer(payload: str, limit: float) -> str:
         ModelClaudeHookRequest,
     )
 
-    result = handler_claude_hook.HandlerClaudeHook(
+    return handler_claude_hook.HandlerClaudeHook(
         create_hook_delegate_container()
-    ).handle(
+    ).respond(
         ModelClaudeHookRequest(
             payload=payload,
             switch_on=delegation_switch_enabled(),
             muted=any(os.environ.get(name) == "1" for name in _KILL_SWITCHES),
             session_id_fallback=os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
             timeout_seconds=limit,
-        )
+        ),
+        _log,
     )
-    for line in result.log_lines:
-        _log(line)
-    return result.stdout
 
 
 @click.command("delegation-hook", hidden=True)
 def delegation_hook_command() -> None:
     """Answer one Claude Code UserPromptSubmit hook event."""
-    output = ""
+    send = None
     try:
         # The limit starts before stdin is read: an input pipe left open must
         # not hold the prompt past it.
@@ -102,12 +101,12 @@ def delegation_hook_command() -> None:
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            output = _answer(payload, limit)
+            send = _answer(payload, limit)
     except _TimeLimit:
         _log("pass time_limit")
     except Exception as error:  # the type only: a message can quote the prompt
         _log(f"pass error:{type(error).__name__}")
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
-    if output:
-        click.echo(output, nl=False)
+    if send:
+        send()

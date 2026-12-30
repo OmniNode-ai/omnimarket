@@ -26,3 +26,17 @@ class ProtocolAdvertiseHandler(Protocol):
         self, request: ModelHostCapacityProbeRequest
     ) -> ModelHostCapacityAdvertisement:
         """The host's capacity advertisement for the probe."""
+
+
+class ProtocolLabWorkTopics(Protocol):
+    @property
+    def command(self) -> str:
+        """The topic a unit is asked for on."""
+
+    @property
+    def success(self) -> str:
+        """The topic a unit's receipt is published on."""
+
+    @property
+    def capacity(self) -> str:
+        """The topic the hosts advertise their capacity on."""

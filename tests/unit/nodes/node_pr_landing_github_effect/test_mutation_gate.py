@@ -46,6 +46,7 @@ from tests.unit.nodes.node_pr_landing_github_effect.test_clean_pr_merges_omn_208
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
     FixedGateFacts,
+    bound,
     pending_command,
 )
 
@@ -152,9 +153,9 @@ async def test_effect_reads_projection_without_a_goal_overlay(
     rules = load_contract_config().gate_facts
     assert rules is not None
     monkeypatch.setenv(rules.dsn_env, "projection-fixture")
-    command = _command("arm_auto_merge_200")
-    transport = FakeGithubLandingTransport.for_scenario("arm_auto_merge_200")
     now = datetime(2026, 1, 1, tzinfo=UTC)
+    command = bound(_command("arm_auto_merge_200"), now)
+    transport = FakeGithubLandingTransport.for_scenario("arm_auto_merge_200")
     receipt = {
         "receipt_key": "ok",
         "head_sha": command.head_sha,
@@ -171,7 +172,7 @@ async def test_effect_reads_projection_without_a_goal_overlay(
     result = await HandlerPrLandingGithubEffect(
         transport,
         clock=now.timestamp,
-        command_pending=pending_command(command),
+        command_pending=pending_command(command, judged_at=now),
         gate_facts_factory=lambda config: gate_facts_reader.ProjectionGateFactsReader(
             config, connect=connect
         ),
@@ -292,6 +293,7 @@ async def test_a_different_or_stale_read_cannot_authorize(field: str) -> None:
 @pytest.mark.parametrize("offset", [1, 2, 3, 2 * 86400])
 async def test_watermark_is_bounded_by_the_end_of_the_read(offset: int) -> None:
     ticks = [2000000000.0]
+    at = datetime.fromtimestamp(ticks[0], UTC)
 
     class Advancing(FixedGateFacts):
         async def read(
@@ -308,9 +310,9 @@ async def test_watermark_is_bounded_by_the_end_of_the_read(offset: int) -> None:
     result = await HandlerPrLandingGithubEffect(
         transport,
         gate_facts_factory=lambda _: Advancing(pass_every_head=True),
-        command_pending=pending_command(_command(name)),
+        command_pending=pending_command(bound(_command(name), at), judged_at=at),
         clock=lambda: ticks[0],
-    ).handle(_command(name))
+    ).handle(bound(_command(name), at))
     if offset <= 2:
         transport.assert_drained()
         assert isinstance(result, ModelPrLandingGithubCompleted)

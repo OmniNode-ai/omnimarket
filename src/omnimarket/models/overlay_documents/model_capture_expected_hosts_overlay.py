@@ -10,7 +10,13 @@ from __future__ import annotations
 
 from collections import Counter
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    model_validator,
+)
 
 from omnimarket.models.overlay_documents.model_capture_expected_host import (
     ModelExpectedHost,
@@ -23,6 +29,9 @@ class ModelCaptureExpectedHostsOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     hosts: tuple[ModelExpectedHost, ...] = Field(..., min_length=1)
+    # Whether a listed host unseen inside the window is looked up at any age. Off unless stored true: the look is slow
+    # while the event table has no index on the host.
+    look_beyond_window: StrictBool = False
 
     @model_validator(mode="after")
     def _every_name_stands_once(self) -> ModelCaptureExpectedHostsOverlay:

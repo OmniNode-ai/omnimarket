@@ -277,7 +277,8 @@ def test_seam_with_the_pool_driver_request_and_answer_keys() -> None:
     """The pool driver (omnibase_infra prepr_runtime_pool.declared_changed_path) sends exactly these keys and reads these.
 
     Its own test (tests/unit/scripts/test_prepr_pool_declared_judge_omn23642.py) holds the other side of the pair; a
-    change to either set fails one of the two.
+    change to either set fails one of the two. ``focused_run`` is optional until the driver sends it (OMN-28118), so a
+    driver that sends only the two required keys is still answered.
     """
     from omnimarket.nodes.node_lab_proof_judge_compute.models.model_changed_path_live import (
         ModelChangedPathLiveResult,
@@ -286,7 +287,9 @@ def test_seam_with_the_pool_driver_request_and_answer_keys() -> None:
         ModelPoolRunRequest,
     )
 
-    assert set(ModelPoolRunRequest.model_fields) == {"clone", "probe"}
+    fields = ModelPoolRunRequest.model_fields
+    assert {k for k, f in fields.items() if f.is_required()} == {"clone", "probe"}
+    assert set(fields) == {"clone", "probe", "focused_run"}
     assert {"verdict", "ok", "evidence", "notes"} <= set(
         ModelChangedPathLiveResult.model_fields
     )

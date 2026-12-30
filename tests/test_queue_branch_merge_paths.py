@@ -43,6 +43,9 @@ from omnimarket.nodes.node_auto_merge_effect.models.model_auto_merge_input impor
 from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
     HandlerPrLandingGithubEffect,
 )
+from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
+    handler_pr_landing_github as handler_module,
+)
 from omnimarket.nodes.node_pr_landing_github_effect.models import (
     EnumPrLandingGithubMode,
     ModelPrLandingGithubRequest,
@@ -55,9 +58,17 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     load_scenario,
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    bound,
     passing_gate_facts,
     pending_command,
 )
+
+
+@pytest.fixture(autouse=True)
+def _ordinary_merge_lane(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These arm and enqueue on the ordinary road; the contract ships ``windowed``."""
+    monkeypatch.setattr(handler_module, "read_merge_lane", lambda: "ordinary")
+
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SRC = _REPO_ROOT / "src" / "omnimarket"
@@ -137,6 +148,7 @@ async def test_landing_effect_on_a_queue_branch_enqueues_or_refuses(
             "mode": EnumPrLandingGithubMode.ENFORCE,
         }
     )
+    command = bound(command)
     transport = FakeGithubLandingTransport.for_scenario(scenario)
     facts = passing_gate_facts(command.required_head_sha())
     await HandlerPrLandingGithubEffect(

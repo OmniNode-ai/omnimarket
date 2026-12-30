@@ -99,6 +99,16 @@ handler_routing:
         module: omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
       handler_module: omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
 
+# Called in process by the local dispatch, just before it stores a run through this node
+# (OMN-26688 AC3): no topic carries it, so it sits outside handler_routing.
+in_process_handlers:
+  - operation: run_price_source
+    handler:
+      name: HandlerRunPriceSource
+      module: omnimarket.nodes.node_projection_delegation.handlers.handler_run_price_source
+    input_model: omnimarket.nodes.node_projection_delegation.handlers.handler_run_price_source.ModelRunPriceSourceRequest
+    output_model: omnimarket.nodes.node_projection_delegation.handlers.handler_run_price_source.ModelRunPriceSource
+
 descriptor:
   node_archetype: reducer
   purity: effectful
