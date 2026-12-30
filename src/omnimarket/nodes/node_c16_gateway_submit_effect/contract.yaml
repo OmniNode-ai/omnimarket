@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - C16 Gateway Submit Effect
+#
+# Sends one C16 probe submission to a gateway. One the gateway could not authenticate (503) is sent once more under a
+# new correlation id and both sends are returned. The key is named by secret reference and never held by a model.
+name: node_c16_gateway_submit_effect
+contract_name: node_c16_gateway_submit_effect
+node_name: node_c16_gateway_submit_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Sends one delegation submission of the C16 receipt-identity probe to the workflows route of a gateway. A submit
+  answered 503 authentication is temporarily unavailable is sent once more, after the pause the request gives, under a
+  new correlation id; the refused send is returned beside the second answer, which is the one to grade. A submit with
+  no answer is sent once more under the same correlation id. Any other answer is returned as given. The request names
+  the API key by secret reference and the node reads it from its secret store; the key is never logged or returned.
+
+handler:
+  module: omnimarket.nodes.node_c16_gateway_submit_effect.handlers.handler_c16_gateway_submit
+  class: HandlerC16GatewaySubmit
+  input_model: omnimarket.nodes.node_c16_gateway_submit_effect.models.model_c16_gateway_submit.ModelC16GatewaySubmitRequest
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: false
+  side_effects: [gateway-delegation-submit]
+  timeout_ms: 120000
+
+input_model:
+  name: ModelC16GatewaySubmitRequest
+  module: omnimarket.nodes.node_c16_gateway_submit_effect.models.model_c16_gateway_submit
+  description: The gateway URL, workflow type and payload, the key's secret reference, the time limit and the resubmit pause.
+output_model:
+  name: ModelC16GatewaySubmitResult
+  module: omnimarket.nodes.node_c16_gateway_submit_effect.models.model_c16_gateway_submit
+  description: The answer to grade and, when there was one, the earlier refused send; never the key.
+
+runtime_dispatch:
+  external_trigger: The C16 receipt-identity probe runs the node once for each submission; nothing on the bus starts it.
+  on_demand:
+    command: uv run onex node node_c16_gateway_submit_effect --input <request.json> --backend event_bus=inmemory
+    owner: OmniNode Platform Team
+
+# No topics by design: the probe calls a gateway over HTTP with a key that must not travel on the bus.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+lab_proof_surface:
+  runs_by: command
+  reason: "The C16 receipt-identity probe runs it once for each submission; the node subscribes to no topic."
+  substitute_proof:
+    how: "The node's tests at the change's exact head on a lab host, the command run against a loopback gateway among them"
+    host_classes: [lab]
+
+metadata:
+  ticket: OMN-18925
+  transport_type: inmemory

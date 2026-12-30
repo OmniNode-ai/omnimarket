@@ -1,0 +1,134 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28708
+title: "A test asked for in a full lab waits for its place, up to a stored longest time, and is sent once"
+summary: >-
+  `onex lab-work run --wait-seconds N` waits, up to the stored ceiling, for the first place a newer advertisement offers
+  after a full-pool refusal, and sends one unit. A host that is asked to start a unit at once and has no free place says
+  so at arrival, and only that typed answer makes the caller ask for the next place, under the first deadline. The checks
+  drive the command through its real entry with the real placement, and a real pool host over the in-memory bus. No second
+  worker has checked the criteria as they are worded now.
+delivers: [AC1, AC2]
+context:
+  ac_binding_provenance:
+    dod-omn28708-changes-nothing-else:
+    - label: AC2
+      criterion_hash: "sha256:889ddcd963a0be500ed5d50af695a0eeb7ecfaa03b990b1cf4b523a26467ccce"
+      proposed_by: lane=q-rsd-testwaitchecks-0315
+      accepted_by: lane=q-rsd-testwaitreader-0900
+      accepted_at: '2026-12-29T09:59:00Z'
+    dod-omn28708-waits-for-a-place:
+    - label: AC1
+      criterion_hash: "sha256:b350a17e88b03b608a56885231fd27c28898d86dba4c041bcfe40308b11bf0e4"
+      proposed_by: lane=q-rsd-testwaitchecks-0315
+      accepted_by: lane=q-rsd-testwaitreader2-1600
+      accepted_at: '2026-12-29T21:07:00Z'
+    dod-omn28708-exit-by-the-rules-word:
+    - label: AC1
+      criterion_hash: "sha256:b350a17e88b03b608a56885231fd27c28898d86dba4c041bcfe40308b11bf0e4"
+      proposed_by: lane=q-rsd-testwaitexit-1615r4
+      accepted_by: lane=q-rsd-testwaitreader2-1600
+      accepted_at: '2026-12-29T21:07:00Z'
+    dod-omn28708-stored-ceiling:
+    - label: AC1
+      criterion_hash: "sha256:b350a17e88b03b608a56885231fd27c28898d86dba4c041bcfe40308b11bf0e4"
+      proposed_by: lane=q-rsd-waitceiling-1740r2
+      accepted_by: lane=q-rsd-testwaitreader2-1600
+      accepted_at: '2026-12-29T21:07:00Z'
+    dod-omn28708-nothing-sent-twice:
+    - label: AC2
+      criterion_hash: "sha256:d3676906b4abd3018a447b758535601a104e6d3a9caf0c2011230c1c22188734"
+      proposed_by: lane=q-rsd-placetaken-0245r2
+      accepted_by: lane=q-rsd-placetakenreader-0600
+      accepted_at: '2026-12-30T09:46:00Z'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28708-waits-for-its-place
+    statement: A caller that asks for waiting gets the first place offered, and nothing else changes.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a caller that asks for waiting gets the first place an allowed host offers after a full-lab refusal, with exactly one unit sent, and ends with 75 and the time waited when the stored ceiling is over; an unread or absent ceiling means no waiting"
+      - id: AC2
+        statement: "AC2: every other refusal, a dry run and every caller that does not ask for waiting behave as before, and nothing is sent a second time unless the host's typed answer says that the unit was not started because its place was taken"
+evidence_requirements:
+  - kind: tests
+    description: Run the waiting checks.
+    command: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py tests/unit/lab_work/test_caller_waiting_rule_omn28708.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28708-integration-proof
+    description: Run the lab-work tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28708 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/lab_work -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28708-waits-for-a-place
+    description: >-
+      A full pool is waited on up to the smaller of the caller's and the stored ceiling, and one unit is sent to the first
+      place a newer advertisement offers.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py tests/unit/lab_work/test_caller_waiting_rule_omn28708.py -q --no-cov -n 0 -p no:randomly -k lab_unit_waits_for_a_place
+        cwd: .
+  - id: dod-omn28708-changes-nothing-else
+    description: >-
+      Other refusals, dry runs and callers that did not ask behave as before, and no answer is followed by a second send.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py -q --no-cov -n 0 -p no:randomly -k lab_unit_wait_changes_nothing_else
+        cwd: .
+  - id: dod-omn28708-exit-by-the-rules-word
+    description: >-
+      The exit code of a unit that is not sent follows the rule's word: the same unreadable asking ends with 69 while the
+      wait is on and with 75 once it is over.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py -q --no-cov -n 0 -p no:randomly -k exits_by_when_the_same_unjudged_asking_ends
+        cwd: .
+  - id: dod-omn28708-stored-ceiling
+    description: >-
+      The caller distinguishes an absent, unread or unusable ceiling without showing its value. A positive integer
+      beside unrelated fields limits the wait only when the caller asks for more.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py -q --no-cov -n 0 -p no:randomly -k "without_a_stored_ceiling or beside_unknown_keys or without_a_document"
+        cwd: .
+  - id: dod-omn28708-nothing-sent-twice
+    description: >-
+      Nothing is sent a second time unless the host's typed answer says the unit was not started because its place was
+      taken; every other answer, a caller that does not wait and a host without the capability behave as before.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    supersedes_ac_binding:
+      - item: dod-omn28708-changes-nothing-else
+        label: AC2
+        reason_kind: superseded_by
+        superseded_by: dod-omn28708-nothing-sent-twice
+        reason: AC2 was reworded on the ticket; the old binding was accepted against the old words.
+        retired_by: lane=q-rsd-placetaken-0245r2
+        retired_at: "2026-12-30T03:41:55Z"
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py tests/unit/lab_work/test_place_taken_omn28708.py tests/unit/lab_work/test_place_rules_omn28708.py -q --no-cov -n 0 -p no:randomly -k lab_unit_wait_changes_nothing_else
+        cwd: .

@@ -696,6 +696,7 @@ def test_https_checks_the_certificate_by_the_servers_name(
     net.point(NAME, [PUBLIC])
     cert_file, key_file = _certificate(tmp_path, certified)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(cert_file, key_file)
     monkeypatch.setenv("SSL_CERT_FILE", str(cert_file))
     with server(tls=context) as (port, seen):

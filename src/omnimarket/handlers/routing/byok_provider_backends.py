@@ -90,9 +90,9 @@ meters per model, the model.
 from __future__ import annotations
 
 import copy
-import logging
 import re
 from collections.abc import Callable, Iterable, Mapping
+from datetime import date
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -105,8 +105,6 @@ from omnimarket.handlers.routing.byok_catalog_providers import (
     load_byok_catalog_providers,
 )
 from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
-
-logger = logging.getLogger(__name__)
 
 #: Schema tag the catalog file must declare. A file that does not carry it is
 #: refused rather than partially read — a silently-mis-shaped routing catalog
@@ -256,6 +254,17 @@ class ModelByokPricing(BaseModel):
     source: str = Field(min_length=1)
 
 
+class ModelByokNotChatModels(BaseModel):
+    """What a provider's own model pages say cannot chat, as read on ``read_on``
+    (OMN-26688): ``kinds`` are whole words of an id, ``models`` single ids."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    read_on: date
+    kinds: frozenset[str]
+    models: frozenset[str]
+
+
 class ModelByokProviderBackend(BaseModel):
     """One declared BYOK backend binding, keyed by ``(provider, plan)``.
 
@@ -384,6 +393,11 @@ class ModelByokProviderBackend(BaseModel):
     #: ``endpoint_url`` and ``models_url`` here are placeholders that never route
     #: (``omnimarket.handlers.openai_compatible_endpoint`` puts the URL in).
     endpoint_from_registration: bool = False
+    #: OMN-26688. ``true`` declares that this provider publishes no price, so a zero
+    #: on models.dev means "not known" and never "free".
+    models_dev_zero_is_unknown: bool = False
+    #: OMN-26688. Listed models a menu leaves out, for a list that gives ids only.
+    not_chat: ModelByokNotChatModels | None = None
 
     @model_validator(mode="after")
     def _default_models_are_preferred_and_distinct(self) -> ModelByokProviderBackend:
@@ -393,10 +407,7 @@ class ModelByokProviderBackend(BaseModel):
                 "model more than once"
             )
         for model in self.default_models:
-            if not any(
-                preference.generation_of(model) is not None
-                for preference in self.model_preference
-            ):
+            if not catalogue_prefers_model(self, model):
                 raise ValueError(
                     f"default_models of {self.provider!r} plan {self.plan!r} names "
                     f"{model!r}, which no model_preference entry matches; a "
@@ -614,18 +625,17 @@ _OVERLAY_GLOBS: tuple[tuple[Path, str], ...] = (
     (Path(__file__).parents[2], f"onex_config/*/{_OVERLAY_FILE}"),
     (Path(__file__).parents[4], f"config/onex/*/{_OVERLAY_FILE}"),
 )
-_OVERLAID_FIELDS = ("default_models", "model_prices")
+_OVERLAID_FIELDS = ("default_models", "model_prices", "not_chat")
 
 
-def _model_overlay_rows() -> dict[tuple[str, str], Mapping[str, object]]:
-    """The overlay's rows by ``(provider, plan)``, failing closed when absent."""
+def model_overlay_section(name: str) -> Any:
+    """The section ``name`` of the overlay, failing closed when absent."""
     for root, pattern in _OVERLAY_GLOBS:
         for path in sorted(root.glob(pattern)):
             document = load_yaml_text(path.read_text(encoding="utf-8"))
-            rows = document.get("rows") if isinstance(document, dict) else None
-            if not isinstance(rows, list):
-                raise ByokCatalogError(f"BYOK model overlay at {path} has no 'rows'.")
-            return {(str(row["provider"]), str(row["plan"])): row for row in rows}
+            if not isinstance(document, dict) or not document.get(name):
+                raise ByokCatalogError(f"BYOK model overlay at {path} has no {name!r}.")
+            return document[name]
     raise ByokCatalogError(
         f"{_OVERLAY_FILE} not found in the packaged or checkout config/onex tree"
     )
@@ -675,7 +685,7 @@ def _read_plan_catalog(
 
     catalog: dict[tuple[str, str], ModelByokProviderBackend] = {}
     backend_ids: set[str] = set()
-    overlay = _model_overlay_rows()
+    overlay = {(r["provider"], r["plan"]): r for r in model_overlay_section("rows")}
     for entry in entries:
         try:
             backend = ModelByokProviderBackend.model_validate(
@@ -1228,15 +1238,11 @@ def resolve_byok_backend_by_id(
     registered under is read back off an overlay row: the ``backend_id`` names
     the ``(provider, plan)`` pair (OMN-20157).
     """
-    if not backend_ref:
-        return None
-    normalized = backend_ref.strip()
+    normalized = (backend_ref or "").strip()
     if not normalized:
         return None
-    for backend in load_byok_plan_catalog().values():
-        if backend.backend_id == normalized:
-            return backend
-    return None
+    rows = load_byok_plan_catalog().values()
+    return next((row for row in rows if row.backend_id == normalized), None)
 
 
 def byok_backend_max_retries(backend_ref: str | None) -> int | None:
@@ -1355,10 +1361,7 @@ def byok_model_price_with_source(
     # priced from models.dev, read live (a copy older than its configured age is
     # read again and never prices a call); still None when it states none.
     result = models_dev_price(provider, model_name)
-    if result is None:
-        return None
-    price, read_at = result
-    return (price, "models.dev", read_at)
+    return None if result is None else (result[0], "models.dev", result[1])
 
 
 def byok_model_price_per_1m(
@@ -1379,9 +1382,7 @@ def byok_model_price_per_1m(
     result = byok_model_price_with_source(
         backend_id, endpoint_url, model_name, models_dev_price=models_dev_price
     )
-    if result is None:
-        return None
-    return result[0]
+    return None if result is None else result[0]
 
 
 def byok_limit_counter_key(

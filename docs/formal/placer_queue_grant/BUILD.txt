@@ -1,0 +1,157 @@
+What the build of the queue must do, point by point
+====================================================
+MODEL ONLY so far: no code of placer, queue or runner is changed. Lines are of
+the dev branch at b51ada3228. Paths are under src/omnimarket/nodes.
+  Q   node_floor_fill_orchestrator/handlers/handler_floor_fill_work_queue.py
+  LQ  node_lab_fill_temporal_effect/handlers/lane_queue.py
+  RF  node_lab_fill_temporal_effect/runtime_lane_queue_fill.py
+  ST  src/omnimarket/handlers/floor_fill_state_store_postgres.py
+  SSH node_remote_lane_start_effect/adapters/adapter_ssh_transport.py
+
+The assigned row holds: accepted revision and its digest, pending revision, send
+number, attempt, mark (attempt, digest, revision, send number, host), consumed
+grant, the first moment of a hold, the moment a start was seen, the audit record.
+_CARRIED (Q 49) must hold them and every row rebuild must keep them: _hold 256,
+activate 283, lease 306, release 379, retire 412, reopen 442, _close 461. The
+assigned rows get their own key prefix and index, so that older code never reads
+them.
+
+The pair
+--------
+Every write that ends, refuses, withdraws, replaces or reopens a line takes, as a
+REQUIRED argument, (accepted revision, send number) as its writer read them, and
+ST compare_and_set (ST 100) applies it only if the row still holds that pair. A
+lease taken for the write does not replace the comparison. Not equal: nothing is
+written, the refusal is recorded, the line is read again. This holds for unmarked
+lines too. A test walks the public methods of the store class (Q 74) and fails
+when a method that ends a line lacks the argument.
+
+Point 1. The held list
+  Name every line with a consumed grant that is not done and has no live holder
+  or stands in review, AND every line that lapsed once while still undecided
+  (also after a renew). Carry the first moment and, when seen, the start and its
+  moment. Places: plan_tick (LQ 768) and the fill tick; renew (Q 351) stores the
+  first moment before it overwrites the expiry. A pass reads rows one after
+  another: test each expiry when the list is reported, and when a row's version
+  changed since its read, say the pass is incomplete. A pass that cannot read
+  says that.
+  The write that leaves a line held after its last failed attempt stores the
+  first moment and the reason itself, in the same write as the state (model:
+  HeldHasMoment). A later pass never moves that moment (FirstMomentKept).
+Point 2. Review and receipt
+  A receipt whose mark equals the row's mark settles the line also in review:
+  complete (Q 367) and _mine (Q 482, state "leased" only today) must accept a
+  review line, under a lease that sends nothing. "Read and absent" (refuse Q 406,
+  from LQ 915) keeps the mark and the grant and is allowed only when the held
+  list names the line. A final "failed" receipt leaves a line in review with its
+  grant: releasing the grant would let activate start the same attempt again.
+  Such a line is held until a person's recorded exit (point 5), or until a newer
+  accepted text opens it (point 3).
+Point 3. A revision after the start
+  put_document (Q 195) and enqueue_documents (Q 207) with a consumed grant store
+  the new text as pending; mark, accepted revision and expiry stay. The old run's
+  receipt is history of the old revision; the same conditional write drops mark
+  and grant and makes the pending revision the open one. Every other write that
+  drops a mark (release, reset, audited exit) does the same: in one write it
+  opens the waiting text, or it keeps the grant. A text never waits without a
+  consumed grant beside it (PendingOnlyBesideAGrant). A second pending revision
+  replaces the first and records it.
+  A finally failed line is not an exception. A newer accepted text waits beside
+  its grant. The review line with a waiting text and a stored receipt of its mark
+  is leased again, which sends nothing, and that receipt is applied again as
+  history of the old revision: the write drops mark and grant and makes the new
+  text the line's own, released, at attempt 1. From then on the old text never
+  starts again and no start of it is possible beside the new one
+  (OpenedTextLeavesNoOldStart). Until that write runs the line stays held.
+  An audited exit opens the waiting text but leaves the line in review.
+Point 4. The text goes through the row
+  put_document (Q 195) writes under workqueue:document: and never touches the row
+  today. It must write the revision and digest into the row in one decision, and
+  the placer refuses a text whose digest differs from the row's.
+Point 5. Audited exit for a run that died with its slot taken
+  New operation, one line per call. It needs a reading, taken while the target
+  answers, that no process of that run lives there; it writes who, when and the
+  reading as the run's closing record, drops mark and grant and leaves review.
+  No age does this. Nothing in the queue or SSH reads processes today.
+  The record stays on the row. A reopen of that line is a NEW attempt: the write
+  that reopens takes the next number and drops the record, on every road to the
+  reopen (from review, and from a line withdrawn after its exit). The exit has
+  proven the earlier start over, so the work may be asked again; it is never
+  asked again under the same assignment and attempt (model: AtMostOneStart,
+  NewAttemptOnlyAfterTheRun). The number can pass the attempts a line is given.
+  reopen (Q 442) keeps the attempts count today and adds to restarts.
+Point 6. Revoke and lapse
+  (a) Every completed pass over an authority older than the stored longest age,
+  with a free slot and a reachable target, leaves the slot revoked. (b) The slot
+  create at the target tests no lease expiry. SSH start_engine_detached (SSH 470)
+  starts with no slot today; the slot is new.
+Point 7. Settlement compares the mark
+  Attempt, digest and revision, send number; never the lease generation. This
+  replaces B6 of ../placer_grant/BUILD.txt. The receipt is read nowhere today:
+  LQ 1225-1243 settles from the placement's exit code (SSH read_engine_exit 512).
+Point 8. Writes refused while a mark stands, one test each
+  reopening a done line       reopen Q 442: LQ 826, 871; RF 1653
+  withdrawal                  retire Q 412: LQ 569 (verb queue-retire)
+  already met                 complete: LQ 1210-1216
+  claim row alone             complete: LQ 946-949
+  pull request gone           complete or refuse: LQ 535-539
+  activate                    Q 283: RF 2406, unless the slot is revoked
+  clear_started               Q 358: LQ 981
+Point 9. A claim never completes an assigned line, marked or not
+  LQ 946-949 completes on a claim found by the line's name. An assigned line
+  (revision and send number) is completed only by the receipt of its mark. Read
+  literally this also refuses "already met" (LQ 1213) and "merged" (LQ 538) for
+  an unmarked assigned line: such a line is withdrawn or refused with the pair.
+Point 10. A derived text names its source revision
+  Repairs: LQ 601 (refusal repair), LQ 657 (end line of the brief). Each passes
+  the revision it was made from and is accepted only while that is the latest
+  accepted one, pending included; else refused, recorded, read again. A person's
+  or the main lane's own text (RF 1898, 2406) is not derived.
+Point 11. Work list: the writers, each with the pair it must compare
+  method (Q)          callers                                  compares
+  lease 306           LQ 535,826,878,893,910,948,972,978;      nothing; refuses an
+                      RF 1655; lease_next 503                  undecided grant
+  mark_started 341    LQ 1222                                  pair; writes mark
+  renew 351           LQ 1210                                  holder; keeps moment
+  clear_started 358   LQ 981                                   pair; no marked row
+  complete 367        LQ 538,880,948,1213,1239                 pair and receipt
+  release 379         LQ 602,894,1147,1187,1191,1196,1217      pair
+  refuse 406          LQ 539,596,915,972,1198,1204; RF 1656    pair
+  retire 412          LQ 569                                   pair; no marked row
+  reopen 442          LQ 826,871; RF 1653                      pair; no marked row
+  activate 283        RF 2406                                  pair; slot revoked
+  put_document 195    LQ 601,657                               source revision
+  enqueue_documents   RF 1898 (load_text); HD 147; FB 520;     none: a new text,
+  207                 OB 284                                   never derived
+  HD  node_host_drift_check_effect/handlers/handler_host_drift_lane_queue.py
+  FB  node_lane_fill_tick_effect/runtime_floor_backfill.py
+  OB  node_lane_fill_tick_effect/runtime_open_change_backfill.py
+  load_text (RF 1854) is itself called by RF 1980, 2059, 2170 and 2390.
+  enqueue_documents overwrites the text of a key that exists (unless the load is
+  a hold and the key has a row). Nothing in the store refuses a key that is not
+  new, so for an assigned key each of these callers writes a new text like any
+  other and point 3 applies. What keeps them to new keys today, each by its own
+  reading taken before the write:
+    HD 147   the name holds the cause and the minute; a cause queued inside the
+             stored window is skipped (that mark is a second, later write)
+    FB 520   a ticket any queued text names is skipped; no lines when that read
+             fails
+    OB 284   a change whose lane name (repository, number, head) is queued is
+             skipped
+    RF 1898  nothing: a load of a known name replaces its text. Its program
+             callers skip what they recorded as settled, a mark written after
+             the load
+  The assigned rows' own prefix and index (above) are not read by these skips
+  today; the build decides how they see assigned keys.
+  Other put_document calls write prefixed bookkeeping keys, not a line's text.
+  The command verb import (enqueue) adds keys without a text, new ones only.
+  Exit 0 of a placement (LQ 1239) completes a line today: it must not.
+Point 12. A verdict about an incoming text
+  A rejected incoming revision is recorded under its own digest. It writes no
+  field of the row: not the accepted or pending revision, state or lease.
+
+Unchanged from the model before
+  B2 the consume tests the expiry inside the statement against the database clock
+  (ST 100 compares the version only). B7/B8 entry points and roads that never get
+  an assigned job. One owner of assigned lines at a time, by configuration: older
+  deployed writers write the same rows with the old methods.

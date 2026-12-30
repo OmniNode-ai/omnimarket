@@ -86,6 +86,7 @@ _NODE_SOURCE_FILES = [
     _NODE_DIR / "token_resolver.py",
     _NODE_DIR / "__main__.py",
     _NODE_DIR / "handlers" / "handler_github_repo_gateway.py",
+    _NODE_DIR / "handlers" / "handler_merged_pr_read.py",
 ]
 _CONTRACT_PATH = _NODE_DIR / "contract.yaml"
 
@@ -298,26 +299,30 @@ def test_protocol_b_dispatch_is_byte_identical_to_direct_read() -> None:
 @pytest.mark.unit
 def test_protocol_b_no_read_function_calls_another() -> None:
     """Static proof: no read_* function references another read_* by name."""
-    source = (_NODE_DIR / "read_operations.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    read_fns = {
-        node.name
-        for node in ast.walk(tree)
+    # The merged_pr read lives in its own handler file (OMN-28603).
+    sources = (
+        _NODE_DIR / "read_operations.py",
+        _NODE_DIR / "handlers" / "handler_merged_pr_read.py",
+    )
+    read_defs = [
+        node
+        for path in sources
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, ast.FunctionDef) and node.name.startswith("read_")
-    }
+    ]
+    read_fns = {node.name for node in read_defs}
     assert len(read_fns) == len(EnumGithubGatewayOperation), (
         f"expected one read function per operation, found {sorted(read_fns)}"
     )
 
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name.startswith("read_"):
-            for inner in ast.walk(node):
-                if isinstance(inner, ast.Call):
-                    called = getattr(inner.func, "id", None)
-                    assert called not in read_fns or called == node.name, (
-                        f"read function {node.name} calls another read function "
-                        f"{called}; reads must stay independent"
-                    )
+    for node in read_defs:
+        for inner in ast.walk(node):
+            if isinstance(inner, ast.Call):
+                called = getattr(inner.func, "id", None)
+                assert called not in read_fns or called == node.name, (
+                    f"read function {node.name} calls another read function "
+                    f"{called}; reads must stay independent"
+                )
 
 
 # --- Protocol E: shared token via contract ref, never env, never logged -----

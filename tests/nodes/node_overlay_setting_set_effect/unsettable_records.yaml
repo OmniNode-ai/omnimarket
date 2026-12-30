@@ -592,7 +592,7 @@ records:
     read_by: nodes/node_pr_landing_orchestrator/overlay.py
     decides: no-row-yet
   - record: node_pr_landing_snapshot_effect
-    read_by: nodes/node_pr_landing_snapshot_effect/runtime_snapshot.py
+    read_by: nodes/node_pr_landing_snapshot_effect/handlers/handler_snapshot_overlay_load.py
     decides: no-row-yet
   - record: node_pr_landing_tick_orchestrator
     read_by: nodes/node_pr_landing_tick_orchestrator/handlers/tick_sources.py
