@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict
 from omnimarket.models.ci_overflow.enum_overflow_reason import EnumOverflowReason
 from omnimarket.models.ci_overflow.enum_overflow_signal import EnumOverflowSignal
 from omnimarket.models.ci_overflow.model_overflow_job import ModelOverflowJob
+from omnimarket.models.ci_overflow.model_overflow_terms import ModelOverflowTerms
 
 
 class ModelOverflowDecision(BaseModel):
@@ -26,6 +27,7 @@ class ModelOverflowDecision(BaseModel):
     held_up: EnumOverflowSignal
     day_limit: int
     overtaxed_since: AwareDatetime | None
+    terms: ModelOverflowTerms | None = None
 
 
 __all__ = ["ModelOverflowDecision"]

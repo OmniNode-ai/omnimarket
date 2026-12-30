@@ -32,11 +32,16 @@ INTEGRATION_PROOF_CAP_S: Final[float] = 900.0
 # optionally behind ``env`` and VAR=value words. The project-installed CLI can also
 # be launched with ``uv run`` or ``uv run --frozen``. Prose that merely mentions the
 # words (``echo onex lab-work run``) does not declare a budget. A wrapper path may be
-# quoted (``"${OMNI_HOME:?}/.../onex" lab-work run``, OMN-26709).
+# quoted (``"${OMNI_HOME:?}/.../onex" lab-work run``, OMN-26709). OMN-26451: where no
+# ``onex`` script is installed the head is read as ``python -m <command line module>``.
+_ONEX: Final[str] = r"(?:\S*/)?onex[\x22\x27]?"
+_MODULE_FORM: Final[str] = (
+    r"(?:'[^']*/|\S*/)?python[\d.]*'?\s+-m\s+omnibase_core\.cli\.cli_commands"
+)
 _LAB_RUN = re.compile(
     r"(?:^|[;&|(])\s*(?:env\s+)?(?:\w+=\S*\s+)*"
     r"(?:uv\s+run\s+(?:--frozen\s+)?)?"
-    r"(?:\S*/)?onex[\x22\x27]?\s+lab-work\s+run(?=\s)"
+    rf"(?:{_ONEX}|{_MODULE_FORM})\s+lab-work\s+run(?=\s)"
 )
 _TIMEOUT = re.compile(r"(?:^|\s)--timeout(?:=|\s+)(\d+)(?=\s|$)")
 

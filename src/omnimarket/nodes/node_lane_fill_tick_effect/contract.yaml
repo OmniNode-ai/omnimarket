@@ -34,6 +34,10 @@ description: >
   leased; a floor above the ceiling, or a missing state or plans-today directory, ends it with exit 78. The pass starts no more placement
   runners than the pod's memory holds, writes a STAGE line to stderr as each stage happens, and runs the floor step as its
   own limited process, so a backfill out of memory or time is named UNREAD and the pass still ends with its FILL line.
+  The STAGE lines give the seconds of each part of the lanes read (settings, lane rows, host settle), of placement
+  (placer, plan, launch) and of the floor step. The last step reached and those seconds are kept with the previous-pass
+  record as each step ends, and the pass after one that was killed prints them on a STAGE previous-pass-cut line. The
+  reason of a line not leased because a lane or line holds its ticket or pull request names that holder.
 
 handler:
   module: omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_lane_fill_tick

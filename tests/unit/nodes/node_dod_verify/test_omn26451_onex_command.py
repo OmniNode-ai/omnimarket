@@ -25,6 +25,9 @@ from omnimarket.nodes.node_dod_verify.models.model_onex_command import (
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
 )
+from omnimarket.nodes.node_dod_verify.services.integration_proof_budget import (
+    integration_proof_ceiling_s,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -277,3 +280,66 @@ def test_an_installed_onex_is_not_overtaken_by_the_one_beside_the_interpreter(
     beside = _script(tmp_path / "venv" / "onex", "true").parent
     result = _handled("onex q", str(installed), interpreter=str(beside / "python3"))
     assert result.staged_path == str(installed)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "onex lab-work run --timeout 600 -- true",
+        "env X=1 onex lab-work run --timeout 600 -- true",
+        "uv run onex lab-work run --timeout 600 -- true",
+        "uv run --frozen onex lab-work run --timeout 600 -- true",
+        'env PATH="/usr/bin:$PATH" onex lab-work run --timeout 600 -- true',
+    ],
+)
+@pytest.mark.parametrize(
+    "interpreter", ["/v/bin/python", "/v/bin/python3.12", _VERIFIER]
+)
+def test_the_rewritten_form_keeps_the_declared_wait(
+    command: str, interpreter: str
+) -> None:
+    rewritten = _handled(command, interpreter=interpreter).command
+    assert _CLI in rewritten
+    assert integration_proof_ceiling_s(rewritten) == 630.0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"echo python {_CLI} lab-work run --timeout 600",
+        f"env true {_CLI} lab-work run --timeout 600",
+        f"python {_CLI} node x --timeout 600",
+        "python -m other.cli_commands lab-work run --timeout 600",
+        "python -m omnibase_core_cli.cli_commands lab-work run --timeout 600",
+        "python -m omnibase_core.cli_cli_commands lab-work run --timeout 600",
+    ],
+)
+def test_no_other_command_declares_a_wait_by_looking_like_the_module_form(
+    command: str,
+) -> None:
+    assert integration_proof_ceiling_s(command) is None
+
+
+@pytest.mark.usefixtures("no_onex_anywhere")
+def test_a_lab_work_check_waits_as_long_as_it_declares_where_no_onex_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[str, float]] = []
+
+    def record(
+        self: EvidenceCollector,
+        cmd_str: str,
+        run_cwd: str | None,
+        run_env: dict[str, str] | None,
+        timeout_s: float,
+        interpreter_routed: bool,
+    ) -> tuple[bool, str]:
+        seen.append((cmd_str, timeout_s))
+        return True, "recorded"
+
+    monkeypatch.setattr(EvidenceCollector, "_execute_command_check", record)
+    ok, message = _run("onex lab-work run --timeout 870 -- true")
+    assert ok, message
+    ((command, timeout_s),) = seen
+    assert _CLI in command
+    assert timeout_s == 900.0

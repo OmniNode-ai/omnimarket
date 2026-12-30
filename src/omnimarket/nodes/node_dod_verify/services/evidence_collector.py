@@ -96,8 +96,15 @@ from omnimarket.models.model_local_done_gate_receipt_store import (
     missing_receipt_reason,
     receipt_reads_verified,
 )
+from omnimarket.models.model_operating_limits import (
+    ModelCheckCeiling,
+    ModelCheckCeilingRequest,
+)
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
     SCM_CACHE_DIR_ENV,
+)
+from omnimarket.nodes.node_dod_verify.handlers.handler_check_ceiling import (
+    HandlerCheckCeiling,
 )
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effect import (
     HandlerDodEvidenceGithubEffect,
@@ -384,26 +391,31 @@ def _git_op_timeout_s() -> float:
     op is the failure mode the ceiling exists to prevent.
     """
     raw = os.environ.get(_GIT_OP_TIMEOUT_ENV, "").strip()
+    return _seconds_or_default(raw, _GIT_OP_TIMEOUT_ENV, _DEFAULT_GIT_OP_TIMEOUT_S)
+
+
+_CHECK_CEILING = HandlerCheckCeiling()
+
+
+def _seconds_or_default(raw: str, env_name: str, default: int) -> float:
+    """``raw``, read from ``env_name``, as a positive number of seconds, else ``default``.
+
+    A malformed or non-positive value never removes the bound.
+    """
     if not raw:
-        return float(_DEFAULT_GIT_OP_TIMEOUT_S)
+        return float(default)
     try:
         value = float(raw)
     except ValueError:
+        value = 0.0
+    if value <= 0:
         logger.warning(
-            "%s=%r is not a number; using the %ss default.",
-            _GIT_OP_TIMEOUT_ENV,
+            "%s=%r is not a positive number; using the %ss default.",
+            env_name,
             raw,
-            _DEFAULT_GIT_OP_TIMEOUT_S,
+            default,
         )
-        return float(_DEFAULT_GIT_OP_TIMEOUT_S)
-    if value < 0:
-        logger.warning(
-            "%s=%r is negative; using the %ss default.",
-            _GIT_OP_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_GIT_OP_TIMEOUT_S,
-        )
-        return float(_DEFAULT_GIT_OP_TIMEOUT_S)
+        return float(default)
     return value
 
 
@@ -477,27 +489,7 @@ def _check_timeout_s() -> float:
     introduce while fixing how a trip is RECORDED.
     """
     raw = os.environ.get(_CHECK_TIMEOUT_ENV, "").strip()
-    if not raw:
-        return float(_DEFAULT_CHECK_TIMEOUT_S)
-    try:
-        value = float(raw)
-    except ValueError:
-        logger.warning(
-            "%s=%r is not a number; using the %ss default.",
-            _CHECK_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_CHECK_TIMEOUT_S,
-        )
-        return float(_DEFAULT_CHECK_TIMEOUT_S)
-    if value <= 0:
-        logger.warning(
-            "%s=%r is not positive; using the %ss default.",
-            _CHECK_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_CHECK_TIMEOUT_S,
-        )
-        return float(_DEFAULT_CHECK_TIMEOUT_S)
-    return value
+    return _seconds_or_default(raw, _CHECK_TIMEOUT_ENV, _DEFAULT_CHECK_TIMEOUT_S)
 
 
 # OMN-16846 D2: fail closed on the product clone a check's declared
@@ -699,27 +691,9 @@ def _hermetic_sync_timeout_s() -> float:
     falls back to the default rather than disabling the bound.
     """
     raw = os.environ.get(_HERMETIC_SYNC_TIMEOUT_ENV, "").strip()
-    if not raw:
-        return float(_DEFAULT_HERMETIC_SYNC_TIMEOUT_S)
-    try:
-        value = float(raw)
-    except ValueError:
-        logger.warning(
-            "%s=%r is not a number; using the %ss default.",
-            _HERMETIC_SYNC_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_HERMETIC_SYNC_TIMEOUT_S,
-        )
-        return float(_DEFAULT_HERMETIC_SYNC_TIMEOUT_S)
-    if value <= 0:
-        logger.warning(
-            "%s=%r is not positive; using the %ss default.",
-            _HERMETIC_SYNC_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_HERMETIC_SYNC_TIMEOUT_S,
-        )
-        return float(_DEFAULT_HERMETIC_SYNC_TIMEOUT_S)
-    return value
+    return _seconds_or_default(
+        raw, _HERMETIC_SYNC_TIMEOUT_ENV, _DEFAULT_HERMETIC_SYNC_TIMEOUT_S
+    )
 
 
 def _uv_project_root(start: Path) -> Path | None:
@@ -2548,6 +2522,9 @@ class EvidenceCollector:
         # one with no ticket reader injected, left their comparison with the live
         # ticket to the trusted pre-merge check.
         self._criteria_delegated = False
+        # OMN-25856: this run's answers to ``_check_ceiling``, so it reads the
+        # stored per-check ceiling once.
+        self._ceilings: dict[ModelCheckCeilingRequest, ModelCheckCeiling] = {}
         # OMN-20858: what the criteria-drift check established for the last
         # ticket-contract collect(). None when the contract records no criteria
         # (nothing to drift from) or no contract was loaded, so "not measured"
@@ -3140,6 +3117,7 @@ class EvidenceCollector:
         """
         self._trace = DISABLED_TRACE
         self._gate_ended = None
+        self._ceilings.clear()
         self.acceptance_summary = None
         self.contract_subject = None
         self.contract_groups = []
@@ -4444,7 +4422,7 @@ class EvidenceCollector:
             facts=facts,
             runner=runner,
             repo_dir=repo_dir,
-            timeout_seconds=max(1, int(clamp_to_budget(_check_timeout_s()))),
+            timeout_seconds=max(1, int(clamp_to_budget(self._check_ceiling().seconds))),
             cited_tickets=(ticket_id,),
         )
         return [self._with_control(head, control), *results[1:]]
@@ -5157,7 +5135,7 @@ class EvidenceCollector:
                             "the %ss per-check budget and was killed, so it "
                             "never reached a verdict. %s",
                             evidence_id,
-                            _check_timeout_s(),
+                            self._check_ceiling().seconds,
                             msg,
                         )
                         return ModelEvidenceCheckResult(
@@ -5171,12 +5149,12 @@ class EvidenceCollector:
                             if msg.startswith(DISPATCH_BUDGET_MARKER)
                             else (
                                 "CHECK_BUDGET_EXCEEDED: this run killed the "
-                                f"command at its {_check_timeout_s()}s "
+                                f"command at its {self._check_ceiling().seconds}s "
                                 "per-check ceiling, so the command reached no "
                                 "verdict and this is not a statement about the "
                                 "ticket. The ceiling is the verifier's, not the "
                                 "product's: raise it with "
-                                f"{_CHECK_TIMEOUT_ENV} for this host, or make "
+                                f"{self._check_ceiling().raise_with}, or make "
                                 "the check cheaper. This still blocks a "
                                 f"Done-flip. Runner output: {msg}"
                             ),
@@ -7312,6 +7290,15 @@ class EvidenceCollector:
         shim.chmod(0o755)
         return bin_dir
 
+    def _check_ceiling(self) -> ModelCheckCeiling:
+        """This run's per-check ceiling; the store replaces the value given."""
+        request = ModelCheckCeilingRequest(
+            replaced_s=_check_timeout_s(), replaced_by=_CHECK_TIMEOUT_ENV
+        )
+        if request not in self._ceilings:
+            self._ceilings[request] = _CHECK_CEILING.handle(request)
+        return self._ceilings[request]
+
     def _run_command_check(
         self,
         check: dict[str, Any],
@@ -7610,7 +7597,8 @@ class EvidenceCollector:
         # OMN-26725: an integration proof declares its own wait; every other
         # command keeps the global ceiling, and the dispatch budget still clamps.
         proof_ceiling_s = integration_proof_ceiling_s(cmd_str)
-        timeout_s = clamp_to_budget(max(_check_timeout_s(), proof_ceiling_s or 0.0))
+        ceiling_s = max(self._check_ceiling().seconds, proof_ceiling_s or 0.0)
+        timeout_s = clamp_to_budget(ceiling_s)
         outcome_key: tuple[str, str | None, str, str | None, float] | None = None
         if (
             check.get("check_type") == "test_passes"
@@ -7624,7 +7612,7 @@ class EvidenceCollector:
                 # The unclamped ceiling: a different ceiling can change the verdict
                 # (a timeout), so it is part of the key; the clamped value shrinks
                 # every call and would defeat the memo.
-                max(_check_timeout_s(), proof_ceiling_s or 0.0),
+                ceiling_s,
             )
             remembered = self._command_outcomes.get(outcome_key)
             if remembered is not None:

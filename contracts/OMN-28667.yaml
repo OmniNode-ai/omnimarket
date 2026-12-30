@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28667
+title: "The checks of the test overflow decision are frozen"
+summary: >-
+  A check file of node_ci_overflow_compute with hand-written answers from the design's tables, both sides of each
+  comparison, invented cases and a second reference computation. Tests only, no product code.
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28667-frozen-checks:
+      - label: AC1
+        criterion_hash: "1ad9ecda24b467e004a1599e1c17ca644438c8f60b36a9a4abef35048084ab04"
+        proposed_by: "author of the frozen check file"
+        accepted_by: "independent second reader, model claude-sonnet-5-6"
+        accepted_at: "2026-12-30T03:23:56Z"
+requirements:
+  - id: req-omn28667-frozen-checks
+    statement: The checks of the test overflow decision are held in one frozen check file.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a frozen check file holds every case of the design's tables C1 to C5, the boundary of each comparison from both sides, and invented cases the design does not show; an independent second way of computing the answers gives the same ones"
+evidence_requirements:
+  - kind: tests
+    description: Run the frozen checks of the decision node.
+    command: uv run --frozen pytest tests/nodes/node_ci_overflow_compute -q --no-cov -n 0 -p no:randomly -k frozen_overflow_checks
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28667-frozen-checks
+    description: >-
+      The frozen check file: the design's tables C1 to C5, the comparison boundaries, invented cases, and agreement
+      of the node with a second reference computation.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_ci_overflow_compute -q --no-cov -n 0 -p no:randomly -k frozen_overflow_checks
+        cwd: .
