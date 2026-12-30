@@ -19,7 +19,8 @@ description: >
   whether Docker Desktop has its own command, and starts or quits Docker Desktop. It also builds and pushes an
   image, and runs one removed-after-exit container, bounded by run_container_limits below, for the install canary
   or a lab replay. That container is named, and a run that does not end with code 0 (the time limit included) or
-  raises removes it by name. It returns the exit code and the program's own text, which onex writes to its log and
+  raises removes it by name. A SIGTERM to the node's process during that run removes it too, then ends the
+  process by the signal, unless the process ignores or handles SIGTERM itself. It returns the exit code and the program's own text, which onex writes to its log and
   never shows.
 
 # The limits every container of run_container starts with (OMN-28167). memory_swap equal to memory allows no swap
@@ -28,6 +29,12 @@ run_container_limits:
   memory: 8g
   memory_swap: 8g
   pids_limit: 512
+
+# A SIGTERM can reach the node before docker has created the container, so the removal is then repeated every poll_s
+# until the container is there or wait_s has passed (OMN-28167).
+sigterm_removal:
+  wait_s: 5.0
+  poll_s: 0.2
 
 handler:
   module: omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine

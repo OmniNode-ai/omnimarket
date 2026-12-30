@@ -17,4 +17,13 @@ class ModelContainerLimits(BaseModel):
     pids_limit: int = Field(ge=1)
 
 
-__all__ = ["ModelContainerLimits"]
+class ModelSigtermRemoval(BaseModel):
+    """How long, and how often, a removal looks again after a SIGTERM."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    wait_s: float = Field(gt=0, le=60)
+    poll_s: float = Field(gt=0, le=1)
+
+
+__all__ = ["ModelContainerLimits", "ModelSigtermRemoval"]

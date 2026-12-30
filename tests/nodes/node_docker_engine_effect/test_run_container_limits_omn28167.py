@@ -8,12 +8,19 @@ Failure modes this catches:
 3. A declaration with a missing, unreadable or unlimited value still starts a container.
 4. An image reference that is really a docker option lifts a limit again (the last --memory wins).
 5. The time limit or an exception ends the docker client and the container keeps running.
+6. SIGTERM ends the node's process and the container keeps running.
 """
 
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
+import sys
+import time
 import tomllib
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +34,9 @@ from omnimarket.models.docker_engine import (
 from omnimarket.nodes.node_docker_engine_effect.handlers import handler_docker_engine
 from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
     HandlerDockerEngine,
+)
+from omnimarket.nodes.node_docker_engine_effect.models.model_container_limits import (
+    ModelSigtermRemoval,
 )
 from omnimarket.nodes.node_entry_point_registration_compute import reviewed_list
 
@@ -48,7 +58,12 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
 def _declare(monkeypatch: pytest.MonkeyPatch, declaration: object) -> None:
     """Stand in for the node's contract.yaml, holding only this declaration."""
-    document = yaml.safe_dump({"run_container_limits": declaration})
+    document = yaml.safe_dump(
+        {
+            "run_container_limits": declaration,
+            "sigterm_removal": {"wait_s": 5, "poll_s": 0.2},
+        }
+    )
     monkeypatch.setattr(
         handler_docker_engine.resources, "files", lambda _: _Package(document)
     )
@@ -338,3 +353,306 @@ def test_another_operation_that_hangs_removes_nothing(
     )
     assert result.code == 124
     assert [argv[1] for argv in seen] == ["info"]
+
+
+_FAKE_DOCKER = """#!/bin/sh
+echo "$@" >> "$DOCKER_LOG"
+if [ "$1" = run ]; then
+    [ "$RUN_ENDS" = sleep ] && exec sleep 60
+    exit "$RUN_ENDS"
+fi
+sleep "$RM_TAKES"
+if [ "$(grep -c '^rm ' "$DOCKER_LOG")" -le "$LATE" ]; then
+    echo "Error response from daemon: No such container: x" >&2
+    exit 0
+fi
+echo rm-done >> "$DOCKER_LOG"
+[ -z "$RM_SAYS" ] && exit 0
+echo "$RM_SAYS" >&2
+exit 1
+"""
+
+_NODE_PROCESS = """
+from omnimarket.models.docker_engine import ModelDockerEngineRequest
+from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
+    HandlerDockerEngine,
+)
+
+HandlerDockerEngine().handle(
+    ModelDockerEngineRequest(
+        operation="run_container", reference="img:1", command=("true",)
+    )
+)
+"""
+
+
+def _wait_for(log: Path, start: str, child: subprocess.Popen[str]) -> None:
+    deadline = time.monotonic() + 60
+    while not (log.exists() and f"\n{start}" in f"\n{log.read_text()}"):
+        assert child.poll() is None, child.communicate()
+        assert time.monotonic() < deadline, f"docker was never asked to {start}"
+        time.sleep(0.02)
+
+
+def _stopped_node(
+    tmp_path: Path,
+    signal_at: tuple[str, ...],
+    run_ends: str = "sleep",
+    rm_takes: str = "0",
+    rm_says: str = "",
+    late: int = 0,
+) -> tuple[int, list[str], str]:
+    """A real node process, sent SIGTERM each time docker has logged the next word."""
+    docker = tmp_path / "docker"
+    docker.write_text(_FAKE_DOCKER, encoding="utf-8")
+    docker.chmod(0o755)
+    log = tmp_path / "docker.log"
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": os.pathsep.join(entry for entry in sys.path if entry),
+        "DOCKER_LOG": str(log),
+        "RUN_ENDS": run_ends,
+        "RM_TAKES": rm_takes,
+        "RM_SAYS": rm_says,
+        "LATE": str(late),
+    }
+    child = subprocess.Popen(
+        [sys.executable, "-c", _NODE_PROCESS],
+        env=env,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        for word in signal_at:
+            _wait_for(log, word, child)
+            child.send_signal(signal.SIGTERM)
+        _, errors = child.communicate(timeout=60)
+    finally:
+        child.kill()
+    return child.returncode, log.read_text().splitlines(), errors
+
+
+def _assert_removed_once(log: list[str]) -> None:
+    name = _name_of(log[0].split())
+    assert log[1:] == [f"rm --force {name}", "rm-done"]
+
+
+def test_sigterm_to_the_node_process_removes_its_container(tmp_path: Path) -> None:
+    code, log, _ = _stopped_node(tmp_path, ("run",))
+    _assert_removed_once(log)
+    assert code == -signal.SIGTERM
+
+
+def test_a_second_sigterm_waits_for_the_removal(tmp_path: Path) -> None:
+    code, log, _ = _stopped_node(tmp_path, ("run", "rm"), rm_takes="1")
+    _assert_removed_once(log)
+    assert code == -signal.SIGTERM
+
+
+def test_sigterm_during_the_removal_of_a_failed_run_lets_it_finish(
+    tmp_path: Path,
+) -> None:
+    code, log, _ = _stopped_node(tmp_path, ("rm",), run_ends="3", rm_takes="1")
+    _assert_removed_once(log)
+    assert code == -signal.SIGTERM
+
+
+def test_a_node_stopped_by_sigterm_says_which_container_was_left(
+    tmp_path: Path,
+) -> None:
+    code, log, errors = _stopped_node(tmp_path, ("run",), rm_says="daemon gone")
+    name = _name_of(log[0].split())
+    assert f"container {name} was not removed: daemon gone" in errors
+    assert code == -signal.SIGTERM
+
+
+@pytest.fixture
+def disposition() -> Iterator[None]:
+    before = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    yield
+    signal.signal(signal.SIGTERM, before)
+
+
+def _dispositions(
+    monkeypatch: pytest.MonkeyPatch, operation_request: ModelDockerEngineRequest
+) -> list[object]:
+    """SIGTERM's disposition while each docker command of one request runs."""
+    seen: list[object] = []
+
+    def fake(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(signal.getsignal(signal.SIGTERM))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(handler_docker_engine.subprocess, "run", fake)
+    HandlerDockerEngine().handle(operation_request)
+    return seen
+
+
+@pytest.mark.usefixtures("disposition")
+def test_sigterm_is_held_for_the_run_and_put_back_after_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (during,) = _dispositions(monkeypatch, _run_request())
+    assert callable(during)
+    assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+
+
+@pytest.mark.usefixtures("disposition")
+@pytest.mark.parametrize("own", [signal.SIG_IGN, lambda *_: None])
+def test_a_process_with_its_own_sigterm_disposition_keeps_it(
+    own: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    signal.signal(signal.SIGTERM, own)
+    assert _dispositions(monkeypatch, _run_request()) == [own]
+    assert signal.getsignal(signal.SIGTERM) == own
+
+
+@pytest.mark.usefixtures("disposition")
+def test_a_run_off_the_main_thread_still_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with ThreadPoolExecutor(1) as pool:
+        seen = pool.submit(_dispositions, monkeypatch, _run_request()).result()
+    assert seen == [signal.SIG_DFL]
+
+
+@pytest.mark.usefixtures("disposition")
+def test_an_operation_that_starts_no_container_leaves_sigterm_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = ModelDockerEngineRequest(operation=EnumDockerEngineOperation.STATE)
+    assert _dispositions(monkeypatch, state) == [signal.SIG_DFL]
+
+
+@pytest.mark.usefixtures("disposition")
+@pytest.mark.parametrize("run_raises", [None, OSError("pipe broke")])
+def test_only_the_first_sigterm_raises_and_the_removal_is_left_alone(
+    run_raises: OSError | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second SIGTERM, or one that follows another exception, never skips the removal."""
+    sent: list[int] = []
+    ran: list[str] = []
+    monkeypatch.setattr(handler_docker_engine.signal, "raise_signal", sent.append)
+
+    def fake(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        on_term = signal.getsignal(signal.SIGTERM)
+        assert callable(on_term)
+        if cmd[1] == "run":
+            if run_raises is not None:
+                raise run_raises
+            with pytest.raises(handler_docker_engine._SigtermStop):
+                on_term(signal.SIGTERM, None)
+        on_term(signal.SIGTERM, None)
+        ran.append(cmd[1])
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(handler_docker_engine.subprocess, "run", fake)
+    if run_raises is None:
+        HandlerDockerEngine().handle(_run_request())
+        assert ran == ["run"]
+    else:
+        with pytest.raises(OSError, match="pipe broke"):
+            HandlerDockerEngine().handle(_run_request())
+        assert ran == ["rm"]
+    assert sent == [signal.SIGTERM]
+
+
+def test_a_container_docker_creates_after_the_sigterm_is_still_removed(
+    tmp_path: Path,
+) -> None:
+    code, log, errors = _stopped_node(tmp_path, ("run",), late=3)
+    removal = f"rm --force {_name_of(log[0].split())}"
+    assert log[1:] == [removal] * 4 + ["rm-done"]
+    assert "not appear" not in errors
+    assert code == -signal.SIGTERM
+
+
+@pytest.mark.usefixtures("disposition")
+@pytest.mark.parametrize(
+    ("answers", "removals", "said"),
+    [
+        (["No such container"] * 99, 3, "did not appear in 0.3 s"),
+        (["No such container", ""], 2, ""),
+    ],
+)
+def test_after_a_sigterm_the_removal_looks_again_for_the_declared_wait(
+    answers: list[str],
+    removals: int,
+    said: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = [0.0]
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(handler_docker_engine.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(handler_docker_engine.time, "sleep", sleep)
+    monkeypatch.setattr(handler_docker_engine.signal, "raise_signal", lambda _: None)
+    monkeypatch.setattr(
+        handler_docker_engine,
+        "_declared_sigterm_removal",
+        lambda: ModelSigtermRemoval(wait_s=0.3, poll_s=0.15),
+    )
+    seen: list[list[str]] = []
+
+    def fake(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(cmd)
+        if cmd[1] == "run":
+            on_term = signal.getsignal(signal.SIGTERM)
+            assert callable(on_term)
+            on_term(signal.SIGTERM, None)
+        stderr = answers[len(seen) - 2]
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=stderr)
+
+    monkeypatch.setattr(handler_docker_engine.subprocess, "run", fake)
+    with pytest.raises(handler_docker_engine._SigtermStop):
+        HandlerDockerEngine().handle(_run_request())
+    assert [argv[1] for argv in seen] == ["run"] + ["rm"] * removals
+    assert slept == [0.15] * (removals - 1)
+    assert (said in caplog.text) if said else (caplog.text == "")
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        None,
+        {"wait_s": 5},
+        {"poll_s": 0.2},
+        {"wait_s": 0, "poll_s": 0.2},
+        {"wait_s": 3600, "poll_s": 0.2},
+        {"wait_s": 5, "poll_s": 0},
+        {"wait_s": 5, "poll_s": 9},
+    ],
+)
+def test_an_unusable_sigterm_removal_declaration_starts_no_container(
+    declaration: object,
+    started: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = yaml.safe_dump(
+        {"run_container_limits": _DECLARED, "sigterm_removal": declaration}
+    )
+    monkeypatch.setattr(
+        handler_docker_engine.resources, "files", lambda _: _Package(document)
+    )
+    with pytest.raises(ValueError, match="ModelSigtermRemoval"):
+        HandlerDockerEngine().handle(_run_request())
+    assert started == []
+
+
+def test_without_a_sigterm_an_absent_container_is_asked_for_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = _engine(
+        monkeypatch, OSError("pipe broke"), (0, "Error: No such container: x")
+    )
+    with pytest.raises(OSError, match="pipe broke") as caught:
+        HandlerDockerEngine().handle(_run_request())
+    assert [argv[1] for argv in seen] == ["run", "rm"]
+    assert getattr(caught.value, "__notes__", []) == []
