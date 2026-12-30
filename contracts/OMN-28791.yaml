@@ -128,6 +128,12 @@ dod_evidence:
     execution_scope: hosted_and_local
     binds_ac: [AC6]
     checks:
+      # The sweep being clean and metadata passing are both true on dev WITHOUT
+      # this node, so neither discriminates: dod-verify's merge-base control
+      # correctly called that an always-pass. The entry point must be named.
+      - check_type: command
+        check_value: "uv run python -c \"from importlib.metadata import entry_points; names={e.name for e in entry_points(group='onex.nodes')}; assert 'node_prod_rollback_gate_compute' in names, sorted(names)\""
+        cwd: .
       - check_type: command
         check_value: "uv run python -m omnimarket.nodes.node_runtime_sweep --import-check | grep '\"status\": \"clean\"' > /dev/null"
         cwd: .
