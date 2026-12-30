@@ -306,6 +306,7 @@ class StandInCloud(_Server):
     def __init__(self, certificate: tuple[Path, Path]) -> None:
         super().__init__()
         self._tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self._tls.minimum_version = ssl.TLSVersion.TLSv1_2
         self._tls.load_cert_chain(*certificate)
         self.tenant = uuid.uuid4()
         self.slug = "stand-in-account"
