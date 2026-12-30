@@ -19,6 +19,9 @@ F4. The key is saved although the Coding Plan address gave no usable answer.
 F5. A really wrong key (401, code 1000) is saved.
 F6. "Too many requests" (1302) is read as "no credit".
 F7. The cloud intake refuses the key, or saves it under another plan.
+F2b. The last lines of ``onex models add`` or of the setup step name another cause,
+    such as "rate limited, wait a minute", or show onex's own code for the cause. Or
+    a provider that is really busy is said to miss credit.
 F8. Z.AI says 1113 already for its model list, and the text says that Z.AI could
     not be reached.
 
@@ -43,6 +46,7 @@ are the shipped code. No request leaves this process.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -51,6 +55,7 @@ import httpx
 import pytest
 from click.testing import CliRunner, Result
 from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
+from pydantic import SecretStr
 
 from omnimarket.cli.cli_secret import models_group, secret_group
 from omnimarket.handlers.routing import byok_model_discovery
@@ -65,6 +70,13 @@ from omnimarket.inference.local_byok_credential_adapter import (
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
 from omnimarket.nodes.node_model_setup_effect.handlers import handler_model_setup
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_setup import (
+    StepFailedError,
+    prove_model,
+)
+from omnimarket.nodes.node_onex_setup_effect.models.model_onex_setup import (
+    ModelOnexSetupRequest,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
 )
@@ -354,26 +366,12 @@ def test_ac14_the_command_says_which_key_may_be_used_before_it_saves(
     assert said < done.output.index(f"Stored {_REF}")
 
 
-def _models_add(monkeypatch: pytest.MonkeyPatch, provider: str, model: str) -> str:
-    """What ``onex models add`` prints; its one test of the key does not pass here."""
-    monkeypatch.setattr(
-        handler_model_setup,
-        "run_pinned_delegation",
-        lambda *_args, **_kw: (1, "", "onex delegate failed: no_answer: (run abc)"),
-    )
-    done = CliRunner().invoke(
-        models_group, ["add", provider, "--model", model], input=f"{_KEY}\n"
-    )
-    assert f"Waiting for {model} to answer" in done.output, done.output
-    return done.output
-
-
 def test_ac14_models_add_says_which_key_may_be_used_before_it_tests_it(
     zai: FakeZai, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     zai.general = _answers
 
-    said = _models_add(monkeypatch, "zai", _MODEL)
+    said = _models_add(monkeypatch, "zai", _MODEL, RUN_TOO_MANY)
 
     assert _WHY_NOT_A_PLAN_KEY in said
     assert said.index("Create a Standard API Key") < said.index("Waiting for")
@@ -391,7 +389,7 @@ def test_ac14_models_add_does_not_say_it_for_opencode(
         lambda _self, _request: httpx.Response(200, json={"data": [{"id": model}]}),
     )
 
-    said = _models_add(monkeypatch, "opencode", model)
+    said = _models_add(monkeypatch, "opencode", model, RUN_TOO_MANY)
 
     assert "Coding Plan" not in said
     assert "Standard API Key" not in said
@@ -428,28 +426,117 @@ def test_ac13_a_key_with_credit_is_not_told_that_credit_is_missing(
     assert "no credit" not in done.output
 
 
-def test_ac13_models_add_names_the_missing_credit_and_not_a_wrong_key(
+def _delegate_ends_with(
+    failure_class: str, code: str, error: str
+) -> tuple[int, str, str]:
+    """What the ``onex delegate --json`` child gave on 2026-12-30 for a 429 of Z.AI.
+
+    Taken from a real child against a stand-in, less the fields that nobody reads here.
+    The run says "rate limited" for each 429; only the attempt knows the cause.
+    """
+    terminal = {
+        "status": "failed",
+        "terminal_failure_cause": "returned_to_caller",
+        "terminal_failure_reason": "every_rung_rate_limited",
+        "provider": f"https://api.z.ai{_GENERAL}/chat/completions",
+        "model_name": _MODEL,
+        "error_message": f"no model you chose finished the task; {error}",
+        "attempts": [
+            {
+                "model_id": _MODEL,
+                "failure_class": failure_class,
+                "http_status": 429,
+                "provider_code": code,
+                "error_message": error,
+            }
+        ],
+    }
+    envelope = {
+        "status": "failed",
+        "exit_code": 1,
+        "result": {"workflow_result": "failed", "terminal_payload": terminal},
+    }
+    said = "No model answered: the provider is limiting requests right now."
+    return 1, json.dumps(envelope) + "\n", said
+
+
+RUN_WITHOUT_CREDIT = _delegate_ends_with(
+    "provider_billing",
+    "1113",
+    f"PROVIDER_BILLING (HTTP 429 for model {_MODEL!r}): The provider refused on "
+    "your account's billing.",
+)
+RUN_TOO_MANY = _delegate_ends_with(
+    "rate_limited", "1302", f"RATE_LIMITED (HTTP 429 for model {_MODEL!r})"
+)
+
+
+def _models_add(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    model: str,
+    run: tuple[int, str, str],
+) -> str:
+    """What ``onex models add`` prints when its one test of the key ends with ``run``."""
+    monkeypatch.setattr(
+        handler_model_setup, "run_pinned_delegation", lambda *_args, **_kw: run
+    )
+    done = CliRunner().invoke(
+        models_group, ["add", provider, "--model", model], input=f"{_KEY}\n"
+    )
+    assert done.exit_code == 1
+    assert f"Waiting for {model} to answer" in done.output, done.output
+    return done.output
+
+
+def test_ac13_models_add_ends_with_the_missing_credit(
     zai: FakeZai, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``models add`` tests each key once and keeps none that fails (OMN-26620 AC52)."""
+    said = _models_add(monkeypatch, "glm", _MODEL, RUN_WITHOUT_CREDIT)
+
+    assert _stored() == []
+    assert "Z.AI accepted your key, but this account has no credit" in said
+    cause, closing = said.strip().splitlines()[-2:]
+    assert cause.endswith(f"{_MODEL}: Z.AI says this account has no credit.")
+    assert closing == (
+        "Nothing was saved. Add credit with the provider, then run onex models add "
+        "glm again."
+    )
+    _never_called_wrong(said)
+
+
+def test_ac13_models_add_still_says_when_the_provider_is_busy(
+    zai: FakeZai, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    zai.general = _answers
+
+    said = _models_add(monkeypatch, "glm", _MODEL, RUN_TOO_MANY)
+
+    assert "(rate limited)" in said
+    assert "credit" not in said
+
+
+def test_ac13_the_setup_step_names_the_missing_credit(
+    zai: FakeZai, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setattr(
         handler_model_setup,
         "run_pinned_delegation",
-        lambda *_args, **_kw: (
-            1,
-            "",
-            "onex delegate failed: provider_error: insufficient_quota (run abc)",
-        ),
+        lambda *_args, **_kw: RUN_WITHOUT_CREDIT,
     )
 
-    done = CliRunner().invoke(
-        models_group, ["add", "glm", "--model", _MODEL], input=f"{_KEY}\n"
-    )
+    with pytest.raises(StepFailedError) as stopped:
+        prove_model(
+            ModelOnexSetupRequest(
+                provider="glm", model=_MODEL, key=SecretStr(_KEY), onex_home=tmp_path
+            )
+        )
 
-    assert done.exit_code == 1
-    assert "Z.AI accepted your key, but this account has no credit" in done.output
-    assert "Nothing was saved. Add credit with the provider" in done.output
-    _never_called_wrong(done.output)
+    said = str(stopped.value)
+    assert "this account has no credit. Add credit with the provider" in said
+    for words in ("throttl", "busy", "PROVIDER_BILLING", "HTTP"):
+        assert words not in said, said
 
 
 # --- the cloud intake -------------------------------------------------------
