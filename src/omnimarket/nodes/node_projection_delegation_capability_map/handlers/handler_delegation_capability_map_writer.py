@@ -23,6 +23,7 @@ from uuid import UUID
 
 import yaml
 
+from omnimarket.handlers.runtime_delivery_host import SHUTDOWN_TIMEOUT_S
 from omnimarket.models.delegation_capability_map.model_capability_map_run_recorded import (
     ModelCapabilityMapRunRecorded,
 )
@@ -121,11 +122,29 @@ class HandlerDelegationCapabilityMapWriter(BaseProjectionRunner):
     async def _project_one_message(
         self, data: dict[str, Any], meta: MessageMeta
     ) -> dict[str, Any]:
-        await self.db.connect()
         try:
+            await self.db.connect()
             return await self._project_event(data, meta)
         finally:
-            await self.db.close()
+            await self._release_transports()
+
+    async def _release_transports(self) -> None:
+        """Close the pool and stop the producer this delivery's event loop built.
+
+        Every delivery runs on a loop of its own and a Kafka producer belongs to
+        the loop that started it, so one kept for the next delivery never
+        completes a send there. A release that fails or outlasts the bound is
+        logged and dropped: the delivery's own result or error is what is told.
+        """
+        for stage, release in (
+            ("close", self.db.close),
+            ("stop_producer", self._stop_producer),
+        ):
+            try:
+                await asyncio.wait_for(release(), SHUTDOWN_TIMEOUT_S)
+            except Exception as exc:
+                logger.warning("capability map release %s failed: %r", stage, exc)
+        self._producer = None
 
     async def project_event(
         self, topic: str, data: dict[str, Any], meta: MessageMeta
@@ -229,6 +248,7 @@ class HandlerDelegationCapabilityMapWriter(BaseProjectionRunner):
                         "tenant_id": tenant,
                         "correlation_id": event.correlation_id,
                         "model_key": model_key,
+                        "backend_id": event.backend_id,
                         "size_band": band,
                         "outcome": event.end.value,
                         "final_tests": final_tests,

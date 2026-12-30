@@ -102,6 +102,7 @@ projection_api:
         - tenant_id
         - correlation_id
         - model_key
+        - backend_id
         - size_band
         - outcome
         - final_tests

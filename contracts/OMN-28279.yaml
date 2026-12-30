@@ -95,7 +95,7 @@ dod_evidence:
     binds_ac: [AC7]
     checks:
       - check_type: test_passes
-        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_final_tests.py tests/nodes/node_projection_delegation_capability_map/test_code_job_final_tests_store.py -k code_job_final_tests -q --no-cov -p no:randomly --refuse-skips
+        check_value: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_final_tests.py tests/nodes/node_projection_delegation_capability_map/test_code_job_final_tests_store.py -k code_job_final_tests -q --no-cov -p no:randomly --refuse-skips
         cwd: .
   - id: dod-omn28279-code-job-list-served
     description: "AC8: the ended code jobs table is one table-backed exposure, newest first by observed_at then correlation id, ranked over the whole table and scoped to one tenant. The cases fail at the merge base, where the exposure is absent. The real-Postgres case of the same file runs in the test suite and is left out here."
@@ -113,4 +113,13 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28279 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegated_code_edit_orchestrator/test_code_job_final_tests.py tests/test_code_job_list_served.py -q --no-cov -k "not postgres" --refuse-skips
+        cwd: .
+  - id: dod-omn28279-code-job-every-delivery
+    description: "AC3: every ended code job delivered through one writer returns, is published with its backend and releases the producer of its own event loop, also when the publish, a database step or the release fails or hangs. The cases fail on the branch before this item's fix, where the second delivery never returned."
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_projection_delegation_capability_map/test_code_job_producer_release.py -k code_job_size_band -q --no-cov -p no:randomly --refuse-skips
         cwd: .

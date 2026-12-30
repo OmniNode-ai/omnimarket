@@ -66,6 +66,7 @@ def test_code_job_list_served_from_the_one_table_newest_first() -> None:
     assert set(cfg.columns) >= {
         "correlation_id",
         "model_key",
+        "backend_id",
         "size_band",
         "outcome",
         "final_tests",
