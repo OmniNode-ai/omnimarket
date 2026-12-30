@@ -743,8 +743,8 @@ k3s_datastore_bounds:
 
 # The dlq-depth condition (OMN-24939): any arrival in a dead-letter topic inside the window alarms. The window is the
 # CronJob's interval, so consecutive runs tile the time. Standing records are reported and never alarm by themselves.
+# Which topics are dead-letter topics is the infrastructure monitor's own prefix, not a bound of this node.
 dlq_depth_bounds:
-  topic_prefix: onex.dlq.
   window_seconds: 1800
   max_arrivals_per_window: 0
   request_timeout_ms: 60000

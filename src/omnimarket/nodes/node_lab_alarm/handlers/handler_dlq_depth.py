@@ -64,7 +64,6 @@ class ModelDlqDepthBounds(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    topic_prefix: str = Field(min_length=1)
     window_seconds: int = Field(ge=60)
     max_arrivals_per_window: int = Field(ge=0)
     request_timeout_ms: int = Field(gt=0)
@@ -211,22 +210,53 @@ class LaneDlqTransport:
         return [WirePartition(topic, partition) for topic, partition in partitions]
 
 
-def dlq_transport_for(
+def _inmemory_transport(
     bus: ModelAlarmBackend,
     lane_kwargs: Callable[[str, int], dict[str, Any]],
-) -> InMemoryDlqTransport | LaneDlqTransport:
-    """The transport of the overlay's backend: the lane's login, one declared address, or an empty fixture."""
-    if bus.backend == "inmemory":
-        return InMemoryDlqTransport({})
+) -> InMemoryDlqTransport:
+    return InMemoryDlqTransport({})
+
+
+def _lane_login_transport(
+    bus: ModelAlarmBackend,
+    lane_kwargs: Callable[[str, int], dict[str, Any]],
+) -> LaneDlqTransport:
     timeout_ms = load_bounds().request_timeout_ms
-    if bus.backend == "runtime":
-        return LaneDlqTransport(lambda: lane_kwargs(bus.lane, timeout_ms))
+    return LaneDlqTransport(lambda: lane_kwargs(bus.lane, timeout_ms))
+
+
+def _declared_address_transport(
+    bus: ModelAlarmBackend,
+    lane_kwargs: Callable[[str, int], dict[str, Any]],
+) -> LaneDlqTransport:
+    timeout_ms = load_bounds().request_timeout_ms
     return LaneDlqTransport(
         lambda: {
             "bootstrap_servers": bus.bootstrap_servers,
             "request_timeout_ms": timeout_ms,
         }
     )
+
+
+_TRANSPORT_BUILDERS: dict[
+    str,
+    Callable[
+        [ModelAlarmBackend, Callable[[str, int], dict[str, Any]]],
+        InMemoryDlqTransport | LaneDlqTransport,
+    ],
+] = {
+    "inmemory": _inmemory_transport,
+    "runtime": _lane_login_transport,
+    "runtime_admin": _declared_address_transport,
+}
+
+
+def dlq_transport_for(
+    bus: ModelAlarmBackend,
+    lane_kwargs: Callable[[str, int], dict[str, Any]],
+) -> InMemoryDlqTransport | LaneDlqTransport:
+    """The transport of the overlay's backend: the lane's login, one declared address, or an empty fixture."""
+    return _TRANSPORT_BUILDERS[bus.backend](bus, lane_kwargs)
 
 
 class HandlerDlqDepth:
@@ -248,7 +278,6 @@ class HandlerDlqDepth:
     async def _read(self) -> ModelDlqDepthMonitorResult:
         request = ModelDlqDepthMonitorRequest(
             correlation_id=uuid.uuid4(),
-            topic_prefix=self._bounds.topic_prefix,
             window_seconds=self._bounds.window_seconds,
             default_max_arrivals_per_window=self._bounds.max_arrivals_per_window,
         )
