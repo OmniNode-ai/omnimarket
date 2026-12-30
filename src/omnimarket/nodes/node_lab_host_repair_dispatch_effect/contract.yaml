@@ -33,6 +33,9 @@ overlay:
   environment_pin: ONEX_LAB_HOST_REPAIR_OVERLAY
 runtime_dispatch:
   external_trigger: "Run by the host timer after each disk watermark reading (python -m omnimarket.nodes.node_lab_host_repair_dispatch_effect run --reading-file <reading>), once per reading of a host."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_lab_host_repair_dispatch_effect run --reading-file <reading>
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

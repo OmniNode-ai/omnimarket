@@ -19,6 +19,9 @@ from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers import (
+    handler_lab_disk_watermark,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
     HandlerLabDiskWatermark,
     Usage,
@@ -51,6 +54,16 @@ NOW = datetime(2026, 11, 9, 23, 0, 0, tzinfo=UTC)
 GIB = 1024**3
 
 
+@pytest.fixture(autouse=True)
+def _stored_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host's stored free space floor (OMN-28167): these volumes are 100 GiB, paged from 80 percent used."""
+    monkeypatch.setattr(
+        handler_lab_disk_watermark.HandlerLabDiskWatermark,
+        "_floor_gb",
+        lambda _self, _host: 20.5,
+    )
+
+
 class _Reader:
     def read(self, tools: list[str]) -> HostReading:
         return HostReading(
@@ -70,7 +83,7 @@ def _overlay(tmp_path: Path, floor: float = 10) -> Path:
                         "reading_file": f"{tmp_path}/pool-a.json",
                         "admission_floor_gb": floor,
                         "volumes": [
-                            {"path": "/", "warn_percent": 70, "page_percent": 80}
+                            {"path": "/data", "warn_percent": 70, "page_percent": 80}
                         ],
                     }
                 ]
@@ -148,9 +161,8 @@ def test_the_refusal_names_the_volume_its_free_space_the_need_and_the_setting(
     _reading(tmp_path, 85)
     (verdict,) = _place(_advertise(tmp_path, monkeypatch)).verdicts
     assert verdict.reason == (
-        "disk watermark: / has 15.0 GiB free, 85.0% used of 100.0 GiB, limit 80%, "
-        "needs 5.0 GiB more free (setting node_lab_disk_watermark_effect "
-        "hosts[pool-a].volumes[/].page_percent)"
+        "disk watermark: /data has 15.0 GiB free, below the 20.5 GiB free space floor, "
+        "needs 5.5 GiB more free (setting lab_volume_floors hosts[pool-a].free_floor_gb)"
     )
 
 

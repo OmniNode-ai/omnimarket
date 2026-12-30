@@ -137,7 +137,7 @@ def test_worktree_root_volume_bar_refuses_a_root_on_a_volume_above_the_bar(
         hosts=_table_with_worktree_root(host, str(declared)), volume=_volume_at(860)
     ).handle(host.request(mode="install"))
     assert result.status == "refused"
-    assert result.reason == "work-root-volume-over-bar"
+    assert result.reason == "work-root-volume-under-floor"
     assert not declared.exists()
 
 

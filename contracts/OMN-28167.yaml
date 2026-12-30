@@ -4,9 +4,10 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC99: the settings command declares the worktree root of a lab host row, so the value is set and
-  removed through the store.
-delivers: ["AC99"]
+  This change delivers AC136 and AC138: a volume under its free floor lowers the lane cap of its host and says which volume
+  and which cap; the serve unit installer and the disk watermark judge the free space of the volume a test unit writes to
+  against one floor per host read from the settings store, never the system drive, and refuse a host with no stored floor.
+delivers: ["AC136", "AC138"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -53,7 +54,20 @@ context:
       - label: AC128
         criterion_hash: "sha256:f4fcbf949a7486393bb6fd2e238c12fbbf3e5c529c84cb48209b30325b2900af"
         proposed_by: "lane=q-uvpython28167-0336"
+    dod-omn28167-volume-floor-lowers-cap:
+      - label: AC136
+        criterion_hash: 'sha256:3dcda2c0da482a7571528853cc2f256c6e9fb212eb0bdcebf37ac0946c31ece0'
+        proposed_by: 'lane=q-floor28167-0848'
+    dod-omn28167-free-space-floor:
+      - label: AC138
+        criterion_hash: 'sha256:2b61c17296bc609c1f1d42c4a1d1db7713af9f97b4e61a3b841032047f44f4a3'
+        proposed_by: 'lane=q-floorbar28167c-1345'
 requirements:
+  - id: "req-omn28167-volume-floor"
+    statement: "A volume under its free floor lowers the lane cap of its host."
+    acceptance:
+      - id: "AC136"
+        statement: "AC136: isolated: the disk watermark node holds a floor of 50 GB free per volume read from the settings store, and a volume under it lowers the lane cap of that host by itself and says which volume and which cap -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_volume_floor_lowers_cap_omn28167.py -q fails at the merge base and passes on the change"
   - id: "req-omn28167-local-servers-from-the-store"
     statement: "A runtime that declares a settings store knows the model servers the store names."
     acceptance:
@@ -170,6 +184,11 @@ requirements:
     acceptance:
       - id: "AC128"
         statement: "AC128: isolated: every lab work unit sets UV_PYTHON_INSTALL_DIR to the host's real uv Python folder, so a command that runs under a temporary HOME cannot rewrite the Python version links -- falsifier: uv run pytest tests/nodes/node_lab_work_unit_effect/test_uv_python_install_dir_omn28167.py -q fails at the merge base, where the unit sets no such variable, and passes on the change"
+  - id: "req-omn28167-free-space-floor"
+    statement: "A volume is judged by its free space against the host's stored floor."
+    acceptance:
+      - id: "AC138"
+        statement: "AC138: isolated: the installer, the serve and the disk watermark judge the free space of a volume against one floor per host read from the settings store, with no percent bar or default in code and a refusal by name when the value is missing -- falsifier: uv run pytest tests/unit/handlers/test_work_root_volume_bar.py -q -k free_space_floor fails at the merge base and passes on the change"
   - id: "req-omn28167-system-volume-grows"
     statement: "A host's system volume grows to its stated size by a declared step, and never shrinks."
     acceptance:
@@ -464,6 +483,27 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_work_unit_effect/test_uv_python_install_dir_omn28167.py -q"
+        cwd: "."
+  - id: "dod-omn28167-volume-floor-lowers-cap"
+    description: >-
+      A volume under the floor lowers the stored lane cap one step and the alarm row names the volume and both caps; a
+      second step waits, a refused write is said and tried again, a dry run and the drill lower nothing. At the merge base
+      the module under test does not exist.
+    source: "manual"
+    binds_ac: ["AC136"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_volume_floor_lowers_cap_omn28167.py -q"
+  - id: "dod-omn28167-free-space-floor"
+    description: >-
+      A big volume at 92 percent used with room is admitted and a small one at 80 percent without room is refused by the
+      installer and the watermark; the system drive is never judged by the host floor and pages under the volume floor; the serve line names the floor and
+      its setting; a host with no stored floor is refused by name. The file does not import at the merge base.
+    source: "manual"
+    binds_ac: ["AC138"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/handlers/test_work_root_volume_bar.py -q --no-cov -p no:randomly -k free_space_floor"
         cwd: "."
   - id: "dod-omn28167-system-volume-grows"
     description: >-

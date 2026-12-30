@@ -23,6 +23,9 @@ from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers import (
+    handler_lab_disk_watermark,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
     HandlerLabDiskWatermark,
     Usage,
@@ -55,6 +58,18 @@ pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("lab_admit_limits")]
 
 NOW = datetime(2026, 12, 29, 4, 0, 0, tzinfo=UTC)
 GIB = 1024**3
+
+
+@pytest.fixture(autouse=True)
+def _stored_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host's stored free space floor (OMN-28167): these volumes are 100 GiB, paged from 80 percent used."""
+    monkeypatch.setattr(
+        handler_lab_disk_watermark.HandlerLabDiskWatermark,
+        "_floor_gb",
+        lambda _self, _host: 20.5,
+    )
+
+
 #: Written out, not imported: the placement test must run, and fail, at the merge base.
 SPARE = "disk-watermark-spare:docker,claude,claude-login,code_draft"
 _CACHE_VARIABLES = (

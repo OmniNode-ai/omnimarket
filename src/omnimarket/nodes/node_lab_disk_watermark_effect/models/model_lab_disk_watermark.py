@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -23,14 +23,9 @@ class _Frozen(BaseModel):
 
 class ModelWatermarkVolume(_Frozen):
     path: NonEmptyStr
-    warn_percent: int = Field(gt=0, le=100)
-    page_percent: int = Field(gt=0, le=100)
-
-    @model_validator(mode="after")
-    def warn_is_below_page(self) -> Self:
-        if self.warn_percent >= self.page_percent:
-            raise ValueError("warn_percent must be below page_percent")
-        return self
+    #: Accepted so that a stored row written before the free space floor keeps loading; nothing judges them (OMN-28167).
+    warn_percent: int | None = Field(default=None, gt=0, le=100)
+    page_percent: int | None = Field(default=None, gt=0, le=100)
 
 
 FilesystemClassName = Literal[
@@ -120,10 +115,32 @@ class ModelWatermarkHost(_Frozen):
     day_verdict: ModelDayVerdictSettings | None = None
 
 
+class ModelVolumeFloor(_Frozen):
+    """The free floor each declared volume holds, and how the host's lane cap comes down while one is under it (OMN-28167)."""
+
+    free_floor_gb: float = Field(gt=0)
+    #: Places taken off the cap in one step, and the cap a step never goes below.
+    cap_step: int = Field(gt=0, strict=True)
+    cap_minimum: int = Field(ge=0, strict=True)
+    #: The least time between two steps, so that the last one has time to free space.
+    step_minutes: int = Field(gt=0, strict=True)
+
+
+class ModelVolumeFloorOverride(_Frozen):
+    """The store's values over the contract's floor; a field left out keeps the contract's."""
+
+    free_floor_gb: float | None = Field(default=None, gt=0)
+    cap_step: int | None = Field(default=None, gt=0, strict=True)
+    cap_minimum: int | None = Field(default=None, ge=0, strict=True)
+    step_minutes: int | None = Field(default=None, gt=0, strict=True)
+
+
 class ModelLabDiskWatermarkOverlay(_Frozen):
     hosts: tuple[ModelWatermarkHost, ...] = Field(min_length=1)
     #: Absent: the node only writes the reading file, as before OMN-23865.
     reading: ModelHostDiskReadingSettings | None = None
+    #: Absent: the contract's floor.
+    volume_floor: ModelVolumeFloorOverride | None = None
 
 
 class ModelLabDiskWatermarkSchedule(_Frozen):
@@ -169,8 +186,9 @@ class ModelVolumeReading(_Frozen):
     total_bytes: int
     free_bytes: int
     used_percent: float
-    warn_percent: int
-    page_percent: int
+    #: The stored row's old marks, written through for a serve process that still runs the earlier code.
+    warn_percent: int | None = None
+    page_percent: int | None = None
     level: Level
 
 
@@ -210,7 +228,7 @@ class ModelDiskAlarmDeclaration(_Frozen):
 
     #: The growth of a volume is read against a reading at least this old, so one busy hour is not a trend.
     min_span_minutes: int = Field(gt=0)
-    #: A volume that reaches its page mark within these hours at that growth alarms before it is full.
+    #: A volume that falls to its free space floor within these hours at that growth alarms before it gets there.
     horizon_hours: float = Field(gt=0)
     #: A fault that clears and returns within these hours writes no second row.
     quiet_hours: float = Field(gt=0)
@@ -281,6 +299,11 @@ class ModelLabDiskWatermarkGrowthReading(ModelLabDiskWatermarkReading):
     The growth is a result of the run and never part of the ``host-disk-read`` event, so it sits beside the contract's
     output model and leaves that model, which the bus-model seam check pairs with the event's consumer, unchanged.
     """
+
+    #: The stored free space floor the volumes were judged against, in GiB; None in a reading written before it.
+    free_floor_gb: float | None = None
+    #: The volume floor the system drive was judged against, in GiB.
+    system_free_floor_gb: float | None = None
 
     growth: tuple[ModelVolumeGrowth, ...] = ()
     growth_paged: bool = False

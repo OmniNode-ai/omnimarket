@@ -65,7 +65,8 @@ class _Reading(BaseModel):
 class ModelHostVolumeAlarm(_Reading):
     path: NonEmptyStr
     used_percent: float
-    page_percent: int
+    #: An old mark that a stored volume row may no longer carry; nothing here judges it (OMN-28167).
+    page_percent: int | None = None
 
 
 class ModelHostDiskAlarm(_Reading):

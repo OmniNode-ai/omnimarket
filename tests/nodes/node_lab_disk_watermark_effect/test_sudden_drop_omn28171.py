@@ -53,6 +53,8 @@ pytestmark = pytest.mark.unit
 
 START = datetime(2026, 12, 21, 11, 0, 0, tzinfo=UTC)
 GIB = 1024**3
+#: These volumes are 1000 GiB, so the floor stands where 85 percent used stood.
+STORED_FLOOR_GB = 150.0
 MIB = 1024**2
 _ADDED = ("lab_database", "temp", "user_cache")
 

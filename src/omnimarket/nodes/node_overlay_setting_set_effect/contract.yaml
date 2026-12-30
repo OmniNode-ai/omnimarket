@@ -130,6 +130,15 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_function_generation_open_runs_overlay:ModelFunctionGenerationOpenRunsOverlay"
     first_document: {}
     whole_document: true
+  # OMN-28167: the free space the volume a lab test unit writes to must keep, in GiB, by host. It never judges the host's
+  # system drive. The serve unit installer and the disk watermark read it; with no value for a host both refuse it by name.
+  # No file and no code holds this floor.
+  - overlay_id: lab_volume_floors
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.models.model_volume_floor:ModelVolumeFloorsOverlay"
+    first_document: {}
   # OMN-28167: the power limit of each GPU of a lab host, by host and card name. The net unit installer writes it into the
   # boot unit that applies the limits; no file of record holds it.
   - overlay_id: gpu_power_limits
@@ -1249,6 +1258,12 @@ settable_settings:
     loader_asserted: false
     key: hosts.{name}.volumes
     path: hosts/[name={name}]/volumes
+    document_model: "omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark:ModelLabDiskWatermarkOverlay"
+  # OMN-28167: the free floor of every declared volume and the cap step taken while one is under it, over the node contract's values.
+  - overlay_id: node_lab_disk_watermark_effect
+    loader_asserted: false
+    key: volume_floor
+    path: volume_floor
     document_model: "omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark:ModelLabDiskWatermarkOverlay"
   # OMN-19998: the lab hosts that take the systemd-resolved fallback DNS drop-in (the net unit installer's ``resolved-dropin`` kind)
   # and the resolvers each lists. A host named here is declared state; a host not named takes none. The row holds no secret.

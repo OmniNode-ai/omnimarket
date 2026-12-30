@@ -12,6 +12,7 @@ from pathlib import Path
 
 import yaml
 
+from omnimarket.models.model_volume_floor import ModelVolumeFloorsOverlay
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
     HandlerLabDiskWatermark,
     Usage,
@@ -166,4 +167,9 @@ def handler(
         ),
         publisher=publisher,
         new_id=lambda: "corr-1",
+        # A test names its own floor and environment: never the real store or ledger route (OMN-28167).
+        floors=lambda: ModelVolumeFloorsOverlay.model_validate(
+            {"hosts": [{"name": "pool-a", "free_floor_gb": 10}]}
+        ),
+        environ={},
     )

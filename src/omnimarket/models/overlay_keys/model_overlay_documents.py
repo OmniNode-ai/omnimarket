@@ -232,7 +232,7 @@ class ModelLabHostRow(_ModelOverlayBase):
     ) = None
     # Where a lane's temp directory (``TMPDIR``) and its tool caches (``XDG_CACHE_HOME``, with ``UV_CACHE_DIR`` under it)
     # sit, on the host's data drive (OMN-26371): an absolute directory, never the filesystem root. The serve unit installer
-    # writes them into the serve environment and refuses one on a volume above the work-root bar.
+    # writes them into the serve environment and refuses one on a volume below the host's free space floor.
     lab_tmp_root: (
         Annotated[str, StringConstraints(pattern=r"^/[A-Za-z0-9_./+-]+$")] | None
     ) = None

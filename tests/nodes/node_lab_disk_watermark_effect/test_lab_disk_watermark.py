@@ -49,7 +49,7 @@ def _overlay(tmp_path: Path) -> Path:
                         "reading_file": "$HOME/state/pool-a.json",
                         "admission_floor_gb": 5,
                         "volumes": [
-                            {"path": "/", "warn_percent": 80, "page_percent": 90}
+                            {"path": "/data", "warn_percent": 80, "page_percent": 90}
                         ],
                     }
                 ]
@@ -77,11 +77,9 @@ def _request(tmp_path: Path) -> ModelLabDiskWatermarkRequest:
 
 @pytest.mark.parametrize(
     ("used", "level"),
-    [(50, "ok"), (80, "warn"), (89, "warn"), (90, "page"), (96, "page")],
+    [(50, "ok"), (85, "ok"), (89, "ok"), (90, "page"), (96, "page")],
 )
-def test_levels_follow_the_declared_marks(
-    tmp_path: Path, used: int, level: str
-) -> None:
+def test_levels_follow_the_stored_floor(tmp_path: Path, used: int, level: str) -> None:
     reading = _handler(tmp_path, used).handle(_request(tmp_path))
     assert reading.level == level
     assert reading.paged is (level == "page")
@@ -134,7 +132,9 @@ def test_error_chain_a_page_exits_two_with_a_page_line(
     )
     captured = capsys.readouterr()
     assert code == 2
-    assert captured.err.startswith("PAGE pool-a: / 96.0% used")
+    assert captured.err.startswith(
+        f"PAGE pool-a: /data {4 * GIB} bytes free, below the 10.5 GiB free space floor"
+    )
     assert json.loads(captured.out)["paged"] is True
 
 
