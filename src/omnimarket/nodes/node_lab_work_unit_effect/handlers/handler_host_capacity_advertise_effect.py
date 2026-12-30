@@ -177,7 +177,7 @@ class HandlerHostCapacityAdvertiseEffect:
         registry_root: Callable[[], Path | None] = default_registry_root,
         work_root: Callable[[], Path | None] = _served_work_root,
         device_of: Callable[[Path], int | None] = _device_of,
-        proc_root: Path = Path("/proc"),
+        proc_root: Path | None = None,
     ) -> None:
         self._reader = reader or LocalHostReader()
         self._now = now
@@ -188,7 +188,8 @@ class HandlerHostCapacityAdvertiseEffect:
         # Where this process's units run (OMN-28167); a process that runs none never says a marked volume is clear of them.
         self._work_root = work_root
         self._device_of = device_of
-        self._proc_root = proc_root
+        # The process table is this host's own: read when the reading is too, or when a table is named.
+        self._proc_root = proc_root or (Path("/proc") if reader is None else None)
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -250,6 +251,8 @@ class HandlerHostCapacityAdvertiseEffect:
         Only ``stat`` is read: unlike ``cmdline`` it does not wait on a stuck task's memory lock. A host with no
         process table, such as macOS, reads none.
         """
+        if self._proc_root is None:
+            return None
         try:
             pids = [name for name in os.listdir(self._proc_root) if name.isdecimal()]
         except OSError:

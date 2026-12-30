@@ -334,6 +334,21 @@ def test_a_process_table_that_cannot_be_read_advertises_no_count(
     assert _count(tmp_path / root, tmp_path) == []
 
 
+@pytest.mark.parametrize("own_reader", [True, False])
+def test_a_handed_in_reading_is_not_mixed_with_this_hosts_count(
+    own_reader: bool, tmp_path: Path
+) -> None:
+    """A reader handed in states the host's whole reading; the handler's own reader reads this host's tasks too."""
+    ad = HandlerHostCapacityAdvertiseEffect(
+        None if own_reader else LocalHostReader(),
+        run_root=lambda: tmp_path / "runs",
+        registry_root=lambda: None,
+        watermark=lambda _: (),
+    ).handle(ModelHostCapacityProbeRequest(host_name="probe"))
+    counted = any(tool.startswith(DISK_WAIT_TOOL_PREFIX) for tool in ad.tools)
+    assert counted is (own_reader and Path("/proc/self/task").is_dir())
+
+
 def test_the_writer_takes_the_pile_limits_in_their_own_record_only() -> None:
     assert ModelPileBarsDocument.model_validate({"pile": PILE}).pile.max_load_per_core
     with pytest.raises(ValueError, match="max_disk_wait_tasks"):
