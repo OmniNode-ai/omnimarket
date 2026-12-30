@@ -352,6 +352,18 @@ def test_an_answer_with_no_guard_line_is_judged_as_before(
     assert (verdict.action, verdict.counted) == (action, True)
 
 
+def test_a_no_place_answer_read_from_the_words_alone_puts_the_line_back() -> None:
+    verdict = judge(
+        "fix a", "-", 1, "status=no-host exit=75", attempts=40, max_attempts=3
+    )
+
+    assert (verdict.action, verdict.counted, verdict.stops_run) == (
+        "release",
+        False,
+        True,
+    )
+
+
 def test_the_launch_step_leaves_a_guard_refused_line_waiting(tmp_path: Path) -> None:
     lab = _Lab(tmp_path)
     lab.send(lab.plan("run-1"), (76, GUARD_LINE))
