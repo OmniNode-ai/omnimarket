@@ -198,6 +198,20 @@ def test_a_second_refusal_keeps_the_first_date() -> None:
     assert after["created_at"] == first["created_at"]
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "late",
+    [_refusal(), _canonical(at=REFUSED_AT, refused=True)],
+    ids=["skill_refusal", "canonical_refusal"],
+)
+def test_a_skipped_refusal_reports_no_row_written(late: dict[str, object]) -> None:
+    db = InmemoryDatabaseAdapter()
+    seed_tenant_registry(db)
+    handler = HandlerProjectionDelegation()
+    assert handler.handle({**_answered(), "_db": db})["rows_upserted"] == 1
+    assert handler.handle({**late, "_db": db})["rows_upserted"] == 0
+
+
 def _runner(
     stored: list[dict[str, Any]],
 ) -> tuple[DelegationProjectionRunner, list[str]]:
