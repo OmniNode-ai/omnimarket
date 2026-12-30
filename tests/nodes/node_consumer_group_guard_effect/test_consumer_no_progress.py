@@ -84,6 +84,10 @@ class Broker:
         self.unreadable: set[str] = set()
         #: Further partitions of a group: partition number to (committed, end).
         self.extra: dict[str, dict[int, tuple[int, int]]] = {}
+        #: Groups still listed whose committed offsets were all deleted.
+        self.no_offsets: set[str] = set()
+        #: Watched groups whose watched topic is gone while they hold another.
+        self.other_topic: set[str] = set()
         self.down = False
 
     def delete(self, group: str) -> None:
@@ -116,12 +120,15 @@ class Broker:
                     for number, (committed, end) in (
                         {0: self.groups[g], **self.extra.get(g, {})}.items()
                     )
+                    if g not in self.no_offsets
                 )
             )
             for g in groups
         }
 
     def topic(self, group: str) -> str:
+        if group in self.other_topic:
+            return TOPIC
         for watched in POLICY["watched"]:
             if watched["consumer_group"] == group:
                 return str(watched["topic"])
@@ -620,6 +627,99 @@ def test_lag_back_at_its_bound_is_recovered(tmp_path: Path) -> None:
     assert real.recoveries() == [f"Recovered: consumer groups moving again: {subject}"]
 
 
+# --- a partition that is gone ends its alarm (OMN-24939) ---------------------------------------------------------
+
+
+def test_a_stall_after_the_stood_partition_is_gone_is_posted(tmp_path: Path) -> None:
+    real = Real(tmp_path)
+    real.broker.set("g.one", 100, 100)
+    real.broker.extra["g.one"] = {1: (7, 100)}
+    real.tick(0, 5)
+    assert len(real.posts()) == 1
+    real.broker.extra.clear()
+    real.tick(10)
+    real.broker.set("g.one", 100, 200)
+    real.tick(15, 20)
+    assert len(real.posts()) == 2
+    assert "g.one" in real.posts()[-1]
+    assert real.recoveries() == []
+
+
+def test_a_gone_partition_does_not_hold_back_another_groups_recovery(
+    tmp_path: Path,
+) -> None:
+    real = Real(tmp_path)
+    real.broker.set("g.gone", 100, 100)
+    real.broker.extra["g.gone"] = {1: (7, 100)}
+    real.broker.set("g.moved", 5, 100)
+    real.tick(0, 5)
+    real.broker.extra.clear()
+    real.broker.set("g.moved", 60, 100)
+    real.tick(10)
+    assert real.recoveries() == ["Recovered: consumer groups moving again: g.moved"]
+
+
+def test_a_group_with_every_offset_deleted_ends_without_a_recovery(
+    tmp_path: Path,
+) -> None:
+    real = _stalled(tmp_path, "g.one")
+    real.broker.no_offsets.add("g.one")
+    real.tick(10)
+    assert real.recoveries() == []
+    real.broker.no_offsets.clear()
+    real.tick(15, 20)
+    assert len(real.posts()) == 2
+
+
+def test_the_partition_that_still_stands_keeps_the_alarm_of_a_gone_one(
+    tmp_path: Path,
+) -> None:
+    real = Real(tmp_path)
+    real.broker.set("g.one", 5, 100)
+    real.broker.extra["g.one"] = {1: (7, 100)}
+    real.tick(0, 5)
+    real.broker.extra.clear()
+    real.tick(16)
+    assert real.recoveries() == []
+    real.broker.set("g.one", 100, 100)
+    real.tick(21)
+    assert real.recoveries() == ["Recovered: consumer groups moving again: g.one"]
+
+
+def test_a_gone_partition_and_a_moved_one_are_a_recovery(tmp_path: Path) -> None:
+    real = Real(tmp_path)
+    real.broker.set("g.one", 5, 100)
+    real.broker.extra["g.one"] = {1: (7, 100)}
+    real.tick(0, 5)
+    real.broker.extra.clear()
+    real.broker.set("g.one", 100, 100)
+    real.tick(10)
+    assert real.recoveries() == ["Recovered: consumer groups moving again: g.one"]
+
+
+@pytest.mark.parametrize("how", ["deleted", "no_offsets", "other_topic"])
+def test_lag_alarm_of_a_gone_group_ends_and_a_later_lag_is_posted(
+    tmp_path: Path, how: str
+) -> None:
+    group, _, bound = _watched()
+    real = _lagging(tmp_path)
+    if how == "deleted":
+        real.broker.delete(group)
+    elif how == "no_offsets":
+        real.broker.no_offsets.add(group)
+    else:
+        real.broker.other_topic.add(group)
+        real.broker.set(group, 100, 100)
+    real.tick(35)
+    assert real.recoveries() == []
+    real.broker.no_offsets.clear()
+    real.broker.other_topic.clear()
+    for index in range(7):
+        real.broker.set(group, index * 10, index * 10 + bound + 1000)
+        real.tick(40 + index * 5)
+    assert len(real.posts()) == 2
+
+
 # --- the planted faults that no test caught ----------------------------------------------------------------------
 
 
@@ -741,6 +841,25 @@ def test_the_broker_reader_reads_committed_and_latest_end_offsets(
         (p.topic, p.partition, p.committed_offset, p.end_offset)
         for p in found.partitions
     ] == [("t", 0, 5, 100)]
+
+
+def test_a_partition_offset_read_in_error_leaves_the_group_unread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Erroring(_Admin):
+        def list_consumer_group_offsets(
+            self, requests: list[object], request_timeout: float | None = None
+        ) -> dict[str, _Answer]:
+            failed = SimpleNamespace(
+                topic="t", partition=1, offset=-1001, error="not available"
+            )
+            found = [TopicPartition("t", 0, 5), failed]
+            return {
+                requests[0].group_id: _Answer(SimpleNamespace(topic_partitions=found))
+            }
+
+    monkeypatch.setattr("confluent_kafka.admin.AdminClient", Erroring)
+    assert guard.read_group_offsets({}, ["g.read"]) == {"g.read": None}
 
 
 def test_no_progress_alarm_source_declares_its_severity() -> None:

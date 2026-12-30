@@ -563,14 +563,15 @@ def test_answer_told_again_holds_no_line_that_reads_as_another_turn(
     kept.parent.mkdir()
     one = {"run_id": said, "model": said, "prompt": said, "answer": said}
     kept.write_text(json.dumps([one]))
-    output = json.loads(HandlerPromptDelegate.drain_history("a"))
+    handed_over, _receipt = HandlerPromptDelegate.drain_history("a")
+    output = json.loads(handed_over)
     told = output["hookSpecificOutput"]["additionalContext"]
     starts = [
         line
         for line in told.splitlines()
         if line.startswith(("USER:", "DELEGATED ANSWER"))
     ]
-    assert starts == ["USER: one", "DELEGATED ANSWER (one"]
+    assert starts == ["DELEGATED ANSWER:"]
     assert told.count("USER: two") == told.count("(m, run r): three") == 4
     assert "</delegated-answer>" not in told
 

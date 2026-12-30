@@ -1,0 +1,118 @@
+{
+  "golden_compute_protocol_writes_frame": {
+    "files": {
+      "node_sample_node/__init__.py": "725d25538b6dc41161e87f46a960b9f0364196a29f9393604265ce76cbc9174b",
+      "node_sample_node/handlers/__init__.py": "d1eeb81c0c50988a8d806b5792129e43d21977667737b09c8b8c2ca5dc8f42e7",
+      "node_sample_node/handlers/handler_sample_node.py": "c7c1bf366e6ca1297101ef7b2dca4e8e9a601bafe182cdcfbb2536c5b0736021",
+      "node_sample_node/models/__init__.py": "fdc6432ff714c8de3ddccd76ab337600365b8721041666fec9a5d4e9e3c32850",
+      "node_sample_node/models/model_sample_node.py": "60a2738313d5e5d305ab76450b4897a586e9daa2288ce8ca73b261b01c48eaad"
+    },
+    "complete_files": {},
+    "refusals": [],
+    "digest": "d724e41395bbde230e2d7bb70a99dc9b893d6a0008c88307a0c4eff38bf0b211"
+  },
+  "error_protocol_name_not_in_source_is_refused": {
+    "files": {},
+    "complete_files": {},
+    "refusals": [
+      "one protocol per node"
+    ],
+    "digest": "3b39b05051d9ac67fefda91d0f51f0d7977f9a1901ead3e7c4d24f466601e6dd"
+  },
+  "versions_row_delivery": {
+    "files": {
+      "node_versions_row_delivery_compute/__init__.py": "00963ba746b89f3c046a2b6ff583d6eae86ebca2363de11d426767d8ac6e4af3",
+      "node_versions_row_delivery_compute/handlers/__init__.py": "505395a166967d651249bfa9e797108fbcab5ae8b33655216faa3eb9f7a7057f",
+      "node_versions_row_delivery_compute/handlers/handler_versions_row_delivery_compute.py": "1fe4486f33a6e930c1c4824e5af1f93f8d8655155c9482abc97d6fb1a2017818",
+      "node_versions_row_delivery_compute/models/__init__.py": "fdc6432ff714c8de3ddccd76ab337600365b8721041666fec9a5d4e9e3c32850",
+      "node_versions_row_delivery_compute/models/model_versions_row_delivery_compute.py": "a0c7aee673836d3967237743f22983c4cedf7c6f0ff3c6a1ad5e4108c0ea45cc"
+    },
+    "complete_files": {},
+    "refusals": [],
+    "digest": "07b3adb1784278893482ec70f7f7dc346dfc6fcdf94d6fab10c264d2a316e6a5"
+  },
+  "locker": {
+    "files": {
+      "node_locker_price/__init__.py": "86b61b2adb219db2ddb41c479fc82515e1637fdc84d01bac319066453e126a71",
+      "node_locker_price/handlers/__init__.py": "6421f0babefc9a05d28b5aad54f5e9d950d317b4d73abd44c319a02712d1390e",
+      "node_locker_price/handlers/handler_locker_price.py": "048e25c8b254e793765478bc068a8409cdda1ed615ee34c489adeb74c4980fba",
+      "node_locker_price/models/__init__.py": "fdc6432ff714c8de3ddccd76ab337600365b8721041666fec9a5d4e9e3c32850",
+      "node_locker_price/models/model_locker_price.py": "3a8784293d41ca2698ce03ce77dd2c11420c3c331e640d1ef3d917809ff9a438"
+    },
+    "complete_files": {},
+    "refusals": [],
+    "digest": "6d5309d9cc2fedb1037aad41286a3b197b41eacfe125f2d898eb3124bf0a229b"
+  },
+  "locker_with_bodies": {
+    "files": {
+      "node_locker_price/__init__.py": "86b61b2adb219db2ddb41c479fc82515e1637fdc84d01bac319066453e126a71",
+      "node_locker_price/handlers/__init__.py": "6421f0babefc9a05d28b5aad54f5e9d950d317b4d73abd44c319a02712d1390e",
+      "node_locker_price/handlers/handler_locker_price.py": "048e25c8b254e793765478bc068a8409cdda1ed615ee34c489adeb74c4980fba",
+      "node_locker_price/models/__init__.py": "fdc6432ff714c8de3ddccd76ab337600365b8721041666fec9a5d4e9e3c32850",
+      "node_locker_price/models/model_locker_price.py": "3a8784293d41ca2698ce03ce77dd2c11420c3c331e640d1ef3d917809ff9a438"
+    },
+    "complete_files": {
+      "node_locker_price/__init__.py": "86b61b2adb219db2ddb41c479fc82515e1637fdc84d01bac319066453e126a71",
+      "node_locker_price/handlers/__init__.py": "6421f0babefc9a05d28b5aad54f5e9d950d317b4d73abd44c319a02712d1390e",
+      "node_locker_price/handlers/handler_locker_price.py": "c0309f189c406b7eeb8de39160b49751762658f29f49e5718ee14835455ea334",
+      "node_locker_price/models/__init__.py": "fdc6432ff714c8de3ddccd76ab337600365b8721041666fec9a5d4e9e3c32850",
+      "node_locker_price/models/model_locker_price.py": "3a8784293d41ca2698ce03ce77dd2c11420c3c331e640d1ef3d917809ff9a438"
+    },
+    "refusals": [],
+    "digest": "4f8be56b31d5ccd6270a3baed093a6b6cd6564040c7935d3f554493421c30872"
+  },
+  "tray": {
+    "files": {
+      "node_tray_sales/__init__.py": "accdabfaecee2be88782d54e3ba3a2eadd0868d130d42d94aaaee9d00a433108",
+      "node_tray_sales/handlers/__init__.py": "3404eb3fb42266185ca1b39d330e905c066e20d1950371ed2601efd91b351b41",
+      "node_tray_sales/handlers/handler_tray_sales.py": "9045461884f5a2aad0378327e72d45776fb024703bb0c1e4a3e9c4a9419d070c",
+      "node_tray_sales/models/__init__.py": "fdc6432ff714c8de3ddccd76ab337600365b8721041666fec9a5d4e9e3c32850",
+      "node_tray_sales/models/model_tray_sales.py": "7f43e09d95fcec4a6d8b2d5d526d4cf77b34b791319cc9e509ee8603bd032b5c"
+    },
+    "complete_files": {},
+    "refusals": [],
+    "digest": "2668eca3dab861c21653f1fa67ec9b81d46ed706a80743000d24b9da82553c80"
+  },
+  "tray_with_bodies": {
+    "files": {
+      "node_tray_sales/__init__.py": "accdabfaecee2be88782d54e3ba3a2eadd0868d130d42d94aaaee9d00a433108",
+      "node_tray_sales/handlers/__init__.py": "3404eb3fb42266185ca1b39d330e905c066e20d1950371ed2601efd91b351b41",
+      "node_tray_sales/handlers/handler_tray_sales.py": "9045461884f5a2aad0378327e72d45776fb024703bb0c1e4a3e9c4a9419d070c",
+      "node_tray_sales/models/__init__.py": "fdc6432ff714c8de3ddccd76ab337600365b8721041666fec9a5d4e9e3c32850",
+      "node_tray_sales/models/model_tray_sales.py": "7f43e09d95fcec4a6d8b2d5d526d4cf77b34b791319cc9e509ee8603bd032b5c"
+    },
+    "complete_files": {
+      "node_tray_sales/__init__.py": "accdabfaecee2be88782d54e3ba3a2eadd0868d130d42d94aaaee9d00a433108",
+      "node_tray_sales/handlers/__init__.py": "3404eb3fb42266185ca1b39d330e905c066e20d1950371ed2601efd91b351b41",
+      "node_tray_sales/handlers/handler_tray_sales.py": "0f73aebea99f5909e637b6d93fb9c31fe33664428879b924f9634e7f544dbf66",
+      "node_tray_sales/models/__init__.py": "fdc6432ff714c8de3ddccd76ab337600365b8721041666fec9a5d4e9e3c32850",
+      "node_tray_sales/models/model_tray_sales.py": "7f43e09d95fcec4a6d8b2d5d526d4cf77b34b791319cc9e509ee8603bd032b5c"
+    },
+    "refusals": [],
+    "digest": "50205df3f9e1028b311b665e249a14c85cd9af67fe601ea36258ecdea2197aed"
+  },
+  "kept_frame_request": {
+    "files": {
+      "node_projection_request_noop_compute/__init__.py": "352e3fe335f59eae4d644137ff64435aa2844c98e361938b8b741cb3c664f5d4",
+      "node_projection_request_noop_compute/handlers/__init__.py": "85f7f6c4d7150f97bfae1cc60b3efdc13cc257826933840e9921b08eefb42ecf",
+      "node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py": "422b4c44d82372642f701673fc76c3cbc0fd52712a3d85966ed4e2d7b74c5194",
+      "node_projection_request_noop_compute/models/__init__.py": "fdc6432ff714c8de3ddccd76ab337600365b8721041666fec9a5d4e9e3c32850",
+      "node_projection_request_noop_compute/models/model_projection_request_noop_compute.py": "feb452dcfd72c52f7bbef7928b064425eff39e978ceed64b8718565561afbd50"
+    },
+    "complete_files": {},
+    "refusals": [],
+    "digest": "dc65a356a3f4e4d3f0487d85ef2757ced2329b8f3749ba20b5717878619b72c7"
+  },
+  "kept_fallback_frame_request": {
+    "files": {
+      "node_request_noop_fallback/__init__.py": "11424352bb7281aba6678f0d751a3d098f61728f0c4ebe8a4077c8e2f8a659c0",
+      "node_request_noop_fallback/handlers/__init__.py": "f691c108551644d695d2016d00082c5637e41c9e8dd88b9bf83e82fa624cace3",
+      "node_request_noop_fallback/handlers/handler_request_noop_fallback.py": "8f9eae34cd3753d408024a52c0ad7b7ed06fcf0f3fd328ece0b0ca5f826848bc",
+      "node_request_noop_fallback/models/__init__.py": "fdc6432ff714c8de3ddccd76ab337600365b8721041666fec9a5d4e9e3c32850",
+      "node_request_noop_fallback/models/model_request_noop_fallback.py": "5b81c866a396c7d73fbf16fe41a01903032fa86013c474a90e4f58a52263c424"
+    },
+    "complete_files": {},
+    "refusals": [],
+    "digest": "dcfa552e2ef8b96619dde76601f5272fd6b1ebdbe5d4a2d45f164acee7274437"
+  }
+}

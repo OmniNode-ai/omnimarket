@@ -1,0 +1,30 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 52 and seed -5817350300315077214 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
+Parsing file <work>/PlacerQueueGrant.tla
+Parsing file /tmp/Integers.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/Naturals.tla
+Parsing file <work>/PlacerGrant.tla
+Parsing file /tmp/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module PlacerGrant
+Semantic processing of module PlacerQueueGrant
+Starting... (2026-12-28 13:24:01)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-28 13:24:02.
+Progress(9) at 2026-12-28 13:24:05: 5,402 states generated (5,402 s/min), 1,645 distinct states found (1,645 ds/min), 908 states left on queue.
+Progress(21) at 2026-12-28 13:25:05: 4,195,081 states generated (4,189,679 s/min), 656,220 distinct states found (654,575 ds/min), 145,997 states left on queue.
+Progress(24) at 2026-12-28 13:26:05: 8,052,587 states generated (3,857,506 s/min), 1,141,608 distinct states found (485,388 ds/min), 163,975 states left on queue.
+Progress(27) at 2026-12-28 13:27:05: 11,789,055 states generated (3,736,468 s/min), 1,553,815 distinct states found (412,207 ds/min), 109,872 states left on queue.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.2E-6
+  based on the actual fingerprints:  val = 2.4E-7
+14200487 states generated, 1763962 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 36.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 9 and the 95th percentile is 3).
+Finished in 03min 52s at (2026-12-28 13:27:52)

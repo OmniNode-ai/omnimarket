@@ -114,9 +114,12 @@ broker_acl_grants:
 # The lab dev roll alarms whose owner node_alarm_owner_responder_compute answers (OMN-28302): each episode names
 # that lane in its alarm and writes one MSG row to it, with no owner route needed in the overlay. The two bounds
 # are the responder's policy. The repeat interval is the overlay's repeat_interval_minutes.
+# A once_per_window condition gets its owner row once the episode is older than owner_required_after_hours, on any
+# ALARM tick (also when the post is suppressed or refused), and no second one inside redispatch_after_hours.
 config:
   responder_owners:
-    conditions: [onex_dev_image_stale]
+    conditions: [onex_dev_image_stale, clone_local_work_refused]
+    once_per_window: [clone_local_work_refused]
     owner_required_after_hours: 1
     redispatch_after_hours: 24
 
