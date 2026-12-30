@@ -98,12 +98,18 @@ def _program(path: Path, body: str) -> None:
 
 
 #: The facts keys the retired script never read: the register keys are new (OMN-24478)
-#: and are not in the recording, so every parity comparison ignores them.
-_SCRIPT_ONLY_KEYS = ("ruling_register", "ruling_register_unread")
+#: and are not in the recording, so every parity comparison ignores them. The declared-people
+#: keys are new too, and depend on the roster the host declares.
+_SCRIPT_ONLY_KEYS = (
+    "ruling_register",
+    "ruling_register_unread",
+    "our_person_logins",
+    "our_person_logins_error",
+)
 
 
 def script_facts(result: ModelThroughputTickFactsResult) -> dict[str, Any]:
-    """The recorded facts: the result's facts without the two new register keys."""
+    """The recorded facts: the result's facts without the keys the script never read."""
     facts = result.facts.model_dump(exclude_unset=True)
     for key in _SCRIPT_ONLY_KEYS:
         facts.pop(key, None)

@@ -553,3 +553,238 @@ async def test_error_chain_over_the_bus_fails_without_a_result(tmp_path: Path) -
     )
     assert await refused.run_async() is EnumWorkflowResult.FAILED
     assert refused.handler_result is None
+
+
+ACCOUNT_NOTE = (
+    "NOTE floors do not count changes of accounts that are not declared ours: "
+)
+
+
+def _open_people(*authors: str, repo: str = "r/a") -> dict[str, Any]:
+    return {
+        f"{repo}p{i}": {
+            "cls": "ready",
+            "facts": {
+                "repo": repo,
+                "state": "OPEN",
+                "author": author,
+                "author_is_bot": False,
+            },
+        }
+        for i, author in enumerate(authors)
+    }
+
+
+def _waiting_floor(lines: list[str], count: int) -> bool:
+    return any(
+        line.startswith("MISSING floor:r/a") and f"with {count} PRs waiting" in line
+        for line in lines
+    )
+
+
+def test_floor_leaves_out_a_change_of_an_outside_account() -> None:
+    """The watcher does not flag every outside account as a bot."""
+    prs = _open_people("vendor-ci")
+    lines = _floor_lines(
+        prs, land_like_operator=["vendor-ci"], our_person_logins=["teammate"]
+    )
+    assert lines == [ACCOUNT_NOTE + "r/a 1 (vendor-ci)"]
+
+
+def test_floor_counts_the_operator_and_each_declared_person() -> None:
+    operator = HEALTHY_WATCHER["operator"]
+    prs = _open_people(operator, "Team-Mate", "vendor-ci", "vendor-ci")
+    lines = _floor_lines(
+        prs,
+        land_like_operator=["team-mate", "vendor-ci"],
+        our_person_logins=["team-mate"],
+    )
+    assert _waiting_floor(lines, 2)
+    assert ACCOUNT_NOTE + "r/a 2 (vendor-ci)" in lines
+
+
+@pytest.mark.parametrize("declared", [None, [], ["", " "]])
+def test_floor_counts_every_person_when_no_account_is_declared(
+    declared: list[str] | None,
+) -> None:
+    extra = {} if declared is None else {"our_person_logins": declared}
+    lines = _floor_lines(
+        _open_people("vendor-ci"), land_like_operator=["vendor-ci"], **extra
+    )
+    assert _waiting_floor(lines, 1)
+    assert not [line for line in lines if line.startswith(ACCOUNT_NOTE)]
+
+
+def test_floor_says_why_every_person_is_counted() -> None:
+    lines = _floor_lines(
+        _open_people("vendor-ci"),
+        land_like_operator=["vendor-ci"],
+        our_person_logins_error="no login is declared",
+    )
+    assert _waiting_floor(lines, 1)
+    assert "NOTE floors count every person's change: no login is declared" in lines
+
+
+def test_floor_keeps_a_change_with_no_author_as_report_only() -> None:
+    lines = _floor_lines(_open_people(""), our_person_logins=["teammate"])
+    assert lines == [
+        "NOTE floors do not count report-only authors' PRs (landing policy): r/a 1"
+    ]
+
+
+def test_floor_judges_a_bot_by_the_bot_list_only() -> None:
+    lines = _floor_lines(
+        _open_bots("our-bot[bot]"),
+        our_bot_logins=["our-bot"],
+        our_person_logins=["teammate"],
+    )
+    assert _waiting_floor(lines, 1)
+
+
+def _people_facts(
+    prs: dict[str, Any], team: list[str], writers: list[str] | None = None
+) -> dict[str, Any]:
+    source = ScriptedTickFactsSource(
+        files={
+            "/w/state.json": json.dumps({**HEALTHY_WATCHER, "prs": prs}),
+            "/f.json": '{"default_per_hour": 1, "per_repo": {"r": 3}}',
+        },
+        programs={"launchctl": "unused"},
+    )
+    handler = HandlerThroughputTickFacts(
+        source,
+        write_logins=lambda: frozenset(writers or []),
+        collaborator_logins=lambda: frozenset(team),
+    )
+    result = handler.handle(
+        ModelThroughputTickFactsRequest(
+            now="2026-11-14T05:00:00Z",
+            landing_state_dir="/l",
+            watcher_state_path="/w/state.json",
+            floors_path="/f.json",
+            state_dir="/s",
+            open_basis="b",
+        )
+    )
+    return dict(result.facts.model_dump(exclude_unset=True))
+
+
+def test_floor_facts_name_the_declared_people_and_the_floor_uses_them() -> None:
+    prs = _open_people("Team-Mate", "writer-person", "vendor-ci")
+    facts = _people_facts(prs, ["Team-Mate", " "], ["Writer-Person"])
+    assert facts["our_person_logins"] == ["team-mate", "writer-person"]
+    assert "our_person_logins_error" not in facts
+    lines = _floor_lines(
+        prs,
+        land_like_operator=facts["land_like_operator"],
+        our_person_logins=facts["our_person_logins"],
+    )
+    assert _waiting_floor(lines, 2)
+
+
+def test_floor_facts_say_when_no_person_is_declared() -> None:
+    facts = _people_facts(_open_people("vendor-ci"), [], ["writer-person"])
+    assert "our_person_logins" not in facts
+    assert facts["our_person_logins_error"] == (
+        "the declared collaborator logins are empty or unreadable"
+    )
+
+
+@pytest.mark.parametrize(
+    "prs",
+    [
+        {},
+        _open_people(HEALTHY_WATCHER["operator"]),
+        _open_people(""),
+        _open_bots("vendor-bot[bot]"),
+        {"m": {"facts": {"author": "vendor-ci", "state": "MERGED"}}},
+        {"u": {"facts": None}, "v": {}},
+    ],
+)
+def test_floor_facts_read_no_roster_when_no_other_person_has_an_open_change(
+    prs: dict[str, Any],
+) -> None:
+    facts = _people_facts(prs, [])
+    assert "our_person_logins" not in facts
+    assert "our_person_logins_error" not in facts
+
+
+@pytest.mark.parametrize(
+    ("text", "logins"),
+    [
+        ("collaborator_logins: [Team-Mate]\n", ["team-mate"]),
+        ("collaborator_logins: 7\n", None),
+        ("schema_version: 1\n", None),
+    ],
+)
+def test_floor_reads_the_declared_collaborator_roster(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, logins: list[str] | None
+) -> None:
+    folder = tmp_path / "hygiene_collaborator_roster"
+    folder.mkdir(parents=True)
+    (folder / "overlay.yaml").write_text(text, encoding="utf-8")
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
+    facts = _facts(_open_people("vendor-ci"))
+    assert facts.get("our_person_logins") == logins
+
+
+def test_floor_contracts_declare_the_person_logins() -> None:
+    declared = _contract()["inputs"]
+    assert declared["our_person_logins"]["required"] is False
+    assert declared["our_person_logins_error"]["required"] is False
+    request_ = ModelThroughputTickRequest.model_validate(request())
+    assert request_.our_person_logins == []
+    assert request_.our_person_logins_error is None
+
+
+def test_floor_takes_a_login_declared_twice_and_a_very_long_list() -> None:
+    declared = [f"person-{i}" for i in range(20000)] + ["team-mate", "Team-Mate"]
+    lines = _floor_lines(
+        _open_people("team-mate", "vendor-ci"),
+        land_like_operator=["team-mate", "vendor-ci"],
+        our_person_logins=declared,
+    )
+    assert _waiting_floor(lines, 1)
+
+
+def test_floor_refuses_person_logins_that_are_not_a_list() -> None:
+    with pytest.raises(ValidationError):
+        ModelThroughputTickRequest.model_validate(request(our_person_logins="a"))
+
+
+def test_floor_facts_read_the_write_logins_once_for_bots_and_people() -> None:
+    reads: list[str] = []
+
+    def writers() -> frozenset[str]:
+        reads.append("read")
+        return frozenset({"our-bot"})
+
+    source = ScriptedTickFactsSource(
+        files={
+            "/w/state.json": json.dumps(
+                {
+                    **HEALTHY_WATCHER,
+                    "prs": {**_open_bots("our-bot[bot]"), **_open_people("vendor-ci")},
+                }
+            ),
+            "/f.json": '{"default_per_hour": 1, "per_repo": {"r": 3}}',
+        },
+        programs={"launchctl": "unused"},
+    )
+    result = HandlerThroughputTickFacts(
+        source,
+        write_logins=writers,
+        collaborator_logins=lambda: frozenset({"team-mate"}),
+    ).handle(
+        ModelThroughputTickFactsRequest(
+            now="2026-11-14T05:00:00Z",
+            landing_state_dir="/l",
+            watcher_state_path="/w/state.json",
+            floors_path="/f.json",
+            state_dir="/s",
+            open_basis="b",
+        )
+    )
+    assert reads == ["read"]
+    assert result.facts.our_bot_logins == ["our-bot[bot]"]
+    assert result.facts.our_person_logins == ["our-bot", "team-mate"]

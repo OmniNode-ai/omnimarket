@@ -23,6 +23,14 @@ from omnimarket.models.model_throughput_goal_scope import ModelGoalScope
 _TS = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
 
 
+class ModelCollaboratorRoster(BaseModel):
+    """The one key read of the collaborator roster document."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    collaborator_logins: tuple[str, ...] = ()
+
+
 class ModelProcessOutcome(BaseModel):
     """One program's end."""
 
@@ -85,6 +93,8 @@ class ModelThroughputTickFacts(BaseModel):
     policy_load_error: str | None = None
     land_like_operator: list[str] | None = None
     our_bot_logins: list[str] | None = None
+    our_person_logins: list[str] | None = None
+    our_person_logins_error: str | None = None
     open_history: list[dict[str, Any]] | None = None
     repo_status: dict[str, Any] | None = None
     ruling_register: ModelRulingRegisterResult | None = Field(
