@@ -20,6 +20,9 @@ from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
+from omnimarket.nodes.node_lab_fill_temporal_effect import (
+    runtime_lane_queue_fill as fill,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     ModelLaneRows,
@@ -28,6 +31,7 @@ from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_pool_place
     HandlerLabPoolPlace,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_fill_tick import main
+from tests.nodes.node_lab_fill_temporal_effect.complete_reading import reading_of
 from tests.nodes.node_lane_fill_tick_effect.test_lane_fill_tick import (
     T0,
     _Lab,
@@ -190,7 +194,7 @@ def test_a_line_held_for_a_test_place_is_leased_once_one_is_free(
 
 
 def test_a_crashed_test_run_line_is_not_sent_again_while_no_host_admits_a_unit(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The plan step itself puts a crashed lane back on the queue and leases it, so it is judged there too."""
     pool = _Pool(tmp_path, ONE_PLACE)
@@ -198,6 +202,12 @@ def test_a_crashed_test_run_line_is_not_sent_again_while_no_host_admits_a_unit(
     assert pool.sent.count("q-7") == 1
     pool.at = T0 + timedelta(minutes=10)
     pool.crash = ("q-7", T0 + timedelta(minutes=5))
+    # A numbered send is put back only on a complete reading of its lane: here the claim and the crash.
+    monkeypatch.setattr(
+        fill,
+        "stored_reader",
+        lambda _queue: reading_of({"q-7"}, dict([pool.crash])),
+    )
     pool.ads = (_ad("h-a", running=2, at=pool.at), _ad("h-b", running=2, at=pool.at))
     assert pool.run() == 0
     assert pool.sent.count("q-7") == 1
