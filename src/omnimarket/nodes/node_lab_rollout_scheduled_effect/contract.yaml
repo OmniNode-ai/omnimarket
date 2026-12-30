@@ -16,7 +16,7 @@ lifecycle: experimental
 runtime_profiles: [effects]
 
 description: >
-  Rolls the lab Kubernetes namespace to the newest registry tag on the runtime tick: reads tags and workloads through ports, asks the shared rollout decision, applies the one roll, checks sign-in and answer, rolls back on failure and writes one STATUS row (from-tag, to-tag, verdict). A roll that brings new schema steps applies only after the day's database backup is complete and its restore was read back. An unbound port, an unreadable source, a rollback or an alarm is a failed run.
+  Rolls the lab Kubernetes namespace to the newest registry tag on the runtime tick: reads tags and workloads through ports, asks the shared rollout decision, applies the one roll, checks sign-in and answer, rolls back on failure and writes one STATUS row (from-tag, to-tag, verdict). A rollout wait that runs out with no failed runtime is a recorded pause, not a failure: the next run applies the same roll again. A roll that brings new schema steps applies only after the day's database backup is complete and its restore was read back. An unbound port, an unreadable source, a rollback or an alarm is a failed run.
 
 handler:
   module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled
@@ -222,6 +222,24 @@ config:
   # same exit after the change has other words and is rolled back.
   apply_refused_before_change:
     error_pattern: '\bexited 3: .*\berror: .*\bBEFORE the rebuild\b'
+  # OMN-28116 (handler_lab_roll_gate, FileRollPause): a busy host pauses a scheduled roll; only a failed runtime starts the way back. A declared apply that
+  # stops on a rollout wait that ran out (wait_ran_out_pattern), with no step saying it failed (step_failed_pattern), or a
+  # check whose only notes are rollouts that ran out of time (check_wait_note_pattern), is paused when no container has
+  # failed. A container has failed when it waits with one of failed_waiting_reasons, or is not ready after
+  # failed_restart_count restarts. A roll still paused on a later UTC day makes the run a failed one, with no way back.
+  busy_pause:
+    wait_ran_out_pattern: 'timed out waiting for the condition'
+    step_failed_pattern: '\bFATAL\b'
+    check_wait_note_pattern: '\S+ not rolled out'
+    failed_waiting_reasons:
+      - CrashLoopBackOff
+      - ImagePullBackOff
+      - ErrImagePull
+      - InvalidImageName
+      - CreateContainerConfigError
+      - CreateContainerError
+      - RunContainerError
+    failed_restart_count: 3
   # The branch deploy (runtime_lab_branch_deploy, OMN-27589): one omnimarket head built the composed way (the head's own
   # Dockerfile.runtime layered on the newest merge build's runtime image), pushed under <merge tag>-<tag_infix>-<sha10>
   # (a tag the rollout decision never ranks), applied through the same declared apply command and check, and pinned for

@@ -12,12 +12,23 @@ start on.
 from __future__ import annotations
 
 import json
+import logging
+import re
 import shlex
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
+from importlib import resources
 from pathlib import Path
+from typing import Any
 
+import yaml
+
+from omnimarket.handlers.lab_rollout_decision import build_time
+from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
+    ModelRoll,
+    ModelWorkloadImage,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
     DeclaredApplier,
     ImageTagReader,
@@ -37,6 +48,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelLabRollDay,
     ModelLabRollGateRequest,
     ModelLabRollGateResult,
+    ModelLabRollPause,
+    ModelLabRollPauseRequest,
+    ModelLabRollPauseResult,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_rollout_ports import (
     ProtocolRecordWriter,
@@ -47,6 +61,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.runtime_delegation_runs_
 )
 
 #: The records in the state directory: the member holds, and the window day the last roll started on.
+PAUSE_FILE = "paused-roll.json"
 MEMBER_HOLDS_FILE = "member-holds.json"
 ROLL_DAY_FILE = "roll-day.json"
 
@@ -285,16 +300,162 @@ class HandlerLabRollGate:
         return ModelLabRollGateResult(failed=True, reason=reason)
 
 
+def _busy_pause() -> Mapping[str, Any]:
+    contract = yaml.safe_load(
+        resources.files("omnimarket.nodes.node_lab_rollout_scheduled_effect")
+        .joinpath("contract.yaml")
+        .read_text()
+    )
+    block: Mapping[str, Any] = contract["config"]["busy_pause"]
+    return block
+
+
+class ResumableApplier(DeclaredApplier):
+    """The declared applier, which can also finish a roll an earlier run paused."""
+
+    def apply(
+        self,
+        roll: ModelRoll,
+        factory_image: str | None = None,
+        *,
+        resume: bool = False,
+    ) -> None:
+        try:
+            super().apply(roll, factory_image)
+        finally:
+            if resume:
+                # A paused roll has workloads on its to-tag already, so what ran before this apply is not what ran
+                # before the roll: with nothing kept, the way back goes to the roll's from-tag.
+                self._before = {}
+
+
+class FileRollPause:
+    """The pause record of one state directory and the judgement of a stopped roll (OMN-28116).
+
+    A busy host lets a rollout wait run out although no runtime has failed. ``judge`` answers from the contract's
+    ``busy_pause`` block whether a stop is only such a wait and which runtimes have failed. A container has failed when
+    it waits with a declared reason, or is not ready after the declared number of restarts; one still being created or
+    slow to become ready has not.
+    """
+
+    def __init__(self, ctx: LabRolloutContext, path: Path) -> None:
+        self._ctx = ctx
+        self._path = path
+
+    def judge(self, request: ModelLabRollPauseRequest) -> ModelLabRollPauseResult:
+        block = _busy_pause()
+        waited = False
+        if request.apply_error is not None:
+            waited = (
+                re.search(block["wait_ran_out_pattern"], request.apply_error)
+                is not None
+                and re.search(block["step_failed_pattern"], request.apply_error) is None
+            )
+        elif request.check_detail is not None:
+            notes = [n.strip() for n in request.check_detail.split(";") if n.strip()]
+            waited = bool(notes) and all(
+                re.fullmatch(block["check_wait_note_pattern"], n) for n in notes
+            )
+        if not waited:
+            return ModelLabRollPauseResult(waited=False)
+        return ModelLabRollPauseResult(
+            waited=True, failed=self.failed_runtimes(request.namespace)
+        )
+
+    def failed_runtimes(self, namespace: str) -> tuple[str, ...] | None:
+        """One line per pod with a failed container, or ``None`` when the pods cannot be read."""
+        block = _busy_pause()
+        reasons = set(block["failed_waiting_reasons"])
+        limit = int(block["failed_restart_count"])
+        try:
+            items = json.loads(
+                self._ctx.run_with_kubeconfig(
+                    "read_kubeconfig",
+                    (
+                        "kubectl",
+                        "--namespace",
+                        namespace,
+                        "get",
+                        "pods",
+                        "--output",
+                        "json",
+                    ),
+                )
+            )["items"]
+        except Exception as exc:
+            logging.getLogger(__name__).error(
+                "the pods of %s could not be read: %s", namespace, type(exc).__name__
+            )
+            return None
+        found: list[str] = []
+        for item in items:
+            name = str(item.get("metadata", {}).get("name", ""))
+            status = item.get("status", {})
+            for container in (
+                *(status.get("initContainerStatuses") or []),
+                *(status.get("containerStatuses") or []),
+            ):
+                waiting = (container.get("state") or {}).get("waiting") or {}
+                reason = str(waiting.get("reason", ""))
+                restarts = int(container.get("restartCount") or 0)
+                if reason in reasons:
+                    found.append(f"{name} ({reason})")
+                    break
+                if restarts >= limit and not container.get("ready"):
+                    found.append(f"{name} (restarted {restarts} times)")
+                    break
+        return tuple(found)
+
+    def read(self) -> ModelLabRollPause | None:
+        """The pause in force, or None; a record that does not load raises, so the run stops and names it."""
+        try:
+            text = self._path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        return ModelLabRollPause.model_validate_json(text)
+
+    def write(self, pause: ModelLabRollPause | None) -> bool:
+        """Keep or remove the pause; False when that could not be done."""
+        try:
+            if pause is None:
+                self._path.unlink(missing_ok=True)
+                return True
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            staged = self._path.with_name(self._path.name + ".tmp")
+            staged.write_text(pause.model_dump_json(), encoding="utf-8")
+            staged.replace(self._path)
+        except OSError:
+            logging.getLogger(__name__).error("the pause record could not be written")
+            return False
+        return True
+
+    @staticmethod
+    def superseded(
+        pause: ModelLabRollPause,
+        tags: tuple[str, ...],
+        images: tuple[ModelWorkloadImage, ...],
+    ) -> bool:
+        """True when the paused roll must not be applied: its tag is gone, or a newer build already runs."""
+        target = build_time(pause.roll.to_tag)
+        if target is None or pause.roll.to_tag not in tags:
+            return True
+        return any(
+            (built := build_time(image.tag)) is not None and built > target
+            for image in images
+        )
+
+
 @dataclass(frozen=True)
 class ScheduledRoll:
     """What a scheduled roll adds to a run: the keeping reader and applier, the records, the gate and the writer."""
 
     workloads: KeepingWorkloadReader
-    applier: DeclaredApplier
+    applier: ResumableApplier
     holds: FileMemberHolds
     day: FileRollDay
     gate: HandlerLabRollGate
     writer: ProtocolRecordWriter
+    pause: FileRollPause
 
 
 def scheduled_roll(
@@ -320,7 +481,8 @@ def scheduled_roll(
     command = _KeepingCommand(reader, keys, runner, holds, declared)
     return ScheduledRoll(
         workloads=workloads,
-        applier=DeclaredApplier(command, tags, workloads),
+        applier=ResumableApplier(command, tags, workloads),
+        pause=FileRollPause(ctx, records / PAUSE_FILE),
         holds=holds,
         day=day,
         gate=gate(

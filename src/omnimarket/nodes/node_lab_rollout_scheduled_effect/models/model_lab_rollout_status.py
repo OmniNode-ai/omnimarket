@@ -20,6 +20,7 @@ class EnumRolloutVerdict(StrEnum):
     ALARM_RESOLVED = "alarm_resolved"
     MERGED_NOT_RUNNING = "merged_not_running"
     HELD = "held"
+    PAUSED = "paused"
 
 
 class ModelRolloutCheck(BaseModel):

@@ -25,6 +25,9 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelLabRollDay,
     ModelLabRollGateRequest,
     ModelLabRollGateResult,
+    ModelLabRollPause,
+    ModelLabRollPauseRequest,
+    ModelLabRollPauseResult,
     ModelLabRollWait,
     ModelMergedChange,
     ModelPinAlarm,
@@ -116,6 +119,41 @@ class ProtocolPinAlarmHold(Protocol):
     def write(self, alarm: ModelPinAlarm | None) -> None: ...
 
 
+class ProtocolRollPause(Protocol):
+    """The paused roll kept between runs, and the judgement of a stopped one."""
+
+    def judge(self, request: ModelLabRollPauseRequest) -> ModelLabRollPauseResult: ...
+
+    def failed_runtimes(self, namespace: str) -> tuple[str, ...] | None: ...
+
+    def read(self) -> ModelLabRollPause | None:
+        """The pause in force, or None; raises when the record cannot be read."""
+        ...
+
+    def write(self, pause: ModelLabRollPause | None) -> bool: ...
+
+    def superseded(
+        self,
+        pause: ModelLabRollPause,
+        tags: tuple[str, ...],
+        images: tuple[ModelWorkloadImage, ...],
+    ) -> bool: ...
+
+
+class ProtocolResumableApplier(Protocol):
+    def apply(
+        self,
+        roll: ModelRoll,
+        factory_image: str | None = None,
+        *,
+        resume: bool = False,
+    ) -> None:
+        """Run the declared apply; ``resume`` finishes a paused roll, whose way back is its from-tag."""
+        ...
+
+    def roll_back(self, roll: ModelRoll) -> None: ...
+
+
 class ProtocolRolloutCheck(Protocol):
     def check(self, namespace: str) -> ModelRolloutCheck: ...
 
@@ -195,6 +233,12 @@ class ProtocolScheduledRoll(Protocol):
     @property
     def writer(self) -> ProtocolRecordWriter: ...
 
+    @property
+    def pause(self) -> ProtocolRollPause: ...
+
+    @property
+    def applier(self) -> ProtocolResumableApplier: ...
+
 
 class ProtocolProvenBuild(Protocol):
     """The newest build a namespace passed its check on, kept between runs; none recorded is ``None`` (OMN-28156)."""
@@ -265,7 +309,9 @@ __all__: list[str] = [
     "ProtocolPinAlarmHold",
     "ProtocolProvenBuild",
     "ProtocolRegistryTagReader",
+    "ProtocolResumableApplier",
     "ProtocolRollHold",
+    "ProtocolRollPause",
     "ProtocolRollWait",
     "ProtocolRolloutApplier",
     "ProtocolRolloutCheck",

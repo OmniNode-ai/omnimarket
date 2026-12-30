@@ -38,10 +38,12 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_roll_gate import (
     MEMBER_HOLDS_FILE,
+    PAUSE_FILE,
     ROLL_DAY_FILE,
     DelegationRunReader,
     FileMemberHolds,
     FileRollDay,
+    FileRollPause,
     HandlerLabRollGate,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled import (
@@ -787,7 +789,13 @@ def test_a_waiting_reason_is_on_the_merged_not_running_row(
         record_writer=WRITER,
         drain_deployments=(),
     )
-    scheduled = SimpleNamespace(holds=holds, day=day, gate=gate, writer=None)
+    scheduled = SimpleNamespace(
+        holds=holds,
+        day=day,
+        gate=gate,
+        writer=None,
+        pause=FileRollPause(None, tmp_path / PAUSE_FILE),
+    )
     ports = replace(rig.ports, scheduled=scheduled)
 
     HandlerLabRolloutScheduled(ports=ports, settings=OVERLAY).handle(tick(T0))

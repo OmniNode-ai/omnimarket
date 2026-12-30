@@ -28,6 +28,11 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_roll_ga
     ModelRecordWriterMoveRequest,
     ModelRecordWriterMoveResult,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_roll_pause import (
+    ModelLabRollPause,
+    ModelLabRollPauseRequest,
+    ModelLabRollPauseResult,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_roll_wait import (
     ModelLabRollWait,
 )
@@ -73,6 +78,9 @@ __all__: list[str] = [
     "ModelLabRollDay",
     "ModelLabRollGateRequest",
     "ModelLabRollGateResult",
+    "ModelLabRollPause",
+    "ModelLabRollPauseRequest",
+    "ModelLabRollPauseResult",
     "ModelLabRollWait",
     "ModelLabRolloutSettings",
     "ModelLabSchemaBackupSettings",
