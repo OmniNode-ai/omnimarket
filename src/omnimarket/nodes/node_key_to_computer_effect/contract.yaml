@@ -90,6 +90,13 @@ endpoints:
     method: GET
     description: "What the web page shows. Never the code or the key."
 
+# The tables live in the control-plane database. onex-api owns them, runs their migrations and hands in the database.
+identity_io:
+  db_tables:
+    - {name: tenant_key_to_computer_requests, database_ref: omninode_cloud, schema: public, migration: "20261231_inference_credential_to_computer.sql", access: read_write, role: tenant_identity}
+    - {name: tenant_inference_credential_winners, database_ref: omninode_cloud, schema: public, migration: "20261213_tenant_inference_credential_writer.sql", access: read, role: tenant_identity}
+    - {name: tenant_inference_credential_operations, database_ref: omninode_cloud, schema: public, migration: "20261213_tenant_inference_credential_writer.sql", access: read, role: tenant_identity}
+
 # No bus topic: onex-api builds the handlers in its own process.
 event_bus:
   subscribe_topics: []

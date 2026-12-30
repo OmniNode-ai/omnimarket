@@ -157,8 +157,8 @@ class KeyToComputerRequests:
     def _person(self, claims: Mapping[str, Any]) -> str:
         """Who answers or looks, or a refusal. A token that has ended says nothing here."""
         person, end = self.person_of(claims), claims.get("exp")
-        ended = type(end) not in (int, float) or end <= time.time()
-        if person is None or ended:
+        lasts = isinstance(end, int | float) and end > time.time()
+        if person is None or not lasts:
             raise KeySendRefusedError(EnumKeySendRefusal.NEEDS_SIGN_IN)
         return person
 
