@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
 import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
@@ -25,6 +27,7 @@ from uuid import UUID, uuid4
 import pytest
 import yaml
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 from pydantic import ValidationError
 
 from omnimarket.delegated_test_loop.lab_run_bus import (
@@ -51,6 +54,9 @@ from omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.handlers.protocol_d
 )
 from omnimarket.nodes.node_release_sibling_premise_compute.handlers.handler_sibling_premise import (
     HandlerSiblingPremise,
+)
+from omnimarket.nodes.node_release_sibling_premise_effect.handlers.adapter_branch_history import (
+    GitBranchHistory,
 )
 from omnimarket.nodes.node_release_sibling_premise_effect.handlers.adapter_receipt_source import (
     InMemoryReceiptSource,
@@ -714,3 +720,52 @@ def test_terminal_event_topics_are_the_declared_states() -> None:
     assert (
         topics.failure == "onex.evt.omnimarket.release-sibling-premise-read-failed.v1"
     )
+
+
+def _git(clone: Path, *args: str) -> str:
+    env = scrub_git_location_env(os.environ) | {
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    done = subprocess.run(
+        ["git", "-C", str(clone), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    return done.stdout.strip()
+
+
+def _commit(clone: Path, message: str) -> str:
+    _git(clone, "commit", "--allow-empty", "-q", "-m", message)
+    return _git(clone, "rev-parse", "HEAD")
+
+
+def test_descendants_are_only_the_branch_commits_that_contain_the_revision(
+    tmp_path: Path,
+) -> None:
+    """A later merge covers a revision only when it contains it. A pull request head
+    that was squash-merged, or a commit merged in as a side parent, is contained by
+    no first-parent commit before the merge that brought it in."""
+    _git(tmp_path, "init", "-q", "-b", BASE)
+    first = _commit(tmp_path, "first")
+    _git(tmp_path, "checkout", "-q", "-b", "unmerged")
+    unmerged = _commit(tmp_path, "pull request head, squash-merged later")
+    _git(tmp_path, "checkout", "-q", "-b", "side", first)
+    side = _commit(tmp_path, "side commit")
+    _git(tmp_path, "checkout", "-q", BASE)
+    second = _commit(tmp_path, "second")
+    _git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    merge = _git(tmp_path, "rev-parse", "HEAD")
+    last = _commit(tmp_path, "last")
+    history = GitBranchHistory()
+
+    assert history.descendants(str(tmp_path), BASE, first) == (last, merge, second)
+    assert history.descendants(str(tmp_path), BASE, side) == (last, merge)
+    assert history.descendants(str(tmp_path), BASE, unmerged) == ()
+    assert history.descendants(str(tmp_path), BASE, last) == ()
