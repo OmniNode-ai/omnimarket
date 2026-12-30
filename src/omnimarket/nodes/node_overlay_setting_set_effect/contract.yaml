@@ -84,6 +84,20 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.models.overlay_documents.model_capture_expected_hosts_overlay:ModelCaptureExpectedHostsOverlay"
     first_document: {}
+  # OMN-28247: whether the watch looks up a listed host unseen inside its window at any age. Absent reads as off.
+  - overlay_id: capture_expected_hosts
+    loader_asserted: false
+    key: look_beyond_window
+    path: look_beyond_window
+    document_model: "omnimarket.models.overlay_documents.model_capture_expected_hosts_overlay:ModelCaptureExpectedHostsOverlay"
+    first_document: {}
+  # OMN-27211: the lab provers the landing controller runs side by side for one repository; with no record it runs one.
+  - overlay_id: node_pr_landing_lab_prover_effect
+    loader_asserted: false
+    key: provers_per_repo
+    path: provers_per_repo
+    document_model: "omnimarket.models.overlay_documents.model_landing_lab_prover_overlay:ModelLandingLabProverOverlay"
+    first_document: {}
   # OMN-28423: the tries of one item without progress after which a function generation run closes as stuck.
   - overlay_id: node_function_generation_orchestrator
     loader_asserted: false
@@ -131,6 +145,14 @@ settable_settings:
     key: question_max_bytes
     path: question_max_bytes
     document_model: "omnimarket.nodes.node_delegated_test_loop_orchestrator.models.model_delegated_test_loop:ModelLoopSettings"
+    first_document: {}
+  # OMN-28612: whether the lander writes the goal binding of a winning dispatch. Read by
+  # node_pr_landing_orchestrator; unset reads as off.
+  - overlay_id: node_pr_landing_orchestrator_goal_binding
+    loader_asserted: false
+    key: write_goal_binding
+    path: write_goal_binding
+    document_model: "omnimarket.models.overlay_documents.model_pr_landing_goal_binding_overlay:ModelPrLandingGoalBindingOverlay"
     first_document: {}
   # OMN-28225: the shared lab admission limits. They live only in the store, so the first ``document`` set creates the
   # record with all of them; after that one limit is set on its own.

@@ -147,7 +147,7 @@ def test_one_line_per_ticket_stays_with_an_ordinary_place() -> None:
     assert plan.take == ("q-p0",)
     row = planted.queue.row("q-a")
     assert row is not None
-    assert row["reason"] == HandlerQueuePlaces.held_ticket
+    assert row["reason"] == f"{HandlerQueuePlaces.held_ticket}: held by q-p0"
 
 
 @pytest.mark.parametrize("room", [0, 4])
@@ -297,7 +297,7 @@ def test_replan_selects_the_highest_ranked_unstarted_line_of_one_ticket() -> Non
     assert planted.plan("run-1", room=2).take == ("q-top",)
     assert (planted.queue.row("q-old") or {})[
         "reason"
-    ] == HandlerQueuePlaces.held_ticket
+    ] == f"{HandlerQueuePlaces.held_ticket}: held by q-top"
     assert planted.queue.held_by("run-1") == ("q-top",)
     assert (planted.queue.row("q-old") or {})["attempts"] == 0
 

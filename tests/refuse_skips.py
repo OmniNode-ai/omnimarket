@@ -10,8 +10,14 @@ a proof therefore passes with nothing proven. A check that adds
 module skipped at import and an expected failure are each refused, and the run
 says which test did not run and why.
 
-Without the option nothing here changes a run. The hooks are loaded for every
-run by ``tests/conftest.py``.
+A database check that could not get a database skips with a reason that starts
+``NO_DATABASE_REASON``. The other tests run and report, and a run that would
+otherwise pass exits ``NO_DATABASE_EXIT_CODE``, which the DoD verifier records
+as not run (OMN-21217). This holds with or without the option. With it, any
+other test that did not run still exits 1.
+
+Without the option nothing else here changes a run. The hooks are loaded for
+every run by ``tests/conftest.py``.
 """
 
 from __future__ import annotations
@@ -21,6 +27,9 @@ import pytest
 _OPTION = "refuse_skips"
 # Outcomes the terminal reporter files a test under when it proved nothing.
 _REFUSED_OUTCOMES = ("skipped", "xfailed")
+# The exit code the DoD verifier reads as "not run" (node_dod_verify contract.yaml).
+NO_DATABASE_EXIT_CODE = 86
+NO_DATABASE_REASON = "no database:"
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -54,14 +63,22 @@ def _refused(config: pytest.Config) -> list[str] | None:
     return lines
 
 
+def _is_no_database(line: str) -> bool:
+    # "Skipped: " is pytest's own word for a skip; an expected failure has none.
+    return f"Skipped: {NO_DATABASE_REASON}" in line
+
+
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     del exitstatus  # the hook's signature; the session carries the value changed below
-    config = session.config
-    if not config.getoption(_OPTION, False):
+    if session.exitstatus != pytest.ExitCode.OK:
         return
-    refused = _refused(config)
+    strict = session.config.getoption(_OPTION, False)
+    refused = _refused(session.config)
+    missing = [line for line in refused or [] if _is_no_database(line)]
+    if missing and not (strict and len(missing) < len(refused or [])):
+        session.exitstatus = NO_DATABASE_EXIT_CODE
     # No reporter means the outcomes cannot be read, which is not a pass either.
-    if (refused is None or refused) and session.exitstatus == pytest.ExitCode.OK:
+    elif strict and (refused is None or refused):
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
