@@ -190,6 +190,27 @@ async def test_withholds_a_login_and_goes_on(tmp_path: Path) -> None:
     assert held not in result.model_dump_json()
 
 
+async def test_withholds_a_login_given_to_a_command_or_said_in_prose(
+    tmp_path: Path,
+) -> None:
+    held = "Zq" + "7mk"
+    texts = [
+        f"sshpass -p {held} ssh target",
+        f"mysql -u root -p{held} shop",
+        f"the password is {held}",
+        f"set pw={held}",
+    ]
+    concord = Concord(tmp_path, [message(f"m{n}", t) for n, t in enumerate(texts)])
+    ledger = Ledger(tmp_path)
+
+    result = await _pass(tmp_path, concord, ledger)
+
+    assert result.recorded == ("m0", "m1", "m2", "m3")
+    assert held not in ledger.path.read_text()
+    assert all(held not in e.model_dump_json() for e in ledger.events)
+    assert [e.withheld_parts for e in ledger.events] == [1, 1, 1, 1]
+
+
 async def _record(
     tmp_path: Path, concord: Concord, ledger: Ledger
 ) -> ModelConcordLedgerResult:
