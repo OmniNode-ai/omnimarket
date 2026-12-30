@@ -44,6 +44,12 @@ context:
       proposed_by: lane=q-queuedread28003-1752
       accepted_by: lane=accept2-1855
       accepted_at: "2026-12-26T19:53:13Z"
+    dod-omn28003-ac16-stage-seconds:
+    - label: AC16
+      criterion_hash: "sha256:cf3d6fe6aa28e875ea49fc5c83d83962e02f97f425ebb4fa5e46047e802012ce"
+      proposed_by: lane=q-filltimes26673-2150-r4
+      accepted_by: lane=q-rd9695-2320-r2
+      accepted_at: "2026-12-30T05:17:37Z"
 requirements:
   - id: "req-omn28003-ac1"
     statement: "one queued lane is sent end to end under the floor and ceiling rule"
@@ -300,4 +306,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_stage_seconds_omn28003.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28003-ac16-holder-and-cut-guards"
+    description: >-
+      A pass with no room and the queue-plan verb name the running lane that holds a line, a line is never named as its
+      own holder, a holder that is gone is cleared, a pass killed before its first step ends is told by the next one and
+      a pass that raised is not. These tests cover behaviour that is already merged; the control reverts that change.
+    source: "manual"
+    binds_ac: ["AC16"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_held_holder_and_cut_pass_omn28003.py -q --no-cov -p no:randomly"
         cwd: "."
