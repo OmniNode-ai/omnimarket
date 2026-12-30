@@ -42,7 +42,7 @@ REPO = "OmniNode-ai/omnimarket"
 INFRA = "OmniNode-ai/example_infra"
 FOLDER_HELD = "test-folder:example_infra:tests/k8s"
 #: The handler's own lease source, taken at collection: the suite stands it in for every other test.
-OWN_LEASE_SOURCE = HandlerLabPoolPlace._ledger_lease_rows
+OWN_LEASE_SOURCE = getattr(HandlerLabPoolPlace, "_ledger_lease_rows", None)
 HOLDER = "landing-lab-omnimarket-L1"
 HOLD_ID = f"2026-12-30T14:30:00Z-{HOLDER}"
 
