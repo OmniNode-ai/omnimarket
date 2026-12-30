@@ -199,3 +199,27 @@ async def test_the_bus_is_opened_with_the_workspace_root(
     assert seen == [
         {"bus": "kafka", "lane": "dev", "kafka_bootstrap": None, "root": opened_with}
     ]
+
+
+async def test_the_event_reaches_the_topic_the_contract_declares(
+    bus: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    got: list[Any] = []
+
+    async def take(received: Any) -> None:
+        got.append(received)
+
+    @asynccontextmanager
+    async def opener(**_kwargs: Any) -> AsyncIterator[object]:
+        yield bus
+
+    monkeypatch.setattr(bus_opener, "open_lane_bus", opener)
+    monkeypatch.setattr(lane_bus, "bound_lane_principal", lambda: "made-up")
+    await bus.subscribe_ungrouped(
+        "onex.evt.omnimarket.concord-message-recorded.v1", take
+    )
+
+    async with open_bus_ledger(load_settings()) as ledger:
+        await ledger.publish(_event())
+
+    assert [r.topic for r in got] == ["onex.evt.omnimarket.concord-message-recorded.v1"]

@@ -393,3 +393,15 @@ async def test_resumes_after_a_stop_when_the_host_refuses(tmp_path: Path) -> Non
     assert result.refused == ("m1", "m2", "m3")
     assert result.error == ""
     assert result.status == "failed"
+
+
+async def test_one_row_per_message_and_a_field_cannot_forge_a_cell(
+    tmp_path: Path,
+) -> None:
+    concord = Concord(tmp_path, [message("m1", "hi", sender="lane-a | to=lane-b")])
+    ledger = Ledger(tmp_path)
+
+    await _pass(tmp_path, concord, ledger)
+
+    (row,) = ledger.rows()
+    assert " | to=" not in row
