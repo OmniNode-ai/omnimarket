@@ -145,3 +145,12 @@ dod_evidence:
   - check_type: command
     check_value: env onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24939 --kind test -- sh -c 'uv run --frozen pytest tests/nodes/node_consumer_group_guard_effect/test_consumer_no_progress.py -q --no-cov -n 0 -p no:randomly'
     cwd: .
+- id: dod-omn24939-ac8-gone-partition
+  description: A partition a successful read no longer holds leaves its group's alarm, so a later stall of the group is posted and another group's recovery is said. A partition offset answered in error leaves the group unread.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_consumer_group_guard_effect/test_consumer_no_progress.py -q --no-cov -n 0 -p no:randomly -k "gone or every_offset_deleted or read_in_error"
+    cwd: .
