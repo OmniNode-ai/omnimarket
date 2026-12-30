@@ -9,12 +9,14 @@ times only. It never returns what a row or a record holds.
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Iterator
 from typing import Any
 from uuid import UUID
 
 import psycopg2
 import pytest
 import yaml
+from omnibase_core.enums.enum_database_schema_domain import EnumDatabaseSchemaDomain
 from psycopg2 import sql
 
 from omnimarket.handlers.delivery_cache import load_contract
@@ -24,7 +26,7 @@ from omnimarket.nodes.node_database_sweep.handlers.handler_database_sweep import
     DatabaseSweepResult,
     NodeDatabaseSweep,
 )
-from omnimarket.projection.relation_domains import NODES_DIR
+from omnimarket.projection.relation_domains import NODES_DIR, RelationDeclaration
 
 pytestmark = pytest.mark.unit
 
@@ -352,3 +354,60 @@ def test_a_table_name_its_owner_does_not_declare_is_not_read(
 def test_correlation_id_is_a_uuid_not_free_text() -> None:
     with pytest.raises(ValueError, match="claim_correlation_id"):
         DatabaseSweepRequest.model_validate({"claim_correlation_id": "x' OR '1'='1"})
+
+
+_DECLARED = RelationDeclaration(
+    relation="delegate_skill_command_claims",
+    node="node_delegate_skill_orchestrator",
+    schema="omninode_internal",
+    domain=EnumDatabaseSchemaDomain.OMNINODE_INTERNAL,
+)
+
+
+@pytest.fixture
+def walks(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[OSError | None]]:
+    """A stand-in for the contract walk, from an empty cache.
+
+    Each call appends to the list. An error put in it beforehand is raised by the
+    first walk.
+    """
+    seen: list[OSError | None] = []
+
+    def walk() -> Iterator[RelationDeclaration]:
+        if seen and seen[0] is not None:
+            error, seen[0] = seen[0], None
+            raise error
+        seen.append(None)
+        yield _DECLARED
+
+    monkeypatch.setattr(
+        handler_database_sweep, "iter_contract_relation_declarations", walk
+    )
+    handler_database_sweep._packaged_relation_declarations.cache_clear()
+    yield seen
+    handler_database_sweep._packaged_relation_declarations.cache_clear()
+
+
+@pytest.mark.usefixtures("addresses")
+def test_many_claim_reads_walk_the_contracts_once(
+    walks: list[OSError | None],
+) -> None:
+    first = _sweep(_Databases(_CLAIM_ROWS, []))
+    second = _sweep(_Databases(_CLAIM_ROWS, []))
+
+    assert first.claim_rows is not None
+    assert len(first.claim_rows) == len(_CLAIM_ROWS)
+    assert second.claim_rows == first.claim_rows
+    assert len(walks) == 1
+
+
+@pytest.mark.usefixtures("addresses")
+def test_a_walk_that_fails_is_not_kept(walks: list[OSError | None]) -> None:
+    walks.append(OSError("contract walk failed"))
+
+    with pytest.raises(OSError, match="contract walk failed"):
+        _sweep(_Databases(_CLAIM_ROWS, []))
+    result = _sweep(_Databases(_CLAIM_ROWS, []))
+
+    assert result.claim_rows is not None
+    assert len(result.claim_rows) == len(_CLAIM_ROWS)

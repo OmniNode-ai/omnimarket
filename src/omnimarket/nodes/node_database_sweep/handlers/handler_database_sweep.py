@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import functools
 import logging
 import os
 import subprocess
@@ -46,6 +47,7 @@ from omnimarket.projection.postgres_read_database import (
 )
 from omnimarket.projection.relation_domains import (
     NODES_DIR,
+    RelationDeclaration,
     iter_contract_relation_declarations,
 )
 from omnimarket.projection.runner import ModelProjectionRuntimeBinding
@@ -60,6 +62,16 @@ from omnimarket.projection.runner import ModelProjectionRuntimeBinding
 PsqlRunner = Callable[[str, str], tuple[int, str, str]]
 
 _log = logging.getLogger(__name__)
+
+
+@functools.lru_cache(maxsize=1)
+def _packaged_relation_declarations() -> tuple[RelationDeclaration, ...]:
+    """Walk the node contracts once per process.
+
+    They are packaged files that do not change while a process runs.
+    """
+    return tuple(iter_contract_relation_declarations())
+
 
 # ---------------------------------------------------------------------------
 # Models
@@ -939,7 +951,7 @@ class NodeDatabaseSweep:
         """Every claim table row of the run; the schema is the owning node's."""
         (declared,) = [
             d
-            for d in iter_contract_relation_declarations()
+            for d in _packaged_relation_declarations()
             if d.node == block["table_owner"] and d.relation == block["table"]
         ]
         rows = self._fetch_run_rows(
