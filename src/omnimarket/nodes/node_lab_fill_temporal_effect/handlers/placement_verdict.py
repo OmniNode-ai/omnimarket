@@ -20,6 +20,11 @@ EXIT_PLACED = 0
 EXIT_REFUSED = 3
 EXIT_DUPLICATE_LANE = 74
 EXIT_NO_HOST = 75
+EXIT_UNSTARTED = 76
+# The host lane guard's own line for a start its cap refused, or whose cap it could not read: the host's state, not the line's.
+_HOST_CAP = re.compile(
+    r'LANE-GUARD-REFUSED \{[^\n]*"code": "host_lane_cap(?:_unread)?"'
+)
 NO_HOST = "no-host"
 # The runner's words for a fault of the host it runs on (a tool or a login it needs is missing): no line can place until it is fixed.
 HOST_FAULT = "prerequisite-unavailable"
@@ -109,14 +114,19 @@ def judge_resend(
     if terminal.get("outcome", "").lower() != "blocked":
         return None
     lane = terminal.get("lane", "")
-    named = {n.rstrip(".") for m in _ANSWERS_BLOCK.findall(brief) for n in m.split(",")}
-    if lane in named:
+    if lane in {
+        n.rstrip(".") for m in _ANSWERS_BLOCK.findall(brief) for n in m.split(",")
+    }:
         return None
-    blocked_repo = _repo_name(terminal.get("repo") or terminal.get("pr", ""))
-    if blocked_repo and blocked_repo != _repo_name(repo):
+    if (
+        blocked_repo := _repo_name(terminal.get("repo") or terminal.get("pr", ""))
+    ) and blocked_repo != _repo_name(repo):
         return None
-    blocked_host = terminal.get("host", "")
-    if blocked_host and host != pool_host and blocked_host not in (host, pool_host):
+    if (
+        (blocked_host := terminal.get("host", ""))
+        and host != pool_host
+        and blocked_host not in (host, pool_host)
+    ):
         return None
     blocker = " ".join(terminal.get("blocker", "").replace("|", "/").split())
     return ModelResendRuling(
@@ -149,20 +159,24 @@ def refusal_text(output: str) -> str:
     ``repo-unresolved``) is on the runner's lines before it, so those ride in front of it instead of being dropped.
     """
     lines = [line.strip() for line in output.splitlines() if line.strip()]
-    refused = [line for line in lines if "REFUSED" in line]
-    if refused:
+    if refused := [line for line in lines if "REFUSED" in line]:
         return " ".join(refused)
     last = lines[-1:]
     if last and last[0].startswith("NOT-PLACED"):
-        causes = [line for line in lines[:-1] if _RUNNER_CAUSE.search(line)]
-        return " ".join([*causes, *last])
+        return " ".join(
+            [*[line for line in lines[:-1] if _RUNNER_CAUSE.search(line)], *last]
+        )
     return " ".join(last)
 
 
 def _asked(refusal: str) -> list[tuple[str, str]]:
     """The acks the refusal asks the brief to carry."""
-    merged = [(ticket, "merged") for ticket in _MERGED.findall(refusal)]
-    return list(dict.fromkeys(_ACK.findall(refusal) + merged))
+    return list(
+        dict.fromkeys(
+            _ACK.findall(refusal)
+            + [(ticket, "merged") for ticket in _MERGED.findall(refusal)]
+        )
+    )
 
 
 def _remembered(brief: str) -> dict[tuple[str, str], str]:
@@ -172,8 +186,9 @@ def _remembered(brief: str) -> dict[tuple[str, str], str]:
 
 def _refused_both_ways(brief: str, refusal: str) -> str:
     """Names each ack the refusal asks for that the line has had refused as stale; empty when there is none."""
-    remembered = _remembered(brief)
-    remembered.update({(t, s): read for t, s, read in _ACK_STALE.findall(refusal)})
+    remembered = _remembered(brief) | {
+        (t, s): read for t, s, read in _ACK_STALE.findall(refusal)
+    }
     return "".join(
         f"refused both ways: ticket-state-ack={ticket}:{state} was stale"
         f"{f' ({reading})' if (reading := remembered[ticket, state]) else ''}"
@@ -189,9 +204,8 @@ def repaired(brief: str, pr: str, refusal: str) -> tuple[str, str]:
     for ticket, state, reading in stale:
         brief = re.sub(rf" ?ticket-state-ack={re.escape(ticket)}:\w+", "", brief)
         if (ticket, state) not in _remembered(brief):
-            said = f" ({reading})" if reading else ""
-            brief += f"\nstale-ack-refused={ticket}:{state}{said}"
-    stale_tickets = {ticket for ticket, _state, _reading in stale}
+            brief += f"\nstale-ack-refused={ticket}:{state}{f' ({reading})' if reading else ''}"
+    stale_tickets = {acked[0] for acked in stale}
     remembered = _remembered(brief)
     for ticket, state in _asked(refusal):
         if ticket in stale_tickets or (ticket, state) in remembered:
@@ -269,6 +283,9 @@ def judge(
         return verdict("placed", "lane-already-live")
     if exit_code == EXIT_NO_HOST or f"exit={EXIT_NO_HOST}" in output:
         return verdict("release", NO_HOST, counted=False, stops_run=True)
+    if exit_code == EXIT_UNSTARTED and _HOST_CAP.search(output):
+        # One host is full, not the lab: the line waits with no try spent, and the run goes on.
+        return verdict("release", reason, counted=False)
     if HOST_FAULT in output and not any(m in output for m in LINE_OWN_REFUSALS):
         return verdict("release", reason, counted=False, stops_run=True)
     if CONTROLLER_KEEPS_OUT in output:
