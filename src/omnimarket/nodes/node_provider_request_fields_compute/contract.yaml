@@ -15,7 +15,7 @@ description: >
   unchanged. The provider is found by the address; for an address that no provider of the catalogue has, the backend's
   row names it. A server on the user's own computer or network keeps the thinking switches of a vLLM server, and every
   other address gets them only when its row says provider vllm. The rules, each with its page and the day it was read,
-  are request_field_rules in the overlay byok_provider_models.v1.yaml. It sends nothing and logs nothing.
+  are request_field_rules in the overlay byok_provider_models.v1.yaml. It sends nothing. It writes one log line when a temperature is left out.
 
 handler:
   module: omnimarket.handlers.handler_provider_request_fields

@@ -25,6 +25,9 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.models.delegation.model_provider_request_fields import (
     ModelRequestFieldRules,
 )
+from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
+    _NEAR_NAME_SUFFIXES,
+)
 from omnimarket.nodes.node_provider_request_fields_compute.container.container_provider_request_fields import (
     PROVIDER_REQUEST_FIELDS,
 )
@@ -110,12 +113,28 @@ def test_a_rule_reaches_the_whole_name_and_no_other() -> None:
         assert _sent(url, other, SAMPLING) == SAMPLING, other
 
 
+def test_every_name_that_setup_calls_near_is_an_own_server() -> None:
+    """The rule has its own list, because a handler may not import another one."""
+    assert ".ts.net" in _NEAR_NAME_SUFFIXES
+    for ending in _NEAR_NAME_SUFFIXES:
+        assert _sent(f"http://gpu{ending}:8000/v1", "model-a", OFF) == OFF, ending
+
+
+def test_the_rules_leave_the_limit_of_the_answer() -> None:
+    limits = {"max_tokens": 64, "max_completion_tokens": 64}
+    for provider in ("openai", "opencode", "opencode-go"):
+        for model in PAGES[provider]["models"]:
+            sent = _sent(_url(provider), model, SAMPLING | limits)
+            assert limits.items() <= sent.items(), model
+
+
 def test_a_glm_that_must_think_is_never_told_to_stop() -> None:
     off, on = ({"thinking": {"type": kind}} for kind in ("disabled", "enabled"))
     for url in (_url("glm"), _url("opencode"), OTHER):
-        for model in PAGES["glm"]["thinking_can_only_be_enabled"]:
-            assert _sent(url, model, off) == {}, model
-            assert _sent(url, model, on) == on, model
+        for bare in PAGES["glm"]["thinking_can_only_be_enabled"]:
+            for model in (bare, f"z-ai/{bare}", f"a/b/{bare.upper()}", f"{bare}:free"):
+                assert _sent(url, model, off) == {}, model
+                assert _sent(url, model, on) == on, model
         for model in PAGES["glm"]["thinking_can_be_disabled"]:
             assert _sent(url, model, off) == off, model
 
@@ -131,6 +150,13 @@ def test_the_address_names_the_provider_before_the_row_does() -> None:
         ("http://localhost:8000/v1/chat/completions", True),
         ("http://gpu.lan:8000/v1/chat/completions", True),
         ("http://[::1]:8000/v1/chat/completions", True),
+        ("http://GPU.HOME.arpa:8000/v1/chat/completions", True),
+        ("http://gpu.home.arpa:8000/v1/chat/completions", True),
+        ("http://gpu.home:8000/v1/chat/completions", True),
+        ("http://gpu.fritz.box:8000/v1/chat/completions", True),
+        ("http://ts.net.example.com/v1/chat/completions", False),
+        ("http://myhome.example.com/v1/chat/completions", False),
+        ("http://notfritz.box/v1/chat/completions", False),
         ("http://8.8.8.8:8000/v1/chat/completions", False),
         ("http://localhost.example.com/v1/chat/completions", False),
         ("not an address", False),
