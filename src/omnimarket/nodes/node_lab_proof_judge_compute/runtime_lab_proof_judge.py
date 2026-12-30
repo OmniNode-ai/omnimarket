@@ -6,7 +6,8 @@ The pool driver's own command (OMN-23642). Each answering verb reads ONE JSON re
 overlay, and prints the result model as one JSON object on stdout:
 
 ``pool-run``           the same rule, handed the pool driver's clone and probe phase text unread; the pull request and its
-                       changed paths are read from that text (OMN-23715).
+                       changed paths are read from that text (OMN-23715). With the run's focused tests in
+                       ``focused_run`` it also writes the substitute receipt they prove (OMN-28118).
 ``changed-path-live``  the declared not-applicable class for the changed-path-live rule; the substitute receipts at the
                        request's head are read from the store the overlay names.
 ``select-tests``       the repository's own marker selection, as the pool applies it.
@@ -47,9 +48,7 @@ from omnimarket.handlers.node_start_reading import (
     installer_units,
     read_node_start,
 )
-from omnimarket.nodes.node_dod_verify.services.occ_verdict_difference import (
-    is_test_side,
-)
+from omnimarket.models.test_side_paths import is_test_side_path
 from omnimarket.nodes.node_lab_proof_judge_compute.handlers.handler_changed_path_live import (
     HandlerChangedPathLive,
 )
@@ -123,7 +122,7 @@ def _changed_path_live(overlay: ModelLabProofJudgeOverlay) -> int:
 def _pool_run(overlay: ModelLabProofJudgeOverlay) -> int:
     request = ModelPoolRunRequest.model_validate_json(sys.stdin.read())
     judge = HandlerChangedPathLive(overlay)
-    return _answer(HandlerPoolRun(judge, _store(overlay).read_for_head).handle(request))
+    return _answer(HandlerPoolRun(judge, _store(overlay)).handle(request))
 
 
 def _record_substitute(
@@ -162,7 +161,7 @@ def _git(*args: str) -> str:
 def _touches_node(path: str) -> bool:
     """A test-side path does not touch a node. ``handler_*_test.py`` is production code."""
     name = path.rsplit("/", 1)[-1]
-    return name.startswith(("handler_", "model_")) or not is_test_side(path)
+    return name.startswith(("handler_", "model_")) or not is_test_side_path(path)
 
 
 def _nodes(paths: Sequence[str]) -> set[str]:

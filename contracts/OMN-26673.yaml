@@ -4,12 +4,11 @@ schema_version: "1.0.0"
 ticket_id: "OMN-26673"
 title: "A queued lane outlives the job that sent it, the running count is the hosts' live processes, and every ended lane gets its TERMINAL"
 summary: >-
-  The fill job kept each lane's supervisor in its own pod, which ends after ten minutes, so of 40 lanes 28 finished with no
-  TERMINAL and 5 never started, while the fill counted their CLAIM rows as running. The queue now requires the supervisor on a lab host. The pass asks
-  every lab host for its live runs, counts those, and writes the TERMINAL of a claimed run that ended without one: the outcome the
-  lane stated, else died with its signal, worktree and branch, which the queue sends once more. The other criteria of the
-  ticket are not claimed here.
-delivers: ["AC6"]
+  The queue orders declared priorities numerically and keeps arrival order within a rank.
+  When the host cap refuses a P0 start, AC7 returns the line to its original place without
+  spending a send. Only independent host pins can share an ordinary place with P0 work.
+  The earlier evidence for AC6 remains in this contract.
+delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,6 +18,11 @@ requirements:
     acceptance:
       - id: "AC6"
         statement: "AC6: a lane placed by the scheduled fill job stays running on its host after that job ends or is killed at its deadline, and the fill tick's running count does not include a claimed lane whose process is gone -- falsifier: a claimed lane of an ended fill job that has no process on its host and no TERMINAL, or a fill pass whose running count includes it"
+  - id: "req-omn26673-ac7"
+    statement: "a start the host lane cap refused is given back to the queue"
+    acceptance:
+      - id: "AC7"
+        statement: "AC7: isolated: the queue plan gives a sent line back, without spending a send, when the newest STATUS row of its lane says the host lane cap refused the start (exit=76, code host_lane_cap) and no later CLAIM exists, and leaves a lane that failed after it ran as it is -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_cap_refused_line_given_back_omn26673.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -47,4 +51,44 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26673 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26673-cap-refused-given-back"
+    description: >-
+      A line whose start the host lane cap refused goes back once per refusal with no send spent; a lane that failed without
+      the cap, one with a later CLAIM and one with a newer STATUS row stay done. The P0 retry keeps its turn
+      ahead of older unranked work and newer urgent work. The plan preserves FIFO ties. Launch waits for
+      competing P0 placements before giving spare room to unranked lines.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_cap_refused_line_given_back_omn26673.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_p0_line_first.py -q --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_ordinary_place_omn26962.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26673-queue-order-guards"
+    description: >-
+      The plan keeps rank order when a started line is replanned, a started line holds its ticket after the settle time
+      while its lease is renewed, and with no stored count no ordinary line shares the group of the P0 lines.
+      These tests cover ordering behaviour that is already merged; the control reverts that merged change.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_ordinary_place_omn26962.py -q --no-cov -p no:randomly -k 'does_not_start_ahead_of_a_new_p0 or started_lease_still_holds_its_ticket or no_ordinary_line_shares_the_p0_group'"
+        cwd: "."
+  - id: "dod-omn26673-cap-refused-deploy"
+    description: >-
+      Deploy-gate evidence: the plan step of the lane queue fill changes, and no topic, migration or image is added. Reads the
+      checked-out head.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'claimed=claimed - starts_said.unclaimed' src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py"
         cwd: "."

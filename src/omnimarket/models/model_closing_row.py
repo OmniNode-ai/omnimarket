@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""One CLAIM and one TERMINAL as the binding of a closing row sees them (OMN-28582), shared by the nodes that bind."""
+"""Shared facts for binding a TERMINAL row to its CLAIM."""
 
 from __future__ import annotations
 

@@ -12,13 +12,13 @@ import functools
 import json
 import shlex
 import sys
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_second_reader_lines import (
     head_accepted,
-    second_reader_lines,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
     head_delivers_reader,
@@ -26,9 +26,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderAskedRequest,
     ModelSecondReaderDraft,
-    ModelSecondReaderLine,
+    ModelSecondReaderOutcome,
+    ModelSecondReaderOutcomeRequest,
     ModelSecondReaderPassRequest,
-    ModelSecondReaderPassResult,
     ModelSecondReaderReadyEndings,
     ModelSecondReaderRequest,
     ModelSecondReaderRow,
@@ -94,9 +94,7 @@ def _ready_ending_rows(
 class HandlerSecondReaderPass:
     """One line for each draft whose lane asked for a second reader or ended READY, once per head."""
 
-    def handle(
-        self, request: ModelSecondReaderPassRequest
-    ) -> ModelSecondReaderPassResult:
+    def handle(self, request: ModelSecondReaderPassRequest) -> ModelSecondReaderOutcome:
         config, queue, env = request.config, request.queue, request.env
         declared, state = config["second_reader_lines"], config["pr_state"]
         clone_root = Path(str(state["clone_root"]))
@@ -120,7 +118,9 @@ class HandlerSecondReaderPass:
         }
         # No open draft, no one can be waiting: the ledger is not read.
         if not waiting:
-            return ModelSecondReaderPassResult()
+            return ModelSecondReaderOutcome(
+                passed_over=("no open draft: the ledger was not read",)
+            )
         limits = request.read_limits(
             str(declared["limits_overlay"]), env, store=request.limits_store
         )
@@ -183,73 +183,55 @@ class HandlerSecondReaderPass:
         most = limits.max_lines_per_pass
         if request.free_places is not None:
             most = min(most, request.free_places)
-        bound = len(drafts) if request.dry_run else most
-        read_delivers = head_delivers_reader(env, clone_root, timeout, watcher)
-        accepted = head_accepted(clone_root, timeout)
 
-        def later(change: str) -> bool:
+        def load(text: str) -> Sequence[Any]:
+            answer, refused = request.load(config, queue, env, request.now, text)
+            sys.stderr.write(
+                f"lane-queue SECOND-READER added {answer.get('added', 0)}, refused {len(refused)}\n"
+            )
+            return refused
+
+        priority: list[ModelSecondReaderRow] = []
+        ordinary: list[ModelSecondReaderRow] = []
+        for change, row in decided.asking.items():
             title = drafts.get(change, ModelSecondReaderDraft()).title.lower()
-            return not any(term.lower() in title for term in request.first_terms)
+            if any(term.lower() in title for term in request.first_terms):
+                priority.append(row)
+            else:
+                ordinary.append(row)
 
-        lines: list[ModelSecondReaderLine] = []
-        unread: list[str] = []
-        # The first terms' changes, then the rest; the line read keeps the oldest request first inside each.
-        for group in (False, True):
-            result = second_reader_lines(
-                ModelSecondReaderRequest(
-                    rows=tuple(
-                        row
-                        for change, row in decided.asking.items()
-                        if later(change) is group
-                    ),
+        outcome = request.outcome(
+            ModelSecondReaderOutcomeRequest(
+                read=ModelSecondReaderRequest(
+                    rows=tuple(ordinary),
                     drafts=drafts,
                     read_at=request.now(),
-                    max_lines=bound - len(lines),
+                    max_lines=most,
                     phrase=phrase,
                     line_host=str(declared["line_host"]),
                 ),
-                read_delivers,
-                accepted,
+                priority_rows=tuple(priority),
+                dry_run=request.dry_run,
+                read_delivers=head_delivers_reader(env, clone_root, timeout, watcher),
+                accepted=head_accepted(clone_root, timeout),
                 held=held,
                 settled=lambda key: (
                     queue.document(request.settled_prefix + key) is not None
                 ),
+                load=load,
+                settle=lambda key, lane: queue.put_document(
+                    request.settled_prefix + key, lane
+                ),
             )
-            lines += result.lines
-            unread += result.unread
-        unread += [
+        )
+        unread = [
             f"{pr}: {why}"
             for pr, why in decided.unbound.items()
             if pr in waiting and pr not in decided.asking
         ]
         if incomplete:
             unread.append(incomplete)
-        eligible = len(lines)
-        counted = ModelSecondReaderPassResult(
-            unread=tuple(unread),
-            eligible=eligible,
-            would_load=min(eligible, limits.max_lines_per_pass),
-        )
-        if request.dry_run or not lines:
-            return counted
-        answer, refused = request.load(
-            config,
-            queue,
-            env,
-            request.now,
-            "".join(f"{each.raw}\n" for each in lines),
-        )
-        for each_refused in refused:
-            sys.stderr.write(
-                f"lane-queue SECOND-READER-REFUSED {each_refused.reason}\n"
-            )
-        sys.stderr.write(
-            f"lane-queue SECOND-READER added {answer['added']}, refused {len(refused)}\n"
-        )
-        # A refused line has its own ledger row; it is settled too, so a head is answered once.
-        for line in lines:
-            queue.put_document(request.settled_prefix + line.key, line.lane)
-        return counted
+        return outcome.model_copy(update={"unread": (*outcome.unread, *unread)})
 
 
 __all__ = ["HandlerSecondReaderPass"]

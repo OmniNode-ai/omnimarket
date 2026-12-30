@@ -1,0 +1,6 @@
+{
+  "node_name": "RequestNoopFallback",
+  "node_kind": "compute",
+  "protocol_name": "RequestNoopFallback",
+  "protocol_source": "from __future__ import annotations\n\nfrom enum import StrEnum\nfrom typing import Protocol\n\nfrom pydantic import BaseModel\n\n\nclass EnumProjectionNoopReason(StrEnum):\n    TICK = \"tick\"\n    SKIPPED = \"skipped\"\n\n\nclass EnumRequestNoopStage(StrEnum):\n    LOOK_UP = \"look_up\"\n    CALL = \"call\"\n    RESULT = \"result\"\n\n\nclass ModelRequestNoopFields(BaseModel):\n    reason: EnumProjectionNoopReason | None\n\n\nclass ModelRequestNoopFailure(BaseModel):\n    stage: EnumRequestNoopStage\n    error_type: str\n\n\nclass ModelRequestNoopAnswer(BaseModel):\n    fields: ModelRequestNoopFields\n    log_error_type: bool\n\n\nclass RequestNoopFallback(Protocol):\n    def unavailable_request_noop(\n        self, failure: ModelRequestNoopFailure\n    ) -> ModelRequestNoopAnswer:\n        \"\"\"Say what is published when the no-op decision gave no answer.\n\n        The failure names the stage that failed and the class of the error.\n        Answer the fields to publish and whether the class of the error may be\n        logged: whichever stage failed, nothing is attested, and only the class\n        of the error may be logged, because its text can carry the request.\n        \"\"\"\n        ...\n"
+}

@@ -19,7 +19,16 @@ description: >
   when an independent readback shows an explicit null project; repair_project lists the
   lane-created tickets of one UTC day that sit in a named project and clears each after
   rechecking its creation day, label and project (OMN-21723). A create under a parent does the
-  same clear.
+  same clear. A transition to Done that carries `expected` (the issue id, state id, assignee
+  id and time of last change it was judged on) is written only while a fresh read directly before the call still shows
+  exactly these, is never undone and posts no comment, and answers one of three words:
+  not_written (nothing was written), reads_done (the mutation answered with success for this
+  issue, the ticket reads Done, and exactly one new move into Done, by this writer's identity,
+  from the expected state into the target, stands in the history) or unresolved (anything
+  else). A field that is missing, blank, not text or named by an error of a partial answer is
+  unread, never unassigned, and an unread field refuses the request. reads_done does not claim
+  that this attempt made the move: another attempt of the same identity may have. The tracker offers no atomic comparison, so a change made between the last
+  read and the mutation is not excluded.
 
 dependencies:
   - name: omnimarket.nodes.node_sprint_closer_effect
@@ -163,6 +172,14 @@ inputs:
     type: str
     description: "The criterion line that takes the named line's place (replace_criterion)"
     required: false
+  judging:
+    type: bool
+    description: "read only: read live, past the kept copies and reads in flight, and answer the evidence a Done is judged on as judged"
+    required: false
+  expected:
+    type: object
+    description: "transition to Done only: issue_id, state_id, assignee_id (null for none) and updated_at (the exact text of the time of last change) the Done was judged on; all four keys required"
+    required: false
   requesting_principal:
     type: str
     description: "The principal the write is made for; a write other than a comment to a ticket assigned to anyone else is refused"
@@ -203,6 +220,9 @@ inputs:
     required: false
 
 outputs:
+  guarded_answer:
+    type: str
+    description: "transition with expected: not_written, reads_done or unresolved"
   requirement_report:
     type: object
     description: "create: what the ticket closer reads in the filed description, or that the reader was unavailable"
@@ -218,6 +238,9 @@ outputs:
   candidate_ids:
     type: list[str]
     description: "repair_project: the tickets the listing found for the day, label and project; list_open: the project's tickets that are not completed or canceled"
+  judged:
+    type: object
+    description: "judging read: the expected object a Done may be sent with; left out when any part was not read"
   assignee:
     type: str
     description: "Assignee name of a read ticket, empty when unassigned"

@@ -82,14 +82,15 @@ names:
     node_kind: compute
     path: src/omnimarket/models/ci_overflow/model_overflow_limits.py
   - name: ModelOverflowHost
-    signature: "host: str; is_over: bool; seen_at: datetime"
+    signature: "host: str; is_over: bool; seen_at: datetime; measured_at: datetime | None"
     requirement: One host's latest reading, already judged against the bars.
     node_kind: compute
     path: src/omnimarket/models/ci_overflow/model_overflow_host.py
   - name: ModelOverflowLoad
     signature: >
       hosts: tuple[ModelOverflowHost, ...]; overtaxed_since: datetime | None;
-      last_recovery_at: datetime | None
+      last_recovery_at: datetime | None; terms: ModelOverflowTerms | None;
+      judged_at: datetime | None; measured: tuple[ModelOverflowMeasured, ...]
     requirement: The host readings and since when they have been overtaxed.
     node_kind: compute
     path: src/omnimarket/models/ci_overflow/model_overflow_load.py
@@ -102,7 +103,7 @@ names:
     signature: >
       ask_id: UUID; goes: bool; reason: EnumOverflowReason; job: ModelOverflowJob | None;
       overload: EnumOverflowSignal; held_up: EnumOverflowSignal; day_limit: int;
-      overtaxed_since: datetime | None
+      overtaxed_since: datetime | None; terms: ModelOverflowTerms | None
     requirement: >
       The answer. overtaxed_since is copied from the load it was decided on; day_limit is the
       limit in force.

@@ -39,16 +39,22 @@ _CLAIM_NAME_CELLS = ("closes-CLAIM", "closes-claim", "closes")
 class _Row:
     """A ledger row: its stamp, type, cells (the first of a name wins) and every name of the CLAIM it closes."""
 
-    def __init__(self, row: ModelSecondReaderRow) -> None:
+    def __init__(
+        self, row: ModelSecondReaderRow, result_cells: tuple[str, ...]
+    ) -> None:
         self.row = row
         parts = row.raw_row.strip().split(" | ")
         self.stamp, self.kind = parts[0], parts[1] if len(parts) > 1 else ""
         self.cells: dict[str, str] = {}
+        self.results: list[str] = []
         names: list[str] = []
         for part in parts[2:]:
             key, found, value = part.strip().partition("=")
             if found and " " not in key:
                 self.cells.setdefault(key, value.strip())
+                # Repeated result cells must agree before the row can ask.
+                if key in result_cells:
+                    self.results.append((value.split() or [""])[0])
                 if key in _CLAIM_NAME_CELLS:
                     names.append(value.strip())
         self.names = tuple(names)
@@ -56,6 +62,13 @@ class _Row:
         listed = self.cells.get("tickets") or self.cells.get("ticket", "")
         self.tickets = frozenset(
             t for t in (c.strip() for c in listed.split(",")) if _TICKET.fullmatch(t)
+        )
+
+    def covers(self, pr: str) -> bool:
+        """A writer may open a new draft. A continuation must name the draft it worked on."""
+        named = self.cells.get("pr", "")
+        return named in ("", "-") or any(
+            part.strip().rpartition("/")[2] == pr for part in named.split(",")
         )
 
     def order(self) -> tuple[str, int]:
@@ -135,7 +148,8 @@ class HandlerSecondReaderAsked:
         endings = request.ready_endings
         # One delivery read twice is one row.
         rows = sorted(
-            {row.raw_row: _Row(row) for row in request.rows}.values(), key=_Row.order
+            {row.raw_row: _Row(row, endings.cells) for row in request.rows}.values(),
+            key=_Row.order,
         )
         ends = _bound(rows, request.covers_from)
         asking: dict[str, ModelSecondReaderRow] = {}
@@ -147,11 +161,7 @@ class HandlerSecondReaderAsked:
                 continue
             said = row.row
             if row.kind == "TERMINAL":
-                results = [
-                    words[0]
-                    for name in endings.cells
-                    if (words := row.cells.get(name, "").split())
-                ]
+                results = row.results
                 named = _PR_CELL.fullmatch(row.cells.get("pr", ""))
                 head = row.cells.get("head", "")
                 pr = named[1] if named and _HEAD_CELL.fullmatch(head) else ""
@@ -166,7 +176,7 @@ class HandlerSecondReaderAsked:
                     continue
                 ready = set(results) == {endings.ready}
                 if endings.cells_ask and pr and ready and not reader:
-                    if claim is None:
+                    if claim is None or not claim.covers(pr):
                         unbound[pr] = (
                             f"a READY ending of lane {row.lane} is bound to no CLAIM"
                         )

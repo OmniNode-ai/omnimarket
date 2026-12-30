@@ -10,6 +10,31 @@ from omnimarket.codegen.models import ModelGeneratedFile
 from omnimarket.models.model_code_job import EnumCodeNodeKind
 
 
+class ModelFrameBody(BaseModel):
+    """The stored answer for one decision: the source of one function."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(description="The decision (protocol method) the answer is for.")
+    source: str
+
+
+class ModelFrameVersionedReducer(BaseModel):
+    """Which protocol method holds each rule of a reducer over row, row version and event."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    row_fault: str = ""
+    event_fault: str = ""
+    first_refusal: str = ""
+    result_row: str = ""
+    intents: str = ""
+    steps: dict[str, str] = Field(
+        default_factory=dict, description="Event kind text to step method name."
+    )
+    result_record: str = ""
+
+
 class ModelNodeFrameComputeRequest(BaseModel):
     """One protocol, as source text, and the few declared facts of the node."""
 
@@ -27,6 +52,8 @@ class ModelNodeFrameComputeRequest(BaseModel):
         pattern=r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)*$",
         description="Absolute import path the generated node package lies under.",
     )
+    bodies: tuple[ModelFrameBody, ...] = ()
+    versioned_reducer: ModelFrameVersionedReducer | None = None
 
 
 class ModelFrameField(BaseModel):
@@ -47,6 +74,7 @@ class ModelFrameRecord(BaseModel):
 
     name: str
     fields: tuple[ModelFrameField, ...]
+    strict: bool = False
 
 
 class ModelFrameEnum(BaseModel):
@@ -101,14 +129,17 @@ class ModelNodeFrameComputeResult(BaseModel):
     result_model: str = ""
     decisions: tuple[ModelNodeFrameDecision, ...] = ()
     refusals: tuple[ModelFrameRefusal, ...] = ()
+    complete_files: tuple[ModelGeneratedFile, ...] = ()
 
 
 __all__ = [
+    "ModelFrameBody",
     "ModelFrameEnum",
     "ModelFrameField",
     "ModelFrameMethod",
     "ModelFrameRecord",
     "ModelFrameRefusal",
+    "ModelFrameVersionedReducer",
     "ModelNodeFrameComputeRequest",
     "ModelNodeFrameComputeResult",
     "ModelNodeFrameDecision",

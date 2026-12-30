@@ -51,7 +51,6 @@ from omnimarket.nodes.node_projection_delegation.handlers.delegation_aggregate_c
 )
 from omnimarket.nodes.node_projection_delegation.handlers.delegation_coercion import (
     _as_decimal_local,
-    _as_int_local,
     _coerce_gate_labels,
     _gate_count,
     _safe_int_or_none,
@@ -90,10 +89,11 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_del
     _deciding_rung_stop_reason,
     _inherit_timing_and_turn_count,
     _is_blank,
+    _is_sparse_task_type,
     _is_zero,
     _judge_verdict_projection_row,
     _measure_actual_cost,
-    _preserve_terminal_failure,
+    _reserve_untested_detail,
     _settle_first_write,
     _settle_stored_write,
     _stamp_accepting_attempt,
@@ -592,6 +592,8 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         exposure the clause is empty and this is byte-for-byte the previous
         statement plus its attestation columns.
         """
+        if _is_sparse_task_type(row.get("task_type")):
+            insert_only_columns = insert_only_columns | {"task_type"}
         written = await self._dynamic_upsert(
             table=self._table_delegation,
             conflict_key=_DELEGATION_ROW_KEY,
@@ -1534,7 +1536,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
 
         Keeps terminal evidence when a sparse compatibility event arrives
         later (OMN-13596/OMN-15503 sticky-evidence family). Reuses the pure
-        (no-I/O) helpers ``_is_blank``/``_is_zero``/``_preserve_terminal_failure``
+        (no-I/O) helpers ``_is_blank``/``_is_zero``/``_settle_stored_write``
         imported from the sync handler so the merge RULES cannot drift between
         the two write paths -- only the row lookup differs (async SELECT vs.
         sync ``db.query()``).
@@ -1575,9 +1577,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                 row[key] = existing[key]
         # OMN-13596: a confirmed PASS row's response_text must never be
         # overwritten by a later FAILED/timeout terminal's error string.
-        if bool(existing.get("quality_gate_passed")) and not bool(
-            row.get("quality_gate_passed")
-        ):
+        if existing.get("quality_gate_passed") and not row.get("quality_gate_passed"):
             existing_response = existing.get("response_text")
             if not _is_blank(existing_response):
                 row["response_text"] = existing_response
@@ -1618,16 +1618,6 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                 row[key] = existing[key]
                 if key == "finish_reason" and row.get("truncated") is None:
                     row["truncated"] = existing.get("truncated")
-        if bool(existing.get("request_override_applied")):
-            row["request_override_applied"] = True
-        if existing.get("override_within_bounds") is False:
-            row["override_within_bounds"] = False
-        if (
-            _as_int_local(row.get("compliance_attempts")) <= 1
-            and _as_int_local(existing.get("compliance_attempts")) > 1
-        ):
-            row["compliance_attempts"] = existing["compliance_attempts"]
-        _preserve_terminal_failure(existing, row)
         _settle_stored_write(existing, row)
         return stored_ran_inference
 
@@ -1880,6 +1870,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                 meta,
             )
         payload = dict(data)
+        _reserve_untested_detail(payload)
         if not payload.get("correlation_id"):
             payload["correlation_id"] = meta.fallback_id
         try:
@@ -1999,7 +1990,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         # "refused after N escalations" is provable from the durable row.
         reduction = reduce_delegation_attempts(
             declared_status=event.status,
-            declared_quality_gate_passed=event.quality_gate_passed,
+            declared_quality_gate_passed=event.quality_gate_passed is not False,
             error_message=event.error_message,
             attempts=event.attempts,
             # OMN-19448: the terminal's own cause wins over the ladder's guess.
@@ -2114,15 +2105,11 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             )
             return True
 
-        session_id = data.get("session_id") or data.get("sessionId") or None
-        timestamp = safe_parse_date(data.get("timestamp"))
+        session_id = data.get("session_id") or data.get("sessionId")
         divergence_detected = bool(
             data.get("divergence_detected")
             if data.get("divergence_detected") is not None
-            else data.get("divergenceDetected") or False
-        )
-        divergence_score = _safe_numeric_str(
-            data.get("divergence_score") or data.get("divergenceScore")
+            else data.get("divergenceDetected")
         )
         primary_latency_ms = _safe_int_or_none(
             data.get("primary_latency_ms") or data.get("primaryLatencyMs")
@@ -2136,16 +2123,16 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         shadow_cost_usd = _safe_numeric_str(
             data.get("shadow_cost_usd") or data.get("shadowCostUsd")
         )
-        divergence_reason = (
-            data.get("divergence_reason") or data.get("divergenceReason") or None
+        divergence_reason = data.get("divergence_reason") or data.get(
+            "divergenceReason"
         )
 
         # OMN-18693 restores the tenant-scoped relation. The explicit UUID
         # value is both the persisted identity and the adapter's RLS GUC, so
         # the policy accepts the write and future replay has attribution.
-        shadow_tenant = str(
-            house_tenant_write_stamp(table=self._table_shadow)["tenant_id"]
-        )
+        shadow_tenant = await self._resolve_write_tenant_uuid(
+            envelope_tenant_identity(data)
+        ) or str(house_tenant_write_stamp(table=self._table_shadow)["tenant_id"])
         await self.db_for(self._table_shadow, operation="write").execute(
             f"""
             INSERT INTO {self._table_shadow} (
@@ -2163,12 +2150,14 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             """,
             correlation_id,
             str(session_id) if session_id else None,
-            timestamp,
+            safe_parse_date(data.get("timestamp")),
             str(task_type),
             str(primary_agent),
             str(shadow_agent),
             divergence_detected,
-            divergence_score,
+            _safe_numeric_str(
+                data.get("divergence_score") or data.get("divergenceScore")
+            ),
             primary_latency_ms,
             shadow_latency_ms,
             primary_cost_usd,

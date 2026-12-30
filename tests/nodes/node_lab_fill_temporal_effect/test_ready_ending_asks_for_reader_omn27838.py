@@ -30,9 +30,15 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lane_queue_limi
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderLimits,
 )
+from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_pool_place import (
+    HandlerLabPoolPlace,
+)
 from omnimarket.nodes.node_lane_fill_tick_effect import runtime_fill_tick
 from tests.nodes.node_lab_fill_temporal_effect import (
     test_second_reader_lines_omn27838 as harness,
+)
+from tests.nodes.node_lane_fill_tick_effect import (
+    test_test_run_line_places_omn28167 as pool,
 )
 
 pytestmark = pytest.mark.unit
@@ -150,6 +156,7 @@ def test_either_declared_cell_asks(tmp_path: Path, result: str) -> None:
         "rsd-check=READY | rsd-handover=NOT-READY",
         "rsd-check=NOT-READY | rsd-handover=READY",
         "rsd-check=READY | rsd-handover=CANNOT-CHECK",
+        "rsd-check=READY | rsd-check=",
     ],
 )
 def test_an_ending_that_is_not_wholly_ready_asks_nothing(
@@ -336,9 +343,12 @@ def test_words_on_a_not_ready_ending_ask_nothing(tmp_path: Path) -> None:
 def test_a_claim_that_carries_the_words_asks_nothing(tmp_path: Path) -> None:
     case = _Case(tmp_path)
     words = f"{PR} head {case.head} {ASK}"
-    # A review claim's READY ending brings the claim itself into the history read.
-    cells = "ticket=OMN-1 | work-kind=review"
-    case.rows = [case.claim(cells=cells, text=words), case.ending()]
+    # Read the claim without a reader verdict that would independently suppress it.
+    cells = f"ticket=OMN-1 | work-kind=review | head={case.head}"
+    case.rows = [
+        case.claim(cells=cells, text=words),
+        case.ending(result="rsd-check=CANNOT-CHECK"),
+    ]
     assert case.plan() == []
 
 
@@ -369,7 +379,7 @@ def test_the_history_read_keeps_its_lanes_when_it_is_read_in_halves(
     case.plan(**{key: reader})
     history = [query for query in _queries(tmp_path) if query.get("term") == "lane="]
     assert len(history) > 1
-    assert all(query["lanes"] == [WRITER] for query in history)
+    assert all(query.get("lanes") == [WRITER] for query in history)
 
 
 @pytest.mark.parametrize("term", ["lane=", "head="])
@@ -401,6 +411,99 @@ def test_an_accepted_head_is_not_read_again(tmp_path: Path) -> None:
     assert case.plan() == []
 
 
+@pytest.mark.parametrize(
+    "kind",
+    ["empty", "head_missing", "other_lane", "another_pr", "late_claim", "two_verdicts"],
+)
+def test_unrelated_or_incomplete_rows_do_not_request_a_reader(
+    tmp_path: Path, kind: str
+) -> None:
+    case = _Case(tmp_path)
+    if kind == "empty":
+        case.rows = []
+    elif kind == "head_missing":
+        case.rows = [case.claim(), case.ending(head="")]
+    elif kind == "other_lane":
+        case.rows = [case.claim("q-someone-else"), case.ending()]
+    elif kind == "another_pr":
+        claim = case.claim()
+        claim["raw_row"] = claim["raw_row"].replace(PR, "omnimarket#8")
+        case.rows = [claim, case.ending()]
+    elif kind == "late_claim":
+        case.rows = [case.claim(hours=1), case.ending()]
+    else:
+        case.rows = [
+            case.claim(),
+            case.ending(result="rsd-check=READY | rsd-check=NOT-READY"),
+        ]
+    assert case.plan() == []
+    if kind == "empty":
+        assert all(q.get("term") != "lane=" for q in _queries(tmp_path))
+
+
+@pytest.mark.parametrize("length", [6, 41])
+def test_bad_head_cannot_bind_a_writer(tmp_path: Path, length: int) -> None:
+    case = _Case(tmp_path)
+    case.rows = [case.claim(), case.ending(head=(case.head + "0")[:length])]
+    assert case.plan() == []
+
+
+def test_ready_outcome_and_settlement_survive_a_second_plan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    case = _Case(tmp_path)
+    assert case.plan() == [case.name()]
+    read = json.loads(capsys.readouterr().out.splitlines()[-1])["second_readers"]
+    assert read["eligible"] == read["would_load"] == 1
+    assert read["loaded"] == [case.name()]
+    assert read["unread"] == read["passed_over"] == []
+    assert case.plan() == [case.name()]
+    again = json.loads(capsys.readouterr().out.splitlines()[-1])["second_readers"]
+    assert again["loaded"] == []
+    assert again["passed_over"] == [f"{PR}: already answered at head {case.head}"]
+
+
+def test_unread_draft_is_not_also_reported_as_over_the_limit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    case = harness._Draft(tmp_path, {"dod_evidence": []})
+    assert case.plan() == []
+    read = json.loads(capsys.readouterr().out.splitlines()[-1])["second_readers"]
+    assert len(read["unread"]) == 1
+    assert read["unread"][0].startswith(f"{PR}: ")
+    assert read["passed_over"] == []
+
+
+def test_error_reading_ready_history_preserves_an_explicit_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    case = _Case(tmp_path)
+    case.rows.append(case.ask())
+    _more_drafts(case, (8,))
+    read = fill._status_rows
+
+    def error(*args: Any, **kwargs: Any) -> Any:
+        if len(args) > 5 and args[5] == "lane=":
+            raise fill.LaneQueueInputError("history unavailable")
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(fill, "_status_rows", error)
+    case.plan()
+    assert _lines(case) == [case.name()]
+    outcome = json.loads(capsys.readouterr().out.splitlines()[-1])["second_readers"]
+    assert outcome["loaded"] == [case.name()]
+    assert "ready endings not read: history unavailable" in outcome["unread"]
+
+
+def test_claim_without_a_preassigned_pr_can_open_its_own_draft(tmp_path: Path) -> None:
+    case = _Case(tmp_path)
+    case.rows = [
+        case.row("CLAIM", WRITER, "ticket=OMN-1 | delivers=AC1", hours=3),
+        case.ending(),
+    ]
+    assert case.plan() == [case.name()]
+
+
 def _more_drafts(case: _Case, numbers: tuple[int, ...]) -> None:
     for number in numbers:
         pr = f"omnimarket#{number}"
@@ -425,7 +528,15 @@ def test_a_pass_stops_at_the_stored_limit(
     assert len(_lines(case)) == 2
 
 
-def _dry(case: _Case, capsys: pytest.CaptureFixture[str]) -> str:
+def test_reader_count_requires_the_dry_run_flag() -> None:
+    parser = argparse.ArgumentParser()
+    fill.add_arguments(parser, "queue-second-readers")
+    with pytest.raises(SystemExit) as missing:
+        parser.parse_args(["--registry-root", "."])
+    assert missing.value.code == 2
+
+
+def _dry(case: _Case, capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
     cfg = fill.load_queue_config(str(case.root))["lane_rows"]
     environ = {
         cfg["command_env"]: (
@@ -441,7 +552,7 @@ def _dry(case: _Case, capsys: pytest.CaptureFixture[str]) -> str:
         ["queue-second-readers", "--dry-run", "--registry-root", str(case.root)]
     )
     assert fill.run_verb(args, store=case.store, environ=environ) == 0
-    return capsys.readouterr().out
+    return capsys.readouterr()
 
 
 def _written(case: _Case, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -465,17 +576,32 @@ def test_a_dry_pass_counts_all_and_loads_nothing(
     _limits(monkeypatch, most)
     loads: list[Any] = []
     real_load = fill.load_text
-    monkeypatch.setattr(
-        fill, "load_text", lambda *a, **k: loads.append(a) or real_load(*a, **k)
-    )
+
+    def record_load(*args: Any, **kwargs: Any) -> Any:
+        loads.append(args)
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr(fill, "load_text", record_load)
     before = json.dumps(case.queue().rows(), sort_keys=True, default=str)
-    said = _dry(case, capsys)
+    said, _ = _dry(case, capsys)
     assert f"eligible 3, would load {would}" in said
     assert not loads
     assert json.dumps(case.queue().rows(), sort_keys=True, default=str) == before
     for number in (7, 8, 9):
         key = f"{fill.SECOND_READER_PREFIX}omnimarket#{number}@{case.head}"
         assert case.queue().document(key) is None
+
+
+def test_a_dry_pass_names_an_unbound_ending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    case = _Case(tmp_path)
+    case.rows = [case.ending()]
+    _written(case, monkeypatch)
+    said, error = _dry(case, capsys)
+    assert "eligible 0, would load 0" in said
+    assert f"SECOND-READER-UNREAD {PR}: a READY ending" in error
+    assert not _lines(case)
 
 
 def test_a_refused_line_is_counted_apart_from_an_added_one(
@@ -605,6 +731,7 @@ def _tick(
     *,
     running: int = 0,
     with_registry: bool = True,
+    pool_full: bool = False,
     flags: tuple[str, ...] = (),
     limits_store: Any = None,
 ) -> list[str]:
@@ -663,6 +790,16 @@ def _tick(
             live=len(lanes.running), running=lanes.running
         ),
         make_placer=lambda _settings: place,
+        read_advertisements=lambda: tuple(
+            pool._ad(host.name, running=2 if pool_full else 0, at=datetime.now(UTC))
+            for host in pool.TABLE.hosts
+        ),
+        place_judge=HandlerLabPoolPlace(
+            table_source=lambda: pool.TABLE,
+            environ={},
+            down_hosts=lambda: (),
+            bars_source=lambda _env: pool.BARS,
+        ),
         now=lambda: datetime.now(UTC),
         limits_store=limits_store,
     )
@@ -693,6 +830,20 @@ def test_the_ten_minute_fill_job_stores_and_places_the_reading_line(
     assert _lines(case) == [case.name()]
     assert placed == [case.name()]
     assert stores == [given]
+
+
+def test_a_full_pool_keeps_the_reading_stored_without_placing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = _Case(tmp_path)
+    _written(case, monkeypatch)
+    assert _tick(case, pool_full=True) == []
+    assert _lines(case) == [case.name()]
+    row = case.queue().row(case.name())
+    assert row is not None
+    assert row["state"] == "released"
+    assert row["attempts"] == 0
+    assert "no pool host admits a test unit" in row["reason"]
 
 
 @pytest.mark.parametrize(("running", "most"), [(38, 2), (39, 1), (40, 0), (45, 0)])
@@ -735,7 +886,9 @@ def test_the_fill_job_takes_customer_changes_first_then_the_oldest(
         # One free place each pass: the one line it stores is the next in order.
         before = set(_lines(case))
         _tick(case, running=39)
-        order += [name.split("-")[2] for name in set(_lines(case)) - before]
+        added = set(_lines(case)) - before
+        assert len(added) == 1
+        order.append(added.pop().split("-")[2])
     assert order == ["9", "8", "7"]
 
 

@@ -39,12 +39,16 @@ from omnimarket.models.model_ticket_contract_render import (
 from omnimarket.models.model_ticket_io import ModelCreateTicketRequest
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_create_ticket import HandlerCreateTicket
+from omnimarket.nodes.node_create_ticket.handlers.core_ticket_draft import (
+    _normalize_description,
+)
 from omnimarket.nodes.node_create_ticket.handlers.core_ticket_guard import (
     CoreTicketGuard,
 )
 from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
     LinearTicketHttpGateway,
     ModelTicketGuardDecision,
+    _LinearGraphQLError,
 )
 from omnimarket.nodes.node_linear_ticket_write_effect.handlers import (
     HandlerLinearTicketWriteEffect,
@@ -138,6 +142,13 @@ class AssumedLinear(LinearTicketHttpGateway):
         self.created_descriptions: list[str] = []
 
     def _post(self, query: str, variables: dict[str, object]) -> Any:
+        # The real transport raises on any error list, so the fake does too.
+        response = self._answer(query, variables)
+        if response.get("errors"):
+            raise _LinearGraphQLError(response["errors"])
+        return response
+
+    def _answer(self, query: str, variables: dict[str, object]) -> Any:
         operation = query.split()[1].partition("(")[0]
         self.calls.append(operation)
         if operation == "GetTeamByName":
@@ -200,7 +211,18 @@ class AssumedLinear(LinearTicketHttpGateway):
             ):
                 issue["description"] += "\nA hand edit before the description write."
                 self.edit_before_write = False
-            return {"data": {"issue": dict(issue) if issue else None}}
+            if issue is None:
+                return {
+                    "errors": [
+                        {
+                            "message": "Entity not found: Issue",
+                            "path": ["issue"],
+                            "extensions": {"code": "INPUT_ERROR"},
+                        }
+                    ],
+                    "data": None,
+                }
+            return {"data": {"issue": dict(issue)}}
         assert issue is not None, (operation, variables)
         if operation == "GetIssueProject":
             return {"data": {"issue": dict(issue)}}
@@ -219,7 +241,10 @@ class AssumedLinear(LinearTicketHttpGateway):
                 issue["title"] += " "
             if self.edit_after_write:
                 description += "\nA hand edit after the description write."
-            issue["description"] = description
+            # Measured: Linear keeps only the language word of a fence info string.
+            issue["description"] = description.replace(
+                "```yaml onex-ticket-contract", "```yaml"
+            )
             if self.fail_after_write:
                 self.fail_after_write = False
                 return {"data": {"issueUpdate": {"success": False}}}
@@ -245,14 +270,19 @@ class RacingLinear(AssumedLinear):
     def _post(self, query: str, variables: dict[str, object]) -> Any:
         wait_for_peer = False
         with self._mutation_lock:
-            response = super()._post(query, variables)
             if "query ReadDraftIssue(" in query:
                 self._read_count += 1
                 wait_for_peer = self._read_count <= 2
-        if wait_for_peer:
-            assert response == {"data": {"issue": None}}
-            self._first_lookups.wait()
-        return response
+            try:
+                return super()._post(query, variables)
+            finally:
+                # The barrier is waited on outside the lock, below.
+                if wait_for_peer:
+                    self._mutation_lock.release()
+                    try:
+                        self._first_lookups.wait()
+                    finally:
+                        self._mutation_lock.acquire()
 
 
 class RecordingTransport(InMemoryTransport):
@@ -637,3 +667,204 @@ def test_draft_create_cli_reuses_draft_id_and_rotates_correlation(
     assert first.draft_id == second.draft_id
     assert first.correlation_id != second.correlation_id
     assert overridden.draft_id == _DRAFT_ID
+
+
+def test_draft_create_unknown_id_answer_creates_ticket() -> None:
+    linear = AssumedLinear()
+    result = linear.handler("example-lane").handle(
+        ModelCreateTicketRequest.model_validate(_request())
+    )
+    assert result.status == "created"
+    assert result.ticket_id == "OMN-90002"
+    assert linear.calls.count("CreateDraftIssue") == 1
+
+
+@pytest.mark.parametrize(
+    "errors",
+    [
+        [{"message": "Entity not found: Team", "extensions": {"code": "INPUT_ERROR"}}],
+        [{"message": "Authentication required"}],
+        [{"message": "Entity not found: Issue"}, {"message": "Internal error"}],
+    ],
+)
+def test_draft_read_unknown_id_is_the_only_error_read_as_absent(
+    errors: list[dict[str, Any]],
+) -> None:
+    class Refusing(AssumedLinear):
+        def _answer(self, query: str, variables: dict[str, object]) -> Any:
+            return {"errors": errors, "data": None}
+
+    with pytest.raises(_LinearGraphQLError):
+        Refusing().read_draft_issue(_DRAFT_ID)
+
+
+async def test_draft_create_refused_unknown_id_logs_error_codes_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    linear = AssumedLinear()
+    linear.refuse_create = True
+    bus = DraftBus(linear)
+    await bus.submit()
+    assert await bus.runtime.drain() == 1
+    (failed,) = bus.payloads(_FAILED)
+    assert failed["reason"] == "id_unreadable"
+    assert failed["finding_codes"] == ["linear:CONFLICT"]
+    assert "linear ticket write: linear graphql codes CONFLICT" in caplog.messages
+    assert "duplicate id" not in caplog.text
+
+
+def test_draft_create_unknown_id_create_survives_linear_fence_rewrite() -> None:
+    linear = AssumedLinear()
+    result = linear.handler("example-lane").handle(
+        ModelCreateTicketRequest.model_validate(_request())
+    )
+    (issue,) = linear.issues.values()
+    assert "yaml onex-ticket-contract" not in issue["description"]
+    parsed = NodeTicketContractRenderCompute().handle(
+        ModelTicketContractRenderRequest(
+            operation=EnumTicketContractRenderOperation.PARSE,
+            body=issue["description"],
+        )
+    )
+    assert not parsed.findings
+    assert parsed.contract == result.contract
+
+
+def test_draft_create_plain_yaml_block_outside_contract_heading_is_not_the_block() -> (
+    None
+):
+    linear = AssumedLinear()
+    linear.handler("example-lane").handle(
+        ModelCreateTicketRequest.model_validate(_request())
+    )
+    (issue,) = linear.issues.values()
+    parsed = NodeTicketContractRenderCompute().handle(
+        ModelTicketContractRenderRequest(
+            operation=EnumTicketContractRenderOperation.PARSE,
+            body=issue["description"].replace("## Contract", "## Notes"),
+        )
+    )
+    assert parsed.contract is None
+
+
+async def test_draft_create_failed_team_read_names_and_logs_error_codes_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class Forbidding(AssumedLinear):
+        def _answer(self, query: str, variables: dict[str, object]) -> Any:
+            if "query GetTeamByName(" in query:
+                error = {
+                    "message": "header text that stays private",
+                    "extensions": {"code": "FORBIDDEN"},
+                }
+                return {"errors": [error], "data": None}
+            return super()._answer(query, variables)
+
+    bus = DraftBus(Forbidding())
+    await bus.submit()
+    assert await bus.runtime.drain() == 1
+    (failed,) = bus.payloads(_FAILED)
+    assert failed["reason"] == "linear_error"
+    assert failed["finding_codes"] == [
+        "exception:_LinearGraphQLError",
+        "linear:FORBIDDEN",
+    ]
+    assert "linear ticket write: linear graphql codes FORBIDDEN" in caplog.messages
+    assert "header text" not in caplog.text
+
+
+@pytest.mark.parametrize("edit_after_write", [True, False])
+async def test_draft_create_refusal_without_linear_codes_logs_no_code_line(
+    edit_after_write: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    class NoTeam(AssumedLinear):
+        def _answer(self, query: str, variables: dict[str, object]) -> Any:
+            if "query GetTeamByName(" in query and not self.edit_after_write:
+                return {"data": {"teams": {"nodes": []}}}
+            return super()._answer(query, variables)
+
+    linear = NoTeam()
+    linear.edit_after_write = edit_after_write
+    bus = DraftBus(linear)
+    await bus.submit()
+    assert await bus.runtime.drain() == 1
+    (failed,) = bus.payloads(_FAILED)
+    assert failed["reason"] == ("hand_edited" if edit_after_write else "linear_error")
+    assert not [code for code in failed["finding_codes"] if code.startswith("linear:")]
+    assert "graphql codes" not in caplog.text
+
+
+def test_linear_error_keeps_only_code_shaped_codes_once() -> None:
+    errors = [
+        "not an entry",
+        {"message": "no extensions"},
+        {"extensions": "CONFLICT"},
+        {"extensions": {"code": 5}},
+        {"extensions": {"code": "Bearer private value"}},
+        {"extensions": {"code": "A" * 65}},
+        {"extensions": {"code": "RATELIMITED"}},
+        {"extensions": {"code": "RATELIMITED"}},
+        {"extensions": {"code": "INPUT_ERROR_2"}},
+    ]
+    assert _LinearGraphQLError(errors).graphql_codes == [
+        "RATELIMITED",
+        "INPUT_ERROR_2",
+    ]
+    assert _LinearGraphQLError(7).graphql_codes == []
+
+
+def test_linear_codes_are_read_along_cause_and_context_once() -> None:
+    linear_error = _LinearGraphQLError([{"extensions": {"code": "CONFLICT"}}])
+    by_cause, by_context = RuntimeError("outer"), RuntimeError("outer")
+    by_cause.__cause__ = linear_error
+    by_context.__context__ = linear_error
+    first, second = RuntimeError("first"), RuntimeError("second")
+    first.__cause__, second.__cause__ = second, first
+    # Imported here so that this file still loads over source without the helper.
+    from omnimarket.nodes.node_linear_ticket_write_effect.handlers.handler_linear_ticket_write import (
+        _graphql_codes as read,
+    )
+
+    assert read(by_cause) == ["CONFLICT"]
+    assert read(by_context) == ["CONFLICT"]
+    assert read(first) == []
+
+
+@pytest.mark.parametrize(
+    ("stored", "written"),
+    [
+        ("```yaml\nx\n", "```yaml onex-ticket-contract\nx"),
+        ("```yaml onex-ticket-contract\r\nx", "```yaml onex-ticket-contract\nx"),
+        ("a\r\nb\r\n", "a\nb"),
+    ],
+)
+def test_draft_compare_forgives_what_linear_changes(stored: str, written: str) -> None:
+    assert _normalize_description(stored) == _normalize_description(written)
+
+
+@pytest.mark.parametrize(
+    ("stored", "written"),
+    [
+        ("a\rb", "ab"),
+        ("see onex-ticket-contract\nx", "see\nx"),
+        ("```yaml onex-ticket-contract and more", "```yaml and more"),
+        ("a\n\nb", "a\nb"),
+    ],
+)
+def test_draft_compare_keeps_every_other_difference(stored: str, written: str) -> None:
+    assert _normalize_description(stored) != _normalize_description(written)
+
+
+def test_linear_transport_keeps_the_error_entries_of_an_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer = {"errors": [{"extensions": {"code": "RATELIMITED"}}], "data": None}
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *_args, **_kwargs: nullcontext(
+            SimpleNamespace(read=lambda: json.dumps(answer).encode())
+        ),
+    )
+    with pytest.raises(_LinearGraphQLError) as refused:
+        LinearTicketHttpGateway("test-only").read_draft_issue(_DRAFT_ID)
+    assert refused.value.graphql_codes == ["RATELIMITED"]

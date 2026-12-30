@@ -109,7 +109,7 @@ def test_injected_contract_path_controls_runtime_topic_bindings(tmp_path: Path) 
 
     bus = _RecordingBus()
     handler = HandlerOvernight(event_bus=bus, topic_contract_path=contract_path)
-    handler.handle(ModelOvernightCommand(correlation_id="custom-topics", dry_run=True))
+    handler.handle(ModelOvernightCommand(correlation_id="custom-topics"))
 
     published_topics = [topic for topic, _ in bus.calls]
     assert published_topics.count(topics.phase_start) == 5

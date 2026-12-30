@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_ci_overflow_reducer
+contract_name: node_ci_overflow_reducer
+node_name: node_ci_overflow_reducer
+contract_version: &id001
+  major: 0
+  minor: 1
+  patch: 0
+node_type: reducer
+node_version: *id001
+description: |
+  Keep the state of the questions whether a waiting test job may run elsewhere. One event and the stored
+  state give the new state and one published record. No I/O, no clock, no settings read.
+
+  Who wrote the body of each function of the handler module: a program, a lab model or a person. No
+  body was written by a program. "person" means written by hand; here the hand was a coding agent that
+  ran the generation, not a human and not a lab model.
+  - handle: person
+  - empty_state: person
+  - fold_backlog: person
+  - dispatch: person
+  - fold_host: lab model, with one line changed by hand
+  - fold_load: lab model
+  - roll_day: lab model
+  - fold_asked: lab model
+  - fold_decided: lab model
+  - fold_start: lab model
+  - fold_seen: lab model
+  - report_name: lab model
+  - fold_report: lab model
+  - fold_time: lab model
+  - is_due: lab model
+  - is_kept: lab model
+  - count_step: lab model
+  - reduce: lab model
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: ci_overflow_reduce
+    handler:
+      name: HandlerCiOverflowReducer
+      module: omnimarket.nodes.node_ci_overflow_reducer.handlers.handler_ci_overflow_reducer
+    input_model: omnimarket.models.ci_overflow.ModelOverflowReduceRequest
+    output_model: omnimarket.models.ci_overflow.ModelOverflowReduction
+handler:
+  module: omnimarket.nodes.node_ci_overflow_reducer.handlers.handler_ci_overflow_reducer
+  class: HandlerCiOverflowReducer
+  input_model: omnimarket.models.ci_overflow.ModelOverflowReduceRequest
+  output_model: omnimarket.models.ci_overflow.ModelOverflowReduction
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+input_model:
+  name: ModelOverflowReduceRequest
+  module: omnimarket.models.ci_overflow
+output_model:
+  name: ModelOverflowReduction
+  module: omnimarket.models.ci_overflow
+inputs:
+  state:
+    type: ModelOverflowState
+    required: true
+    nullable: true
+    description: The stored row; none means there is no row yet.
+  event:
+    type: ModelOverflowEvent
+    required: true
+    description: One event, told apart by its kind.
+outputs:
+  state:
+    type: ModelOverflowState
+    required: true
+    description: The new row.
+  reduced:
+    type: ModelOverflowReduced
+    required: true
+    description: The record to publish; never the whole state.
+descriptor:
+  node_archetype: reducer
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles: []
+runtime_dispatch:
+  external_trigger: Direct Python invocation by the overflow orchestrator, which is not built yet, with the stored row and one event; nothing on the bus starts it and no running workflow calls it today.
+  on_demand:
+    command: uv run onex node node_ci_overflow_reducer --input <request.json>
+    owner: OmniNode Platform Team
+lab_proof_surface:
+  runs_by: command
+  reason: "The node subscribes to no topic. Nothing calls it yet; it is run by command with one request."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
+metadata:
+  transport_type: local
+  ticket: OMN-28675
+lifecycle: experimental

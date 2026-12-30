@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def _aware(value: datetime) -> datetime:
@@ -22,6 +22,8 @@ class ModelProjectionLagReading(BaseModel):
 
     observed_at: datetime
     lag_events: int = Field(ge=0)
+    #: The group's committed offset at that time; the no-progress rule needs it.
+    committed_offset: int | None = Field(default=None, ge=0)
 
     _observed_at_aware = field_validator("observed_at")(_aware)
 
@@ -39,8 +41,19 @@ class ModelProjectionLagAlarmRequest(BaseModel):
     sustained_minutes: int = Field(default=30, ge=1)
     # A newest reading older than this is an unread group, not a quiet one.
     max_reading_age_minutes: int = Field(default=10, ge=1)
+    #: Set, the rule judges one partition's committed offset instead of the lag bound: it
+    #: fires when records wait and the offset has not passed its highest value for this long.
+    stall_after_seconds: int | None = Field(default=None, ge=1)
 
     _checked_at_aware = field_validator("checked_at")(_aware)
+
+    @model_validator(mode="after")
+    def _offsets_for_no_progress(self) -> ModelProjectionLagAlarmRequest:
+        if self.stall_after_seconds is not None and any(
+            r.committed_offset is None for r in self.readings
+        ):
+            raise ValueError("the no-progress rule needs every committed offset")
+        return self
 
 
 class ModelProjectionLagAlarmResult(BaseModel):

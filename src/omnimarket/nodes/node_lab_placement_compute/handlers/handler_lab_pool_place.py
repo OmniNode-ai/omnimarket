@@ -60,6 +60,18 @@ def newest_per_host(
 
 
 _GIB = 1024**3
+#: A serve process advertises this beside its page mark when no marked volume holds a folder its units write (OMN-28167);
+#: the value names the needs and kinds that stay refused.
+_SPARE_TOOL_PREFIX = "disk-watermark-spare:"
+
+
+def _spares(ad: ModelHostCapacityAdvertisement, wants: frozenset[str]) -> bool:
+    """Whether a host past its page mark still takes a unit that wants ``wants`` (its needs and its kind)."""
+    return any(
+        tool.startswith(_SPARE_TOOL_PREFIX)
+        and not wants & set(tool[len(_SPARE_TOOL_PREFIX) :].split(","))
+        for tool in ad.tools
+    )
 
 
 def _shared_load_refusal(
@@ -226,6 +238,8 @@ class HandlerLabPoolPlace:
         capacity_refused = False
         gate_causes: dict[str, EnumRefusalReason] = {}
         fresh_hosts: set[str] = set()
+        # OMN-21470: the requested host was refused for a drain, a capacity reading or full unit slots.
+        requested_overflowed = False
         for ad in newest_per_host(request.advertisements):
             age = (request.evaluated_at - ad.advertised_at).total_seconds()
             bound = timedelta(seconds=2 * ad.cadence_seconds).total_seconds()
@@ -248,6 +262,7 @@ class HandlerLabPoolPlace:
                 if ad.host_name in draining or (
                     until is not None and request.evaluated_at < until
                 ):
+                    requested_overflowed = only_host is not None
                     reason = (
                         "draining: the drain verb stopped placement on this host"
                         + (
@@ -257,7 +272,8 @@ class HandlerLabPoolPlace:
                         )
                     )
                 elif disk_watermark_paged(ad.tools) and not (
-                    request.read_only and only_host == ad.host_name
+                    (request.read_only and only_host == ad.host_name)
+                    or _spares(ad, need | {request.kind})
                 ):
                     reason = disk_watermark_reason(ad.tools)
                 elif run_root_writable_from_tools(ad.tools) is False:
@@ -348,6 +364,7 @@ class HandlerLabPoolPlace:
                         )
                     elif ad.running_units >= ad.max_units:
                         reason = f"all {ad.max_units} unit slots busy"
+                    requested_overflowed = only_host is not None and bool(reason)
             if reason.startswith("disk watermark:"):
                 gate_causes[ad.host_name] = EnumRefusalReason.DISK_WATERMARK
             elif reason.startswith("run root:"):
@@ -384,6 +401,10 @@ class HandlerLabPoolPlace:
                     age_seconds=0.0,
                 )
             )
+        if requested_overflowed and not (request.read_only or request.strict_host):
+            # A requested host is a preference: judge every host under the same bars and name the one given up.
+            rejudged = self.handle(request.model_copy(update={"only_host": None}))
+            return rejudged.model_copy(update={"replaced_from": only_host})
         detail = down_detail
         if eligible:
             best = min(

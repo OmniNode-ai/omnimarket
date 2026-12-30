@@ -61,6 +61,7 @@ def _place(
     max_load_per_core: float = STATED_BAR,
     need_tools: tuple[str, ...] = (),
     only_host: str | None = None,
+    strict_host: bool = False,
 ) -> ModelPlacement:
     """Placement with a host table that lets every advertising host take the unit; the host
     table's own rules are tested in test_lab_work_host_table.py."""
@@ -78,6 +79,7 @@ def _place(
             max_load_per_core=max_load_per_core,
             need_tools=need_tools,
             only_host=only_host,
+            strict_host=strict_host,
         )
     )
 
@@ -171,10 +173,13 @@ def test_capacity_refusal_with_free_slots_falls_back_until_cleared() -> None:
 
 def test_placement_threshold_override_and_only_host() -> None:
     ads = [_ad("h200", 30.0, 24), _ad("h105", 2.0, 10)]
+    wanted, other = (ad.host_name for ad in ads)
     assert (
-        _place(ads, evaluated_at=NOW, only_host="h200").refusal
+        _place(ads, evaluated_at=NOW, only_host=wanted, strict_host=True).refusal
         is EnumRefusalReason.OVER_CAPACITY
     )
+    moved = _place(ads, evaluated_at=NOW, only_host=wanted)
+    assert (moved.host_name, moved.replaced_from) == (other, wanted)
     loose = _place(ads, evaluated_at=NOW, only_host="h200", max_load_per_core=2.0)
     assert loose.host_name == "h200"
 

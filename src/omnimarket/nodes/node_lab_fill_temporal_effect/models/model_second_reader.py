@@ -102,6 +102,47 @@ class ModelSecondReaderResult(BaseModel):
     unread: tuple[str, ...] = ()
 
 
+class ModelSecondReaderOutcomeRequest(BaseModel):
+    """One pass's read, and the runtime's own readers and queue writes, handed over so none has a second copy."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", arbitrary_types_allowed=True)
+
+    read: ModelSecondReaderRequest
+    #: These requests precede the ordinary rows in read, sharing the same limit and load.
+    priority_rows: tuple[ModelSecondReaderRow, ...] = ()
+    dry_run: bool = False
+    #: The delivered labels of a change's contract, as the queue door reads them.
+    read_delivers: Callable[[str, str], Any]
+    accepted: Callable[[str, str, str], bool | None]
+    #: The lane that holds a change, or empty.
+    held: Callable[[str, str], str]
+    #: Whether a ``repo#number@head`` already has its line.
+    settled: Callable[[str], bool]
+    #: Load the lines' text into the queue; the refusals it answers carry ``lane`` and ``reason``.
+    load: Callable[[str], Sequence[Any]]
+    #: Record a ``repo#number@head`` as answered by a lane.
+    settle: Callable[[str, str], None]
+
+
+class ModelSecondReaderOutcome(BaseModel):
+    """What one plan pass did with the changes that asked, kept in the plan step's answer."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    eligible: int = 0
+    would_load: int = 0
+    #: The lanes of the lines the pass stored.
+    loaded: tuple[str, ...] = ()
+    #: The lines the queue's load refused, each with its reason.
+    refused: tuple[str, ...] = ()
+    #: The changes that asked while a lane held them, each with its holder.
+    held: tuple[str, ...] = ()
+    #: Why any other change that asked got no line.
+    passed_over: tuple[str, ...] = ()
+    #: What the pass could not read, or how the pass failed.
+    unread: tuple[str, ...] = ()
+
+
 class ModelSecondReaderAskedRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -153,15 +194,7 @@ class ModelSecondReaderPassRequest(BaseModel):
     #: The queue document a settled head is kept under.
     settled_prefix: str
     decide: Callable[[ModelSecondReaderAskedRequest], ModelSecondReaderAskedResult]
-
-
-class ModelSecondReaderPassResult(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    unread: tuple[str, ...] = ()
-    #: Heads that would get a line, and how many of them one pass loads; counted by a dry pass.
-    eligible: int = 0
-    would_load: int = 0
+    outcome: Callable[[ModelSecondReaderOutcomeRequest], ModelSecondReaderOutcome]
 
 
 __all__ = [
@@ -170,8 +203,9 @@ __all__ = [
     "ModelSecondReaderDraft",
     "ModelSecondReaderLimits",
     "ModelSecondReaderLine",
+    "ModelSecondReaderOutcome",
+    "ModelSecondReaderOutcomeRequest",
     "ModelSecondReaderPassRequest",
-    "ModelSecondReaderPassResult",
     "ModelSecondReaderReadyEndings",
     "ModelSecondReaderRequest",
     "ModelSecondReaderResult",

@@ -253,6 +253,26 @@ metadata:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command"
         class: "HandlerOnexCommand"
       description: "Runs the installed onex for the TUI: palette commands, delegations and setup, streamed or captured; a cancelled run stops its process."
+    - operation: "tui_account_watch"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch"
+        class: "HandlerSetupAccountWatch"
+      description: "OMN-27629 AC13: what the TUI does when another window signed in or out, or switched environment."
+    - operation: "tui_settings_page"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page"
+        class: "HandlerSetupSettingsPage"
+      description: "What the Settings page shows of the account and the environments."
+    - operation: "tui_sign_command"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_sign_command"
+        class: "HandlerSetupSignCommand"
+      description: "Runs onex login or onex logout for the TUI and says how it ended."
+    - operation: "tui_result_line"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_result_line"
+        class: "HandlerSetupResultLine"
+      description: "OMN-26620 AC199, AC218, AC251: what the one line of a finished task says in a small window, and what is shortened or left out there."
 
 # OMN-23413: the HTTP this node makes. Every URL comes from the user's setup
 # choice or a loopback service setup started; none is written here.

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Why a closing row closed no start (OMN-28582)."""
+"""Reasons a terminal ledger row could not close a claim."""
 
 from __future__ import annotations
 
