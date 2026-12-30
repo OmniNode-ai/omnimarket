@@ -31,12 +31,15 @@ def _masked_forms_of(secret: str) -> re.Pattern[str]:
 
 
 def _written_forms_of(secret: str) -> re.Pattern[str]:
-    """The key as it is, or as JSON writes it: ``\\/`` or ``\\u002B``, also JSON in JSON."""
+    """The key as it is, or as JSON writes it: ``\\/`` or ``\\u002B``, also JSON in JSON.
+
+    JSON in JSON in JSON has at most 8 backslashes before a sign. The run has that length,
+    because a run without an end makes a long row of backslashes very slow."""
     return re.compile(
         "".join(
             sign
             if sign.isalnum()
-            else rf"(?:\\*{re.escape(sign)}|(?i:\\+u{ord(sign):04x}))"
+            else rf"(?:\\{{0,8}}{re.escape(sign)}|(?i:\\{{1,8}}u{ord(sign):04x}))"
             for sign in secret
         )
     )

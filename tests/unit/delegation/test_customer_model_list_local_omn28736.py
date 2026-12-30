@@ -91,6 +91,14 @@ class _Provider(FakeProvider):
         return httpx.Response(status, request=httpx.Request("POST", url), json=body)
 
 
+@pytest.fixture(autouse=True)
+def _no_health_check_of_a_real_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every host counts as reachable without a question, except the next house rung."""
+    monkeypatch.setattr(
+        effect, "_is_endpoint_healthy", lambda url: url != SUCCESSOR_URL
+    )
+
+
 async def _no_wait(_seconds: float) -> None:
     """The provider row waits 20 s before it asks a busy model again."""
 

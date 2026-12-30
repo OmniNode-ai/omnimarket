@@ -8,7 +8,9 @@ request nor the result may show in a log, a text form or an error.
 
 from __future__ import annotations
 
+import json
 import logging
+import time
 from importlib import import_module
 from importlib.resources import files
 from typing import Any
@@ -112,6 +114,36 @@ def test_error_a_wrong_request_is_refused_and_the_error_shows_no_key(
 
     assert KEY not in str(refused.value)
     assert KEY not in repr(refused.value)
+
+
+@pytest.mark.parametrize("unicode", [False, True], ids=["short", "unicode"])
+@pytest.mark.parametrize("times", [1, 2, 3])
+def test_a_key_in_json_in_json_in_json_is_cut(times: int, unicode: bool) -> None:
+    """Each time JSON is written into JSON, there are more backslashes before a sign."""
+    key = r"""-acme/cust+omer"41\f7c2d9e0"""
+    said = f"bad key {key}!"
+    if unicode:
+        for sign in "/+":
+            said = said.replace(sign, f"\\u{ord(sign):04x}")
+        times -= 1
+    for _ in range(times):
+        said = json.dumps({"m": said}).replace("/", r"\/")
+
+    left = _through_the_contract(said, key)
+    assert "bad key [redacted]!" in left
+    assert "acme" not in left
+    assert "41" not in left
+
+
+@pytest.mark.parametrize("first", ["-", "\\"], ids=["dash", "backslash"])
+def test_a_long_run_of_backslashes_is_not_slow(first: str) -> None:
+    """The time of this process only, so that a busy computer does not break it."""
+    said = "\\" * 160_000
+    began = time.process_time()
+
+    left = _through_the_contract(said, f"{first}acme.customer.41f7c2d9e0")
+    assert left == said
+    assert time.process_time() - began < 10
 
 
 def test_nothing_on_the_bus_and_no_command_reaches_it() -> None:
