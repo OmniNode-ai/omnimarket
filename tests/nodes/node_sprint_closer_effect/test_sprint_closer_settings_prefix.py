@@ -16,6 +16,9 @@ import pytest
 from pydantic import ValidationError
 
 from omnimarket.nodes.node_sprint_closer_effect.handlers import (
+    handler_sprint_closer_eligibility as eligibility,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers import (
     sprint_closer_falsifier as closer,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_prefix import (
@@ -161,7 +164,7 @@ def _answers(asked: str, ran: str) -> tuple[str, ...] | None:
         proof_class="behavior",
         test_commands=(f"{ran} pytest tests/a.py",),
     )
-    return closer.answering_checks(falsifier, (check,))
+    return eligibility.answering_checks(falsifier, (check,))
 
 
 @pytest.mark.parametrize(
@@ -247,7 +250,7 @@ def _closes(asked: str, ran: str) -> tuple[str, ...] | None:
         proof_class="behavior",
         test_commands=(ran,),
     )
-    return closer.answering_checks(_criterion(asked), (check,))
+    return eligibility.answering_checks(_criterion(asked), (check,))
 
 
 @pytest.mark.parametrize(
@@ -422,7 +425,7 @@ def test_a_non_passing_check_does_not_answer_the_criterion(
         proof_class="behavior",
         test_commands=(_TEST,),
     )
-    assert closer.answering_checks(_criterion(_TEST), (check,)) is None
+    assert eligibility.answering_checks(_criterion(_TEST), (check,)) is None
 
 
 def test_a_passing_check_bound_to_another_criterion_does_not_answer() -> None:
@@ -434,7 +437,7 @@ def test_a_passing_check_bound_to_another_criterion_does_not_answer() -> None:
         proof_class="behavior",
         test_commands=(_TEST,),
     )
-    assert closer.answering_checks(_criterion(_TEST), (check,)) is None
+    assert eligibility.answering_checks(_criterion(_TEST), (check,)) is None
 
 
 def test_a_passing_check_bound_to_the_criterion_answers() -> None:
@@ -446,7 +449,7 @@ def test_a_passing_check_bound_to_the_criterion_answers() -> None:
         proof_class="behavior",
         test_commands=(_TEST,),
     )
-    assert closer.answering_checks(_criterion(_TEST), (check,)) == ("c1",)
+    assert eligibility.answering_checks(_criterion(_TEST), (check,)) == ("c1",)
 
 
 def test_a_setting_unset_then_set_in_one_env_is_not_understood() -> None:

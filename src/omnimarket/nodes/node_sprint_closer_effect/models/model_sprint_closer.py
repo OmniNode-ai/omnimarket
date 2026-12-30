@@ -170,6 +170,10 @@ class ModelCriterionFalsifier(BaseModel):
         default="",
         description="The raw text in front of the test command: the settings it asks for.",
     )
+    options: tuple[str, ...] = Field(
+        default=(),
+        description="The options of its test command that can change which tests run or against which code.",
+    )
 
 
 class ModelCheckResult(BaseModel):
