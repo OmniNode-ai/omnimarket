@@ -809,6 +809,43 @@ def test_handover_declared_folder_of_an_evidence_command_unread_option_keeps_fol
     assert control == {Path(path).name for path in (*_OTHERS, _CHOSEN)}
 
 
+def test_handover_declared_folder_of_an_evidence_command_keeps_a_repeated_option(
+    tmp_path: Path,
+) -> None:
+    result, control, _ = _control_collected(
+        tmp_path, f"{_SUITE} -q -p no:randomly -p no:cacheprovider -k needs_change"
+    )
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    assert control == {"test_needs_change.py"}
+
+
+def test_handover_declared_folder_narrowing_drops_a_repeated_file_path_only(
+    tmp_path: Path,
+) -> None:
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+        narrow_to_selected,
+    )
+
+    _write(tmp_path, "tests/suite/test_there.py", PASSES)
+    _write(tmp_path, "tests/suite/test_two.py", PASSES)
+    xml = (
+        '<testsuite><testcase classname="tests.suite.test_there" name="test_it"/>'
+        '<testcase classname="tests.suite.test_two" name="test_it"/></testsuite>'
+    )
+    # Every option word is said twice, and one file is named beside the folder that holds it.
+    options = ["-p", "no:randomly", "-p", "no:cacheprovider", "-q", "-q", "-k", "it"]
+    run = PytestRun(None, ["tests/suite/test_two.py", "tests/suite", *options])
+
+    narrowed = narrow_to_selected(run, xml, tmp_path, tmp_path)
+
+    assert narrowed.arguments == [
+        "tests/suite/test_two.py",
+        "tests/suite/test_there.py",
+        *options,
+    ]
+
+
 def test_handover_declared_folder_narrowing_needs_every_file_on_the_merge_base(
     tmp_path: Path,
 ) -> None:

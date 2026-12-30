@@ -660,13 +660,18 @@ def narrow_to_selected(
     if not folders or not selected or any(not (tree / f).is_file() for f in selected):
         return run
     narrowed: list[str] = []
+    named: set[str] = set()  # paths only: an option or its value may be said again
     for index, word in enumerate(arguments):
-        if index not in folders:
+        if index not in places:
             narrowed.append(word)
             continue
-        inside = Path(folders[index])
-        narrowed += sorted(f for f in selected if Path(f).is_relative_to(inside))
-    return PytestRun(run.launcher, list(dict.fromkeys(narrowed)))
+        paths = [word]
+        if index in folders:
+            inside = Path(folders[index])
+            paths = sorted(f for f in selected if Path(f).is_relative_to(inside))
+        narrowed += [path for path in paths if path not in named]
+        named.update(paths)
+    return PytestRun(run.launcher, narrowed)
 
 
 def _cases(junit_xml: str, entry: str) -> list[ET.Element]:
