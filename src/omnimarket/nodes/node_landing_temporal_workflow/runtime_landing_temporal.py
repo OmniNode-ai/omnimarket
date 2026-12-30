@@ -311,9 +311,8 @@ def build_controller_plan(cfg: dict[str, Any]) -> ModelLandingPassPlan:
     tick = cfg["controller_tick"]
     return ModelLandingPassPlan(
         steps=ModelLandingPassSteps(
-            decide=tuple(tick["steps"]["decide"]),
             act=tuple(cfg["steps"]["act"]),
-            sweep_shadow=tuple(tick["steps"]["sweep_shadow"]),
+            **tick["steps"],
         ),
         sweep_shadow_timeout_seconds=int(tick["sweep_shadow"]["step_timeout_seconds"]),
         sweep_shadow_max_attempts=int(tick["sweep_shadow"]["step_max_attempts"]),

@@ -28,7 +28,7 @@ UNITS = (
     (
         "omnimarket.nodes.node_pr_landing_snapshot_effect",
         "omnimarket.nodes.node_pr_landing_snapshot_effect.runtime_snapshot",
-        "load_structured_overlay",
+        "HandlerSnapshotOverlayLoad.handle",
     ),
     (
         "omnimarket.nodes.node_pr_landing_watcher_facts_effect",
@@ -83,7 +83,7 @@ def test_golden_pass_writes_heartbeat(
         run_calls.append(None)
         return 0, {"status": "ran"}
 
-    monkeypatch.setattr(runtime, loader_name, fake_loader)
+    monkeypatch.setattr(f"{runtime_name}.{loader_name}", fake_loader)
     monkeypatch.setattr(runtime, "run_once", fake_run)
     assert runtime.main(["--omni-home", str(tmp_path), "--state-dir", str(state)]) == 0
     assert len(run_calls) == 1
@@ -114,7 +114,8 @@ def test_golden_probe_writes_nothing(
     loader_calls: list[object] = []
     run_calls: list[object] = []
     monkeypatch.setattr(
-        runtime, loader_name, _refusing(loader_calls, "the probe loaded the overlay")
+        f"{runtime_name}.{loader_name}",
+        _refusing(loader_calls, "the probe loaded the overlay"),
     )
     monkeypatch.setattr(
         runtime, "run_once", _refusing(run_calls, "the probe ran the pass")
@@ -158,7 +159,7 @@ def test_error_failed_pass_writes_heartbeat(
         run_calls.append(None)
         return 1, {"status": "failed"}
 
-    monkeypatch.setattr(runtime, loader_name, fake_loader)
+    monkeypatch.setattr(f"{runtime_name}.{loader_name}", fake_loader)
     monkeypatch.setattr(runtime, "run_once", fake_run)
     assert runtime.main(["--omni-home", str(tmp_path), "--state-dir", str(state)]) == 1
     assert len(run_calls) == 1
@@ -192,7 +193,7 @@ def test_error_overlay_refusal_writes_heartbeat(
         def raising_loader(*_args: object, **_kwargs: object) -> Any:
             raise NodeOverlayError("x")
 
-    monkeypatch.setattr(runtime, loader_name, raising_loader)
+    monkeypatch.setattr(f"{runtime_name}.{loader_name}", raising_loader)
     assert runtime.main(["--omni-home", str(tmp_path), "--state-dir", str(state)]) == 3
     target = state / "last-run.json"
     assert target.is_file()
@@ -224,7 +225,7 @@ def test_control_no_state_dir_writes_nothing(
         run_calls.append(None)
         return 0, {"status": "ran"}
 
-    monkeypatch.setattr(runtime, loader_name, fake_loader)
+    monkeypatch.setattr(f"{runtime_name}.{loader_name}", fake_loader)
     monkeypatch.setattr(runtime, "run_once", fake_run)
     assert runtime.main(["--omni-home", str(tmp_path)]) == 0
     assert len(run_calls) == 1
@@ -246,8 +247,7 @@ def test_control_unknown_argument_is_refused_before_any_pass(
     loader_calls: list[object] = []
     run_calls: list[object] = []
     monkeypatch.setattr(
-        runtime,
-        loader_name,
+        f"{runtime_name}.{loader_name}",
         _refusing(loader_calls, "an unknown argument loaded the overlay"),
     )
     monkeypatch.setattr(

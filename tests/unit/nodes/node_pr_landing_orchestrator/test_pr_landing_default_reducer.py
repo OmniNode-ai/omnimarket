@@ -241,7 +241,8 @@ def test_seam_orchestrator_reducer_models() -> None:
 
 
 class _RecordingSettings:
-    """The settings store: one answer (a document, or no row) and what was asked."""
+    """The settings store: the goal binding's answer (a document, or no row), no
+    row of any other record, and what was asked."""
 
     def __init__(self, document: Mapping[str, object] | None) -> None:
         self.document = document
@@ -249,7 +250,9 @@ class _RecordingSettings:
 
     async def read_current(self, overlay_id: str) -> Mapping[str, object] | None:
         self.asked.append(overlay_id)
-        return None if self.document is None else {"document": dict(self.document)}
+        if overlay_id != GOAL_BINDING_OVERLAY_ID or self.document is None:
+            return None
+        return {"document": dict(self.document)}
 
 
 def _declare_store(

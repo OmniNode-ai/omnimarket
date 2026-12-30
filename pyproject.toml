@@ -1532,6 +1532,7 @@ node_prompt_cost_estimate_compute = "omnimarket.nodes.node_prompt_cost_estimate_
 node_prompt_intent_classify_compute = "omnimarket.nodes.node_prompt_intent_classify_compute"
 node_prove_running_workflow = "omnimarket.nodes.node_prove_running_workflow"
 node_provider_model_catalogue_effect = "omnimarket.nodes.node_provider_model_catalogue_effect"
+node_provider_request_fields_compute = "omnimarket.nodes.node_provider_request_fields_compute"
 node_provider_rung_canary_effect = "omnimarket.nodes.node_provider_rung_canary_effect"
 node_prrp_snapshot_publish_effect = "omnimarket.nodes.node_prrp_snapshot_publish_effect"
 node_prune_binding_effect = "omnimarket.nodes.node_prune_binding_effect"
@@ -2219,7 +2220,8 @@ omnimarket = "omnimarket.handlers.bus_binding.node_contract_overlay_resolver:Nod
 # migration 0001_required_contexts.sql byte-identical (omnibase_infra#7025; Sibling Release Compatibility Gate). It locks the core tag below, which is unchanged.
 # OMN-28338: infra moves to dev-20261226212622-c6ca0d719568, the first infra dev tag that vendors node_projection_runtime_error_fingerprints
 # migration 0003_add_applied_places.sql byte-identical (omnibase_infra#7037; Sibling Release Compatibility Gate). The core pin is unchanged.
-omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261226212622-c6ca0d719568" }
+# OMN-18925: infra moves to dev-20261230061308-01a30fb7009c, which includes omnibase_infra#7111 and locks the core tag below.
+omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261230061308-01a30fb7009c" }
 # OMN-21478, RULINGs 2026-10-16T07:34:18Z and 2026-10-16T09:35:49Z: core, spi and
 # memory are read from their dev merge tags too, as infra is, and the
 # Internal Sibling Pins check (internal-sibling-pins.yml) refuses any other form.
@@ -2238,7 +2240,8 @@ omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag
 # OMN-27474: core moves to dev-20261219161842-18a7f14ef3f6, the first dev tag carrying the run-facts and provider_reported_cost_usd wire fields (core#2451).
 # OMN-28020: core moves to dev-20261221092308-c0b38edbe005, the first core dev tag that reads a help entry value as a reference. Newer core tags are not locked by the infra pin.
 # OMN-27474: core moves to dev-20261225082526-7225d4e68f40 (0.47.100), the core tag the infra pin above locks (omnibase_infra#6968 moved infra to it).
-omnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag = "dev-20261225082526-7225d4e68f40" }
+# OMN-18925: core moves to dev-20261229235805-4deb63acedea (omnibase_core#2500: the inference wire can name no output limit), the core tag the infra pin above locks.
+omnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag = "dev-20261229235805-4deb63acedea" }
 omnibase-spi = { git = "https://github.com/OmniNode-ai/omnibase_spi.git", tag = "dev-20261108170744-52946639a23a" }
 # OMN-26286: omnimemory moves to dev-20261120144838-db14a337f1ab, which locks the core tag above (omnibase-core dev-20261120075721-2a9efbda3548).
 # OMN-26615: omnimemory moves to dev-20261202100933-83d95419c354, which locks the core tag above (omnibase-core dev-20261129034636-6b3bad5d9476, omnimemory#757); the tag it replaces locked dev-20261120075721-2a9efbda3548 and uv refused the two as conflicting URLs for omnibase-core.
@@ -2248,7 +2251,8 @@ omnibase-spi = { git = "https://github.com/OmniNode-ai/omnibase_spi.git", tag = 
 # OMN-28020: omnimemory moves to dev-20261222023742-59b18477be54, which locks the same core tag.
 # OMN-28274: omnimemory moves to dev-20261224163734-2226417de017, whose error sanitizer also removes an address with a password when no path follows the host; it locks the same core tag.
 # OMN-27474: omnimemory moves to dev-20261226030449-f8d86809fb51 (omnimemory#777), the omnimemory dev tag that locks the core tag above (dev-20261225082526-7225d4e68f40).
-omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261226030449-f8d86809fb51" }
+# OMN-18925: omnimemory moves to dev-20261230024311-be2fb1d4653a (omnimemory#781), which locks the core tag above.
+omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261230024311-be2fb1d4653a" }
 # OMN-13878: omnibase-core now resolves from PyPI (its git-source override was
 # removed). The version-range overrides below already target the released
 # artifacts: core>=0.46.7,<0.47.0.
