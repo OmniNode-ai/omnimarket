@@ -6,7 +6,7 @@ title: The limits of the ticket closer and of the local Done gate live in the se
 summary: 'The closer reads its nine limits from the sprint_closer_limits record at each run, the local Done gate reads
   its three bounds from dod_verify_gate_limits, and unread records stop the run naming the keys. A committed list holds
   the numbers the factory nodes still write and only shrinks. AC6 is integrated: no check of this contract answers it.'
-delivers: [AC1, AC2, AC3, AC4, AC5, AC8]
+delivers: [AC1, AC2, AC3, AC4, AC5, AC8, AC10]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -28,6 +28,14 @@ requirements:
     statement: 'AC5: every number that the factory''s nodes write under a limit''s name is named in one committed list, a new one is refused, one that left the tree must leave the list, and the list cannot grow past the merge base'
   - id: AC8
     statement: 'AC8: isolated: the integration publisher sends the next full copy when the seconds held by the store record `integration_publish_limits` have passed since the last one, and while that record is unread each pass sends a full copy of every row it retains and writes a line naming the record'
+- id: req-omn28340-record-key-read
+  statement: The state of the two ledger record keys is answered by a declared read. This criterion was added with the pull
+    request that builds the read (omnimarket#9657); the ticket text lists AC1 to AC9 and does not yet carry it.
+  acceptance:
+  - id: AC10
+    statement: 'AC10: isolated: the database sweep, asked for record_keys, answers for each of the two declared ledger record
+      keys whether its unique index is present and valid and how many rows have an empty second key, on a read-only session
+      and with no row value in the answer'
 evidence_requirements:
 - kind: tests
   description: Run the limits tests.
@@ -115,5 +123,27 @@ dod_evidence:
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
       "$(git rev-parse HEAD)" --lane dod-integration-proof-28340 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
       run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_limits_omn28340.py tests/unit/nodes/node_dod_verify/test_gate_limits_omn28340.py
+      -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn28340-record-key-read
+  description: The record key read answers present, valid and the empty second key count, unit and real PostgreSQL.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_database_sweep/test_record_keys_omn28340.py tests/integration/node_database_sweep/test_record_keys_real_postgres_omn28340.py
+      -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn28340-record-key-integration-proof
+  description: Run the record key read tests at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
+      "$(git rev-parse HEAD)" --lane dod-integration-proof-28340-record-key --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
+      run --frozen pytest tests/nodes/node_database_sweep/test_record_keys_omn28340.py tests/integration/node_database_sweep/test_record_keys_real_postgres_omn28340.py
       -q --no-cov -n 0 -p no:randomly
     cwd: .

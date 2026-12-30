@@ -40,7 +40,10 @@ def test_criteria_drift_before_push_names_every_added_label(
     root = _repo(tmp_path, contract=_no_delivers(), push=push)
     result = _check(root, ticket=_Ticket(AC1, AC2, AC3))
 
-    assert result.line == f"RSD-HANDOVER NOT-READY item={ITEM}added=AC2,AC3", result
+    assert (
+        result.line
+        == f"RSD-HANDOVER NOT-READY item={ITEM}added=AC2,AC3 owed=not-selected"
+    ), result
     assert "delivers: [AC1]" in result.tail
 
 
@@ -55,7 +58,7 @@ def test_criteria_drift_before_push_leaves_what_delivers_leaves_out(
 ) -> None:
     result = _check(_repo(tmp_path, contract=_contract()), ticket=_Ticket(AC1, AC2))
 
-    assert result.line == "RSD-HANDOVER READY", result
+    assert result.line == "RSD-HANDOVER READY owed=0", result
 
 
 def test_criteria_drift_before_push_is_not_a_label_the_base_already_binds(
