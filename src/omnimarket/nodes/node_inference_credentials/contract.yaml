@@ -88,6 +88,13 @@ in_process_handlers:
     handler:
       module: "omnimarket.nodes.node_inference_credentials.handlers.handler_hosted_server_save"
       class: "HandlerHostedServerSave"
+# What the node calls over HTTP. Its own reads and writes go to the database, see metadata.
+endpoints:
+  # The full address in the task, https or http, checked before the connection is opened.
+  customer_server:
+    url_ref: intent.base_url
+    method: POST
+    description: "One task to the server a customer named, sent only to the public address that was checked. No redirect is followed."
 capabilities:
   - name: "inference_credentials_http"
     description: "Serve the tenant-gated BYOK submit, list and revoke routes on the runtime's port."
