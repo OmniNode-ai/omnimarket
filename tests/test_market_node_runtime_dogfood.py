@@ -74,6 +74,14 @@ MIGRATION_ONLY_NODE_DIRS: set[str] = set()
 _NODE_DIR_FLOOR = 446
 
 
+def _fast_safe_load(stream: str | bytes) -> Any:
+    """``yaml.safe_load`` with libyaml's safe loader, for reads of the whole real tree.
+
+    The pure-Python loader was most of this file's run time over 446 contracts.
+    """
+    return yaml.load(stream, Loader=yaml.CSafeLoader)
+
+
 @dataclasses.dataclass(frozen=True)
 class _Inventory:
     node_dirs: frozenset[str]
@@ -101,7 +109,7 @@ def _real_inventory() -> _Inventory:
         if not contract_path.is_file():
             contract_names[node] = None
             continue
-        raw = yaml.safe_load(contract_path.read_text(encoding="utf-8")) or {}
+        raw = _fast_safe_load(contract_path.read_text(encoding="utf-8")) or {}
         name = raw.get("name") if isinstance(raw, dict) else None
         contract_names[node] = str(name) if name is not None else ""
     return _Inventory(node_dirs, entry_points, contract_names)
@@ -110,7 +118,9 @@ def _real_inventory() -> _Inventory:
 @functools.cache
 def _real_report() -> dict[str, Any]:
     """The dogfood report over the real tree."""
-    return build_report()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(yaml, "safe_load", _fast_safe_load)
+        return build_report()
 
 
 def _inventory_violations(inventory: _Inventory) -> list[str]:
@@ -293,7 +303,7 @@ def _real_contracts() -> dict[str, dict[str, Any]]:
     contracts: dict[str, dict[str, Any]] = {}
     for node in entries:
         contract_path = _NODES_DIR / node / "contract.yaml"
-        raw = yaml.safe_load(contract_path.read_text(encoding="utf-8")) or {}
+        raw = _fast_safe_load(contract_path.read_text(encoding="utf-8")) or {}
         contracts[node] = raw if isinstance(raw, dict) else {}
     return contracts
 
@@ -717,12 +727,12 @@ def _declared_entry_point_nodes_that_subscribe_without_registration() -> list[st
     offenders: list[str] = []
     for meta_path in sorted(_NODES_DIR.glob("*/metadata.yaml")):
         node_dir = meta_path.parent
-        meta = yaml.safe_load(meta_path.read_text(encoding="utf-8")) or {}
+        meta = _fast_safe_load(meta_path.read_text(encoding="utf-8")) or {}
         declared = (meta.get("entry_points") or {}).get("onex.nodes") or {}
         contract_path = node_dir / "contract.yaml"
         if not declared or not contract_path.exists():
             continue
-        contract = yaml.safe_load(contract_path.read_text(encoding="utf-8")) or {}
+        contract = _fast_safe_load(contract_path.read_text(encoding="utf-8")) or {}
         topics = (contract.get("event_bus") or {}).get("subscribe_topics") or []
         if topics and any(name not in registered for name in declared):
             offenders.append(node_dir.name)
@@ -753,7 +763,7 @@ def _http_mounted_nodes_without_registration() -> list[str]:
         )
     offenders: list[str] = []
     for contract_path in sorted(_NODES_DIR.glob("*/contract.yaml")):
-        contract = yaml.safe_load(contract_path.read_text(encoding="utf-8")) or {}
+        contract = _fast_safe_load(contract_path.read_text(encoding="utf-8")) or {}
         if not isinstance(contract, dict) or not contract.get("http_mount"):
             continue
         if contract_path.parent.name not in registered:
@@ -784,6 +794,7 @@ def test_real_tree_is_read_once_per_process(monkeypatch: pytest.MonkeyPatch) -> 
         raise AssertionError("a contract of the real tree was parsed again")
 
     monkeypatch.setattr(yaml, "safe_load", _refuse)
+    monkeypatch.setattr(yaml, "load", _refuse)
 
     assert (_real_inventory(), _real_contracts(), _real_report()) == first
 

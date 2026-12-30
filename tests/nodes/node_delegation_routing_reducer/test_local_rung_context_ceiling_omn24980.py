@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import random
 import string
@@ -17,7 +18,7 @@ import pytest
 import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
 
-from omnimarket.handlers.routing import served_window_reader
+from omnimarket.handlers.routing import input_token_bound, served_window_reader
 from omnimarket.handlers.routing.input_token_bound import (
     input_bound_members,
     input_token_upper_bound,
@@ -246,6 +247,18 @@ def offered(refs: tuple[str, ...], prompt: str) -> list[str]:
     ]
 
 
+def _fast_safe_load(stream: Any) -> Any:
+    """``yaml.safe_load`` with libyaml's safe loader: every test reloads the ladder."""
+    return yaml.load(stream, Loader=yaml.CSafeLoader)
+
+
+# The bound is a pure scan of the whole prompt, and one routing decision asks it for the same
+# text many times. The packaged function still computes each distinct text once.
+_remembered_bound = functools.lru_cache(maxsize=64)(
+    input_token_bound.input_token_upper_bound
+)
+
+
 @pytest.fixture(autouse=True)
 def packaged_ladder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     monkeypatch.setattr(served_window_reader, "_DEFAULT_READER", lab_server_reader())
@@ -266,6 +279,8 @@ def packaged_ladder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator
     # Load real backend declarations through the normal YAML loader. Only I/O
     # bindings and credentials are replaced; the full tier ladder and every
     # packaged explicit_pin_only flag stay as declared.
+    monkeypatch.setattr(yaml, "safe_load", _fast_safe_load)
+    monkeypatch.setattr(input_token_bound, "input_token_upper_bound", _remembered_bound)
     data = yaml.safe_load((CONFIGS / "bifrost_delegation.yaml").read_text())
     for backend in data["backends"]:
         backend["endpoint_url"] = RUNG_ENDPOINT
@@ -274,7 +289,7 @@ def packaged_ladder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator
         backend.pop("endpoint_url_env", None)
         backend.pop("model_name_env", None)
     path = tmp_path / "bifrost.yaml"
-    path.write_text(yaml.safe_dump(data))
+    path.write_text(yaml.dump(data, Dumper=yaml.CSafeDumper))
     monkeypatch.setenv("BIFROST_CONTRACT_PATH", str(path))
     # The packaged ladder names no window (OMN-23631): the code budget overlay
     # does, for every class each local rung serves, at the coarse input budget.

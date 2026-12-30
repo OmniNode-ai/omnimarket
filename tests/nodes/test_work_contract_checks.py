@@ -12,43 +12,25 @@ from omnimarket.nodes.node_model_work_contract_compute.models.model_check import
     ModelCheckRequest,
     ModelCheckResult,
 )
+from tests.nodes.work_contract_support import (
+    OTHER_CONTRACTS,
+    check_controls_and_evaluator_immutability,
+    check_negative_control_and_determinism,
+)
 
 ROOT = Path(__file__).parents[2]
 CORPUS = ROOT / "src/omnimarket/configs/work_contracts"
 CONTRACTS = load_corpus(CORPUS, input_root=ROOT)
 
 
-@pytest.mark.parametrize("contract", CONTRACTS, ids=lambda c: c.contract_id)
+@pytest.mark.parametrize("contract", OTHER_CONTRACTS, ids=lambda c: c.contract_id)
 def test_negative_control_and_determinism(contract):
-    from tests.nodes.work_contract_support import run_control
-
-    assert {c.acceptance.kind for c in CONTRACTS} == {
-        "command",
-        "schema",
-        "dod_evidence",
-        "seeded_bug",
-    }
-    assert contract.controls is not None
-    for control, expected in [
-        (contract.controls.positive, True),
-        (contract.controls.negative, False),
-    ]:
-        first = run_control(contract, ROOT / control.path)
-        second = run_control(contract, ROOT / control.path)
-        assert first == second == expected, contract.contract_id
+    check_negative_control_and_determinism(contract)
 
 
-@pytest.mark.parametrize("contract", CONTRACTS, ids=lambda c: c.contract_id)
+@pytest.mark.parametrize("contract", OTHER_CONTRACTS, ids=lambda c: c.contract_id)
 def test_controls_and_evaluator_immutability(contract):
-    from tests.nodes.work_contract_support import run_control
-
-    assert contract.controls
-    assert run_control(contract, ROOT / contract.controls.positive.path), (
-        contract.contract_id
-    )
-    assert not run_control(contract, ROOT / contract.controls.negative.path), (
-        contract.contract_id
-    )
+    check_controls_and_evaluator_immutability(contract)
 
 
 def test_control_child_environment_is_hermetic_about_host_drift(monkeypatch):

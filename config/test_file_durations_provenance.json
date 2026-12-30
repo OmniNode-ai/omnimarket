@@ -276,5 +276,11 @@
     "basis": "the three test files of node_test_duration_record_check_effect, which the record did not hold on dev 474c566dd05e; each timed by the node's own record command (one serial pytest run per file with --no-cov); existing entries left as they were.",
     "runner": "lab host h202, lane redfix-e-3810; the next CI refresh replaces these entries",
     "base_sha": "474c566dd05e84a0094c28f83e823c0cc044db1d"
+  },
+  "supplement_omn19684_long_files": {
+    "recorded_on": "2026-12-29",
+    "files": 5,
+    "basis": "the earlier CI value of each file, scaled by its before and after run time (the ceiling and dogfood files) or cut by its per-test seconds (the three work contract files), both measured on one loaded lab host; an estimate until the next refresh from source runs",
+    "runner": "lab host, not a GitHub-hosted runner"
   }
 }

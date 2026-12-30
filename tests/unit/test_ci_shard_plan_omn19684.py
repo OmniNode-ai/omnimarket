@@ -203,14 +203,21 @@ def test_committed_record_carries_the_seconds_the_longest_files_really_take() ->
     0.17 s and 170 s, so each was planned beside a full group's worth of others.
     """
     record: dict[str, float] = planner.read_record(RECORD)
-    measured = {
-        "tests/nodes/test_work_contract_checks.py": 483.0,
-        "tests/test_market_node_runtime_dogfood.py": 597.0,
+    # The work-contract tests are now three files; together they are held to the 483 s.
+    # The dogfood file's own run time fell when it took libyaml's loader, so its figure is
+    # one lab run of the whole file, until a refresh from full runs records it.
+    measured: dict[tuple[str, ...], float] = {
+        (
+            "tests/nodes/test_work_contract_checks.py",
+            "tests/nodes/test_work_contract_checks_dod_1.py",
+            "tests/nodes/test_work_contract_checks_dod_2.py",
+        ): 483.0,
+        ("tests/test_market_node_runtime_dogfood.py",): 22.0,
     }
     far_below = {
-        name: record.get(name, 0.0)
-        for name, seconds in measured.items()
-        if (REPO_ROOT / name).is_file() and record.get(name, 0.0) < seconds / 2
+        names: recorded
+        for names, seconds in measured.items()
+        if (recorded := sum(record.get(name, 0.0) for name in names)) < seconds / 2
     }
     assert far_below == {}
 
