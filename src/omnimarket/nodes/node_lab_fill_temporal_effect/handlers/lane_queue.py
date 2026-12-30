@@ -59,7 +59,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
     ModelGonePr,
     first_gone,
     named_prs,
-    second_lane_prs,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     NO_HOST,
@@ -782,10 +781,9 @@ def plan_tick(
     row (``no-host`` among them) or of the host lane cap's refusal; a never-started line with one newer than its send is reopened at once and never spends a send: the hosts failed,
     not the line. From the ``bounds.max_host_state_ends``th in a row it waits ``bounds.host_state_delay_seconds`` first. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     ``runner_refused`` maps a lane to the stamp, exit code and words of its runner's refusal on the host: the line, already answered placed, gets the
-    verdict a refused placement gets. ``busy_tickets`` are the tickets a running lane holds: no line of one is leased,
-    nor a line of a ticket another pass holds or has sent and whose lane has not claimed yet. A second lane's line is
-    held by its pull request instead: by ``busy_prs``, the pull requests the running lanes' CLAIMs name, and by a line
-    continuing it that is leased or on its way. ``draft_pr`` answers
+    verdict a refused placement gets. ``busy_tickets`` are the tickets a running lane holds and ``busy_prs`` the pull
+    requests the running lanes' CLAIMs name; ``places.held`` says which of them, and of the lines leased or on their
+    way, holds a line. ``draft_pr`` answers
     whether a pull request is an open draft: a repair line (``q-pr-``) continuing one is not leased and stays queued
     until the change is ready again (OMN-27100). ``bounds.ordinary_places`` of this run's lines go to the oldest free
     lines not marked P0, ahead of the P0 ones. A line held by its ticket or pull request carries that reason on its row,
@@ -917,9 +915,6 @@ def plan_tick(
     holding = [_line_of(queue, lane) for lane in take] + _lines_in_flight(
         queue, rows, placer, every_claim, now, settle=settle, grace=grace
     )
-    tickets = {line.ticket for line in holding} | set(busy_tickets)
-    tickets -= {NO_TICKET, ""}
-    prs = set(busy_prs).union(*(named_prs(line.pr, line.brief) for line in holding))
     already, unsettled, malformed = [], [], []
     pr_merged: list[str] = []
     pr_closed: list[str] = []
@@ -976,18 +971,13 @@ def plan_tick(
                 _told(on_refused, queue, lane, str(exc))
                 malformed.append(lane)
             continue
-        second = second_lane_prs(line.brief)
-        if not prs.isdisjoint(second) if second else line.ticket in tickets:
-            places.say(
-                queue,
-                placer,
-                lane,
-                row,
-                places.held_pr if second else places.held_ticket,
-            )
+        if held := places.held(
+            queue, rows, line, holding, busy_tickets, busy_prs, claimed
+        ):
+            places.say(queue, placer, lane, row, held)
             continue
         if full:
-            if row.get("reason") in (places.held_ticket, places.held_pr):
+            if row.get("reason") in places.holds:
                 places.say(queue, placer, lane, row, "")
             continue
         if not queue.lease(lane, placer):
@@ -997,8 +987,7 @@ def plan_tick(
         take.append(lane)
         if reserved:
             ahead.add(lane)
-        tickets.add(line.ticket)
-        prs.update(named_prs(line.pr, line.brief), second)
+        holding.append(line)
     # A resumed lease of an ordinary line never starts ahead of a P0 one.
     # The ordinary places start first.
     take.sort(key=lambda lane: (lane not in ahead, lane not in marked))

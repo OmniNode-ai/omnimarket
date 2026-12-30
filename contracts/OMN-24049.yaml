@@ -7,8 +7,9 @@ summary: >-
   A queued line that declares second-lane-pr=<repo>#<n> on a line of its own, with that pull request in its pr cell, is
   leased while another lane holds its ticket, and waits only while a running lane's CLAIM names that pull request or a
   line continuing it is leased or on its way. Every other line keeps one lane per ticket. The placement check in the
-  plugin repository still refuses a held ticket and is not changed here.
-delivers: ["AC5"]
+  plugin repository still refuses a held ticket and is not changed here. A line that declares own-pr=new and
+  different-task-from on lines of their own is leased as its own task, held only by another line of that task.
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -19,6 +20,10 @@ context:
         criterion_hash: "sha256:8fd9aacda0855dfadbb1b90fc4176e4082b731d580c3d41abb6a3aaea69d7aa8"
         accepted_by: "lane=reader-0518"
         accepted_at: "2026-12-27T08:38:47Z"
+    dod-omn24049-second-task-lease:
+      - label: "AC6"
+        criterion_hash: "sha256:b8e098096fc91575e02520080d7bfea494591fa878d1855a7c55ee2f913d81ae"
+        proposed_by: "lane=q-secondtask24049-1150"
 requirements:
   - id: "req-omn24049-second-lane-lease"
     statement: >-
@@ -26,6 +31,12 @@ requirements:
     acceptance:
       - id: "AC5"
         statement: "AC5: isolated: a queued line that declares it is the second lane for one pull request is leased while another lane holds its ticket, and is held back only while a live lane claims that same pull request -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_second_lane_lease_omn24049.py -q fails at the merge base and passes on the change"
+  - id: "req-omn24049-second-task-lease"
+    statement: >-
+      The queue plan leases a declared second task on a ticket as its own task.
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: isolated: a queued line that declares own-pr=new and different-task-from on lines of their own is leased while another lane holds its ticket, is held back while another line of the same task holds that task, and a line without both marks keeps one lane per ticket -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_second_task_lease_omn24049.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -42,6 +53,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_second_lane_lease_omn24049.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn24049-second-task-lease"
+    description: >-
+      Invented queue lines over the in-memory store: a declared second task is leased beside a held ticket, held by another
+      line of its task, and a line without both marks keeps one lane per ticket.
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_second_task_lease_omn24049.py -q --no-cov"
+        cwd: "."
   - id: "dod-omn24049-integration-proof"
     description: >-
       The pushed head ran the second-lane and one-ticket queue plan tests on a lab host through the lab work runner and
@@ -50,5 +71,5 @@ dod_evidence:
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24049 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_lane_lease_omn24049.py tests/nodes/node_lab_fill_temporal_effect/test_one_ticket_one_lane_omn19998.py -q --no-cov'
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24049 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_lane_lease_omn24049.py tests/nodes/node_lab_fill_temporal_effect/test_one_ticket_one_lane_omn19998.py tests/nodes/node_lab_fill_temporal_effect/test_second_task_lease_omn24049.py -q --no-cov'
         cwd: "."

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -26,9 +26,33 @@ class ProtocolQueueRows(Protocol):
     ) -> bool: ...
 
 
+class ProtocolQueueLine(Protocol):
+    @property
+    def lane(self) -> str: ...
+
+    @property
+    def ticket(self) -> str: ...
+
+    @property
+    def pr(self) -> str: ...
+
+    @property
+    def brief(self) -> str: ...
+
+
 class ProtocolQueuePlaces(Protocol):
-    held_ticket: str
-    held_pr: str
+    holds: tuple[str, ...]
+
+    def held(
+        self,
+        queue: ProtocolQueueRows,
+        rows: Collection[str],
+        line: ProtocolQueueLine,
+        holding: Sequence[ProtocolQueueLine],
+        busy_tickets: Collection[str],
+        busy_prs: Collection[str],
+        claimed: Collection[str],
+    ) -> str: ...
 
     def handle(self, request: ModelQueuePlacesRequest) -> ModelQueuePlaces: ...
 
