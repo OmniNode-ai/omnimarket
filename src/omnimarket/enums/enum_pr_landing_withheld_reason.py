@@ -28,6 +28,11 @@ class EnumPrLandingWithheldReason(StrEnum):
     # No usable goal judgment of this head: missing, of another subject, from
     # the future or older than its bound.
     GOAL_UNKNOWN = "goal_unknown"
+    # The one-target window is open for another change (OMN-28609). Named only by
+    # the failure reason of its own; a gate_withheld event may not carry it.
+    WINDOW_NOT_THIS_CHANGE = "window_not_this_change"
+    # The window dispatch ended without a request.
+    WINDOW_UNSENT = "window_unsent"
     # The authority that holds the judgment could not be read (OMN-20866).
     GOAL_UNREADABLE = "goal_unreadable"
     # The judgment the command was made from is no longer the newest one.

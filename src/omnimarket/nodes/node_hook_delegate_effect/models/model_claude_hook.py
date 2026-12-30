@@ -6,6 +6,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.nodes.node_hook_delegate_effect.models.model_prompt_delegate import (
+    ModelHistoryReceipt,
+)
+
 
 class ModelClaudeHookRequest(BaseModel):
     """What Claude Code sent and what the machine's switches say."""
@@ -26,3 +30,4 @@ class ModelClaudeHookResult(BaseModel):
 
     stdout: str = ""
     log_lines: tuple[str, ...] = ()
+    receipt: ModelHistoryReceipt | None = None
