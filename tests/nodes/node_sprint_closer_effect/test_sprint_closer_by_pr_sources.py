@@ -72,7 +72,7 @@ class _Linear:
     def comment(self, ticket_id: str, body: str) -> None:
         pass
 
-    def set_done(self, ticket_id: str) -> None:
+    def set_done(self, ticket_id: str, judged: object = None) -> None:
         self.done.append(ticket_id)
 
 
