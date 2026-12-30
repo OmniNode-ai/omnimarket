@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -19,12 +20,17 @@ from omnimarket.handlers.overlay_store import bus_opener
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus
 from omnimarket.models.work_ledger_append import ModelWorkLedgerAppendRequest
 from omnimarket.models.work_ledger_query import ModelWorkLedgerQueryResult
+from omnimarket.nodes.node_concord_ledger_effect.handlers import handler_concord_ledger
 from omnimarket.nodes.node_concord_ledger_effect.handlers.handler_concord_ledger import (
     BusConcordLedger,
+    HandlerConcordLedger,
     load_settings,
     open_bus_ledger,
 )
 from omnimarket.nodes.node_concord_ledger_effect.models.model_concord_ledger import (
+    EnumConcordLedgerMode,
+    ModelConcordLedgerRequest,
+    ModelConcordLedgerResult,
     ModelConcordMessageRecorded,
 )
 from omnimarket.nodes.node_concord_ledger_effect.protocols import (
@@ -32,10 +38,18 @@ from omnimarket.nodes.node_concord_ledger_effect.protocols import (
     ConcordLedgerUnreadableError,
 )
 from omnimarket.nodes.node_lab_alarm.protocols import ProjectionUnreadableError
+from omnimarket.work_ledger_bus.bus import WorkLedgerAppendHost
+from tests.nodes.node_concord_ledger_effect.support import (
+    Concord,
+    Ledger,
+    message,
+    overrides,
+)
 
 pytestmark = pytest.mark.unit
 
 _ROW = "2026-12-30T03:00:00Z | STATUS | lane=concord-ledger | concord_message=m1"
+_RECORDED_TOPIC = "onex.evt.omnimarket.concord-message-recorded.v1"
 
 
 class _Terminal:
@@ -108,6 +122,117 @@ def _ledger(query: Any, bus: Any, **overrides: Any) -> BusConcordLedger:
         settings=load_settings().model_copy(update=overrides),
         query=query,
     )
+
+
+@pytest_asyncio.fixture
+async def subscriber(
+    tmp_path: Path, bus: Any, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[tuple[Ledger, WorkLedgerAppendHost, list[str]]]:
+    """Run both writes through the bus while the read projection stays empty."""
+    ledger = Ledger(tmp_path)
+    host = WorkLedgerAppendHost(bus, ledger.host, writer_principals=[ledger.writer])
+    deliveries: list[str] = []
+
+    async def take(received: Any) -> None:
+        deliveries.append(json.loads(received.value)["payload"]["message_id"])
+
+    @asynccontextmanager
+    async def opener(**_kwargs: Any) -> AsyncIterator[object]:
+        yield bus
+
+    monkeypatch.setattr(bus_opener, "open_lane_bus", opener)
+    monkeypatch.setattr(lane_bus, "bound_lane_principal", lambda: ledger.writer)
+    monkeypatch.setattr(
+        handler_concord_ledger, "BusQueryCaller", lambda *_: _Query(_latest())
+    )
+    await bus.subscribe_ungrouped(_RECORDED_TOPIC, take)
+    await host.start()
+    try:
+        yield ledger, host, deliveries
+    finally:
+        await host.stop()
+
+
+async def _record(concord: Concord) -> ModelConcordLedgerResult:
+    return await HandlerConcordLedger().handle(
+        ModelConcordLedgerRequest(
+            mode=EnumConcordLedgerMode.RECORD,
+            settings=overrides(concord, bus_timeout_seconds=2),
+        )
+    )
+
+
+async def test_one_row_per_message_beyond_200_at_the_subscriber(
+    tmp_path: Path, subscriber: tuple[Ledger, WorkLedgerAppendHost, list[str]]
+) -> None:
+    ledger, _, deliveries = subscriber
+    ids = [f"item-{i}" for i in range(201)]
+    concord = Concord(tmp_path, [message(i, "hello") for i in ids])
+
+    first = await _record(concord)
+    assert first.status == "ok", first.error
+    assert deliveries == ids
+    assert first.recorded == tuple(ids)
+    assert first.missing == ()
+    rows = ledger.rows()
+    assert len(rows) == len(ids)
+    assert all(
+        f" | concord_message={i} | " in row for i, row in zip(ids, rows, strict=True)
+    )
+
+    second = await _record(concord)
+    assert second.status == "ok", second.error
+    assert deliveries == ids
+    assert second.recorded == second.missing == ()
+    assert ledger.rows() == rows
+
+
+@pytest.mark.parametrize("stop", ["append", "receipt", "publish"])
+async def test_resumes_after_a_stop_at_the_subscriber(
+    tmp_path: Path,
+    subscriber: tuple[Ledger, WorkLedgerAppendHost, list[str]],
+    bus: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    stop: str,
+) -> None:
+    ledger, host, deliveries = subscriber
+    ids = ["m1", "m2", "m3"]
+    concord = Concord(tmp_path, [message(i, "hello") for i in ids])
+    target = {
+        "append": host.topics.writer_command_topic(ledger.writer),
+        "receipt": host.topics.success,
+        "publish": _RECORDED_TOPIC,
+    }[stop]
+    publish = bus.publish
+    attempts = 0
+
+    async def interrupt(topic: str, *args: Any, **kwargs: Any) -> Any:
+        nonlocal attempts
+        if topic == target:
+            attempts += 1
+            if attempts == 2:
+                if stop == "receipt":
+                    return None  # the host wrote the row but the caller times out
+                raise OSError("interrupted")
+        return await publish(topic, *args, **kwargs)
+
+    monkeypatch.setattr(bus, "publish", interrupt)
+    stopped = await _record(concord)
+    assert stopped.status == "failed"
+    assert stopped.error
+    assert attempts == 2
+    assert len(ledger.rows()) == (1 if stop == "append" else 2)
+
+    resumed = await _record(concord)
+    assert resumed.status == "ok", resumed.error
+    assert deliveries == ids
+    assert resumed.recorded == ("m2", "m3")
+    assert resumed.missing == ()
+    assert len(ledger.rows()) == len(ids)
+
+    assert (await _record(concord)).status == "ok"
+    assert deliveries == ids
+    assert len(ledger.rows()) == len(ids)
 
 
 async def test_recorded_rows_are_read_page_by_page(bus: Any) -> None:

@@ -27,7 +27,8 @@ class ModelConcordLedgerSettings(BaseModel):
     concord_agent_kind: str = Field(min_length=1)
     command_timeout_seconds: float = Field(gt=0)
     list_limit: int = Field(ge=1)
-    max_messages_per_pass: int = Field(ge=1)
+    max_messages_per_pass: int | None = Field(ge=1)
+    state_root: str
     check_min_age_seconds: int = Field(ge=0)
     ledger_lane: str = Field(min_length=1)
     ledger_window_days: int = Field(ge=1, le=31)
@@ -70,6 +71,17 @@ class ModelConcordMessageRecorded(BaseModel):
     withheld_parts: int = Field(ge=0)
 
 
+class ModelConcordPendingRecord(BaseModel):
+    """One redacted event with the identity needed to replay its exact append."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    event: ModelConcordMessageRecorded
+    request_id: UUID
+    requested_at: AwareDatetime
+    requesting_host: str
+
+
 class ModelConcordLedgerRequest(BaseModel):
     """One pass over the Concord list."""
 
@@ -103,4 +115,5 @@ __all__ = [
     "ModelConcordLedgerSettings",
     "ModelConcordListedMessage",
     "ModelConcordMessageRecorded",
+    "ModelConcordPendingRecord",
 ]

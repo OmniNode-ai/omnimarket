@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """One pass over the Concord list: each message not yet on the ledger becomes one bus event and one row.
 
-The ledger is the only memory: a message is recorded when a row of an earlier pass carries its id, so a
-pass that stopped half way is finished by the next one and no position file is kept. The event is published
-before the row is written, so a message with a row has had its event; a retry keeps the same event id.
+The append host arbitrates concurrent or stale reads by row id. One redacted event and its append
+identity stay in the recorder's outbox until publication succeeds. Replaying that request is distinct
+from finding a row that an earlier, completed pass wrote.
 A row is a STATUS row with no ``to=`` cell, so it enters no lane's inbox.
 """
 
@@ -37,6 +37,9 @@ from omnimarket.delegated_test_loop.lab_run_bus import (
     ProtocolLabRunBus,
     event_type_for,
 )
+from omnimarket.handlers.bus_binding import outbox
+from omnimarket.handlers.bus_binding.select import default_state_dir
+from omnimarket.handlers.overlay_store.snapshot_root import write_atomic
 from omnimarket.handlers.prompt_screening.key_shapes import KEY_SHAPES
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
@@ -61,6 +64,7 @@ from omnimarket.nodes.node_concord_ledger_effect.models.model_concord_ledger imp
     ModelConcordLedgerSettings,
     ModelConcordListedMessage,
     ModelConcordMessageRecorded,
+    ModelConcordPendingRecord,
 )
 from omnimarket.nodes.node_concord_ledger_effect.protocols import (
     ConcordLedgerBusError,
@@ -81,11 +85,10 @@ _ROW_CHARS = 65536
 #: What would split a row or a cell: the separator, and every character a line reader breaks on.
 _BREAKERS = re.compile("[|\\x00-\\x1f\\x7f\\x85\\u2028\\u2029]")
 
-_RECORDED = frozenset(
+_OWN_APPEND = frozenset(
     {
         EnumWorkLedgerAppendStatus.ACCEPTED,
         EnumWorkLedgerAppendStatus.DUPLICATE,
-        EnumWorkLedgerAppendStatus.ALREADY_PRESENT,
     }
 )
 
@@ -394,63 +397,142 @@ class ConcordLedgerPass:
         messages: list[ModelConcordListedMessage],
         absent: list[ModelConcordListedMessage],
     ) -> ModelConcordLedgerResult:
+        settings = self._settings
+        root = Path(settings.state_root) if settings.state_root else default_state_dir()
+        scope = uuid5(
+            NAMESPACE_URL,
+            json.dumps(
+                [settings.workspace_root, settings.bus_lane, settings.ledger_lane]
+            ),
+        )
+        state = root / NODE / str(scope)
+        try:
+            outbox.outbox_dir(state).mkdir(parents=True, exist_ok=True)
+            with outbox.try_hold_drain_lock(state) as held:
+                if not held:
+                    return _failed(request, "another Concord pass holds the outbox")
+                return await self._drain(
+                    request, messages, absent, state / "pending.json"
+                )
+        except (OSError, ValidationError) as exc:
+            return _failed(request, f"Concord outbox unavailable: {type(exc).__name__}")
+
+    async def _drain(
+        self,
+        request: ModelConcordLedgerRequest,
+        messages: list[ModelConcordListedMessage],
+        absent: list[ModelConcordListedMessage],
+        checkpoint: Path,
+    ) -> ModelConcordLedgerResult:
+        # An unanswered append may already be visible. Finish its event first,
+        # even if Concord has since reordered or removed the original message.
+        todo: dict[str, ModelConcordPendingRecord | ModelConcordListedMessage] = {}
+        try:
+            pending = ModelConcordPendingRecord.model_validate_json(
+                checkpoint.read_bytes()
+            )
+        except FileNotFoundError:
+            pass
+        else:
+            todo[pending.event.message_id] = pending
+        for message in absent:
+            todo.setdefault(message.message_id, message)
+
         replies = {m.message_id: m.reply_to for m in messages}
         written: list[str] = []
         refused: list[str] = []
         error = ""
-        for message in absent[: self._settings.max_messages_per_pass]:
-            # A text may hold half a character (a cut emoji), which no bus or file takes.
-            content = message.content.encode("utf-8", "backslashreplace").decode()
-            text, parts = withhold_logins(content)
-            event = ModelConcordMessageRecorded(
-                event_id=uuid5(NAMESPACE_URL, f"concord-message/{message.message_id}"),
-                message_id=message.message_id,
-                sender=message.sender,
-                recipient=message.recipient,
-                thread=_thread(message.message_id, replies),
-                reply_to=message.reply_to,
-                task_id=message.task_id,
-                sent_at=message.sent_at,
-                text=text,
-                withheld_parts=parts,
-            )
-            request_id = uuid4()
-            row = ledger_row(event, request.now, request_id)
-            if len(row) > _ROW_CHARS:
-                refused.append(message.message_id)
-                continue
+        for message_id in tuple(todo):
+            # A stale projection may include the entire settled prefix. It
+            # must not consume a caller's limit before we reach new messages.
+            if len(written) + len(refused) == self._settings.max_messages_per_pass:
+                break
+            item = todo[message_id]
+            if isinstance(item, ModelConcordListedMessage):
+                item = self._prepare(item, replies, request.now)
             try:
-                await self._ledger.publish(event)
-                receipt = await self._ledger.append(
-                    ModelWorkLedgerAppendRequest(
-                        request_id=request_id,
-                        rows=row,
-                        requested_by_lane=ROW_LANE,
-                        requesting_host=self._host,
-                        requested_at=request.now,
-                        append_if_absent_row_id=_row_id(message.message_id),
-                    )
-                )
+                status = await self._deliver(item, checkpoint)
             except ConcordLedgerBusError as exc:
                 error = str(exc)
                 break
-            if receipt.status in _RECORDED:
-                written.append(message.message_id)
-            elif receipt.status is EnumWorkLedgerAppendStatus.REFUSED:
-                refused.append(message.message_id)
+            if status is EnumWorkLedgerAppendStatus.REFUSED:
+                refused.append(message_id)
+                # A refusal on replay says nothing about the first attempt.
+                # Preserve its checkpoint until the host can settle it.
+                if isinstance(todo[message_id], ModelConcordPendingRecord):
+                    break
             else:
-                error = f"the ledger answered {receipt.status.value}"
-                break
-        done = {*written}
+                del todo[message_id]
+                if status in _OWN_APPEND:
+                    written.append(message_id)
+            checkpoint.unlink(missing_ok=True)
         return ModelConcordLedgerResult(
             mode=request.mode,
             status="failed" if error or refused else "ok",
             listed=len(messages),
             recorded=tuple(written),
-            missing=tuple(m.message_id for m in absent if m.message_id not in done),
+            missing=tuple(todo),
             refused=tuple(refused),
             error=error,
         )
+
+    def _prepare(
+        self,
+        message: ModelConcordListedMessage,
+        replies: dict[str, str | None],
+        now: datetime,
+    ) -> ModelConcordPendingRecord:
+        # A text may hold half a character (a cut emoji), which no bus or file takes.
+        content = message.content.encode("utf-8", "backslashreplace").decode()
+        text, parts = withhold_logins(content)
+        event = ModelConcordMessageRecorded(
+            event_id=uuid5(NAMESPACE_URL, f"concord-message/{message.message_id}"),
+            message_id=message.message_id,
+            sender=message.sender,
+            recipient=message.recipient,
+            thread=_thread(message.message_id, replies),
+            reply_to=message.reply_to,
+            task_id=message.task_id,
+            sent_at=message.sent_at,
+            text=text,
+            withheld_parts=parts,
+        )
+        return ModelConcordPendingRecord(
+            event=event,
+            request_id=uuid4(),
+            requested_at=now,
+            requesting_host=self._host,
+        )
+
+    async def _deliver(
+        self, item: ModelConcordPendingRecord, checkpoint: Path
+    ) -> EnumWorkLedgerAppendStatus:
+        row = ledger_row(item.event, item.requested_at, item.request_id)
+        if len(row) > _ROW_CHARS:
+            return EnumWorkLedgerAppendStatus.REFUSED
+        write_atomic(checkpoint, item.model_dump_json().encode("utf-8"))
+        receipt = await self._ledger.append(
+            ModelWorkLedgerAppendRequest(
+                request_id=item.request_id,
+                rows=row,
+                requested_by_lane=ROW_LANE,
+                requesting_host=item.requesting_host,
+                requested_at=item.requested_at,
+                append_if_absent_row_id=_row_id(item.event.message_id),
+            )
+        )
+        if receipt.request_id != item.request_id:
+            raise ConcordLedgerBusError("the ledger answered another request")
+        # DUPLICATE means this exact request landed but we still owe its event.
+        # ALREADY_PRESENT means another request owns the row and its publication.
+        if receipt.status in _OWN_APPEND:
+            await self._ledger.publish(item.event)
+        elif receipt.status not in (
+            EnumWorkLedgerAppendStatus.ALREADY_PRESENT,
+            EnumWorkLedgerAppendStatus.REFUSED,
+        ):
+            raise ConcordLedgerBusError(f"the ledger answered {receipt.status.value}")
+        return receipt.status
 
 
 def _failed(request: ModelConcordLedgerRequest, error: str) -> ModelConcordLedgerResult:

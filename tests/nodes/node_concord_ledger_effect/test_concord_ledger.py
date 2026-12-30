@@ -14,7 +14,13 @@ from typing import Any
 import pytest
 from omnibase_core.runtime.runtime_local import RuntimeLocal
 
+from omnimarket.handlers.bus_binding import outbox
 from omnimarket.handlers.ledger_row_grammar import GOVERNED_LEDGER_NAMES
+from omnimarket.models.work_ledger_append import (
+    EnumWorkLedgerAppendStatus,
+    ModelWorkLedgerAppendReceipt,
+    ModelWorkLedgerAppendRequest,
+)
 from omnimarket.nodes.node_agent_message_client_effect.ports.protocol_concord_inbox import (
     ConcordUnavailableError,
 )
@@ -38,6 +44,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
 )
 from tests.nodes.node_concord_ledger_effect.support import (
     NOW,
+    REQUEST_ID,
     Concord,
     Ledger,
     message,
@@ -97,6 +104,12 @@ async def test_one_row_per_message(tmp_path: Path) -> None:
     assert json.loads(rows[0]["text"]) == _FULL
     assert ledger.events[0].text == _FULL
     assert ledger.events[1].reply_to == "m1"
+    assert ledger.events[0].task_id == "task-7"
+    assert ledger.events[1].sender == "codex:beta"
+    assert ledger.events[1].recipient == "claude:alpha"
+    assert ledger.events[2].thread == "m1"
+    assert ledger.events[2].sent_at == NOW - timedelta(hours=2)
+    assert len({e.event_id for e in ledger.events}) == 3
     grammar = HandlerLedgerRowGrammar()
     for row in ledger.rows():
         verdict = grammar.handle(
@@ -125,10 +138,9 @@ async def test_one_row_per_message_while_the_ledger_read_lags(tmp_path: Path) ->
     again = await _pass(tmp_path, concord, ledger)
 
     assert again.status == "ok"
+    assert again.recorded == again.missing == ()
     assert len(ledger.rows()) == 3
-    assert [e.event_id for e in ledger.events[:3]] == [
-        e.event_id for e in ledger.events[3:]
-    ]
+    assert [e.message_id for e in ledger.events] == ["m1", "m2", "m3"]
 
 
 async def test_asks_nothing_of_a_lane(tmp_path: Path) -> None:
@@ -352,23 +364,31 @@ async def test_resumes_after_a_stop(tmp_path: Path, stop: str) -> None:
 
     stopped = await _record(tmp_path, concord, ledger)
     assert (stopped.status, bool(stopped.error)) == ("failed", True)
-    assert ledger.publishes == 2
+    assert stopped.missing == ("m2", "m3")
+    assert [e.message_id for e in ledger.events] == ["m1"]
 
-    assert (await _record(tmp_path, concord, ledger)).status == "ok"
+    resumed = await _record(tmp_path, concord, ledger)
+    assert (resumed.status, resumed.recorded) == ("ok", ("m2", "m3"))
 
     assert [_cells(r)["concord_message"] for r in ledger.rows()] == ["m1", "m2", "m3"]
-    assert {e.message_id for e in ledger.events} == {"m1", "m2", "m3"}
+    assert [e.message_id for e in ledger.events] == ["m1", "m2", "m3"]
 
 
-async def test_resumes_after_a_stop_at_the_pass_bound(tmp_path: Path) -> None:
+@pytest.mark.parametrize("lag", [False, True])
+async def test_resumes_after_a_stop_at_the_pass_bound(
+    tmp_path: Path, lag: bool
+) -> None:
     concord, ledger = Concord(tmp_path, _THREE), Ledger(tmp_path)
 
     first = await _pass(tmp_path, concord, ledger, max_messages_per_pass=2)
 
     assert first.recorded == ("m1", "m2")
     assert first.missing == ("m3",)
+    ledger.lags = lag
     second = await _pass(tmp_path, concord, ledger, max_messages_per_pass=2)
     assert second.recorded == ("m3",)
+    assert second.missing == ()
+    assert [e.message_id for e in ledger.events] == ["m1", "m2", "m3"]
     assert len(ledger.rows()) == 3
 
 
@@ -394,6 +414,7 @@ async def test_resumes_after_a_stop_when_the_host_refuses(tmp_path: Path) -> Non
     assert result.refused == ("m1", "m2", "m3")
     assert result.error == ""
     assert result.status == "failed"
+    assert ledger.events == []
 
 
 async def test_one_row_per_message_and_a_field_cannot_forge_a_cell(
@@ -444,3 +465,179 @@ async def test_one_row_per_message_listed_twice(tmp_path: Path) -> None:
 
     assert (result.listed, result.recorded) == (1, ("m1",))
     assert (len(ledger.events), len(ledger.rows())) == (1, 1)
+
+
+async def test_one_row_per_message_empty_then_late(tmp_path: Path) -> None:
+    concord, ledger = Concord(tmp_path, []), Ledger(tmp_path)
+    empty = await _record(tmp_path, concord, ledger)
+    assert (empty.status, empty.listed, empty.missing) == ("ok", 0, ())
+    assert (ledger.appends, ledger.publishes) == (0, 0)
+
+    concord.set([_THREE[0]])
+    assert (await _record(tmp_path, concord, ledger)).recorded == ("m1",)
+    concord.set([_THREE[0], _THREE[1], _THREE[1]])
+    assert (await _record(tmp_path, concord, ledger)).recorded == ("m2",)
+    assert [e.message_id for e in ledger.events] == ["m1", "m2"]
+    assert len(ledger.rows()) == 2
+
+
+def _pending_record(root: Path) -> Path:
+    checkpoints = list(root.glob("node_concord_ledger_effect/*/pending.json"))
+    assert len(checkpoints) == 1
+    return checkpoints[0]
+
+
+async def test_resumes_after_a_stop_withholds_a_login_in_pending_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fresh command can finish the original event even after the listing changes."""
+    root = tmp_path / "state"
+    monkeypatch.setenv("ONEX_STATE_DIR", str(root))
+    held = "made" + "up-pass-991"
+    concord = Concord(tmp_path, [message("m1", f"password={held} words")])
+    ledger = Ledger(tmp_path)
+    ledger.fail_publish_at = 1
+
+    async def run(mode: EnumConcordLedgerMode) -> ModelConcordLedgerResult:
+        return await HandlerConcordLedger(ledger_opener=ledger.opened).handle(
+            ModelConcordLedgerRequest(
+                mode=mode, settings={"concord_command": concord.command}
+            )
+        )
+
+    stopped = await run(EnumConcordLedgerMode.RECORD)
+    assert stopped.missing == ("m1",)
+    checkpoint = _pending_record(root)
+    assert held not in checkpoint.read_text()
+    assert ledger.events == []
+    assert len(ledger.rows()) == 1
+
+    concord.set([])
+    assert (await run(EnumConcordLedgerMode.CHECK)).status == "ok"
+    assert ledger.events == []
+    assert checkpoint.is_file()
+    resumed = await run(EnumConcordLedgerMode.RECORD)
+    assert (resumed.status, resumed.recorded) == ("ok", ("m1",))
+    assert not checkpoint.exists()
+    (event,) = ledger.events
+    assert event.text == json.loads(_cells(ledger.rows()[0])["text"])
+    assert held not in event.text
+    assert event.withheld_parts == 1
+    assert len(ledger.rows()) == 1
+
+
+async def test_resumes_after_a_stop_preserves_a_busy_or_unreadable_outbox(
+    tmp_path: Path,
+) -> None:
+    concord, ledger = Concord(tmp_path, _THREE[:1]), Ledger(tmp_path)
+    ledger.fail_publish_at = 1
+    assert (await _record(tmp_path, concord, ledger)).status == "failed"
+    checkpoint = _pending_record(tmp_path)
+    saved = checkpoint.read_bytes()
+
+    with outbox.try_hold_drain_lock(checkpoint.parent) as held:
+        assert held
+        busy = await _record(tmp_path, concord, ledger)
+        assert busy.status == "failed"
+        assert "holds the outbox" in busy.error
+        assert checkpoint.read_bytes() == saved
+
+    checkpoint.write_bytes(b"broken")
+    broken = await _record(tmp_path, concord, ledger)
+    assert broken.status == "failed"
+    assert broken.error == "Concord outbox unavailable: ValidationError"
+    assert checkpoint.read_bytes() == b"broken"
+    assert ledger.events == []
+    checkpoint.write_bytes(saved)
+    assert (await _record(tmp_path, concord, ledger)).recorded == ("m1",)
+    assert len(ledger.events) == len(ledger.rows()) == 1
+
+
+@pytest.mark.parametrize("response", ["retry", "error", "wrong_id"])
+async def test_resumes_after_a_stop_replaying_an_unconfirmed_append(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, response: str
+) -> None:
+    concord, ledger = Concord(tmp_path, _THREE[:2]), Ledger(tmp_path)
+    calls: list[ModelWorkLedgerAppendRequest] = []
+    append = ledger.append
+
+    async def retry(
+        request: ModelWorkLedgerAppendRequest,
+    ) -> ModelWorkLedgerAppendReceipt:
+        calls.append(request)
+        receipt = await append(request)
+        if len(calls) == 1:
+            if response == "wrong_id":
+                return receipt.model_copy(update={"request_id": REQUEST_ID})
+            return receipt.model_copy(
+                update={"status": EnumWorkLedgerAppendStatus(response)}
+            )
+        return receipt
+
+    monkeypatch.setattr(ledger, "append", retry)
+    stopped = await _record(tmp_path, concord, ledger)
+    assert stopped.status == "failed"
+    assert stopped.error == (
+        "the ledger answered another request"
+        if response == "wrong_id"
+        else f"the ledger answered {response}"
+    )
+    assert stopped.missing == ("m1", "m2")
+    assert ledger.events == []
+    assert len(calls) == 1
+
+    resumed = await _record(tmp_path, concord, ledger)
+    assert resumed.recorded == ("m1", "m2")
+    assert calls[0] == calls[1]
+    assert [e.message_id for e in ledger.events] == ["m1", "m2"]
+    assert len(ledger.rows()) == 2
+
+
+async def test_resumes_after_a_stop_and_a_refused_retry(tmp_path: Path) -> None:
+    concord, ledger = Concord(tmp_path, _THREE[:2]), Ledger(tmp_path)
+    ledger.lose_receipt_at = 1
+    assert (await _record(tmp_path, concord, ledger)).status == "failed"
+    writer = ledger.writer
+    ledger.writer = "unknown-principal"
+    refused = await _record(tmp_path, concord, ledger)
+    assert refused.status == "failed"
+    assert ledger.events == []
+
+    ledger.writer = writer
+    resumed = await _record(tmp_path, concord, ledger)
+    assert resumed.recorded == ("m1", "m2")
+    assert [e.message_id for e in ledger.events] == ["m1", "m2"]
+    assert len(ledger.rows()) == 2
+
+
+@pytest.mark.parametrize("other", ["workspace_root", "bus_lane", "ledger_lane"])
+async def test_resumes_after_a_stop_only_in_the_same_scope(
+    tmp_path: Path, other: str
+) -> None:
+    concord, ledger = Concord(tmp_path, _THREE[:1]), Ledger(tmp_path)
+    ledger.fail_publish_at = 1
+    assert (await _record(tmp_path, concord, ledger)).status == "failed"
+
+    concord.set([])
+    independent = await _pass(tmp_path, concord, ledger, **{other: "independent"})
+    assert (independent.status, independent.recorded) == ("ok", ())
+    assert ledger.events == []
+    assert (await _record(tmp_path, concord, ledger)).recorded == ("m1",)
+    assert len(ledger.events) == len(ledger.rows()) == 1
+
+
+async def test_resumes_after_a_stop_with_unwritable_state(tmp_path: Path) -> None:
+    concord, ledger = Concord(tmp_path, _THREE[:1]), Ledger(tmp_path)
+    result = await _pass(tmp_path, concord, ledger, state_root=str(concord.rows_file))
+    assert result.status == "failed"
+    assert result.error.startswith("Concord outbox unavailable:")
+    assert (ledger.publishes, ledger.appends) == (0, 0)
+    assert (await _record(tmp_path, concord, ledger)).recorded == ("m1",)
+
+
+async def test_one_row_per_message_refuses_zero_pass_limit(tmp_path: Path) -> None:
+    concord, ledger = Concord(tmp_path, _THREE[:1]), Ledger(tmp_path)
+    result = await _pass(tmp_path, concord, ledger, max_messages_per_pass=0)
+    assert result.status == "failed"
+    assert result.error == "unusable settings: ValidationError"
+    assert (ledger.publishes, ledger.appends) == (0, 0)

@@ -4,8 +4,8 @@
 #
 # Every Concord message is recorded on the work ledger. One pass lists the messages with the read-only command
 # `concord messages --json` (through the adapter of node_agent_message_client_effect), reads the rows of earlier
-# passes from the work ledger query node, and for each message with no row publishes one event and appends one
-# STATUS row through the work ledger append node. It marks no message delivered or read, and it starts no
+# passes from the work ledger query node, and for each new message appends one STATUS row through the
+# work ledger append node and publishes one event. It marks no message delivered or read, and it starts no
 # background job: a hook or tick that already runs where the Concord store is calls the command.
 name: node_concord_ledger_effect
 contract_name: node_concord_ledger_effect
@@ -43,8 +43,9 @@ descriptor:
   side_effects:
     - runs the Concord messages command, which reads only
     - reads the work ledger query node over the bus
-    - publishes one event for each message with no ledger row
-    - appends one ledger row for each message with no ledger row
+    - checkpoints one pending redacted event and its append identity in the local outbox
+    - conditionally appends one ledger row per message id
+    - publishes the event for that append and clears the checkpoint
 
 runtime_dispatch:
   external_trigger: onex node node_concord_ledger_effect --input <request.json>, run by a hook or tick that already runs where the Concord store is.
@@ -80,7 +81,8 @@ concord_ledger:
   concord_agent_kind: hermes
   command_timeout_seconds: 60
   list_limit: 100000                # asked of `concord messages`, which lists 50 unless told; a full answer is refused
-  max_messages_per_pass: 200        # a longer backlog is finished by later passes
+  max_messages_per_pass: null       # process the complete listing unless the caller requests a smaller pass
+  state_root: ""                    # defaults to the bus state directory, shared across passes of this recorder
   check_min_age_seconds: 300        # check names only messages at least this old
   ledger_lane: dev                  # the bus lane the ledger query node answers on
   ledger_window_days: 31            # one read covers at most this; the query node refuses a longer window

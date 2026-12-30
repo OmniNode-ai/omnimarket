@@ -160,7 +160,11 @@ class Ledger:
 
 
 def overrides(concord: Concord, **more: object) -> dict[str, object]:
-    return {"concord_command": concord.command, **more}
+    return {
+        "concord_command": concord.command,
+        "state_root": str(concord.rows_file.parent),
+        **more,
+    }
 
 
 NOW = datetime(2026, 12, 30, 3, 0, tzinfo=UTC)
