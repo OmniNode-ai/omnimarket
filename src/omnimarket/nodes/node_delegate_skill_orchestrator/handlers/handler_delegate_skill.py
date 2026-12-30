@@ -126,6 +126,7 @@ from omnimarket.models.delegation.wire.model_quality_gate_record import (
 from omnimarket.models.delegation.wire.model_response_source_attempt import (
     ModelResponseSourceAttempt,
 )
+from omnimarket.models.delegation.wire.model_tests_outcome import ran_untested
 from omnimarket.models.model_delegation_split_recombine import EnumDelegationSizeBand
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     budget_cancelled_result,
@@ -1268,6 +1269,31 @@ def _ladder_end_text(result: Mapping[str, object]) -> str:
     if passed_over:
         parts.append(f"rungs passed over: {' | '.join(passed_over)}")
     return "".join(f"; {part}" for part in parts)
+
+
+def _caller_reply(
+    response: ModelDelegateSkillResponse,
+) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
+    """The terminal the caller is sent, saying what the stored row says (OMN-28293).
+
+    A completed code answer that no test ran stays accepted, with no pass flag
+    and no score.
+    """
+    terminal = delegate_skill_terminal_from_response(response)
+    if not (
+        isinstance(terminal, ModelDelegateSkillCompleted)
+        and terminal.quality_gate_passed
+        and ran_untested(terminal.rule_evaluations)
+    ):
+        return terminal
+    return terminal.model_copy(
+        update={
+            "quality_gate_passed": None,
+            "quality_score": None,
+            "required_quality_bar": None,
+            "score_vs_required_bar": None,
+        }
+    )
 
 
 def _last_refusal_reasons(result: dict[str, object]) -> list[str]:
@@ -2448,7 +2474,7 @@ class HandlerDelegateSkill:
                 "timeout",
                 f"handler execution budget expired at stage={cancelled_stage}",
             )
-            return delegate_skill_terminal_from_response(
+            return _caller_reply(
                 _response_from_result(
                     request,
                     budget_cancelled_result(
@@ -2527,7 +2553,7 @@ class HandlerDelegateSkill:
         result = drop_saving_priced_elsewhere(
             result, request, session_token is not None
         )
-        return delegate_skill_terminal_from_response(
+        return _caller_reply(
             _response_from_result(
                 request,
                 result,

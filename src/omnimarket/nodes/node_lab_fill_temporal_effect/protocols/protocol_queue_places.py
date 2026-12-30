@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -12,6 +12,22 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places im
     ModelQueuePlaces,
     ModelQueuePlacesRequest,
 )
+
+
+class ProtocolHoldingLine(Protocol):
+    """The part of a line in flight that says what it holds."""
+
+    @property
+    def lane(self) -> str: ...
+
+    @property
+    def ticket(self) -> str: ...
+
+    @property
+    def pr(self) -> str: ...
+
+    @property
+    def brief(self) -> str: ...
 
 
 class ProtocolQueueRows(Protocol):
@@ -22,24 +38,47 @@ class ProtocolQueueRows(Protocol):
     def lease(self, item: str, placer: str) -> bool: ...
 
     def release(
-        self, item: str, placer: str, reason: str, *, counted: bool = True
+        self,
+        item: str,
+        placer: str,
+        reason: str,
+        *,
+        counted: bool = True,
+        unstarted_only: bool = False,
     ) -> bool: ...
 
 
 class ProtocolQueuePlaces(Protocol):
-    held_ticket: str
-    held_pr: str
-
     def handle(self, request: ModelQueuePlacesRequest) -> ModelQueuePlaces: ...
 
-    def say(
+    def owners(
+        self,
+        busy: Iterable[str],
+        holders: Mapping[str, str] | None,
+        holding: Iterable[ProtocolHoldingLine],
+    ) -> dict[str, list[str]]: ...
+
+    def take(
+        self, owners: dict[str, list[str]], lane: str, keys: Iterable[str]
+    ) -> None: ...
+
+    def holder(
+        self, owners: Mapping[str, list[str]], lane: str, keys: Iterable[str]
+    ) -> str: ...
+
+    def admit(
         self,
         queue: ProtocolQueueRows,
         placer: str,
         lane: str,
         row: Mapping[str, Any],
-        reason: str,
-    ) -> None: ...
+        *,
+        resumed: bool,
+        busy: bool,
+        by_pr: bool,
+        full_reason: str,
+        holder: str = "",
+    ) -> bool: ...
 
     def not_taken(
         self,
@@ -52,4 +91,5 @@ class ProtocolQueuePlaces(Protocol):
         full: bool,
         room: int,
         now: datetime,
+        owners: Mapping[str, list[str]] | None = None,
     ) -> str: ...

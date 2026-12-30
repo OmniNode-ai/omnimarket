@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The expected hosts of the capture silence watch are a declared setting of the settings store (OMN-28247)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from omnimarket.models.overlay_documents.model_capture_expected_hosts_overlay import (
+    ModelCaptureExpectedHostsOverlay,
+)
+from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
+    SettingValueInvalidError,
+)
+from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
+    ModelOverlaySettingSetRequest,
+)
+from tests.unit.nodes.node_overlay_setting_set.support import ACTOR, build
+
+pytestmark = pytest.mark.unit
+
+OVERLAY_ID = "capture_expected_hosts"
+
+
+def _request(value: object) -> ModelOverlaySettingSetRequest:
+    return ModelOverlaySettingSetRequest.model_validate(
+        {"overlay_id": OVERLAY_ID, "key": "hosts", "value": value, "actor": ACTOR}
+    )
+
+
+async def test_expected_list_must_be_read_as_it_was_set() -> None:
+    handler, bus, _ = build(live={})
+    value = [
+        {"name": "harbor-finch", "aliases": ["harbor-finch.local"]},
+        {"name": "quartz-heron"},
+    ]
+    result = await handler.handle(_request(value))
+    record = json.loads(bus.on(result.loaded_topic)[-1][1])
+    assert record["overlay_id"] == OVERLAY_ID
+    read = ModelCaptureExpectedHostsOverlay.model_validate(record["document"])
+    assert [(h.name, h.aliases) for h in read.hosts] == [
+        ("harbor-finch", ("harbor-finch.local",)),
+        ("quartz-heron", ()),
+    ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        [],
+        "harbor-finch",
+        [{"name": "a"}, {"name": "a"}],
+        [{"name": "a", "aliases": ["x"]}, {"name": "b", "aliases": ["x"]}],
+        [{"name": "a"}, {"name": "b", "aliases": ["a"]}],
+        [{"name": "a", "aliases": [""]}],
+        [{"name": ""}],
+        [{"name": "a", "extra": 1}],
+    ],
+)
+async def test_expected_list_must_be_read_refuses_a_bad_value(value: object) -> None:
+    handler, bus, _ = build(live={})
+    with pytest.raises(SettingValueInvalidError):
+        await handler.handle(_request(value))
+    assert bus.published == []

@@ -455,6 +455,25 @@ def test_ac235_a_stop_in_the_menu_leaves_the_terminal_as_it_was(
     untouched(machine)
 
 
+def test_ac228_ctrl_c_sends_no_signal_in_a_menu(
+    machine: Machine, terminal: Callable[..., Terminal]
+) -> None:
+    """F74: bash can stand still for good when a signal comes as it begins to wait for a
+    program, and a menu does that again and again. That instant is too short to meet on
+    purpose; without a signal there is none."""
+    line = terminal()
+
+    def ctrl_c() -> bytes:
+        return bytes(termios.tcgetattr(line._inside)[6][termios.VINTR])
+
+    line.wait("esc cancel")
+    assert ctrl_c()[0] == os.fpathconf(line._inside, "PC_VDISABLE")
+    line.press("\x03")
+    assert line.end(20) == 130, line.shown()
+    assert ctrl_c() == line.before[6][termios.VINTR]
+    assert line.restored()
+
+
 def test_ac235_every_step_is_shown_first_and_esc_goes_back(
     machine: Machine, terminal: Callable[..., Terminal]
 ) -> None:

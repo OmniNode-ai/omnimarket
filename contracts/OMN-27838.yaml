@@ -6,7 +6,7 @@ title: A draft whose lane asked for a second reader gets one stored reading line
 summary: The plan step reads the ledger rows that ask for a second reader and loads one line per draft head
   through the queue's own load. The other criteria of the ticket are delivered elsewhere or open.
 delivers:
-- AC6
+- AC8
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -18,13 +18,25 @@ context:
       proposed_by: lane=q-readerlines27838-0552
       accepted_by: lane=q-rd9363-1020
       accepted_at: '2026-12-27T11:16:00Z'
+    dod-omn27838-ac8-second-reader-outcome:
+    - label: AC8
+      criterion_hash: sha256:961fc37e68aadb33351bdb6c8e7f888414f1a3ac6aee95caac0bdbde2a83e982
+      proposed_by: lane=q-readerwhy27838-1445
 requirements:
 - id: req-omn27838-second-reader-lines
   statement: A request for a second reader becomes a queued line without a session writing it.
   acceptance:
   - id: AC6
     statement: 'AC6: isolated: a finished draft whose lane asked for a second reader gets one stored reading line from the lab fill without a session writing it, at most one per head, held while a lane holds the change, and none when the head already carries the acceptance -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_lines_omn27838.py -q fails at the merge base and passes on the change'
+- id: req-omn27838-second-reader-outcome
+  statement: A plan pass keeps why a change that asked got no reading line.
+  acceptance:
+  - id: AC8
+    statement: 'AC8: isolated: a queue plan pass that loads no second-reader line for a change that asked leaves the reason in what that pass returns (eligible, loaded, refused, held, unread or the failure), readable after the run has ended -- falsifier: a test under tests/nodes/node_lab_fill_temporal_effect whose pass fails to read its rows finds the reason in the returned result, failing at the merge base'
 evidence_requirements:
+- kind: tests
+  description: Run the second-reader outcome tests.
+  command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_outcome_omn27838.py -q --no-cov -n 0 -p no:randomly
 - kind: tests
   description: Run the second-reader line tests.
   command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_lines_omn27838.py -q --no-cov -n 0 -p no:randomly
@@ -52,4 +64,24 @@ dod_evidence:
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
       --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27838 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_lines_omn27838.py -q --no-cov -n 0 -p no:randomly'
+    cwd: .
+- id: dod-omn27838-ac8-second-reader-outcome
+  description: The plan step's answer names the failure, the held changes, the loaded and refused lines and why any other was passed over.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_outcome_omn27838.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn27838-ac8-integration-proof
+  description: The same tests run through lab placement at the pushed head. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
+      --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27838-ac8 --kind test -- env PYTHONDONTWRITEBYTECODE=1
+      uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_outcome_omn27838.py -q --no-cov -n 0 -p no:randomly'
     cwd: .

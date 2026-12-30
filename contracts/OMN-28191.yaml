@@ -1,0 +1,128 @@
+schema_version: 1.0.0
+ticket_id: OMN-28191
+title: The Claude Code plugin gives the model the project folder, not the home folder
+summary: The Claude Code hook starts onex in the home folder, where a model is offered no files. It now hands over the folder of the
+  open project, so the model can read the project, while onex still starts in the home folder. Lines of a file that hold a key or a
+  password that onex recognises are hidden. The same holds for files
+  that onex delegate in a terminal and the onex TUI read. The instructions tell the model to use the files when it has them.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+- AC2
+- AC3
+- AC4
+- AC5
+- AC6
+- AC7
+requirements:
+- id: req-omn28191-project-files-without-secrets
+  statement: The plugin gives a model the open project's files, without the secrets that onex recognises.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: A hook task with a project folder in cwd offers file tools for that folder -- falsifier: the request body the model
+      server receives'
+  - id: AC2
+    statement: 'AC2: With cwd missing, gone, the home folder or a folder above it, no file tools are offered and the task still answers
+      -- falsifier: the request body the model server receives'
+  - id: AC3
+    statement: 'AC3: A secret file planted in the project never reaches the model through the hook -- falsifier: one planted secret
+      file per kind'
+  - id: AC4
+    statement: 'AC4: A json.py planted in the project folder is not imported by onex -- falsifier: a planted module that writes a marker
+      file'
+  - id: AC5
+    statement: 'AC5: The installed plugin hook, run from a temporary project against a local stand-in model, sends the text of app.py
+      and none of the planted secret text, and the request log is kept -- falsifier: the request log shows planted secret text or no
+      app.py text'
+  - id: AC6
+    statement: 'AC6: A key, password or token that onex''s own screen recognises inside an ordinary file is hidden by line, and a file
+      whose secret cannot be tied to lines is refused -- falsifier: eight kinds of planted secret'
+  - id: AC7
+    statement: 'AC7: The instructions tell the model to use the files when they are offered, and stay as they were when they are not
+      -- falsifier: the request the model server receives'
+evidence_requirements:
+- kind: tests
+  description: The real hook starts the real onex delegate against a stand-in model server that keeps every request.
+  command: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py -q
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28191-ac1
+  description: The request the model server receives offers the file tools, and a read returns the project's own file.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py -q -k "is_offered_and_read or for_onex_delegate_only"
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28191-ac2
+  description: Every unusable folder gives no file tools, and the task is still answered.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py -q -k no_project
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28191-ac3
+  description: Planted secret files are refused when the hook starts the task.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py -q -k secret
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28191-ac4
+  description: The planted module leaves no marker file.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py -q -k import_path
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28191-ac5
+  description: The kept requests of an installed build. They hold the text of app.py, a note for the password in settings.py and a
+    refusal for .env, and nowhere the planted value.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/contracts/test_installed_hook_requests_omn28191.py -q
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28191-ac6
+  description: Planted secrets, also spread over lines, are hidden, and the rest of the file stays readable.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py -q -k file_contents
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28191-ac7
+  description: The instructions sent match what the model is offered.
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py -q -k project_folder_instructions
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28191-integration-proof
+  description: The pushed head, run on a lab host, passes the whole hook suite. Hosted CI cannot reach the lab, so only the local Done
+    gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane
+      dod-integration-proof-28191 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py
+      -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
