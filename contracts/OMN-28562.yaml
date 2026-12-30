@@ -48,6 +48,11 @@ context:
       proposed_by: lane=q-rsd-grantrow-2055
       accepted_by: lane=q-rsd-approvalreader2-0035
       accepted_at: '2026-12-29T04:58:00Z'
+    - label: AC9
+      criterion_hash: 0d644adc05bbbef862e4478e84c65e2425d8b977dbe15b6921b0dbb561c63bf9
+      proposed_by: lane=q-rsd-grantrow-2055
+      accepted_by: lane=q-rsd-closerguardreader-1800
+      accepted_at: '2026-12-30T19:56:00Z'
     dod-omn28562-one-claim-one-request:
     - label: AC7
       criterion_hash: 0661bc09153efbb5800989dd8c1a6e97901aaa4806021466463694bf797c63df
@@ -90,6 +95,12 @@ context:
       proposed_by: lane=q-rsd-approvaldev-0835
       accepted_by: lane=q-rsd-statefixreader-1215
       accepted_at: '2026-12-29T16:11:47Z'
+    dod-omn28562-claimed-done-judged-evidence:
+    - label: AC7
+      criterion_hash: 0661bc09153efbb5800989dd8c1a6e97901aaa4806021466463694bf797c63df
+      proposed_by: lane=q-rsd-closerguard-1410
+      accepted_by: lane=q-rsd-closerguardreader-1800
+      accepted_at: '2026-12-30T19:56:00Z'
 requirements:
   - id: req-omn28562-strict-approval
     statement: The permission to write is read strictly and anew.
