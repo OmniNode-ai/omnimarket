@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC99: the settings command declares the worktree root of a lab host row, so the value is set and
-  removed through the store.
-delivers: ["AC99"]
+  AC173 keeps normal disk readings and retention passes green. A page retains its distinct status and reaches
+  the direct alert channel independently of the ledger.
+delivers: ["AC173"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -185,6 +185,11 @@ requirements:
     acceptance:
       - id: "AC99"
         statement: "AC99: isolated: the settings command declares hosts.{name}.lab_worktree_root of the lab_hosts overlay with the same document model as lab_tmp_root, so one host value is set and removed and an undeclared key is still refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root fails without the declaration"
+  - id: "req-omn28167-watermark-and-uv-cache-exit"
+    statement: "The scheduled disk checks report their observations separately from command failures."
+    acceptance:
+      - id: "AC173"
+        statement: "AC173: isolated: the disk watermark run and the uv cache retention run end with exit zero when their reading succeeds, and a real failure names its cause -- falsifier: `uv run pytest tests -q -k watermark_and_uv_cache_exit` fails when a readable host ends the run with exit 2 or 3"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -496,4 +501,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root"
+        cwd: "."
+  - id: "dod-omn28167-watermark-and-uv-cache-exit"
+    description: >-
+      Exercise the scheduled commands with a direct page before the ledger, repeated alarms, matching and different
+      runner folders, and failed reads, delivery and cleanup. Check exit codes and named causes.
+    source: "manual"
+    binds_ac: ["AC173"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_watermark_and_uv_cache_exit_omn28167.py -q"
         cwd: "."

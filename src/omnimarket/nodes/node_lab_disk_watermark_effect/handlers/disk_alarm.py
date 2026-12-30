@@ -11,19 +11,14 @@ which classes could not be measured, so its reader knows where to look first.
 
 from __future__ import annotations
 
-import json
 import os
-import uuid
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
 import yaml
 
-from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
-    ProtocolAlarmChannel,
-)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_growth import (
     HISTORY_LIMIT,
     HistoryEntry,
@@ -33,22 +28,16 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_growth i
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import (
     ACTOR,
     CONTRACT,
-    STAMP_FORMAT,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
-    ModelDiskAlarm,
     ModelDiskAlarmDeclaration,
     ModelSuddenDrop,
     ModelVolumeReading,
 )
-from omnimarket.nodes.node_reading_writer_effect.protocols import (
-    ProtocolReadingAppender,
-)
 
 _GIB = 1024**3
-#: The category the channel files a post under, and the state keys of a posted and of an ended fault.
+#: The category the channel files a post under.
 CATEGORY = "host-disk"
-_POSTED, _ENDED = "posted ", "ended "
 #: Filesystems a writer can fill. A snap image is squashfs, and /boot is written by the system's own updates only.
 _DATA_FILESYSTEMS = frozenset({"ext4", "xfs", "btrfs"})
 
@@ -233,119 +222,6 @@ def alarm_row(
     )
 
 
-def raise_disk_alarms(
-    host_name: str,
-    faults: Sequence[DiskFault],
-    declaration: ModelDiskAlarmDeclaration,
-    *,
-    now: datetime,
-    appender: ProtocolReadingAppender | None,
-    state_file: Path,
-    persist: bool,
-    channel: ProtocolAlarmChannel | None = None,
-    new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
-    judged: str = "",
-) -> tuple[ModelDiskAlarm, ...]:
-    """One alarm per fault; its row is appended once, and again only after the fault has cleared and the quiet hours have passed.
-
-    The alert channel gets one post when a fault begins and one when it ends (OMN-28174). A row or a post that did not go out is
-    not remembered, so the next tick tries again, and the alarm says why.
-
-    ``judged`` is the key prefix ``faults`` is complete for: a remembered fault outside it is neither over nor forgotten.
-    Empty means every fault of the host."""
-    stamp = now.strftime(STAMP_FORMAT)
-    known = _load_state(state_file)
-    present = {fault.key for fault in faults}
-    quiet = timedelta(hours=declaration.quiet_hours)
-    # A fault that comes and goes around its limit (a volume at 84.9 and 85.1 percent) stays one row for the quiet hours.
-    state = {
-        key: at
-        for key, at in known.items()
-        if not _fault_key(key).startswith(judged)
-        or key.startswith(_POSTED)
-        or key in present
-        or now - _parse(at, now) < quiet
-    }
-    if persist and channel is not None:
-        for key in [k for k in state if k.startswith(_POSTED)]:
-            fault_key = key.removeprefix(_POSTED)
-            if fault_key in present or not fault_key.startswith(judged):
-                continue
-            ended = channel.send(
-                category=CATEGORY,
-                text=f":white_check_mark: Lab disks, {host_name}: over: {fault_key.replace(':', ' ', 1)}",
-            )
-            if ended.delivered:
-                del state[key]
-                state[_ENDED + fault_key] = stamp
-    alarms: list[ModelDiskAlarm] = []
-    for fault in faults:
-        row = alarm_row(declaration, host_name, fault, stamp)
-        written, note = False, ""
-        if not persist:
-            note = "dry run: row not appended"
-        elif fault.key in state:
-            note = f"already alarmed at {state[fault.key]}"
-        elif appender is None:
-            note = f"{declaration.ledger_append_command_env} is not set: the alarm row has no ledger route"
-        else:
-            outcome = appender.append(row + "\n", new_id())
-            written = outcome.ok
-            if outcome.ok:
-                state[fault.key] = stamp
-            else:
-                note = f"append {outcome.status}: {outcome.message[:200]}"
-        posted = False
-        if persist and channel is not None and _POSTED + fault.key not in state:
-            ended_at = state.get(_ENDED + fault.key)
-            if ended_at is None or now - _parse(ended_at, now) >= timedelta(
-                minutes=declaration.post_quiet_minutes
-            ):
-                receipt = channel.send(
-                    category=CATEGORY,
-                    text=f":rotating_light: Lab disks: {fault.text}. Owner: {declaration.owner}.",
-                )
-                posted = receipt.delivered
-                if posted:
-                    state[_POSTED + fault.key] = stamp
-                else:
-                    note = f"{note}; not posted: {receipt.failure}".lstrip("; ")
-        alarms.append(
-            ModelDiskAlarm(
-                key=fault.key,
-                text=fault.text,
-                row=row,
-                written=written,
-                note=note,
-                posted=posted,
-            )
-        )
-    if persist and state != known:
-        _write_atomic(state_file, json.dumps(state, sort_keys=True) + "\n")
-    return tuple(alarms)
-
-
-def _fault_key(state_key: str) -> str:
-    return state_key.removeprefix(_POSTED).removeprefix(_ENDED)
-
-
-def _parse(stamp: str, fallback: datetime) -> datetime:
-    try:
-        return datetime.strptime(stamp, STAMP_FORMAT).replace(tzinfo=UTC)
-    except ValueError:
-        return fallback
-
-
-def _load_state(state_file: Path) -> dict[str, str]:
-    try:
-        document = json.loads(state_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(document, dict):
-        return {}
-    return {str(key): str(value) for key, value in document.items()}
-
-
 def _write_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.tmp")
@@ -361,7 +237,6 @@ __all__ = [
     "grower",
     "load_disk_alarm",
     "load_history",
-    "raise_disk_alarms",
     "remember",
     "undeclared_volume_faults",
     "volume_faults",

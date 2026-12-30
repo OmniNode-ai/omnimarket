@@ -99,6 +99,7 @@ disk_alarm:
   ledger_append_timeout_seconds: 60
   # OMN-28174: each alarm is also posted once to the alert channel and once more when it has cleared, because a ledger row reaches
   # lanes and not people. A fault that comes back within the hour is the same one.
+  # A scheduled page goes directly to the alert channel before the ledger append, even without a ledger route.
   post_timeout_seconds: 30
   post_quiet_minutes: 60
 # OMN-28174: every run notes the day in a file beside the reading, before the class scan, so a run the start timeout ends still counts: the highest use of each volume, the volumes past their mark, the dead

@@ -57,16 +57,6 @@ class NotFinishedError(OSError):
     """A command that did not answer in time; what it started may still be going on."""
 
 
-def use_idle_io() -> None:
-    """Put this pass, and every program it starts, behind all other work on the disk (OMN-28183).
-
-    On 2026-12-22 one pass read a spinning disk 1570 times a second beside the CI runners, and 172 processes waited for it.
-    A host with no ``ionice`` (macOS) keeps its own order.
-    """
-    if shutil.which("ionice"):
-        subprocess.run(["ionice", "-c3", "-p", str(os.getpid())], check=False)
-
-
 def _run(
     argv: list[str], *, timeout_s: float, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -132,7 +122,13 @@ _REMOVE_SCRIPT = (
 
 
 class CiHostStatePort(Protocol):
-    """Whether a runner container is idle."""
+    """Runner activity and the folders its user can see."""
+
+    def mount_stats(
+        self, container: str, user: str, roots: Sequence[tuple[Path, str]]
+    ) -> subprocess.CompletedProcess[str]:
+        """Read the device and inode of each container path in order."""
+        ...
 
     def is_idle(self, container: str) -> bool | None:  # None = state could not be read
         ...
@@ -419,30 +415,45 @@ class DockerCiHostState:
     def __init__(self, timeout_s: float) -> None:
         self.timeout_s = timeout_s
 
-    def is_idle(self, container: str) -> bool | None:
+    def mount_stats(
+        self, container: str, user: str, roots: Sequence[tuple[Path, str]]
+    ) -> subprocess.CompletedProcess[str]:
+        """Read every mount in one exec, as the same user and relative to the same home as removal."""
+        return _run(
+            [
+                "docker",
+                "exec",
+                "--user",
+                user,
+                container,
+                "sh",
+                "-c",
+                'for root do stat -c "%d:%i" -- "$HOME/$root" || exit 1; done',
+                "sh",
+                *(relative for _, relative in roots),
+            ],
+            timeout_s=self.timeout_s,
+        )
+
+    def _top(self, container: str, columns: str) -> str | None:
         try:
             proc = _run(
-                ["docker", "top", container, "-eo", "pid,args"],
-                timeout_s=self.timeout_s,
+                ["docker", "top", container, "-eo", columns], timeout_s=self.timeout_s
             )
         except OSError:
             return None
-        if proc.returncode != 0:
-            return None
-        return all("Runner.Worker" not in line for line in proc.stdout.splitlines())
+        return proc.stdout if proc.returncode == 0 else None
+
+    def is_idle(self, container: str) -> bool | None:
+        top = self._top(container, "pid,args")
+        return None if top is None else "Runner.Worker" not in top
 
     def between_jobs(self, container: str, setup_seconds: int) -> bool:
         """False too when the state could not be read: an unread runner is never touched."""
-        try:
-            proc = _run(
-                ["docker", "top", container, "-eo", "pid,etimes,args"],
-                timeout_s=self.timeout_s,
-            )
-        except OSError:
+        top = self._top(container, "pid,etimes,args")
+        if not top or not top.strip():
             return False
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return False
-        for line in proc.stdout.splitlines():
+        for line in top.splitlines():
             if "Runner.Worker" not in line:
                 continue
             _, _, rest = line.strip().partition(" ")
@@ -1256,8 +1267,5 @@ class HostRetentionPorts:
             unit_files=FilesystemUnitFiles(),
             disk=ShutilDisk(),
             pre_commit_store=SqlitePreCommitStore(),
-            lane_closure=LoaderLaneClosure(),
-            lane_receipts=FilesystemLaneReceipts(),
-            archive=RetentionCleanupArchive(),
             superseded=DockerSupersededFolders(docker_timeout_s),
         )

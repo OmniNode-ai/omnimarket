@@ -672,6 +672,7 @@ class ModelRetentionKept(_Frozen):
         "referenced_by_unit",
         "runner_busy",
         "runner_state_unknown",
+        "host_folder_not_mounted",
         "foreign_owner",
         "special_file",
         "linked_by_venv",
