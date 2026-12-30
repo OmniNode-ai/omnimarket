@@ -12,12 +12,12 @@ but a blanket refusal made the overlay unable to register a backend at all.
 The replacement is contract validation. An overlay entry that ADDS a backend is
 accepted when it validates on its own as a complete
 ``ModelDelegationBackendConfig`` and explicitly carries every field the
-routing authority would otherwise have to default: ``provider``, a COMPLETE
-``endpoint_url``, ``model_name``, ``tier``, ``timeout_ms``, ``max_tokens`` and
-the ``secret_ref`` key (a string ref, or null meaning an explicit none). A
-partial entry is refused with ``OverlayBackendIncompleteError`` naming the
-backend_id, the overlay source and the missing fields — never silently dropped,
-never defaulted. Both merge paths share the one rule, so one input class still
+routing authority requires, including ``provider``, a COMPLETE
+``endpoint_url``, ``model_name``, ``tier``, ``timeout_ms`` and the ``secret_ref``
+key (a string ref, or null meaning an explicit none). An omitted ``max_tokens``
+leaves the budget to the model catalogue. A partial entry raises
+``OverlayBackendIncompleteError`` naming the backend_id, the overlay source
+and the missing fields. Both merge paths share the one rule, so one input class still
 produces one outcome whichever loader a caller reaches for.
 """
 
@@ -25,9 +25,11 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 import yaml
+from omnibase_spi.protocols.services import ProtocolSecretStore
 
 from omnimarket.adapters.llm.bifrost import config_loader_bifrost_delegation
 from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
@@ -61,14 +63,12 @@ _ADDED_URL = "https://inference.site-added.example/v1/chat/completions"
 _SECOND_ADDED_URL = "https://second.site-added.example/v1/chat/completions"
 
 
-class _MockStore:
-    """Minimal in-memory ProtocolSecretStore for unit tests."""
+class _MockStore(MagicMock):
+    """Serve only the supplied overlay data through the store protocol."""
 
     def __init__(self, data: dict[str, str]) -> None:
-        self._data = data
-
-    async def get_secret(self, key: str) -> str | None:
-        return self._data.get(key)
+        super().__init__(spec_set=ProtocolSecretStore)
+        self.get_secret.side_effect = data.get
 
 
 def _complete_entry(
@@ -157,17 +157,50 @@ def test_both_paths_append_complete_added_backends_in_overlay_order(
     assert resolved["site-added-reasoner"]["secret_ref"] is None
 
 
-def test_store_overlay_may_add_a_complete_backend() -> None:
-    store = _MockStore(
-        {
-            BIFROST_OVERLAY_STORE_KEY: yaml.safe_dump(
-                {"backends": [_complete_entry()]}, sort_keys=False
-            )
-        }
+def test_both_paths_preserve_an_omitted_output_limit(tmp_path: Path) -> None:
+    entry = _complete_entry()
+    del entry["max_tokens"]
+    overlay = _write_overlay(tmp_path, [entry])
+
+    config = load_bifrost_delegation_config(_BIFROST_CONFIG_PATH, overlay)
+    rows = load_bifrost_backends(config_path=_BIFROST_CONFIG_PATH, overlay_path=overlay)
+
+    assert (
+        config.backends[-1].backend_id == rows[-1]["backend_id"] == "site-added-coder"
     )
+    assert "max_tokens" not in config.backends[-1].model_fields_set
+    assert "max_tokens" not in rows[-1]
+
+
+@pytest.mark.parametrize("limit", [None, "", 0, -1, 1.5, 200001])
+def test_invalid_output_limit_is_refused_on_both_paths(
+    tmp_path: Path, limit: object
+) -> None:
+    overlay = _write_overlay(tmp_path, [_complete_entry(max_tokens=limit)])
+    with pytest.raises(OverlayBackendIncompleteError) as appending:
+        load_bifrost_delegation_config(_BIFROST_CONFIG_PATH, overlay)
+    with pytest.raises(OverlayBackendIncompleteError) as merging:
+        load_bifrost_backends(config_path=_BIFROST_CONFIG_PATH, overlay_path=overlay)
+    for exc in (appending.value, merging.value):
+        _assert_names(exc, "site-added-coder", str(overlay), "max_tokens")
+
+
+def test_store_overlay_may_add_a_complete_backend() -> None:
+    omitted = _complete_entry("site-catalogue")
+    del omitted["max_tokens"]
+    overlay = yaml.safe_dump(
+        {"backends": [_complete_entry(), omitted]}, sort_keys=False
+    )
+    store = _MockStore({BIFROST_OVERLAY_STORE_KEY: overlay})
+
     backends = load_bifrost_backends(config_path=_BIFROST_CONFIG_PATH, store=store)
-    assert backends[-1]["backend_id"] == "site-added-coder"
-    assert backends[-1]["model_name"] == "site-model-1"
+
+    store.get_secret.assert_awaited_once_with(BIFROST_OVERLAY_STORE_KEY)
+    assert backends[-2]["backend_id"] == "site-added-coder"
+    assert backends[-2]["model_name"] == "site-model-1"
+    assert backends[-2]["max_tokens"] == 8192
+    assert backends[-1]["backend_id"] == "site-catalogue"
+    assert "max_tokens" not in backends[-1]
 
 
 def test_payload_loader_accepts_a_complete_added_backend() -> None:
@@ -208,7 +241,6 @@ def _assert_names(exc: OverlayBackendIncompleteError, *fragments: str) -> None:
         "model_name",
         "tier",
         "timeout_ms",
-        "max_tokens",
         "secret_ref",
     ],
 )
@@ -286,11 +318,10 @@ def test_stale_partial_row_is_refused_naming_every_missing_field(
     with pytest.raises(OverlayBackendIncompleteError) as excinfo:
         load_bifrost_delegation_config(_BIFROST_CONFIG_PATH, overlay_path)
     missing = excinfo.value.missing_fields_by_backend["local-reasoner"]
-    assert set(missing) >= {
+    assert set(missing) == {
         "provider",
         "tier",
         "timeout_ms",
-        "max_tokens",
         "secret_ref",
     }
 
