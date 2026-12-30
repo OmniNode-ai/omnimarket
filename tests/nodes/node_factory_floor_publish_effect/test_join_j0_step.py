@@ -110,3 +110,16 @@ def test_j0_error_control_without_the_step_the_node_is_not_called_in_a_run(
     runner, steps = _run(tmp_path)
     assert JOIN_J0 not in [m for m, _ in _module_calls(runner)]
     assert "join_j0" not in dict(steps)
+
+
+def test_j0_error_control_without_the_step_the_golden_assertion_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    without = RT.model_copy(
+        update={"steps": tuple(s for s in RT.steps if s.name != "join_j0")}
+    )
+    monkeypatch.setattr(handler_module, "load_runtime", lambda: without)
+    with pytest.raises(AssertionError):
+        test_j0_golden_one_publish_run_calls_the_node_before_the_factory_floor_step(
+            tmp_path
+        )

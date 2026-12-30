@@ -39,6 +39,7 @@ from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_u
 from omnimarket.nodes.node_slack_publish_effect.models.model_slack_publish import (
     ModelSlackPublish,
 )
+from tests.nodes.node_capture_silence_watch_effect.support import use_expected_list
 
 pytestmark = pytest.mark.unit
 
@@ -75,6 +76,11 @@ def _request(tmp_path: Path, **fields: Any) -> ModelRegistryUnitsRequest:
     )
 
 
+@pytest.fixture
+def _expected_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_expected_list(monkeypatch, "principal-a")
+
+
 class _Reader:
     def __init__(
         self,
@@ -97,6 +103,16 @@ class _Reader:
         )
         self.error = error
         self.calls: list[tuple[Any, datetime]] = []
+
+    def read_named(self, source: Any, *, names: tuple[str, ...]) -> Any:
+        from omnimarket.nodes.node_capture_silence_watch_effect.models import (
+            ModelCaptureNamedObservation,
+        )
+
+        seen = self.read(source, active_since=NOW).actors
+        return ModelCaptureNamedObservation(
+            answered=names, rows=tuple(a for a in seen if a.actor in names)
+        )
 
     def read(self, source: Any, *, active_since: datetime) -> ModelCaptureObservation:
         self.calls.append((source, active_since))
@@ -146,6 +162,7 @@ def test_the_unit_binds_the_channel_the_stall_alert_declares() -> None:
     assert unit["environment"]["SLACK_CHANNEL_ID"] == matches[0]
 
 
+@pytest.mark.usefixtures("_expected_list")
 @pytest.mark.asyncio
 async def test_what_the_unit_persists_reaches_the_slack_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

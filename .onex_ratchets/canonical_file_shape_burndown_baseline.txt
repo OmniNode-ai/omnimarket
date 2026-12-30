@@ -69,7 +69,6 @@ src/omnimarket/nodes/node_database_sweep/__main__.py
 src/omnimarket/nodes/node_dead_letter_prune_effect/__main__.py
 src/omnimarket/nodes/node_deep_dive_report_effect/__main__.py
 src/omnimarket/nodes/node_delegate_skill_orchestrator/__main__.py
-src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_named_test_run.py
 src/omnimarket/nodes/node_delegation_eval_orchestrator/lab_run.py
 src/omnimarket/nodes/node_delegation_eval_orchestrator/publish_label_record.py
 src/omnimarket/nodes/node_delegation_orchestrator/handlers/handler_compliance_loop.py
@@ -150,7 +149,6 @@ src/omnimarket/nodes/node_operator_access_mode_effect/handlers/handler_access_mo
 src/omnimarket/nodes/node_operator_access_mode_effect/handlers/handler_operator_hooks_installer.py
 src/omnimarket/nodes/node_operator_access_mode_effect/handlers/handler_refusal_row.py
 src/omnimarket/nodes/node_operator_capture_effect/handlers/handler_capture_digest.py
-src/omnimarket/nodes/node_operator_capture_effect/handlers/handler_capture_process.py
 src/omnimarket/nodes/node_operator_capture_effect/handlers/handler_capture_serve.py
 src/omnimarket/nodes/node_overnight/__main__.py
 src/omnimarket/nodes/node_overseer_verifier/__main__.py

@@ -26,4 +26,4 @@ class ModelClientTerminal(ModelDelegateSkillResponse):
     effective_mode: EnumClientMaxMode
     client_call_key: str = Field(pattern=r"^[0-9a-f]{64}$")
     request_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
-    quality_gate_passed: StrictBool
+    quality_gate_passed: StrictBool | None

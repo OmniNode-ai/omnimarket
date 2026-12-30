@@ -32,6 +32,7 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.contract_topics import contract_section
 from omnimarket.nodes.node_event_emit_effect.enrichment import (
     TOPIC_SCOPED_TRANSFORM_REGISTRY,
     UNCONDITIONAL_ENRICHMENT_FIELDS,
@@ -66,6 +67,7 @@ pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 HARNESS_PATH = REPO_ROOT / "scripts" / "shadow_mode_parity_proof.py"
+NODE_CONTRACT = REPO_ROOT / "src/omnimarket/nodes/node_event_emit_effect/contract.yaml"
 
 FROZEN_AT = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 FROZEN_CORR = "00000000-0000-4000-8000-000000000000"
@@ -185,6 +187,15 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # so the local and CI runs measure the identical surface.
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     monkeypatch.delenv("KAFKA_BOOTSTRAP_SERVERS", raising=False)
+    # Parity is what a process that is no test sends. Under a test runner the node
+    # also declares a delegation terminal synthetic (OMN-18925), which the daemon
+    # never did; test_delegation_test_run_mark_omn18925.py holds that mark.
+    signals = contract_section(
+        NODE_CONTRACT, "test_run_provenance", "environment_signals"
+    )
+    assert isinstance(signals, list)
+    for name in signals:
+        monkeypatch.delenv(str(name), raising=False)
 
     harness = _load_harness()
 

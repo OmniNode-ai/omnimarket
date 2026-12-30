@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC22"]
+delivers: ["AC44"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,6 +20,18 @@ context:
         proposed_by: "lane=q-labfloor-sitederive-1615c"
         accepted_by: "landing-L68894"
         accepted_at: "2026-12-22T19:52:47Z"
+    dod-omn28116-ac31-rollout-no-room:
+      - label: "AC31"
+        criterion_hash: "fc9b7b81a3ea453b6f3e96bda8d1cb7da4c559b11279228368cb8bd000ec25fc"
+        proposed_by: "lane=q-norooom28116b-1525"
+        accepted_by: "lane=q-rd9420-0750"
+        accepted_at: "2026-12-29T08:05:27Z"
+    dod-omn28116-ac41-refused-apply-untouched:
+      - label: "AC41"
+        criterion_hash: "6b2bad1adfb1649cf28b682eee6b086e43a791058fe0086000aa87d35a380df4"
+        proposed_by: "lane=q-rolluntouched28116-2345"
+        accepted_by: "lane=q-rd9574-0803"
+        accepted_at: "2026-12-29T09:25:51Z"
 requirements:
   - id: "req-omn28116-ac3"
     statement: "queued lines each reach a running worker because a pass ends before its deadline"
@@ -101,6 +113,21 @@ requirements:
     acceptance:
       - id: "AC27"
         statement: "AC27: a fill pass reads the umbrella ticket set from the settings store once and uses that one value for every line it looks at, so a later read the store does not answer cannot end the pass -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_umbrella_read_once_omn28116.py -q fails at the merge base and passes on the change"
+  - id: "req-omn28116-ac31"
+    statement: "a rollout that finds no room on any node is not silent"
+    acceptance:
+      - id: "AC31"
+        statement: "AC31: isolated: a rollout that finds no room on any node raises a lab alarm that names the deployment and the resource that is short -- falsifier: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_rollout_no_room_omn28116.py -q fails at the merge base"
+  - id: "req-omn28116-ac41"
+    statement: "a lab rollout whose apply is refused before its first change is not rolled back"
+    acceptance:
+      - id: "AC41"
+        statement: "AC41: isolated: a lab rollout whose apply command is refused before its first change records that nothing was changed, runs no roll back and holds nothing, so the next tick tries again -- falsifier: a test under tests/unit in which the apply raises the refusal the pre-change persistence reading gives fails at the merge base (roll_back is called) and passes with this change, while a refusal after the first change still rolls back"
+  - id: "req-omn28116-ac44"
+    statement: "a long prompt is appended and one queued prompt never holds back the next"
+    acceptance:
+      - id: "AC44"
+        statement: "AC44: isolated: an operator prompt whose ledger rows are longer than one append request takes is appended whole over several requests, every append error is counted as an attempt, and a queued prompt that raises does not stop the prompts after it -- falsifier: uv run pytest tests/unit/nodes/node_operator_capture_effect/test_oversized_prompt_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -338,4 +365,90 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac22 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_floor_step_deadline_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac31-rollout-no-room"
+    description: >-
+      A Deployment pod unschedulable past the overlay's bound raises one alarm naming the Deployment and the resource the
+      scheduler reports short, a placed pod ends the episode, and an unread pod list is INDETERMINATE, never OK. The test
+      file fails at the merge base, where the condition does not exist.
+    source: "manual"
+    binds_ac: ["AC31"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_rollout_no_room_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac31-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the rollout-no-room test file runs through the lab work unit. The Lab line carries
+      the reading of the live pod list.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac31 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_rollout_no_room_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac41-refused-apply-untouched"
+    description: >-
+      The handler over the real declared applier: an apply that exits with the persistence reading's refusal from before
+      the rebuild is not rolled back or held, and the next due run applies the roll. A failure after the first change still
+      rolls back. Both refusal cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC41"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_lab_rollout_scheduled_effect/test_apply_refused_before_change_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac41-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the refused-apply test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac41 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_lab_rollout_scheduled_effect/test_apply_refused_before_change_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac44-oversized-prompt"
+    description: >-
+      Over the real append handler, a prompt longer than one append request lands whole in several appends and the next
+      prompt lands; a raised append error is counted as an attempt; a queued item that raises does not stop the next. The
+      file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC44"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_oversized_prompt_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac44-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the long-prompt test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac44 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_oversized_prompt_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac44-inbox-row-effect"
+    description: >-
+      The inbox message row of a prompt whose words changed to fit one cell names effect=informs and its target, and the
+      real append handler takes all of that prompt's rows under the declared relay rule, judged by the existing contract
+      double for the core-owned evaluator, both for a short prompt and for one whose rows take several requests. It does
+      not cover the evaluator installed on a runtime. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC44"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_inbox_row_effect_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac44-inbox-row-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the inbox-row test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac44-inbox --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_inbox_row_effect_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."

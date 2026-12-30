@@ -16,7 +16,7 @@ lifecycle: experimental
 runtime_profiles: [effects]
 
 description: >
-  Rolls the lab Kubernetes namespace to the newest registry tag on the runtime tick: reads tags and workloads through ports, asks the shared rollout decision, applies the one roll, checks sign-in and answer, rolls back on failure and writes one STATUS row (from-tag, to-tag, verdict). An unbound port, an unreadable source, a rollback or an alarm is a failed run.
+  Rolls the lab Kubernetes namespace to the newest registry tag on the runtime tick: reads tags and workloads through ports, asks the shared rollout decision, applies the one roll, checks sign-in and answer, rolls back on failure and writes one STATUS row (from-tag, to-tag, verdict). A roll that brings new schema steps applies only after the day's database backup is complete and its restore was read back. An unbound port, an unreadable source, a rollback or an alarm is a failed run.
 
 handler:
   module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled
@@ -43,6 +43,24 @@ in_process_handlers:
     handler:
       module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_failed_roll_alarm
       class: HandlerFailedRollAlarm
+  # The backup gate of a roll that brings new schema steps (OMN-27589), composed by the node's factory: it takes the
+  # settings and command ports and the clone root through its constructor, which the auto-wiring cannot supply.
+  schema_backup_gate:
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_schema_backup_gate
+      class: HandlerSchemaBackupGate
+    input_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_schema_backup.ModelSchemaBackupRequest
+    output_model: omnimarket.nodes.node_lab_rollout_scheduled_effect.models.model_lab_schema_backup.ModelSchemaBackupResult
+  # What a due roll passes before it starts (config.lab_roll_gate): member holds, the daily window and the drain.
+  roll_gate:
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_roll_gate
+      class: HandlerLabRollGate
+  # The record writer's move, last in a scheduled roll.
+  record_writer_move:
+    handler:
+      module: omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_record_writer_move
+      class: HandlerRecordWriterMove
   # Manual operation only (lab_rollout.build_only, run by runtime_lab_branch_deploy build-only): no tick, subscription,
   # pin or new writer. Its container binds the build ports, which the auto-wiring cannot supply.
   build_only:
@@ -80,6 +98,8 @@ descriptor:
   timeout_ms: 30000
   side_effects:
     - applies one roll to the lab namespace, rolls it back on a failed check, writes one STATUS row
+    - "a roll that brings new schema steps and has no restored backup of the day applies nothing and writes one held STATUS row per cause and day"
+    - "after a passed check, kubectl set image on the work record writer alone, put back if it does not come up"
     - "a failed or rolled-back roll posts one alarm per cause to the shared alert channel; the next rolled run writes one alarm_resolved STATUS row"
     - "kubectl set image on a runtime-image workload that the apply left behind and rollout-exceptions does not name"
     - "runtime_lab_rollout_tick --record-running: runs the check and writes the proven-build record; applies nothing"
@@ -133,6 +153,20 @@ config:
     ref: refs/remotes/origin/dev
   # The failed-roll alarm (OMN-27589): the alert library the silent failure alarm sends through, under the registry root
   # (ONEX_ALERT_CHANNEL_LIB names another), and the bound of one send.
+  # What a due roll passes before it starts (OMN-27589). A recorded member hold (member-holds.json in the state directory:
+  # member, owner, expires_at) keeps that member on its image: the apply command is told to leave out the overlay
+  # directory of a member under member_prefix (overlay_dir_prefix plus the rest of its name, beside the apply script),
+  # and the record writer is not moved. A hold on any other workload applies nothing. The roll waits while a Deployment
+  # in drain_deployments has a delegation run in flight, starts at most once in each day's stored window, and after its
+  # check passed moves record_writer_deployment to the same build, alone: record_writer_container names the writer's image,
+  # and every container and init container of that Deployment on that image moves with it. The window and how far back the
+  # drain reads are settings-store rows (settings_store below); an unset row applies nothing and names the key.
+  lab_roll_gate:
+    member_prefix: omninode-runtime-dev-bus-
+    overlay_dir_prefix: dev-bus-
+    record_writer_deployment: onex-work-ledger-serve
+    record_writer_container: work-ledger-serve
+    drain_deployments: [omninode-runtime-dev-bus-delegation]
   lab_rollout_alarm:
     alert_channel_library: omniclaude/plugins/onex/hooks/scripts/alert-channel.sh
     send_timeout_seconds: 60
@@ -146,6 +180,30 @@ config:
   lab_factory_image:
     repository_name: omninode-factory
     apply_namespaces: [lab-checks, lab-mac-jobs]
+  # A scheduled roll that brings new schema steps waits for the day's restored database backup (OMN-27589). A schema source
+  # is one image of the roll: it brings none when its layers, or the files under paths between the two revisions it was
+  # built from, did not change. A source that cannot be compared counts as bringing new steps. A source with no
+  # clone_name is compared by its layers only. The databases are not named here: the rolled namespace declares them in the
+  # declaration_configmap, each data entry a name and a JSON object with namespace, job_label and container. A backup
+  # counts when a Job with that app.kubernetes.io/name label succeeded that day and its log matches one of restore_lines.
+  lab_schema_backup:
+    day_timezone: Etc/UTC
+    log_tail_lines: 40
+    declaration_configmap: rollout-required-backups
+    restore_lines:
+      - '^COPY \S+ of \S+: .*restored once with equal rows'
+      - '^COPY \S+ of \S+: .*unpacked, verified and started once'
+    schema_sources:
+      - image: image_runtime
+        clone_name: omnimarket
+        revision_label: com.omninode.omnimarket_vcs_ref
+        revision_from_tag: true
+        paths: [":(glob)src/omnimarket/nodes/*/migrations/**"]
+      - image: image_infra_migrate
+        clone_name: omnibase_infra
+        revision_label: com.omninode.dev_build.infra_head
+        paths: [docker/migrations/forward, docker/migrations/seams, docker/migrations/skip-manifest.yaml]
+      - image: image_cloud_migrate
   # What a failed command records of its output in a STATUS row (OMN-28135): the last max_lines lines that match
   # marker_pattern (FATAL and error lines), or the last max_lines non-empty lines when none match, joined by line_separator
   # into one line of at most max_chars characters (the end is kept, the cut is marked) with no pipe. The output passes through
@@ -159,6 +217,11 @@ config:
     env_assignment_pattern: '\b[A-Z][A-Z0-9_]{2,}=\S{16,}'
     env_assignment_mask: "[REDACTED:env_assignment]"
     truncation_mark: "..."
+  # OMN-28116: the apply script's persistence reading refuses before its first change with this exit and these words,
+  # read from the applier's error. A run that gets them changed nothing, so it rolls nothing back and holds nothing. The
+  # same exit after the change has other words and is rolled back.
+  apply_refused_before_change:
+    error_pattern: '\bexited 3: .*\berror: .*\bBEFORE the rebuild\b'
   # The branch deploy (runtime_lab_branch_deploy, OMN-27589): one omnimarket head built the composed way (the head's own
   # Dockerfile.runtime layered on the newest merge build's runtime image), pushed under <merge tag>-<tag_infix>-<sha10>
   # (a tag the rollout decision never ranks), applied through the same declared apply command and check, and pinned for
@@ -214,6 +277,10 @@ settings_store:
   # Optional: a comma-separated list of Deployments the lab no longer runs. The readiness read before the apply skips them, so
   # one that lingers unready until its removal is applied holds no roll. Unset or empty skips none.
   retired_deployments: LAB_ROLLOUT_RETIRED_DEPLOYMENTS
+  # The daily roll window, HH:MM-HH:MM in UTC, and how many seconds of a delegation member's log the drain reads for runs
+  # still in flight. Neither has a default: an unset row applies nothing and names the key.
+  roll_window: LAB_ROLLOUT_ROLL_WINDOW
+  drain_log_since_seconds: LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS
   # Optional: the minutes after which a still-open failed-roll episode is posted and sent to its owner again
   # (OMN-28302). Unset means no repeat. The host units do not pass it yet: the store reader refuses to start a unit
   # for a named key the store does not answer for, so it is added to their names once the row is written.

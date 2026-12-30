@@ -124,6 +124,8 @@ command_line:
 # (the holder of sweeping_role, else the first such host of the lab host table) compares every unit on every available
 # host without an excluded role, sends one MSG to report_to for each host with a difference or an unread unit, and
 # installs a stale unit only when it may be restarted by itself.
+# A unit's `hosts` list (`every` or a lab host table row name) says where it belongs: a host on it that lacks
+# the unit has it reported as missing, and installed there under the same rules. A unit with no list is never missing.
 # A unit under carries_other_work (cluster agent, containers, model servers, runners, long-running serves) or named in
 # external_installers is never installed by it, only reported.
 host_units_reconcile:
@@ -498,6 +500,7 @@ units:
   # The same reader on a Linux pool host (OMN-22878): a systemd user service and timer, so every lab host keeps the
   # host-list projection the lab tools, serve units and host drift read (RULING 2026-11-07T15:59:02Z).
   overlay-store-refresh-systemd:
+    hosts: [every]
     platform: systemd
     kind: registry_module_tick
     label: onex-overlay-store-refresh
@@ -573,6 +576,7 @@ units:
   # ended on it, whichever launcher started them. The paths, ages and branch prefix are the node's overlay, found under
   # ONEX_SKILL_OVERLAY_ROOTS; this unit holds none of them. The 240 s limit is under the 300 s interval.
   lane-closeout-sweep-systemd:
+    hosts: [every]
     platform: systemd
     kind: registry_module_tick
     label: onex-lane-closeout-sweep
@@ -866,6 +870,7 @@ units:
   # host reads that overlay from the root its ONEX_SKILL_OVERLAY_ROOTS names, so an install names the overlays directory
   # (path_overrides) the way the other overlay-driven units do.
   lane-ctx-ledger-dedupe:
+    hosts: [every]
     platform: systemd
     kind: registry_module_tick
     label: onex-lane-ctx-ledger-dedupe
@@ -932,6 +937,7 @@ units:
   # h051, h053, h201 and h202 was 35 days old. The period (120 s), the 100 s run limit and the projection lag (60 s) sum
   # to under the 300 s a ruling may take to reach a host; a test holds that sum. The probe runs the module's help request.
   ledger-host-mirror-systemd:
+    hosts: [every]
     platform: systemd
     kind: registry_module_tick
     label: onex-ledger-host-mirror
@@ -1515,6 +1521,9 @@ units:
         LAB_ROLLOUT_IMAGE_INFRA_MIGRATE: LAB_ROLLOUT_IMAGE_INFRA_MIGRATE
         LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE: LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE
         LAB_ROLLOUT_RETIRED_DEPLOYMENTS: LAB_ROLLOUT_RETIRED_DEPLOYMENTS
+        # Both rows are written before this unit is installed: the reader refuses to start on a row the store lacks.
+        LAB_ROLLOUT_ROLL_WINDOW: LAB_ROLLOUT_ROLL_WINDOW
+        LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS: LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS
     environment:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_LEDGER_WRITE_VIA: "bus"
@@ -1567,6 +1576,8 @@ units:
         LAB_ROLLOUT_IMAGE_API: LAB_ROLLOUT_IMAGE_API
         LAB_ROLLOUT_IMAGE_INFRA_MIGRATE: LAB_ROLLOUT_IMAGE_INFRA_MIGRATE
         LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE: LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE
+        LAB_ROLLOUT_ROLL_WINDOW: LAB_ROLLOUT_ROLL_WINDOW
+        LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS: LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS
     environment:
       LAB_ROLLOUT_FOLLOWS: "lab-rollout"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
@@ -2126,9 +2137,9 @@ units:
     evidence_file: .local/state/omni/delegation-check-probe/last-run.json
     state_directory: .onex_state/delegation-check-probe
   # OMN-26905 (RULING 2026-12-04T17:21:31Z, ordinary local delegation is answered by the ruled local model): every 3600 s
-  # the tick asks the delegation-health node whether the routing overlay's local rung names the model the settings store
-  # rules, and appends one STATUS row (actor=timer:onex-local-rung-ruling) when it names another. The unit fails on a wrong
-  # rung (exit 1) and on a routing it cannot judge (exit 2), so a silent routing is never read as correct.
+  # the tick asks the delegation-health node whether each local rung of the routing overlay serves the model its route
+  # declares, and appends one STATUS row (actor=timer:onex-local-rung-ruling) when one does not. The unit fails on a wrong
+  # rung (exit 1) and on a rung it cannot judge (exit 2), so a silent rung is never read as correct.
   local-rung-ruling-systemd:
     platform: systemd
     kind: registry_module_tick
@@ -2137,7 +2148,7 @@ units:
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 3600
-      # The tick reads two settings documents and appends at most one row (the append command's own limit is 360 s).
+      # The tick reads the routing document and each local model list, and appends at most one row (the append command's own limit is 360 s).
       run_timeout_s: 600
       run_at_load: true
       description: every 3600 s and at load
@@ -4218,11 +4229,13 @@ units:
     state_directory: .onex_state/pr-watcher-state-sync
   review-gate-context-probe-systemd:
     platform: systemd
-    # The probe runs on the host that writes the PR state. That host's tick record has a last row without read_only
-    # younger than the bar the state's readers use; a host that only copies the state adds no row.
+    # The unit starts while the state file it reads carries a last_tick under the declared age, and only the one host named by watcher_serve_host installs it.
     exec_condition_state_writer:
-      ticks_path: .claude_scratch/pr-watcher/ticks.jsonl
+      state_path: .claude_scratch/pr-watcher/state.json
       max_age_s: 480
+    environment_inputs:
+      ONEX_PR_WATCHER_SERVE_HOST: watcher_serve_host
+    required_environment_inputs: [ONEX_PR_WATCHER_SERVE_HOST]
     kind: registry_module_tick
     label: onex-review-gate-context-probe
     template: templates/onex-registry-module-tick.service.tmpl
@@ -4261,9 +4274,13 @@ units:
   # the limits and the switch are the settings record landing_priority; with no record or act false a pass writes nothing.
   landing-ready-limit-systemd:
     platform: systemd
+    # The unit starts while the state file it reads carries a last_tick under the declared age, and only the one host named by watcher_serve_host installs it.
     exec_condition_state_writer:
-      ticks_path: .claude_scratch/pr-watcher/ticks.jsonl
+      state_path: .claude_scratch/pr-watcher/state.json
       max_age_s: 480
+    environment_inputs:
+      ONEX_PR_WATCHER_SERVE_HOST: watcher_serve_host
+    required_environment_inputs: [ONEX_PR_WATCHER_SERVE_HOST]
     kind: registry_module_tick
     label: onex-landing-ready-limit
     template: templates/onex-registry-module-tick.service.tmpl

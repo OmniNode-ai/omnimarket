@@ -19,7 +19,16 @@ description: >
   when an independent readback shows an explicit null project; repair_project lists the
   lane-created tickets of one UTC day that sit in a named project and clears each after
   rechecking its creation day, label and project (OMN-21723). A create under a parent does the
-  same clear.
+  same clear. A transition to Done that carries `expected` (the issue id, state id and assignee
+  id it was judged on) is written only while a fresh read directly before the call still shows
+  exactly these, is never undone and posts no comment, and answers one of three words:
+  not_written (nothing was written), reads_done (the mutation answered with success for this
+  issue, the ticket reads Done, and exactly one new move into Done, by this writer's identity,
+  from the expected state into the target, stands in the history) or unresolved (anything
+  else). A field that is missing, blank, not text or named by an error of a partial answer is
+  unread, never unassigned, and an unread field refuses the request. reads_done does not claim
+  that this attempt made the move: another attempt of the same identity may have. The tracker offers no atomic comparison, so a change made between the last
+  read and the mutation is not excluded.
 
 dependencies:
   - name: omnimarket.nodes.node_sprint_closer_effect
@@ -65,10 +74,10 @@ descriptor:
 inputs:
   operation:
     type: str
-    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria, replace_criterion, remove_criterion, search or list_comments"
+    description: "create (default), read, read_batch, comment, transition, clear_project, repair_project, list_open, append_criteria, replace_criterion, remove_criterion, search, list_comments or read_first_text"
     required: false
     default: "create"
-    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "replace_criterion", "remove_criterion", "search", "list_comments"]
+    allowed_values: ["create", "read", "read_batch", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria", "replace_criterion", "remove_criterion", "search", "list_comments", "read_first_text"]
   title:
     type: str
     description: "Ticket title (create)"
@@ -163,6 +172,10 @@ inputs:
     type: str
     description: "The criterion line that takes the named line's place (replace_criterion)"
     required: false
+  expected:
+    type: object
+    description: "transition to Done only: issue_id, state_id and assignee_id (null for none) the Done was judged on; all three keys required"
+    required: false
   requesting_principal:
     type: str
     description: "The principal the write is made for; a write other than a comment to a ticket assigned to anyone else is refused"
@@ -203,6 +216,9 @@ inputs:
     required: false
 
 outputs:
+  guarded_answer:
+    type: str
+    description: "transition with expected: not_written, reads_done or unresolved"
   requirement_report:
     type: object
     description: "create: what the ticket closer reads in the filed description, or that the reader was unavailable"

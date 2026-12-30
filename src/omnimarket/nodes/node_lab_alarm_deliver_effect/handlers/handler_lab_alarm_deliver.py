@@ -272,13 +272,13 @@ class HandlerLabAlarmDeliver:
         steps: dict[str, ModelAlarmDelivery] = {}
         cleared: list[str] = []
         if request.outcome is EnumDeliveryCondition.OK:
-            for key in tuple(active):
-                if not key.startswith(prefix):
-                    continue
-                if request.recovery_detail:
-                    channel, channel_ref, failure = self._send(
-                        f"Recovered: {request.recovery_detail}"
-                    )
+            ended = [key for key in active if key.startswith(prefix)]
+            if ended and request.recovery_detail:
+                # One notice per request, however many episodes it ends.
+                channel, channel_ref, failure = self._send(
+                    f"Recovered: {request.recovery_detail}"
+                )
+                for key in ended:
                     steps[key] = ModelAlarmDelivery(
                         key=key,
                         channel=channel,
@@ -286,12 +286,21 @@ class HandlerLabAlarmDeliver:
                         ledger=EnumDeliveryStep.NOT_DUE,
                         failure=failure,
                     )
-                    if failure:
-                        continue
+                if failure:
+                    ended = []
+            for key in ended:
                 del active[key]
                 cleared.append(key)
 
-        for subject in request.cleared_subjects:
+        kept = {a.subject for a in request.alarms} | set(request.held_subjects)
+        gone = [
+            subject
+            for subject in (
+                k.removeprefix(prefix) for k in active if k.startswith(prefix)
+            )
+            if subject.startswith(request.cleared_scopes) and subject not in kept
+        ]
+        for subject in (*request.cleared_subjects, *gone):
             key = f"{prefix}{subject}"
             if key in active:
                 del active[key]
