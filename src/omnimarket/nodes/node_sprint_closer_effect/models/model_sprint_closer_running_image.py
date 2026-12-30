@@ -7,7 +7,7 @@ Where the closer reads the running build: the namespace, the cluster command and
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
@@ -24,10 +24,11 @@ CommandWord = Annotated[
 
 
 class ModelExpectedWorkload(BaseModel):
-    """One deployment expected in the namespace, with the containers it serves."""
+    """One workload expected in the namespace, with the containers it serves. ``deployment`` is its name."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
+    kind: Literal["Deployment", "StatefulSet", "Job"] = "Deployment"
     deployment: DnsSubdomain
     # Lax only so that the stored JSON list reads as a tuple; each name stays strict.
     containers: tuple[DnsLabel, ...] = Field(min_length=1, strict=False)
@@ -56,8 +57,8 @@ class ModelSprintCloserRunningImage(BaseModel):
     def _deployments_once(
         cls, workloads: tuple[ModelExpectedWorkload, ...]
     ) -> tuple[ModelExpectedWorkload, ...]:
-        if len({w.deployment for w in workloads}) != len(workloads):
-            raise ValueError("a deployment is named once")
+        if len({(w.kind, w.deployment) for w in workloads}) != len(workloads):
+            raise ValueError("a workload is named once for its kind")
         return workloads
 
 

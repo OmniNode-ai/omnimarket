@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28772
+title: "The ticket closer notices a StatefulSet, a Job or a second container that nobody recorded"
+summary: >-
+  The closer's running-build answer holds, naming the workload and the container, when a serving pod of a StatefulSet
+  or a Job, or a second container of a recorded Deployment, runs an image of the runtime's repository and is not in the
+  settings record. The record can name a StatefulSet or a Job. AC3, the comparison on a lab host, is not delivered here.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28772-unrecorded
+    statement: The closer notices a StatefulSet, a Job or a second container that nobody recorded.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a serving pod of a StatefulSet or a Job, and a second container nobody recorded in a recorded Deployment, each make the running-build answer hold with that workload and container named"
+      - id: AC2
+        statement: "AC2: a complete record of the same set does not hold, and a list that was not read in full is not read as complete"
+evidence_requirements:
+  - kind: tests
+    description: Run the closer's tests of unrecorded workloads.
+    command: uv run pytest tests/nodes/node_sprint_closer_effect -q -k unrecorded_workload_holds
+  - kind: tests
+    description: Run the closer's tests of a complete record and of cut lists.
+    command: uv run pytest tests/nodes/node_sprint_closer_effect -q -k recorded_workloads_pass
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28772-unrecorded-holds
+    description: >-
+      The closer's reader and decision over invented list answers: each unrecorded StatefulSet, Job or second container
+      holds and is named.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k unrecorded_workload_holds
+        cwd: .
+  - id: dod-omn28772-recorded-pass
+    description: >-
+      A complete record of a Deployment, a StatefulSet and a Job runs; each cut list is unread and holds.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_sprint_closer_effect -q -k recorded_workloads_pass
+        cwd: .
+  - id: dod-omn28772-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's reader
+      computes the lines that hold.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_sprint_closer_effect/handlers/handler_running_build_read.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'unrecorded_serving=unrecorded_serving' > /dev/null"
+        cwd: .
+  - id: dod-omn28772-integration-proof
+    description: Run the closer's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28772 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

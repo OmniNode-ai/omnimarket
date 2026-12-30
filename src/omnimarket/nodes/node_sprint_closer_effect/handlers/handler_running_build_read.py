@@ -3,8 +3,9 @@
 """What every expected workload of the runtime serves, read from the cluster and the registry (OMN-26906, AC5).
 
 The cluster is read with list calls only: the pods, deployments and replicasets of the one namespace the settings
-store names. A workload's serving pods are reached by id through Deployment, ReplicaSet and pod, so a pod of an
-earlier ReplicaSet that still runs is among them. Each image is read by the digest the pod reports, through
+store names, and its statefulsets and jobs when the record has a row of that kind. A Deployment's serving pods are
+reached by id through ReplicaSet and pod, so a pod of an earlier ReplicaSet that still runs is among them; a
+StatefulSet's and a Job's pods are reached by their owner's id. Each image is read by the digest the pod reports, through
 ``ProtocolImageLabels``. The set of generations, pod ids and images is read again after the
 labels. A cluster that was not read is ``unread`` on the observation, never an empty set; an unread setting raises
 ``RunningImageSettingUnreadError``.
@@ -44,6 +45,8 @@ from omnimarket.protocols.protocol_image_labels import ProtocolImageLabels
 
 _LOG = logging.getLogger(__name__)
 _KINDS = ("pods", "deployments", "replicasets")
+# Listed only when the record has a row of the kind; an unrecorded one is named from its pods' owners.
+_RECORDED_KINDS = {"StatefulSet": "statefulsets", "Job": "jobs"}
 _REVISION = "deployment.kubernetes.io/revision"
 _ENDED = ("Succeeded", "Failed")
 _UNREADABLE = (
@@ -116,6 +119,7 @@ def _workload(
     ]
     if len(named) != 1:
         return ModelWorkloadRead(
+            kind=expected.kind,
             deployment=expected.deployment,
             containers=expected.containers,
             found=False,
@@ -167,6 +171,69 @@ def _workload(
     )
 
 
+def _owned_workload(
+    expected: ModelExpectedWorkload, listed: Mapping[str, list[dict[str, Any]]]
+) -> ModelWorkloadRead:
+    """The expected StatefulSet or Job as listed, with every pod it owns that has not ended.
+
+    A Job reports no observed generation and its pod template cannot change, so its pods are all current.
+    """
+    named = [
+        item
+        for item in listed[_RECORDED_KINDS[expected.kind]]
+        if item["metadata"]["name"] == expected.deployment
+        and not item["metadata"].get("deletionTimestamp")
+    ]
+    if len(named) != 1:
+        return ModelWorkloadRead(
+            kind=expected.kind,
+            deployment=expected.deployment,
+            containers=expected.containers,
+            found=False,
+        )
+    meta, spec = named[0]["metadata"], named[0].get("spec") or {}
+    status = named[0].get("status") or {}
+    job = expected.kind == "Job"
+    revision = status.get("updateRevision")
+    pods: list[ModelPodRead] = []
+    for pod in listed["pods"]:
+        held = pod.get("status") or {}
+        if not _owned_by(pod, expected.kind, meta["uid"]):
+            continue
+        if held.get("phase") in _ENDED:
+            continue
+        labels = pod["metadata"].get("labels") or {}
+        images = {
+            container["name"]: _image_of(str(container["imageID"]))
+            for container in held.get("containerStatuses") or ()
+            if container["name"] in expected.containers and container.get("imageID")
+        }
+        pods.append(
+            ModelPodRead(
+                pod_id=pod["metadata"]["uid"],
+                current=job
+                or (
+                    bool(revision)
+                    and labels.get("controller-revision-hash") == revision
+                ),
+                images=images,
+            )
+        )
+    generation = _count(meta, "generation")
+    return ModelWorkloadRead(
+        kind=expected.kind,
+        deployment=expected.deployment,
+        containers=expected.containers,
+        found=True,
+        generation_wanted=generation,
+        generation_observed=generation if job else _count(status, "observedGeneration"),
+        copies_wanted=_count(spec, "parallelism" if job else "replicas"),
+        copies_updated=_count(status, "active" if job else "updatedReplicas"),
+        copies_ready=_count(status, "ready" if job else "readyReplicas"),
+        pods=tuple(pods),
+    )
+
+
 def _serves(pod: Mapping[str, Any], repositories: set[str]) -> bool:
     """Whether a pod that has not ended runs an image of one of the repositories."""
     held = pod.get("status") or {}
@@ -182,7 +249,7 @@ def _unrecorded(
     repositories: set[str],
 ) -> tuple[str, ...]:
     """Deployments and pods without an owner that serve one of the repositories and are not in the record."""
-    recorded = {row.deployment for row in expected}
+    recorded = {row.deployment for row in expected if row.kind == "Deployment"}
     serving = [pod for pod in listed["pods"] if _serves(pod, repositories)]
     found: list[str] = []
     for deployment in listed["deployments"]:
@@ -204,20 +271,86 @@ def _unrecorded(
     return tuple(sorted(found))
 
 
+def _workload_of(
+    pod: Mapping[str, Any], listed: Mapping[str, list[dict[str, Any]]]
+) -> tuple[str, str] | None:
+    """The kind and name of the StatefulSet, Job or Deployment a pod belongs to, or None."""
+    for ref in pod["metadata"].get("ownerReferences") or ():
+        if ref.get("kind") in _RECORDED_KINDS:
+            return ref["kind"], ref["name"]
+    for replicaset in listed["replicasets"]:
+        if not _owned_by(pod, "ReplicaSet", replicaset["metadata"]["uid"]):
+            continue
+        for deployment in listed["deployments"]:
+            meta = deployment["metadata"]
+            if _owned_by(replicaset, "Deployment", meta["uid"]):
+                return "Deployment", meta["name"]
+    return None
+
+
+def _unrecorded_serving(
+    listed: Mapping[str, list[dict[str, Any]]],
+    expected: tuple[ModelExpectedWorkload, ...],
+    repositories: set[str],
+) -> set[str]:
+    """One line per serving container that holds the verdict because the record does not name it.
+
+    A second container of a recorded workload, and any container of a StatefulSet or Job that is not recorded. An
+    unrecorded Deployment is named by ``_unrecorded`` only.
+    """
+    recorded: dict[tuple[str, str], tuple[str, ...]] = {
+        (row.kind, row.deployment): row.containers for row in expected
+    }
+    lines: set[str] = set()
+    for pod in listed["pods"]:
+        held = pod.get("status") or {}
+        workload = _workload_of(pod, listed)
+        if held.get("phase") in _ENDED or workload is None:
+            continue
+        containers = recorded.get(workload)
+        if containers is None:
+            if workload[0] not in _RECORDED_KINDS:
+                continue
+            containers = ()
+        # An init container that is still running serves beside the others (a sidecar).
+        running = [
+            status
+            for status in held.get("initContainerStatuses") or ()
+            if "running" in (status.get("state") or {})
+        ]
+        for status in (*(held.get("containerStatuses") or ()), *running):
+            image = _image_of(str(status.get("imageID", "")))
+            if status["name"] in containers or (
+                image.rpartition("@")[0] not in repositories
+            ):
+                continue
+            lines.add(
+                f"{workload[0].lower()} {workload[1]}: container {status['name']} serves "
+                "an image of the runtime's repository and is not in the settings record"
+            )
+    return lines
+
+
 def _serving(
     record: ModelSprintCloserRunningImage, timeout: int
 ) -> tuple[
     tuple[ModelWorkloadRead, ...], tuple[str, ...], dict[str, list[dict[str, Any]]]
 ]:
-    """The expected workloads, the set of their generations, pod ids and images, and the three lists."""
-    listed = {kind: _listed(record, kind, timeout) for kind in _KINDS}
+    """The expected workloads, the set of their generations, pod ids and images, and the lists read."""
+    named = {row.kind for row in record.expected_workloads}
+    kinds = (*_KINDS, *(to for kind, to in _RECORDED_KINDS.items() if kind in named))
+    listed = {kind: _listed(record, kind, timeout) for kind in kinds}
     workloads = tuple(
-        _workload(expected, listed) for expected in record.expected_workloads
+        _workload(expected, listed)
+        if expected.kind == "Deployment"
+        else _owned_workload(expected, listed)
+        for expected in record.expected_workloads
     )
     facts = {
-        f"generation {row.deployment} {row.generation_wanted}" for row in workloads
+        f"generation {row.kind} {row.deployment} {row.generation_wanted}"
+        for row in workloads
     } | {
-        f"pod {row.deployment} {pod.pod_id} {name} {image}"
+        f"pod {row.kind} {row.deployment} {pod.pod_id} {name} {image}"
         for row in workloads
         for pod in row.pods
         for name, image in (pod.images or {"": ""}).items()
@@ -283,11 +416,17 @@ class HandlerRunningBuildRead:
                 for image in pod.images.values()
             )
             images = tuple(_read_image(labels, address, image) for image in run)
-            _, second, _ = _serving(record, timeout)
-            unrecorded = _unrecorded(
-                listed,
-                record.expected_workloads,
-                {image.rpartition("@")[0] for image in run if "@" in image},
+            _, second, listed_again = _serving(record, timeout)
+            repositories = {image.rpartition("@")[0] for image in run if "@" in image}
+            unrecorded = _unrecorded(listed, record.expected_workloads, repositories)
+            # Both readings, so that a pod that appears between them is named.
+            unrecorded_serving = tuple(
+                sorted(
+                    _unrecorded_serving(listed, record.expected_workloads, repositories)
+                    | _unrecorded_serving(
+                        listed_again, record.expected_workloads, repositories
+                    )
+                )
             )
         except _UNREADABLE as exc:
             return ModelRunningBuildObservation(
@@ -300,6 +439,7 @@ class HandlerRunningBuildRead:
             )
         return ModelRunningBuildObservation(
             unrecorded=unrecorded,
+            unrecorded_serving=unrecorded_serving,
             workloads=workloads,
             images=images,
             first_read=first,

@@ -23,10 +23,11 @@ class ModelPodRead(BaseModel):
 
 
 class ModelWorkloadRead(BaseModel):
-    """One expected workload as the cluster listed it."""
+    """One expected workload as the cluster listed it; ``deployment`` is its name whatever its kind."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    kind: str = "Deployment"
     deployment: str
     containers: tuple[str, ...]
     found: bool
@@ -60,6 +61,8 @@ class ModelRunningBuildObservation(BaseModel):
     second_read: tuple[str, ...] = ()
     # Serving the same repository and not in the settings record; named for the reader, it changes no verdict.
     unrecorded: tuple[str, ...] = ()
+    # A second container of a recorded workload, or a container of an unrecorded StatefulSet or Job; each holds.
+    unrecorded_serving: tuple[str, ...] = ()
     # The labels the receipts of the running build are made from: those of one image the pods run.
     labels: dict[str, str] | None = None
 
