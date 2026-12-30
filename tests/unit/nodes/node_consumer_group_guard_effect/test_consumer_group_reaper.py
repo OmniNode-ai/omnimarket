@@ -324,6 +324,7 @@ def test_the_tick_reaps_and_reports_in_the_census(
     monkeypatch.setattr(reaper_module, "resolve_broker", lambda _l: ("b", "local", {}))
     monkeypatch.setattr(guard, "resolve_broker", lambda _l: ("b", "local", {}))
     monkeypatch.setattr(guard, "read_group_states", lambda _c: {"EMPTY": 1})
+    monkeypatch.setattr(guard, "list_group_states", lambda _c: {})
     tick = ["--bus-lane", "dev", "--state-dir", str(tmp_path / "state")]
     assert main(tick) == 0
     clock[0] = 600
