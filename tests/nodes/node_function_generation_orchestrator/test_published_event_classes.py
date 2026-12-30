@@ -36,6 +36,9 @@ from pydantic import BaseModel
 from omnimarket.models.delegation.wire.model_delegation_request import (
     ModelDelegationRequest,
 )
+from omnimarket.models.delegation.wire.model_token_limits import (
+    DELEGATION_DEFAULT_MAX_TOKENS,
+)
 from omnimarket.models.function_generation import (
     OPEN_RUNS_KEY,
     ModelGenerationAnswered,
@@ -464,7 +467,12 @@ async def test_the_orchestrator_events_reach_their_topics_with_every_field(
 
     for shared, source in emitted.items():
         (published,) = bus.take(_topic(_ORCHESTRATOR, shared))
-        assert published.model_dump(mode="json") == source.model_dump(mode="json")
+        sent = source.model_dump(mode="json")
+        if shared is ModelDelegationRequest:
+            # Generation names no output limit, so the default is left off (OMN-18925).
+            unsent_cap = sent.pop("max_tokens")
+            assert unsent_cap == DELEGATION_DEFAULT_MAX_TOKENS
+        assert published.model_dump(mode="json") == sent
         (event,) = [e for e in returned if isinstance(e, shared)]
         if shared is ModelGenerationEnded:
             continue  # the terminal event keeps the shared class
