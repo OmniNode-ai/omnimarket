@@ -38,6 +38,9 @@ from omnimarket.handlers.routing.byok_model_listing import (
     ModelByokModelListing,
     list_byok_models,
 )
+from omnimarket.handlers.routing.byok_provider_backends import (
+    resolve_byok_provider_backend,
+)
 from omnimarket.models.model_catalog_entry import (
     CapabilityState,
     Deployment,
@@ -397,6 +400,24 @@ def list_and_remember_models(
     return listing
 
 
+def _part(metadata: Mapping[str, Any] | None, field: str) -> Mapping[str, Any]:
+    """The object a models.dev entry states under ``field``, or an empty one."""
+    part = metadata.get(field) if metadata else None
+    return part if isinstance(part, dict) else {}
+
+
+def _models_dev_cost(
+    provider: str, metadata: Mapping[str, Any] | None
+) -> Mapping[str, Any]:
+    """What a models.dev entry states as cost. Its zeros are left out when the provider's
+    row says that they mean "not known" (OMN-26688 AC17)."""
+    cost = _part(metadata, "cost")
+    row = resolve_byok_provider_backend(provider)
+    if row and row.models_dev_zero_is_unknown:
+        return {field: stated for field, stated in cost.items() if stated}
+    return cost
+
+
 def models_dev_price_with_read_time(
     provider: str, model_id: str
 ) -> tuple[tuple[Decimal, Decimal], str | None] | None:
@@ -408,16 +429,13 @@ def models_dev_price_with_read_time(
     ``fetched_at`` of the same index the price came from. ``provider`` is the ONEX provider id,
     mapped to models.dev's through ``provider_ids``. None when the provider has
     no models.dev id, models.dev does not list the model, or the entry states
-    no input or output price.
+    no input or output price, or a zero that means "not known".
     """
     md_provider = models_dev_provider_id(provider)
     if not md_provider:
         return None
     index = pricing_models_dev_index()
-    metadata = index.models.get((str(md_provider), model_id))
-    cost = metadata.get("cost") if metadata else None
-    if not isinstance(cost, dict):
-        return None
+    cost = _models_dev_cost(provider, index.models.get((md_provider, model_id)))
     price_in, price_out = _decimal(cost.get("input")), _decimal(cost.get("output"))
     if price_in is None or price_out is None:
         return None
@@ -449,18 +467,12 @@ def _capabilities(
                 if isinstance(value, bool):
                     state = "yes" if value else "no"
             elif "input" in spec:
-                modalities = metadata.get("modalities")
-                inputs = (
-                    modalities.get("input") if isinstance(modalities, dict) else None
-                )
+                inputs = _part(metadata, "modalities").get("input")
                 if isinstance(inputs, list):
                     state = "yes" if str(spec["input"]) in inputs else "no"
             elif "cost" in spec and deployment == "cloud":
-                cost = metadata.get("cost")
-                if (
-                    isinstance(cost, dict)
-                    and _decimal(cost.get(str(spec["cost"]))) is not None
-                ):
+                cost = _part(metadata, "cost")
+                if _decimal(cost.get(str(spec["cost"]))) is not None:
                     state = "yes"
         found[label] = state
     return found
@@ -490,10 +502,8 @@ def catalog_entry(
     """
     md_provider = models_dev_provider_id(provider)
     metadata = index.models.get((md_provider, model_id)) if md_provider else None
-    limit = metadata.get("limit") if metadata else None
-    limit = limit if isinstance(limit, dict) else {}
-    cost = metadata.get("cost") if metadata and deployment == "cloud" else None
-    cost = cost if isinstance(cost, dict) else {}
+    limit = _part(metadata, "limit")
+    cost = _models_dev_cost(provider, metadata) if deployment == "cloud" else {}
     sources: dict[str, str] = {"model": provider_label}
 
     def prefer[T](field: str, stated: T | None, supplemental: T | None) -> T | None:
