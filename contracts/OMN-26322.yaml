@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-26322
+title: "A canonical clone refused for local work gets an owner dispatch, also when its alarm post is suppressed"
+summary: >-
+  The alarm delivery contract lists clone_local_work_refused among the conditions the alarm owner responder answers,
+  once per redispatch window. The owner row is written once the refusal is older than the declared hours, on any
+  alarm tick whatever became of the post. The clone sync is unchanged.
+delivers: [AC9]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26322-clone-owner
+    statement: A canonical clone refused for local work past the declared hours has one owner dispatch per window.
+    acceptance:
+      - id: AC9
+        statement: 'AC9: isolated: a canonical clone refused for local work past the declared hours gets one owner dispatch and no second one inside the redispatch window, also when the alarm post is suppressed -- falsifier: uv run pytest tests/nodes/node_lab_alarm_deliver_effect -q -k clone_owner fails at the merge base and passes on the change'
+evidence_requirements:
+  - kind: tests
+    description: Run the clone owner tests.
+    command: uv run pytest tests/nodes/node_lab_alarm_deliver_effect -q -k clone_owner
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26322-clone-owner
+    description: One owner row past the declared hours, none again inside the window, on suppressed ticks too.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_alarm_deliver_effect -q -k clone_owner
+        cwd: .
+  - id: dod-omn26322-clone-owner-deploy-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head's contract
+      lists the condition for the responder.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_alarm_deliver_effect/contract.yaml?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'once_per_window: \\[clone_local_work_refused\\]' > /dev/null"
+        cwd: .
+  - id: dod-omn26322-clone-owner-integration-proof
+    description: Run the clone owner tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26322 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect -q --no-cov -n 0 -p no:randomly -k clone_owner'
+        cwd: .
