@@ -30,7 +30,6 @@ import hashlib
 import json
 import os
 import shutil
-import signal
 import stat
 import subprocess
 import time
@@ -535,17 +534,19 @@ class LocalShellLabWorkExecutor:
                             f"on {host_name}: {fetched.stderr.strip()[:500]}"
                         ),
                     )
-            added = self._git(
-                "-C",
-                str(bare),
-                "worktree",
-                "add",
-                "--detach",
-                "-q",
-                str(tree),
-                request.commit_sha,
-                env=env,
-            )
+            # Git fails an add while another unit writes this cache's worktrees.
+            with self._cache_setup_lock(bare):
+                added = self._git(
+                    "-C",
+                    str(bare),
+                    "worktree",
+                    "add",
+                    "--detach",
+                    "-q",
+                    str(tree),
+                    request.commit_sha,
+                    env=env,
+                )
             if added.returncode != 0:
                 return receipt(
                     EnumLabWorkUnitStatus.INFRA_ERROR,
@@ -619,8 +620,9 @@ class LocalShellLabWorkExecutor:
                     except subprocess.TimeoutExpired:
                         ended_over_budget = over_budget()
                         if ended_over_budget or time.monotonic() >= deadline:
-                            os.killpg(process.pid, signal.SIGKILL)
-                            process.wait()
+                            HandlerLabWorkUnitEffect.stop_unit(
+                                process, request.work_unit_id
+                            )
                             if not ended_over_budget:
                                 return receipt(
                                     EnumLabWorkUnitStatus.TIMED_OUT,
@@ -649,11 +651,9 @@ class LocalShellLabWorkExecutor:
             if tmp_dir.exists():
                 self._remove_tree(tmp_dir)
             if tree.exists():
-                self._git(
-                    "-C", str(bare), "worktree", "remove", "--force", str(tree), env=env
-                )
                 shutil.rmtree(tree, ignore_errors=True)
-                self._git("-C", str(bare), "worktree", "prune", env=env)
+                with self._cache_setup_lock(bare):
+                    self._git("-C", str(bare), "worktree", "prune", env=env)
 
 
 __all__ = ["LocalShellLabWorkExecutor", "ProtocolLabWorkRunner"]

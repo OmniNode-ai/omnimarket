@@ -5,6 +5,8 @@ summary: node_ci_rerun_effect gains a rerun_run mode that re-runs the whole work
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC4
 requirements:
 - id: req-omn27739-whole-run-rerun
   statement: A run that is completed while one of its jobs still reads in_progress, or that failed, is re-run whole by the effect node; any other run is refused before a write.
@@ -15,6 +17,8 @@ requirements:
     statement: 'AC2: a test shows the whole-run mode refuses a run that is still in progress or completed with every job completed and no failure -- falsifier: uv run pytest tests/test_ci_rerun_effect.py -k refuses'
   - id: AC3
     statement: 'AC3: integrated: the running dev lane node re-runs run 49938409999 and then CI Summary run 49937446311, and read-back shows repo-evidence / verify completed on omnimarket#8041 -- falsifier: onex scm pr-checks OmniNode-ai/omnimarket#8041, read back after the re-run'
+  - id: AC4
+    statement: 'AC4: isolated: a job stamped with an older or newer attempt than the run does not cause a new run of a completed green run -- falsifier: uv run pytest tests/test_ci_rerun_effect.py -k same_attempt_ghost'
 evidence_requirements:
 - kind: tests
   description: The node_ci_rerun_effect tests, the whole-run cases included.
@@ -24,6 +28,15 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn27739-ac4-same-attempt
+  description: A completed green run is re-run only for a job of the run's own current attempt; a job stamped with another attempt, or with none, starts no new run.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_ci_rerun_effect.py -q --no-cov -k same_attempt_ghost
+    cwd: .
 - id: dod-omn27739-ac1-ac3
   description: The whole-run cases of the node_ci_rerun_effect tests pass; each fails on the base revision, which has no rerun_run mode. The live read of omnimarket#8041 checks after the branch re-run is recorded in the pull request comment that names the head.
   source: manual

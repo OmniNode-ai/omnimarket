@@ -30,6 +30,7 @@ from collections.abc import Iterator
 from datetime import timedelta
 from typing import Protocol
 
+from pydantic import ValidationError
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, TimeoutType
@@ -49,6 +50,7 @@ with workflow.unsafe.imports_passed_through():
         readings_owed_publication_error,
     )
     from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+        ACCEPT_RECORDED_OWNERS,
         EnumCloserAction,
         EnumCloserVerdict,
         ModelSprintCloserPlan,
@@ -75,6 +77,10 @@ TICKET_SLOTS_PATCH = "sprint-closer-ticket-slots"
 # The server's name for a start-to-close time-out in a retry policy: a heartbeat time-out stays retried.
 READ_PAST_ITS_LIMIT = "TemporalTimeout:StartToClose"
 RUN_FAILED_TYPE = "SprintCloserRunFailed"
+# The stored or given plan was refused: nothing was listed.
+PLAN_REFUSED_TYPE = "SprintCloserPlanRefused"
+# A run recorded before a plan could be refused replays past the refusal; see the workflow's first step.
+PLAN_REFUSAL_PATCH = "sprint-closer-plan-refusal"
 LIMITS_UNREAD_TYPE = "SprintCloserLimitsUnread"
 SEEN_RUNNING_SIGNAL = "seen_running"
 TASK_QUEUE_DEFAULT = "onex-sprint-closer"
@@ -188,7 +194,21 @@ class SprintCloserWorkflow:
 
     @workflow.run
     async def run(self, plan_json: str) -> str:
-        plan = ModelSprintCloserPlan.model_validate_json(plan_json)
+        try:
+            plan = ModelSprintCloserPlan.model_validate_json(plan_json)
+        except ValidationError as exc:
+            # Any other error here is retried as a workflow task, so a schedule's stored plan would never say why.
+            if workflow.patched(PLAN_REFUSAL_PATCH):
+                raise ApplicationError(
+                    f"sprint closer plan refused: {exc}",
+                    type=PLAN_REFUSED_TYPE,
+                    non_retryable=True,
+                ) from None
+            # An open run from before the refusal: failing it here would not match its history and would leave it
+            # stuck, holding back later scheduled starts. It replays; its remaining activities refuse the plan.
+            plan = ModelSprintCloserPlan.model_validate_json(
+                plan_json, context={ACCEPT_RECORDED_OWNERS: True}
+            )
         retry = RetryPolicy(
             maximum_attempts=plan.activity_max_attempts,
             initial_interval=timedelta(seconds=plan.retry_initial_seconds),

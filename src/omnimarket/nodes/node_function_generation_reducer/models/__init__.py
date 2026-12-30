@@ -4,12 +4,14 @@
 
 from omnimarket.nodes.node_function_generation_reducer.models.model_published_events import (
     GenerationCheckDue,
+    GenerationEarlierRunDue,
     GenerationPageDue,
     GenerationStateReduced,
 )
 
 __all__ = [
     "GenerationCheckDue",
+    "GenerationEarlierRunDue",
     "GenerationPageDue",
     "GenerationStateReduced",
 ]

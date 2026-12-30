@@ -13,6 +13,7 @@ import json
 from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid5
 
 from omnibase_core.models.delegation.wire.model_delegation_completed import (
@@ -68,6 +69,7 @@ class EnumGenerationLevel(StrEnum):
 
 class EnumRunOutcome(StrEnum):
     TESTS_PASSED = "tests_passed"
+    UNFINISHED = "unfinished"
     STUCK = "stuck"
     UNASSIGNED = "unassigned"
     UNSERVED = "unserved"
@@ -78,6 +80,8 @@ class EnumRunPhase(StrEnum):
     """Where a stored run stands; written out, and checked before anything is sent."""
 
     CHECKING = "checking"
+    READING = "reading_earlier_run"
+    VALIDATING = "validating_carried_bodies"
     BUILDING = "building"
     CLOSED = "closed"
 
@@ -104,6 +108,8 @@ class ModelGenerationRunRequest(BaseModel):
     correlation_id: UUID
     emitted_at: datetime
     contract: ModelGenerationContract
+    continues_run_id: UUID | None = None
+    token_budget: int | None = Field(default=None, ge=0, strict=True)
     frame_source: str = Field(
         default="",
         description="The committed frame whose sha256 the contract pins.",
@@ -162,6 +168,10 @@ class ModelTestRunRequest(BaseModel):
         default="",
         description="The joined present code, for tests sent down from a higher level.",
     )
+    type_modules: tuple[str, ...] = Field(
+        default=(),
+        description="Defining modules to pin even before a body needs their names.",
+    )
     type_sources: tuple[str, ...] = Field(
         default=(),
         description="The sources the strict type check reads; with them check_ids holds it once.",
@@ -189,7 +199,18 @@ class ModelTypeIdentity(BaseModel):
     )
 
 
-class ModelTestRunCompleted(BaseModel):
+class ModelGenerationRunKeyed(BaseModel):
+    """A message of one run, keyed to that run's row. Each subclass declares ``run_id``."""
+
+    if TYPE_CHECKING:
+        run_id: UUID
+
+    @property
+    def job_key(self) -> str:
+        return job_key_of(self.run_id)
+
+
+class ModelTestRunCompleted(ModelGenerationRunKeyed):
     """The runner's verdict; ``unrun`` says the tests never ran."""
 
     model_config = _FROZEN
@@ -203,10 +224,6 @@ class ModelTestRunCompleted(BaseModel):
         default="",
         description="The digest of the request the runner executed, computed by the runner.",
     )
-
-    @property
-    def job_key(self) -> str:
-        return job_key_of(self.run_id)
 
 
 class ModelGenerationTaskRequested(BaseModel):
@@ -246,6 +263,14 @@ class ModelGenerationEnded(BaseModel):
     run_id: UUID
     contract_hash: str
     outcome: EnumRunOutcome
+    continues_run_id: UUID | None = None
+    token_budget: int | None = Field(default=None, ge=0, strict=True)
+    kept_functions: tuple[str, ...] = ()
+    ready_functions: tuple[str, ...] = ()
+    total_tokens_in: int = 0
+    total_tokens_out: int = 0
+    calls_without_usage: int = 0
+    tokens_at_least: bool = False
     level: EnumGenerationLevel | None = None
     item: str = ""
     function: str = ""
@@ -262,6 +287,7 @@ class ModelGenerationEnded(BaseModel):
     tries: int = Field(default=0, description="Model answers received in the run.")
     tokens_in: int = 0
     tokens_out: int = 0
+    added_imports: tuple[str, ...] = ()
     whole_attempt: EnumWholeAttempt = EnumWholeAttempt.NOT_USED
 
 
@@ -348,6 +374,9 @@ class ModelPendingCall(BaseModel):
     baseline: bool = False
     version: int = Field(default=0, description="Which wrong version a confirm ran.")
     imports: bool = False
+    import_retried: bool = False
+    earlier_run_id: UUID | None = None
+    carried: bool = False
     frame: bool = Field(
         default=False, description="The run also carries the type check of the frame."
     )
@@ -397,6 +426,12 @@ class ModelGenerationState(BaseModel):
         default="",
         description="The digest of the last assembled source that passed the type check at workflow level.",
     )
+    continues_run_id: UUID | None = None
+    token_budget: int | None = Field(default=None, ge=0, strict=True)
+    prior_tokens_in: int = Field(default=0, ge=0)
+    prior_tokens_out: int = Field(default=0, ge=0)
+    calls_without_usage: int = Field(default=0, ge=0)
+    kept_functions: frozenset[str] = frozenset()
     state_version: int | None = None
     phase: EnumRunPhase | None = None
     run_id: UUID
@@ -408,6 +443,7 @@ class ModelGenerationState(BaseModel):
     limits: ModelFunctionGenerationRunLimits
     part_index: int = 0
     sent: int = 0
+    defining_modules: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     records: tuple[str, ...] = Field(
         default=(), description="The fields of each record, read from its type."
     )
@@ -438,6 +474,7 @@ class ModelGenerationState(BaseModel):
     tries: int = 0
     tokens_in: int = 0
     tokens_out: int = 0
+    added_imports: tuple[str, ...] = ()
     whole_attempt: EnumWholeAttempt = EnumWholeAttempt.NOT_USED
     whole_gate: str = ""
     whole_bodies: dict[str, str] = Field(default_factory=dict)
@@ -508,7 +545,7 @@ class ModelGenerationTick(ModelRuntimeTick):
         return OPEN_RUNS_KEY
 
 
-class ModelGenerationCheckDue(BaseModel):
+class ModelGenerationCheckDue(ModelGenerationRunKeyed):
     """Event: a tick's time, for one open run."""
 
     model_config = _FROZEN
@@ -516,12 +553,8 @@ class ModelGenerationCheckDue(BaseModel):
     run_id: UUID
     now: datetime
 
-    @property
-    def job_key(self) -> str:
-        return job_key_of(self.run_id)
 
-
-class ModelGenerationCallSent(BaseModel):
+class ModelGenerationCallSent(ModelGenerationRunKeyed):
     """Event: a call of a run was handed out, at the time it left."""
 
     model_config = _FROZEN
@@ -530,9 +563,27 @@ class ModelGenerationCallSent(BaseModel):
     call_id: UUID
     sent_at: datetime
 
-    @property
-    def job_key(self) -> str:
-        return job_key_of(self.run_id)
+
+class ModelGenerationEarlierRunDue(BaseModel):
+    """Request the named pass by its own key, on behalf of a different run."""
+
+    model_config = _FROZEN
+
+    correlation_id: UUID
+    run_id: UUID
+    earlier_run_id: UUID
+
+
+class ModelGenerationEarlierRunFound(ModelGenerationRunKeyed):
+    """Snapshot of the previous pass, routed only to the new run."""
+
+    model_config = _FROZEN
+
+    correlation_id: UUID
+    run_id: UUID
+    earlier_run_id: UUID
+    run: ModelGenerationState | None = None
+    unread: str = ""
 
 
 class ModelGenerationReplyArrived(BaseModel):
@@ -547,11 +598,15 @@ class ModelGenerationReplyArrived(BaseModel):
     answered: ModelGenerationAnswered | None = None
     unanswered: ModelGenerationUnanswered | None = None
     tested: ModelTestRunCompleted | None = None
+    earlier: ModelGenerationEarlierRunFound | None = None
 
     @model_validator(mode="after")
     def _one_reply(self) -> ModelGenerationReplyArrived:
         if (
-            sum(r is not None for r in (self.answered, self.unanswered, self.tested))
+            sum(
+                r is not None
+                for r in (self.answered, self.unanswered, self.tested, self.earlier)
+            )
             != 1
         ):
             raise ValueError("exactly one reply arrives")
@@ -560,8 +615,13 @@ class ModelGenerationReplyArrived(BaseModel):
     @property
     def reply(
         self,
-    ) -> ModelGenerationAnswered | ModelGenerationUnanswered | ModelTestRunCompleted:
-        reply = self.answered or self.unanswered or self.tested
+    ) -> (
+        ModelGenerationAnswered
+        | ModelGenerationUnanswered
+        | ModelTestRunCompleted
+        | ModelGenerationEarlierRunFound
+    ):
+        reply = self.answered or self.unanswered or self.tested or self.earlier
         assert reply is not None
         return reply
 
@@ -606,6 +666,7 @@ class ModelGenerationReduceInput(BaseModel):
     message: (
         ModelGenerationRunRequest
         | ModelDelegationResult
+        | ModelGenerationEarlierRunFound
         | ModelTestRunCompleted
         | ModelRuntimeTick
         | ModelGenerationCheckDue
@@ -628,7 +689,8 @@ class ModelGenerationReduceOutput(BaseModel):
 
     state: ModelGenerationState | None
     emissions: tuple[
-        ModelDelegationRequest
+        ModelGenerationEarlierRunDue
+        | ModelDelegationRequest
         | ModelTestRunRequest
         | ModelGenerationTaskRequested
         | ModelGenerationVerdict
@@ -700,6 +762,8 @@ __all__ = [
     "ModelGenerationAnswered",
     "ModelGenerationCallSent",
     "ModelGenerationCheckDue",
+    "ModelGenerationEarlierRunDue",
+    "ModelGenerationEarlierRunFound",
     "ModelGenerationEnded",
     "ModelGenerationOpenRunsFound",
     "ModelGenerationPageDue",

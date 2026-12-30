@@ -462,6 +462,7 @@ def test_ticket_list_unread_by_a_live_run_by_hand_sends_no_owed_list(
     sources = _sources(tmp_path, _stored_age())
     sources.readings_owed_publisher = sent.append
     monkeypatch.setattr(runtime_sprint_closer, "live_sources", lambda _home: sources)
+    monkeypatch.setenv("ONEX_SPRINT_OWNER_ASSIGNEES", "Owner")
     rc = runtime_sprint_closer.main(
         ["run-once", "--live", "--omni-home", str(tmp_path)]
     )

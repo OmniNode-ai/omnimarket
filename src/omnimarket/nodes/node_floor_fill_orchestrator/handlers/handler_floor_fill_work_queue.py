@@ -15,8 +15,7 @@ and can look for its lane first. ``release`` puts a line back (after a delay, wi
 its reason, and a held line is stored with why it is held and when the hold ends: it is not placeable until that time or
 ``activate``.
 
-A work item whose document carries ``priority: P0`` on a line of its own is pending before every item that does not;
-load order holds within each of the two.
+A whole priority line ranks work numerically, P0 first and unranked work last. Each rank keeps load order.
 """
 
 from __future__ import annotations
@@ -30,6 +29,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_pending import (
+    ModelFloorFillPending,
+    ModelFloorFillPendingRequest,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateBulkReader,
     ProtocolFloorStateStore,
@@ -51,8 +54,10 @@ _MAX_ATTEMPTS = 50
 # The paragraph the lane queue appends to a line's brief when its lane ended; the digest ignores it.
 END_MARK = "Previous end of this lane"
 _ENDED_PREFIX = "ended-"
-# The declared P0 mark: a whole line of the work's document.
-_P0_MARK = re.compile(r"^[ \t]*priority:[ \t]*P0[ \t]*$", re.MULTILINE | re.IGNORECASE)
+# The declared rank occupies a whole line of the work document.
+_PRIORITY = re.compile(
+    r"^[ \t]*priority:[ \t]*P(0|[1-9][0-9]*)[ \t]*$", re.MULTILINE | re.IGNORECASE
+)
 
 
 class NotBeforeError(ValueError):
@@ -170,22 +175,43 @@ class HandlerFloorFillWorkQueue:
     def pending(
         self, rows: Mapping[str, Mapping[str, Any]] | None = None
     ) -> tuple[str, ...]:
-        """The queued keys that are neither placed, refused nor still held: the P0 ones first, each group in queue order.
+        """Open keys in rank order, oldest first within a rank, using an existing row snapshot when supplied."""
+        return tuple(self.pending_ranks(rows))
 
-        ``rows`` is a reading the caller already took with ``rows()``: the live store answers one key at a time, so a
-        caller that asks several questions of one moment reads once.
-        """
+    def pending_ranks(
+        self, rows: Mapping[str, Mapping[str, Any]] | None = None
+    ) -> dict[str, int | None]:
+        """Read the open documents once. The index still records the original age of a reopened key."""
         read = self.rows() if rows is None else rows
-        waiting = [item for item, row in read.items() if not self._is_closed(row)]
-        return tuple(sorted(waiting, key=lambda item: not self.is_p0(item)))
+        waiting = tuple(item for item, row in read.items() if not self._is_closed(row))
+        return self.handle(ModelFloorFillPendingRequest(items=waiting)).ranks
+
+    def handle(self, request: ModelFloorFillPendingRequest) -> ModelFloorFillPending:
+        """Rank one snapshot in a single bulk read, keeping queue order for ties."""
+        documents = self._payloads(DOCUMENT_PREFIX, request.items)
+        ranks = {
+            item: self._rank(json.loads(documents[item])) if item in documents else None
+            for item in request.items
+        }
+        return ModelFloorFillPending(
+            ranks=dict(
+                sorted(ranks.items(), key=lambda pair: (pair[1] is None, pair[1]))
+            )
+        )
+
+    @staticmethod
+    def _rank(document: str) -> int | None:
+        """Ignore quoted history, including priority lines from a previous ending."""
+        base = (
+            document.replace("\\n", "\n")
+            .replace("\t", "\n")
+            .partition("\n\n" + END_MARK)[0]
+        )
+        return min((int(rank) for rank in _PRIORITY.findall(base)), default=None)
 
     def is_p0(self, item: str) -> bool:
-        """Whether the item's document declares the P0 mark.
-
-        A lane line writes its line breaks as a literal ``\\n`` between tab cells. The paragraph the queue appends when a
-        lane ends quotes that lane's own words, so it never marks a line."""
-        base = (self.document(item) or "").replace("\\n", "\n").replace("\t", "\n")
-        return bool(_P0_MARK.search(base.partition("\n\n" + END_MARK)[0]))
+        """Whether the item's document declares the P0 mark."""
+        return self._rank(self.document(item) or "") == 0
 
     def document(self, item: str) -> str | None:
         """The item's work, or None when it carries none."""
@@ -384,10 +410,12 @@ class HandlerFloorFillWorkQueue:
         *,
         delay_seconds: int = 0,
         counted: bool = True,
+        unstarted_only: bool = False,
     ) -> bool:
         """Put ``item`` back on the queue with its reason, placeable after the delay; ``counted`` adds an attempt."""
         row, version = self._mine(item, placer)
-        if row is None:
+        # A replan may give back a reservation only while the same lease is still unstarted.
+        if row is None or (unstarted_only and row.get("started_at")):
             return False
         not_before = self._now() + timedelta(seconds=delay_seconds)
         kept = {k: v for k, v in _carried(row).items() if k != "started_at"}
