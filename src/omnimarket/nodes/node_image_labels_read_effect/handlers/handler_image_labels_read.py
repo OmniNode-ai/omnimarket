@@ -20,6 +20,9 @@ from omnimarket.handlers.lab_dev_build_decision import LabDevBuildError
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
 )
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_process_overlay_store,
+)
 from omnimarket.models.image_labels.model_image_labels import (
     ModelImageLabelsReadRequest,
     ModelImageLabelsReadSettings,
@@ -104,10 +107,22 @@ def _labels_behind(
 
 
 def _stored_timeout() -> int:
-    """The stored time one registry answer is waited for; raises LabDevBuildError that names the key."""
+    """The stored time one registry answer is waited for; raises LabDevBuildError that names the key.
+
+    Read now, from the store ``read_running_image_settings`` reads: the declared one, else the lane's settings topic
+    through a reader of its own (OMN-28663).
+    """
     try:
-        settings = load_store_setting(NODE_NAME, ModelImageLabelsReadSettings)
-    except ValueError as error:
+        store, _inputs = resolve_process_overlay_store(own_reader=True)
+        if store is None:
+            raise LookupError("no settings store is declared")
+        settings = load_store_setting(
+            NODE_NAME,
+            ModelImageLabelsReadSettings,
+            store=store,
+            missing_message="the settings store holds no record",
+        )
+    except Exception as error:  # every failure is one answer: not read
         raise LabDevBuildError(
             f"registry_call_timeout_seconds not read: {error}"
         ) from error

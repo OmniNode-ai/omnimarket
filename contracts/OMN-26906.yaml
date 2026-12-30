@@ -312,3 +312,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_image_labels_read_effect -q
     cwd: .
+- id: dod-omn26906-running-build-without-declared-store
+  description: A closer process that declares no settings store reads the running-image record and the image labels node's time limit from the settings topic, fresh at each observation; a missing, malformed or unanswered time limit leaves the image unread with no registry call, and a declared store is never replaced by the topic.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_running_image_without_declared_store_omn28663.py -q
+    cwd: .
