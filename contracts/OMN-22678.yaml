@@ -6,7 +6,8 @@ title: "The lane queue refuses a new name for work it already holds"
 summary: >-
   queue-load refuses a line whose ticket, change and brief are held by a line under another name that is waiting, leased
   or running, or that ended done on the same head, which any end row of that send may name; before the line has ended
-  the head is not read. Lines of other verbs and backfills that store lines are not changed.
+  the head is not read. A read-only line the planning pass closed unfinished holds nothing. Lines of other verbs and
+  backfills that store lines are not changed.
   Only AC5 is delivered, and only its lane queue half that this repository holds; the file its falsifier names lives in
   the plugin repository.
 delivers: [AC5]
@@ -31,7 +32,8 @@ dod_evidence:
   - id: dod-omn22678-one-entry
     description: >-
       A renamed copy of a held line is refused at queue load, other work under a new name is stored, and a line whose
-      change merged leaves the queue.
+      change merged leaves the queue. This proves AC5 for the lane queue in this repository only; the file that the
+      AC5 falsifier names belongs to the plugin repository and is not run by this check.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC5]

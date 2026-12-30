@@ -14,9 +14,13 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
+from omnimarket.models.work_ledger_query.model_work_ledger_query import (
+    ModelWorkLedgerQueryRequest,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
@@ -25,6 +29,10 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect import (
     runtime_lane_queue_fill as fill,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
+    HandlerQueuePlaces,
 )
 
 FIRST = "q-rd9691-2250"
@@ -60,6 +68,33 @@ def _copy(name: str = COPY, **said: Any) -> str:
     return _line(name, read_at="2026-12-30T07:16:00Z", **said)
 
 
+#: The ledger read command of the tests. It answers as the query node did when measured on 2026-12-30: ``lines_only``
+#: with no ``page_size`` is refused, a plain rows read answers ``rows`` with no lines, and ``since`` narrows both.
+READER = """
+import json, sys
+from pathlib import Path
+here = Path(sys.argv[1])
+asked = json.loads(sys.stdin.read())
+(here / "asked.json").write_text(json.dumps(asked))
+said = here / "answer.txt"
+if said.exists():
+    code, _, text = said.read_text().partition(chr(10))
+    sys.stdout.write(text)
+    sys.exit(int(code))
+if asked.get("lines_only") and not asked.get("page_size"):
+    sys.exit(1)
+rows = [
+    r
+    for r in json.loads((here / "ledger-rows.json").read_text())
+    if asked["term"] in r and r.split(" | ")[0] >= asked["since"]
+]
+lines = asked.get("lines_only")
+print(json.dumps({"status": "ok", "truncated": False,
+    "lines": rows if lines else [],
+    "rows": [] if lines else [{"raw_row": r} for r in rows]}))
+"""
+
+
 class Lab:
     """One store, one watcher state and one ledger read command, all scratch."""
 
@@ -71,16 +106,9 @@ class Lab:
         self.rows.write_text("[]", encoding="utf-8")
         self.head(HEAD)
         reader = root / "ledger-read.py"
-        reader.write_text(
-            "import json, sys\n"
-            "term = json.loads(sys.stdin.read())['term']\n"
-            f"rows = json.loads(open({str(self.rows)!r}).read())\n"
-            "print(json.dumps({'status': 'ok', 'truncated': False,"
-            " 'lines': [r for r in rows if term in r]}))\n",
-            encoding="utf-8",
-        )
+        reader.write_text(READER, encoding="utf-8")
         self.environ = {
-            "ONEX_LEDGER_BUS_READ_COMMAND": f"{sys.executable} {reader}",
+            "ONEX_LEDGER_BUS_READ_COMMAND": f"{sys.executable} {reader} {root}",
             "ONEX_PR_WATCHER_STATE": str(self.watcher),
         }
 
@@ -348,3 +376,84 @@ def test_the_handler_reads_the_queue_states_the_queue_writes() -> None:
 
     for name in ("END_MARK", "STATE_DONE", "STATE_LEASED", "STATE_REFUSED"):
         assert getattr(refusals, name) == getattr(queue, name), name
+
+
+def _closed_by_the_pass(lab: Lab, outcome: str) -> None:
+    """The planning pass a minute after ``FIRST`` ended ``outcome``: its end row is older than the row the pass writes."""
+    later = datetime.now(UTC) + timedelta(seconds=60)
+    queue = HandlerFloorFillWorkQueue(
+        store=lab.store, now=lambda: later, lease_ttl_seconds=600
+    )
+    lane_queue.plan_tick(
+        queue,
+        placer="pass-1",
+        room=5,
+        claimed={FIRST},
+        now=later,
+        bounds=lane_queue.ModelLaneQueueBounds(
+            shortfall_percent=25,
+            max_parallel=2,
+            max_attempts=4,
+            max_stop_answers_in_a_row=3,
+            pool_host="lab",
+            settle_seconds=900,
+            claim_grace_seconds=900,
+            claim_lookback_seconds=10800,
+            max_restarts=1,
+        ),
+        crashed={FIRST: datetime.now(UTC) + timedelta(seconds=2)},
+        why={FIRST: f"ended-{outcome}"},
+        places=HandlerQueuePlaces(),
+    )
+    row = queue.row(FIRST) or {}
+    assert (row["state"], row["reason"]) == ("done", f"analysis-ended-{outcome}")
+
+
+@pytest.mark.parametrize("outcome", ["partial", "blocked", "failed"])
+def test_a_read_only_line_the_pass_closed_unfinished_is_not_running(
+    lab: Lab, capsys: pytest.CaptureFixture[str], outcome: str
+) -> None:
+    _sent(lab, capsys)
+    lab.end_row(FIRST, outcome)
+    _closed_by_the_pass(lab, outcome)
+    assert lab.load(capsys, _copy()) == {}
+
+
+def test_the_end_row_read_is_one_the_query_node_accepts(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _sent(lab, capsys)
+    lab.load(capsys, _copy())
+    asked = json.loads((lab.root / "asked.json").read_text(encoding="utf-8"))
+    # The read command's client adds the correlation id.
+    ModelWorkLedgerQueryRequest.model_validate({**asked, "correlation_id": uuid4()})
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "1\n",
+        "0\nnot json",
+        '0\n{"status": "error", "rows": []}',
+        '0\n{"status": "ok"}',
+        '0\n{"status": "ok", "rows": null}',
+        '0\n{"status": "ok", "rows": [{}]}',
+        '0\n{"status": "ok", "rows": []}',
+    ],
+    ids=[
+        "exit-1",
+        "junk",
+        "status-error",
+        "no-rows",
+        "null-rows",
+        "row-without-text",
+        "empty-rows",
+    ],
+)
+def test_an_answer_with_no_end_row_leaves_the_line_running(
+    lab: Lab, capsys: pytest.CaptureFixture[str], answer: str
+) -> None:
+    _sent(lab, capsys)
+    lab.end_rows(DONE_WITH_HEAD)
+    (lab.root / "answer.txt").write_text(answer, encoding="utf-8")
+    assert f"held by line {FIRST} (running)" in lab.load(capsys, _copy())[COPY]

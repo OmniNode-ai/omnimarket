@@ -54,6 +54,9 @@ FILL_SETTINGS_RECORD = "node_lab_fill_effect"
 #: them and a handler may not import another handler module; a test holds these to that declaration.
 END_MARK = "Previous end of this lane"
 STATE_DONE, STATE_LEASED, STATE_REFUSED = "done", "leased", "refused"
+#: The mark the planning pass puts before the ending of a read-only line it closed unfinished: no lane of it runs.
+#: A test drives the pass and holds this to the reason it writes.
+ANALYSIS_CLOSE_PREFIX = "analysis-"
 #: The commit checks a load appends to a stored brief, which a line not yet loaded does not carry.
 _REPO_CHECKS = re.compile(
     rf"{re.escape(REPO_CHECKS_SENTENCE)}:\n```text\n.*?\n```", re.DOTALL
@@ -223,7 +226,11 @@ class HandlerQueueTicketRefusals:
         if row.get("state") != STATE_DONE:
             return "(leased)" if row.get("state") == STATE_LEASED else "(waiting)"
         placed = str(row.get("placed_at") or "")
-        closed = (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
+        closed = (
+            MERGED_REASON_PREFIX,
+            ALREADY_MET_REASON_PREFIX,
+            ANALYSIS_CLOSE_PREFIX,
+        )
         if not placed or str(row.get("reason", "")).startswith(closed):
             return ""
         rows = self._end_rows(request, lane, datetime.fromisoformat(placed))
@@ -268,7 +275,6 @@ class HandlerQueueTicketRefusals:
             "kinds": ["TERMINAL"],
             "since": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "term": f"lane={lane} |",
-            "lines_only": True,
         }
         try:
             done = subprocess.run(
@@ -282,7 +288,7 @@ class HandlerQueueTicketRefusals:
             answer = json.loads(done.stdout)
             if done.returncode != 0 or answer["status"] != "ok":
                 return []
-            return sorted(str(line) for line in answer["lines"])
+            return sorted(str(row["raw_row"]) for row in answer["rows"])
         except (
             OSError,
             subprocess.TimeoutExpired,
