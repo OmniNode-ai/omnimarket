@@ -106,6 +106,16 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py -q -k file_contents
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn28191-ac6-whole-value
+  description: A hidden value is hidden on all its lines, and the second step only adds lines to the first.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_project_folder.py -q -k "a_value_is_hidden_whole
+      or a_value_made_by_rule or only_adds_lines"
+    cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn28191-ac7
   description: The instructions sent match what the model is offered.
   source: manual
