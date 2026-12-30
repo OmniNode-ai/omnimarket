@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: 1.0.0
+ticket_id: OMN-28773
+title: The closer's lab proof reader and cited change reader never answer from the checkout around a folder
+summary: Both readers answer only from a folder's own work tree or bare repository and only from origin's remote
+  branch; otherwise the repository is not read, is named, and the ticket stays held. AC3, a dry run of the installed
+  closer on a lab host, stays open.
+delivers:
+- AC1
+- AC2
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn28773-own-checkout
+  statement: The two readers never answer from the checkout around a folder.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: each of the two readers answers "not read" with the folder named when the folder is not the
+      top of its own checkout or the asked branch is not a remote branch, and the ticket stays held -- falsifier:
+      `uv run pytest tests/nodes/node_sprint_closer_effect -q -k outer_checkout_is_not_read` fails at the merge
+      base'
+  - id: AC2
+    statement: 'AC2: a real clone, a linked worktree and a bare mirror give the same answers as before -- falsifier:
+      `uv run pytest tests/nodes/node_sprint_closer_effect -q -k own_checkout_reads_as_before` turns red when one
+      of the three is refused'
+evidence_requirements:
+- kind: tests
+  description: Exercise both readers over local Git histories.
+  command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_checkout_identity.py
+    -q
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28773-outer-checkout
+  description: A plain folder inside a checkout and a local branch named like the remote one are not read, are named
+    and hold the ticket.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_checkout_identity.py
+      -q --no-cov -n 0 -p no:randomly -k outer_checkout_is_not_read
+    cwd: .
+- id: dod-omn28773-own-checkout
+  description: A clone, a linked worktree and a bare mirror are read as before.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_checkout_identity.py
+      -q --no-cov -n 0 -p no:randomly -k own_checkout_reads_as_before
+    cwd: .
+- id: dod-omn28773-deploy-head-content
+  description: 'Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the
+    head carries the own-checkout handler.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/handler_own_checkout.py?ref=$(git
+      rev-parse HEAD) --jq .content | base64 -d | grep 'class HandlerOwnCheckout' > /dev/null
+    cwd: .
+- id: dod-omn28773-integration-proof
+  description: Run the two readers' tests at the pushed revision on a lab worker. It binds no criterion.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha
+      "$(git rev-parse HEAD)" --lane dod-integration-proof-28773 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
+      run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_checkout_identity.py -q --no-cov
+      -n 0 -p no:randomly
+    cwd: .

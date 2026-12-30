@@ -13,6 +13,7 @@ import subprocess
 from contextlib import suppress
 from pathlib import Path
 
+from omnimarket.handlers.handler_own_checkout import remote_ref
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
     clone_path,
 )
@@ -47,7 +48,7 @@ class RepositoryMergeReader(GitCloneMergeReader):
                 # own, git climbs to a repository around it and prints the path up.
                 root = self._git(clone, "rev-parse", "--show-cdup")
                 if not (root.returncode or root.stdout.strip()):
-                    index = self._index(clone, f"origin/{repository.default_branch}")
+                    index = self._index(clone, remote_ref(repository.default_branch))
             if index is None:
                 unread.append(repository.name)
             elif ticket_id in index:

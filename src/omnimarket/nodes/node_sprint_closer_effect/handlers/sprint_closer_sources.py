@@ -71,6 +71,7 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_rule
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
     read_watcher_state,
+    unread_listed_clones,
     watcher_state_path,
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_overlay import (
@@ -935,7 +936,7 @@ class LiveSprintCloserSources:
                 )
                 error = _error_name(exc)
         # The registry root the closeout decision reads merges under; unread without it.
-        home = cast("Path | None", getattr(self.closeout, "home_root", None))
+        home: Path | None = getattr(self.closeout, "home_root", None)
         changes = merged_changes_of(ticket_id, merged_prs, home, self.overlay)
         contains = read_containments(readings or (), changes or (), home, self.overlay)
         return readings, error, changes, contains
@@ -969,7 +970,7 @@ class LiveSprintCloserSources:
                     exc,
                 )
                 error = _error_name(exc)
-        home = cast("Path | None", getattr(self.closeout, "home_root", None))
+        home: Path | None = getattr(self.closeout, "home_root", None)
         changes = merged_changes_of(ticket_id, merged_prs, home, self.overlay)
         states = merged_states_of(
             [
@@ -1252,6 +1253,7 @@ class LiveSprintCloserSources:
             readings_error=readings_error,
             merged_changes=changes,
             containments=containments,
+            unread_clones=unread_listed_clones(self.closeout, self.overlay),
             contract_ref=contract_ref,
             contract_error=contract_error,
             checks=checks,

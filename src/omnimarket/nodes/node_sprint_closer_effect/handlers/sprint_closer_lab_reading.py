@@ -38,12 +38,17 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
 
 # The package __init__ imports the eligibility rule inside the Temporal workflow sandbox; these run git.
 with workflow.unsafe.imports_passed_through():
+    from omnimarket.handlers.handler_own_checkout import (
+        named_unread,
+        remote_ref,
+    )
     from omnimarket.handlers.install_file_list import SupersetError, git
     from omnimarket.handlers.runtime_proof_close_rules import (
         GitRevisionContainment,
     )
     from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
         clone_path,
+        readable_clone,
     )
 
 # Holds under which no reading can name its repositories: the merge state itself stands in the way.
@@ -123,7 +128,7 @@ def _change_hold(
     if ev.merged_changes is None:
         return (
             EnumLabReadingHold.CHANGES_UNREAD,
-            "the ticket's merged changes could not be read",
+            f"the ticket's merged changes could not be read{named_unread(ev.unread_clones)}",
         )
     if not ev.merged_changes:
         return (
@@ -261,7 +266,7 @@ def _git_log(clone: Path, branch: str) -> list[tuple[str, datetime, str]] | None
     """(sha, committer time, subject) of each commit on the default branch; None when it cannot be read."""
     try:
         # The shared git call: location variables scrubbed, its own time limit, a failure or timeout raised.
-        done = git(clone, "log", f"origin/{branch}", "--format=%H%x1f%cI%x1f%s")
+        done = git(clone, "log", remote_ref(branch), "--format=%H%x1f%cI%x1f%s")
         rows = [line.split("\x1f", 2) for line in done.stdout.decode().splitlines()]
         return [(sha, datetime.fromisoformat(at), subject) for sha, at, subject in rows]
     except (SupersetError, ValueError):
@@ -287,8 +292,8 @@ def merged_changes_of(
     logs: dict[str, list[tuple[str, datetime, str]]] = {}
     changes: dict[tuple[str, str], ModelMergedChange] = {}
     for repository in overlay.pr_repositories:
-        clone = clone_path(home, repository)
-        log = _git_log(clone, repository.default_branch) if clone.is_dir() else None
+        clone = readable_clone(clone_path(home, repository))
+        log = _git_log(clone, repository.default_branch)
         if log is None:
             return None
         logs[repository.name] = log
@@ -328,7 +333,9 @@ def containments_of(
     """What each (repository, revision) contains of the merged changes, read from the repository's clone."""
     if home is None or overlay is None:
         return ()
-    clones = {r.name: clone_path(home, r) for r in overlay.pr_repositories}
+    clones = {
+        r.name: readable_clone(clone_path(home, r)) for r in overlay.pr_repositories
+    }
     asked = sorted(
         {
             (change.repository, change.commit, revision)
@@ -375,10 +382,10 @@ def merged_states_of(
         merged: bool | None = None
         commit: str | None = None
         if repository in known:
-            clone = clone_path(home, known[repository])
+            clone = readable_clone(clone_path(home, known[repository]))
             merged = GitRevisionContainment(clone).contains(
                 change_sha=revision,
-                revision=f"origin/{known[repository].default_branch}",
+                revision=remote_ref(known[repository].default_branch),
             )
             if merged:
                 commit = revision

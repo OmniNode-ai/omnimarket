@@ -17,17 +17,20 @@ import subprocess
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.handlers.closeout_boundary_reads import read_text_file
-from omnimarket.models.closeout_scope_overlay import (
-    EnumCloneLocation,
-    ModelCloseoutScopeOverlay,
-    ModelPrRepository,
+from omnimarket.handlers.handler_own_checkout import (
+    clone_path,
+    readable,
+    remote_ref,
+    unread_clones,
 )
+from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 WATCHER_STATE_ENV = "ONEX_PR_WATCHER_STATE"
@@ -48,21 +51,12 @@ class InMemoryMergeSubjects:
         return {k: list(v) for k, v in self._by_repo.items()}
 
 
-def clone_path(home: Path, repository: ModelPrRepository) -> Path:
-    if repository.location is EnumCloneLocation.REGISTRY_ROOT:
-        return home
-    if repository.location is EnumCloneLocation.BESIDE_REGISTRY:
-        # ``Path.parent`` is lexical and the shell's ``..`` is physical: a registry root that is a
-        # symlink (the lab hosts') has its siblings beside the target, not beside the link.
-        return home.resolve().parent / repository.name
-    return home / repository.name
-
-
 class GitCloneMergeSubjects:
     """The whole history of ``origin/<default branch>`` of each listed repository.
 
     A repository's merges are read on the branch the overlay names for it and on no other: a
-    clone without that branch is unread, not read from a different one.
+    clone without that remote branch is unread, not read from a different one, and so is a
+    folder that is not its own checkout.
     """
 
     def __init__(self, home: Path, overlay: ModelCloseoutScopeOverlay) -> None:
@@ -70,7 +64,7 @@ class GitCloneMergeSubjects:
         self._overlay = overlay
 
     @staticmethod
-    def _git(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_git(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["git", "-C", str(clone), *args],
             capture_output=True,
@@ -82,16 +76,16 @@ class GitCloneMergeSubjects:
     def subjects(self) -> dict[str, list[str]]:
         found: dict[str, list[str]] = {}
         for repository in self._overlay.pr_repositories:
-            clone = clone_path(self._home, repository)
-            if not clone.is_dir():
-                continue
-            ref = f"origin/{repository.default_branch}"
-            if self._git(clone, "rev-parse", "-q", "--verify", ref).returncode != 0:
-                continue
-            log = self._git(clone, "log", ref, "--format=%s")
+            clone = readable_clone(clone_path(self._home, repository))
+            ref = remote_ref(repository.default_branch)
+            log = self.run_git(clone, "log", ref, "--format=%s")
             if log.returncode == 0:
                 found[repository.name] = log.stdout.splitlines()
         return found
+
+
+readable_clone = partial(readable, GitCloneMergeSubjects.run_git)
+unread_listed_clones = partial(unread_clones, GitCloneMergeSubjects.run_git)
 
 
 def watcher_state_path(home: Path, environ: Mapping[str, str] | None = None) -> Path:

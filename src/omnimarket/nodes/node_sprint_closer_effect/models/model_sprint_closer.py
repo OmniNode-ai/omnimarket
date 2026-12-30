@@ -280,6 +280,10 @@ class ModelTicketEvidence(BaseModel):
         description="The ticket's merged changes; None when they could not be listed.",
     )
     containments: tuple[ModelChangeContainment, ...] = ()
+    unread_clones: tuple[str, ...] = Field(
+        default=(),
+        description="Listed repositories whose own checkout or remote branch is not there to read.",
+    )
     recorded_runs: tuple[ModelRecordedRunAnswer, ...] = Field(
         default=(),
         description="One answer per lab check and label, from the recorded runs.",
