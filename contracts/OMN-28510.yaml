@@ -48,8 +48,8 @@ context:
       - label: AC6
         criterion_hash: b5a40d97596ea03dad22db8a38b1dd4a75e1172686af9682c1041c5e39a10980
         proposed_by: lane=q-closerdrytests-1705
-        accepted_by: lane=q-closerdryreader2-1910
-        accepted_at: '2026-12-28T19:41:39Z'
+        accepted_by: lane=q-closerdryreader3-0720
+        accepted_at: '2026-12-30T08:23:00Z'
 requirements:
   - id: req-omn28510-closer-places
     statement: A scheduled run loses no time to one slow ticket and little time to a worker restart.
