@@ -42,6 +42,12 @@ context:
         proposed_by: lane=q-rsd-startrequestbuild-1555
         accepted_by: lane=q-rsd-startrequestreader-2025
         accepted_at: '2026-12-29T22:46:28Z'
+    dod-omn28588-unlaunched-close:
+      - label: AC2
+        criterion_hash: "sha256:88b313ffdc6b743d5e356756df94e4e958e50fe85e5c08912d5b79c3c11be79e"
+        proposed_by: lane=q-rsd-startsettlebuild-0410r2
+        accepted_by: lane=q-rsd-startsettlereader-0600
+        accepted_at: '2026-12-30T06:25:37Z'
 requirements:
   - id: req-omn28588-queue-model
     statement: One assigned job is started once and settled only by its own receipt.
