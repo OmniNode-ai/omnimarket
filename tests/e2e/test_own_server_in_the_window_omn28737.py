@@ -20,6 +20,7 @@ import pytest
 from click.testing import CliRunner
 from textual.widgets import Input, Static
 
+from omnimarket.handlers.routing import byok_model_discovery
 from omnimarket.nodes.node_model_setup_effect.cli_catalog import discover_command
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     KeyScreen,
@@ -30,6 +31,7 @@ from tests.e2e.test_own_server_address_omn28737 import (
     KEY,
     MODEL,
     Net,
+    _real_list,
     models_add,
     net,
     server,
@@ -65,6 +67,9 @@ async def test_the_window_takes_an_address_of_the_home_network(
     provider: str, net: Net, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     kept: list[str | None] = []
+    # The suite reads a model list on loopback only. The home address is a stand-in
+    # socket of ``net``, so the window's test may use the real read.
+    monkeypatch.setattr(byok_model_discovery, "get_models_json", _real_list)
     with server() as (port, seen):
         url = f"http://{HOME}:{port}"
         made = app(RealDiscover())
