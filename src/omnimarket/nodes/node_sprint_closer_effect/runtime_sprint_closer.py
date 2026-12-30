@@ -47,6 +47,17 @@ from omnimarket.nodes.node_closer_run_verdict_compute.handlers.handler_closer_ru
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     HandlerDodCloseoutSweep,
 )
+from omnimarket.nodes.node_image_labels_read_effect.handlers.handler_image_labels_read import (
+    HandlerImageLabelsRead,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_decision import (
+    HandlerRunningBuildDecision,
+    HandlerRunningBuildHolds,
+    running_workloads,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read import (
+    HandlerRunningBuildRead,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_sprint_closer_ticket_choice import (
     HandlerSprintCloserTicketChoice,
 )
@@ -73,6 +84,15 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticke
 CONTRACT = Path(__file__).with_name("contract.yaml")
 # The workflow task slots of the worker, the SDK's own default.
 WORKFLOW_SLOTS = 100
+# What the closer is composed with to judge the running workloads (OMN-26906): the composing function, then the classes
+# it is given. The decision class is registered in a container, where the holds handler asks for it.
+RUNNING_WORKLOADS = (
+    running_workloads,
+    HandlerRunningBuildRead,
+    HandlerImageLabelsRead,
+    HandlerRunningBuildDecision,
+    HandlerRunningBuildHolds,
+)
 
 
 class _ScheduledCloserProof(HandlerTicketCloserScheduled):
@@ -92,6 +112,7 @@ def live_sources(home_root: Path) -> LiveSprintCloserSources:
         home_root,
         closeout_node=decision_node,
         verifier_receipt=_ScheduledCloserProof().verifier_receipt,
+        running=RUNNING_WORKLOADS,
         # The container answers by the protocol; its signature is typed by class.
         ticket_list=container.get_service(cast("type", ProtocolTicketListRead)),
         ticket_choice=container.get_service(cast("type", ProtocolTicketChoice)),

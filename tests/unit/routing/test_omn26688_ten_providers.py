@@ -443,6 +443,7 @@ def _delegate(
     state: Path,
     monkeypatch: pytest.MonkeyPatch,
     sent: list[tuple[str, dict[str, str], dict[str, Any]]] | None = None,
+    tenant_id: str | None = "omninode",
     **over: Any,
 ) -> _Sent:
     """One delegation pinned to ``backend_id`` through the real local dispatch: it
@@ -504,7 +505,7 @@ def _delegate(
             terminal_delivery_margin_seconds=5,
             quality_contract_mode="extend_task_class",
             acceptance_criteria=(),
-            tenant_id="omninode",
+            tenant_id=tenant_id,
             backend_id=backend_id,
             **over,
         )

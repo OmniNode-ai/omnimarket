@@ -294,12 +294,14 @@ def test_expected_list_must_be_read_and_a_failed_second_read_keeps_the_alarm(
     gone: str | None,
     unanswered: str,
 ) -> None:
-    listed(("harbor-finch",), ("quartz-heron",))
-    database = _base().hook(("harbor-finch", SIX_HOURS))
+    # zed is inside the window; harbor-finch and quartz-heron are unseen there, so the second read asks for them
+    listed(("harbor-finch",), ("quartz-heron",), ("zed",))
+    database = _base().hook(("zed", SIX_HOURS))
     reader = NamedFaultReader(dsn=database.dsn, fault=fault, gone=gone)
     run = tick(database, reader=reader)
-    assert "harbor-finch" in [d.actor for d in run.alarms], "today's alarm is lost"
-    assert ("harbor-finch", "SILENT", float(SIX_HOURS), True) in run.states()
+    assert reader.looks == [("harbor-finch", "quartz-heron")], "the fault did not run"
+    assert "zed" in [d.actor for d in run.alarms], "today's alarm is lost"
+    assert ("zed", "SILENT", float(SIX_HOURS), True) in run.states()
     assert ("tally-wren", "FRESH", 10.0, False) in run.states()
     assert f"did not answer for {unanswered}" in (run.source.error or "")
     assert str(run.source.state) == "UNKNOWN", "incomplete coverage is not named"
@@ -352,11 +354,11 @@ _CELLS = [
 def test_expected_list_must_be_read_and_no_cell_loses_an_alarm(
     monkeypatch: pytest.MonkeyPatch, listing: str, read: str, state: str
 ) -> None:
-    store = (
-        Store(hosts(("harbor-finch",), ("quartz-heron",)))
-        if listing == "readable"
-        else BAD_LISTS[listing]
-    )
+    in_first_read = state in ("fresh", "inside")
+    # a second read cannot leave out a host the first read saw, so those rows fault a third, unseen host
+    third = read == "incomplete_host" and in_first_read
+    entries = (("harbor-finch",), ("quartz-heron",), *([("zed",)] if third else []))
+    store = Store(hosts(*entries)) if listing == "readable" else BAD_LISTS[listing]
     use_store(monkeypatch, store)
     database = _base()
     age = _STATES[state]
@@ -366,13 +368,14 @@ def test_expected_list_must_be_read_and_no_cell_loses_an_alarm(
         "good": ("ok", None),
         "not_made": ("raises", None),
         "raises": ("raises", None),
-        "incomplete_host": ("leaves_out", "harbor-finch"),
+        "incomplete_host": ("leaves_out", "zed" if third else "harbor-finch"),
         "incomplete_other": ("leaves_out", "quartz-heron"),
     }[read]
-    run = tick(
-        database, reader=NamedFaultReader(dsn=database.dsn, fault=fault, gone=gone)
-    )
-    in_first_read = state in ("fresh", "inside")
+    reader = NamedFaultReader(dsn=database.dsn, fault=fault, gone=gone)
+    run = tick(database, reader=reader)
+    if listing == "readable":
+        assert len(reader.looks) == 1, "the second read did not run"
+        assert gone is None or gone in reader.looks[0], "the fault did not run"
     answered = read in ("good", "incomplete_other")
     want: list[tuple[str, str, float | None, bool]] = []
     if in_first_read or (listing == "readable" and answered):

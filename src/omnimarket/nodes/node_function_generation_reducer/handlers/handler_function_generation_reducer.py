@@ -100,6 +100,8 @@ from omnimarket.models.function_generation import (
     ModelGenerationTick,
     ModelGenerationUnanswered,
     ModelGenerationVerdict,
+    ModelLevelSpec,
+    ModelRequirement,
     ModelStatedCall,
     ModelTestRunCompleted,
     ModelTestRunRequest,
@@ -112,9 +114,12 @@ from omnimarket.models.function_generation import (
 )
 from omnimarket.models.function_generation.model_messages import (
     EnumWholeAttempt,
+    ModelCheckRow,
     ModelFailedAnswer,
     ModelPendingCall,
     ModelRepairOrigin,
+    ModelRepairRecord,
+    ModelRequestIds,
 )
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
@@ -880,23 +885,60 @@ def one_test(
     args = ", ".join(f"{a.name}={a.value.literal()}" for a in check.arguments)
     call = f"{module}.{check.function}({args})"
     mark = check_mark(check.id)
+    # A failed case records what it had live before any message text is written; the
+    # raised failure re-raises bare, so the assertion's own file:line stays last.
+    expected = "None"
+    if check.expected_error is not None:
+        expected = repr({"type": "exception", "value": check.expected_error})
+    elif check.returns_type is not None:
+        expected = repr({"type": "type", "value": check.returns_type})
+    elif check.expected is not None:
+        expected = f"_seen({check.expected.literal()})"
+    record = [
+        "import json",
+        "def _seen(value):",
+        '    return {"type": type(value).__name__, "value": repr(value)}',
+        "def _observed(received, error_class):",
+        '    record_property("observation", json.dumps({',
+        f"        'case': {check.id!r},",
+        "        'arguments': [",
+        *(
+            f"            {{'name': {a.name!r}, **_seen({a.value.literal()})}},"
+            for a in check.arguments
+        ),
+        "        ],",
+        f"        'expected': {expected},",
+        "        'received': received,",
+        "        'error_class': error_class}))",
+    ]
     if check.returns_type is not None:
         missed = f"{mark} {check.function} did not return a {check.returns_type}"
         body = [
+            *record,
             "try:",
             f"    result = {call}",
+            "except Exception as exc:",
+            "    _observed(None, type(exc).__name__)",
+            "    raise",
+            "try:",
             f"    _TypeAdapter({check.returns_type}).validate_python(result, strict=True)",
             "except Exception as exc:",
+            "    _observed(_seen(result), 'AssertionError')",
             f"    raise AssertionError({missed!r} + f': {{exc!r}}')",
         ]
     elif check.expected is None:
         missed = f"{mark} {check.function} did not raise {check.expected_error}"
         body = [
+            *record,
             "try:",
-            f"    {call}",
+            f"    result = {call}",
             f"except {check.expected_error}:",
             "    pass",
+            "except Exception as exc:",
+            "    _observed(None, type(exc).__name__)",
+            "    raise",
             "else:",
+            "    _observed(_seen(result), 'AssertionError')",
             f"    raise AssertionError({missed!r})",
         ]
     else:
@@ -905,8 +947,15 @@ def one_test(
         if record_name(check.expected.type):
             shown = f"{check.expected.type} {check.expected.value!r}"
         body = [
-            f"result = {call}",
-            f"assert _same(result, {want}), (",
+            *record,
+            "try:",
+            f"    result = {call}",
+            "except Exception as exc:",
+            "    _observed(None, type(exc).__name__)",
+            "    raise",
+            f"if not _same(result, {want}):",
+            "    _observed(_seen(result), 'AssertionError')",
+            "    raise AssertionError(",
             f"    f'{mark} {check.function} returned {{result!r}} of type {{type(result).__name__}}, '",
             f"    'expected ' + {shown!r}",
             ")",
@@ -943,7 +992,9 @@ def one_test(
             f"    def _call():\n{inner}"
             f"    _traced({module}, {check.function!r}, _SPECS, record_property, _call)\n"
         )
-    return f"def test_{check.id}() -> None:\n" + "".join(f"    {x}\n" for x in body)
+    return f"def test_{check.id}(record_property) -> None:\n" + "".join(
+        f"    {x}\n" for x in body
+    )
 
 
 def level_test_source(
@@ -1050,6 +1101,65 @@ def whole_prompt(
     return "\n".join(lines)
 
 
+def linked_requirements(
+    contract: ModelGenerationContract, check: ModelDoneCheck
+) -> tuple[str, tuple[ModelRequirement, ...]]:
+    """Whose check this is and the requirements it names, in their declared order.
+
+    A check the loop wrote itself is in no definition of done: it has no linked requirement, and
+    the number it was built with is not read as one.
+    """
+    owners: list[tuple[str, ModelLevelSpec]] = [
+        *((f"function `{s.name}`", s) for s in contract.functions().values()),
+        *(
+            (f"part `{p.name}`, calling function `{check.function}`", p.level)
+            for p in contract.parts
+        ),
+        (f"the workflow, calling function `{check.function}`", contract.workflow),
+        (f"the runtime checks, calling function `{check.function}`", contract.runtime),
+    ]
+    for owner, spec in owners:
+        if check in spec.done:
+            named = set(check.requirements)
+            return owner, tuple(r for r in spec.requirements if r.number in named)
+    return f"function `{check.function}`", ()
+
+
+def _named_check(
+    check_id: str, owner: str, linked: Sequence[ModelRequirement]
+) -> list[str]:
+    lines = [f"The failed check is `{check_id}` of {owner}."]
+    if not linked:
+        return [*lines, "No requirement is linked to this check."]
+    return [
+        *lines,
+        "It is linked to these requirements:",
+        *(f"{r.number}. {r.text}" for r in linked),
+    ]
+
+
+def evidence_of(error: str) -> str:
+    """An error without what differs between two runs of the same failure: paths, times, attempts."""
+    for pattern, shown in _RUN_NOISE:
+        error = pattern.sub(shown, error)
+    return error
+
+
+_RUN_NOISE = (
+    (
+        re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:?\d\d)?"),
+        "<time>",
+    ),
+    (re.compile(r"(?<![\w.>])/(?:[\w.-]+/)+[\w.-]+"), "<path>"),
+    (re.compile(r"\b0x[0-9a-fA-F]+\b"), "<address>"),
+    (re.compile(r"\b\d+(\.\d+)? ?(seconds|second|ms)\b"), "<duration>"),
+    (re.compile(r"\battempt \d+"), "attempt <n>"),
+)
+
+#: One first question and one independent second one for the same failure.
+_ASKS_PER_QUESTION = 2
+
+
 def task_prompt(
     contract: ModelGenerationContract,
     function: str,
@@ -1081,6 +1191,7 @@ def task_prompt(
     ]
     if type_error:
         lines += [
+            *_named_check(TYPE_CHECK, f"function `{function}`", ()),
             "The strict type check (mypy --strict) refuses this function.",
             f"Its error: {type_error}",
         ]
@@ -1088,6 +1199,7 @@ def task_prompt(
         # The test as it is run: the function's own against stand-ins, a sent-down one joined.
         own = failing in specs[function].done
         lines += [
+            *_named_check(failing.id, *linked_requirements(contract, failing)),
             "This test fails. Its source:",
             one_test(failing, "module", specs) if own else one_test(failing, "joined"),
             f"Its error: {error}",
@@ -1257,6 +1369,73 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def conflicting_check_id(
+    rows: tuple[ModelCheckRow, ...],
+    pending: tuple[ModelRequestIds, ...],
+    reserved: frozenset[str],
+) -> str | None:
+    """Name the check id that does not mean one check.
+
+    rows holds one record for every typed check of a run: check_id, and text, the whole check without its id.
+    pending holds, for each single test request still open, the ids of that request.
+    reserved holds the ids that no typed check may bear.
+
+    An id is in conflict when rows gives it two different texts, or when it stands twice within one pending
+    request, or when it is reserved and a row bears it. Return the smallest id in conflict, or None when no
+    id is in conflict. Equal copies of one row are no conflict, and neither is one id that stands in two
+    separate requests.
+    """
+    conflicts: set[str] = set()
+    texts: dict[str, str] = {}
+    for row in rows:
+        if row.check_id in reserved:
+            conflicts.add(row.check_id)
+        previous = texts.get(row.check_id)
+        if previous is None:
+            texts[row.check_id] = row.text
+        elif previous != row.text:
+            conflicts.add(row.check_id)
+    for request in pending:
+        seen: set[str] = set()
+        for check_id in request.check_ids:
+            if check_id in seen:
+                conflicts.add(check_id)
+            seen.add(check_id)
+    if not conflicts:
+        return None
+    return min(conflicts)
+
+
+def _check_text(check: ModelDoneCheck) -> str:
+    """The whole typed check without its id; object keys sorted, so true stays apart from 1."""
+    return json.dumps(check.model_dump(mode="json", exclude={"id"}), sort_keys=True)
+
+
+def _clashing_id(
+    contract: ModelGenerationContract,
+    added: Mapping[str, tuple[ModelDoneCheck, ...]],
+    origins: Mapping[str, ModelRepairOrigin],
+    pending: Mapping[str, ModelPendingCall],
+    proposal: ModelDoneCheck | None = None,
+) -> str | None:
+    """Put every typed check of a run, and a proposed one, to the decision."""
+    checks = [
+        *contract.checks(),
+        *(check for group in added.values() for check in group),
+        *(origin.check for origin in origins.values()),
+        *([proposal] if proposal else []),
+    ]
+    return conflicting_check_id(
+        rows=tuple(ModelCheckRow(check_id=c.id, text=_check_text(c)) for c in checks),
+        pending=tuple(
+            ModelRequestIds(check_ids=call.test_run.check_ids)
+            for call in pending.values()
+            if call.test_run
+        ),
+        reserved=frozenset({TYPE_CHECK}),
+    )
+
+
 def _end_event(state: ModelGenerationState, **named: object) -> ModelGenerationEnded:
     """Report the same pass and accounting on normal closure and stored-state refusal."""
     return ModelGenerationEnded.model_validate(
@@ -1306,6 +1485,7 @@ class _Run:
         self.origins = dict(state.origins)
         self.gates = dict(state.gates)
         self.pending = dict(state.pending)
+        self.repairs = dict(state.repairs)
         self.stamp_first_asked()
         self.outcome = state.outcome
         self.prior_tokens_in = state.prior_tokens_in
@@ -1402,6 +1582,7 @@ class _Run:
                 "origins": self.origins,
                 "gates": self.gates,
                 "pending": self.pending,
+                "repairs": self.repairs,
                 "outcome": self.outcome,
                 "tries": self.tries,
                 "tokens_in": self.tokens_in,
@@ -1836,6 +2017,7 @@ class _Run:
         *,
         carried: bool = False,
         import_retried: bool = False,
+        recheck: bool = False,
     ) -> None:
         body = self.candidates.get(function) or self.bodies[function]
         if baseline:
@@ -1849,6 +2031,7 @@ class _Run:
                 baseline=baseline,
                 carried=carried,
                 import_retried=import_retried,
+                recheck=recheck,
             ),
             EnumGenerationLevel.FUNCTION,
             function,
@@ -2082,34 +2265,160 @@ class _Run:
         checks = (*self.specs[function].done, *self.added.get(function, ()))
         return next(c for c in checks if c.id == test)
 
+    def context_of(self, function: str, check: ModelDoneCheck | None) -> str:
+        """The contract part, the present callees and the check code a question stands on."""
+        spec = self.specs[function]
+        code = "mypy --strict"
+        linked: tuple[ModelRequirement, ...] = ()
+        if check is not None:
+            code = one_test(check, "module", self.specs)
+            linked = linked_requirements(self.contract, check)[1]
+        return digest_of(
+            json.dumps(
+                [
+                    spec.signature(),
+                    spec.rule(),
+                    [(r.number, r.text) for r in linked],
+                    [
+                        (c, self.bodies.get(c, ""))
+                        for c in sorted(self.callees(function))
+                    ],
+                    code,
+                ]
+            )
+        )
+
+    def question_key(self, function: str, test: str, error: str) -> str:
+        """One failure: the check, what it stands on and what was seen. No rejected answer is in it."""
+        record = self.repairs.get(function)
+        seen = record.observed.get(digest_of(error)) if record else None
+        context = self.context_of(function, self.named_check(function, test))
+        refused = record.refused if record else ""
+        return digest_of(
+            json.dumps([test, context, seen or evidence_of(error), refused])
+        )
+
+    def may_ask(self, gate: ModelGateState, function: str, test: str) -> bool:
+        record = self.repairs.get(function)
+        if record is None:
+            return True
+        key = self.question_key(function, test, gate.errors.get(test, ""))
+        return record.asked.get(key, 0) < _ASKS_PER_QUESTION
+
+    def observe(self, function: str, results: ModelTestRunCompleted) -> None:
+        """Keep the typed observation of each failed case beside the text of its error."""
+        seen = {
+            digest_of(r.error): r.observation.model_dump_json()
+            for r in results.results
+            if r.observation is not None and not r.passed
+        }
+        if seen:
+            record = self.repairs.get(function) or ModelRepairRecord()
+            self.repairs[function] = record.model_copy(
+                update={"observed": {**record.observed, **seen}}
+            )
+
+    def keep_answer_of(self, function: str, test: str, body: str) -> None:
+        """A rejected answer, the context it was judged in and who gave it."""
+        record = self.repairs.get(function) or ModelRepairRecord()
+        self.repairs[function] = record.model_copy(
+            update={
+                "check_id": test,
+                "answer": body,
+                "answer_digest": digest_of(body),
+                "refused": "",
+                "answer_context": self.context_of(
+                    function, self.named_check(function, test)
+                ),
+            }
+        )
+
+    def moved(self, function: str) -> bool:
+        """Whether the saved answer was judged on another context than the present one."""
+        record = self.repairs.get(function)
+        if record is None or not record.answer:
+            return False
+        checks = (*self.specs[function].done, *self.added.get(function, ()))
+        if record.check_id not in {TYPE_CHECK, *(c.id for c in checks)}:
+            return False
+        check = self.named_check(function, record.check_id)
+        return record.answer_context != self.context_of(function, check)
+
     def ask_again(
         self, gate: ModelGateState, function: str, check: ModelDoneCheck | None
     ) -> None:
         test = check.id if check else TYPE_CHECK
         self.put_gate(gate.model_copy(update={"status": EnumGateStatus.OPEN}))
-        self.send_delegation(
-            function,
-            task_prompt(
-                self.contract,
-                function,
-                self.bodies,
-                check,
-                gate.errors.get(test, "") if check else "",
-                [
-                    (
-                        a.body,
-                        a.error if a.check_id == test else "a failing check",
+        error = gate.errors.get(test, "")
+        context = self.context_of(function, check)
+        record = self.repairs.get(function) or ModelRepairRecord()
+        if gate.level is EnumGenerationLevel.FUNCTION and self.moved(function):
+            # What the answer was judged on has changed: check it again before a model is asked.
+            saved = record.check_id
+            self.repairs[function] = record.model_copy(
+                update={
+                    "answer_context": self.context_of(
+                        function, self.named_check(function, saved)
                     )
-                    for a in gate.failed_answers
-                ],
-                self.records,
-                type_error="" if check else gate.errors.get(test, ""),
-            ),
-            ModelPendingCall(
+                }
+            )
+            self.candidates[function] = record.answer
+            self.test_function(function, saved, recheck=True)
+            return
+        key = self.question_key(function, test, error)
+        asked = record.asked.get(key, 0)
+        if asked >= _ASKS_PER_QUESTION:
+            self.close(
+                EnumRunOutcome.STUCK,
+                level=gate.level,
+                item=gate.item,
                 function=function,
-                gate=_gate_key(gate.level, gate.item),
-                asked_check=test,
-            ),
+                test=test,
+                error=f"no new question: this failure was asked {asked} times: {error}",
+            )
+            return
+        prompt = task_prompt(
+            self.contract,
+            function,
+            self.bodies,
+            check,
+            error if check else "",
+            # The second question of a failure is drawn without the answers to the first.
+            []
+            if asked
+            else [
+                (a.body, a.error if a.check_id == test else "a failing check")
+                for a in gate.failed_answers
+            ],
+            self.records,
+            type_error="" if check else error,
+        )
+        call = ModelPendingCall(
+            function=function,
+            gate=_gate_key(gate.level, gate.item),
+            asked_check=test,
+        )
+        self.send_delegation(function, prompt, call)
+        sent = [c.delegation for c in self.pending.values() if c.delegation]
+        if not sent or sent[-1].prompt != prompt:
+            return
+        inputs = (
+            []
+            if check is None
+            else [a.model_dump(mode="json") for a in check.arguments]
+        )
+        # Stored with the row, which is written before the question leaves.
+        self.repairs[function] = record.model_copy(
+            update={
+                "check_id": test,
+                "input_digest": digest_of(json.dumps(inputs)),
+                "context_digest": context,
+                "question_digest": digest_of(prompt),
+                "settings": sent[-1].model_dump_json(
+                    include={"task_type", "max_tokens"}
+                ),
+                "asked": {**record.asked, key: asked + 1},
+            }
         )
 
     def stuck(self, gate: ModelGateState, function: str, test: str) -> None:
@@ -2168,7 +2477,7 @@ class _Run:
         check = checks[test]
         if kind == "helper":
             try:
-                check = self.boundary_check(check, function, args)
+                made = self.boundary_check(check, function, args)
             except (ValueError, KeyError) as exc:
                 self.close(
                     EnumRunOutcome.UNASSIGNED,
@@ -2179,6 +2488,17 @@ class _Run:
                     error=f"the recorded call is no typed input: {exc}",
                 )
                 return
+            if isinstance(made, str):
+                self.close(
+                    EnumRunOutcome.REFUSED,
+                    level=gate.level,
+                    item=gate.item,
+                    function=function,
+                    test=made,
+                    error=f"the proposed check id {made!r} does not name one check",
+                )
+                return
+            check = made
         if gate.tries >= self.base.limits.max_tries_without_progress:
             self.stuck(gate, function, test)
             return
@@ -2216,10 +2536,13 @@ class _Run:
 
     def boundary_check(
         self, above: ModelDoneCheck, helper: str, args: dict[str, str]
-    ) -> ModelDoneCheck:
-        """The new test of a helper: the exact inputs it was called with give a value of its type."""
+    ) -> ModelDoneCheck | str:
+        """The new test of a helper: the exact inputs it was called with give a value of its type.
+
+        Its id carries the digest of the whole check. A text is the id that does not name one check.
+        """
         spec = self.specs[helper]
-        return ModelDoneCheck.model_validate(
+        proposal = ModelDoneCheck.model_validate(
             {
                 "id": f"at_{helper}_{above.id}",
                 "function": helper,
@@ -2235,6 +2558,12 @@ class _Run:
                 "source": above.source,
             }
         )
+        digest = _digest(_check_text(proposal))[:16]
+        check = proposal.model_copy(update={"id": f"gen_{proposal.id}__{digest}"})
+        clash = _clashing_id(
+            self.contract, self.added, self.origins, self.pending, check
+        )
+        return check if clash is None else clash
 
     # -- the whole attempt ---------------------------------------------------
 
@@ -2411,6 +2740,13 @@ class _Run:
         if function in self.ready or self.outcome is not None:
             return
         key = _gate_key(EnumGenerationLevel.FUNCTION, function)
+        lone = self.gate(EnumGenerationLevel.FUNCTION, function)
+        if function not in self.bodies and lone.errors:
+            if lone.tries < self.base.limits.max_tries_without_progress:
+                self.ask_next(lone, function, set(lone.errors))
+            else:
+                self.stuck(lone, function, sorted(lone.errors)[0])
+            return
         if function not in self.bodies:
             self.send_delegation(
                 function,
@@ -2418,7 +2754,6 @@ class _Run:
                 ModelPendingCall(function=function, gate=key),
             )
             return
-        lone = self.gate(EnumGenerationLevel.FUNCTION, function)
         failing = set(self.all_checks(function) - lone.passing)
         failing |= {TYPE_CHECK} & set(lone.errors)
         if not failing:
@@ -2450,7 +2785,9 @@ class _Run:
         )
 
     def ask_next(self, gate: ModelGateState, function: str, failing: set[str]) -> None:
-        test = choose_failing_test(sorted(failing), gate.asked)
+        # A failure with nothing new to say gives way to one that has not been asked out.
+        open_checks = [t for t in failing if self.may_ask(gate, function, t)]
+        test = choose_failing_test(sorted(open_checks or failing), gate.asked)
         gate = gate.model_copy(
             update={"asked": {**gate.asked, test: gate.asked.get(test, 0) + 1}}
         )
@@ -2489,6 +2826,9 @@ class _Run:
             }
         )
         self.put_gate(gate)
+        # A new refusal is a new message to the model; the refused body is never tested again.
+        record = self.repairs.get(call.function) or ModelRepairRecord()
+        self.repairs[call.function] = record.model_copy(update={"refused": reason})
         self.emissions.append(
             ModelGenerationVerdict(
                 run_id=self.base.run_id,
@@ -2525,6 +2865,8 @@ class _Run:
         after = frozenset(r.check_id for r in judged if r.passed) - failed_ids
         errors = {r.check_id: r.error for r in judged if not r.passed}
         required = {r.check_id for r in judged}
+        if call.function:
+            self.observe(call.function, results)
         if type_error and gate.level is EnumGenerationLevel.FUNCTION:
             errors[TYPE_CHECK] = type_error
         asked = call.asked_check or None
@@ -2541,7 +2883,8 @@ class _Run:
             and asked is None
             and not at_boundary
         )
-        tries = 0 if kept or first_of_level else gate.tries + 1
+        # A saved answer checked again is no new answer of a model.
+        tries = 0 if kept or first_of_level else gate.tries + (not call.recheck)
         entry = f"{','.join(sorted(required))}#{','.join(sorted(errors))}"
         update: dict[str, object] = {
             "seen": gate.seen | {after},
@@ -2578,8 +2921,10 @@ class _Run:
                     self.body_changed(function)
                     # What the rejected body showed goes with it.
                     update |= {"blames": gate.blames, "errors": gate.errors}
-        if failed_body:
-            owner = asked if asked in errors else next(iter(sorted(errors)), "")
+        owner = asked if asked in errors else next(iter(sorted(errors)), "")
+        if failed_body and gate.level is EnumGenerationLevel.FUNCTION and owner:
+            self.keep_answer_of(call.function, owner, failed_body)
+        if failed_body and not call.recheck:
             update["failed_answers"] = (
                 *gate.failed_answers,
                 ModelFailedAnswer(
@@ -2876,6 +3221,11 @@ class _Run:
             )
             return
         self.tries += 1
+        if call.function:
+            record = self.repairs.get(call.function) or ModelRepairRecord()
+            self.repairs[call.function] = record.model_copy(
+                update={"model": result.model_used}
+            )
         if call.whole:
             self.on_whole_answer(result.content)
             return
@@ -2920,7 +3270,11 @@ class _Run:
         self.contract = self.assembly_contract()
         self.report(call, results)
         self.test_function(
-            call.function, call.asked_check, carried=call.carried, import_retried=True
+            call.function,
+            call.asked_check,
+            carried=call.carried,
+            import_retried=True,
+            recheck=call.recheck,
         )
         return True
 
@@ -2971,6 +3325,7 @@ class _Run:
         """The new lower test must fail on the present code before a repair is asked for."""
         origin = self.origins[call.function]
         errors = {r.check_id: r.error for r in results.results if not r.passed}
+        self.observe(call.function, results)
         above = self.gates[origin.gate]
         if origin.check.id in errors:
             lone = self.gate(EnumGenerationLevel.FUNCTION, call.function)
@@ -3099,6 +3454,13 @@ class HandlerFunctionGenerationReducer:
                 reason = "the stored limits hold no longest wait for a test"
             if reason:
                 return self._refuse_stored(state, reason)
+            clash = _clashing_id(
+                state.contract, state.added_checks, state.origins, state.pending
+            )
+            if clash is not None:
+                return self._refuse_stored(
+                    state, f"the stored check id {clash!r} does not name one check"
+                )
         if isinstance(message, ModelGenerationRunRequest):
             return self._start(state, message, request.limits, request.arrived_at)
         if state is None or state.outcome is not None:
