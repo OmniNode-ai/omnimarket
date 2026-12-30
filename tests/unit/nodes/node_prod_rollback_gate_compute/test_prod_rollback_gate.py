@@ -299,10 +299,16 @@ class TestContractSurface:
     def test_the_gate_declares_no_bus_surface(self) -> None:
         contract = self._contract()
 
-        assert "event_bus" not in contract
+        # The bus block is stated EMPTY, not left out: local_invocation_check reads
+        # these keys, and an absent block cannot be told apart from an oversight.
+        assert contract["event_bus"] == {
+            "subscribe_topics": [],
+            "publish_topics": [],
+        }
         assert "terminal_event" not in contract
-        assert "publish_topics" not in contract
-        assert "subscribe_topics" not in contract
+        assert contract["metadata"]["transport_type"] == "local"
+        assert contract["descriptor"]["runtime_profiles"] == []
+        assert contract["runtime_dispatch"]["addressable"] is False
 
     def test_the_contract_says_how_the_gate_is_run(self) -> None:
         contract = self._contract()

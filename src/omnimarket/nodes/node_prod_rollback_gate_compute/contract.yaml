@@ -52,6 +52,7 @@ handler:
   module: omnimarket.nodes.node_prod_rollback_gate_compute.handlers.handler_prod_rollback_gate
   class: HandlerProdRollbackGate
   input_model: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate.ModelProdRollbackGateCommand
+  output_model: omnimarket.nodes.node_prod_rollback_gate_compute.models.model_prod_rollback_gate.ModelProdRollbackGateDecision
 
 input_model:
   name: ModelProdRollbackGateCommand
@@ -71,6 +72,13 @@ output_model:
 # in process; OMN-28792 adds topics when it adds the publisher and subscriber that
 # make them real.
 runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: >-
+    No bus topic reaches this gate: the deploy path calls it in process. Without this,
+    the runtime dogfood inventory reads it as bus-addressable and refuses it for having
+    no command or terminal topic, which is the right refusal for a node that claims the
+    bus and then declares none.
   external_trigger: >-
     A corridor dispatcher runs node_prod_rollback_gate_compute by publishing its command topic, or in process from the
     deploy path, once prod has been read back and the second grant signed. There is no caller in the repository yet:
@@ -81,6 +89,14 @@ runtime_dispatch:
       digest read back from the prod runtime, the rollback target from the promotion gate decision, and the second
       grant read from main
     owner: OmniNode Platform Team
+
+lifecycle: experimental
+
+# Stated empty rather than left out: local_invocation_check reads these keys, and an
+# absent bus block is indistinguishable from one nobody thought about.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
 
 lab_proof_surface:
   runs_by: command
@@ -97,14 +113,13 @@ descriptor:
   purity: pure
   idempotent: true
   timeout_ms: 2000
-  runtime_profiles:
-    - effects
+  runtime_profiles: []
 
 dependencies:
   packages:
     - "omnibase_core>=0.39.0"
 
 metadata:
-  transport_type: kafka
+  transport_type: local
   description: "Pure prod-rollback gate compute node"
   author: "OmniNode Platform Team"
