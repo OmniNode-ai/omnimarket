@@ -21,6 +21,18 @@ description: >
   replaces or deletes. The local runtime folds those events into
   tenant_inference_credentials. No event, result or refusal carries the value.
 
+# Providers onex took off its list and knows only by these ids: ClinePass and DevPass (OMN-26688 AC7).
+# No key is read for one, and deleting a key that an earlier version saved removes all of it.
+config:
+  removed_providers: [cline-pass, llmgateway]
+
+lab_proof_surface:
+  runs_by: command
+  reason: "The onex secret and onex models commands run this node in process on the person's own computer; it subscribes to no topic."
+  substitute_proof:
+    how: "The node's own tests and the onex secret command tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
 output_model: omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_result.ModelLocalSecretResult
 
 handler:

@@ -366,12 +366,45 @@ jobs:
             echo "proven=false" >> "$GITHUB_OUTPUT"
             exit 0
           }
-          view="$(gh pr view "$PR" --repo "$REPO" --json headRefOid,baseRefName)" || unproven "the head could not be read"
-          head="$(printf '%s' "$view" | jq -r '.headRefOid')"
-          base="$(printf '%s' "$view" | jq -r '.baseRefName')"
-          text="$(gh pr view "$PR" --repo "$REPO" --json body,comments --jq '{body: .body, comments: [.comments[].body]}')" || unproven "the pull request text could not be read"
-          files="$(gh api "repos/${REPO}/pulls/${PR}/files" --paginate --jq '.[].filename' | jq -R -s 'split("\n") | map(select(length > 0))')" || unproven "the changed files could not be read"
-          jq -n --argjson text "$text" --argjson files "$files" '$text + {files: $files}' > "${work}/pr_text.json"
+          # The head, the author, the fork state and every comment with its author are read in one paged call.
+          query="$(cat <<'GQL'
+          query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+            repository(owner: $owner, name: $name) {
+              pullRequest(number: $number) {
+                headRefOid baseRefName isCrossRepository body author { login }
+                comments(first: 100, after: $endCursor) {
+                  totalCount pageInfo { hasNextPage endCursor } nodes { author { login } body }
+                }
+              }
+            }
+          }
+          GQL
+          )"
+          gh api graphql --paginate -f query="$query" -f owner="${REPO%/*}" -f name="${REPO#*/}" -F number="$PR" \
+            > "${work}/pr_pages.json" || unproven "the pull request text could not be read"
+          # Complete means: one head over all pages, no page left, and as many comments as the server counts.
+          jq -s -e '
+            [.[].data.repository.pullRequest] as $p
+            | [$p[].comments.nodes[]] as $c
+            | if ($p | length) > 0
+                and ([$p[].headRefOid] | unique | length) == 1
+                and ($p | last | .comments.pageInfo.hasNextPage) == false
+                and all($p[]; .comments.totalCount == ($c | length))
+              then $p[0] | {head: .headRefOid, base: .baseRefName, author: .author.login,
+                is_cross_repository: .isCrossRepository, body: .body,
+                comments: [$c[] | {author: .author.login, body: .body}]}
+              else error("the comments read are not the complete list") end
+            ' "${work}/pr_pages.json" > "${work}/pr_read.json" || unproven "the pull request text is unread: not shown complete"
+          head="$(jq -r '.head' "${work}/pr_read.json")"
+          base="$(jq -r '.base' "${work}/pr_read.json")"
+          if [ "$(jq -r '.is_cross_repository' "${work}/pr_read.json")" = "true" ]; then
+            unproven "the change comes from a fork"
+          fi
+          gh api "repos/${REPO}/pulls/${PR}/files" --paginate --jq '.[].filename' \
+            | jq -R -s 'split("\n") | map(select(length > 0))' > "${work}/pr_files.json" || unproven "the changed files could not be read"
+          head_after="$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq '.headRefOid')" || unproven "the head could not be read again"
+          [ "$head_after" = "$head" ] || unproven "the head moved from ${head} to ${head_after} while the changed files were read"
+          jq -s '(.[0] | del(.head, .base)) + {files: .[1]}' "${work}/pr_read.json" "${work}/pr_files.json" > "${work}/pr_text.json"
           if ! python3 -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('pydantic') else 1)"; then
             python3 -m pip install --quiet "pydantic>=2"
           fi
@@ -381,6 +414,7 @@ jobs:
           echo "proof gate for PR #${PR} at ${head}: ${answer}"
           verdict="$(printf '%s' "$answer" | jq -r '.answer // "DRAFT"')" || verdict="DRAFT"
           if [ "$verdict" = "PROVEN" ]; then
+            echo "head=${head}" >> "$GITHUB_OUTPUT"
             echo "proven=true" >> "$GITHUB_OUTPUT"
           else
             unproven "the proof gate answered ${verdict} at ${head}"
@@ -421,8 +455,13 @@ jobs:
           GH_TOKEN: ${{ secrets.CROSS_REPO_PAT }}
           PR: ${{ steps.resolve.outputs.pr }}
           REPO: ${{ github.repository }}
+          PROVED_HEAD: ${{ steps.proof_gate.outputs.head }}
         run: |
           set -euo pipefail
+          if [ -z "${PROVED_HEAD:-}" ]; then
+            echo "PR #${PR} is not armed: the proof gate handed on no head."
+            exit 0
+          fi
           # OMN-19216: a ready flip and a review can each reach this step for
           # one PR. An already-armed PR is left alone rather
           # than armed a second time.
@@ -436,12 +475,12 @@ jobs:
           # repository's squash method instead of failing before enqueue verification.
           # OMN-13214: arming alone does not enqueue — the explicit enqueue + verify
           # steps below close that gap. Do NOT exit here on success.
-          if output=$(gh pr merge "$PR" --repo "$REPO" --auto --squash 2>&1); then
+          if output=$(gh pr merge "$PR" --repo "$REPO" --auto --squash --match-head-commit "$PROVED_HEAD" 2>&1); then
             echo "auto-merge enabled: $output"
           elif echo "$output" | grep -qiE "already enqueued|already queued|auto-merge already enabled"; then
             echo "auto-merge not newly enabled (expected): $output"
           else
-            echo "auto-merge failed: $output"
+            echo "auto-merge failed, nothing armed for any head but ${PROVED_HEAD}: $output"
             exit 1
           fi
 
@@ -452,11 +491,16 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PR: ${{ steps.resolve.outputs.pr }}
           PROVEN: ${{ steps.proof_gate.outputs.proven }}
+          PROVED_HEAD: ${{ steps.proof_gate.outputs.head }}
         run: |
           set -euo pipefail
           # Enqueueing arms the pull request as much as the Enable step does: only the proof gate's PROVEN lets it run.
           if [ "$PROVEN" != "true" ]; then
             echo "PR #${PR} is not enqueued: the proof gate did not answer PROVEN."
+            exit 0
+          fi
+          if [ -z "${PROVED_HEAD:-}" ]; then
+            echo "PR #${PR} is not enqueued: the proof gate handed on no head."
             exit 0
           fi
           OWNER="${GH_REPO%/*}"
@@ -540,7 +584,7 @@ jobs:
           fi
 
           # shellcheck disable=SC2016  # $prId is a GraphQL variable, not a shell var
-          if enq_out=$(gh api graphql -f query='mutation($prId:ID!){enqueuePullRequest(input:{pullRequestId:$prId}){mergeQueueEntry{position}}}' -f prId="$PR_ID" 2>&1); then
+          if enq_out=$(gh api graphql -f query='mutation($prId:ID!,$head:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$prId,expectedHeadOid:$head}){mergeQueueEntry{position}}}' -f prId="$PR_ID" -f head="$PROVED_HEAD" 2>&1); then
             echo "enqueue issued: ${enq_out}"
           else
             if echo "$enq_out" | grep -qiE "merge queue (is )?not enabled|does not have a merge queue|merge_queue_not_enabled"; then
@@ -550,7 +594,7 @@ jobs:
             if echo "$enq_out" | grep -qiE "already (in|enqueued|queued)|in the merge queue"; then
               echo "benign enqueue race (already queued): ${enq_out}"
             else
-              echo "::error::enqueuePullRequest failed for #${PR}: ${enq_out}"
+              echo "::error::enqueuePullRequest failed for #${PR} at the proved head ${PROVED_HEAD}: ${enq_out}"
               exit 1
             fi
           fi

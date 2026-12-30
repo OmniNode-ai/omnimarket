@@ -89,6 +89,24 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k timer_start_is_declared
         cwd: .
+  - id: dod-omn28247-shared-store
+    description: The list is read from the store the process declares, else the lane's snapshot, also by the timer's tick.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k shared_store
+        cwd: .
+  - id: dod-omn28247-look-switch
+    description: A listed host unseen in the window is looked up only while the stored switch is on, and is never called without an event otherwise.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k look_beyond_window
+        cwd: .
   - id: dod-omn28247-deploy-head-content
     description: >-
       Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
@@ -144,3 +162,15 @@ context:
         proposed_by: "lane=q-rsd-captake-1835"
         accepted_by: "lane=q-rsd-capreader2-0955"
         accepted_at: "2026-12-28T12:19:55Z"
+    dod-omn28247-shared-store:
+      - label: AC1
+        criterion_hash: "5b87551befd58661fc7638564ba1f5ddbc9d8ad976fda139cb8e0a551bf4df7b"
+        proposed_by: "lane=q-rsd-capturestore-0020"
+        accepted_by: "lane=q-rsd-capturereader-0150"
+        accepted_at: "2026-12-30T02:53:36Z"
+    dod-omn28247-look-switch:
+      - label: AC2
+        criterion_hash: "18663248fb457f3a7c380882b79e5f14399673ad6cfec153e8d58934232421cb"
+        proposed_by: "lane=q-rsd-capturestore-0020"
+        accepted_by: "lane=q-rsd-capturereader-0150"
+        accepted_at: "2026-12-30T02:53:36Z"

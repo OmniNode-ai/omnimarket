@@ -8,7 +8,7 @@ node_version:
   major: 1
   minor: 0
   patch: 0
-description: Counts a bus's consumer groups by state, fails when the Empty groups pass the threshold this contract declares, and deletes long-Empty per-call groups under the limits this contract declares.
+description: Counts a bus's consumer groups by state, fails when the Empty groups pass the threshold this contract declares, and deletes long-Empty per-call groups under the limits this contract declares. Given a state directory it also alarms on a group whose committed offset stands still while records wait, under the bounds node_projection_lag_alarm_compute declares, and fails when that alarm cannot be delivered.
 # The threshold the guard enforces (OMN-21818). The dev broker segfaulted three times
 # on 2026-10-31 holding 19,154 Empty groups and the CI bus crash-looped holding about
 # 15,400; a bus that leaks per-call groups again reaches this within hours, because the

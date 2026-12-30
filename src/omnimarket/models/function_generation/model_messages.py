@@ -137,6 +137,37 @@ def failure_of(message: str, check_id: str) -> EnumCheckFailure:
     return EnumCheckFailure.ERROR
 
 
+class ModelObservedValue(BaseModel):
+    """One live value as the failed case saw it: the name of its type and its repr."""
+
+    model_config = _FROZEN
+
+    type: str
+    value: str
+
+
+class ModelObservedArgument(BaseModel):
+    """One argument of the failing call, as the live object the call received."""
+
+    model_config = _FROZEN
+
+    name: str
+    type: str
+    value: str
+
+
+class ModelCaseObservation(BaseModel):
+    """What one failed case had live, recorded before any message text was written."""
+
+    model_config = _FROZEN
+
+    case: str
+    arguments: tuple[ModelObservedArgument, ...]
+    expected: ModelObservedValue | None = None
+    received: ModelObservedValue | None = None
+    error_class: str
+
+
 class ModelCheckResult(BaseModel):
     model_config = _FROZEN
 
@@ -147,6 +178,14 @@ class ModelCheckResult(BaseModel):
     detail: str = Field(
         default="",
         description="What a passing test reported, such as a record's fields.",
+    )
+    observation: ModelCaseObservation | None = Field(
+        default=None,
+        description="What a failed case had live, as its test recorded it.",
+    )
+    observation_missing: str = Field(
+        default="",
+        description="Why a failed case has no typed observation.",
     )
 
 
@@ -331,6 +370,23 @@ class ModelFailedAnswer(BaseModel):
     check_id: str = Field(default="", description="The check the error is of.")
 
 
+class ModelCheckRow(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    check_id: str
+    text: str
+
+
+class ModelRequestIds(BaseModel):
+    """A record of the protocol."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    check_ids: tuple[str, ...]
+
+
 class ModelGateState(BaseModel):
     """The progress of one judged item: a function, a part or the workflow."""
 
@@ -351,6 +407,37 @@ class ModelGateState(BaseModel):
     )
     blames: dict[str, str] = Field(
         default_factory=dict, description="What each failed level check recorded."
+    )
+
+
+class ModelRepairRecord(BaseModel):
+    """The last failed check of one function and what was asked about it, stored before it is asked.
+
+    The model is the one whose answer led to the question; the settings are those the loop sends it with.
+    """
+
+    model_config = _FROZEN
+
+    check_id: str = ""
+    input_digest: str = ""
+    context_digest: str = ""
+    answer_digest: str = ""
+    question_digest: str = ""
+    model: str = ""
+    settings: str = ""
+    answer: str = Field(default="", description="The last rejected answer.")
+    answer_context: str = Field(
+        default="", description="The context the answer was last judged in."
+    )
+    refused: str = Field(
+        default="", description="Why the last answer was refused for its form."
+    )
+    asked: dict[str, int] = Field(
+        default_factory=dict, description="Questions sent, by the digest of a failure."
+    )
+    observed: dict[str, str] = Field(
+        default_factory=dict,
+        description="Typed observations, by the digest of the error text.",
     )
 
 
@@ -376,6 +463,9 @@ class ModelPendingCall(BaseModel):
     import_retried: bool = False
     earlier_run_id: UUID | None = None
     carried: bool = False
+    recheck: bool = Field(
+        default=False, description="A saved answer checked again, with no model call."
+    )
     frame: bool = Field(
         default=False, description="The run also carries the type check of the frame."
     )
@@ -462,6 +552,7 @@ class ModelGenerationState(BaseModel):
     origins: dict[str, ModelRepairOrigin] = Field(default_factory=dict)
     gates: dict[str, ModelGateState] = Field(default_factory=dict)
     pending: dict[str, ModelPendingCall] = Field(default_factory=dict)
+    repairs: dict[str, ModelRepairRecord] = Field(default_factory=dict)
     outcome: EnumRunOutcome | None = None
     tries: int = 0
     tokens_in: int = 0
@@ -748,6 +839,7 @@ __all__ = [
     "EnumRunOutcome",
     "EnumRunPhase",
     "EnumWholeAttempt",
+    "ModelCaseObservation",
     "ModelCheckResult",
     "ModelFailedAnswer",
     "ModelGateState",
@@ -771,8 +863,11 @@ __all__ = [
     "ModelGenerationTick",
     "ModelGenerationUnanswered",
     "ModelGenerationVerdict",
+    "ModelObservedArgument",
+    "ModelObservedValue",
     "ModelPendingCall",
     "ModelRepairOrigin",
+    "ModelRepairRecord",
     "ModelRuntimeVerdict",
     "ModelTestRunCompleted",
     "ModelTestRunRequest",

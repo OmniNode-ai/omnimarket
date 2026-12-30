@@ -108,6 +108,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_step_admission import (
+    HandlerQueueStepAdmission,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_ticket_refusals import (
     HandlerQueueTicketRefusals,
 )
@@ -120,7 +123,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_read
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
     BLOCKED_LANE_KEY,
-    NO_TICKET,
     AlreadyMet,
     EmptyEndings,
     LaneQueueError,
@@ -208,6 +210,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_criteria i
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings import (
     ModelOwedReadingsRequest,
     ModelOwedReadingsSettings,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_step_admission import (
+    ModelQueueStepAdmissionRequest,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_ticket_refusals import (
     ModelQueueTicketRefusalsRequest,
@@ -448,26 +453,19 @@ class LedgerRowBatch:
                     sys.stderr.write(f"lane-queue LEDGER-ROW-LOST {row}: {refused}\n")
 
 
+def running_holders(lanes: ModelLaneRows) -> dict[str, str]:
+    """Each ticket and pull request a running remote lane holds, with that lane, by their CLAIM rows."""
+    return HandlerQueuePlaces().running_holders(lanes.open_claims, lanes.running)
+
+
 def running_tickets(lanes: ModelLaneRows) -> frozenset[str]:
-    """The tickets the running remote lanes hold, by their CLAIM rows."""
-    return frozenset(
-        ticket
-        for claim in lanes.open_claims
-        if claim.lane in lanes.running
-        for ticket in (part.strip() for part in claim.ticket.split(","))
-        if ticket not in ("", NO_TICKET)
-    )
+    """The tickets the running remote lanes hold."""
+    return frozenset(key for key in running_holders(lanes) if "#" not in key)
 
 
 def running_prs(lanes: ModelLaneRows) -> frozenset[str]:
-    """The pull requests the running remote lanes claim, as ``<repo>#<n>``, by the ``pr=`` cells of their CLAIM rows."""
-    return frozenset(
-        pr.rpartition("/")[2]
-        for claim in lanes.open_claims
-        if claim.lane in lanes.running
-        for pr in (part.strip() for part in claim.pr.split(","))
-        if "#" in pr
-    )
+    """The pull requests the running remote lanes claim, as ``<repo>#<n>``."""
+    return frozenset(key for key in running_holders(lanes) if "#" in key)
 
 
 def already_met_row(
@@ -1549,6 +1547,7 @@ def start_look(
 #: One leased line's placer, held by the placement handler.
 runner_placer = HandlerLanePlacement().handle
 second_reader_outcome = HandlerSecondReaderOutcome().handle
+admit_step = HandlerQueueStepAdmission().handle
 
 
 def _brief_of(queue: HandlerFloorFillWorkQueue, lane: str) -> str:
@@ -2343,6 +2342,7 @@ def _answer(
             on_refused=batch.refused(),
             busy_tickets=running_tickets(lanes),
             busy_prs=running_prs(lanes),
+            holders=running_holders(lanes),
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,
@@ -2453,24 +2453,27 @@ def run_verb(
     def now() -> datetime:
         return datetime.now(UTC)
 
+    env = process_environment() if environ is None else environ
     if store is None:
         from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
             live_store,
         )
 
-        store = live_store(process_environment() if environ is None else environ)
+        store = live_store(env)
+    admitted = admit_step(
+        ModelQueueStepAdmissionRequest(
+            verb=args.verb, env=env, config=config, store=store
+        )
+    )
     queue = HandlerFloorFillWorkQueue(
-        store=store, now=now, lease_ttl_seconds=int(config["lease_ttl_seconds"])
+        store=admitted.store,
+        now=now,
+        lease_ttl_seconds=int(config["lease_ttl_seconds"]),
     )
     try:
-        answer = _answer(
-            args,
-            config,
-            queue,
-            process_environment() if environ is None else environ,
-            now,
-            limits_store,
-        )
+        if admitted.refused:
+            raise LaneQueueError(admitted.refused)
+        answer = _answer(args, config, queue, env, now, limits_store)
     except LoadRefusedError as exc:
         sys.stdout.write(exc.answer + "\n")
         for each in exc.refused:
@@ -2484,14 +2487,3 @@ def run_verb(
         return EXIT_LINE_REFUSED
     sys.stdout.write(answer + "\n")
     return 0
-
-
-def queue_argv(
-    python: str, module: str, registry_root: str
-) -> tuple[Sequence[str], Sequence[str]]:
-    """The plan and launch step commands the schedule's plan carries."""
-    root = ("--registry-root", registry_root)
-    return (
-        (python, "-m", module, "queue-plan", *root),
-        (python, "-m", module, "queue-place", *root),
-    )

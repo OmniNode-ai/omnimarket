@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Concord Ledger Effect (OMN-28762)
+#
+# Every Concord message is recorded on the work ledger. One pass lists the messages with the read-only command
+# `concord messages --json` (through the adapter of node_agent_message_client_effect), reads the rows of earlier
+# passes from the work ledger query node, and for each new message appends one STATUS row through the
+# work ledger append node and publishes one event. It marks no message delivered or read, and it starts no
+# background job: a hook or tick that already runs where the Concord store is calls the command.
+name: node_concord_ledger_effect
+contract_name: node_concord_ledger_effect
+node_name: node_concord_ledger_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Records each Concord message once on the work ledger and on one bus topic, with sender, recipient, thread,
+  reply link, time and full text, and names the messages that are not recorded.
+
+handler:
+  module: omnimarket.nodes.node_concord_ledger_effect.handlers.handler_concord_ledger
+  class: HandlerConcordLedger
+  input_model: omnimarket.nodes.node_concord_ledger_effect.models.model_concord_ledger.ModelConcordLedgerRequest
+  output_model: omnimarket.nodes.node_concord_ledger_effect.models.model_concord_ledger.ModelConcordLedgerResult
+
+input_model:
+  name: ModelConcordLedgerRequest
+  module: omnimarket.nodes.node_concord_ledger_effect.models.model_concord_ledger
+  description: Whether to record or only check, and the time of the pass.
+output_model:
+  name: ModelConcordLedgerResult
+  module: omnimarket.nodes.node_concord_ledger_effect.models.model_concord_ledger
+  description: The message ids listed, recorded, missing and refused; never a message text.
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 600000
+  side_effects:
+    - runs the Concord messages command, which reads only
+    - reads the work ledger query node over the bus
+    - checkpoints one pending redacted event and its append identity in the local outbox
+    - conditionally appends one ledger row per message id
+    - publishes the event for that append and clears the checkpoint
+
+runtime_dispatch:
+  external_trigger: onex node node_concord_ledger_effect --input <request.json>, run by a hook or tick that already runs where the Concord store is.
+  on_demand:
+    command: uv run onex node node_concord_ledger_effect --input <request.json>
+    owner: OmniNode Platform Team
+
+lab_proof_surface:
+  runs_by: command
+  reason: "A hook or a person runs one pass where the Concord store is; the node subscribes to no topic and serves nothing."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
+
+event_bus:
+  subscribe_topics: []
+  publish_topics:
+    - onex.evt.omnimarket.concord-message-recorded.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.concord-message-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.concord-message-recorded.v1, operation: DESCRIBE}
+      - {resource_type: CLUSTER, pattern: LITERAL, name: kafka-cluster, operation: IDEMPOTENT_WRITE}
+externally_consumed_topics:
+  # No node of this repository reads it: the ledger row is the record.
+  - onex.evt.omnimarket.concord-message-recorded.v1
+
+# The settings of one pass. The request's `settings` mapping overrides any key.
+concord_ledger:
+  concord_command: [concord]        # the command and any leading arguments; run in the workspace's folder
+  concord_agent_id: concord-ledger  # the name the command runs under; the listing does not filter on it
+  concord_agent_kind: hermes
+  command_timeout_seconds: 60
+  list_limit: 100000                # asked of `concord messages`, which lists 50 unless told; a full answer is refused
+  max_messages_per_pass: null       # process the complete listing unless the caller requests a smaller pass
+  state_root: ""                    # defaults to the bus state directory, shared across passes of this recorder
+  check_min_age_seconds: 300        # check names only messages at least this old
+  ledger_lane: dev                  # the bus lane the ledger query node answers on
+  ledger_window_days: 31            # one read covers at most this; the query node refuses a longer window
+  ledger_clock_skew_seconds: 86400  # read this far past the oldest send time and the newest row's stamp
+  query_page_size: 50
+  query_max_pages: 2000
+  bus_lane: dev
+  bus_timeout_seconds: 60
+  workspace_root: ""                # the workspace that declares the bus lanes; the request names it
+
+metadata:
+  transport_type: kafka
+  ticket: OMN-28762

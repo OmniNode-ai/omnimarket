@@ -15,6 +15,7 @@ from .model_hook_delegate import (
 from .model_prompt_delegate import (
     EnumPromptDelegateOutcome,
     EnumPromptExcerpt,
+    ModelHistoryReceipt,
     ModelPromptDelegateRequest,
     ModelPromptDelegateResult,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "EnumPromptExcerpt",
     "ModelDelegateCliRun",
     "ModelDelegationSwitches",
+    "ModelHistoryReceipt",
     "ModelHookDelegateRequest",
     "ModelHookDelegateResult",
     "ModelPromptDelegateRequest",

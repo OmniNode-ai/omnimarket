@@ -11,6 +11,7 @@ import subprocess
 from collections.abc import Mapping
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -21,6 +22,7 @@ from omnimarket.handlers.scm.scm_contract_git import LocalCloneContractGit
 from omnimarket.handlers.scm.scm_contract_merge_driver import ContractMergeDriver
 from omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal import (
     ContractUnionHealPort,
+    GuardedContractGit,
     HandlerPrLandingHeal,
 )
 from omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal import (
@@ -133,6 +135,133 @@ def test_cheal_real_git_heal_refuses_a_head_that_moved(
     assert outcome == "head-moved"
     git(work, "fetch", "--quiet", "origin")
     assert git(work, "rev-parse", "origin/pr") == moved
+
+
+def guarded_port(root: Path, **hooks: Any) -> ContractUnionHealPort:
+    return ContractUnionHealPort(
+        GuardedContractGit(
+            root,
+            **LIMITS,
+            **{
+                "before_push": lambda _subject, _head: "",
+                "after_push": lambda _subject, _old, _new: "",
+                **hooks,
+            },
+        ),
+        ContractMergeDriver(timeout_s=60.0),
+    )
+
+
+def test_cheal_head_that_moves_during_the_commit_is_read_again_before_the_push(
+    repo: tuple[Path, Path, str],
+) -> None:
+    root, work, head = repo
+    moved: list[str] = []
+
+    def move_then_allow(_subject: str, _head: str) -> str:
+        return ""
+
+    git(work, "checkout", "--quiet", "pr")
+    hook = root / "repo" / ".git" / "hooks" / "pre-commit"
+    hook.write_text(
+        "#!/bin/sh\n"
+        f"cd {work} && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR "
+        "git commit --quiet --allow-empty -m later && "
+        "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git push --quiet origin pr\n",
+        encoding="utf-8",
+    )
+    hook.chmod(0o755)
+    outcome, detail = guarded_port(root, before_push=move_then_allow).heal(
+        "repo#1", "pr", head, "dev"
+    )
+    moved.append(git(work, "rev-parse", "HEAD"))
+    assert outcome == "head-moved", detail
+    git(work, "fetch", "--quiet", "origin")
+    assert git(work, "rev-parse", "origin/pr") == moved[0]
+
+
+def test_cheal_refusal_read_right_before_the_push_pushes_nothing(
+    repo: tuple[Path, Path, str],
+) -> None:
+    root, work, head = repo
+    asked: list[tuple[str, str]] = []
+
+    def refuse(subject: str, at: str) -> str:
+        asked.append((subject, at))
+        return "a ledger HOLD names it"
+
+    outcome, detail = guarded_port(root, before_push=refuse).heal(
+        "repo#1", "pr", head, "dev"
+    )
+    assert (outcome, detail) == ("held", "a ledger HOLD names it")
+    assert asked == [("repo#1", head)]
+    git(work, "fetch", "--quiet", "origin")
+    assert git(work, "rev-parse", "origin/pr") == head
+
+
+def test_cheal_a_push_reports_the_old_and_the_new_head(
+    repo: tuple[Path, Path, str],
+) -> None:
+    root, work, head = repo
+    told: list[tuple[str, str, str]] = []
+
+    def note(subject: str, old: str, new: str) -> str:
+        told.append((subject, old, new))
+        return "; noted"
+
+    outcome, detail = guarded_port(root, after_push=note).heal(
+        "repo#1", "pr", head, "dev"
+    )
+    git(work, "fetch", "--quiet", "origin")
+    assert outcome == "healed"
+    new = git(work, "rev-parse", "origin/pr")
+    assert detail.endswith(f"{head} to {new}; noted")
+    assert told == [("repo#1", head, new)]
+
+
+def test_cheal_branch_rewound_during_the_commit_is_not_pushed_back(
+    repo: tuple[Path, Path, str],
+) -> None:
+    """A plain push would fast-forward a rewound branch and bring the removed commit back."""
+    root, work, head = repo
+    before = git(work, "rev-parse", f"{head}^")
+    hook = root / "repo" / ".git" / "hooks" / "pre-commit"
+    hook.write_text(
+        "#!/bin/sh\n"
+        f"cd {work} && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR "
+        f"git push --quiet --force origin {before}:refs/heads/pr\n",
+        encoding="utf-8",
+    )
+    hook.chmod(0o755)
+    outcome, detail = guarded_port(root).heal("repo#1", "pr", head, "dev")
+    assert outcome == "head-moved", detail
+    git(work, "fetch", "--quiet", "origin")
+    assert git(work, "rev-parse", "origin/pr") == before
+
+
+def test_cheal_container_with_both_hooks_asks_before_it_pushes(
+    repo: tuple[Path, Path, str],
+) -> None:
+    root, work, head = repo
+    container = asyncio.run(
+        heal_container(
+            root,
+            before_push=lambda _subject, _head: "a ledger HOLD names it",
+            after_push=lambda _subject, _old, _new: "",
+        )
+    )
+    result = HandlerPrLandingHeal(container).handle(
+        ModelPrLandingHealRequest(
+            operation="contract_heal",
+            tick=16465,
+            targets={"repo#1": head},
+            head_refs={"repo#1": "pr"},
+            bases={"repo#1": "dev"},
+        )
+    )
+    assert [o.outcome for o in result.outcomes] == ["held"]
+    git(work, "fetch", "--quiet", "origin")
+    assert git(work, "rev-parse", "origin/pr") == head
 
 
 def test_cheal_real_git_heal_without_a_clone_is_an_error(tmp_path: Path) -> None:

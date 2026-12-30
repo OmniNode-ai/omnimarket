@@ -13,8 +13,8 @@ contract_version:
 node_version: "1.0.0"
 description: >-
   Decide whether a pull request may merge or be armed. It answers PROVEN only when the lab proof it carries is for
-  the change that merges: a Lab line naming a commit that is the head or has the head's patch id (base...sha), so only a
-  base merge may differ; a Lab line counts only when it records a pass and no failed, refused or unfinished run (omnimarket.models.model_lab_line_rule). A change to a grader, check, gate or judge also names a known good answer that passed and a
+  the change that merges, read together with its author (read_lab_proof in the handler): the newest eligible Lab line that names the head decides, and the head passes only when that line records a pass; with no eligible line naming the head, a passing eligible line naming a commit with the head's patch id (base...sha) counts, so only a
+  base merge may differ; a Lab line records a pass only with no failed, refused or unfinished run (omnimarket.models.model_lab_line_rule), no pass word that a denial governs, and no failure or nonzero result code said about the head (load_head_lab_line_rule in the handler); the head=<sha> cell that opens the line names what the whole line is about and marks no clause behind it. Counts said with a bare "before" are those of the base only when another part of the same clause says counts with a bare "after"; a refusal quotes the clause that decided. A change to a grader, check, gate or judge also names a known good answer that passed and a
   known bad one that failed. An open HOLD row or do-not-land message naming the pull request answers DRAFT whatever is
   green, until a RELEASE lifts it. A documentation-only or test-duration-only change needs no Lab line. A proof, a patch
   id or a ledger that cannot be read answers DRAFT with the reason "proof unreadable". The pull request reader, the
