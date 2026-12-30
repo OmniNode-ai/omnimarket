@@ -208,6 +208,64 @@ def test_picked_field_same_type_in_both_copies() -> None:
     )
 
 
+_TWO = """\
+class Pair(BaseModel):
+    left: int
+    right: int
+
+class Span(BaseModel):
+    width: int
+
+class WaitRules(Protocol):
+    def pair(self, seed: int) -> Pair: ...
+    def span(self, size: int) -> Span: ...
+    def total(self, *, amount: int, extra: int) -> int: ...
+"""
+_TWO_BODIES = [
+    _BODIES[0],
+    {
+        "name": "span",
+        "source": "def span(size: int) -> Span:\n    return Span(width=size)",
+    },
+    {
+        "name": "total",
+        "source": "def total(*, amount: int, extra: int) -> int:\n    return amount - extra",
+    },
+]
+
+
+@pytest.mark.parametrize(
+    ("from_step", "field"),
+    [("pair", "right"), ("span", "width")],
+    ids=["one_step_two_fields", "two_steps"],
+)
+def test_picked_field_two_parameters_of_one_decision(
+    from_step: str, field: str
+) -> None:
+    second = {
+        "decision": "total",
+        "parameter": "extra",
+        "from_step": from_step,
+        "field": field,
+    }
+    # The list runs against the parameter order: each pick finds its own place.
+    request = _wait(_TWO, bodies=_TWO_BODIES, picks=[second, _PICK])
+    result = _run(request)
+    assert result.refusals == ()
+    assert _run(request).model_dump_json() == result.model_dump_json()
+    models, handler = _sources(result)
+    call = (
+        "        total_value = total(\n"
+        "            amount=pair_value.left,\n"
+        f"            extra={from_step}_value.{field},\n"
+        "        )\n"
+    )
+    for module in (handler, _complete(result)[result.handler_path]):
+        assert module.count("total_value = total(") == 1
+        assert call in module
+    assert _fields(models, result.request_model) == ["seed", "size"]
+
+
 def test_picked_field_command_reads_the_same_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
