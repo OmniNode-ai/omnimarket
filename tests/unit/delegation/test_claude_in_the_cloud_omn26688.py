@@ -22,6 +22,7 @@ import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -160,6 +161,27 @@ async def test_the_cloud_and_this_computer_send_the_same_fields(
         {name: sent.get(name) for name in names} for sent in stand_in.headers
     )
     assert cloud == computer
+
+
+@pytest.mark.parametrize("place", ["cloud", "computer"])
+async def test_the_rules_for_chat_fields_never_touch_claudes_own_format(
+    place: str, stand_in: StandIn, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A rule for a chat field would take a field that has another meaning here."""
+    rules = Mock()
+    rules.handle.side_effect = AssertionError("the rules were asked")
+    steps = "omnimarket.nodes.node_llm_delegation_call_effect.handlers."
+    for step in ("handler_inference_intent", "handler_llm_delegation_call"):
+        monkeypatch.setattr(f"{steps}{step}.PROVIDER_REQUEST_FIELDS", rules)
+
+    if place == "cloud":
+        assert not from_the_cloud("anthropic", MODEL).error_message
+    else:
+        got = await from_this_computer(monkeypatch, tmp_path, "anthropic", MODEL)
+        assert got.status == "completed"
+
+    assert stand_in.urls[-1].endswith("/messages")
+    rules.handle.assert_not_called()
 
 
 def test_a_wish_that_claude_cannot_take_is_a_failure_and_not_sent(
