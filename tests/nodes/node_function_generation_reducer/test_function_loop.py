@@ -1952,7 +1952,7 @@ def test_repair_order_the_boundary_check_is_proven_by_a_wrong_body() -> None:
     assert [r.failure.value for r in result.results] == ["assertion"]
     run.feed(result)
     assert run.state is not None
-    assert "at_line_total_part_ten" in run.state.proven
+    assert any(c.startswith("gen_at_line_total_part_ten__") for c in run.state.proven)
 
 
 def test_repair_order_a_boundary_check_a_wrong_body_passes_does_not_count() -> None:
@@ -1960,7 +1960,7 @@ def test_repair_order_a_boundary_check_a_wrong_body_passes_does_not_count() -> N
     run.feed(verdict(proof))
     (end,) = run.ended()
     assert end.outcome is EnumRunOutcome.REFUSED
-    assert end.test == "at_line_total_part_ten"
+    assert end.test.startswith("gen_at_line_total_part_ten__")
 
 
 @pytest.mark.parametrize("restart", [False, True])
