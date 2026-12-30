@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28587
+title: "One reader names the cause of a failed job, the cell it came from, or says that it cannot tell"
+summary: >-
+  One pure reader in the arm outcomes node reads the ordered blocker, cause and reason cells of a closing row, cuts off
+  words about the next step, and gives a label and its source cell, ambiguous, or cannot tell. The node's blocked
+  outcomes use it. AC4, the two read-only runs on a lab host, stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28587-closing-cause
+    statement: A failed job's cause is named from its cause cells, or the reader says it cannot tell.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a named cause that stands in the blocker cell with words about the next step behind it, in the reason cell beside an empty blocker, or alone in the cause cell gives each time the same label and names the cell it was read from, and the next step is never the label"
+      - id: AC2
+        statement: "AC2: the job's name, actor, host and route never change the label even when they hold misleading words, and a row with only a status or only a next step gives no label"
+      - id: AC3
+        statement: "AC3: two different causes in one row are reported as ambiguous in either order, two identical ones count once, and an ambiguous row is never matched with a repair"
+      - id: AC4
+        statement: "AC4: integrated: on a lab host the reader at the pushed revision runs twice over the recorded closing rows of the failed jobs and gives both times the same label, source cell and number of rows without a label, and writes nothing"
+evidence_requirements:
+  - kind: tests
+    description: Run the node's tests.
+    command: uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28587-ac1
+    description: A named cause gives one label and names its cell; the next step is never the label.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q tests/nodes/node_rsd_arm_outcomes_compute/test_closing_cause.py --no-cov -n 0 -p no:randomly -k 'closing_cause and same_label_from_each_cell'
+        cwd: .
+  - id: dod-omn28587-ac2
+    description: Job metadata, a status or a next step alone give no label.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q tests/nodes/node_rsd_arm_outcomes_compute/test_closing_cause.py --no-cov -n 0 -p no:randomly -k 'closing_cause and metadata_is_not_a_cause'
+        cwd: .
+  - id: dod-omn28587-ac3
+    description: Two different causes are ambiguous in either order and have no repair key.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q tests/nodes/node_rsd_arm_outcomes_compute/test_closing_cause.py --no-cov -n 0 -p no:randomly -k 'closing_cause and conflict_is_ambiguous'
+        cwd: .
+  - id: dod-omn28587-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      reader. It binds no criterion.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_rsd_arm_outcomes_compute/handlers/handler_rsd_arm_outcomes.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def read_closing_cause(' > /dev/null"
+        cwd: .
+  - id: dod-omn28587-integration-proof
+    description: Run the node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28587 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_arm_outcomes_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .
