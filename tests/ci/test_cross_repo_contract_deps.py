@@ -15,6 +15,10 @@ Resolution strategy:
 If ``OMNI_HOME`` is unset or not a directory the test skips with a clear message
 (local unit runs). In CI ``OMNI_HOME`` is set to the canonical clone root, so a
 missing referenced contract is a hard failure.
+
+On a lab unit whose ``OMNI_HOME`` holds no clone of a referenced repository, the
+topic test skips as NOT RUN HERE and names the clone. Hosted jobs are not lab
+units, so there the missing contract still fails.
 """
 
 from __future__ import annotations
@@ -32,6 +36,8 @@ import yaml
 _OMNI_HOME_RAW = os.environ.get("OMNI_HOME", "")
 _OMNI_HOME = Path(_OMNI_HOME_RAW) if _OMNI_HOME_RAW else None
 _SAFE_CONTRACT_SEGMENT = re.compile(r"^[A-Za-z0-9_-]+$")
+# The lab-work handler sets this on every unit it runs; hosted jobs do not have it.
+_LAB_UNIT_ENV = "LAB_WORK_UNIT_ID"
 
 
 def _omnimarket_package_root() -> Path:
@@ -76,6 +82,49 @@ def _cross_repo_contract_path(repo: str, node: str) -> Path:
     repo = _safe_contract_segment(repo, "repo")
     node = _safe_contract_segment(node, "node")
     return _OMNI_HOME / repo / "src" / repo / "nodes" / node / "contract.yaml"
+
+
+def _skip_if_lab_unit_has_no_clone(repo: str) -> None:
+    assert _OMNI_HOME is not None
+    repo = _safe_contract_segment(repo, "repo")
+    if os.environ.get(_LAB_UNIT_ENV) and not (_OMNI_HOME / repo).is_dir():
+        pytest.skip(f"NOT RUN HERE: this lab unit has no clone of {repo}")
+
+
+@pytest.mark.unit
+def test_not_run_here_names_the_clone_a_lab_unit_lacks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "_OMNI_HOME", tmp_path)
+    monkeypatch.setenv(_LAB_UNIT_ENV, "lw-test")
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        _skip_if_lab_unit_has_no_clone("omnimarket")
+    assert str(skipped.value) == (
+        "NOT RUN HERE: this lab unit has no clone of omnimarket"
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("lab_unit", "clone_present"), [(None, False), ("", False), ("lw-test", True)]
+)
+def test_not_run_here_is_not_said_off_a_lab_unit_or_with_the_clone(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    lab_unit: str | None,
+    clone_present: bool,
+) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "_OMNI_HOME", tmp_path)
+    if lab_unit is None:
+        monkeypatch.delenv(_LAB_UNIT_ENV, raising=False)
+    else:
+        monkeypatch.setenv(_LAB_UNIT_ENV, lab_unit)
+    if clone_present:
+        (tmp_path / "omnimarket").mkdir()
+    try:
+        _skip_if_lab_unit_has_no_clone("omnimarket")
+    except pytest.skip.Exception:
+        raise AssertionError("skipped a test that must run") from None
 
 
 @pytest.mark.unit
@@ -143,6 +192,7 @@ def test_cross_repo_dependency_topics_resolve_in_referenced_contracts() -> None:
         repo = dep["repo"]
         node = dep["node"]
         ref_path = _cross_repo_contract_path(repo, node)
+        _skip_if_lab_unit_has_no_clone(repo)
         assert ref_path.exists(), (
             f"cross-repo dependency {repo}/{node} contract not found at {ref_path}"
         )
