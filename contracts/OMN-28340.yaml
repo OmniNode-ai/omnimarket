@@ -6,7 +6,7 @@ title: The limits of the ticket closer and of the local Done gate live in the se
 summary: 'The closer reads its nine limits from the sprint_closer_limits record at each run, the local Done gate reads
   its three bounds from dod_verify_gate_limits, and unread records stop the run naming the keys. A committed list holds
   the numbers the factory nodes still write and only shrinks. AC6 is integrated: no check of this contract answers it.'
-delivers: [AC1, AC2, AC3, AC4, AC5, AC8, AC10, AC11]
+delivers: [AC1, AC2, AC3, AC4, AC5, AC8, AC10, AC11, AC14]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -38,6 +38,12 @@ requirements:
     statement: 'AC10: isolated: the database sweep, asked for record_keys, answers for each of the two declared ledger record
       keys whether its unique index is present and valid and how many rows have an empty second key, on a read-only session
       and with no row value in the answer'
+- id: req-omn28340-roll-done-note
+  statement: The open-work roll reads a row noted DONE with its evidence as done.
+  acceptance:
+  - id: AC14
+    statement: 'AC14: isolated: the open-work roll counts a row whose note says DONE and names its evidence as done and never
+      lists it as unowned, and a DONE note with no evidence stays open'
 evidence_requirements:
 - kind: tests
   description: Run the limits tests.
@@ -166,4 +172,25 @@ dod_evidence:
       "$(git rev-parse HEAD)" --lane dod-integration-proof-28340-record-key --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv
       run --frozen pytest tests/nodes/node_database_sweep/test_record_keys_omn28340.py tests/integration/node_database_sweep/test_record_keys_real_postgres_omn28340.py
       -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn28340-roll-done-note
+  description: The open-work roll counts a row whose note says DONE with evidence as done.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect -k done_note -q --no-cov
+      -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn28340-deploy-roll-done-note
+  description: 'Deploy-gate evidence, read from the pushed head on GitHub: the head carries the done-note reading.'
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: command
+    check_value: gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_open_work_roll_compute/handlers/handler_open_work_roll.py?ref=$(git
+      rev-parse HEAD) --jq .content | base64 -d | grep 'def _done_with_evidence' > /dev/null
     cwd: .
