@@ -264,7 +264,9 @@ env_dependencies:
       or used, valid_until, and for a claim the grant revision, run, write id and time). The program that starts the run
       claims it; the closer has no write on it and its claimed run sends nothing. Before the claim it reads the stored
       limits once: unread, there is no claim, and their revision stands in the claim. Before the send it reads the
-      ticket (state and assignee) and the grant again; any difference sends nothing. It writes the entry to sending,
+      ticket and the grant again. A missing or changed ticket identifier, state, assignee or judged snapshot
+      (issue id, state id, nullable assignee id, exact updatedAt) prevents the send. The snapshot from the
+      judgement is frozen with the claim and sent as expected for the ticket node's final check. It writes the entry to sending,
       with everything the request was decided on, on the held revision, checks the time again and sends once, only on
       a fresh commit of its own, under a transition key that carries the claim. Only a terminal that says completed
       makes it used. A bus that did not open published nothing: the grant goes back to approved. Every other failure
@@ -288,7 +290,7 @@ env_dependencies:
       A refusal before the claim says why: an owner list that matches nobody, a record that is malformed (the record and
       the field), and the approval's case (no record, no ticket named, another ticket, only the number). A send whose end could not be stored is
       reported "sent, not recorded" with the failure, and close-once exits not zero. The claimed run answers ready only when the ticket read
-      before its answer still has the state and the assignee it was judged on, and an empty state is unread. A claimed
+      before its answer still matches the judged snapshot, state and assignee. An empty state is unread. A claimed
       run that does not answer ready names why. A withdrawn (cancelled or duplicate) ticket is judged by the claimed run, so its claim ends
       not_sent. close-once takes one ticket and refuses more than one by name before any claim. A withdrawal, in one sentence:
       before the claim a withdrawal always wins, after it only as best effort.

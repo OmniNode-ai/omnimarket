@@ -28,6 +28,7 @@ import yaml
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
+from pydantic import ValidationError
 
 if TYPE_CHECKING:
     from temporalio.client import Client
@@ -583,10 +584,14 @@ def main(argv: list[str] | None = None) -> int:
                 "a resent publish is a second request"
             )
         state_dir = sources.linear.state_dir
-        plan = build_plan(
-            cfg, dry_run=True, trigger="manual", actor=args.actor, tickets=None
-        )
         # Judged before the claim: a claim is spent only on a run that can start.
+        try:
+            plan = build_plan(
+                cfg, dry_run=True, trigger="manual", actor=args.actor, tickets=None
+            )
+        except ValidationError as exc:
+            sys.stderr.write(f"no claim, no run: {exc.errors()[0]['msg']}\n")
+            return 1
         if plan.unstartable_reason is not None:
             sys.stderr.write(f"no claim, no run: {plan.unstartable_reason}\n")
             return 1

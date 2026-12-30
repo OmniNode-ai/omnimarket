@@ -1349,7 +1349,7 @@ class LiveSprintCloserSources:
             # A claimed run writes nothing: it says whether the ticket may close, and the starter's dispatch sends.
             now_read = self.linear.read_issue(ticket_id)
             current = now_read.state
-            held_back = _not_ready_reason(decision, ruling, issue.state, name, now_read)
+            held_back = _not_ready_reason(decision, ruling, ticket_id, issue, now_read)
             report = ModelCloseReport(
                 observed_done=current == "Done", detail=held_back or ""
             )
@@ -1357,6 +1357,7 @@ class LiveSprintCloserSources:
                 ready = ModelCloseReady(
                     ticket_id=ticket_id,
                     ticket_state=current,
+                    expected=issue.read.judged if issue.read else None,
                     assignee=name or "",
                     evidence_head=contract_ref or "",
                     verdict=ruling.verdict,
@@ -1404,14 +1405,15 @@ class LiveSprintCloserSources:
 def _not_ready_reason(
     decision: ModelTicketDecision,
     ruling: ModelCloseoutRuling | None,
-    judged_state: str,
-    judged_assignee: str | None,
+    ticket_id: str,
+    judged: LinearIssue,
     now_read: LinearIssue,
 ) -> str | None:
     """What holds a claimed run back from "ready"; None when nothing does.
 
     The one condition of the ready answer and its report. It permits no write: the dispatch checks the claim.
     """
+    judged_state, judged_assignee = judged.state, judged.assignee
     if now_read.state == "Done":
         return "not ready: the ticket reads Done already"
     if decision.action is EnumCloserAction.COMMENT_EVIDENCE:
@@ -1429,6 +1431,12 @@ def _not_ready_reason(
         )
     if now_read.assignee != judged_assignee:
         return "not ready: the ticket was reassigned after it was judged"
+    if judged.identifier != ticket_id or now_read.identifier != ticket_id:
+        return "not ready: a read names a different ticket from the one being judged"
+    if judged.read is None or judged.read.judged is None:
+        return "not ready: the judged ticket evidence is missing"
+    if now_read.read is None or now_read.read.judged != judged.read.judged:
+        return "not ready: the judged ticket evidence changed or could not be read"
     return None
 
 

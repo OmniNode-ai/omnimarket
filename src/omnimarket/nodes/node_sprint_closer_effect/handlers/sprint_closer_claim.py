@@ -34,6 +34,7 @@ from pydantic import ValidationError
 
 from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 from omnimarket.handlers.process_environment import process_environment
+from omnimarket.models.model_guarded_done import ModelExpectedTicket
 from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.overlay_store import (
     EnumOverlayWriteOutcome,
@@ -432,14 +433,16 @@ async def _read_ticket(
     port: Callable[[ModelTicketWriteRequest], ModelScmTerminal],
     ticket_id: str,
     lane: str,
-) -> tuple[str | None, str | None]:
-    """The ticket's state and assignee read through the port now; None for each one not read.
+    *,
+    judging: bool = False,
+) -> tuple[str | None, str | None, ModelExpectedTicket | None]:
+    """The ticket's state, assignee and optional judging evidence read through the port now; None for each one not read.
 
     An unassigned ticket reads an empty assignee. ``TicketNotSentError`` is raised to the caller: nothing was sent.
     """
     request = ModelTicketWriteRequest.model_validate(
         {
-            **ticket_payload("read", ticket_id),
+            **ticket_payload("read", ticket_id, judging=judging),
             "correlation_id": uuid4(),
             "requested_by_lane": lane,
         }
@@ -447,18 +450,27 @@ async def _read_ticket(
     try:
         terminal = await asyncio.to_thread(port, request)
         if terminal.failed or terminal.payload.get("outcome") != "completed":
-            return None, None
+            return None, None, None
         result = terminal.payload.get("result")
         if not isinstance(result, Mapping):
-            return None, None
+            return None, None, None
+        if result.get("ticket_id") != ticket_id:
+            return None, None, None
         state, assignee = result.get("ticket_status"), result.get("assignee")
+        evidence = result.get("judged")
+        expected = (
+            ModelExpectedTicket.model_validate(evidence)
+            if judging and evidence is not None
+            else None
+        )
     except PROVED_UNSENT:
         raise
     except Exception:  # a read that fails is unread
-        return None, None
+        return None, None, None
     return (
         state if isinstance(state, str) and state else None,
         assignee if isinstance(assignee, str) else None,
+        expected,
     )
 
 
@@ -499,7 +511,7 @@ def _difference(
 ) -> str | None:
     """How the ticket as read now differs from what the request was decided on; None when it does not."""
     if state is None:
-        return "the ticket was not read"
+        return "the judged ticket was not read"
     if state == "Done":
         return "the ticket reads Done already"
     if state != ready.ticket_state:
@@ -541,13 +553,17 @@ async def dispatch_claimed_close(
         return refused("the ready answer names another ticket")
     if ready.verdict_home != verdict_home:
         return refused("the run recorded its verdicts in another state directory")
+    if ready.expected is None:
+        return refused("the judged ticket evidence is missing")
     try:
-        before, assignee = await _read_ticket(port, ticket_id, lane)
+        before, assignee, seen = await _read_ticket(port, ticket_id, lane, judging=True)
     except PROVED_UNSENT as exc:
         return await not_sent(exc)
     difference = _difference(ready, before, assignee)
     if difference is not None:
         return refused(difference, observed_done=True if before == "Done" else None)
+    if seen != ready.expected:
+        return refused("the judged ticket evidence changed or could not be read")
     try:
         revision, held = await _read_grant(store)
         reading = ModelLiveApprovalReading(
@@ -563,7 +579,12 @@ async def dispatch_claimed_close(
     # a new grant of a reopened ticket is never answered with an earlier grant's success.
     request = ModelTicketWriteRequest.model_validate(
         {
-            **ticket_payload("transition", ticket_id, state="Done"),
+            **ticket_payload(
+                "transition",
+                ticket_id,
+                state="Done",
+                expected=ready.expected.model_dump(mode="json"),
+            ),
             "idempotency_key": f"{ticket_id}:transition:{claim.write_id}",
             "correlation_id": uuid4(),
             "requested_by_lane": lane,
@@ -572,6 +593,7 @@ async def dispatch_claimed_close(
     frozen = ModelCloseFrozen(
         ticket_id=ticket_id,
         ticket_state=ready.ticket_state,
+        expected=ready.expected,
         assignee=ready.assignee,
         verdict_digest=""
         if ready.verdict is None
@@ -638,7 +660,7 @@ async def dispatch_claimed_close(
         )
     completed = not terminal.failed and terminal.payload.get("outcome") == "completed"
     try:
-        after, _ = await _read_ticket(port, ticket_id, lane)
+        after, _, _ = await _read_ticket(port, ticket_id, lane)
     except PROVED_UNSENT:
         after = None
     # A completed answer keeps the new record even where the ticket does not read Done yet.

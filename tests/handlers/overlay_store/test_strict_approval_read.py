@@ -1027,6 +1027,9 @@ class Recording:
         moves: bool = True,
     ) -> None:
         self.sent: list[str] = []
+        self.judged: dict[str, Any] | None = dict(closer_seam.JUDGED)
+        self.identifier: str | None = None
+        self.writes: list[Any] = []
         self.then = then
         self.state = state
         self.fails = fails
@@ -1040,9 +1043,15 @@ class Recording:
                 failed=False,
                 payload={
                     "outcome": "completed",
-                    "result": {"ticket_status": self.state, "assignee": ""},
+                    "result": {
+                        "ticket_status": self.state,
+                        "assignee": "",
+                        "ticket_id": self.identifier or request.ticket_id,
+                        "judged": self.judged if request.judging else None,
+                    },
                 },
             )
+        self.writes.append(request)
         self.sent.append(request.operation.value)
         if self.then is not None:
             raise self.then
@@ -1086,6 +1095,7 @@ def ready_for(taken: Any, state_dir: Path, **more: Any) -> Any:
 
     values: dict[str, Any] = {
         "ticket_id": taken.ticket_id,
+        "expected": closer_seam.JUDGED,
         "ticket_state": "In Review",
         "assignee": "",
         "verdict": verdict_counts(),
@@ -1135,6 +1145,63 @@ def recorded_verdict(state_dir: Path) -> Any:
     return DoneVerdictStore(state_dir).read(TICKET)
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "absent",
+        "unread",
+        "ticket_id",
+        "issue_id",
+        "state_id",
+        "assignee_id",
+        "updated_at",
+    ],
+)
+def test_claimed_done_refuses_missing_or_stale_judgement(
+    case: str, store: Any, tmp_path: Path
+) -> None:
+    grant_at_seven(store)
+    taken = claim(store)
+    port = Recording()
+    ready = ready_for(taken, tmp_path)
+    if case == "absent":
+        ready = ready.model_copy(update={"expected": None})
+    elif case == "unread":
+        port.judged = None
+    elif case == "ticket_id":
+        port.identifier = "OMN-456"
+    else:
+        port.judged = {
+            **closer_seam.JUDGED,
+            case: "2026-12-02T00:00:00.000Z" if case == "updated_at" else "other",
+        }
+    report = dispatch(store, port, taken, tmp_path, ready=ready)
+    assert not report.requested
+    assert not port.sent
+    assert "judged" in report.detail
+    assert stored(store)["state"] == "claimed"
+    assert recorded_verdict(tmp_path) is None
+
+
+def test_claimed_done_prior_frozen_entry_round_trips_unchanged(
+    store: Any, tmp_path: Path
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+        ModelCloseFrozen,
+    )
+
+    grant_at_seven(store)
+    taken = claim(store)
+    assert dispatch(store, Recording(), taken, tmp_path).requested
+    held = asyncio.run(store.read_current(RECORD))
+    historical = dict(held["document"]["entries"][TICKET]["frozen"])
+    assert historical.pop("expected") == closer_seam.JUDGED
+    assert (
+        ModelCloseFrozen.model_validate(historical).model_dump(mode="json")
+        == historical
+    )
+
+
 def test_one_claim_one_request_sends_once_and_settles_used(
     store: Any, tmp_path: Path
 ) -> None:
@@ -1148,6 +1215,7 @@ def test_one_claim_one_request_sends_once_and_settles_used(
         True,
     )
     assert stored(store)["state"] == "used"
+    assert port.writes[0].expected.model_dump(mode="json") == closer_seam.JUDGED
     assert recorded_verdict(tmp_path) == verdict_counts()
     # A second starter, a restart and another workflow server hold the same claim.
     port.state = "In Review"
@@ -1205,6 +1273,7 @@ def test_one_claim_one_request_is_never_sent_again(
         report = dispatch(store, port, taken, tmp_path)
         assert (report.requested, report.unknown_outcome) == (True, True)
     assert stored(store)["state"] == "sending"
+    assert port.writes[0].expected.model_dump(mode="json") == closer_seam.JUDGED
     port.then, port.fails = None, False
     assert dispatch(store, port, taken, tmp_path).requested is False
     assert mark_used(store, taken) is False
@@ -1813,13 +1882,16 @@ class TicketSystem:
             if self.on_read is not None:
                 then, self.on_read = self.on_read, None
                 then()
-            result: dict[str, Any] = {"ticket_status": self.state}
+            result: dict[str, Any] = {"ticket_status": self.state, "ticket_id": TICKET}
+            if request.judging:
+                result["judged"] = closer_seam.JUDGED
             if self.assignee is not None:
                 result["assignee"] = self.assignee
             return ModelScmTerminal.model_construct(
                 failed=False, payload={"outcome": "completed", "result": result}
             )
         key = str(request.idempotency_key)
+        self.expected = request.expected
         self.keys.append(key)
         if key in self.answered:
             return self.answered[key]
@@ -1980,6 +2052,7 @@ def test_one_claim_one_request_at_the_starter_sends_exactly_one(
     assert start.plans[0].limits.ticket_call_timeout_s == CALL_SECONDS
     assert start.system.keys == [f"{TICKET}:transition:{claim.write_id}"]
     frozen = entry["frozen"]
+    assert frozen["expected"] == closer_seam.JUDGED
     assert (frozen["ticket_state"], frozen["assignee"]) == ("In Review", "")
     assert frozen["evidence_head"] == "repo@abc:path"
     assert (frozen["grant_revision"], frozen["claim_write_id"]) == (7, claim.write_id)
@@ -2030,6 +2103,31 @@ def test_one_claim_one_request_at_the_starter_reads_the_approval_on_the_command_
         else StrictApprovalReader(HandlerStrictApprovalRead().handle, bus_lane=LANE)
     )
     assert_granted(closer_ticket_call(LANE, reader).approval())
+    assert lane.asked == [LANE]
+
+
+def test_one_claim_one_request_the_closer_as_it_runs_reads_through_the_read_node(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
+    from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_strict_approval_read import (
+        HandlerStrictApprovalRead,
+    )
+
+    lane = use_lane(monkeypatch, tmp_path, Topic([grant(7)]), bus_lane="loader-lane")
+    monkeypatch.setenv("ONEX_SPRINT_CLOSER_BUS_LANE", LANE)
+    monkeypatch.setenv("ONEX_SPRINT_CLOSER_STATE_DIR", str(tmp_path / "state"))
+    asked: list[Any] = []
+    handle = HandlerStrictApprovalRead.handle
+
+    def recording(self: HandlerStrictApprovalRead, request: Any) -> Any:
+        asked.append(request)
+        return handle(self, request)
+
+    monkeypatch.setattr(HandlerStrictApprovalRead, "handle", recording)
+    sources = runtime_sprint_closer.live_sources(tmp_path)
+    assert_granted(cast(Any, sources.linear).run.approval())
+    assert [request.bus_lane for request in asked] == [LANE]
     assert lane.asked == [LANE]
 
 
@@ -2397,6 +2495,8 @@ def test_one_claim_one_request_right_ticket_is_ready_and_sent_once(
     code, report, _ = start()
     outcome = json.loads(report["result"])["outcomes"][0]
     assert outcome["close_ready"] is not None, outcome
+    assert outcome["close_ready"]["expected"] == closer_seam.JUDGED
+    assert start.system.expected.model_dump(mode="json") == closer_seam.JUDGED
     assert (code, report["dispatch"]["requested"]) == (0, True)
     assert start.system.sent == ["transition"]
     assert start.tracker.writes == []
@@ -2606,6 +2706,53 @@ def test_one_claim_one_request_leaves_a_new_grant_alone(
         assert code == 1
         assert report["dispatch"]["detail"].startswith("sent, not recorded")
         assert start.system.sent == ["transition"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "missing-original",
+        "changed-after-judging",
+        "missing-after-judging",
+        "another-ticket-judged",
+        "another-ticket-after-judging",
+    ],
+)
+def test_claimed_done_never_replaces_the_original_judgement(
+    change: str, store: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    grant_at_seven(store)
+    declare(monkeypatch, store)
+    taken = claim(store)
+    live, tracker = claimed_closer(store, tmp_path, "In Review")
+    read = closer_seam.JudgedAnswers._read
+    calls = 0
+
+    def different_read(self: Any, request: Any) -> Any:
+        nonlocal calls
+        result = read(self, request)
+        calls += 1
+        if change == "missing-original" and calls == 1:
+            return result.model_copy(update={"judged": None})
+        if change == "changed-after-judging" and calls > 1:
+            changed = result.judged.model_copy(
+                update={"updated_at": "2026-12-02T00:00:00.000Z"}
+            )
+            return result.model_copy(update={"judged": changed})
+        if change == "missing-after-judging" and calls > 1:
+            return result.model_copy(update={"judged": None})
+        if (change == "another-ticket-judged" and calls == 1) or (
+            change == "another-ticket-after-judging" and calls > 1
+        ):
+            return result.model_copy(update={"ticket_id": "OMN-456"})
+        return result
+
+    monkeypatch.setattr(closer_seam.JudgedAnswers, "_read", different_read)
+    outcome = live.run_ticket(plan_for(taken), TICKET)
+    assert outcome.close_ready is None
+    assert outcome.close_report is not None
+    assert "judged" in outcome.close_report.detail
+    assert tracker.writes == []
 
 
 @pytest.mark.parametrize("change", ["reads-done", "reassigned"])
@@ -3170,6 +3317,22 @@ def test_one_claim_one_request_at_the_starter_refuses_an_empty_owner_list_before
     assert code == 1
     assert "no claim, no run" in err
     assert "owner_assignees is empty" in err
+    assert start.entry()["state"] == "approved"
+    assert (start.system.lanes, start.system.sent, start.plans) == ([], [], [])
+
+
+def test_one_claim_one_request_at_the_starter_refuses_an_id_shaped_owner_before_the_claim(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    start = Starter(monkeypatch, tmp_path, store, capsys)
+    monkeypatch.setenv("ONEX_SPRINT_OWNER_ASSIGNEES", str(uuid4()))
+    code, _, err = start()
+    assert code == 1
+    assert "no claim, no run: " in err
+    assert "owner_assignees holds 1 id-shaped entries" in err
     assert start.entry()["state"] == "approved"
     assert (start.system.lanes, start.system.sent, start.plans) == ([], [], [])
 

@@ -30,6 +30,7 @@ from omnimarket.models.criterion_reading.model_recorded_check_run import (
     UNBOUND_LABEL,
     ModelRecordedRunAnswer,
 )
+from omnimarket.models.model_guarded_done import ModelExpectedTicket
 from omnimarket.models.model_linear_snapshot import ModelLinearSnapshot
 from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.readings_owed import ModelReadingOwed
@@ -460,6 +461,10 @@ class ModelCloseFrozen(BaseModel):
     ticket_id: str = Field(min_length=1)
     ticket_state: str
     assignee: str
+    # A previously spent claim can predate the guarded write. Never amend its audit record.
+    expected: ModelExpectedTicket | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     verdict_digest: str
     verdict_home: str
     evidence_head: str
@@ -551,6 +556,7 @@ class ModelCloseReady(BaseModel):
     assignee: str
     verdict: ModelCloserVerdictCounts | None = None
     verdict_home: str = Field(min_length=1)
+    expected: ModelExpectedTicket | None = None
     evidence_head: str = ""
 
 
