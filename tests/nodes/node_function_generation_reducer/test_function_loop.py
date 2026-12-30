@@ -1940,7 +1940,9 @@ def _to_the_boundary_proof() -> tuple[Run, ModelTestRunRequest]:
     queue = run.tests(run.feed(run_tests(run.tests(out)[0])))
     while queue:
         test_run = queue.pop(0)
-        if "at_line_total_part_ten" in test_run.check_ids:
+        if any(
+            c.startswith("gen_at_line_total_part_ten__") for c in test_run.check_ids
+        ):
             return run, test_run
         queue.extend(run.tests(run.feed(run_tests(test_run))))
     raise AssertionError("the boundary check was never put to a wrong body")
