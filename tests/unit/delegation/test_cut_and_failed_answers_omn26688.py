@@ -13,7 +13,9 @@ What can go wrong, written down before the code:
    the user is told to do the wrong thing.
 5. A good answer is refused, or an unknown word now ends a task that works today.
 6. An unknown word is thrown away, so nobody sees that a provider has a new one.
-7. A failure inside the choice, or an unknown word, repeats the key.
+7. Claude refuses before its first word, so its answer has no text. The user reads that
+   the answer is broken, and the tokens are lost.
+8. A failure inside the choice, or an unknown word, repeats the key.
 """
 
 from __future__ import annotations
@@ -26,14 +28,25 @@ from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call import (
+    HandlerLlmDelegationCall,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_request import (
+    ModelLlmDelegationCallRequest,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegation_call_result import (
+    ModelLlmDelegationCallResult,
+)
 from tests.unit.delegation.provider_stand_in import (
     KEY,
+    TASK,
     StandIn,
     chat_answer,
     claude_answer,
     every_provider_is_here,
     from_the_cloud,
     from_this_computer,
+    row_url,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("stub_provider_quota_reader")]
@@ -86,6 +99,7 @@ async def _answer(
         ({"finish_reason": "network_error"}, "model_unavailable"),
         ({"finish_reason": "model_context_window_exceeded"}, "finish_reason=length"),
         ({"finish_reason": "sensitive"}, "content_filter"),
+        ({"finish_reason": " SENSITIVE "}, "content_filter"),
         ({"finish_reason": "content_filter"}, "content_filter"),
     ],
 )
@@ -114,20 +128,72 @@ async def test_half_an_answer_is_a_failure_and_says_why(
         ("max_tokens", "finish_reason=length"),
     ],
 )
+@pytest.mark.parametrize("content", [[{"type": "text", "text": "Half a"}], []])
 async def test_half_an_answer_of_claude_is_a_failure_too(
     place: str,
+    content: list[dict[str, str]],
     word: str,
     meaning: str,
     stand_in: StandIn,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    stand_in.says = (200, claude_answer(CLAUDE, stop_reason=word))
+    stand_in.says = (200, claude_answer(CLAUDE, stop_reason=word, content=content))
 
     done, said = await _answer(place, monkeypatch, tmp_path, ("anthropic", CLAUDE))
 
     assert not done, "half an answer was given as finished"
     assert meaning in said
+
+
+def _one_call(
+    model: str, provider: str, protocol: str = "openai_chat"
+) -> ModelLlmDelegationCallResult:
+    """One call of the step that runs on the user's own computer."""
+    return HandlerLlmDelegationCall().handle(
+        ModelLlmDelegationCallRequest(
+            request_id="omn-26688",
+            correlation_id="omn-26688",
+            causation_id="omn-26688",
+            endpoint_ref=row_url(provider),
+            provider=provider,
+            inference_protocol=protocol,
+            model_id=model,
+            prompt=TASK,
+            prompt_hash="",
+            timeout_seconds=30.0,
+            max_tokens=64,
+            temperature=1.0,
+        )
+    )
+
+
+@pytest.mark.parametrize("content", [[{"type": "text", "text": "Half a"}], []])
+def test_a_refusal_of_claude_on_this_computer_keeps_its_tokens_and_no_text(
+    content: list[dict[str, str]], stand_in: StandIn
+) -> None:
+    says = claude_answer(CLAUDE, stop_reason="refusal", content=content)
+    stand_in.says = (200, says)
+
+    result = _one_call(CLAUDE, "anthropic", "anthropic_messages")
+
+    assert not result.success
+    assert "refused" in result.error_message
+    assert (result.tokens_in, result.tokens_out) == (9, 7)
+    assert not result.content
+    assert result.raw_response is None
+
+
+@pytest.mark.parametrize("word", ["end_turn", None])
+def test_an_empty_answer_of_claude_without_a_reason_stays_an_error(
+    word: str | None, stand_in: StandIn
+) -> None:
+    stand_in.says = (200, claude_answer(CLAUDE, stop_reason=word, content=[]))
+
+    result = _one_call(CLAUDE, "anthropic", "anthropic_messages")
+
+    assert not result.success
+    assert result.error_message == "API returned empty content array"
 
 
 def test_a_refused_answer_keeps_its_tokens(stand_in: StandIn) -> None:
@@ -139,7 +205,7 @@ def test_a_refused_answer_keeps_its_tokens(stand_in: StandIn) -> None:
 
 
 @both_places
-@pytest.mark.parametrize("word", ["stop", "eos_token", None])
+@pytest.mark.parametrize("word", ["stop", "tool_calls", "eos_token", None])
 async def test_a_finished_answer_and_an_unknown_word_pass_as_before(
     place: str,
     word: str | None,
@@ -164,12 +230,17 @@ async def test_an_unknown_word_is_written_down(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.WARNING)
-    stand_in.says = (200, chat_answer(GLM, finish_reason="eos_token"))
+    for asked, answer in (
+        (("glm", GLM), chat_answer(GLM, finish_reason="eos_token")),
+        (("anthropic", CLAUDE), claude_answer(CLAUDE, stop_reason="eos_token")),
+    ):
+        caplog.clear()
+        stand_in.says = (200, answer)
 
-    _done, said = await _answer(place, monkeypatch, tmp_path)
+        _done, said = await _answer(place, monkeypatch, tmp_path, asked)
 
-    assert "eos_token" in caplog.text
-    assert place == "computer" or "eos_token" in said
+        assert "eos_token" in caplog.text
+        assert place == "computer" or "eos_token" in said
 
 
 @both_places

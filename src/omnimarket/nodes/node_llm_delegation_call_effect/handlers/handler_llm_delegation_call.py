@@ -40,6 +40,7 @@ import yaml
 from omnibase_core.models.delegation.wire import ModelDelegationRawResponse
 
 from omnimarket.delegation.reasoning_preamble import strip_leading_inline_reasoning
+from omnimarket.enums.enum_anthropic_stop_reason import EnumAnthropicStopReason
 from omnimarket.enums.enum_cost_basis import EnumCostBasis
 from omnimarket.enums.enum_cost_source import EnumCostSource
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
@@ -720,7 +721,7 @@ def _as_it_ended(
 
     The tokens and the cost stay, because the call was paid. A cut answer is left to the
     quality gate, as before. An end word that is not known changes nothing and is logged.
-    A review (OMN-20910) gets a refusal typed and judges it itself.
+    A review (OMN-20910) and a trial that pins its request judge a refusal themselves.
     """
     end = result.finish_reason
     if end is EnumProviderFinishReason.UNRECOGNISED:
@@ -734,7 +735,11 @@ def _as_it_ended(
     if end is EnumProviderFinishReason.ERROR or choice.get("error"):
         failure = EnumDelegationFailureClass.MODEL_UNAVAILABLE
         message = BROKEN_OFF_MESSAGE
-    elif end is EnumProviderFinishReason.CONTENT_FILTER and request.review is None:
+    elif (
+        end is EnumProviderFinishReason.CONTENT_FILTER
+        and request.review is None
+        and request.expected_payload_sha256 is None
+    ):
         failure = EnumDelegationFailureClass.UNKNOWN
         message = REFUSED_BY_PROVIDER_MESSAGE
     else:
@@ -1933,7 +1938,15 @@ class HandlerLlmDelegationCall:
         whether a cut reply is usable belongs to the caller's parser, which
         receives it typed and not as a string it would have to recognise.
         """
-        reading = anthropic_messages.parse_messages_response(response_json)
+        body = response_json
+        end = EnumAnthropicStopReason.parse(body.get("stop_reason")).to_finish_reason()
+        if body.get("content") == [] and end in (
+            EnumProviderFinishReason.CONTENT_FILTER,
+            EnumProviderFinishReason.LENGTH,
+        ):
+            # OMN-26688 AC11: Claude refused, or was cut, before its first word.
+            body = {**body, "content": [{"type": "text", "text": ""}]}
+        reading = anthropic_messages.parse_messages_response(body)
         if reading is None:
             return self._failure_result(
                 request,

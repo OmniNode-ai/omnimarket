@@ -22,6 +22,7 @@ import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -68,6 +69,31 @@ def test_the_request_is_a_messages_request(stand_in: StandIn) -> None:
     assert set(body) == {"model", "max_tokens", "system", "messages"}
     assert [message["role"] for message in body["messages"]] == ["user"]
     assert TASK in str(body["messages"][0]["content"])
+
+
+def test_the_limit_and_the_options_of_the_task_are_sent(stand_in: StandIn) -> None:
+    options = {"stop_sequences": ["END"]}
+    from_the_cloud(
+        "anthropic", MODEL, max_tokens=1234, provider_request_options=options
+    )
+
+    (body,) = stand_in.bodies
+    assert body["max_tokens"] == 1234
+    assert body["stop_sequences"] == ["END"]
+
+
+def test_tokens_from_the_cache_are_counted(stand_in: StandIn) -> None:
+    usage = {
+        "input_tokens": 3,
+        "cache_creation_input_tokens": 5,
+        "cache_read_input_tokens": 2,
+        "output_tokens": 7,
+    }
+    stand_in.says = (200, claude_answer(MODEL, usage=usage))
+
+    answer = from_the_cloud("anthropic", MODEL)
+
+    assert (answer.prompt_tokens, answer.completion_tokens) == (10, 7)
 
 
 def test_the_answer_is_read_with_its_model_and_its_tokens(stand_in: StandIn) -> None:
@@ -137,6 +163,27 @@ async def test_the_cloud_and_this_computer_send_the_same_fields(
     assert cloud == computer
 
 
+@pytest.mark.parametrize("place", ["cloud", "computer"])
+async def test_the_rules_for_chat_fields_never_touch_claudes_own_format(
+    place: str, stand_in: StandIn, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A rule for a chat field would take a field that has another meaning here."""
+    rules = Mock()
+    rules.handle.side_effect = AssertionError("the rules were asked")
+    steps = "omnimarket.nodes.node_llm_delegation_call_effect.handlers."
+    for step in ("handler_inference_intent", "handler_llm_delegation_call"):
+        monkeypatch.setattr(f"{steps}{step}.PROVIDER_REQUEST_FIELDS", rules)
+
+    if place == "cloud":
+        assert not from_the_cloud("anthropic", MODEL).error_message
+    else:
+        got = await from_this_computer(monkeypatch, tmp_path, "anthropic", MODEL)
+        assert got.status == "completed"
+
+    assert stand_in.urls[-1].endswith("/messages")
+    rules.handle.assert_not_called()
+
+
 def test_a_wish_that_claude_cannot_take_is_a_failure_and_not_sent(
     stand_in: StandIn,
 ) -> None:
@@ -180,11 +227,11 @@ def test_the_workspace_header_of_the_route_is_sent(stand_in: StandIn) -> None:
 
 @pytest.mark.parametrize("status", [401, 200])
 def test_a_refusal_never_repeats_the_key(status: int, stand_in: StandIn) -> None:
-    error = {"type": "authentication_error", "message": f"invalid {KEY}"}
+    error = {"type": "authentication_error", "message": f"not a good one: {KEY}"}
     stand_in.says = (status, {"type": "error", "error": error})
 
     answer = from_the_cloud("anthropic", MODEL)
 
     assert stand_in.headers[0].get("x-api-key") == KEY
-    assert answer.error_message
+    assert "not a good one" in answer.error_message
     assert KEY not in answer.model_dump_json()
