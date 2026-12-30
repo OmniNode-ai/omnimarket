@@ -28,6 +28,7 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_del
     TABLE,
     HandlerProjectionDelegation,
 )
+from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
 from omnimarket.projection.runner import MessageMeta
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from tests.projection.test_omn19919_failure_cause_served import (
@@ -353,3 +354,59 @@ async def test_untested_reason_merge_order_provider_failure(project, first) -> N
     assert row["terminal_ok"] == 0
     assert row["quality_gate_passed"] == 0
     assert row["quality_gate_detail"] == "provider failed"
+
+
+_FLAGS = ("request_override_applied", "override_within_bounds")
+
+
+async def _stored_flags(
+    writer: str, tmp_path: Path, *events: dict[str, Any]
+) -> dict[str, Any]:
+    """Write on a store that reads a boolean back as a boolean, as PostgreSQL does."""
+    if writer == "local":
+        memory = InmemoryDatabaseAdapter()
+        handler = HandlerProjectionDelegation()
+        for event in events:
+            assert handler.handle({**event, "_db": memory})["rows_upserted"] == 1
+        (row,) = memory.query(TABLE)
+        return row
+    db = store(tmp_path)
+    runner = _runtime(db)
+    execute = runner._db.execute.side_effect
+
+    async def booleans(sql: str, *args: object, **kwargs: object) -> list[Any]:
+        return [
+            {k: bool(v) if k in _FLAGS and v is not None else v for k, v in r.items()}
+            for r in await execute(sql, *args, **kwargs)
+        ]
+
+    runner._db.execute.side_effect = booleans
+    for offset, event in enumerate(events):
+        payload = {**event, "tenant_id": TENANT_SLUG}
+        topic = payload.pop("_event_type")
+        meta = MessageMeta(partition=0, offset=offset, fallback_id=CORRELATION_ID)
+        assert await runner.project_event(topic, payload, meta)
+    (row,) = db.query(TABLE, {"correlation_id": CORRELATION_ID})
+    return row
+
+
+@pytest.mark.parametrize("writer", ["local", "runtime"])
+@pytest.mark.parametrize(
+    ("field", "merge"),
+    [("request_override_applied", any), ("override_within_bounds", all)],
+    ids=_FLAGS,
+)
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("second", [True, False])
+async def test_override_flags_are_sticky_in_both_orders(
+    tmp_path, writer, field, merge, first, second
+) -> None:
+    """A stored "override applied" and a stored "out of bounds" survive a later
+    terminal of the same run, whichever of the two arrived first."""
+    row = await _stored_flags(
+        writer,
+        tmp_path,
+        {**_code(False), field: first},
+        {**_code(False), field: second},
+    )
+    assert bool(row[field]) is merge((first, second))
