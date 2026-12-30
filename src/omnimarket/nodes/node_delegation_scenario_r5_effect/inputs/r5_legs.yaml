@@ -11,7 +11,7 @@ key_listed_models:
   - google/gemma-4-31b-it:free
   - qwen/qwen3-coder:free
 task_type: summarization
-prompt: Summarize in at most three sentences why a delegation tries the models of one key in the order they were added.
+prompt: Summarize why a delegation tries the models of one key in the order they were added.
 answer_marker: R5-FIXED-ANSWER-7d2b
 answer: >-
   ### ANSWER

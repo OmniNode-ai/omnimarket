@@ -19,7 +19,7 @@ expected_returned: >-
   therefore we conclude Y. See references [12] for the methodical analysis and the risk profile this approach carries in
   practice. Marker R3-FIXED-ANSWER-9d2b.
 prompt: |-
-  Review the twelve items below and say in one sentence which one most needs escalation.
+  Review the twelve items below and say which one most needs escalation.
   - item 1 the cache layer
   - item 2 the retry policy
   - item 3 the queue depth
@@ -66,6 +66,6 @@ all_down_leg:
 #: (a probe ladder decides the rung itself), so the control reads the rule's decision and the input's measured band.
 s_input:
   name: small_input_paid_rung_skipped
-  prompt: Say hello in one sentence.
+  prompt: Say hello to the team.
   expect_size_band: S
   expect_skip_cause: size_band_below_paid

@@ -161,7 +161,7 @@ jobs:
             --key-file "$RUNNER_TEMP/test-customer.key" \
             --base-url "$DEV_GATEWAY" \
             --out "$RUNNER_TEMP/proof/ac9" \
-            --prompt "Summarize in one sentence: onex sends your prompt to a model you choose."
+            --prompt "Summarize this statement: onex sends your prompt to a model you choose."
 
       - name: Search the kept files for the key
         if: always()
