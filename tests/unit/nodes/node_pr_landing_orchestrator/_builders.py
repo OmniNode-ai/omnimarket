@@ -67,9 +67,10 @@ from omnimarket.nodes.node_pr_lifecycle_triage_compute.models.model_head_check_v
     ModelHeadCheckVerdict,
 )
 
-# The goal-binding replay loads this module over the source tree of the version
-# before the goal binding too, so what that tree lacks is imported where used.
 if TYPE_CHECKING:
+    from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
+        HandlerPrLandingGoalBinding,
+    )
     from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
         PendingAnswer,
     )
@@ -348,6 +349,7 @@ def bound(
     )
     if command.operation not in writes or command.head_sha is None:
         return command
+    # Imported here: the goal-binding replay loads this file over an older tree.
     from omnimarket.models.pr_landing_goal.model_pr_landing_goal_binding import (
         ModelPrLandingGoalBinding,
     )
@@ -374,6 +376,7 @@ def pending_command(
 
     Both reads give the same row: the judgment the command is bound to, in flight.
     """
+    # Imported here: the goal-binding replay loads this file over an older tree.
     from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
         PendingAnswer,
         PendingRead,
@@ -430,8 +433,9 @@ def pending_command(
     return matches
 
 
-def binding_on() -> Any:
+def binding_on() -> HandlerPrLandingGoalBinding:
     """The shipped binding handler with its stored setting read as true."""
+    # Imported here: the goal-binding replay loads this file over an older tree.
     from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.handler_pr_landing_goal_binding import (
         HandlerPrLandingGoalBinding,
     )
@@ -472,8 +476,7 @@ class GoalAdmittedHandler(HandlerPrLandingOrchestrator):
     """
 
     def __init__(self, **kwargs: Any) -> None:
-        if "goal_binding_switch" not in kwargs:
-            kwargs["goal_binding_switch"] = binding_on()
+        kwargs.setdefault("goal_binding_switch", binding_on())
         super().__init__(**kwargs)
 
     async def handle(self, message: Any) -> Any:

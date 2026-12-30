@@ -17,12 +17,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import pytest
 from pydantic import SecretStr
 
+from omnimarket.handlers import operating_limits
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.nodes.node_capture_silence_watch_effect.handlers import (
     handler_capture_silence_watch as handler_module,
@@ -45,10 +47,15 @@ def hosts(*entries: tuple[str, ...]) -> list[dict[str, Any]]:
 
 
 class Store:
-    """The injected settings store: one document for whatever record is asked for."""
+    """The injected settings store: one document for whatever record is asked for.
 
-    def __init__(self, listed: object = None, *, mode: str = "doc") -> None:
-        self.listed, self.mode = listed, mode
+    It stands for a store whose record has the look beyond the window switched on; ``look=None`` leaves the key out.
+    """
+
+    def __init__(
+        self, listed: object = None, *, mode: str = "doc", look: object = True
+    ) -> None:
+        self.listed, self.mode, self.look = listed, mode, look
         self.asked: list[str] = []
 
     async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
@@ -59,13 +66,39 @@ class Store:
             return None
         if self.mode == "no_document":
             return {"overlay_id": overlay_id}
-        return {"overlay_id": overlay_id, "document": {"hosts": self.listed}}
+        document: dict[str, Any] = {"hosts": self.listed}
+        if self.look is not None:
+            document["look_beyond_window"] = self.look
+        return {"overlay_id": overlay_id, "document": document}
+
+
+# taken at import, before the suite stands its own limits store in for every test
+_PROCESS_STORE = operating_limits._process_store
+
+
+def use_process_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The record is read through the store the process declares, not through the suite's limits store."""
+    monkeypatch.setattr(operating_limits, "_process_store", _PROCESS_STORE)
 
 
 def use_store(monkeypatch: pytest.MonkeyPatch, store: Store | None) -> None:
+    use_process_store(monkeypatch)
     monkeypatch.setattr(
         declared_source, "resolve_declared_overlay_store", lambda *_a, **_k: store
     )
+
+
+def use_lane_store(monkeypatch: pytest.MonkeyPatch, store: Store | None) -> list[bool]:
+    """No store is declared; the lane's snapshot store is ``store``. Returns one entry per lane read."""
+    reads: list[bool] = []
+    use_store(monkeypatch, None)
+
+    def lane(*_args: Any, **kwargs: Any) -> Any:
+        reads.append(bool(kwargs.get("own_reader")))
+        return None if store is None else SimpleNamespace(store=store)
+
+    monkeypatch.setattr(declared_source, "resolve_lane_overlay_store", lane)
+    return reads
 
 
 def use_expected_list(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
@@ -218,6 +251,7 @@ class NamedFaultReader(handler_module.PostgresCaptureWatchReader):
         super().__init__(dsn=dsn)
         self.fault = fault
         self.gone = gone
+        self.looks: list[tuple[str, ...]] = []
 
     def read(self, source: Any, *, active_since: datetime) -> Any:
         if self.fault == "first_raises" and source.expected_hosts_record:
@@ -225,6 +259,7 @@ class NamedFaultReader(handler_module.PostgresCaptureWatchReader):
         return super().read(source, active_since=active_since)
 
     def read_named(self, source: Any, *, names: tuple[str, ...]) -> Any:
+        self.looks.append(names)
         if self.fault == "raises":
             raise ConnectionError("second read broke off")
         full = super().read_named(source, names=names)

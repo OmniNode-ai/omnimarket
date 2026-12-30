@@ -32,6 +32,7 @@ import re
 from typing import Final
 
 from omnimarket.models.installed_wheel_import_check import (
+    TEST_SUPPORT_FOLDERS,
     ModelInstalledWheelImportCheckInput,
     ModelInstalledWheelImportCheckResult,
     ModelWheelImportFinding,
@@ -55,7 +56,6 @@ _IMPORT_ALIASES: Final[dict[str, str]] = {
 _GUARD_EXCEPTIONS: Final[frozenset[str]] = frozenset(
     {"ImportError", "ModuleNotFoundError", "Exception"}
 )
-_TEST_SEGMENTS: Final[frozenset[str]] = frozenset({"tests", "testing"})
 
 
 def normalise_distribution(name: str) -> str:
@@ -70,10 +70,10 @@ def _is_test_support(dotted_or_path: str) -> bool:
         .split(".")
     )
     return (
-        any(p in _TEST_SEGMENTS for p in parts[:-1])
+        any(p in TEST_SUPPORT_FOLDERS for p in parts[:-1])
         or parts[-1].startswith("test_")
         or parts[-1] == "conftest"
-        or parts[-1] in _TEST_SEGMENTS
+        or parts[-1] in TEST_SUPPORT_FOLDERS
     )
 
 

@@ -20,8 +20,8 @@ context:
       - label: AC9
         criterion_hash: 98081a35dd264d05de93413dac747668633e48bdc838182caaaaf6bfe7c3712a
         proposed_by: lane=q-rsd-goalatwrite-1345
-        accepted_by: lane=q-rsd-goalreader-1435
-        accepted_at: '2026-12-27T15:05:39Z'
+        accepted_by: lane=q-rsd-goalbindshort-0430
+        accepted_at: '2026-12-30T04:55:51Z'
 delivers: ["AC9"]
 requirements:
   - id: "req-ac1"

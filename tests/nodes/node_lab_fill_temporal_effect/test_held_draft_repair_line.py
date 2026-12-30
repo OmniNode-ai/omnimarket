@@ -99,7 +99,7 @@ def test_an_unread_watcher_state_holds_nothing(tmp_path: Path) -> None:
     assert _plan(_queue(), tmp_path / "absent.json") == {REPAIR, STORED}
 
 
-def test_only_a_code_brief_says_how_to_end_on_a_draft() -> None:
+def test_every_brief_says_how_to_end_on_a_draft() -> None:
     code = lane_queue.ModelLaneQueueLine(
         lane=STORED,
         ticket="OMN-21365",
@@ -112,4 +112,4 @@ def test_only_a_code_brief_says_how_to_end_on_a_draft() -> None:
     reading = code.model_copy(update={"brief": "kind: analysis\\nread it"})
 
     assert lane_queue.DRAFT_HELD_LINE in lane_queue.task_text(code)
-    assert lane_queue.DRAFT_HELD_LINE not in lane_queue.task_text(reading)
+    assert lane_queue.DRAFT_HELD_LINE in lane_queue.task_text(reading)
