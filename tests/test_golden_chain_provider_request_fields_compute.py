@@ -115,7 +115,7 @@ def test_a_rule_reaches_the_whole_name_and_no_other() -> None:
 
 def test_every_name_that_setup_calls_near_is_an_own_server() -> None:
     """The rule has its own list, because a handler may not import another one."""
-    assert ".ts.net" in _NEAR_NAME_SUFFIXES
+    assert set(_NEAR_NAME_SUFFIXES) >= {".ts.net"}
     for ending in _NEAR_NAME_SUFFIXES:
         assert _sent(f"http://gpu{ending}:8000/v1", "model-a", OFF) == OFF, ending
 

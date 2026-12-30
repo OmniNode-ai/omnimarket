@@ -63,6 +63,7 @@ from omnimarket.handlers.model_catalog import (
     models_dev_provider_id,
     runtime_catalog_entry,
 )
+from omnimarket.handlers.provider_secret_scrubbing import scrub_key_values
 from omnimarket.handlers.routing import delegation_backend_resolution
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
@@ -730,7 +731,7 @@ def _as_it_ended(
             "unknown end word from %s for %s: %s",
             request.provider,
             request.model_id,
-            scrub_secrets(str(word), sent_keys)[:64],
+            scrub_key_values(SENT_KEY_REMOVAL.cut(str(word), sent_keys))[:64],
         )
     if end is EnumProviderFinishReason.ERROR or choice.get("error"):
         failure = EnumDelegationFailureClass.MODEL_UNAVAILABLE

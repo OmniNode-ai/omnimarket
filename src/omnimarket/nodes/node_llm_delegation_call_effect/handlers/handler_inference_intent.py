@@ -62,6 +62,7 @@ from omnimarket.handlers.delegation_tool_format_control import (
     is_unexpected_tool_format_answer,
     with_no_tools_note,
 )
+from omnimarket.handlers.provider_secret_scrubbing import scrub_key_values
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -138,6 +139,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import
 )
 from omnimarket.nodes.node_provider_request_fields_compute.container.container_provider_request_fields import (
     PROVIDER_REQUEST_FIELDS,
+)
+from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
+    SENT_KEY_REMOVAL,
 )
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
@@ -1680,7 +1684,9 @@ class HandlerInferenceIntent:
             **_reported_charge_fields(data),
             **_finish_reason_fields(
                 finish_reason,
-                scrub_secrets(str(choice.get("finish_reason")), sent_keys)[:64],
+                scrub_key_values(
+                    SENT_KEY_REMOVAL.cut(str(choice.get("finish_reason")), sent_keys)
+                )[:64],
             ),
         )
 
