@@ -269,6 +269,7 @@ def test_a_strictly_requested_piled_host_refuses(
         (("7",), 7),
         (("3", "924"), 924),
         (("924", "x", "3"), 924),
+        (("9" * 5000, "7"), 7),
     ],
 )
 def test_the_advertised_reading_takes_the_largest_count_it_can_read(

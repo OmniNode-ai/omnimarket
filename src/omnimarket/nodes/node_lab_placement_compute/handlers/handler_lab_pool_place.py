@@ -121,7 +121,7 @@ def _disk_wait_tasks(tools: Iterable[str]) -> int | None:
         for tool in tools
         if tool.startswith(DISK_WAIT_TOOL_PREFIX)
     )
-    return max((int(v) for v in values if v.isdecimal()), default=None)
+    return max((int(v) for v in values if v.isdecimal() and len(v) < 10), default=None)
 
 
 def _pile_refusal(ad: ModelHostCapacityAdvertisement, limits: ModelPileBars) -> str:
