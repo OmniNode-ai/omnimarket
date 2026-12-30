@@ -37,6 +37,12 @@ context:
         proposed_by: lane=q-rsd-guardlast-0500
         accepted_by: lane=q-rsd-guardlastreader-0900r2
         accepted_at: "2026-12-29T10:58:00Z"
+    dod-omn28608-unguarded-kinds-compared:
+      - label: AC6
+        criterion_hash: "sha256:f7f601c249b292f7eb8cb1703cdc3cce7eca7c10dcb2789147cdedf1a6e1df75"
+        proposed_by: lane=q-rsd-bi4tests-1955r3
+        accepted_by: lane=q-rsd-bi4read-1115r3
+        accepted_at: "2026-12-30T11:47:35Z"
 requirements:
   - id: req-omn28608-guarded-done
     statement: A guarded Done is written only for what it was judged on, and at most once.
