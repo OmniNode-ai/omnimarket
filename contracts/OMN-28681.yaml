@@ -31,6 +31,24 @@ context:
         proposed_by: "lane=q-rsd-noopbuild-1945"
         accepted_by: "lane=q-rsd-noopfinreader-0900"
         accepted_at: "2026-12-29T13:17:28Z"
+    dod-omn28681-decision-facts:
+      - label: AC1
+        criterion_hash: "sha256:35449ca5a5b4dfc66d61951dbe4bf65e627eac11b892b7fe342e6b241a0660b9"
+        proposed_by: "lane=q-rsd-noopnine-0850"
+        accepted_by: "lane=q-rsd-noopresreader-2120"
+        accepted_at: "2026-12-30T05:31:09Z"
+    dod-omn28681-request-boundary:
+      - label: AC2
+        criterion_hash: "sha256:e193a9925e01d3c17a37955015b4c59c7e44db4d97f14ed9ca060fa5eed85fc8"
+        proposed_by: "lane=q-rsd-noopclose-1420"
+        accepted_by: "lane=q-rsd-noopresreader-2120"
+        accepted_at: "2026-12-30T05:31:09Z"
+    dod-omn28681-stage-and-plugin:
+      - label: AC2
+        criterion_hash: "sha256:e193a9925e01d3c17a37955015b4c59c7e44db4d97f14ed9ca060fa5eed85fc8"
+        proposed_by: "lane=q-rsd-noopresidual-1735"
+        accepted_by: "lane=q-rsd-noopresreader-2120"
+        accepted_at: "2026-12-30T05:31:09Z"
 requirements:
   - id: req-omn28681-request-noop
     statement: A designed zero-row delivery of the delegation writer declares why it wrote nothing.
@@ -100,7 +118,7 @@ dod_evidence:
   - id: dod-omn28681-stage-and-plugin
     description: >-
       The stage and error class the writer hands the fallback, the logging flag, and the registering plugin compared with
-      its exemplar. No second worker has checked this item yet.
+      its exemplar.
     source: manual
     execution_scope: hosted_and_local
     binds_ac: [AC2]
