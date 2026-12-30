@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -252,6 +253,255 @@ def test_run_folder_kept_when_an_archived_file_changes_after_the_proof(
     assert answer["archive"] == str(world.archive)
     assert tree_state(world.run) == before
     assert not world.note.exists()
+
+
+# A damage of the proven archive that keeps the size and puts the old time back.
+_REPLACED = (
+    "other = p.with_name('other')\n"
+    "other.write_bytes(b'x' * t.st_size)\n"
+    "os.utime(other, ns=(t.st_atime_ns, t.st_mtime_ns))\n"
+    "os.replace(other, p)"
+)
+_REWRITTEN = f"p.write_bytes(b'x' * t.st_size)\n{_OLD_TIME}"
+
+
+def _kept_for_the_archive(world: World, seen: Path) -> None:
+    before = tree_state(world.run)
+    done, answer = world.end()
+    assert seen.is_file(), done.stdout + done.stderr[-2000:]
+    assert answer is not None, done.stdout + done.stderr[-2000:]
+    assert answer["removed"] == [], answer
+    assert answer["kept"][RUN] == "archive-differs"
+    assert answer["archive"] == str(world.archive)
+    assert tree_state(world.run) == before
+    assert not world.note.exists()
+
+
+@pytest.mark.parametrize(
+    "damage",
+    ["p.unlink()", f"os.truncate(p, 3)\n{_OLD_TIME}", _REPLACED],
+    ids=["deleted", "cut", "replaced-same-size"],
+)
+@pytest.mark.parametrize("name", ["commits.bundle", "manifest.json"])
+def test_run_folder_kept_when_a_record_of_the_archive_changes_after_the_proof(
+    world: World, name: str, damage: str
+) -> None:
+    """The bundle can be the only copy of an unpushed commit."""
+    _reflog_commit(world, "extra.txt")
+    record = world.archive / name
+    seen = _at_second_walk(
+        world, f"p = pathlib.Path({str(record)!r})\nt = p.stat()\n{damage}"
+    )
+    _kept_for_the_archive(world, seen)
+
+
+_LINK_TO_COPY = "import shutil\nshutil.copy2(p, AWAY)\np.unlink()\np.symlink_to(AWAY)"
+# The folder of the archived file moves away whole, so the file keeps its number
+# and every time; only following the link would miss what stands there now.
+_LINK_TO_ITSELF = (
+    "os.rename(p.parent, AWAY)\np.parent.mkdir()\np.symlink_to(AWAY / p.name)"
+)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [_LINK_TO_COPY, _LINK_TO_ITSELF, "p.chmod(0)", _REWRITTEN],
+    ids=["link-to-equal-copy", "link-to-itself", "mode-000", "same-size-old-time"],
+)
+def test_run_folder_kept_when_an_archived_file_is_swapped_after_the_proof(
+    world: World, damage: str
+) -> None:
+    _reflog_commit(world, "extra.txt")
+    (world.run / "only.db").write_bytes(b"only copy\n")
+    copy = world.archive / "files" / "runs" / RUN / "only.db"
+    seen = _at_second_walk(
+        world,
+        f"p = pathlib.Path({str(copy)!r})\nt = p.stat()\n"
+        f"AWAY = pathlib.Path({str(world.base / 'away')!r})\n{damage}",
+    )
+    _kept_for_the_archive(world, seen)
+
+
+def test_run_folder_kept_when_an_archived_file_with_two_names_is_rewritten(
+    world: World,
+) -> None:
+    """A second name must not hide a rewrite that keeps size and time."""
+    (world.run / "only.db").write_bytes(b"only copy\n")
+    copy = world.archive / "files" / "runs" / RUN / "only.db"
+    second = world.base / "second-name"
+    seen = _at_second_walk(
+        world, f"p = pathlib.Path({str(copy)!r})\nt = p.stat()\n{_REWRITTEN}"
+    )
+    with world.hook.open("a") as handle:
+        handle.write(
+            "_rename = pathlib.Path.rename\n"
+            "def _named(self, target):\n"
+            "    found = _rename(self, target)\n"
+            f"    if pathlib.Path(target) == pathlib.Path({str(world.archive)!r}):\n"
+            f"        os.link({str(copy)!r}, {str(second)!r})\n"
+            "    return found\n"
+            "pathlib.Path.rename = _named\n"
+        )
+    _kept_for_the_archive(world, seen)
+    assert second.stat().st_nlink == 2
+
+
+def test_run_folder_ends_with_an_unpushed_commit_and_an_untouched_archive(
+    world: World,
+) -> None:
+    """The step's own sync and note change no stamp that the last look reads."""
+    commit = _reflog_commit(world, "extra.txt")
+    (world.run / "only.db").write_bytes(b"only copy\n")
+    _goes(world)
+    assert world.recovered(commit)
+
+
+# -- two requests for one folder ------------------------------------------------
+
+
+def _start_end(world: World, hook: Path, script: Path) -> subprocess.Popen[str]:
+    """A second caller of its own: the complete program, in its own process."""
+    with script.open() as handle:
+        return subprocess.Popen(
+            ["/bin/sh"],
+            stdin=handle,
+            env={**world.env, "RUN_FOLDER_HOOK": str(hook)},
+            cwd=world.base,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+
+def _script(world: World) -> Path:
+    program = world.program()
+    marker = "\nrequest = json.loads("
+    assert program.count(marker) == 1, "the program's request line moved"
+    script = world.base / "end.sh"
+    script.write_text(program.replace(marker, _PREAMBLE + marker))
+    return script
+
+
+def _answer_of(proc: subprocess.Popen[str]) -> dict[str, Any]:
+    out, err = proc.communicate(timeout=90)
+    assert "Traceback" not in err, err[-2000:]
+    line = out.strip().splitlines()[-1] if out.strip() else ""
+    assert line.startswith("LANE-RETENTION "), out + err[-2000:]
+    return dict(json.loads(line.partition(" ")[2]))
+
+
+def _meet(base: Path) -> str:
+    """Hook lines: stop here until both callers have arrived."""
+    return (
+        "import os, pathlib, time\n"
+        f"_BASE = pathlib.Path({str(base)!r})\n"
+        "def _meet():\n"
+        "    (_BASE / f'arrived-{os.getpid()}').write_text('')\n"
+        "    for _ in range(1500):\n"
+        "        if len(list(_BASE.glob('arrived-*'))) >= 2:\n"
+        "            return\n"
+        "        time.sleep(0.02)\n"
+        "    raise RuntimeError('the second caller never arrived')\n"
+        "def _wait_for_the_loser():\n"
+        "    for _ in range(1500):\n"
+        "        if (_BASE / 'loser-answered').exists():\n"
+        "            return\n"
+        "        time.sleep(0.02)\n"
+    )
+
+
+_AT_THE_ARCHIVE = f"""
+_real = pathlib.Path.rename
+def _wrapped(self, target):
+    if pathlib.Path(target).name != {RUN!r}:
+        return _real(self, target)
+    _meet()
+    found = _real(self, target)
+    _wait_for_the_loser()
+    return found
+pathlib.Path.rename = _wrapped
+"""
+_AT_THE_NOTE = """
+_real = os.open
+def _wrapped(path, flags, *a, **k):
+    if not str(path).endswith('.removal-begun'):
+        return _real(path, flags, *a, **k)
+    _meet()
+    found = _real(path, flags, *a, **k)
+    _wait_for_the_loser()
+    return found
+os.open = _wrapped
+"""
+
+
+@pytest.mark.parametrize(
+    ("meeting", "standing"),
+    [(_AT_THE_ARCHIVE, False), (_AT_THE_NOTE, True)],
+    ids=["at-the-archive", "at-the-note"],
+)
+def test_run_folder_kept_by_the_loser_of_two_requests_at_once(
+    world: World, meeting: str, standing: bool
+) -> None:
+    if standing:
+        _earlier_pass(world)
+    hook = world.base / "meet.py"
+    hook.write_text(_meet(world.base) + meeting)
+    script = _script(world)
+    callers = [_start_end(world, hook, script), _start_end(world, hook, script)]
+    try:
+        for _ in range(3000):
+            done = [proc for proc in callers if proc.poll() is not None]
+            if done:
+                break
+            time.sleep(0.02)
+        assert done, "neither caller ended"
+        lost = _answer_of(done[0])
+        (world.base / "loser-answered").write_text("")
+        won = _answer_of(next(proc for proc in callers if proc is not done[0]))
+    finally:
+        for proc in callers:
+            proc.kill()
+    assert lost["removed"] == [], lost
+    assert lost["kept"][RUN] == "another-request-removing", lost
+    assert won["removed"] == [RUN], won
+    assert not world.run.exists()
+
+
+def test_run_folder_kept_answer_when_the_folder_goes_during_the_reading(
+    world: World,
+) -> None:
+    script = _script(world)
+    gone = world.base / "winner-done"
+    hook = world.base / "late.py"
+    hook.write_text(
+        "import __main__, pathlib, subprocess\n"
+        "_H = __main__.HandlerRetentionEffects\n"
+        "_real = _H._walk\n_walks = []\n"
+        "def _wrapped(*a):\n"
+        "    _walks.append(1)\n"
+        "    if len(_walks) == 1:\n"
+        f"        with open({str(script)!r}) as handle:\n"
+        "            done = subprocess.run(['/bin/sh'], stdin=handle, "
+        "capture_output=True, text=True, env={**__import__('os').environ, "
+        "'RUN_FOLDER_HOOK': ''})\n"
+        f"        pathlib.Path({str(gone)!r}).write_text(done.stdout)\n"
+        "    return _real(*a)\n"
+        "_H._walk = _wrapped\n"
+    )
+    loser = _answer_of(_start_end(world, hook, script))
+    assert f'"removed": ["{RUN}"]' in gone.read_text()
+    assert loser["removed"] == [], loser
+    assert loser["kept"][RUN] == "folder-gone", loser
+
+
+def test_run_folder_kept_answer_after_another_request_removed_the_folder(
+    world: World,
+) -> None:
+    _goes(world)
+    done, answer = world.end()
+    assert answer is not None, done.stdout + done.stderr[-2000:]
+    assert answer["removed"] == [], answer
+    assert answer["kept"][RUN] == "folder-gone", answer
 
 
 def test_run_folder_kept_when_the_second_walk_fails(world: World) -> None:

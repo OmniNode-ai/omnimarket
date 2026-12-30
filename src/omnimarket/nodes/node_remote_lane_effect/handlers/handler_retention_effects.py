@@ -10,6 +10,7 @@ the decision answers with a keep.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -114,10 +115,20 @@ def _stamp_of(info: os.stat_result) -> str:
     return f"{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{changed}"
 
 
-def _look_of(path: Path) -> tuple[int, int, int]:
-    """Kind, size and modification time of an entry, without reading it."""
+def _look_of(path: Path) -> tuple[int, int, int, int, int]:
+    """Kind, inode, size, modification and change time, without reading or following.
+
+    The change time counts for every file here, also one with two names: an
+    archived file is no shared cache file, so a change of it keeps the folder.
+    """
     info = os.lstat(path)
-    return stat.S_IFMT(info.st_mode), info.st_size, info.st_mtime_ns
+    return (
+        stat.S_IFMT(info.st_mode),
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
 
 
 def _digest_of(path: Path) -> str:
@@ -320,12 +331,56 @@ class HandlerRetentionEffects:
         note = archive.parent / (request.run + ".removal-begun")
         if os.path.lexists(note):
             # A removal began before: this run is never taken up again.
-            return cls._answer(request, archive, ctx, "remainder", {})
+            reason = "remainder" if os.path.lexists(run) else "folder-gone"
+            return cls._answer(request, archive, ctx, reason, {})
+        try:
+            reason, seen = cls._judge(decide, request, run, ctx, archive)
+        except (OSError, ValueError) as error:
+            # Another request can take the folder or the archive's name while
+            # this one works; any other failure is this request's own.
+            reason, seen = cls._taken(run, note), {}
+            if (
+                not reason
+                and isinstance(error, OSError)
+                and error.errno in (errno.ENOTEMPTY, errno.EEXIST)
+                and os.path.lexists(archive)
+            ):
+                reason = "another-request-removing"
+            if not reason:
+                raise
+        if reason:
+            reason = cls._taken(run, note) or reason
+            return cls._answer(request, archive, ctx, reason, seen)
+        try:
+            descriptor = os.open(note, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            reason = cls._taken(run, note) or "another-request-removing"
+            return cls._answer(request, archive, ctx, reason, seen)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        _sync(note.parent)
+        _inside(root, run)
+        answer = cls._answer(request, archive, ctx, "", seen)
+        shutil.rmtree(run)
+        return answer._replace(removed=[run.name])
+
+    @classmethod
+    def _judge(
+        cls,
+        decide: type[ProtocolRetentionDecision],
+        request: EndedRun,
+        run: Path,
+        ctx: Path,
+        archive: Path,
+    ) -> tuple[str, dict[str, Any]]:
+        """Read, archive, read again. No reason means the folder may go."""
+        root = Path(request.root)
         first = cls._pass(decide, request, run, ctx, archive)
         verdict = decide.handle(first["findings"])
         if not verdict.goes or not request.delete:
-            reason = verdict.reason or "delete-disabled"
-            return cls._answer(request, archive, ctx, reason, first)
+            return verdict.reason or "delete-disabled", first
         cls._keep_archive(request, root, archive, first)
         proven, looked = cls._prove_archive(decide, request, archive, first)
         # Read again only now: the proof takes long, and whatever entered or
@@ -343,18 +398,14 @@ class HandlerRetentionEffects:
         verdict = decide.handle(findings)
         if verdict.goes:
             verdict = decide.handle(findings._replace(archive=proven))
-        if not verdict.goes:
-            return cls._answer(request, archive, ctx, verdict.reason, second)
-        descriptor = os.open(note, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-        _sync(note.parent)
-        _inside(root, run)
-        answer = cls._answer(request, archive, ctx, "", second)
-        shutil.rmtree(run)
-        return answer._replace(removed=[run.name])
+        return ("" if verdict.goes else verdict.reason), second
+
+    @classmethod
+    def _taken(cls, run: Path, note: Path) -> str:
+        """The reason when another request has the folder, else no reason."""
+        if not os.path.lexists(run):
+            return "folder-gone"
+        return "another-request-removing" if os.path.lexists(note) else ""
 
     @classmethod
     def _answer(
@@ -1320,7 +1371,7 @@ class HandlerRetentionEffects:
         request: EndedRun,
         archive: Path,
         reading: dict[str, Any],
-    ) -> tuple[str, dict[str, tuple[int, int, int]]]:
+    ) -> tuple[str, dict[str, tuple[int, int, int, int, int]]]:
         """Read the whole archive under its final name against this reading.
 
         Every file is compared by digest with what an archive of the reading
@@ -1328,7 +1379,7 @@ class HandlerRetentionEffects:
         Anything else, a failed reading too, is "archive-differs". Also answers
         how each file looked just before its digest was taken.
         """
-        looked: dict[str, tuple[int, int, int]] = {}
+        looked: dict[str, tuple[int, int, int, int, int]] = {}
         try:
             files = dict(reading["state"].sources)
             bundle = archive / "commits.bundle" if reading["needed"] else None
@@ -1358,13 +1409,14 @@ class HandlerRetentionEffects:
         return "", looked
 
     @classmethod
-    def _look_again(cls, archive: Path, looked: dict[str, tuple[int, int, int]]) -> str:
+    def _look_again(
+        cls, archive: Path, looked: dict[str, tuple[int, int, int, int, int]]
+    ) -> str:
         """ "archive-differs" unless every proven file still looks as the proof saw it.
 
         No digest: reading a history again takes seconds, in which a new file of
         the run folder would be lost.
         """
-        # Not seen here: a change of content that keeps both size and time.
         try:
             for name, look in looked.items():
                 if _look_of(archive / name) != look:
