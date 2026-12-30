@@ -37,7 +37,7 @@ from omnimarket.handlers import model_key_pending_event as pending_event
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_check_progress import while_checking
 from omnimarket.handlers.model_key_words import key_check_refusal, model_not_chosen_line
-from omnimarket.handlers.model_provider_labels import MODEL_LABELS
+from omnimarket.handlers.model_provider_labels import KEY_HINTS, MODEL_LABELS
 from omnimarket.handlers.routing import byok_catalog_providers as catalog
 from omnimarket.handlers.routing.byok_model_discovery import discover_byok_model_sync
 from omnimarket.handlers.routing.byok_plan_detection import detect_byok_plan
@@ -199,6 +199,8 @@ def resolve_plan(
         return None, None
     declared = byok_provider_plans(provider)
     routable = byok_routable_plans(provider)
+    if routable != declared:  # AC14: a plan that a customer may not use here
+        echo(KEY_HINTS[provider])
     if plan_option is not None:
         named = plan_option.strip().lower()
         if named not in declared:
@@ -215,7 +217,7 @@ def resolve_plan(
         "key with a one-token request to find which is yours."
     )
     detection = asyncio.run(detect_byok_plan(provider, value))
-    if detection.refused_plan is not None:
+    if detection.refused_plan:
         _refuse_plan_not_permitted(provider, detection.refused_plan)
     if detection.plan is not None:
         _refuse_plan_not_permitted(provider, detection.plan)
@@ -224,9 +226,8 @@ def resolve_plan(
             echo(cli_failure.say("model_no_credit", provider=MODEL_LABELS[provider]))
         return detection.plan, detection.model
     sentence = _UNDECIDED_PLAN.get(detection.outcome, "model_key_plan_unknown")
-    plans = " or --plan ".join(routable)
     raise ModelKeyRefusedError(
-        cli_failure.say(sentence, provider=provider, plans=plans)
+        cli_failure.say(sentence, provider=provider, plans=" or --plan ".join(routable))
     )
 
 

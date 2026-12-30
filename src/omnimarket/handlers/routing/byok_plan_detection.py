@@ -23,6 +23,7 @@ and reading the answer:
 * ``answered``: the key authenticated on that product.
 * ``rejected``: the product refused the key (401/403).
 * ``no_credit``: z.ai 1113, no balance or resource package for this product.
+* ``plan_key``: z.ai 1315, z.ai itself marks the key as one for the Coding Plan.
 * ``inconclusive``: anything else (a throttle, a 5xx, a capacity code, a network
   failure). Not evidence about the key, so it is never read as a rejection.
 
@@ -38,6 +39,7 @@ Then:
 * no routable plan answered and some were inconclusive: ``inconclusive``. A
   surface that could not be reached might have been the right one, so nothing
   is refused on this evidence.
+* a key marked ``plan_key`` is ``not_permitted`` at once (OMN-26688).
 * else each detection-only plan is now tried. One that answers means the key
   belongs only to a plan the provider's terms bar us from routing:
   ``not_permitted``, no plan, with ``refused_plan`` and the catalogue's typed
@@ -102,7 +104,7 @@ _PROBE_MAX_TOKENS = 1
 #: a probe reaches a provider exactly the way a delegation will.
 PostChatCompletion = Callable[..., ModelTransportResponse]
 
-Verdict = Literal["answered", "rejected", "no_credit", "inconclusive"]
+Verdict = Literal["answered", "rejected", "no_credit", "plan_key", "inconclusive"]
 
 #: HTTP statuses that mean "this product does not know this key".
 _REJECTED_STATUSES = frozenset({"401", "403"})
@@ -113,6 +115,8 @@ _CODE_VERDICTS: dict[str, Verdict] = {
     **dict.fromkeys(("1000", "1001", "1002", "1003", "1004"), "rejected"),
     # No balance here. Also what a Coding-Plan key gets on the general API (OMN-6790).
     "1113": "no_credit",
+    # A key for the Coding Plan only.
+    "1315": "plan_key",
     # The key authenticated and its window is spent.
     **dict.fromkeys(("1308", "1310", "1316", "1317"), "answered"),
 }
@@ -326,15 +330,19 @@ async def detect_byok_plan(
     # terms bar us from routing. A routable surface that could not answer might
     # have been the right one: on evidence that thin no detection-only surface
     # is contacted, and the result below is inconclusive.
-    if any(probe.verdict == "inconclusive" for probe in probes):
-        detection_only = []
+    said = {probe.verdict for probe in probes}
     refused: ModelByokProviderBackend | None = None
+    if "plan_key" in said and detection_only:
+        refused = detection_only[0]
+    if refused or "inconclusive" in said:
+        detection_only = []
     for row in detection_only:
         probe = await asyncio.to_thread(_probe_sync, post, row, secret, get)
         probes.append(probe)
-        if probe.verdict == "answered" and refused is None:
-            refused = row
-    if refused is not None:
+        if probe.verdict in ("answered", "plan_key"):
+            refused = refused or row
+        said.add(probe.verdict)
+    if refused:
         return ModelByokPlanDetection(
             provider=normalized,
             plan=None,
@@ -343,18 +351,16 @@ async def detect_byok_plan(
             refused_plan=refused.plan,
             refusal_code=refused.refusal_code,
         )
-    said = {probe.verdict for probe in probes}
-    outcome: Literal["rejected", "no_credit", "inconclusive"] = "inconclusive"
-    if said == {"rejected"}:
-        outcome = "rejected"
-    elif said == {"no_credit"} and len(routable) == 1:
-        outcome = "no_credit"
+    empty = said == {"no_credit"} and len(routable) == 1
+    unfound: Literal["rejected", "inconclusive"] = (
+        "rejected" if said == {"rejected"} else "inconclusive"
+    )
     return ModelByokPlanDetection(
         provider=normalized,
-        plan=routable[0].plan if outcome == "no_credit" else None,
-        outcome=outcome,
+        plan=routable[0].plan if empty else None,
+        outcome="no_credit" if empty else unfound,
         probes=tuple(probes),
-        model=probes[0].model if outcome == "no_credit" else None,
+        model=probes[0].model if empty else None,
     )
 
 

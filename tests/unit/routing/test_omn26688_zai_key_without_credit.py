@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-26688 AC13: a good Z.AI key without credit is not called a wrong key.
+"""OMN-26688 AC13 and AC14: what onex says about a Z.AI key before it saves it.
+
+AC13: a good key without credit is not called a wrong key.
 
 Z.AI answers HTTP 429 with code 1113 when the account has no balance or resource
 package (docs.z.ai/api-reference/api-code, read 2026-12-30). The plan check read
@@ -20,6 +22,18 @@ F7. The cloud intake refuses the key, or saves it under another plan.
 F8. Z.AI says 1113 already for its model list, and the text says that Z.AI could
     not be reached.
 
+AC14: a Coding Plan key is not used as a normal key. Z.AI marks such a key with
+code 1315 (HTTP 429, same page). A key that answers normally can still be one: only
+Z.AI's own console shows the kind (docs.z.ai/devpack/notice/api-key-management), so
+the person is told.
+
+F9.  A key that Z.AI marks with 1315, on either address, is saved, or its text is
+     not the one for a Coding Plan key.
+F10. The refusal waits for the Coding Plan address, which may not answer.
+F11. A normal key is refused. That includes an older one that both addresses answer.
+F12. The person is not told, before the key is saved, that only a Standard API Key
+     may be used and why. Or another provider's key gets that sentence.
+
 The stand-in for Z.AI sits below the real HTTP client: the model list, the
 one-token request, the reading of the answer, the command and the cloud intake
 are the shipped code. No request leaves this process.
@@ -38,6 +52,7 @@ from click.testing import CliRunner, Result
 from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
 
 from omnimarket.cli.cli_secret import models_group, secret_group
+from omnimarket.handlers.handler_model_keys import resolve_plan
 from omnimarket.handlers.routing import byok_model_discovery
 from omnimarket.handlers.routing.byok_plan_detection import detect_byok_plan
 from omnimarket.handlers.routing.byok_provider_backends import (
@@ -64,6 +79,10 @@ assert _ROW is not None
 #: The model that the catalogue itself offers for this provider.
 _MODEL = _ROW.default_models[0]
 _REF = "llm.glm.api_key"
+_WHY_NOT_A_PLAN_KEY = (
+    "A Coding Plan key may not be used here: Z.AI allows it only in the coding tools "
+    "it supports."
+)
 _GENERAL = "/api/paas/v4"
 _CODING = "/api/coding/paas/v4"
 #: Taken at import, before the suite's fixture that refuses every list read.
@@ -96,6 +115,7 @@ NO_CREDIT = _error(429, "1113")
 TOO_MANY = _error(429, "1302")
 WINDOW_SPENT = _error(429, "1308")
 WRONG_KEY = _error(401, "1000")
+PLAN_KEY = _error(429, "1315")
 
 
 class FakeZai:
@@ -141,9 +161,9 @@ def zai(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeZai:
     return fake
 
 
-def _secret_set() -> Result:
+def _secret_set(*options: str) -> Result:
     return CliRunner().invoke(
-        secret_group, ["set", _REF, "--model", _MODEL], input=f"{_KEY}\n"
+        secret_group, ["set", _REF, "--model", _MODEL, *options], input=f"{_KEY}\n"
     )
 
 
@@ -203,6 +223,37 @@ async def test_ac13_no_credit_inside_a_200_is_read_the_same(zai: FakeZai) -> Non
     assert (found.outcome, found.plan) == ("no_credit", "general_api")
 
 
+@pytest.mark.parametrize(
+    ("general", "coding"),
+    [
+        pytest.param(PLAN_KEY, _answers, id="F9-general-marks-it"),
+        pytest.param(PLAN_KEY, _unreachable, id="F10-plan-address-silent"),
+        pytest.param(PLAN_KEY, NO_CREDIT, id="F10-plan-address-no-credit"),
+        pytest.param(NO_CREDIT, PLAN_KEY, id="F9-plan-address-marks-it"),
+        pytest.param(WRONG_KEY, PLAN_KEY, id="F9-only-plan-address-knows-it"),
+        pytest.param(_error(200, "1315"), _unreachable, id="F9-inside-a-200"),
+    ],
+)
+async def test_ac14_a_key_zai_marks_as_a_plan_key_is_refused(
+    zai: FakeZai, general: Answer, coding: Answer
+) -> None:
+    zai.general, zai.coding = general, coding
+
+    found = await detect_byok_plan("glm", _KEY)
+
+    assert (found.outcome, found.plan) == ("not_permitted", None)
+    assert found.refused_plan == "coding_plan"
+    assert found.refusal_code == "BYOK_CODING_PLAN_NOT_PERMITTED"
+
+
+async def test_ac14_a_key_both_addresses_answer_is_a_normal_key(zai: FakeZai) -> None:
+    zai.general = zai.coding = _answers
+
+    found = await detect_byok_plan("glm", _KEY)
+
+    assert (found.outcome, found.plan) == ("detected", "general_api")
+
+
 # --- the command ------------------------------------------------------------
 
 
@@ -255,6 +306,39 @@ def test_ac13_the_command_still_refuses_a_plan_key(zai: FakeZai) -> None:
     assert done.exit_code != 0
     assert _stored() == []
     assert "Coding Plan" in done.output
+
+
+def test_ac14_the_command_refuses_a_key_zai_marks_as_a_plan_key(zai: FakeZai) -> None:
+    zai.general, zai.coding = PLAN_KEY, _unreachable
+
+    done = _secret_set()
+
+    assert done.exit_code != 0
+    assert _stored() == []
+    assert "That key is a z.ai GLM Coding Plan key" in done.output
+
+
+@pytest.mark.parametrize("plan", [None, "general_api"])
+def test_ac14_the_command_says_which_key_may_be_used_before_it_saves(
+    zai: FakeZai, plan: str | None
+) -> None:
+    zai.general = _answers
+
+    done = _secret_set(*(("--plan", plan) if plan else ()))
+
+    assert done.exit_code == 0, done.output
+    said = done.output.index("Create a Standard API Key")
+    assert _WHY_NOT_A_PLAN_KEY in done.output
+    assert said < done.output.index(f"Stored {_REF}")
+
+
+def test_ac14_another_provider_does_not_get_the_sentence() -> None:
+    said: list[str] = []
+
+    assert resolve_plan("openai", "made-up", None, said.append) == (None, None)
+    assert resolve_plan("anthropic", "made-up", None, said.append) == (None, None)
+
+    assert said == []
 
 
 def test_ac13_the_command_still_refuses_a_wrong_key(zai: FakeZai) -> None:
@@ -340,6 +424,9 @@ async def test_ac13_the_cloud_intake_saves_the_key_as_general_api(
         ),
         pytest.param(
             WRONG_KEY, WRONG_KEY, CredentialPlanUndeterminedError, id="wrong-key"
+        ),
+        pytest.param(
+            PLAN_KEY, _unreachable, ByokPlanNotPermittedError, id="AC14-marked"
         ),
     ],
 )
