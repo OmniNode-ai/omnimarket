@@ -67,6 +67,15 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/test_node_host_bringup_orchestrator_rows.py -q --no-cov --tb=line
         cwd: .
+  - id: dod-omn21883-ac3-counts-held
+    description: AC3 every total and per-stage count this contract states equals the count of rows the shipped orchestrator contract declares.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/test_node_host_bringup_orchestrator_rows.py::test_ticket_contract_counts_equal_the_shipped_rows -q --no-cov --tb=line
+        cwd: .
   - id: dod-omn21883-deploy-hosted-target-rows
     description: Deploy probe. A hosted import of the shipped orchestrator contract at the checked-out commit loads all 58 target rows through the plan node's own loader and counts 4, 7, 15, 8, 7, 9 and 8 per stage. It fails at the merge base, where the orchestrator contract does not exist. No lab service is required.
     source: manual
