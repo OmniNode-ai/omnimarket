@@ -41,7 +41,6 @@ from omnimarket.models.function_generation import (
 from omnimarket.models.function_generation.model_messages import ModelPendingCall
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
-    ModelFunctionGenerationRunLimits,
 )
 from omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer import (
     HandlerFunctionGenerationReducer,
@@ -1088,9 +1087,7 @@ def test_ending_call_comes_first_counts_models_an_exhausted_call_cancels() -> No
 
 def test_ending_call_comes_first_counts_models_a_refused_row_leaves_open() -> None:
     loop, models = _three_models_and_a_test()
-    held = ModelFunctionGenerationRunLimits.model_validate(
-        {**loop.state.limits.model_dump(), "max_test_wait_seconds": None}
-    )
+    held = loop.state.limits.model_copy(update={"max_test_wait_seconds": None})
     _rewrite(loop, limits=held)
     out = loop.due(1)
     (end,) = [m for m in out if isinstance(m, ModelGenerationEnded)]
