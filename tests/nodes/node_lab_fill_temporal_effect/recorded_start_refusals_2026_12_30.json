@@ -1,0 +1,125 @@
+{
+ "note": "Start refusals recorded on 2026-12-30: each lane claimed, then its TERMINAL read the runner's words for a start the host lane cap turned away. Cells that name a host or a person are left out.",
+ "refused": [
+  {
+   "at": "2026-12-30T05:25:58Z",
+   "lane": "q-rd9669-0015",
+   "ticket": "OMN-28118"
+  },
+  {
+   "at": "2026-12-30T05:26:03Z",
+   "lane": "q-rd7110b-2230",
+   "ticket": "OMN-28167"
+  },
+  {
+   "at": "2026-12-30T05:26:19Z",
+   "lane": "q-evschema28763-0015",
+   "ticket": "OMN-28763"
+  },
+  {
+   "at": "2026-12-30T05:36:56Z",
+   "lane": "q-rd7101v-0017",
+   "ticket": "OMN-28167"
+  },
+  {
+   "at": "2026-12-30T05:37:11Z",
+   "lane": "q-events28763-2212",
+   "ticket": "OMN-28763"
+  },
+  {
+   "at": "2026-12-30T05:38:48Z",
+   "lane": "q-t10045b-2310",
+   "ticket": "OMN-27847"
+  },
+  {
+   "at": "2026-12-30T05:38:51Z",
+   "lane": "q-repeats-2610",
+   "ticket": "OMN-28003"
+  },
+  {
+   "at": "2026-12-30T05:38:54Z",
+   "lane": "q-rd9696-2320",
+   "ticket": "OMN-18925"
+  },
+  {
+   "at": "2026-12-30T05:46:21Z",
+   "lane": "q-join9659-2545",
+   "ticket": "OMN-28116"
+  },
+  {
+   "at": "2026-12-30T05:46:22Z",
+   "lane": "q-fix9682-2300",
+   "ticket": "OMN-28340"
+  },
+  {
+   "at": "2026-12-30T05:46:23Z",
+   "lane": "q-resv22990-2250",
+   "ticket": "OMN-22990"
+  },
+  {
+   "at": "2026-12-30T05:49:47Z",
+   "lane": "q-closer-0547",
+   "ticket": "OMN-25856"
+  },
+  {
+   "at": "2026-12-30T05:49:47Z",
+   "lane": "q-tracker-omn-27739",
+   "ticket": "OMN-27739"
+  },
+  {
+   "at": "2026-12-30T05:55:42Z",
+   "lane": "q-stagebar17509-2310",
+   "ticket": "OMN-17509"
+  },
+  {
+   "at": "2026-12-30T05:55:51Z",
+   "lane": "q-fix9687-2320",
+   "ticket": "OMN-28587"
+  },
+  {
+   "at": "2026-12-30T05:56:06Z",
+   "lane": "q-rd9652k-2335",
+   "ticket": "OMN-18925"
+  },
+  {
+   "at": "2026-12-30T05:56:36Z",
+   "lane": "q-rd3028b-2300",
+   "ticket": "OMN-28116"
+  },
+  {
+   "at": "2026-12-30T05:56:47Z",
+   "lane": "q-rd9691-2250",
+   "ticket": "OMN-28580"
+  },
+  {
+   "at": "2026-12-30T06:04:15Z",
+   "lane": "q-rsd-clusterfour-0545",
+   "ticket": "OMN-26906"
+  },
+  {
+   "at": "2026-12-30T06:04:16Z",
+   "lane": "q-closerdryjoin-0535",
+   "ticket": "OMN-28510"
+  },
+  {
+   "at": "2026-12-30T06:05:19Z",
+   "lane": "q-rd9689-2200",
+   "ticket": "OMN-18925"
+  },
+  {
+   "at": "2026-12-30T06:06:30Z",
+   "lane": "q-fix9688-2345",
+   "ticket": "OMN-28583"
+  },
+  {
+   "at": "2026-12-30T06:15:49Z",
+   "lane": "q-keep27099-2335",
+   "ticket": "OMN-27099"
+  },
+  {
+   "at": "2026-12-30T06:15:51Z",
+   "lane": "q-pr-omnimarket-9441-2e3786e7",
+   "ticket": "OMN-26906"
+  }
+ ]
+}

@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class ModelRefusedStartsRequest(BaseModel):
-    """STATUS rows as (lane, stamp, row text), and what tells the host lane cap's refusal apart."""
+    """STATUS and TERMINAL rows as (lane, stamp, row text), and what tells the host lane cap's refusal apart."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -27,9 +27,9 @@ class ModelRefusedStarts(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    #: Each lane's newest STATUS row and newest exit-75 one, cut to the cells that are read; the request takes them again.
+    #: Each lane's newest STATUS row, newest exit-75 one and newest TERMINAL of a start turned away, cut to the cells that are read; the request takes them again.
     kept: tuple[tuple[str, str, str], ...] = ()
     #: For a lane a host refused: the stamp and status of the refusal, the cap's typed code for the cap's.
     host_state: dict[str, tuple[datetime, str]] = Field(default_factory=dict)
-    #: Lanes whose newest STATUS row is the cap's refusal with no later CLAIM: their CLAIM is no lane.
+    #: Lanes whose start the cap or a host's guard turned away, with no later CLAIM: their CLAIM is no lane.
     unclaimed: frozenset[str] = frozenset()

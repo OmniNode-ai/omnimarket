@@ -16,20 +16,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_answer import (
+    NO_HOST,
+    HandlerStartAnswer,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_start_answer import (
+    ModelStartAnswerRequest,
+)
+
 EXIT_PLACED = 0
 EXIT_REFUSED = 3
 EXIT_DUPLICATE_LANE = 74
-EXIT_NO_HOST = 75
-NO_HOST = "no-host"
-# The runner's words for a fault of the host it runs on (a tool or a login it needs is missing): no line can place until it is fixed.
-HOST_FAULT = "prerequisite-unavailable"
-# The same status and prefix carry the runner's refusals of a line's own brief; no retry and no other host fixes those.
-LINE_OWN_REFUSALS = (
-    "REMOTE-LANE-INPUT-MISSING",
-    "conflicting host prerequisites",
-    "Required host must name",
-    "Host-local inputs",
-)
 # The runner's status for a change the landing controller keeps out (OMN-27135): the answer does not change on a retry, so the line ends refused with the runner's words.
 CONTROLLER_KEEPS_OUT = "status=controller-keeps-out"
 HELD_TICKET_DELAY_SECONDS = 1800
@@ -224,6 +221,9 @@ def repaired(brief: str, pr: str, refusal: str) -> tuple[str, str]:
     return brief, pr
 
 
+read_start_answer = HandlerStartAnswer().handle
+
+
 def judge(
     brief: str,
     pr: str,
@@ -267,10 +267,17 @@ def judge(
         return verdict("placed", "still-placing")
     if exit_code == EXIT_DUPLICATE_LANE:
         return verdict("placed", "lane-already-live")
-    if exit_code == EXIT_NO_HOST or f"exit={EXIT_NO_HOST}" in output:
-        return verdict("release", NO_HOST, counted=False, stops_run=True)
-    if HOST_FAULT in output and not any(m in output for m in LINE_OWN_REFUSALS):
-        return verdict("release", reason, counted=False, stops_run=True)
+    said = read_start_answer(
+        ModelStartAnswerRequest(exit_code=exit_code, output=output, reason=reason)
+    )
+    if said.released:
+        return verdict(
+            "release",
+            said.reason,
+            delay_seconds=RETRY_DELAY_SECONDS if said.waits else 0,
+            counted=False,
+            stops_run=said.stops_run,
+        )
     if CONTROLLER_KEEPS_OUT in output:
         return verdict("refuse", reason)
     # A newly cited pull request on the declared site always changes the brief, so these repairs run out on their own

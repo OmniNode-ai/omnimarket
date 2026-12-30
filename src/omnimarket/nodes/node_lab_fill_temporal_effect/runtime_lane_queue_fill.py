@@ -881,7 +881,7 @@ _SAVED_PATCH = re.compile(
     re.IGNORECASE,
 )
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 12
+_DIGEST_SHAPE = 13
 
 
 class ModelLaneRows(NamedTuple):
@@ -1135,7 +1135,7 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
                 rows=[
                     (str(r["row_lane"]), _stamp_of(r), str(r["raw_row"]))
                     for r in rows
-                    if r["row_type"] == "STATUS"
+                    if r["row_type"] != "CLAIM"
                 ]
             )
         ).kept,

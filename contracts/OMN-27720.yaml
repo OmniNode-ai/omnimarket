@@ -7,7 +7,7 @@ summary: >-
   Adds two pure functions to the queue intake module, row_verdict and batch_verdicts, that return every refusal of a
   queue line at once (site, criteria, public-repository lab names, launching-machine paths, a 24 hour park) and exactly
   one verdict per row of a batch. The fill scripts that call them are a separate step: AC4 of the ticket, the integration, is not listed and stays open. A second step adds declare_row_site and declare_or_park, a producer's site declaration and its needs-site park.
-delivers: ["AC11"]
+delivers: ["AC12"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -26,6 +26,8 @@ requirements:
         statement: "AC9: isolated: the tests that are red on the dev head pass again -- falsifier: uv run pytest tests/test_dev_head_splits_green_omn27720.py -q fails at the merge base and passes on the change"
       - id: "AC11"
         statement: "AC11: isolated: every job the lab queue launches is told that its change stays a draft, that a second reader who wrote none of the change accepts it first and that only the orchestrator marks a change ready, and the version 2 steps end on that draft with no hand-off -- falsifier: uv run pytest tests -q -k second_reader_before_ready fails at the merge base and passes on the change"
+      - id: "AC12"
+        statement: "AC12: isolated: a queue line whose start a host cap or memory or load pressure refused goes back to waiting with no try and no send spent and is started again, while a refusal of the line itself ends it as before -- falsifier: uv run pytest tests -q -k host_refusal_keeps_the_line fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -147,4 +149,26 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27720 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_before_ready_omn27720.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27720-host-refusal-keeps-the-line-tests"
+    description: >-
+      A queue line whose start a host refused waits and is sent again with no attempt and no send spent: the lane cap's
+      refusal as a TERMINAL after the placement answered or as the placement's own exit 76, and a memory or load refusal
+      as exit 75. A lane that ran, or a line the runner refused for itself, is settled as before. At the merge base the
+      recorded lines stay finished or end refused.
+    source: "manual"
+    binds_ac: ["AC12"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_host_refusal_keeps_the_line_omn27720.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27720-host-refusal-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the AC12 tests run through the lab work unit (local Done gate only, binds no
+      criterion).
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27720 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_host_refusal_keeps_the_line_omn27720.py -q --no-cov -p no:randomly"
         cwd: "."
