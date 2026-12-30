@@ -43,7 +43,7 @@ def run_once(
         "kept_containers": len(result.kept_containers),
         "ghost_containers": len(result.ghost_containers),
         "errors": errors,
-        "line": result.line(),
+        "line": result.line,
     }
     return (0 if not errors else 1), line
 

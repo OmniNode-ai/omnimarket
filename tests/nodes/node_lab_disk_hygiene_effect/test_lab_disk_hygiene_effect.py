@@ -148,7 +148,7 @@ def test_prunes_cap_the_build_cache_and_spare_named_volumes(tmp_path: Path) -> N
     assert "volume prune -f" in calls  # anonymous only on Docker 23 and later
     assert not any("volume prune -a" in c or "system prune" in c for c in calls)
     assert result.freed_bytes == 53
-    assert "docker_freed=" in result.line()
+    assert "docker_freed=" in result.line
 
 
 def test_an_old_engine_keeps_named_volumes_and_uses_keep_storage(
@@ -265,7 +265,7 @@ def test_stale_tmp_entries_go_and_fresh_held_or_foreign_ones_stay(
     assert (tmp / "held-dir").exists()
     assert (tmp / "tmux-1000").exists()
     assert result.removed_tmp_bytes >= 4096 + 100
-    assert "tmp_removed=2" in result.line()
+    assert "tmp_removed=2" in result.line
 
 
 def test_stale_tmp_is_skipped_when_process_paths_are_unknown(tmp_path: Path) -> None:

@@ -128,7 +128,7 @@ def test_only_ghost_candidates_when_the_engine_names_each_as_unknown(
 
 def test_line_reports_ghost_count(tmp_path: Path) -> None:
     result = _handle(tmp_path, FakeDocker(OLD_ROW))
-    assert "ghost_containers=1" in result.line()
+    assert "ghost_containers=1" in result.line
 
 
 def test_unparseable_finished_at_keeps_existing_removal_behavior(

@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC99: the settings command declares the worktree root of a lab host row, so the value is set and
-  removed through the store.
-delivers: ["AC99"]
+  This change delivers AC150 and AC151: the disk hygiene pass removes a dedicated image builder that has no record once
+  nothing uses it and says what it gave back, and a unit that fails while the host's failed-units alarm is open is posted.
+delivers: ["AC150", "AC151"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -185,6 +185,16 @@ requirements:
     acceptance:
       - id: "AC99"
         statement: "AC99: isolated: the settings command declares hosts.{name}.lab_worktree_root of the lab_hosts overlay with the same document model as lab_tmp_root, so one host value is set and removed and an undeclared key is still refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root fails without the declaration"
+  - id: "req-omn28167-builder-without-record"
+    statement: "A dedicated builder without a record is removed once nothing uses it, and the pass says what it freed."
+    acceptance:
+      - id: "AC150"
+        statement: "AC150: isolated: a dedicated image builder that has no record is removed with its state volume only when the lane census allows it, no client is connected to it and its container is older than the declared age; a builder something may use is kept and is no failure, and the disk hygiene line names what each prune and removal gave back -- falsifier: uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_builder_without_record_omn28167.py -q --no-cov fails at the merge base and passes on the change"
+  - id: "req-omn28167-each-failed-unit-posted"
+    statement: "A unit that fails while the host's failed-units alarm is open is posted and named."
+    acceptance:
+      - id: "AC151"
+        statement: "AC151: isolated: a unit that fails while the failed-units alarm of its host is already open is posted once and named as newly failed -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_new_failed_unit_omn28167.py -q --no-cov fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -496,4 +506,25 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root"
+        cwd: "."
+  - id: "dod-omn28167-builder-without-record"
+    description: >-
+      A modelled engine behind the handler: an old builder with no record and no client is removed with its volume; a
+      connected client, a young container, unreadable facts, a declared lane name or an unreadable census keeps it. The
+      removal tests fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC150"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_disk_hygiene_effect/test_builder_without_record_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-each-failed-unit-posted"
+    description: >-
+      The alarm handler over a recorded alert channel: a second failed unit posts once and is named as new, a unit read
+      while it runs again does not post twice. The first fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC151"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_new_failed_unit_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
