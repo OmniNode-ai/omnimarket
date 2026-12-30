@@ -13,12 +13,13 @@ import hashlib
 import json
 import os
 import secrets
+import sys
 import tempfile
 import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NoReturn
 from urllib.parse import quote
 
 import click
@@ -36,10 +37,16 @@ from omnibase_infra.gateway.models.model_gateway_api_key import (
 )
 from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
 
-from omnimarket.handlers.model_provider_labels import LABEL_WIDTH, MODEL_LABELS
+from omnimarket.handlers.model_provider_labels import (
+    LABEL_WIDTH,
+    MODEL_LABELS,
+    ModelProviderChoice,
+)
 from omnimarket.handlers.model_scope_record import only_own_models
 from omnimarket.handlers.models_only_command import listed as listed_here
+from omnimarket.inference import local_byok_credential_adapter as credential_store
 from omnimarket.nodes.node_cloud_provider_sync_effect.models.enum_cloud_sync import (
+    CLOUD_ANSWERS,
     EnumCloudSyncStatus,
     EnumCloudSyncWhy,
 )
@@ -61,6 +68,7 @@ from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provide
     ModelCloudProviderSyncSettings,
     ModelCloudSyncResult,
 )
+from omnimarket.nodes.node_onex_setup_effect.cli_choices import stored_key
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import run_environment
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
     badge_for,
@@ -71,7 +79,6 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments imp
 )
 
 __all__ = [
-    "CLOUD_ANSWERS",
     "HandlerCloudKeyAnswers",
     "HandlerCloudKeyOffer",
     "HandlerCloudProviderKeySave",
@@ -81,6 +88,7 @@ __all__ = [
     "HandlerModelsCloudCommand",
     "cloud_command",
     "cloud_container_here",
+    "cloud_key_offers",
     "cloud_name",
     "create_cloud_provider_container",
     "ended_words",
@@ -197,6 +205,8 @@ class CloudProviderSession:
             raise CloudNotUsableError(EnumCloudSyncWhy.NO_ANSWER) from None
         if response.status_code == httpx.codes.UNAUTHORIZED:
             raise CloudNotUsableError(EnumCloudSyncWhy.CLOUD_KEY_REFUSED)
+        if response.status_code != httpx.codes.OK:  # whatever its body looks like
+            raise CloudNotUsableError(EnumCloudSyncWhy.CLOUD_PROBLEM)
         try:
             rows = _ROWS.validate_json(response.content)
         except ValidationError:
@@ -605,18 +615,6 @@ def ended_words(result: ModelCloudSyncResult) -> str:
     return f"{why} {NOTHING_SENT}"
 
 
-#: The cloud gave these answers to the key itself, or to the list read just before it.
-CLOUD_ANSWERS: Final = frozenset(
-    {
-        EnumCloudSyncWhy.CLOUD_KEY_REFUSED,
-        EnumCloudSyncWhy.CLOUD_PROBLEM,
-        EnumCloudSyncWhy.NO_ANSWER,
-        EnumCloudSyncWhy.NOT_THERE_YET,
-        EnumCloudSyncWhy.REFUSED,
-    }
-)
-
-
 class HandlerCloudProviderWords:
     """Says where each provider of a list is: here, in the cloud, or both."""
 
@@ -668,13 +666,26 @@ def _read() -> dict[str, str]:
     return {k: v for k, v in kept.items() if isinstance(v, str)}
 
 
+def _write(kept: dict[str, str]) -> None:
+    """The file is replaced whole, for its owner only."""
+    path = _path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".cloud-key-")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(kept, stream)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
 def _mark(salt: str, key: SecretStr) -> str:
     value = key.get_secret_value().strip().encode()
     return f"{salt}:{hashlib.sha256(salt.encode() + value).hexdigest()}"
 
 
 class HandlerCloudKeyAnswers:
-    """Reads one answer, or keeps it: the file is replaced whole, for its owner only."""
+    """Reads one answer, or keeps it."""
 
     def __init__(self, container: ModelONEXContainer) -> None:
         self._container = container
@@ -687,15 +698,10 @@ class HandlerCloudKeyAnswers:
             same = _mark(mark.partition(":")[0], request.key) == mark
             return ModelCloudKeyAnswered(answered=same)
         kept[name] = _mark(secrets.token_hex(16), request.key)
-        path = _path()
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".cloud-key-")
         try:
-            with os.fdopen(handle, "w", encoding="utf-8") as stream:
-                json.dump(kept, stream)
-            os.replace(temporary, path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+            _write(kept)
+        except OSError:  # not kept: onex asks again, and the save stays what it was
+            return ModelCloudKeyAnswered(answered=False)
         return ModelCloudKeyAnswered(answered=True)
 
 
@@ -834,3 +840,109 @@ def cloud_command(ctx: click.Context, as_json: bool) -> None:
     )
     if listed.why is not None:
         raise click.exceptions.Exit(1)
+
+
+def cloud_key_offers() -> HandlerCloudKeyOffer:
+    """The question's handler for the onex that runs here."""
+    return cloud_container_here().get_service(HandlerCloudKeyOffer)
+
+
+def _terminal() -> bool:
+    """Whether a person can answer here; piped text is no person."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _stop(*words: str) -> NoReturn:
+    """Say why the key stays here, and end with an error code."""
+    click.echo(" ".join(word for word in words if word), err=True)
+    raise click.exceptions.Exit(1)
+
+
+def _takes_no_key(provider: str) -> bool:
+    """A provider that is an address: the cloud takes none."""
+    settings = ModelCloudProviderSyncSettings.model_validate({})
+    return provider in settings.address_providers
+
+
+def _offer(
+    provider: str, key: SecretStr
+) -> tuple[HandlerCloudKeyOffer, ModelCloudKeyOffer]:
+    offers = cloud_key_offers()
+    models = credential_store.resolve_local_byok_credential_models(provider)
+    return offers, offers.handle(
+        ModelCloudKeyOfferRequest(provider=provider, models=tuple(models), key=key)
+    )
+
+
+def _ask_and_send(
+    offers: HandlerCloudKeyOffer,
+    offer: ModelCloudKeyOffer,
+    *,
+    yes: bool,
+    err: bool = False,
+) -> None:
+    """Say what a yes means, ask unless it was given, and send the key once."""
+    environment, why = offer.listed.environment, offer.listed.why
+    cloud = cloud_name(environment)
+    if why is not None:
+        unread = (
+            f"onex could not read the keys in {cloud}, so it does not know if this key "
+            "would replace one."
+        )
+        _stop(
+            why_words(why, environment),
+            unread if why in CLOUD_ANSWERS else "",
+            NOTHING_SENT,
+        )
+    click.echo(f"Your {provider_label(offer.asked.provider)} key:", err=err)
+    for line in offer.facts:
+        click.echo(f"  {line}", err=err)
+    if not yes:
+        try:
+            agreed = click.confirm(offer.question, default=False)
+        except click.Abort:  # Ctrl-C or a closed input is no answer to keep
+            click.echo(f"\n{NOTHING_SENT}", err=True)
+            raise
+        if not agreed:
+            offers.decline(offer)
+            click.echo(NOTHING_SENT)
+            return
+    ended = offers.accept(offer)
+    if ended.status is not EnumCloudSyncStatus.DONE:
+        _stop(ended_words(ended))
+    click.echo(ended_words(ended), err=err)
+
+
+@cloud_command.command("add")
+@click.argument("provider", type=ModelProviderChoice())
+@click.option(
+    "--yes",
+    is_flag=True,
+    help="Send this one key without the question, as a script must.",
+)
+def add_command(provider: str, yes: bool) -> None:
+    """Use PROVIDER's key, saved on this computer, in your cloud too.
+
+    onex says which account gets the key and whether it replaces one, and asks before it
+    sends. Without a terminal, only --yes is a yes.
+    """
+    label = provider_label(provider)
+    if _takes_no_key(provider):
+        address = EnumCloudSyncWhy.NEEDS_ADDRESS
+        _stop(why_words(address, run_environment()[0]), NOTHING_SENT)
+    key = stored_key(provider)
+    if key is None:
+        _stop(
+            f"There is no {label} key on this computer.",
+            f"Run: onex models add {provider}.",
+            NOTHING_SENT,
+        )
+    if credential_store.local_byok_key_test_failed(provider):
+        _stop(
+            f"The last test of your {label} key failed.",
+            f"Run: onex models test {provider}.",
+            NOTHING_SENT,
+        )
+    if not yes and not _terminal():
+        _stop("Without a terminal, onex sends a key only with --yes.", NOTHING_SENT)
+    _ask_and_send(*_offer(provider, key), yes=yes)

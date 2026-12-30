@@ -5,8 +5,9 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Final
 
-__all__ = ["EnumCloudSyncStatus", "EnumCloudSyncWhy"]
+__all__ = ["CLOUD_ANSWERS", "EnumCloudSyncStatus", "EnumCloudSyncWhy"]
 
 
 class EnumCloudSyncStatus(StrEnum):
@@ -44,3 +45,15 @@ class EnumCloudSyncWhy(StrEnum):
     REFUSED = "refused"
     CHANGED_ELSEWHERE = "changed_elsewhere"
     GONE = "gone"
+
+
+#: The cloud gave these answers to the key itself, or to the list read just before it.
+CLOUD_ANSWERS: Final = frozenset(
+    {
+        EnumCloudSyncWhy.CLOUD_KEY_REFUSED,
+        EnumCloudSyncWhy.CLOUD_PROBLEM,
+        EnumCloudSyncWhy.NO_ANSWER,
+        EnumCloudSyncWhy.NOT_THERE_YET,
+        EnumCloudSyncWhy.REFUSED,
+    }
+)
