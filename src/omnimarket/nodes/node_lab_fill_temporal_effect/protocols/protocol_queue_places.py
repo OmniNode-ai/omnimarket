@@ -22,24 +22,31 @@ class ProtocolQueueRows(Protocol):
     def lease(self, item: str, placer: str) -> bool: ...
 
     def release(
-        self, item: str, placer: str, reason: str, *, counted: bool = True
+        self,
+        item: str,
+        placer: str,
+        reason: str,
+        *,
+        counted: bool = True,
+        unstarted_only: bool = False,
     ) -> bool: ...
 
 
 class ProtocolQueuePlaces(Protocol):
-    held_ticket: str
-    held_pr: str
-
     def handle(self, request: ModelQueuePlacesRequest) -> ModelQueuePlaces: ...
 
-    def say(
+    def admit(
         self,
         queue: ProtocolQueueRows,
         placer: str,
         lane: str,
         row: Mapping[str, Any],
-        reason: str,
-    ) -> None: ...
+        *,
+        resumed: bool,
+        busy: bool,
+        by_pr: bool,
+        full_reason: str,
+    ) -> bool: ...
 
     def not_taken(
         self,

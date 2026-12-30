@@ -167,6 +167,7 @@ def test_closer_limits_unread_ends_run_once_naming_the_keys(
         ),
     )
 
+    monkeypatch.setenv("ONEX_SPRINT_OWNER_ASSIGNEES", "Owner")
     code = runtime_sprint_closer.main(
         ["run-once", "--live", "--omni-home", str(tmp_path), "--ticket", "OMN-1"]
     )
