@@ -65,3 +65,17 @@ dod_evidence:
         check_value: >-
           onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28755 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_omn28755_untested_reason.py -q -o tmp_path_retention_policy=failed -o tmp_path_retention_count=1
         cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn28755-reason-served:
+      - label: AC1
+        criterion_hash: "9d3917d343944a13e4eea40030a467222d7ff156761ad6e7629b33dd2ada81e2"
+        proposed_by: "lane=q-untestedfeed-2030"
+        accepted_by: "lane=q-untestedfeedlast-0210"
+        accepted_at: "2026-12-30T02:52:00Z"
+    dod-omn28755-merge-order:
+      - label: AC2
+        criterion_hash: "bd215e400732285772a3015bf7b0cafdfed19ee4868a2b4f5132cbc40d90d3cd"
+        proposed_by: "lane=q-untestedfeed-2030"
+        accepted_by: "lane=q-untestedfeedlast-0210"
+        accepted_at: "2026-12-30T02:52:00Z"
