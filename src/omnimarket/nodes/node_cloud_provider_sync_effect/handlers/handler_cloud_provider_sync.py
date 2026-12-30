@@ -1,19 +1,27 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 """The providers of the cloud environment in use (OMN-28737): their list, one key saved after
-the person's yes, and the models of a saved key.
+the person's yes, and the models of a saved key; and what the onex CLI and the onex TUI both say
+and ask about them.
 
 Every request goes to a route the contract names, at the address onex_environments.yaml gives
 the environment. A key is sent once and goes into no log and no result."""
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import secrets
+import tempfile
 import time
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any
+from pathlib import Path
+from typing import Any, Final
 from urllib.parse import quote
 
+import click
 import httpx
 import yaml
 from omnibase_core.cli.cli_user_config import user_config_path
@@ -26,14 +34,25 @@ from omnibase_infra.gateway.client.store_gateway_credential import (
 from omnibase_infra.gateway.models.model_gateway_api_key import (
     ModelGatewayApiKeyCredential,
 )
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
 
+from omnimarket.handlers.model_provider_labels import LABEL_WIDTH, MODEL_LABELS
 from omnimarket.handlers.model_scope_record import only_own_models
+from omnimarket.handlers.models_only_command import listed as listed_here
 from omnimarket.nodes.node_cloud_provider_sync_effect.models.enum_cloud_sync import (
     EnumCloudSyncStatus,
     EnumCloudSyncWhy,
 )
+from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer import (
+    ModelCloudKeyAnswer,
+    ModelCloudKeyAnswered,
+    ModelCloudKeyOffer,
+    ModelCloudKeyOfferRequest,
+    ModelCloudProviderPlace,
+    ModelCloudProviderPlaces,
+)
 from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync import (
+    ModelCloudKeyYes,
     ModelCloudProvider,
     ModelCloudProviderKeySaveRequest,
     ModelCloudProviderListRequest,
@@ -42,15 +61,30 @@ from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provide
     ModelCloudProviderSyncSettings,
     ModelCloudSyncResult,
 )
+from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import run_environment
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    badge_for,
+    sign_in_command,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
     load_sign_in_environments,
 )
 
 __all__ = [
+    "CLOUD_ANSWERS",
+    "HandlerCloudKeyAnswers",
+    "HandlerCloudKeyOffer",
     "HandlerCloudProviderKeySave",
     "HandlerCloudProviderList",
     "HandlerCloudProviderModelsChange",
+    "HandlerCloudProviderWords",
+    "HandlerModelsCloudCommand",
+    "cloud_command",
+    "cloud_container_here",
+    "cloud_name",
     "create_cloud_provider_container",
+    "ended_words",
+    "why_words",
 ]
 
 #: No such route: a server from before provider keys came over the gateway.
@@ -268,6 +302,19 @@ def create_cloud_provider_container(
             ),
         )
     )
+    for handler in (
+        HandlerCloudProviderList,
+        HandlerCloudProviderKeySave,
+        HandlerCloudProviderModelsChange,
+        HandlerCloudProviderWords,
+        HandlerCloudKeyAnswers,
+        HandlerCloudKeyOffer,
+    ):
+        run_coro_sync(
+            container.service_registry.register_instance(
+                interface=handler, instance=handler(container)
+            )
+        )
     return container
 
 
@@ -445,3 +492,345 @@ class HandlerCloudProviderModelsChange:
             unknown = EnumCloudSyncStatus.NOT_KNOWN
             return ended(request, unknown, EnumCloudSyncWhy.NO_ANSWER)
         return ended(request, done, version=stored.version)
+
+
+NOTHING_SENT: Final = "Nothing was sent."
+
+#: ``{cloud}`` is the environment's name for people, ``{login}`` and ``{key}`` the commands
+#: that sign in there and save its cloud key.
+_WHY: Final[dict[EnumCloudSyncWhy, str]] = {
+    EnumCloudSyncWhy.TURNED_OFF: "Provider keys in the cloud are turned off in this version of onex.",
+    EnumCloudSyncWhy.KEPT_HERE: (
+        "Only your own models may get a task now, so onex does not use the cloud. "
+        "Run: onex models only --clear"
+    ),
+    EnumCloudSyncWhy.UNKNOWN_ENVIRONMENT: "onex does not know the address of {cloud}.",
+    EnumCloudSyncWhy.SIGNED_OUT: "You are not signed in to {cloud}. Run: {login}",
+    EnumCloudSyncWhy.NO_CLOUD_KEY: (
+        "{cloud} needs a cloud key. Run: {key} and paste one from your OmniNode dashboard."
+    ),
+    EnumCloudSyncWhy.OTHER_ENVIRONMENT: (
+        "Your saved cloud key is not for {cloud}. Run: {key} and paste one for it."
+    ),
+    EnumCloudSyncWhy.NO_YES: "The account's keys changed while onex asked. Run the command again.",
+    EnumCloudSyncWhy.NO_KEY: "There is no key to send.",
+    EnumCloudSyncWhy.NEEDS_ADDRESS: (
+        "{cloud} does not take your own server's address. Use this server from onex."
+    ),
+    EnumCloudSyncWhy.CLOUD_KEY_REFUSED: (
+        "{cloud} did not accept your cloud key. Run: {key} and paste a new one from your "
+        "OmniNode dashboard."
+    ),
+    EnumCloudSyncWhy.CLOUD_PROBLEM: "{cloud} had a problem. Try again in a few minutes.",
+    EnumCloudSyncWhy.NO_ANSWER: "{cloud} did not answer. Try again in a few minutes.",
+    EnumCloudSyncWhy.NOT_THERE_YET: "{cloud} cannot do this yet.",
+    EnumCloudSyncWhy.REFUSED: "{cloud} did not take it.",
+    EnumCloudSyncWhy.CHANGED_ELSEWHERE: "The models changed somewhere else at the same time.",
+    EnumCloudSyncWhy.GONE: "The key is no longer in {cloud}.",
+}
+
+
+def cloud_name(environment: str) -> str:
+    """``cloud dev`` or ``cloud staging``; ``OmniNode Cloud`` for customers."""
+    return f"cloud {environment}" if badge_for(environment) else "OmniNode Cloud"
+
+
+def start(words: str) -> str:
+    """``words`` as the start of a sentence."""
+    return words[:1].upper() + words[1:]
+
+
+def provider_label(provider: str) -> str:
+    return MODEL_LABELS.get(provider, provider)
+
+
+def why_words(why: EnumCloudSyncWhy, environment: str) -> str:
+    """The reason, with the command that helps in this environment."""
+    flag = f" --{environment}" if badge_for(environment) else ""
+    return start(
+        _WHY[why].format(
+            cloud=cloud_name(environment),
+            login=sign_in_command(environment),
+            key=f"onex{flag} cloud login --api-key-stdin",
+        )
+    )
+
+
+def _place(row: ModelCloudProvider, environment: str) -> str:
+    """Where one provider is, with its cloud models in the order they are tried."""
+    cloud = cloud_name(environment)
+    if row.in_cloud is None:  # the list was not read: never "only here"
+        return "on this computer"
+    if not row.in_cloud:
+        return "only on this computer"
+    where = f"on this computer and in {cloud}" if row.here else f"only in {cloud}"
+    models = f" [cloud models: {', '.join(row.models)}]" if row.models else ""
+    return where + models
+
+
+def question(environment: str) -> str:
+    return f"Use this key in {cloud_name(environment)} too?"
+
+
+def question_facts(
+    provider: str, environment: str, team: str, *, replaces: bool
+) -> tuple[str, ...]:
+    """What a yes means, before it is asked for."""
+    label, cloud = provider_label(provider), cloud_name(environment)
+    return (
+        f"Account: {team}. Everyone in this account will use it.",
+        f"It replaces the {label} key that is in {cloud} now."
+        if replaces
+        else f"There is no {label} key in {cloud} yet.",
+        "Cloud tasks use the provider that was saved last, so they will use this one.",
+    )
+
+
+def ended_words(result: ModelCloudSyncResult) -> str:
+    """How one save ended. "Nothing was sent" stands only where that is known."""
+    label, cloud = provider_label(result.provider), cloud_name(result.environment)
+    if result.status is EnumCloudSyncStatus.DONE:
+        return f"Your {label} key now works in {cloud} too."
+    if result.status is EnumCloudSyncStatus.NOT_KNOWN or result.why is None:
+        return (
+            f"{start(cloud)} did not answer, and its list does not show your {label} key. "
+            "The key may or may not be saved there. It still works on this computer."
+        )
+    why = why_words(result.why, result.environment)
+    if result.why is EnumCloudSyncWhy.REFUSED and result.detail:
+        reason = result.detail.rstrip(".")
+        why = f"{start(cloud)} did not take your {label} key: {reason}."
+    if result.why in CLOUD_ANSWERS:
+        return f"{why} The key still works on this computer."
+    return f"{why} {NOTHING_SENT}"
+
+
+#: The cloud gave these answers to the key itself, or to the list read just before it.
+CLOUD_ANSWERS: Final = frozenset(
+    {
+        EnumCloudSyncWhy.CLOUD_KEY_REFUSED,
+        EnumCloudSyncWhy.CLOUD_PROBLEM,
+        EnumCloudSyncWhy.NO_ANSWER,
+        EnumCloudSyncWhy.NOT_THERE_YET,
+        EnumCloudSyncWhy.REFUSED,
+    }
+)
+
+
+class HandlerCloudProviderWords:
+    """Says where each provider of a list is: here, in the cloud, or both."""
+
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
+
+    def handle(self, listed: ModelCloudProviderListResult) -> ModelCloudProviderPlaces:
+        """When the list was not read, the note says why, and no provider is called "only on
+        this computer"."""
+        environment, cloud = listed.environment, cloud_name(listed.environment)
+        note = ""
+        if listed.why is not None:
+            note = why_words(listed.why, environment)
+        elif not listed.providers:
+            note = f"No provider is set up here or in {cloud}."
+        elif listed.models_there is False:
+            note = f"{start(cloud)} does not show models and their order yet."
+        return ModelCloudProviderPlaces(
+            title="" if listed.why else f"{start(cloud)}, account {listed.team}",
+            places=tuple(
+                ModelCloudProviderPlace(
+                    provider=row.provider,
+                    label=provider_label(row.provider),
+                    place=_place(row, environment),
+                )
+                for row in listed.providers
+            ),
+            note=note,
+        )
+
+
+#: Which keys a person already answered about, so that onex asks once. An answer is for one key,
+#: provider, account and environment. The file holds no key, only a salted hash.
+_FILE = "cloud-key-answers.json"
+
+
+def _path() -> Path:
+    return user_config_path().parent / _FILE
+
+
+def _read() -> dict[str, str]:
+    """A file that cannot be read holds no answer: onex asks again."""
+    try:
+        kept = json.loads(_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(kept, dict):
+        return {}
+    return {k: v for k, v in kept.items() if isinstance(v, str)}
+
+
+def _mark(salt: str, key: SecretStr) -> str:
+    value = key.get_secret_value().strip().encode()
+    return f"{salt}:{hashlib.sha256(salt.encode() + value).hexdigest()}"
+
+
+class HandlerCloudKeyAnswers:
+    """Reads one answer, or keeps it: the file is replaced whole, for its owner only."""
+
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
+
+    def handle(self, request: ModelCloudKeyAnswer) -> ModelCloudKeyAnswered:
+        name = json.dumps([request.environment, request.team, request.provider])
+        kept = _read()
+        if not request.keep:
+            mark = kept.get(name, "")
+            same = _mark(mark.partition(":")[0], request.key) == mark
+            return ModelCloudKeyAnswered(answered=same)
+        kept[name] = _mark(secrets.token_hex(16), request.key)
+        path = _path()
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".cloud-key-")
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                json.dump(kept, stream)
+            os.replace(temporary, path)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        return ModelCloudKeyAnswered(answered=True)
+
+
+def _signed_in(environment: str) -> bool:
+    """Whether a person is signed in to the environment in use, read from this computer."""
+    from omnimarket.nodes.node_onex_sign_in_effect.cli import signed_in_account
+
+    return environment == run_environment()[0] and signed_in_account() is not None
+
+
+def cloud_container_here() -> ModelONEXContainer:
+    """The node's handlers, with the sign-in of the onex that runs here."""
+    return create_cloud_provider_container(_signed_in)
+
+
+class HandlerCloudKeyOffer:
+    """Reads the account's keys first, so that the question can name the one it replaces."""
+
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
+
+    def handle(self, request: ModelCloudKeyOfferRequest) -> ModelCloudKeyOffer:
+        """Nothing is sent but the request for the list. Without the list there is no question:
+        nobody knows then if a key would be replaced."""
+        environment = run_environment()[0]
+        listed = self._container.get_service(HandlerCloudProviderList).handle(
+            ModelCloudProviderListRequest(
+                environment=environment, here=(request.provider,)
+            )
+        )
+        offer = ModelCloudKeyOffer(asked=request, listed=listed)
+        if listed.why is not None:
+            return offer
+        return offer.model_copy(
+            update={
+                "answered": self._answer(offer, keep=False),
+                "question": question(environment),
+                "facts": question_facts(
+                    request.provider,
+                    environment,
+                    listed.team or "",
+                    replaces=bool(self._now(offer).in_cloud),
+                ),
+            }
+        )
+
+    def decline(self, offer: ModelCloudKeyOffer) -> None:
+        """A no: nothing is sent, and this key is not asked about again by itself."""
+        self._answer(offer, keep=True)
+
+    def accept(self, offer: ModelCloudKeyOffer) -> ModelCloudSyncResult:
+        """A yes to the facts of ``offer``: the key is sent once. When the environment, the
+        team or the key it replaces changed since, nothing is sent."""
+        asked, listed = offer.asked, offer.listed
+        yes = ModelCloudKeyYes(
+            provider=asked.provider,
+            environment=listed.environment,
+            team=listed.team or "",
+            replaces=self._now(offer).api_key_ref,
+            key=asked.key,
+        )
+        ended = self._container.get_service(HandlerCloudProviderKeySave).handle(
+            ModelCloudProviderKeySaveRequest(
+                environment=listed.environment,
+                provider=asked.provider,
+                models=asked.models,
+                key=asked.key,
+                yes=yes,
+            )
+        )
+        if ended.status is EnumCloudSyncStatus.DONE:
+            self._answer(offer, keep=True)
+        return ended
+
+    @staticmethod
+    def _now(offer: ModelCloudKeyOffer) -> ModelCloudProvider:
+        """The provider's row in the list, which was asked for with it."""
+        provider = offer.asked.provider
+        return next(row for row in offer.listed.providers if row.provider == provider)
+
+    def _answer(self, offer: ModelCloudKeyOffer, *, keep: bool) -> bool:
+        answers = self._container.get_service(HandlerCloudKeyAnswers)
+        return answers.handle(
+            ModelCloudKeyAnswer(
+                environment=offer.listed.environment,
+                team=offer.listed.team or "",
+                provider=offer.asked.provider,
+                key=offer.asked.key,
+                keep=keep,
+            )
+        ).answered
+
+
+class HandlerModelsCloudCommand:
+    """Prints one list of providers, for a person or as JSON."""
+
+    def __init__(self, container: ModelONEXContainer, *, as_json: bool = False) -> None:
+        self._container = container
+        self._as_json = as_json
+
+    def handle(
+        self, request: ModelCloudProviderListRequest
+    ) -> ModelCloudProviderListResult:
+        listed = self._container.get_service(HandlerCloudProviderList).handle(request)
+        if self._as_json:
+            click.echo(listed.model_dump_json())
+            return listed
+        said = self._container.get_service(HandlerCloudProviderWords).handle(listed)
+        if said.title:
+            click.echo(said.title)
+        for row in said.places:
+            click.echo(f"{row.label:<{LABEL_WIDTH}} {row.place}")
+        if said.note:
+            click.echo(said.note, err=listed.why is not None)
+        return listed
+
+
+@click.group("cloud", invoke_without_command=True)
+@click.option("--json", "as_json", is_flag=True, help="Print one JSON document.")
+@click.pass_context
+def cloud_command(ctx: click.Context, as_json: bool) -> None:
+    """Which providers are on this computer, in your cloud, or both.
+
+    Your cloud is the one of the environment in use: onex --dev reads only dev, onex
+    --staging only staging. Everyone in your account shares its provider keys. A key is
+    never shown.
+    """
+    if ctx.invoked_subcommand is not None:
+        return
+    command = HandlerModelsCloudCommand(cloud_container_here(), as_json=as_json)
+    listed = command.handle(
+        ModelCloudProviderListRequest(
+            environment=run_environment()[0],
+            here=tuple(row.provider for row in listed_here(True) if row.set_up),
+        )
+    )
+    if listed.why is not None:
+        raise click.exceptions.Exit(1)

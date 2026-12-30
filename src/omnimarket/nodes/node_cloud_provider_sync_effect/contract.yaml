@@ -3,7 +3,7 @@
 ---
 # ONEX Node Contract - the providers of one cloud environment (OMN-28737)
 #
-# The onex CLI and the onex TUI will both use this node, so they cannot differ: it reads which
+# The onex CLI uses this node, and the onex TUI will, so they cannot differ: it reads which
 # providers the environment in use has, saves one key after the person's yes, and changes the
 # models of a key that is there. Dev, staging and prod are never copied to each other.
 name: node_cloud_provider_sync_effect
@@ -49,6 +49,30 @@ handler_routing:
         module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
       input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderModelsChangeRequest
       output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudSyncResult
+    - operation: describe_cloud_providers
+      handler:
+        name: HandlerCloudProviderWords
+        module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
+      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListResult
+      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer.ModelCloudProviderPlaces
+    - operation: answer_cloud_key_question
+      handler:
+        name: HandlerCloudKeyAnswers
+        module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
+      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer.ModelCloudKeyAnswer
+      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer.ModelCloudKeyAnswered
+    - operation: offer_cloud_key
+      handler:
+        name: HandlerCloudKeyOffer
+        module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
+      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer.ModelCloudKeyOfferRequest
+      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_key_offer.ModelCloudKeyOffer
+    - operation: print_cloud_providers
+      handler:
+        name: HandlerModelsCloudCommand
+        module: omnimarket.nodes.node_cloud_provider_sync_effect.handlers.handler_cloud_provider_sync
+      input_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListRequest
+      output_model: omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync.ModelCloudProviderListResult
 
 input_model:
   name: ModelCloudProviderListRequest
@@ -88,10 +112,10 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "The onex CLI and the onex TUI will build the handlers in process; neither calls them yet (OMN-28737, step 2)."
+  external_trigger: "onex models cloud builds the handlers in process; the onex TUI will too (OMN-28737, step 2)."
   # `onex node` cannot run it: the handlers need the container that the caller builds with its sign-in check.
   on_demand:
-    command: "none yet: only this node's tests build the handlers; the onex CLI and the onex TUI are the planned callers, in process (OMN-28737, step 2)"
+    command: "onex models cloud"
     owner: OmniNode Platform Team
 
 dependency_ownership:
