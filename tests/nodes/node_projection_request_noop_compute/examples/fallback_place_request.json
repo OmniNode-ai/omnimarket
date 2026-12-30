@@ -1,24 +1,36 @@
 {
-  "repo_root": "../../../..",
-  "target": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
-  "function": "unavailable_request_noop",
-  "before_class": "DelegationProjectionWriter",
-  "imports": [
+  "placements": [
     {
-      "module": "omnimarket.models.model_projection_request_noop",
-      "name": "EnumRequestNoopStage"
+      "operation": "open_function",
+      "path": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "name": "unavailable_request_noop",
+      "imports": [
+        {
+          "module": "omnimarket.models.model_projection_request_noop",
+          "name": "EnumRequestNoopStage"
+        },
+        {
+          "module": "omnimarket.models.model_projection_request_noop",
+          "name": "ModelRequestNoopAnswer"
+        },
+        {
+          "module": "omnimarket.models.model_projection_request_noop",
+          "name": "ModelRequestNoopFailure"
+        },
+        {
+          "module": "omnimarket.models.model_projection_request_noop",
+          "name": "ModelRequestNoopFields"
+        }
+      ],
+      "source": "def unavailable_request_noop(\n    failure: ModelRequestNoopFailure,\n) -> ModelRequestNoopAnswer:\n    \"\"\"Say what is published when the no-op decision gave no answer.\n\n    The failure names the stage that failed and the class of the error.\n    Answer the fields to publish and whether the class of the error may be\n    logged: whichever stage failed, nothing is attested, and only the class\n    of the error may be logged, because its text can carry the request.\n    \"\"\"\n    raise NotImplementedError\n",
+      "before_class": "DelegationProjectionWriter"
     },
     {
-      "module": "omnimarket.models.model_projection_request_noop",
-      "name": "ModelRequestNoopAnswer"
-    },
-    {
-      "module": "omnimarket.models.model_projection_request_noop",
-      "name": "ModelRequestNoopFailure"
-    },
-    {
-      "module": "omnimarket.models.model_projection_request_noop",
-      "name": "ModelRequestNoopFields"
+      "operation": "body",
+      "path": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+      "name": "unavailable_request_noop",
+      "imports": [],
+      "answer_id": "unavailable_request_noop"
     }
   ]
 }

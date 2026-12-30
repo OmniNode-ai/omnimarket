@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-24939
 title: 'alarm routing: page only what needs a person, digest the rest, drop the noise'
 summary: Every lab alarm source carries one declared severity in node_lab_alarm's contract; the delivery of the node's conditions goes through a severity router that wraps the existing delivery's episode and ledger rules, holds DIGEST sources for one daily digest message, never posts DROP sources and lists FIX-CAUSE sources in one STATUS row.
-delivers: [AC8]
+delivers: [AC11]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -24,6 +24,8 @@ requirements:
     statement: 'AC6: a draft pull request carries a Lab: line with the lab run of the tests above and is not handed off -- falsifier: onex scm pr-view OmniNode-ai/omnimarket#<n> shows a body with no Lab: line'
   - id: AC8
     statement: 'AC8: isolated: a consumer group whose committed offset does not move while records wait raises an alarm within 10 minutes, for every group of the census, and an alarm that cannot be delivered ends the run failed -- falsifier: uv run pytest tests/nodes/node_consumer_group_guard_effect/test_consumer_no_progress.py -q'
+  - id: AC11
+    statement: 'AC11: isolated: every stage handler named in the golden chain registry is routed by the contract of its node -- falsifier: uv run pytest tests/test_golden_chain_sweep_registry.py -q -k every_stage_handler_is_routed in omnimarket exits non-zero on the parent of the fix commit'
 evidence_requirements:
 - kind: tests
   description: The severity routing tests.
@@ -153,4 +155,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_consumer_group_guard_effect/test_consumer_no_progress.py -q --no-cov -n 0 -p no:randomly -k "gone or every_offset_deleted or read_in_error"
+    cwd: .
+- id: dod-omn24939-ac11-routed-stage-handlers
+  description: Every stage handler named in the golden chain registry is routed by the contract of its node. The test reads the registry and each named node's contract.
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_golden_chain_sweep_registry.py -q --no-cov -n 0 -p no:randomly -k every_stage_handler_is_routed
     cwd: .

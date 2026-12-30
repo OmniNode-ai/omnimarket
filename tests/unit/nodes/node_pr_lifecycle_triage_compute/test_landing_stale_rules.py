@@ -330,7 +330,7 @@ def test_a_stampless_context_with_no_failed_run_time_still_holds() -> None:
 
 def test_the_bound_is_the_contracts_pending_required_setting() -> None:
     contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text())
-    assert contract["pending_required"]["bound_minutes"] == 30
+    assert contract["pending_required"]["pending_bound_minutes"] == 30
     assert (
         load_pending_required_policy().summed_checks
         == contract["pending_required"]["summed_checks"]
@@ -341,7 +341,8 @@ def test_the_bound_is_the_contracts_pending_required_setting() -> None:
     ("declared", "missing"),
     [
         ('  summed_checks: {"a": "b"}\n', "bound_minutes"),
-        ("  bound_minutes: 30\n", "summed_checks"),
+        ('  bound_minutes: 90\n  summed_checks: {"a": "b"}\n', "pending_bound_minutes"),
+        ("  bound_minutes: 90\n  pending_bound_minutes: 30\n", "summed_checks"),
     ],
 )
 def test_a_contract_without_a_pending_required_setting_is_refused(
@@ -475,10 +476,34 @@ def test_a_newer_run_counts_from_its_start_not_from_the_old_summarys_end() -> No
     assert _held(ci) == ["CI Summary"]
 
 
-def test_an_old_summary_is_held_no_longer_than_the_pending_bound() -> None:
+def test_a_later_run_split_running_40_minutes_still_holds_the_old_summary() -> None:
+    """A split runs longer than an ordinary check may stay pending: the newer-run hold has its own bound."""
     ci = _rerun_ci(["CI Summary"], going=[(SPLIT, LATER)])
-    assert _held(ci, now="2026-10-05T15:20:00Z") == ["CI Summary"]
-    assert _held(ci, now="2026-10-05T15:20:01Z") == []
+    assert _held(ci, now="2026-10-05T15:30:00Z") == ["CI Summary"]
+
+
+def test_an_ordinary_pending_context_running_40_minutes_holds_nothing() -> None:
+    row = _row("CI Summary", "", status="in_progress", at=LATER)
+    ci = _ci([], [row], pending=["CI Summary"])
+    assert _held(ci, now="2026-10-05T15:30:00Z") == []
+
+
+def test_the_newer_run_bound_is_the_time_limit_of_the_test_split_job() -> None:
+    workflow = yaml.safe_load(
+        (Path(__file__).parents[4] / ".github/workflows/ci.yml").read_text()
+    )
+    limits = [
+        job["timeout-minutes"]
+        for job in workflow["jobs"].values()
+        if str(job.get("name", "")).startswith("Tests (Split ")
+    ]
+    assert limits == [load_pending_required_policy().bound_minutes]
+
+
+def test_an_old_summary_is_held_no_longer_than_the_newer_run_bound() -> None:
+    ci = _rerun_ci(["CI Summary"], going=[(SPLIT, LATER)])
+    assert _held(ci, now="2026-10-05T16:20:00Z") == ["CI Summary"]
+    assert _held(ci, now="2026-10-05T16:20:01Z") == []
 
 
 @pytest.mark.parametrize("last_red", ["", LATER])
@@ -488,8 +513,8 @@ def test_a_queued_check_is_aged_from_the_end_of_the_summary_it_would_replace(
     """No start stamp, and the record's newest red time is another check's or absent."""
     ci = _rerun_ci(["CI Summary"], going=[(SPLIT, "")])
     ci["last_red_completed_at"] = last_red
-    assert _held(ci, now="2026-10-05T15:10:00Z") == ["CI Summary"]
-    assert _held(ci, now="2026-10-05T15:10:01Z") == []
+    assert _held(ci, now="2026-10-05T16:10:00Z") == ["CI Summary"]
+    assert _held(ci, now="2026-10-05T16:10:01Z") == []
 
 
 def test_a_red_with_no_end_time_holds_nothing() -> None:
@@ -555,3 +580,90 @@ def test_the_summed_checks_are_job_names_of_one_pull_request_workflow() -> None:
         matched = {n: f for n, f in used.items() if re.search(pattern, n)}
         assert matched
         assert set().union(*matched.values()) == {"ci.yml"}
+
+
+def test_later_split_from_9573_outlives_the_ordinary_pending_bound() -> None:
+    ci = _rerun_ci(
+        ["CI Summary"],
+        going=[("Tests (Split 1/18)", "2026-12-30T01:03:16Z")],
+        at="2026-12-30T00:41:28Z",
+        red_run="52647831472",
+        run="52650470190",
+    )
+    assert _held(ci, now="2026-12-30T01:40:04Z") == ["CI Summary"]
+
+
+@pytest.mark.parametrize("required", [REQUIRED, None])
+def test_later_summary_from_9675_holds_until_its_own_bound(
+    required: list[str] | None,
+) -> None:
+    """Only the new summary is still running at the dispatch tick, ten seconds into the job."""
+    ci = _rerun_ci(
+        ["CI Summary"],
+        going=[("CI Summary", "2026-12-30T01:44:57Z")],
+        at="2026-12-30T00:42:20Z",
+    )
+    assert _held(ci, required, now="2026-12-30T01:45:07Z") == ["CI Summary"]
+    assert _held(ci, required, now="2026-12-30T03:14:57Z") == ["CI Summary"]
+    assert _held(ci, required, now="2026-12-30T03:14:58Z") == []
+
+
+def test_later_summary_pending_fact_without_a_start_row_ages_from_the_red() -> None:
+    ci = _rerun_ci(["CI Summary"], going=[])
+    ci["pending_facts"] = [["CI Summary", NEW_RUN]] * 2
+    assert _held(ci) == ["CI Summary"]
+    assert _held(ci, now="2026-10-05T16:10:01Z") == []
+    assert lf.pending_required_of(ci, "b" * 40, REQUIRED, now=T) == []
+
+
+@pytest.mark.parametrize(
+    "run",
+    [OLD_RUN, "1", "", "bad", "9" * 5000],
+    ids=[
+        "same",
+        "older",
+        "absent",
+        "malformed",
+        "oversize",
+    ],
+)
+def test_later_summary_needs_a_known_newer_run(run: str) -> None:
+    ci = _rerun_ci(["CI Summary"], going=[("CI Summary", LATER)], run=run)
+    assert _held(ci, now="2026-10-05T15:30:00Z") == []
+
+
+def test_later_summary_must_match_the_exact_job_and_have_no_other_required_red() -> (
+    None
+):
+    now = "2026-10-05T15:30:00Z"
+    assert (
+        _held(_rerun_ci(["CI Summary"], [("CI Summary extra", LATER)]), now=now) == []
+    )
+    ci = _rerun_ci(["CI Summary", "lint"], [("CI Summary", LATER)])
+    assert _held(ci, now=now) == []
+    assert _held(ci, ["CI Summary"], now=now) == ["CI Summary"]
+
+
+def test_a_policy_read_error_cannot_appear_as_an_empty_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unavailable(path: str) -> bytes:
+        raise OSError("pending policy unavailable")
+
+    loader = load_pending_required_policy.__globals__["__loader__"]
+    monkeypatch.setattr(loader, "get_data", unavailable)
+    with pytest.raises(OSError, match="pending policy unavailable"):
+        _held(_rerun_ci(["CI Summary"], going=[("CI Summary", LATER)]))
+
+
+def test_ordinary_pending_bound_must_be_positive_and_independent() -> None:
+    template = (
+        "pending_required:\n"
+        "  bound_minutes: 80\n"
+        "  pending_bound_minutes: MINUTES\n"
+        '  summed_checks: {"CI Summary": "^Tests"}\n'
+    )
+    with pytest.raises(ValueError, match="pending_bound_minutes"):
+        load_pending_required_policy(template.replace("MINUTES", "0"))
+    policy = load_pending_required_policy(template.replace("MINUTES", "12.5"))
+    assert (policy.pending_bound_minutes, policy.bound_minutes) == (12.5, 80)

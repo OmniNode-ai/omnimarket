@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27211
 title: "The landing controller sends a fix worker only when there is something to fix: required checks finished and read at the current head"
 summary: "The triage node's pending-required operation names a head's required summary reds as still being decided while a newer run of their own workflow is going, so the controller sends no fix worker to a change whose only reds are leftovers of an older run."
-delivers: [AC12]
+delivers: [AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,9 +14,13 @@ context:
       proposed_by: lane=staleredfix3-0830
       accepted_by: lane=rd9465d-1124
       accepted_at: "2026-12-28T12:05:00Z"
+    dod-omn27211-newer-run-bound:
+    - label: AC6
+      criterion_hash: "sha256:41ab2d1526e2a3e27a4d5ed78c537d3a78850fa5268383dcf107ff3b70387a19"
+      proposed_by: lane=q-runbound27211-1055
 requirements:
   - id: req-omn27211-summary-of-an-older-run
-    statement: A required summary check left red by an older run holds the head only while a check it waits for is running for a newer run, and no longer than the pending bound.
+    statement: A required summary check left red by an older run holds the head only while a check it waits for is running for a newer run, and no longer than pending_required.bound_minutes, which is set apart from the bound of an ordinary pending context.
     acceptance:
       - id: AC6
         statement: "AC6: the pending-required operation of the triage node names a head's required reds as still being decided when each is a summary check declared in pending_required.summed_checks and a check it waits for is running in a later workflow run than that summary's own and within pending_required.bound_minutes; a truly red required check of the only run is never named -- falsifier: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 fails at the merge base"
@@ -38,6 +42,9 @@ evidence_requirements:
     description: The pending-required rule tests pass at the pushed head.
     command: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 -p no:randomly
   - kind: tests
+    description: A confirmed block parks identical work until the head, required failures or blocker changes.
+    command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_blocked_head_hold.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
     description: The finished-lease tests pass at the pushed head.
     command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_finished_lease_and_running_checks_omn27211.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
@@ -52,6 +59,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27211-newer-run-bound
+    description: "AC6: on built watcher records, a later test split or the replacement CI Summary still holds the old summary red after 40 minutes, an ordinary pending context of that age has expired, and the newer-run bound equals the test split job's timeout-minutes. This does not assert that the running landing controller has this revision."
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 -p no:randomly -k "40_minutes or newer_run_bound or later_summary or later_split_from_9573"
         cwd: .
   - id: dod-omn27211-integration-proof
     description: "Run the pending-required rule tests on a lab host at the pushed head; the local Done gate runs this check."
