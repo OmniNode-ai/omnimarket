@@ -140,7 +140,13 @@ _NOUN_VERBS = (
     "flip|mark|set|close|reopen|remove|change|move|bump|switch|start|stop|enable|declare|register|provide|create|clear|"
     "resolve|give|place|grant"
 )
-_OBJECT = r"(?:the|a|an|this|that|these|those|it|its|them|and|both|all|each|again|[\w./-]*#\d+)"
+_OBJECT = r"(?:the|a|an|this|that|these|those|it|its|them|and|both|all|each|again|(?:PR\s+)?[\w./-]*#\d+)"
+# A commit id named as the thing to act on. Only what reads on as a step may follow it, so that "commit <id> is not
+# pushed" stays a cause.
+_COMMIT = (
+    r"(?:(?:head|commit|sha|revision|branch)\s+)?`?(?=[0-9a-f]*\d)[0-9a-f]{7,40}`?"
+    r"(?=$|\s*[,(]|\s+(?:to|from|and|then)(?![\w-]))"
+)
 _PREPOSITION = r"(?:for|on|to|until|whether|if|that|against|before|after)"
 # The words by which a clause that opens with a verb says it is a cause after all ("read timed out"). They count only
 # in the clause's opening words: further on they belong to what the instruction is about.
@@ -158,7 +164,11 @@ _NEXT_OPENING_RE = re.compile(
     r"|(?:it|this) (?:needs|should|must|has to)\b"
     r"|(?:the )?next (?:lane|step|writer|reader|worker|move|action)\b"
     r"|(?:the )?(?:operator|orchestrator|owner) (?:places|gives|decides|runs|adds|grants|sets|must|should|needs to|has to)\b"
-    rf"|(?:{_VERBS}|{_NOUN_VERBS})\s+{_OBJECT}(?=[\s,]|$))",
+    rf"|(?:{_VERBS}|{_NOUN_VERBS})\s+{_OBJECT}(?=[\s,]|$)"
+    rf"|(?!commit\s)(?:{_NOUN_VERBS})\s+{_COMMIT}"
+    rf"|(?:move|bump|switch|set|change)(?:\s+[\w.-]+){{1,4}}?\s+to\s+{_COMMIT}"
+    rf"|hand (?:off|over)\s+{_OBJECT}(?=[\s,]|$)"
+    r"|check (?:whether|if)(?![\w-]))",
     re.IGNORECASE,
 )
 _VERB_OPENING_RE = re.compile(rf"^(?:{_VERBS})(?=\s|$)", re.IGNORECASE)

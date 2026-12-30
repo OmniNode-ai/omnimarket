@@ -303,3 +303,61 @@ def test_closing_cause_same_label_from_each_cell_keeps_a_cause_that_opens_with_a
     cause: str,
 ) -> None:
     assert read_closing_cause(_row(f"blocker={cause}")).cause == cause
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "push 88bae8852",
+        "push head 88bae8852 to the branch",
+        "push commit `88bae8852`, open the draft",
+        "deploy sha 88bae8852 to the dev lane",
+        "merge revision 88bae8852 and rebuild",
+        "push branch 88bae8852 (draft)",
+        "push 88bae8852.",
+        "move lab dev to 1a2b3c4d5e",
+        "bump lab dev to 1a2b3c4d5e",
+        "push 88bae8852 from the worktree",
+        "push 88bae8852 then open the draft",
+        "bump the pin in the dev overlay to `1a2b3c4d5e` then redeploy",
+        "switch lab dev to head 1a2b3c4d and rerun",
+        "set the dev lane to 1a2b3c4d",
+        "change dev pin to 1a2b3c4d",
+        "flip PR #2569 ready and hand off",
+        "hand off #2646 after the release hold",
+        "hand off PR #2465 to the landing controller",
+        "hand over omnimarket#12",
+        "hand off the PR",
+        "hand off it",
+        "check whether an omnimarket PR exists for the branch",
+        "check if the branch moved",
+    ],
+)
+def test_closing_cause_metadata_is_not_a_cause_when_a_next_step_names_a_commit_or_pr(
+    step: str,
+) -> None:
+    reading = read_closing_cause(_row(f"reason={step}"))
+    assert reading.state is EnumClosingCauseState.CANNOT_TELL, reading
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [
+        "commit 61038a6ff is not pushed",
+        "commit de03d0895f on omn-26025 is unpushed",
+        "commit 88bae8852 from the old branch is unpushed",
+        "commit 77194ce46 not pushed, the push guard refused",
+        "push 88bae8852 was refused",
+        "push 88bae8852: protected branch hook declined",
+        "move lab dev to 1a2b3c4d refused",
+        "push guard effaced the branch",
+        "push effaced, the remote kept the old head",
+        "hand-off not written",
+        "check-release-identity refuses the version",
+        "commit hook overlay-tests fails on the host",
+    ],
+)
+def test_closing_cause_same_label_from_each_cell_keeps_a_cause_that_names_a_commit(
+    cause: str,
+) -> None:
+    assert read_closing_cause(_row(f"blocker={cause}")).cause == cause
