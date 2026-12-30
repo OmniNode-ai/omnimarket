@@ -587,6 +587,9 @@ class HandlerLinearTicketWriteEffect:
                 previous, cached = self._done[key]
                 if previous != fingerprint:
                     return failed("idempotency_conflict")
+            # A guarded Done delivered again after it completed is judged again, never
+            # answered from the record: the ticket may have been reopened since.
+            if cacheable and key in self._done and request.expected is None:
                 return cached.model_copy(
                     update={"correlation_id": request.correlation_id, "replayed": True}
                 )

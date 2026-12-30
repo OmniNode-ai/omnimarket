@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28761
+title: "A Done command delivered again after the ticket was reopened is refused, not written a second time"
+summary: >-
+  The evidence a Done is judged on also carries the ticket's own time of last change as exact text,
+  compared in both reads before the write. A judging read answers that evidence past the kept copies,
+  the closer sends it with its Done, and a guarded Done is judged again rather than answered from the
+  write node's replay record.
+delivers: [AC2, AC3, AC4, AC5]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: [public_api]
+requirements:
+  - id: req-omn28761-redelivered-done
+    statement: A Done judged before a reopen is not written after it.
+    acceptance:
+      - id: AC2
+        statement: "AC2: a guarded Done delivered again after Done and reopen, with a new or the same receiver, with both moves still missing in the history, is refused as changed before anything is sent, and a new judgment after the reopen sends exactly once"
+      - id: AC3
+        statement: "AC3: a time that is missing, null, blank or named by an error is unread and nothing is sent, while an ordinary read and the confirmation after the write behave as before and never ask for it"
+      - id: AC4
+        statement: "AC4: ordinary and judging reads never answer each other, from the cache or in flight, and a write that lands while a page is loading keeps every older copy out of the cache"
+      - id: AC5
+        statement: "AC5: the closer sends the whole evidence through real serialization, an explicitly unassigned ticket included, and a retry after a time limit carries the same evidence"
+evidence_requirements:
+  - kind: tests
+    description: Run the ticket node and closer checks of the judged time.
+    command: uv run --frozen pytest tests/nodes/node_create_ticket tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -k "guarded_done_redelivered or judged_time_unread or judging_reads_apart or judged_evidence_sent"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28761-redelivered-done
+    description: A Done delivered again after a reopen is refused; a new judgment sends once.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_create_ticket -q --no-cov -n 0 -k guarded_done_redelivered
+        cwd: .
+  - id: dod-omn28761-time-unread
+    description: An unread time of last change sends nothing; ordinary and confirming reads never ask for it.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_create_ticket -q --no-cov -n 0 -k judged_time_unread
+        cwd: .
+  - id: dod-omn28761-reads-apart
+    description: Ordinary and judging reads stay apart, and a write during a page load keeps older copies out.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_create_ticket -q --no-cov -n 0 -k judging_reads_apart
+        cwd: .
+  - id: dod-omn28761-evidence-sent
+    description: The closer sends the whole judged evidence through serialization, on a retry too.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -k judged_evidence_sent
+        cwd: .
+  - id: dod-omn28761-deploy-head-content
+    description: >-
+      Deploy-gate evidence. The ticket node, the write node and the closer change and no topic, migration
+      or image is added. Runs the same-receiver redelivery at the checked-out head.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest "tests/nodes/node_create_ticket/test_guarded_done_redelivered.py::test_a_redelivered_command_is_refused_and_a_new_judgment_sends_once" -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn28761-integration-proof
+    description: Run the ticket node, write node and closer tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28761 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_create_ticket tests/nodes/node_linear_ticket_write_effect tests/nodes/node_sprint_closer_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .

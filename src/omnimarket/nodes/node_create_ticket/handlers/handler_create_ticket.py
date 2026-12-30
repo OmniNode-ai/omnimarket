@@ -80,6 +80,7 @@ from omnimarket.handlers.ticket.ticket_snapshot_query import (
     GUARDED_LAST_QUERY,
     GUARDED_TARGET_QUERY,
     HISTORY_PAGE_QUERY,
+    JUDGING_SNAPSHOT_QUERY,
     SNAPSHOT_QUERY,
     ProtocolLinearPoster,
     history_page,
@@ -1875,6 +1876,14 @@ class HandlerCreateTicket:
         def known(value: str) -> ModelFieldSeen:
             return ModelFieldSeen(reading=EnumFieldReading.KNOWN, value=value)
 
+        def nothing_read() -> ModelJudgedTicketSeen:
+            return ModelJudgedTicketSeen(
+                issue_id=unread(),
+                state_id=unread(),
+                assignee_id=unread(),
+                updated_at=unread(),
+            )
+
         def is_error_path(error_path: Any, field_path: list[str]) -> bool:
             if not isinstance(error_path, list):
                 return False
@@ -1901,9 +1910,7 @@ class HandlerCreateTicket:
         try:
             parsed: Any = json.loads(answer)
         except Exception:
-            return ModelJudgedTicketSeen(
-                issue_id=unread(), state_id=unread(), assignee_id=unread()
-            )
+            return nothing_read()
 
         error_paths: list[Any] = []
         if isinstance(parsed, dict):
@@ -1919,9 +1926,7 @@ class HandlerCreateTicket:
             else (False, None)
         )
         if not issue_present or not isinstance(issue_value, dict):
-            return ModelJudgedTicketSeen(
-                issue_id=unread(), state_id=unread(), assignee_id=unread()
-            )
+            return nothing_read()
 
         issue_id_path: list[str] = ["issue", "id"]
         state_id_path: list[str] = ["issue", "state", "id"]
@@ -1960,22 +1965,38 @@ class HandlerCreateTicket:
                 else:
                     assignee_id_field = unread()
 
+        if blocked(["issue", "updatedAt"], error_paths):
+            updated_at_field = unread()
+        else:
+            present, value = lookup(issue_value, ["updatedAt"])
+            if present and isinstance(value, str) and value.strip() != "":
+                updated_at_field = known(value)
+            else:
+                updated_at_field = unread()
+
         return ModelJudgedTicketSeen(
             issue_id=issue_id_field,
             state_id=state_id_field,
             assignee_id=assignee_id_field,
+            updated_at=updated_at_field,
         )
 
     @staticmethod
     def _expected_matches(
-        expected: ModelExpectedTicket, seen: ModelJudgedTicketSeen
+        expected: ModelExpectedTicket,
+        seen: ModelJudgedTicketSeen,
+        *,
+        timed: bool = True,
     ) -> EnumExpectedMatch:
         """Whether the ticket still shows what it was judged on.
 
-        unread when any of the three readings is unread; else changed when the issue id,
-        the state id or the assignee differs (a null assignee matches only an expected
-        null); else match.
+        unread when any reading is unread; else changed when the issue id, the state
+        id, the assignee (a null assignee matches only an expected null) or the exact
+        text of the time of last change differs; else match. ``timed`` is False for the
+        confirmation after the write, which moved that time itself and never asks for it.
         """
+        if timed and seen.updated_at.reading is EnumFieldReading.UNREAD:
+            return EnumExpectedMatch.UNREAD
         if (
             seen.issue_id.reading is EnumFieldReading.UNREAD
             or seen.state_id.reading is EnumFieldReading.UNREAD
@@ -2003,6 +2024,8 @@ class HandlerCreateTicket:
                 return EnumExpectedMatch.CHANGED
         else:
             return EnumExpectedMatch.CHANGED
+        if timed and seen.updated_at.value != expected.updated_at:
+            return EnumExpectedMatch.CHANGED
         return EnumExpectedMatch.MATCH
 
     def _judged_read(
@@ -2010,7 +2033,7 @@ class HandlerCreateTicket:
     ) -> tuple[EnumExpectedMatch, dict[str, Any] | None, str]:
         """``(verdict, the issue of a usable answer, the writer's own id)``."""
         body = self._guarded_answer_body(
-            SNAPSHOT_QUERY,
+            SNAPSHOT_QUERY if written else JUDGING_SNAPSHOT_QUERY,
             {"id": ticket_id},
             issue_id=expected.issue_id,
             ticket_id=ticket_id,
@@ -2019,7 +2042,9 @@ class HandlerCreateTicket:
         if body is None:
             return EnumExpectedMatch.UNREAD, None, ""
         data = cast("dict[str, Any]", json.loads(body)["data"])
-        verdict = self._expected_matches(expected, self._read_judged_fields(body))
+        verdict = self._expected_matches(
+            expected, self._read_judged_fields(body), timed=not written
+        )
         return verdict, data["issue"], self._writer_of(data)
 
     def _writer_of(self, data: dict[str, Any]) -> str:
@@ -2459,7 +2484,11 @@ class HandlerCreateTicket:
     def _read(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         ticket_id = str(request.ticket_id)
         max_age_s = self._allowed_age(request)
-        hit = self._copies.get(ticket_id, max_age_s, full=True)
+        hit = (
+            None
+            if request.judging
+            else self._copies.get(ticket_id, max_age_s, full=True)
+        )
         if hit is None or hit[0].history_next is not None:
             tracker = self._get_tracker()
 
@@ -2498,6 +2527,7 @@ class HandlerCreateTicket:
             description_body=snapshot.description,
             description_sha256_before=_sha256(snapshot.description),
             description_sha256_after=_sha256(snapshot.description),
+            judged=snapshot.judged,
             read_at=snapshot.read_at if asked_age else None,
             age_s=age_s if asked_age else None,
         )
@@ -2521,7 +2551,14 @@ class HandlerCreateTicket:
         chain_setup_failure: str = "",
     ) -> tuple[ModelTicketSnapshot, float]:
         """``(ticket, age)`` from a young enough copy, a read in flight, or Linear."""
-        hit = self._copies.get(ticket_id, max_age_s, full=full)
+        # Taken before anything is read: a write that lands from here on keeps what
+        # this call assembles out of the copies.
+        since = self._copies.generation()
+        hit = (
+            None
+            if request.judging
+            else self._copies.get(ticket_id, max_age_s, full=full)
+        )
         if hit is not None and not (full and hit[0].history_next):
             return hit
         blocked = self._copies.blocked_until()
@@ -2536,13 +2573,19 @@ class HandlerCreateTicket:
                     data = await asyncio.wait_for(
                         post_query(
                             cast(ProtocolLinearPoster, tracker),
-                            SNAPSHOT_QUERY,
+                            JUDGING_SNAPSHOT_QUERY
+                            if request.judging
+                            else SNAPSHOT_QUERY,
                             {"id": ticket_id},
                             now,
                         ),
                         timeout=limit_s,
                     )
                     found = snapshot_from(data, ticket_id, now)
+                    if request.judging:
+                        found = found.model_copy(
+                            update={"judged": self._judged_evidence(data)}
+                        )
                     if self._injectable_principal_resolver is None:
                         return found
                     return found.model_copy(update={"writer_id": self._writer_id()})
@@ -2564,6 +2607,10 @@ class HandlerCreateTicket:
 
         if hit is not None:
             snapshot = hit[0]
+        elif request.judging:
+            # Its own live read: it joins no flight and is never kept, so ordinary
+            # and judging reads never answer each other.
+            snapshot = await _fetch()
         else:
             flight, leads = self._copies.begin(ticket_id)
             if leads:
@@ -2586,11 +2633,26 @@ class HandlerCreateTicket:
                 if full and not snapshot.full:
                     snapshot = await _fetch()
         if full and snapshot.history_next is not None:
-            since = self._copies.generation()
             snapshot = await self._with_whole_history(tracker, ticket_id, snapshot)
-            self._copies.keep(ticket_id, snapshot, since=since)
+            if not request.judging:
+                self._copies.keep(ticket_id, snapshot, since=since)
         age_s = (self._copies.now() - snapshot.read_at).total_seconds()
         return snapshot, max(age_s, 0.0)
+
+    def _judged_evidence(self, data: Mapping[str, Any]) -> ModelExpectedTicket | None:
+        """What a Done may be judged on, out of one answer; None when a part is unread."""
+        seen = self._read_judged_fields(json.dumps({"data": data}))
+        parts = (seen.issue_id, seen.state_id, seen.assignee_id, seen.updated_at)
+        if any(part.reading is EnumFieldReading.UNREAD for part in parts):
+            return None
+        return ModelExpectedTicket(
+            issue_id=seen.issue_id.value,
+            state_id=seen.state_id.value,
+            assignee_id=seen.assignee_id.value
+            if seen.assignee_id.reading is EnumFieldReading.KNOWN
+            else None,
+            updated_at=seen.updated_at.value,
+        )
 
     def _reads_in_one_query(self, tracker: TicketTrackerProtocol) -> bool:
         """True for the live adapter; an injected chain reader keeps the separate reads."""
