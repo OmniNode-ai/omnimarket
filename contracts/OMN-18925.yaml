@@ -1045,11 +1045,11 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/unit/delegation/test_omn18925_probe_prompts_ask_no_length.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn18925-probe-prompts-deploy"
-    description: "Deploy-gate evidence: the scenario runners load the changed prompts at the checked-out head and run their ladders against loopback stubs. No topic, migration or image is added."
+    description: "Deploy-gate evidence: the scenario runners load the changed prompts at the checked-out head and run their ladders against loopback stubs, and the probe-prompt test reads those prompts. No topic, migration or image is added."
     source: "manual"
     binds_ac: ["AC52"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_delegation_scenario_r3_effect tests/nodes/node_delegation_scenario_r4_effect tests/nodes/node_delegation_scenario_r7_effect tests/nodes/node_delegation_scenario_r8_effect -q --no-cov -p no:randomly"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_scenario_r3_effect tests/nodes/node_delegation_scenario_r4_effect tests/nodes/node_delegation_scenario_r7_effect tests/nodes/node_delegation_scenario_r8_effect tests/unit/delegation/test_omn18925_probe_prompts_ask_no_length.py -q --no-cov -p no:randomly"
         cwd: "."
