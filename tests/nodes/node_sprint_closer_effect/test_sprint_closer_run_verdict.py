@@ -31,12 +31,17 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources i
     TicketReadOrder,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
+    LIST_ACTIVITY,
     TICKET_ACTIVITY,
     WORKFLOW_NAME,
     SprintCloserWorkflow,
 )
+from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    ModelTicketListRead,
+)
 from tests.helpers.operating_limits import limits
 from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
+from tests.nodes.node_sprint_closer_effect.listed_seam import ListedRead, listed
 from tests.nodes.node_sprint_closer_effect.test_sprint_closer_batches import (
     IDS,
     FakeDod,
@@ -61,9 +66,6 @@ class Listing(FakeLinear):
     def __init__(self, ids: list[str], unanswered: set[str] | None = None) -> None:
         self.ids = ids
         self.unanswered = unanswered or set()
-
-    def open_issue_ids(self, project_id: str) -> list[str]:
-        return list(self.ids)
 
     def read_issue(self, ticket_id: str) -> Any:
         if ticket_id in self.unanswered:
@@ -92,8 +94,9 @@ async def closer_worker(
     sources = LiveSprintCloserSources(
         linear=cast(Any, linear),
         dod=cast(Any, dod),
+        **listed(linear.ids),
         read_order=TicketReadOrder(tmp_path),
-        limits_reader=lambda: limits(batch_width=2, run_budget_s=budget),
+        limits_reader=lambda _own: limits(batch_width=2, run_budget_s=budget),
         ticket_read_limits=stored_limits(),
     )
 
@@ -247,3 +250,27 @@ async def test_history_recorded_before_the_run_verdict_replays() -> None:
         "sprint-closer-before-run-verdict", HISTORY_BEFORE.read_text(encoding="utf-8")
     )
     await Replayer(workflows=[SprintCloserWorkflow]).replay_workflow(history)
+
+
+async def test_ticket_list_unread_ends_the_scheduled_run_as_failed(
+    env: WorkflowEnvironment, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    reason = "no linear-<date>.json in the snapshot directory"
+    monkeypatch.setattr(
+        ListedRead,
+        "handle",
+        lambda _self, _request: ModelTicketListRead(unread=reason),
+    )
+    dod = FakeDod()
+    async with closer_worker(env, monkeypatch, tmp_path, dod, Listing(["OMN-1"])):
+        handle = await _start(env)
+        message, result = await _failed(handle)
+        scheduled = await _event_names(handle)
+
+    assert reason in message
+    assert result["list_unread"] == reason
+    assert result["outcomes"] == []
+    assert [n for n in scheduled if n.startswith("ACTIVITY_TASK_SCHEDULED")] == [
+        f"ACTIVITY_TASK_SCHEDULED:{LIST_ACTIVITY}"
+    ]
+    assert not dod.calls

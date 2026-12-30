@@ -104,6 +104,9 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/test_omn27064_savings_publish_read_temp_bytes_real_postgres.py -q --no-cov"
         cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_omn27064_savings_view_step_line_real_postgres.py tests/projection/test_synthetic_exclusion.py -q --no-cov"
+        cwd: "."
   - id: "dod-omn27064-savings-read-integration-proof"
     description: >-
       On a lab host with a scratch Postgres, at the pushed sha, all eight tests run and pass; a skipped run fails the

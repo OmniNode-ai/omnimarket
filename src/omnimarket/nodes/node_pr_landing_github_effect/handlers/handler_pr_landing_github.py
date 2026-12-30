@@ -40,6 +40,10 @@ Rules this handler enforces (knowledge-base#94, revision 1 of the plan):
   shows one of those, with no arm in place, sends mergePullRequest with the
   expected head instead. That is the only merge call in this module; it
   passes every refusal an arm passes first.
+- **The goal is the last question (OMN-20866).** The row is read again after
+  the arm gate and judged once; the send follows with no await in between.
+  The transport then hands the call to a worker thread, and the write at the
+  code host is not one step with that last read.
 """
 
 from __future__ import annotations
@@ -116,6 +120,9 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts_read
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.mutation_gate import (
     GateFactsFactory,
     mutation_refusal,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
+    PendingAnswer,
 )
 
 _log = logging.getLogger(__name__)
@@ -203,8 +210,8 @@ class _Exchange:
             )
         )
 
-    async def send(self, request: ModelGithubHttpRequest) -> ModelGithubHttpResponse:
-        """Send one request; raise :class:`_RefusedError` with the typed failure."""
+    def refuse_under_floor(self, request: ModelGithubHttpRequest) -> None:
+        """Refuse a request whose resource's last reading is under the floor."""
         resource = _resource_of(request)
         floor_reading = self._handler.floor_refusal(resource, self._identity)
         if floor_reading is not None:
@@ -216,6 +223,17 @@ class _Exchange:
                 ),
                 quota=floor_reading,
             )
+
+    async def send(
+        self, request: ModelGithubHttpRequest, *, floor_checked: bool = False
+    ) -> ModelGithubHttpResponse:
+        """Send one request; raise :class:`_RefusedError` with the typed failure.
+
+        ``floor_checked`` is set by the write that asked before its last
+        authorization, so nothing is read between that decision and the send.
+        """
+        if not floor_checked:
+            self.refuse_under_floor(request)
         try:
             response = await self._transport.send(request)
         except (GithubLandingTransportError, OSError) as exc:
@@ -298,7 +316,8 @@ class HandlerPrLandingGithubEffect:
         mutation_transport_source: ProtocolLandingMutationTransportSource | None = None,
         gate_facts_factory: GateFactsFactory = ProjectionGateFactsReader,
         command_pending: Callable[
-            [ModelPrLandingGithubRequest, ModelGithubPrStateFact], Awaitable[bool]
+            [ModelPrLandingGithubRequest, ModelGithubPrStateFact],
+            Awaitable[PendingAnswer],
         ] = is_command_pending,
     ) -> None:
         self._transport = transport
@@ -651,6 +670,7 @@ class HandlerPrLandingGithubEffect:
             )
         # A recovered command can predate a HOLD. Reconcile already-applied
         # operations above, then authorize the exact head immediately before I/O.
+        exchange.refuse_under_floor(mutation)
         refusal_code, holds_read = await mutation_refusal(
             command.repository,
             command.pr_number,
@@ -669,7 +689,7 @@ class HandlerPrLandingGithubEffect:
                 refusal_code,
                 pr_state=state,
             )
-        await exchange.send(mutation)
+        await exchange.send(mutation, floor_checked=True)
         return exchange.completed(pr_state=state, holds_without_force=holds_read)
 
 

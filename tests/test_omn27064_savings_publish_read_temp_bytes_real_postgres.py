@@ -4,7 +4,9 @@
 
 The savings writer republishes ``projection_delegation_savings`` and
 ``projection_cost_savings_overview`` for one tenant by reading each view with a
-tenant predicate. Migration 105 lets that predicate reach the base tables.
+tenant predicate. Migration 105 lets that predicate reach the base tables, and
+the steps after it (106, 107) restate both views on the same shape, so the
+measurement runs on the definitions the whole line leaves behind.
 
 Two things have to hold:
 
@@ -19,7 +21,7 @@ Two things have to hold:
   security. The old definitions are measured the same way, so a measurement that
   cannot see temporary blocks fails.
 
-Without migration 105 the "new" views are the old ones and the block counts
+Without that line of steps the "new" views are the old ones and the block counts
 fail, which is the failing control.
 """
 
@@ -46,7 +48,14 @@ from tests.test_omn17426_savings_aggregate_views_per_tenant import (
 
 pytestmark = pytest.mark.integration
 
-_NEW = "105_savings_views_read_one_tenant.sql"
+#: The line of steps that replaces the savings views, in apply order. The seed
+#: holds no experiment run and no priced BYOK pair, so 106 and 107 leave every
+#: served value as the previous definitions served it.
+_LINE = (
+    "105_savings_views_read_one_tenant.sql",
+    "106_savings_views_exclude_experiment.sql",
+    "107_delegation_savings_byok_price.sql",
+)
 _OLD_SUFFIX = "_before"
 _VIEWS = (SAVINGS, OVERVIEW)
 #: The role the savings writer reads as; row level security applies to it.
@@ -130,9 +139,9 @@ async def views(postgres_fixture: asyncpg.Connection) -> Any:
     await conn.execute(f'SET search_path TO "{schema}", public')
     try:
         for migration in _migrations():
-            if migration.name != _NEW:
+            if migration.name not in _LINE:
                 await conn.execute(_prepared(migration.read_text("utf-8")))
-        # The definitions in force before 105, kept beside the new views.
+        # The definitions in force before the line, kept beside the new views.
         for view in _VIEWS:
             definition = await conn.fetchval(
                 "SELECT pg_get_viewdef($1::regclass, true)", view
@@ -142,7 +151,7 @@ async def views(postgres_fixture: asyncpg.Connection) -> Any:
                 f" AS {definition}"
             )
         for migration in _migrations():
-            if migration.name == _NEW:
+            if migration.name in _LINE:
                 await conn.execute(_prepared(migration.read_text("utf-8")))
         await conn.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO {_WRITER}')
         await conn.execute(

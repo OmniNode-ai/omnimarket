@@ -1,0 +1,176 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28247
+title: "The capture silence check expects hosts from a setting and no longer forgets one after 24 hours"
+summary: >-
+  The capture silence watch reads the list of expected hosts from the settings store, reads those names at any age and
+  judges each by name, alarms a listed host without any event, and ends a run failed when the list cannot be used, while
+  every host is then still judged by the 24 hour rule. The
+  node's contract names the host timer that starts it. AC3 stays open.
+delivers: [AC1, AC2, AC4, AC5]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28247-expected-hosts
+    statement: The capture silence watch never forgets a host it is told to expect.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the hosts the check expects come from a setting in the settings store, and through the node's real reader and handler a listed host whose newest event is 86,399, 86,400 or 86,401 seconds or 72 hours old is each time judged by name as silent, while a host that is not listed keeps today's 24 hour rule"
+      - id: AC2
+        statement: "AC2: a listed host without any event in the kept data is alarmed by name with those words, a read that fails is unavailable and never \"no event\", and an unset, empty or unreadable list, or one name under two hosts, ends the run failed instead of quiet"
+      - id: AC4
+        statement: "AC4: a listed expected host last seen 72 hours ago is classified silent and alarmed"
+      - id: AC5
+        statement: "AC5: the node's contract names the host timer that starts it, a changed contract passes the lab contract gate, the topic graph and the node inventory without a new exception, and the timer's call inside its own process still gives the evaluation, the heartbeat and the alarm request"
+evidence_requirements:
+  - kind: tests
+    description: Run the capture silence watch tests.
+    command: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28247-never-forgotten
+    description: A listed host is judged by name at every age through the real reader and handler.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k expected_host_is_never_forgotten
+        cwd: .
+  - id: dod-omn28247-list-must-be-read
+    description: An unusable list or a failed read ends the run failed.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k expected_list_must_be_read
+        cwd: .
+  - id: dod-omn28247-unread-list-keeps-todays-alarms
+    description: An unset, unreadable or empty list ends the run failed and loses no alarm of the 24 hour rule.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k todays_rule_still_alarms
+        cwd: .
+  - id: dod-omn28247-second-read-keeps-alarms
+    description: >-
+      A failed or incomplete read of the listed names ends the run failed, names the unanswered names and loses no alarm
+      of the 24 hour rule.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k failed_second_read_keeps_the_alarm
+        cwd: .
+  - id: dod-omn28247-72-hours
+    description: A listed host last seen 72 hours ago is silent and alarmed.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect/test_expected_hosts_handler.py::test_expected_host_is_never_forgotten[259200] -q --no-cov -n 0 -p no:randomly"
+        cwd: .
+  - id: dod-omn28247-timer-declared
+    description: The contract names the host timer, and the timer's call gives the evaluation, heartbeat and alarm request.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k timer_start_is_declared
+        cwd: .
+  - id: dod-omn28247-shared-store
+    description: The list is read from the store the process declares, else the lane's snapshot, also by the timer's tick.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k shared_store
+        cwd: .
+  - id: dod-omn28247-look-switch
+    description: A listed host unseen in the window is looked up only while the stored switch is on, and is never called without an event otherwise.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly -k look_beyond_window
+        cwd: .
+  - id: dod-omn28247-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      expected-host decision handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_capture_silence_watch_effect/handlers/handler_capture_silence_watch.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def judge_expected_hosts(' > /dev/null"
+        cwd: .
+  - id: dod-omn28247-integration-proof
+    description: Run the capture silence watch tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28247 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_capture_silence_watch_effect -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn28247-never-forgotten:
+      - label: AC1
+        criterion_hash: "5b87551befd58661fc7638564ba1f5ddbc9d8ad976fda139cb8e0a551bf4df7b"
+        proposed_by: "lane=q-rsd-captake-1835"
+        accepted_by: "lane=q-rsd-capreader2-0955"
+        accepted_at: "2026-12-28T12:19:55Z"
+    dod-omn28247-list-must-be-read:
+      - label: AC2
+        criterion_hash: "18663248fb457f3a7c380882b79e5f14399673ad6cfec153e8d58934232421cb"
+        proposed_by: "lane=q-rsd-captake-1835"
+        accepted_by: "lane=q-rsd-capreader2-0955"
+        accepted_at: "2026-12-28T12:19:55Z"
+    dod-omn28247-unread-list-keeps-todays-alarms:
+      - label: AC2
+        criterion_hash: "18663248fb457f3a7c380882b79e5f14399673ad6cfec153e8d58934232421cb"
+        proposed_by: "lane=q-rsd-capfix-0235"
+        accepted_by: "lane=q-rsd-capreader2-0955"
+        accepted_at: "2026-12-28T12:19:55Z"
+    dod-omn28247-second-read-keeps-alarms:
+      - label: AC2
+        criterion_hash: "18663248fb457f3a7c380882b79e5f14399673ad6cfec153e8d58934232421cb"
+        proposed_by: "lane=q-rsd-capfix2-0550"
+        accepted_by: "lane=q-rsd-capreader2-0955"
+        accepted_at: "2026-12-28T12:19:55Z"
+    dod-omn28247-72-hours:
+      - label: AC4
+        criterion_hash: "3c6e3466524225eb398da785c3ba450a0c31d04402f67fc18a7e824293583a34"
+        proposed_by: "lane=q-rsd-captake-1835"
+        accepted_by: "lane=q-rsd-capreader2-0955"
+        accepted_at: "2026-12-28T12:19:55Z"
+    dod-omn28247-timer-declared:
+      - label: AC5
+        criterion_hash: "7cf029be87424a453bb75255e644e6cca2c65c773d6101d56a978529d6b19267"
+        proposed_by: "lane=q-rsd-captake-1835"
+        accepted_by: "lane=q-rsd-capreader2-0955"
+        accepted_at: "2026-12-28T12:19:55Z"
+    dod-omn28247-shared-store:
+      - label: AC1
+        criterion_hash: "5b87551befd58661fc7638564ba1f5ddbc9d8ad976fda139cb8e0a551bf4df7b"
+        proposed_by: "lane=q-rsd-capturestore-0020"
+        accepted_by: "lane=q-rsd-capturereader-0150"
+        accepted_at: "2026-12-30T02:53:36Z"
+    dod-omn28247-look-switch:
+      - label: AC2
+        criterion_hash: "18663248fb457f3a7c380882b79e5f14399673ad6cfec153e8d58934232421cb"
+        proposed_by: "lane=q-rsd-capturestore-0020"
+        accepted_by: "lane=q-rsd-capturereader-0150"
+        accepted_at: "2026-12-30T02:53:36Z"

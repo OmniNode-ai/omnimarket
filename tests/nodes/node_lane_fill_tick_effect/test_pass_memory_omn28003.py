@@ -100,8 +100,13 @@ def test_each_stage_is_written_before_a_pass_that_dies_in_the_backfill(
     err = capsys.readouterr().err
     stages = [line.split()[1] for line in err.splitlines() if line.startswith("STAGE ")]
     assert stages == [
+        "settings-read",
+        "lane-rows-read",
+        "host-settle",
         "lanes-read",
+        "placer-ready",
         "placement-start",
+        "plan-done",
         "placement-done",
         "backfill-start",
     ]

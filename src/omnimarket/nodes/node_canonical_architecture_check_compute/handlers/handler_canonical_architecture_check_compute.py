@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import ast
+import keyword
 import logging
 import re
 import textwrap
@@ -21,6 +22,8 @@ from omnimarket.models.canonical_architecture.model_canonical_architecture_check
     ModelCanonicalArchitectureCheckRequest,
     ModelCanonicalArchitectureCheckResult,
     ModelRepairShareWeek,
+    ModelSharedHandlerRevision,
+    ModelSharedHandlers,
 )
 
 LOG = logging.getLogger(__name__)
@@ -616,6 +619,258 @@ def is_declared_handler(
     return False
 
 
+def shared_module(
+    path: str,
+    regular: list[str],
+    contract_path: str,
+) -> str:
+    """Return the exact shared module a contract can declare, or an empty string."""
+    if path not in regular:
+        return ""
+
+    parts = path.split("/")
+    if len(parts) != 4:
+        return ""
+    if parts[0] != "src" or parts[2] != "handlers":
+        return ""
+    if not parts[3].endswith(".py"):
+        return ""
+
+    package = parts[1]
+    stem = parts[3][:-3]
+    if not stem.startswith("handler_") or len(stem) <= len("handler_"):
+        return ""
+    if not package.isidentifier() or keyword.iskeyword(package):
+        return ""
+    if not stem.isidentifier() or keyword.iskeyword(stem):
+        return ""
+
+    contract_parts = contract_path.split("/")
+    if len(contract_parts) != 5:
+        return ""
+    if contract_parts[0] != "src" or contract_parts[1] != package:
+        return ""
+    if contract_parts[2] != "nodes" or contract_parts[4] != "contract.yaml":
+        return ""
+    if contract_parts[3] in ("", ".", ".."):
+        return ""
+
+    return f"{package}.handlers.{stem}"
+
+
+def plain_contract_problem(
+    contract_text: str | None,
+) -> str:
+    """Identify a non-plain contract before using any declaration in it."""
+    if contract_text is None:
+        return "unreadable"
+    try:
+        seen_anchor = False
+        document_count = 0
+        for event in yaml.parse(contract_text):
+            if isinstance(event, yaml.events.AliasEvent):
+                return "alias"
+            if getattr(event, "anchor", None) is not None:
+                seen_anchor = True
+            if isinstance(event, yaml.events.DocumentStartEvent):
+                document_count += 1
+                if document_count > 1:
+                    return "multiple documents"
+        if document_count != 1:
+            return "invalid document count"
+        if seen_anchor:
+            return "anchor"
+        loader = yaml.SafeLoader(contract_text)
+        try:
+            node = loader.get_single_node()
+            if node is None:
+                return "empty document"
+            if not isinstance(node, yaml.MappingNode):
+                return "not a mapping"
+            stack: list[yaml.Node] = [node]
+            while stack:
+                current = stack.pop()
+                if isinstance(current, yaml.MappingNode):
+                    spellings: set[str] = set()
+                    constructed: set[object] = set()
+                    for key_node, value_node in current.value:
+                        if key_node.tag == "tag:yaml.org,2002:merge":
+                            return "merge key"
+                        if not isinstance(key_node, yaml.ScalarNode):
+                            return "non-scalar key"
+                        if key_node.value == "<<":
+                            return "merge key"
+                        if key_node.value in spellings:
+                            return "duplicate key"
+                        spellings.add(key_node.value)
+                        key_value = loader.construct_object(key_node, deep=False)
+                        if key_value == "<<":
+                            return "merge key"
+                        try:
+                            hash(key_value)
+                        except Exception:
+                            return "non-scalar key"
+                        if key_value in constructed:
+                            return "duplicate key"
+                        constructed.add(key_value)
+                        stack.append(value_node)
+                elif isinstance(current, yaml.SequenceNode):
+                    stack.extend(current.value)
+                elif isinstance(current, yaml.ScalarNode):
+                    continue
+                else:
+                    return "invalid node"
+            loader.construct_document(node)
+        finally:
+            loader.dispose()
+    except Exception:
+        return "invalid yaml"
+    return ""
+
+
+def shared_classes(
+    contract_text: str | None,
+    shared_module: str,
+    plain_contract_problem: str,
+) -> list[str]:
+    """Read paired class names for this exact module from the two handler positions."""
+    if not contract_text or not shared_module or plain_contract_problem:
+        return []
+    try:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        document = yaml.load(contract_text, Loader=loader)
+    except Exception:
+        return []
+    if not isinstance(document, dict):
+        return []
+
+    def _extract(mapping: object) -> list[str]:
+        if not isinstance(mapping, dict):
+            return []
+        if mapping.get("module") != shared_module:
+            return []
+        has_class = "class" in mapping
+        has_name = "name" in mapping
+        if has_class and has_name and mapping["class"] != mapping["name"]:
+            return []
+        if not has_class and not has_name:
+            return []
+        value = mapping["class"] if has_class else mapping["name"]
+        if not isinstance(value, str) or not value or not value.isidentifier():
+            return []
+        return [value]
+
+    results: list[str] = []
+    if "handler" in document:
+        results.extend(_extract(document["handler"]))
+    routing = document.get("handler_routing")
+    if isinstance(routing, dict):
+        handlers = routing.get("handlers")
+        if isinstance(handlers, list):
+            for entry in handlers:
+                if isinstance(entry, dict):
+                    results.extend(_extract(entry.get("handler")))
+    return results
+
+
+def owns_shared_handle(
+    source: str,
+    class_name: str,
+) -> bool:
+    """Check the final local bindings of the class and its working handle method."""
+    try:
+        tree: ast.Module = ast.parse(source)
+    except SyntaxError:
+        return False
+
+    def _writes(node: ast.AST, target: str) -> bool:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return node.name == target
+        if isinstance(node, ast.Lambda):
+            return False
+        if isinstance(node, ast.Name):
+            return node.id == target and isinstance(node.ctx, (ast.Store, ast.Del))
+        if isinstance(node, ast.Import):
+            return any(
+                (alias.asname or alias.name.split(".")[0]) == target
+                for alias in node.names
+            )
+        if isinstance(node, ast.ImportFrom):
+            return any((alias.asname or alias.name) == target for alias in node.names)
+        if isinstance(node, ast.ExceptHandler):
+            return node.name == target or any(
+                _writes(child, target) for child in ast.iter_child_nodes(node)
+            )
+        if isinstance(node, ast.MatchAs):
+            return node.name == target or any(
+                _writes(child, target) for child in ast.iter_child_nodes(node)
+            )
+        if isinstance(node, ast.MatchStar):
+            return node.name == target
+        if isinstance(node, ast.MatchMapping):
+            return node.rest == target or any(
+                _writes(child, target) for child in ast.iter_child_nodes(node)
+            )
+        if isinstance(node, ast.AnnAssign) and node.value is None:
+            return _writes(node.annotation, target)
+        if isinstance(node, ast.comprehension):
+            return _writes(node.iter, target) or any(
+                _writes(cond, target) for cond in node.ifs
+            )
+        return any(_writes(child, target) for child in ast.iter_child_nodes(node))
+
+    candidate: ast.ClassDef | None = None
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ClassDef) and stmt.name == class_name:
+            candidate = stmt
+        elif _writes(stmt, class_name):
+            candidate = None
+    if candidate is None:
+        return False
+
+    valid: bool = False
+    for stmt in candidate.body:
+        if (
+            isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and stmt.name == "handle"
+        ):
+            valid = not has_no_behaviour(stmt)
+        elif _writes(stmt, "handle"):
+            valid = False
+    return valid
+
+
+def shared_rule(
+    original_rule: str,
+    source: str,
+    shared_classes: list[str],
+) -> str:
+    """Apply the shared declaration at one revision before measuring misplaced logic."""
+    if original_rule == "logic-outside-nodes" and any(
+        owns_shared_handle(source, class_name) for class_name in shared_classes
+    ):
+        return ""
+    return original_rule
+
+
+def shared_declarations(
+    path: str, revision: ModelSharedHandlerRevision | None
+) -> tuple[list[str], str]:
+    """Gather the candidate names and a diagnostic from this revision only."""
+    names: list[str] = []
+    reason = ""
+    if revision is not None and path in revision.regular:
+        for location, text in revision.contracts.items():
+            module = shared_module(path, revision.regular, location)
+            if not module:
+                continue
+            problem = plain_contract_problem(text)
+            if problem in {"anchor", "alias"}:
+                reason = f" {location} contains a YAML {problem} and cannot declare a shared handler."
+            names.extend(shared_classes(text, module, problem))
+    return names, reason
+
+
 def broken_rule(
     path: str,
     text: str,
@@ -671,23 +926,31 @@ def refusal_text(
         end = "; name the module and the handler class in the node's contract.yaml"
     else:
         end = f"; write it in a handler class with a handle method that the contract names, in {canonical_place(path)}; another handler that needs it depends on its protocol and gets it from the container, it does not import it"
+    if rule == "logic-outside-nodes" and path.startswith("src/"):
+        package = path.split("/")[1]
+        end += (
+            f". Or use src/{package}/handlers/handler_<name>.py with its own working handle"
+            f" and name the full module and class together in a plain src/{package}/nodes/<node>/contract.yaml"
+        )
     return start + middle + end
 
 
 def base_sizes(
-    change: ModelArchitectureFileChange, policy: Policy, modules: Mapping[str, str]
+    change: ModelArchitectureFileChange,
+    policy: Policy,
+    modules: Mapping[str, str],
+    revision: ModelSharedHandlerRevision | None = None,
 ) -> dict[str, int]:
     """Return logic sizes already misplaced in the merge base, summed by name."""
     if change.base_text is None:
         return {}
     old = change.old_path or change.path
     try:
-        if (
-            broken_rule(
-                old, change.base_text, change.base_contract_text, policy, modules
-            )
-            == ""
-        ):
+        original = broken_rule(
+            old, change.base_text, change.base_contract_text, policy, modules
+        )
+        names, _ = shared_declarations(old, revision)
+        if not shared_rule(original, change.base_text, names):
             return {}
         sizes: dict[str, int] = {}
         for name, _line, size in logic_sizes(old, change.base_text, policy):
@@ -698,7 +961,10 @@ def base_sizes(
 
 
 def judge_change(
-    change: ModelArchitectureFileChange, policy: Policy, modules: Mapping[str, str]
+    change: ModelArchitectureFileChange,
+    policy: Policy,
+    modules: Mapping[str, str],
+    inventory: ModelSharedHandlers | None = None,
 ) -> ModelArchitectureFinding | None:
     """Judge one changed file, returning a finding when its logic is misplaced."""
     if change.head_text is None:
@@ -707,6 +973,10 @@ def judge_change(
         rule = broken_rule(
             change.path, change.head_text, change.contract_text, policy, modules
         )
+        names, reason = shared_declarations(
+            change.path, inventory.head if inventory else None
+        )
+        rule = shared_rule(rule, change.head_text, names)
         if rule == "":
             return None
         sizes = logic_sizes(change.path, change.head_text, policy)
@@ -725,7 +995,7 @@ def judge_change(
         )
     if not sizes:
         return None
-    allowed = base_sizes(change, policy, modules)
+    allowed = base_sizes(change, policy, modules, inventory.base if inventory else None)
     total = sum(size for _, _, size in sizes)
     allowance = sum(allowed.values())
     if total <= allowance:
@@ -747,7 +1017,8 @@ def judge_change(
             "name": name,
             "logic_size": total,
             "allowed_size": allowance,
-            "message": refusal_text(change.path, line, rule, name, total, allowance),
+            "message": refusal_text(change.path, line, rule, name, total, allowance)
+            + reason,
         }
     )
 
@@ -815,7 +1086,11 @@ class HandlerCanonicalArchitectureCheckCompute:
             (
                 finding
                 for change in request.changes
-                if (finding := judge_change(change, policy, request.modules))
+                if (
+                    finding := judge_change(
+                        change, policy, request.modules, request.shared_handlers
+                    )
+                )
                 is not None
             ),
             key=lambda finding: (finding.path, finding.line),

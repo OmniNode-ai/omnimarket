@@ -25,7 +25,6 @@ import pytest
 from pydantic import BaseModel
 
 from omnimarket.events.pr_arm_gate import EnumArmActionMode
-from omnimarket.events.pr_landing_companion import ModelPrLandingCompanionOutcome
 from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import (
     HandlerPrArmGate,
 )
@@ -47,7 +46,6 @@ from omnimarket.nodes.node_pr_landing_orchestrator.models import (
     ModelPrLandingTransitioned,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress import (
-    ModelPrLandingCompanionOutcomeIngress,
     ModelPrLandingGithubCompletedIngress,
     ModelPrLandingObservedPrompt,
 )
@@ -225,8 +223,6 @@ def test_config_the_contract_declares_the_canary() -> None:
     assert config.github_mode is EnumPrLandingGithubMode.DRY_RUN
     assert config.github_mode_for(CANARY) is EnumPrLandingGithubMode.ENFORCE
     assert config.github_mode_for(OTHER) is EnumPrLandingGithubMode.DRY_RUN
-    assert not config.companion_required(CANARY)
-    assert config.companion_required(OTHER)
     assert config.dry_run_operations == {
         EnumPrLandingGithubOperation.RERUN_RUNS,
         EnumPrLandingGithubOperation.UPDATE_BRANCH,
@@ -250,22 +246,21 @@ async def test_config_the_handler_sends_the_contracts_mode_for_each_repository()
     assert arm.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
     assert arm.mode is EnumPrLandingGithubMode.ENFORCE
 
-    # Any other repository keeps dry_run, its companion command included.
+    # Any other repository keeps dry_run for its arm, and no companion is asked.
     other = _contract_handler(classifier=FixedClassifier())
     read = only_request(await other.handle(prompt(repo=OTHER)))
-    emitted = await other.handle(
-        answer(read, pr_state=_pr_state(4242, "1" * 40).model_copy())
-    )
-    (command,) = [e for e in emitted if isinstance(e, ModelPrLifecycleFixCommand)]
-    assert command.repo == OTHER
-    assert command.dry_run is True
+    await admit_goal(other, OTHER, 4242, "1" * 40)
+    emitted = await other.handle(answer(read, pr_state=_pr_state(4242, "1" * 40)))
+    assert [e for e in emitted if isinstance(e, ModelPrLifecycleFixCommand)] == []
+    other_arm = only_request(await other.handle(answer(only_request(emitted))))
+    assert other_arm.operation is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
+    assert other_arm.mode is EnumPrLandingGithubMode.DRY_RUN
 
 
 async def test_config_a_dry_run_declared_for_the_canary_is_obeyed() -> None:
     block = {
         "github_mode": "dry_run",
         "github_mode_by_repository": {CANARY: "dry_run"},
-        "companion_exempt_repositories": [CANARY],
         "observed_prompt_repositories": [CANARY],
         "arm_policy": {"action_mode": "enforce", "kill_switch": False},
     }
@@ -294,8 +289,12 @@ async def test_config_a_dry_run_declared_for_the_canary_is_obeyed() -> None:
             "reads are always sent",
         ),
         (
-            {"github_mode": "dry_run", "companion_exempt_repositories": ["omnimarket"]},
+            {"github_mode": "dry_run", "queue_repositories": ["omnimarket"]},
             "owner/name",
+        ),
+        (
+            {"github_mode": "dry_run", "companion_exempt_repositories": [CANARY]},
+            "unknown keys",
         ),
     ],
 )
@@ -379,41 +378,6 @@ class _RerunClassifier:
             verdict=EnumHeadCheckVerdict.TIMED_OUT,
             rerun_checks=(self.check,),
         )
-
-
-@pytest.mark.parametrize("mode", ["dry_run", "enforce"])
-async def test_enforce_a_declined_companion_outside_the_exempt_set_needs_an_agent(
-    mode: str,
-) -> None:
-    """A repository that still needs a companion is paged on a decline, either mode."""
-    config = config_from_block(
-        {"github_mode": "dry_run", "github_mode_by_repository": {OTHER: mode}}
-    )
-    store = InMemoryPrLandingRowStore()
-    handler = _contract_handler(
-        classifier=FixedClassifier(), config=config, store=store
-    )
-    read = only_request(await handler.handle(prompt(repo=OTHER)))
-    emitted = await handler.handle(answer(read, pr_state=_pr_state(4242, "1" * 40)))
-    assert _states(emitted)[-1] is EnumPrLandingState.COMPANION_PENDING
-    (command,) = [e for e in emitted if isinstance(e, ModelPrLifecycleFixCommand)]
-    assert command.dry_run is (mode == "dry_run")
-    outcome = ModelPrLandingCompanionOutcomeIngress.model_validate(
-        ModelPrLandingCompanionOutcome(
-            kind="DECLINED",
-            op="derive",
-            repository=OTHER,
-            pr_number=4242,
-            head_sha="1" * 40,
-            correlation_id=command.correlation_id,
-            decline_code="UNCLASSIFIED",
-            decline_reason="OCC companion NOT verified",
-        ).model_dump()
-    )
-    emitted = await handler.handle(outcome)
-    assert _states(emitted) == [EnumPrLandingState.NEEDS_AGENT]
-    agents = [e for e in emitted if isinstance(e, ModelPrLandingAgentNeeded)]
-    assert [a.reason for a in agents] == [EnumPrLandingAgentReason.COMPANION_DECLINED]
 
 
 # --------------------------------------------------------- observed prompts (I3)
@@ -563,7 +527,6 @@ _SHIPPED_BLOCK: dict[str, object] = {
     "github_mode": "dry_run",
     "github_mode_by_repository": {CANARY: "dry_run"},
     "dry_run_operations": ["rerun_runs", "update_branch", "disarm"],
-    "companion_exempt_repositories": [CANARY, "OmniNode-ai/omnibase_infra"],
     "queue_repositories": ["OmniNode-ai/omnibase_infra"],
     "main_without_grant_repositories": [
         CANARY,

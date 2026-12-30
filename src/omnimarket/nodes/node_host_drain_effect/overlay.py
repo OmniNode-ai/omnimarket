@@ -139,6 +139,9 @@ class ModelDrainBusSettings(_Frozen):
     lane: str | None = None
     #: The broker stated directly instead of a lane; absent when the lane names it.
     kafka_bootstrap: str | None = None
+    #: Further bus lanes a pool host serves on. A serve takes a drain mark only from its own lane's bus, so the drain
+    #: command is written to and read back on each of these too. Absent: the one bus above.
+    also_lanes: tuple[str, ...] = ()
     #: How long one listening window lasts, in seconds: it must span two advertisement cadences, because SAFE reads each host
     #: twice.
     window_seconds: float = Field(gt=0)
@@ -157,6 +160,20 @@ class ModelDrainBusSettings(_Frozen):
             self.lane is not None or self.kafka_bootstrap is not None
         ):
             raise ValueError("the in-memory bus names no lane and no broker")
+        return self
+
+    @model_validator(mode="after")
+    def _further_lanes_are_other_lanes(self) -> ModelDrainBusSettings:
+        if not self.also_lanes:
+            return self
+        if self.kind != "kafka":
+            raise ValueError("also_lanes names bus lanes; the in-memory bus has none")
+        if not all(self.also_lanes) or len(set(self.also_lanes)) != len(
+            self.also_lanes
+        ):
+            raise ValueError("also_lanes names each further lane once")
+        if self.lane in self.also_lanes:
+            raise ValueError("also_lanes must not repeat the bus block's own lane")
         return self
 
 

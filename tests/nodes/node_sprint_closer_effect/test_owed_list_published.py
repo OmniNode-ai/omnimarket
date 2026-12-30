@@ -48,6 +48,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
     EnumCloserAction,
     EnumCloserVerdict,
     ModelSprintCloserPlan,
+    ModelTicketSelection,
 )
 from tests.nodes.node_sprint_closer_effect import closer_seam
 from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
@@ -73,8 +74,8 @@ OWED = ModelReadingOwed(
 class _Sources(LiveSprintCloserSources):
     """The production sources' publication over a ticket read that is a fixed answer."""
 
-    def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
-        return ["OMN-1"]
+    def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection:
+        return ModelTicketSelection(ticket_ids=("OMN-1",))
 
     def run_ticket(
         self, plan: ModelSprintCloserPlan, ticket_id: str
@@ -104,8 +105,7 @@ async def _run(
     trigger: str = "test",
 ) -> ModelSprintCloserRunResult:
     plan = ModelSprintCloserPlan(
-        project_id="p",
-        owner_assignees=(),
+        owner_assignees=(closer_seam.UNASSIGNED_OWNER,),
         actor="test (none)",
         trigger=trigger,
         dry_run=dry_run,
@@ -225,6 +225,7 @@ def _run_by_hand(
     bus = _Bus()
     sources = _sources_over_the_real_publisher(bus, home_root, monkeypatch)
     monkeypatch.setattr(runtime_sprint_closer, "live_sources", lambda _: sources)
+    monkeypatch.setenv("ONEX_SPRINT_OWNER_ASSIGNEES", closer_seam.UNASSIGNED_OWNER)
     code = runtime_sprint_closer.main(
         ["run-once", "--omni-home", str(home_root), *flags]
     )
@@ -314,8 +315,8 @@ async def test_dry_run_sends_nothing_about_the_tickets_either(
     """The real ticket run, two tickets owing a reading and a third whose read breaks."""
 
     class _ThreeTickets(LiveSprintCloserSources):
-        def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
-            return ["OMN-1", "OMN-2", "OMN-3"]
+        def list_tickets(self, plan: ModelSprintCloserPlan) -> ModelTicketSelection:
+            return ModelTicketSelection(ticket_ids=("OMN-1", "OMN-2", "OMN-3"))
 
         def run_ticket(
             self, plan: ModelSprintCloserPlan, ticket_id: str
@@ -339,6 +340,7 @@ async def test_dry_run_sends_nothing_about_the_tickets_either(
             "ticket_id": payload["ticket_id"],
             "description_body": closer_seam.one_criterion(),
             "ticket_status": "In Review",
+            "judged": closer_seam.JUDGED,
         }
 
     bus = _Bus()
@@ -353,6 +355,7 @@ async def test_dry_run_sends_nothing_about_the_tickets_either(
     if by_hand:
         monkeypatch.setattr(runtime_sprint_closer, "live_sources", lambda _: sources)
         flags = [] if dry_run else ["--live"]
+        monkeypatch.setenv("ONEX_SPRINT_OWNER_ASSIGNEES", closer_seam.UNASSIGNED_OWNER)
         # The run by hand calls asyncio itself, so it runs on a thread of its own.
         await asyncio.to_thread(
             runtime_sprint_closer.main,

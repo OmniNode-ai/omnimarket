@@ -32,6 +32,24 @@ class ModelArchitectureCommit(BaseModel):
     paths: list[str]
 
 
+class ModelSharedHandlerRevision(BaseModel):
+    """Changed regular handlers and package contracts at one revision."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    contracts: dict[str, str | None]
+    regular: list[str]
+
+
+class ModelSharedHandlers(BaseModel):
+    """Separate evidence for the merge base and the proposed change."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    base: ModelSharedHandlerRevision
+    head: ModelSharedHandlerRevision
+
+
 class ModelCanonicalArchitectureCheckRequest(BaseModel):
     """The declared input of the node."""
 
@@ -42,6 +60,7 @@ class ModelCanonicalArchitectureCheckRequest(BaseModel):
     modules: dict[str, str]
     opened_at: str = ""
     commits: list[ModelArchitectureCommit]
+    shared_handlers: ModelSharedHandlers | None = None
 
 
 class ModelArchitectureFinding(BaseModel):

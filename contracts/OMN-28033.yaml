@@ -8,11 +8,19 @@ summary: >-
   and alarms, once per CronJob, on a Job whose Failed condition turned true inside the overlay's window. An unreadable
   namespace or an answer that is not a Job list is INDETERMINATE and dominates. The writer restart alarm and the database
   reconcile CronJobs only turn a Job red, so until this runs they carry a dated exemption from the alarm router. AC4 is the
-  read of the running lab namespace and is carried by the pull request's lab proof.
-delivers: ["AC1", "AC2", "AC3"]
+  read of the running lab namespace and is carried by the pull request's lab proof. This change delivers AC6: a run
+  names every subject of a namespace it read that no longer breaches as cleared, so a later failure posts again.
+delivers: ["AC6"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28033-cleared-episode-tests:
+      - label: AC6
+        criterion_hash: 'sha256:a83d319a1eec48cc4f18e1b0968c902ace3a28e110ec861fb787b7285c039ce6'
+        accepted_by: 'lane=q-rd9197c-1955'
+        accepted_at: '2026-12-27T21:23:33Z'
 requirements:
   - id: "req-omn28033-ac1"
     statement: "a failed Job of a watched namespace is an alarm naming its CronJob and its failure reason"
@@ -29,6 +37,11 @@ requirements:
     acceptance:
       - id: "AC3"
         statement: "AC3: the namespaces, the host command and the bounds come from the overlay and the condition refuses to run without them; an unreadable answer is INDETERMINATE, never OK -- falsifier: the overlay test in the same file fails when a default namespace is added in code or an unreadable answer ends OK"
+  - id: "req-omn28033-ac6"
+    statement: "a recovered job's episode ends although other jobs still alarm"
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: isolated: when a job that had an open failed-jobs episode has no failed Job left inside the window in a namespace that was read, the run names it as cleared even while other jobs still alarm, so its next failure posts again; a namespace that was not read clears nothing -- falsifier: `uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_failed_jobs.py -q` with the new two-run case fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -43,6 +56,17 @@ dod_evidence:
       merge base, where the condition does not exist, and runs hosted.
     source: "manual"
     binds_ac: ["AC1", "AC2", "AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_failed_jobs.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28033-cleared-episode-tests"
+    description: >-
+      Two runs over one delivery: a job that recovered is named as cleared while another still alarms and its next failure
+      posts again; an unread namespace and an unread required success clear nothing. The cases fail at the merge base.
+    source: "manual"
+    binds_ac: ["AC6"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "test_passes"

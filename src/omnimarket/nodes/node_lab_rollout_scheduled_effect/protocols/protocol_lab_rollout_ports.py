@@ -21,17 +21,26 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelFailedRollAlarmRequest,
     ModelFailedRollAlarmResult,
     ModelLabBranchPin,
+    ModelLabMemberHold,
+    ModelLabRollDay,
+    ModelLabRollGateRequest,
+    ModelLabRollGateResult,
     ModelLabRollWait,
     ModelMergedChange,
     ModelPinAlarm,
     ModelProvenBuild,
+    ModelRecordWriterMoveRequest,
+    ModelRecordWriterMoveResult,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
+    ModelSchemaBackupRequest,
+    ModelSchemaBackupResult,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from contextlib import AbstractContextManager
+    from datetime import datetime
     from uuid import UUID
 
     from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_branch_image import (
@@ -139,6 +148,54 @@ class ProtocolRollWait(Protocol):
     def clear(self) -> None: ...
 
 
+class ProtocolMemberHolds(Protocol):
+    """The recorded member holds. ``load`` returns those in force and keeps their names in ``names``, which the
+    workload reader and the applier read; a record that does not load raises."""
+
+    names: frozenset[str]
+
+    def load(self, now: datetime) -> tuple[ModelLabMemberHold, ...]: ...
+
+
+class ProtocolRollDay(Protocol):
+    """The window day the last roll started on; none is ``None`` and a record that does not load raises."""
+
+    def read(self) -> ModelLabRollDay | None: ...
+
+    def write(self, day: ModelLabRollDay | None) -> None: ...
+
+
+class ProtocolRollGate(Protocol):
+    def handle(self, request: ModelLabRollGateRequest) -> ModelLabRollGateResult: ...
+
+
+class ProtocolRecordWriter(Protocol):
+    """Moves the work record writer to the build, alone; raises when it did not come up."""
+
+    @property
+    def name(self) -> str: ...
+
+    def handle(
+        self, request: ModelRecordWriterMoveRequest
+    ) -> ModelRecordWriterMoveResult: ...
+
+
+class ProtocolScheduledRoll(Protocol):
+    """What only the scheduled roll has: its records, the gate before an apply and the writer's move after it."""
+
+    @property
+    def holds(self) -> ProtocolMemberHolds: ...
+
+    @property
+    def day(self) -> ProtocolRollDay: ...
+
+    @property
+    def gate(self) -> ProtocolRollGate: ...
+
+    @property
+    def writer(self) -> ProtocolRecordWriter: ...
+
+
 class ProtocolProvenBuild(Protocol):
     """The newest build a namespace passed its check on, kept between runs; none recorded is ``None`` (OMN-28156)."""
 
@@ -159,6 +216,10 @@ class ProtocolFailedRollAlarm(Protocol):
     def handle(
         self, request: ModelFailedRollAlarmRequest
     ) -> ModelFailedRollAlarmResult: ...
+
+
+class ProtocolSchemaBackupGate(Protocol):
+    def handle(self, request: ModelSchemaBackupRequest) -> ModelSchemaBackupResult: ...
 
 
 @dataclass(frozen=True)
@@ -187,6 +248,9 @@ class LabRolloutPorts:
     lag_alarm: ProtocolPinAlarmHold | None = None
     runtime_lag_alarm: ProtocolPinAlarmHold | None = None
     wait: ProtocolRollWait | None = None
+    backup_gate: ProtocolSchemaBackupGate | None = None
+    backup_alarm: ProtocolPinAlarmHold | None = None
+    scheduled: ProtocolScheduledRoll | None = None
 
 
 __all__: list[str] = [
@@ -205,6 +269,7 @@ __all__: list[str] = [
     "ProtocolRollWait",
     "ProtocolRolloutApplier",
     "ProtocolRolloutCheck",
+    "ProtocolSchemaBackupGate",
     "ProtocolStatusWriter",
     "ProtocolWorkloadReader",
 ]

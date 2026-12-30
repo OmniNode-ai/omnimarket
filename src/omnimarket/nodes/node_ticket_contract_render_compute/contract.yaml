@@ -37,6 +37,10 @@ descriptor:
 terminal_event: onex.evt.omnimarket.ticket-contract-rendered.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.ticket-contract-render.v1
+  callers:
+    # The draft create and the hand-edit alarm build this handler in process.
+    - path: src/omnimarket/nodes/node_create_ticket/handlers/core_ticket_draft.py
+    - path: src/omnimarket/nodes/node_ticket_hand_edit_alarm_effect/handlers/compare_ticket.py
 event_bus:
   subscribe_topics: [onex.cmd.omnimarket.ticket-contract-render.v1]
   publish_topics: [onex.evt.omnimarket.ticket-contract-rendered.v1]

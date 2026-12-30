@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28627
+title: "The landing workflow no longer waits for a change-control companion that nobody makes"
+summary: >-
+  A green open pull request goes from its evaluation straight to its checks and no companion command is published.
+  The list of exempt repositories leaves the settings. A stored row in an old companion state is held by name with no
+  write; only a new head or a closed or merged pull request takes it out. Every other stop refuses as before. The
+  second criterion as worded (a waiting row goes on to its checks on its next tick) is not delivered here: this change
+  holds such a row instead. The fourth, the lab integration, is not delivered either.
+delivers: [AC1, AC3, AC5]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: [events]
+requirements:
+  - id: req-omn28627-no-companion-wait
+    statement: The landing workflow asks for no companion and keeps every other stop.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a green, open pull request of any served repository goes from its evaluation straight to its checks and sends no companion command, with no list of exempt repositories left in the settings"
+      - id: AC3
+        statement: "AC3: nothing else that stops a merge changes: required checks, holds, the goal judgment, the exact head, the mode per repository and the arm policy refuse as before in every served repository"
+      - id: AC5
+        statement: "AC5: a stored row that already waits for a companion is held by name on every tick, event and late answer, with no arm, merge or companion command, and leaves that state only by a new head, a close or a merge, also after a restart"
+evidence_requirements:
+  - kind: tests
+    description: Run the landing orchestrator and reducer tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_reducer -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+# Second reading at head 90f0d62ff6f07e5a32ac5a758f92862996c6e7b1: AC1, AC3 and AC5 are accepted below. Follow-ups, not
+# refusals, are listed in the pull request comment of this reading.
+# AC1 read again at head 04db4b3b9736d95a2d95647f774fbd57f3c9ff33, after the join with dev, and accepted below.
+context:
+  ac_binding_provenance:
+    dod-omn28627-no-companion-asked:
+      - label: AC1
+        criterion_hash: "sha256:49058cb1aedb4c0a36760700e837b6b6f3a5e7fb169b42d96ff97c3ff4c9ba63"
+        proposed_by: "lane=q-rsd-nocompanion2-1640"
+        accepted_by: "lane=q-rsd-companionreader2-1945"
+        accepted_at: "2026-12-28T21:22:00Z"
+    dod-omn28627-other-stops-hold:
+      - label: AC3
+        criterion_hash: "sha256:5d346803e71f08d29b85490b071775768e57e0b1a027b069935a7a2a4eea40af"
+        proposed_by: "lane=q-rsd-nocompanion2-1640"
+        accepted_by: "lane=q-rsd-nocompreader-1930"
+        accepted_at: "2026-12-27T21:27:00Z"
+    dod-omn28627-old-wait-held-by-name:
+      - label: AC5
+        criterion_hash: "sha256:cbb0fdf4b3146d97c1f3f75d1a2cd45c6ac370d86d1cd0caebd18fef00ac679d"
+        proposed_by: "lane=q-rsd-nocompanion2-1640"
+        accepted_by: "lane=q-rsd-nocompreader-1930"
+        accepted_at: "2026-12-27T21:27:00Z"
+dod_evidence:
+  - id: dod-omn28627-no-companion-asked
+    description: A green open pull request goes to its checks and no companion command is published.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_reducer -q --no-cov -k no_companion_is_asked_for
+        cwd: .
+  - id: dod-omn28627-other-stops-hold
+    description: Each other stop refuses on its own, in a repository that was exempt and in one that was not.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator -q --no-cov -k without_companion_every_other_stop_holds
+        cwd: .
+  - id: dod-omn28627-old-wait-held-by-name
+    description: A stored row in an old companion state is held by name and leaves only by a new head or a close or merge.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_reducer -q --no-cov -k old_companion_state_is_held_by_name
+        cwd: .
+  - id: dod-omn28627-integration-proof
+    description: Run the landing orchestrator and reducer tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28627 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator tests/unit/nodes/node_pr_landing_reducer -q --no-cov'
+        cwd: .
