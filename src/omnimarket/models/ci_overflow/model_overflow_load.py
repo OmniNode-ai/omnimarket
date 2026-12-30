@@ -7,6 +7,10 @@ from __future__ import annotations
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from omnimarket.models.ci_overflow.model_overflow_host import ModelOverflowHost
+from omnimarket.models.ci_overflow.model_overflow_measured import (
+    ModelOverflowMeasured,
+)
+from omnimarket.models.ci_overflow.model_overflow_terms import ModelOverflowTerms
 
 
 class ModelOverflowLoad(BaseModel):
@@ -17,6 +21,9 @@ class ModelOverflowLoad(BaseModel):
     hosts: tuple[ModelOverflowHost, ...]
     overtaxed_since: AwareDatetime | None
     last_recovery_at: AwareDatetime | None
+    terms: ModelOverflowTerms | None = None
+    judged_at: AwareDatetime | None = None
+    measured: tuple[ModelOverflowMeasured, ...] = ()
 
 
 __all__ = ["ModelOverflowLoad"]

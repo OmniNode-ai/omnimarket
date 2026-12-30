@@ -108,6 +108,15 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_empty
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places import (
     HandlerQueuePlaces,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_ticket_refusals import (
+    HandlerQueueTicketRefusals,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_refused_starts import (
+    HandlerRefusedStarts,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_reader_outcome import (
+    HandlerSecondReaderOutcome,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ALREADY_MET_REASON_PREFIX,
     BLOCKED_LANE_KEY,
@@ -132,7 +141,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_criteria_lines import (
     TicketReader,
-    command_ticket_reader,
     contract_clones,
     merged_deliveries,
     owed_criteria_lines,
@@ -142,7 +150,6 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_reading_lines 
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.owed_second_reader_lines import (
     head_accepted,
-    second_reader_lines,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     RESEND_REFUSED,
@@ -159,10 +166,8 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     continues_change,
     controller_kept_out_reader,
     delivers_of,
-    doubled_label_refusals,
     head_delivers_of,
     head_delivers_reader,
-    is_read_only,
     open_labels,
     pass_umbrella_tickets,
     repo_checks_block,
@@ -204,9 +209,17 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_owed_readings i
     ModelOwedReadingsRequest,
     ModelOwedReadingsSettings,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_ticket_refusals import (
+    ModelQueueTicketRefusalsRequest,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_refused_starts import (
+    ModelRefusedStartsRequest,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
     ModelSecondReaderDraft,
     ModelSecondReaderLimits,
+    ModelSecondReaderOutcome,
+    ModelSecondReaderOutcomeRequest,
     ModelSecondReaderRequest,
     ModelSecondReaderRow,
 )
@@ -238,6 +251,7 @@ SETTINGS_KEY = "@placement-settings"
 LOADED_AT_PREFIX = "@loaded-at/"
 #: Key prefix of a job's delivers list, a JSON list of criterion labels.
 DELIVERS_PREFIX = "@delivers/"
+_TICKET_REFUSALS = HandlerQueueTicketRefusals()
 #: The outcome of a job whose delivers list someone tried to change after its CLAIM.
 NEEDS_SPLIT = "needs-split"
 #: Key prefix of a merged change the owed-criteria read has answered.
@@ -356,6 +370,7 @@ def with_store_limits(
 
 #: One plan of the lane queue, with the handler that shares its places out.
 plan_lines = partial(plan_tick, places=HandlerQueuePlaces())
+read_refused_starts = HandlerRefusedStarts().handle
 
 #: The most characters of rows one append carries: under the request's 65536, with room for each row's ``req`` cell.
 _APPEND_CHARS = 60000
@@ -868,7 +883,7 @@ _SAVED_PATCH = re.compile(
     re.IGNORECASE,
 )
 #: The layout of a kept hour; a hour kept in another layout is read again.
-_DIGEST_SHAPE = 11
+_DIGEST_SHAPE = 12
 
 
 class ModelLaneRows(NamedTuple):
@@ -886,7 +901,7 @@ class ModelLaneRows(NamedTuple):
     notes: Mapping[str, Mapping[str, str]] = {}
     #: For a lane whose newest ``status=no-host`` STATUS row was read: the admission reason that row carries.
     no_host: Mapping[str, str] = {}
-    #: For a lane whose newest STATUS row ended exit=75 (``no-host`` or a start check a host failed): that row's stamp and status.
+    #: For a lane a host refused to start (``HandlerRefusedStarts``): that refusal's stamp and status.
     host_state: Mapping[str, tuple[datetime, str]] = {}
     #: For a lane its runner refused on the host before any CLAIM: the newest refusal's stamp, exit code and words.
     runner_refused: Mapping[str, tuple[datetime, int, str]] = {}
@@ -1117,14 +1132,15 @@ def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
             for reason in [cells.get("reason", "")]
             if cells.get("status") == "no-host" and reason
         ],
-        "host_state": [
-            [str(r["row_lane"]), _stamp_of(r), status]
-            for r in rows
-            if r["row_type"] == "STATUS"
-            for cells in [_cells(r)]
-            for status in [cells.get("status", "")]
-            if cells.get("exit") == "75" and status
-        ],
+        "starts": read_refused_starts(
+            ModelRefusedStartsRequest(
+                rows=[
+                    (str(r["row_lane"]), _stamp_of(r), str(r["raw_row"]))
+                    for r in rows
+                    if r["row_type"] == "STATUS"
+                ]
+            )
+        ).kept,
         "runner_refused": [
             [
                 str(r["row_lane"]),
@@ -1273,17 +1289,14 @@ def lane_rows(
             for lane, stamp, reason in digests[start]["no_host"]
         )
     }
-    host_state = {
-        lane: (
-            datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC),
-            status,
+    starts_said = read_refused_starts(
+        ModelRefusedStartsRequest(
+            rows=[row for start in starts for row in digests[start]["starts"]],
+            claim_at=claim_at,
+            refusal_exit=config["refused_start_exit"],
+            refusal_code=config["refused_start_code"],
         )
-        for stamp, lane, status in sorted(
-            (stamp, lane, status)
-            for start in starts
-            for lane, stamp, status in digests[start]["host_state"]
-        )
-    }
+    )
     runner_refused = {
         lane: (at, code, said)
         for at, lane, code, said in sorted(
@@ -1316,7 +1329,7 @@ def lane_rows(
         if row["raw_row"] and _may_run(row, alive_since)
     }
     return ModelLaneRows(
-        claimed=claimed,
+        claimed=claimed - starts_said.unclaimed,
         running=frozenset(remote - ended),
         claim_at=claim_at,
         terminal_at=terminal_at,
@@ -1326,7 +1339,7 @@ def lane_rows(
             lane: row["note"] for lane, row in newest_terminal.items() if row["why"]
         },
         no_host=no_host,
-        host_state=host_state,
+        host_state=starts_said.host_state,
         runner_refused=runner_refused,
         open_claims=tuple(
             ModelOpenClaim(lane=lane, at=at, host=host, run=run, ticket=ticket, pr=pr)
@@ -1535,6 +1548,7 @@ def start_look(
 
 #: One leased line's placer, held by the placement handler.
 runner_placer = HandlerLanePlacement().handle
+second_reader_outcome = HandlerSecondReaderOutcome().handle
 
 
 def _brief_of(queue: HandlerFloorFillWorkQueue, lane: str) -> str:
@@ -1726,35 +1740,11 @@ def _ticket_reader(config: Mapping[str, Any], env: Mapping[str, str]) -> TicketR
     command_env = str(owed["command_env"])
     declared = config.get("step_environment") or {}
     return functools.cache(
-        command_ticket_reader(
+        _TICKET_REFUSALS.ticket_reader(
             env.get(command_env, "") or str(declared.get(command_env, "")),
             timeout_seconds=int(owed["read_timeout_seconds"]),
         )
     )
-
-
-def _refuse_doubled_labels(
-    read_ticket: TicketReader, lines: Mapping[str, str]
-) -> tuple[dict[str, str], list[ModelLineRefusal], list[str]]:
-    """The lines to keep, each line refused for a doubled label it proves (OMN-28357), and the lanes whose ticket was
-    not read, which are kept."""
-    kept = dict(lines)
-    refused: list[ModelLineRefusal] = []
-    unread: list[str] = []
-    for lane, raw in lines.items():
-        cells = raw.split("\t")
-        ticket, brief = cells[1], cells[5].replace("\\n", "\n")
-        if is_read_only(brief) or not delivers_of(brief):
-            continue
-        facts = read_ticket(ticket)
-        if facts is None:
-            unread.append(lane)
-        elif reasons := doubled_label_refusals(ticket, brief, facts.description):
-            del kept[lane]
-            refused.append(
-                ModelLineRefusal(lane=lane, ticket=ticket, reason="; ".join(reasons))
-            )
-    return kept, refused, unread
 
 
 def _refuse_patch_delivers(
@@ -1872,11 +1862,20 @@ def load_text(
         public_repos=config["public_repos"],
         umbrella_tickets=queue.umbrella_tickets,
     )
-    lines, doubled, labels_unread = _refuse_doubled_labels(
-        read_ticket or _ticket_reader(config, env), lines
+    checked = _TICKET_REFUSALS.handle(
+        ModelQueueTicketRefusalsRequest(
+            lines=lines,
+            read_ticket=read_ticket or _ticket_reader(config, env),
+            env=dict(env),
+        )
     )
+    lines = checked.lines
     lines, patched = _refuse_patch_delivers(at_base[0], lines)
-    refused = (*refused, *doubled, *patched)
+    refused = (
+        *refused,
+        *(ModelLineRefusal(**each.model_dump()) for each in checked.refused),
+        *patched,
+    )
     lines, changed = _refuse_changed_delivers(config, queue, env, now, lines)
     lines = _with_repo_checks(lines, base_config_reader(*at_base))
     added = queue.enqueue_documents(
@@ -1906,8 +1905,10 @@ def load_text(
         answer["head_delivers"] = stored_from_head
     if head_unread:
         answer["head_delivers_unread"] = head_unread
-    if labels_unread:
-        answer["doubled_labels_unread"] = labels_unread
+    if checked.labels_unread:
+        answer["doubled_labels_unread"] = list(checked.labels_unread)
+    if checked.assignees_unread:
+        answer["assignees_unread"] = list(checked.assignees_unread)
     return answer, tuple(refused)
 
 
@@ -2075,11 +2076,8 @@ def queue_second_reader_lines(
     lanes_window: tuple[datetime, datetime],
     *,
     limits_store: ProtocolOverlayStore | None = None,
-) -> tuple[str, ...]:
-    """Load one line for each draft whose lane asked for a second reader, once per head (OMN-27838).
-
-    Answers why a change that asked loaded no line, where its head could not be read.
-    """
+) -> ModelSecondReaderOutcome:
+    """Load one line for each draft whose lane asked for a second reader, once per head (OMN-27838)."""
     declared = config["second_reader_lines"]
     state = config["pr_state"]
     clone_root = Path(str(state["clone_root"]))
@@ -2099,7 +2097,9 @@ def queue_second_reader_lines(
     }
     # No open draft, no one can be waiting: the ledger is not read.
     if not any(d.draft and d.state.upper() == "OPEN" for d in drafts.values()):
-        return ()
+        return ModelSecondReaderOutcome(
+            passed_over=("no open draft: the ledger was not read",)
+        )
     limits = read_second_reader_limits(
         str(declared["limits_overlay"]), env, store=limits_store
     )
@@ -2136,36 +2136,27 @@ def queue_second_reader_lines(
                 return lane
         return queued(pr)
 
-    result = second_reader_lines(
-        ModelSecondReaderRequest(
-            rows=tuple(ModelSecondReaderRow.model_validate(row) for row in asking),
-            drafts=drafts,
-            read_at=now(),
-            max_lines=limits.max_lines_per_pass,
-            phrase=phrase,
-            line_host=str(declared["line_host"]),
-        ),
-        head_delivers_reader(env, clone_root, timeout, watcher),
-        head_accepted(clone_root, timeout),
-        held=held,
-        settled=lambda key: queue.document(SECOND_READER_PREFIX + key) is not None,
+    read = ModelSecondReaderRequest(
+        rows=tuple(ModelSecondReaderRow.model_validate(row) for row in asking),
+        drafts=drafts,
+        read_at=now(),
+        max_lines=limits.max_lines_per_pass,
+        phrase=phrase,
+        line_host=str(declared["line_host"]),
     )
-    if result.lines:
-        _, refused = load_text(
-            config,
-            queue,
-            env,
-            now,
-            "".join(f"{each.raw}\n" for each in result.lines),
+    return second_reader_outcome(
+        ModelSecondReaderOutcomeRequest(
+            read=read,
+            read_delivers=head_delivers_reader(env, clone_root, timeout, watcher),
+            accepted=head_accepted(clone_root, timeout),
+            held=held,
+            settled=lambda key: queue.document(SECOND_READER_PREFIX + key) is not None,
+            load=lambda text: load_text(config, queue, env, now, text)[1],
+            settle=lambda key, lane: queue.put_document(
+                SECOND_READER_PREFIX + key, lane
+            ),
         )
-        for each_refused in refused:
-            sys.stderr.write(
-                f"lane-queue SECOND-READER-REFUSED {each_refused.reason}\n"
-            )
-    # A refused line has its own ledger row; it is settled too, so a head is answered once.
-    for line in result.lines:
-        queue.put_document(SECOND_READER_PREFIX + line.key, line.lane)
-    return result.unread
+    )
 
 
 def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
@@ -2314,7 +2305,7 @@ def _answer(
         lanes = lane_rows(config["lane_rows"], since, until, env, cache=queue)
         # Before the lease, so this pass can take the line. A read that fails never stops the plan.
         try:
-            second_unread = queue_second_reader_lines(
+            second = queue_second_reader_lines(
                 config,
                 queue,
                 env,
@@ -2332,8 +2323,9 @@ def _answer(
             ValueError,
             LookupError,
         ) as exc:
-            second_unread = (f"pass failed: {type(exc).__name__}: {exc}",)
-        for why in second_unread:
+            why = f"pass failed: {type(exc).__name__}: {exc}"
+            second = ModelSecondReaderOutcome(unread=(why,))
+        for why in second.unread:
             sys.stderr.write(f"lane-queue SECOND-READER-UNREAD {why}\n")
         plan = plan_lines(
             queue,
@@ -2361,6 +2353,7 @@ def _answer(
                 "status_rows": batch.drain(),
                 "owed_readings_unread": readings_unread,
                 "umbrella_tickets": queue.umbrella_tickets,
+                "second_readers": second,
             }
         ).model_dump_json()
     if args.verb == "queue-place":

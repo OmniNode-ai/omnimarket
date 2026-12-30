@@ -16,6 +16,9 @@ S5  a person waits for a slow program and does not know what for, or is told so 
     nothing is waited for
 S6  an empty line counts as text, and the task is sent without what it is about
 S7  one word with a ``-`` is refused as a mistyped command
+S8  the ``-`` before a task without ``delegate`` is not read (OMN-26620 AC252), or not when
+    the task itself starts with a dash
+S9  a dash inside a word, or inside the task, is taken for it
 """
 
 from __future__ import annotations
@@ -156,6 +159,42 @@ def test_ac208_the_dash_asks_for_the_text(
 
 
 @pytest.mark.parametrize(
+    ("typed", "task", "options"),
+    [
+        (["-", "review this"], "review this", {}),
+        (["-", "summarize"], "summarize", {}),
+        (["-", "review this", "--json"], "review this", {"force_json": True}),
+        (["-", "--why does this fail?"], "--why does this fail?", {}),
+        (
+            ["--verbose", "-", "--why does this fail?", "--json"],
+            "--why does this fail?",
+            {"force_json": True},
+        ),
+        # The first word is an option with a space in its value, and not the task.
+        (
+            ["-", "--backend-id=my server", "review this"],
+            "review this",
+            {"backend_id": "my server"},
+        ),
+    ],
+)
+def test_ac208_the_dash_may_stand_before_the_task(
+    typed: list[str],
+    task: str,
+    options: dict[str, object],
+    fed: Callable[[str], IO[str]],
+    run: Callable[..., tuple[list[str], list[str]]],
+) -> None:
+    """S8."""
+    fed(TEXT)
+    line, texts = run(*typed)
+    assert texts == [TEXT]
+    read = _read(line)
+    assert read["prompt"] == task
+    assert {name: read.get(name) for name in options} == options
+
+
+@pytest.mark.parametrize(
     "typed",
     [
         ["review this"],
@@ -166,6 +205,13 @@ def test_ac208_the_dash_asks_for_the_text(
         ["delegate", "-", "-"],
         ["models", "list"],
         ["models", "-"],
+        ["review-this please"],
+        ["why - does this fail?"],
+        ["review this-"],
+        ["--why does this fail?"],
+        ["delegate", "review-this"],
+        ["delegate", "-review this"],
+        ["-", "--json"],  # an option, and no task of one word
     ],
 )
 def test_ac208_without_it_the_input_is_left_alone(
@@ -173,7 +219,7 @@ def test_ac208_without_it_the_input_is_left_alone(
     fed: Callable[[str], IO[str]],
     run: Callable[..., tuple[list[str], list[str]]],
 ) -> None:
-    """S2: the command itself reads a task that stands on the input."""
+    """S2, S9: the command itself reads a task that stands on the input."""
     source = fed(TEXT)
     line, texts = run(*typed)
     assert texts == []

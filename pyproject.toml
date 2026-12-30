@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.367"
+version = "0.4.368"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -288,6 +288,8 @@ dependencies = [
     # OMN-16024: floor raised 8.4.0 -> 9.0.3 (CVE-2025-71176, insecure tmpdir DoS).
     "pytest>=9.0.3",
     "pytest-asyncio>=1.3.0",
+    # OMN-28423: the function generation test runner type checks what it assembles.
+    "mypy>=1.19.1",
     "docker>=7.0.0",
     "rich>=13.0.0",
     # OMN-14893: GitHub App JWT signing + installation-token exchange for the
@@ -509,6 +511,7 @@ node_ci_checkout_effect = "omnimarket.nodes.node_ci_checkout_effect"
 node_ci_fix_effect = "omnimarket.nodes.node_ci_fix_effect"
 node_ci_job_record_collect_effect = "omnimarket.nodes.node_ci_job_record_collect_effect"
 node_ci_overflow_compute = "omnimarket.nodes.node_ci_overflow_compute"
+node_ci_overflow_reducer = "omnimarket.nodes.node_ci_overflow_reducer"
 node_ci_red_decision_score_compute = "omnimarket.nodes.node_ci_red_decision_score_compute"
 node_ci_red_decision_shadow_effect = "omnimarket.nodes.node_ci_red_decision_shadow_effect"
 node_ci_red_decision_train_effect = "omnimarket.nodes.node_ci_red_decision_train_effect"
@@ -843,6 +846,7 @@ node_failure_alarm_router_effect = "omnimarket.nodes.node_failure_alarm_router_e
 node_feature_dashboard_compute = "omnimarket.nodes.node_feature_dashboard_compute"
 node_federation_edge_decision_compute = "omnimarket.nodes.node_federation_edge_decision_compute"
 node_federation_egress_gate_compute = "omnimarket.nodes.node_federation_egress_gate_compute"
+node_file_secret_hide_compute = "omnimarket.nodes.node_file_secret_hide_compute"
 node_filesystem_crawler_effect = "omnimarket.nodes.node_filesystem_crawler_effect"
 node_finding_aggregator_compute = "omnimarket.nodes.node_finding_aggregator_compute"
 node_fixer_dispatcher = "omnimarket.nodes.node_fixer_dispatcher"
@@ -883,6 +887,10 @@ node_friction_triage_orchestrator = "omnimarket.nodes.node_friction_triage_orche
 node_frozen_repo_change_verdict_compute = "omnimarket.nodes.node_frozen_repo_change_verdict_compute"
 node_fsm_single_source_check_compute = "omnimarket.nodes.node_fsm_single_source_check_compute"
 node_full_triage_orchestrator = "omnimarket.nodes.node_full_triage_orchestrator"
+node_function_generation_open_run_read_effect = "omnimarket.nodes.node_function_generation_open_run_read_effect"
+node_function_generation_orchestrator = "omnimarket.nodes.node_function_generation_orchestrator"
+node_function_generation_reducer = "omnimarket.nodes.node_function_generation_reducer"
+node_function_generation_test_effect = "omnimarket.nodes.node_function_generation_test_effect"
 node_gap_analyzer_compute = "omnimarket.nodes.node_gap_analyzer_compute"
 node_gap_compute = "omnimarket.nodes.node_gap_compute"
 node_gate_store_effect = "omnimarket.nodes.node_gate_store_effect"
@@ -1288,6 +1296,7 @@ node_onex_ledger_admission_compute = "omnimarket.nodes.node_onex_ledger_admissio
 node_onex_pillar_owner_compute = "omnimarket.nodes.node_onex_pillar_owner_compute"
 node_onex_release_parts_effect = "omnimarket.nodes.node_onex_release_parts_effect"
 node_onex_setup_effect = "omnimarket.nodes.node_onex_setup_effect"
+node_open_project_effect = "omnimarket.nodes.node_open_project_effect"
 node_open_work_roll_compute = "omnimarket.nodes.node_open_work_roll_compute"
 node_operator_access_mode_effect = "omnimarket.nodes.node_operator_access_mode_effect"
 node_operator_ask_register_compute = "omnimarket.nodes.node_operator_ask_register_compute"
@@ -1817,6 +1826,7 @@ node_verification_sweep_orchestrator = "omnimarket.nodes.node_verification_sweep
 node_verified_dispatch_orchestrator = "omnimarket.nodes.node_verified_dispatch_orchestrator"
 node_verify_effect = "omnimarket.nodes.node_verify_effect"
 node_version_skew_detector = "omnimarket.nodes.node_version_skew_detector"
+node_versions_row_delivery_compute = "omnimarket.nodes.node_versions_row_delivery_compute"
 node_view_app_interface_effect = "omnimarket.nodes.node_view_app_interface_effect"
 node_view_receipt_endpoint_effect = "omnimarket.nodes.node_view_receipt_endpoint_effect"
 node_view_render_slack_effect = "omnimarket.nodes.node_view_render_slack_effect"

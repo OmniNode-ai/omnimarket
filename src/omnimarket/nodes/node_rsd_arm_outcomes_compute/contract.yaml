@@ -50,6 +50,12 @@ handler:
   class: "HandlerRsdArmOutcomes"
   input_model: "omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes.ModelRsdArmOutcomesRequest"
   output_model: "omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes.ModelRsdArmOutcomesResult"
+secondary_handlers:
+  # What the daily tick sends and records about its versions row; the tick builds it with the delivery decision.
+  versions_row_run:
+    handler:
+      name: HandlerVersionsRowRun
+      module: omnimarket.nodes.node_rsd_arm_outcomes_compute.handlers.handler_versions_row_run
 dependency_ownership:
   config: "Owned by the command entry point, which reads this contract's config block through the adapter and passes it in the request."
   sources: "Owned by the command entry point, which reads the rows, the watcher state, the receipts and the reopen reads."
@@ -81,9 +87,13 @@ scheduled_report:
 # that cannot read the report file reads them from the ledger (OMN-28205).
 ledger_append:
   command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
-  host_env: ONEX_HOST_NAME
+  # The name the installed unit sets; a run without it sends nothing, and the machine's own name never stands in.
+  host_env: ONEX_LEDGER_HOST_NAME
   lane: rsd-arm-outcomes
   timeout_seconds: 60
+  # The exit code of a run whose report was made and whose row was not delivered, so whoever watches the unit sees a failed run;
+  # a failed report keeps its own exit code.
+  undelivered_exit_code: 1
 descriptor:
   node_archetype: compute
   purity: pure

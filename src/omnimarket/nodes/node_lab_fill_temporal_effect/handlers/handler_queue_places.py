@@ -28,35 +28,69 @@ HELD_PR = "not taken: a live lane or line holds its pull request"
 
 
 class HandlerQueuePlaces:
-    """``places`` of a run go to the oldest free lines not marked P0, ahead of the P0 ones."""
+    """Group the ranked leases without letting a reservation compete with a higher rank on its host."""
 
     held_ticket = HELD_TICKET
     held_pr = HELD_PR
 
     def handle(self, request: ModelQueuePlacesRequest) -> ModelQueuePlaces:
+        take = tuple(lane for lane in request.waiting if lane in request.hosts)
+        marked = tuple(lane for lane, rank in request.waiting.items() if rank == 0)
+        p0_taken = tuple(lane for lane in marked if lane in request.hosts)
+        p0_hosts = {request.hosts[lane] for lane in p0_taken}
         places = request.places or 0
-        ordinary = [
-            lane for lane in request.waiting if places and lane not in request.marked
-        ]
+        groups: dict[int | None, list[str]] = {}
+        for lane in take:
+            rank, host = request.waiting[lane], request.hosts[lane]
+            # Only the oldest ordinary lines immediately following P0 may share its group.
+            # A pool placement can use either pin, so both hosts must be distinct and pinned.
+            if (
+                rank is None
+                and places
+                and groups.keys() == {0}
+                and request.pool_host not in p0_hosts
+                and host != request.pool_host
+                and host not in p0_hosts
+            ):
+                groups[0].append(lane)
+                places -= 1
+            else:
+                groups.setdefault(rank, []).append(lane)
         return ModelQueuePlaces(
-            turns=(
-                *((lane, True) for lane in ordinary),
-                *((lane, False) for lane in request.waiting),
-            ),
-            ahead=tuple([lane for lane in request.take if lane in ordinary][:places]),
+            take=take,
+            marked=marked,
+            p0_taken=p0_taken,
+            groups=tuple(tuple(group) for group in groups.values()),
         )
 
-    def say(
+    def admit(
         self,
         queue: ProtocolQueueRows,
         placer: str,
         lane: str,
         row: Mapping[str, Any],
-        reason: str,
-    ) -> None:
-        """Write ``reason`` on the line's row by a lease and an uncounted release; an unchanged one is not written."""
-        if row.get("reason", "") != reason and queue.lease(lane, placer):
-            queue.release(lane, placer, reason, counted=False)
+        *,
+        resumed: bool,
+        busy: bool,
+        by_pr: bool,
+        full_reason: str,
+    ) -> bool:
+        """Keep or take an eligible lease. Yield an unstarted reservation if it lost its turn."""
+        if not busy and not full_reason:
+            return resumed or queue.lease(lane, placer)
+        reason = (HELD_PR if by_pr else HELD_TICKET) if busy else full_reason
+        if resumed:
+            queue.release(lane, placer, reason, counted=False, unstarted_only=True)
+        else:
+            # Clear an expired hold even when the run is full. Do not rewrite an unchanged row.
+            previous = row.get("reason", "")
+            if not busy:
+                if previous not in (HELD_PR, HELD_TICKET):
+                    return False
+                reason = ""
+            if previous != reason and queue.lease(lane, placer):
+                queue.release(lane, placer, reason, counted=False)
+        return False
 
     def not_taken(
         self,

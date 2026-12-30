@@ -24,6 +24,9 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation imp
 )
 from omnimarket.projection.runner import MessageMeta
 from omnimarket.projection.tenant_isolation import HOUSE_TENANT_UUID
+from omnimarket.projection.tenant_registry_resolution import (
+    TenantRegistryResolutionError,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -32,6 +35,11 @@ _MIGRATION = (
     _REPO_ROOT
     / "src/omnimarket/nodes/node_projection_delegation/migrations"
     / "0044_restore_delegation_shadow_comparisons.sql"
+)
+_REGISTRY_MIGRATION = (
+    _REPO_ROOT
+    / "src/omnimarket/nodes/node_projection_tenant_registry/migrations"
+    / "0000_create_tenant_registry_mirror.sql"
 )
 _RUNNER = _REPO_ROOT / "scripts/run-projection-migrations.py"
 _WRITER_ROLE = "tenant_projection_writer"
@@ -210,7 +218,9 @@ async def _relation_flags() -> asyncpg.Record:
         await connection.close()
 
 
-async def _write_with_actual_handler(correlation_id: str) -> str:
+async def _write_with_actual_handler(
+    correlation_id: str, envelope_tenant: str | None = None
+) -> str:
     pool = await asyncpg.create_pool(
         _integration_postgres_dsn(_WRITER_ROLE), min_size=1, max_size=1
     )
@@ -225,12 +235,75 @@ async def _write_with_actual_handler(correlation_id: str) -> str:
                 "task_type": "native-proof",
                 "primary_agent": "primary",
                 "shadow_agent": "shadow",
+                "_tenant_id": envelope_tenant,
             },
             MessageMeta(partition=0, offset=0, fallback_id=correlation_id),
         )
     finally:
         await pool.close()
     return str(HOUSE_TENANT_UUID)
+
+
+async def _migrate_with_registered_tenant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> str:
+    """Forced-RLS shadow table plus a registry mirror that knows one tenant."""
+    await _create_projection_roles()
+    assert await _apply_with_real_runner(tmp_path, monkeypatch) == 1
+    assert (await _relation_flags())["relforcerowsecurity"] is True
+    tenant = str(uuid4())
+    admin = await _connect()
+    try:
+        await admin.execute(
+            _REGISTRY_MIGRATION.read_text(encoding="utf-8").replace(
+                "CREATE INDEX CONCURRENTLY", "CREATE INDEX"
+            )
+        )
+        await admin.execute(
+            "INSERT INTO tenant_registry_mirror (tenant_slug, tenant_uuid, status) "
+            "VALUES ('registered', $1::uuid, 'active')",
+            tenant,
+        )
+        await admin.execute(f"GRANT SELECT ON tenant_registry_mirror TO {_WRITER_ROLE}")
+    finally:
+        await admin.close()
+    return tenant
+
+
+async def _stored_shadow_rows() -> dict[str, str]:
+    admin = await _connect()
+    try:
+        rows = await admin.fetch(
+            "SELECT correlation_id, tenant_id::text AS tenant "
+            "FROM public.delegation_shadow_comparisons"
+        )
+    finally:
+        await admin.close()
+    return {row["correlation_id"]: row["tenant"] for row in rows}
+
+
+@pytest.mark.asyncio
+async def test_registered_envelope_tenant_owns_its_shadow_comparison(
+    pg_socket_dir: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = await _migrate_with_registered_tenant(tmp_path, monkeypatch)
+    correlation_id = str(uuid4())
+    await _write_with_actual_handler(correlation_id, envelope_tenant=tenant)
+    assert await _stored_shadow_rows() == {correlation_id: tenant}
+
+
+@pytest.mark.asyncio
+async def test_unknown_envelope_tenant_raises_and_writes_nothing(
+    pg_socket_dir: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = await _migrate_with_registered_tenant(tmp_path, monkeypatch)
+    with pytest.raises(TenantRegistryResolutionError):
+        await _write_with_actual_handler(str(uuid4()), envelope_tenant=str(uuid4()))
+    assert await _stored_shadow_rows() == {}
+    # Positive control: the same setup does write for the tenant it knows.
+    correlation_id = str(uuid4())
+    await _write_with_actual_handler(correlation_id, envelope_tenant=tenant)
+    assert await _stored_shadow_rows() == {correlation_id: tenant}
 
 
 _HISTORICAL_LEGACY_TABLE = """

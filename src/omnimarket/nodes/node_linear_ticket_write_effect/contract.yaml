@@ -76,6 +76,13 @@ operations:
 consume_concurrency:
   max_in_flight_records: 32
 
+# OMN-26927: how long one check of a Done write's verifier run may take. The node hands it to the
+# verifier subprocess in place of the DOD_VERIFY_CHECK_TIMEOUT_S its own process inherited. It is
+# the time the hosted evidence job gives a check, so a check admitted there is not cut here; the
+# whole run stays bounded by the guard's done_write_verify_seconds.
+timeouts:
+  done_write_check_timeout_seconds: 300
+
 descriptor:
   node_archetype: effect
   purity: impure

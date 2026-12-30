@@ -72,7 +72,7 @@ class HandlerClaudeHook:
         result = HandlerPromptDelegate(self._container).handle(
             ModelPromptDelegateRequest.of(
                 fields, session_id, sensitive, intent, request.timeout_seconds
-            )
+            ).model_copy(update={"project_folder": fields.get("cwd")})
         )
         return ModelClaudeHookResult(
             stdout=result.hook_output, log_lines=(result.log_line,)
