@@ -67,7 +67,9 @@ execution:
 # ModelServeUnitsOverlay) holds the private values: the unit names, env files and log directories, the clones the lane
 # variables derive from, the knowledge base clone and the overlay roots each host's serve reads, and optionally lane_serves:
 # extra serve units of the same lab-work serve on other bus lanes (each with its own bus lane and work directory; an overlay
-# without the key installs the two units it always did). A host it does not list is refused unless the request names roots.
+# without the key installs the two units it always did). A lane serve's work directory is a folder of the host row's
+# lab_work_root, and of the home directory only on a row that declares none (OMN-28167). A host it does not list is refused
+# unless the request names roots.
 overlay:
   id: node_host_installer_serve_units
 # OMN-28167: the step `unit: system-volume`. The wanted size is the host row's system_volume_gib. The volume is the one

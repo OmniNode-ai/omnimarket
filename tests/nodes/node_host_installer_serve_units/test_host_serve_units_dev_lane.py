@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_serve_units.handlers.handler_serve_units import (
     NODE_DIR,
 )
@@ -21,6 +23,7 @@ from tests.nodes.node_host_installer_serve_units.test_host_serve_units import (
     Host,
     _lines,
     _overlay,
+    _quiet_volume,
 )
 
 LANE_ENV = "serve-c.env"
@@ -208,3 +211,58 @@ def test_seam_dev_lane_the_serve_cli_has_the_bus_lane_option_the_template_passes
     assert "bus_lane" in params
     text = (NODE_DIR / "templates" / "serve.service.tmpl").read_text()
     assert "--bus-lane" in text
+
+
+def _lane_table(host: Host, root: str) -> Any:
+    def table() -> ModelLabHostsTable:
+        base = host.table().model_dump(mode="json", exclude_none=True)
+        base["hosts"][0]["lab_work_root"] = root
+        return ModelLabHostsTable.model_validate(base)
+
+    return table
+
+
+def test_dev_lane_lane_serve_work_root_is_under_the_rows_declared_root(
+    tmp_path: Path,
+) -> None:
+    """OMN-28167: a lane serve's runs and temp folders follow the host's declared work root, never home."""
+    host = Host(tmp_path)
+    data_root = tmp_path / "data" / "lab-run"
+    result = host.handler(
+        overlay=lambda: _lane_overlay(host.roots),
+        hosts=_lane_table(host, str(data_root)),
+        volume=_quiet_volume,
+    ).handle(host.request())
+    assert result.status == "success", result.stderr
+    lane = _lines(result.environments[LANE_ENV])
+    assert lane["LAB_WORK_ROOT"] == str(data_root / "work-other")
+    assert not lane["LAB_WORK_ROOT"].startswith(str(host.home))
+    assert _lines(result.environments[SERVE_ENV])["LAB_WORK_ROOT"] == str(data_root)
+
+
+def test_dev_lane_lane_serve_work_root_is_created_under_the_declared_root(
+    tmp_path: Path,
+) -> None:
+    host = Host(tmp_path)
+    data_root = tmp_path / "data" / "lab-run"
+    result = host.handler(
+        overlay=lambda: _lane_overlay(host.roots),
+        hosts=_lane_table(host, str(data_root)),
+        volume=_quiet_volume,
+    ).handle(host.request(mode="install"))
+    assert result.status == "success", result.stderr
+    assert (data_root / "work-other").is_dir()
+    assert not (host.home / "work-other").exists()
+
+
+def test_dev_lane_lane_serve_work_root_stays_under_home_without_a_declared_root(
+    tmp_path: Path,
+) -> None:
+    host = Host(tmp_path)
+    result = host.handler(
+        overlay=lambda: _lane_overlay(host.roots), volume=_quiet_volume
+    ).handle(host.request())
+    assert result.status == "success", result.stderr
+    assert _lines(result.environments[LANE_ENV])["LAB_WORK_ROOT"] == str(
+        host.home / "work-other"
+    )

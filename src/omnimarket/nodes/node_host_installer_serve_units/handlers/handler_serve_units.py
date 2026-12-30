@@ -519,6 +519,7 @@ class HandlerServeUnits:
         kb_path = self._knowledge_base(request, row, declared)
         lane_values = self._lane_values(row, request.registry_root, declared)
         work_root = self._work_root(request, row)
+        lane_work_roots = self._lane_work_roots(request, row, declared, work_root)
         lane_roots = self._lane_roots(row)
         try:
             worktrees = plan_worktree_root(
@@ -535,6 +536,7 @@ class HandlerServeUnits:
             kb_path,
             lane_values,
             work_root,
+            lane_work_roots,
             lane_roots,
         )
         if request.mode == "dry-run":
@@ -549,7 +551,9 @@ class HandlerServeUnits:
                 worktree_root=worktrees.state(dry_run=True),
             )
         if request.platform == "launchd":
-            return self._write_launchd(request, declared, texts, work_root, worktrees)
+            return self._write_launchd(
+                request, declared, texts, (work_root, *lane_work_roots), worktrees
+            )
         user = self._user()
         linger = self._run(["loginctl", "show-user", user, "-p", "Linger", "--value"])
         if (linger.stdout or "").rstrip("\n") != "yes":
@@ -558,7 +562,9 @@ class HandlerServeUnits:
                 "linger-off",
                 f"linger is off; run: sudo loginctl enable-linger {user}",
             )
-        return self._write(request, declared, texts, work_root, worktrees)
+        return self._write(
+            request, declared, texts, (work_root, *lane_work_roots), worktrees
+        )
 
     def _work_root(self, request: ModelServeUnitsRequest, row: ModelLabHostRow) -> Path:
         """The serve unit's lane work root: the host row's declared root, else the home directory's, refused above the volume bar."""
@@ -572,6 +578,21 @@ class HandlerServeUnits:
         except WorkRootVolumeError as exc:
             raise RefusalError(75, "work-root-volume-over-bar", str(exc)) from exc
         return root
+
+    def _lane_work_roots(
+        self,
+        request: ModelServeUnitsRequest,
+        row: ModelLabHostRow,
+        declared: ModelServeUnitsOverlay,
+        work_root: Path,
+    ) -> list[Path]:
+        """One work folder per declared lane serve, in declared order: under the row's lane work root, else under home.
+
+        A lane serve's test units write their runs and temp folders there, so it follows the host's declared drive as the
+        first serve does (OMN-28167). It is a folder inside the judged root, never the root itself.
+        """
+        base = work_root if row.lab_work_root else Path(request.home)
+        return [base / entry.work_directory for entry in declared.lane_serves]
 
     def _lane_roots(self, row: ModelLabHostRow) -> list[str]:
         """The serve environment lines for the row's declared temp and cache roots, each refused above the volume bar."""
@@ -601,6 +622,7 @@ class HandlerServeUnits:
         kb_path: str,
         lane_values: dict[str, str],
         work_root: Path,
+        lane_work_roots: list[Path],
         lane_roots: list[str],
     ) -> dict[str, str]:
         unit = self._unit
@@ -657,12 +679,11 @@ class HandlerServeUnits:
             Path(declared.clone_refresh.env_file).name: header(declared.clone_refresh)
             + "".join(f"{line}\n" for line in clone),
         }
-        for entry in declared.lane_serves:
+        for entry, lane_work_root in zip(
+            declared.lane_serves, lane_work_roots, strict=True
+        ):
             texts[Path(entry.env_file).name] = header(entry) + "".join(
-                f"{line}\n"
-                for line in lab_lines(
-                    entry.bus_lane, f"{request.home}/{entry.work_directory}"
-                )
+                f"{line}\n" for line in lab_lines(entry.bus_lane, str(lane_work_root))
             )
         return texts
 
@@ -671,17 +692,16 @@ class HandlerServeUnits:
         request: ModelServeUnitsRequest,
         declared: ModelServeUnitsOverlay,
         texts: dict[str, str],
-        work_root: Path,
+        work_roots: tuple[Path, ...],
         worktrees: WorktreeRootPlan,
     ) -> ModelServeUnitsResult:
         unit = self._unit
         home = Path(request.home)
         unit_dir = home / str(unit["unit_directory"])
         unit_dir.mkdir(parents=True, exist_ok=True)
-        work_root.mkdir(parents=True, exist_ok=True)
+        for work_root in work_roots:
+            work_root.mkdir(parents=True, exist_ok=True)
         linked = apply_worktree_root(worktrees)
-        for lane_serve in declared.lane_serves:
-            (home / lane_serve.work_directory).mkdir(parents=True, exist_ok=True)
         changed, out = False, ""
         held: list[str] = []
         for role, entry in self._declared_units(declared):
@@ -909,16 +929,15 @@ class HandlerServeUnits:
         request: ModelServeUnitsRequest,
         declared: ModelServeUnitsOverlay,
         texts: dict[str, str],
-        work_root: Path,
+        work_roots: tuple[Path, ...],
         worktrees: WorktreeRootPlan,
     ) -> ModelServeUnitsResult:
         home = Path(request.home)
         agents = home / str(self._unit["launchd"]["agents_directory"])
         agents.mkdir(parents=True, exist_ok=True)
-        work_root.mkdir(parents=True, exist_ok=True)
+        for work_root in work_roots:
+            work_root.mkdir(parents=True, exist_ok=True)
         linked = apply_worktree_root(worktrees)
-        for lane_serve in declared.lane_serves:
-            (home / lane_serve.work_directory).mkdir(parents=True, exist_ok=True)
         plists = self._plists(request, declared, texts)
         changed, held, out = False, [], ""
         for _role, entry in self._launchd_units(declared):
