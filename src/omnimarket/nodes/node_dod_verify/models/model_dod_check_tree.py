@@ -13,6 +13,8 @@ class ModelCheckTreeRequest(BaseModel):
     cwd: str
     #: Names this run's scratch folder, so a peer run's clone is never touched.
     run_token: str
+    #: The check's command text; a sibling tree it names as ../<name> is checked out too.
+    command: str = ""
 
 
 class ModelCheckTree(BaseModel):

@@ -352,3 +352,59 @@ def test_an_onex_check_keeps_the_workspace_root_of_the_mounted_tree(
     _mount(clone)
 
     _verified(_run(clone, f"onex {clone.parent}"))
+
+
+def _sibling(clone: Path, tmp_path: Path, name: str) -> Path:
+    sibling = clone.parent / name
+    _git(tmp_path, "clone", "-q", str(tmp_path / "origin.git"), str(sibling))
+    return sibling
+
+
+def test_a_sibling_tree_named_by_a_relative_path_is_still_found(
+    clone: Path, tmp_path: Path
+) -> None:
+    sibling = _sibling(clone, tmp_path, "omnibase_core")
+    _mount(clone)
+
+    _verified(
+        _run(
+            clone,
+            "test -f ${UNSET:-../omnibase_core}/base.txt && "
+            "test -f ../omnimarket/base.txt",
+        )
+    )
+
+    # Removing the clone removes the copy, never the tree it was made from.
+    assert (sibling / "base.txt").exists()
+    assert not list((tmp_path / "scratch").rglob("base.txt"))
+
+
+def test_only_a_sibling_the_command_names_is_checked_out(
+    clone: Path, tmp_path: Path
+) -> None:
+    _sibling(clone, tmp_path, "omnibase_core")
+    _mount(clone)
+
+    _verified(_run(clone, 'test "$(ls "$(dirname "$PWD")")" = omnimarket'))
+
+
+def test_a_named_folder_that_is_no_repository_is_left_out(clone: Path) -> None:
+    (clone.parent / "plain_peer").mkdir()
+    _mount(clone)
+
+    _verified(_run(clone, "test ! -e ../plain_peer"))
+
+
+def test_a_sibling_that_cannot_be_checked_out_is_not_run_rather_than_failed(
+    clone: Path, tmp_path: Path
+) -> None:
+    sibling = clone.parent / "unborn"
+    sibling.mkdir()
+    _git(sibling, "init", "-q")
+    _mount(clone)
+
+    result = _run(clone, f"ls ../unborn; touch {tmp_path}/ran")
+
+    assert result.status is EnumEvidenceCheckStatus.SKIPPED, result.message
+    assert "could not clone the sibling" in (result.message or "")
+    assert not (tmp_path / "ran").exists()

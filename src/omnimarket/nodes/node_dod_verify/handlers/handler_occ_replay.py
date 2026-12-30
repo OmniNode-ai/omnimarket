@@ -100,6 +100,7 @@ logger = logging.getLogger(__name__)
 
 _GIT_TIMEOUT_S: Final[int] = 300
 OFF_DEFAULT_BRANCH_MARKER: Final[str] = "PRODUCT_TREE_OFF_DEFAULT_BRANCH:"
+_SIBLING_PATH: Final[re.Pattern[str]] = re.compile(r"(?<![\w./])\.\./([\w][\w.-]*)")
 _SQUASH_SUBJECT: Final[re.Pattern[str]] = re.compile(r"^(?P<title>.*) \(#(?P<n>\d+)\)$")
 
 
@@ -196,7 +197,9 @@ class HandlerCheckTree:
             return self._refuse(
                 root, f"has a HEAD that is not a commit of {default_ref}"
             )
-        return self._clone(cwd, root, default_ref, self._scratch(request.run_token))
+        return self._clone(
+            cwd, root, default_ref, self._scratch(request.run_token), request.command
+        )
 
     def discard(self, run_token: str) -> None:
         """Remove the clone made for the last check of this run, if one was made."""
@@ -213,7 +216,7 @@ class HandlerCheckTree:
         )
 
     def _clone(
-        self, cwd: Path, root: Path, default_ref: str, scratch: Path
+        self, cwd: Path, root: Path, default_ref: str, scratch: Path, command: str
     ) -> ModelCheckTree:
         # One path per source tree and run, so a project environment built for the
         # first clone serves the next one.
@@ -244,6 +247,15 @@ class HandlerCheckTree:
         )
         if not made:
             return ModelCheckTree(problem=f"could not clone {root} into {target}")
+        # A check naming ../<sibling> found the mounted sibling tree when it ran in
+        # place, so each one it names is checked out beside the clone at its HEAD.
+        for name in sorted(set(_SIBLING_PATH.findall(command)) - {root.name}):
+            peer = root.parent / name
+            if not os.path.exists(peer / ".git"):
+                continue
+            sha = _git(peer, "rev-parse", "HEAD")[1].strip()
+            if not materialise_checkout(peer, target.parent / name, sha):
+                return ModelCheckTree(problem=f"could not clone the sibling {peer}")
         rc, out = _git(root, "config", "--get", "remote.origin.url")
         if rc == 0:
             _git(target, "remote", "set-url", "origin", out.strip())

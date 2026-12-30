@@ -7299,7 +7299,11 @@ class EvidenceCollector:
         source_cwd = run_cwd
         if run_cwd is not None:
             tree = _CHECK_TREE.handle(
-                ModelCheckTreeRequest(cwd=run_cwd, run_token=self._hermetic_run_token)
+                ModelCheckTreeRequest(
+                    cwd=run_cwd,
+                    run_token=self._hermetic_run_token,
+                    command=str(check.get("check_value", "")),
+                )
             )
             if tree.refusal or tree.problem:
                 return False, tree.refusal or (
