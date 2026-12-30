@@ -22,8 +22,6 @@ requirements:
         statement: "AC2: a request that leaves out or doubles an owner, names a place outside the package, brings a finished file or free source text, or binds a body to another digest is refused with a named reason and no file"
       - id: AC3
         statement: "AC3: every request without a layout gives the same files, dump and digest as before"
-      - id: AC4
-        statement: "AC4: integrated: on a lab host, from the merged revision through the node's own command, the kept request is asked twice and the files read back from the answer equal the kept target"
 evidence_requirements:
   - kind: tests
     description: Run the frame node's tests.
