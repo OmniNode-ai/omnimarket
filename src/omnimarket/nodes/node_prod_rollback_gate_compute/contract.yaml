@@ -111,3 +111,84 @@ externally_consumed_topics:
 externally_produced_topics:
   - topic: onex.cmd.omnimarket.prod-rollback-gate-evaluate.v1
     producer: "a corridor dispatcher, by hand or from the production deploy path (deploy-onex-prod.yml), once prod has been read back and the second grant is signed; not an omnimarket node contract"
+
+# Broker permission coverage gate (OMN-24005): a topic use added by a change needs
+# a declared grant, or the gate refuses. READ plus DESCRIBE on the command it is
+# started by, WRITE plus DESCRIBE on the decision it emits. The gate is pure and
+# touches nothing else, so it is granted nothing else.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_PROD_ROLLBACK_GATE_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.prod-rollback-gate-evaluate.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.prod-rollback-gate-evaluate.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.prod-rollback-gate-evaluated.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.prod-rollback-gate-evaluated.v1, operation: DESCRIBE}
+
+# Node shape ratchet (OMN-27106) requires a golden case and an error case on any
+# node with both an incoming and an outgoing topic. The two below are the gate's
+# real poles: a fully authorized rollback, and the refusal that matters most --
+# the approver dispatching their own grant.
+chain_scenarios:
+  schema_version: 1
+  success_topic: onex.evt.omnimarket.prod-rollback-gate-evaluated.v1
+  failures:
+    - name: rollback_refused
+      topic: onex.evt.omnimarket.prod-rollback-gate-evaluated.v1
+      discriminators:
+        allowed: false
+  cases:
+    - case_name: golden_authorized_rollback_is_allowed
+      kind: GOLDEN
+      input:
+        topic: onex.cmd.omnimarket.prod-rollback-gate-evaluate.v1
+        payload:
+          runtime_lane: prod
+          deploy_has_run: true
+          serving_image_digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+          rollback_target_digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          serving_digest_pinned: true
+          rollback_target_pinned: true
+          promotion_batch_id: batch-42
+          requested_by: jake
+          evaluated_at: "2026-12-30T12:00:00Z"
+      expected_events:
+        - topic: onex.evt.omnimarket.prod-rollback-gate-evaluated.v1
+          fields:
+            allowed: true
+            outcome: allowed
+            rollback_target_digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      oracle:
+        basis: CONTRACT_RULE
+        statement: Prod has deployed, both digests are pinned and differ, and a live grant approved by someone other than the dispatcher names the rollback target, so the rollback is allowed and carries that target.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
+    - case_name: error_approver_dispatching_their_own_grant_is_refused
+      kind: ERROR
+      input:
+        topic: onex.cmd.omnimarket.prod-rollback-gate-evaluate.v1
+        payload:
+          runtime_lane: prod
+          deploy_has_run: true
+          serving_image_digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+          rollback_target_digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          serving_digest_pinned: true
+          rollback_target_pinned: true
+          promotion_batch_id: batch-42
+          requested_by: jonah
+          evaluated_at: "2026-12-30T12:00:00Z"
+      fault:
+        kind: BAD_PAYLOAD
+      expected_events:
+        - topic: onex.evt.omnimarket.prod-rollback-gate-evaluated.v1
+          fields:
+            allowed: false
+            outcome: grant_self_dispatched
+            rollback_target_digest: null
+      failure: rollback_refused
+      ledger_failure_row:
+        row_type: FRICTION
+        subject: node_prod_rollback_gate_compute
+      reading: NOT_WORKING
+      oracle:
+        basis: CONTRACT_RULE
+        statement: The dispatcher is the same human as the grant's approver, so dual control is not satisfied and the rollback is refused carrying no usable target.
+      breaks: [DROP_TERMINAL_PUBLISH, WRONG_CORRELATION_ID]
