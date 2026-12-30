@@ -7,7 +7,7 @@ summary: >-
   The hand-over check reads a file of clauses and planted faults that the ticket contract names with its digest, runs
   each bound item clean and then once per fault in a throwaway copy of the head, and prints which faults the intended
   assertion caught. It only reports. The replay over recorded refusals stays open.
-delivers: [AC1, AC2, AC3, AC4, AC5, AC7, AC9]
+delivers: [AC10]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -61,6 +61,8 @@ requirements:
         statement: "AC7: the hand-over check says CANNOT-CHECK with the name of the thing whenever a read or run it needs did not complete, a confirmed red stays NOT-READY beside it, a pass is remembered only for exactly the same tests, and a repository it has no entry for is never READY -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k handover_uncompleted_read` fails at the merge base"
       - id: AC9
         statement: "AC9: the hand-over check names by path and recorded seconds every test file that the map or an edited node picks for the change and that it did not run, prints their count with every verdict, and picks the coordinate test for a changed node contract or handler -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k handover_owed` fails at the merge base"
+      - id: AC10
+        statement: "AC10: isolated: a test whose live read or sibling clone a lab unit cannot give is reported as NOT RUN HERE with the reason on that unit, and still runs and fails as before on the hosted run -- falsifier: uv run pytest tests/ci -q -k not_run_here fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: Run the clause-fault tests.
@@ -261,4 +263,15 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28559 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_owed.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .
+  - id: dod-omn28559-ac10
+    description: >-
+      On a lab unit, a refused live read and a missing sibling clone skip as NOT RUN HERE with the read or the clone
+      named; off a lab unit, and on any other failed read, the test fails as before.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC10]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_ruleset_readback_omn20070.py tests/ci/test_cross_repo_contract_deps.py -q --no-cov -n 0 -p no:randomly -k not_run_here
         cwd: .

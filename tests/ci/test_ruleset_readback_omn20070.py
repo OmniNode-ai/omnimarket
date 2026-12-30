@@ -14,7 +14,9 @@ Every read is public data on a public repository, so the hosted verifier makes
 it live with the job's own token. Where ``gh`` holds no credential (the general
 unit-test job), the same evaluators run over the payloads recorded in
 ``fixtures/omn20070_ruleset_readback.json``; any other failed read fails the
-test, and nothing skips.
+test. One case skips: on a lab unit, a read the unit refuses ends the test as
+NOT RUN HERE with that refusal, because the unit cannot give the read. The
+hosted jobs are not lab units, so they never take that path.
 
 Each pure evaluator below is also fed a planted payload that must violate it, so
 a green live read is never the only evidence that the check can fail.
@@ -23,6 +25,8 @@ a green live read is never the only evidence that the check can fail.
 from __future__ import annotations
 
 import json
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +50,10 @@ SNAPSHOT_PATH = (
 # What `gh` says when it holds no credential (an Actions job without GH_TOKEN, a
 # host never logged in, or no `gh` on PATH).
 UNAUTHENTICATED_MARKERS = ("GH_TOKEN", "gh auth login", "No such file")
+# The lab-work handler sets this on every unit it runs; hosted jobs do not have it.
+LAB_UNIT_ENV = "LAB_WORK_UNIT_ID"
+# How a lab unit's `gh` begins its refusal of a PR-state read.
+LAB_UNIT_READ_REFUSAL = "REFUSED (OMN-19856): gh api GET "
 PILOT_EVIDENCE_PATH = (
     Path(__file__).resolve().parent / "fixtures" / "omn20072_s5_pilot_evidence.json"
 )
@@ -68,12 +76,15 @@ def _read(path: str) -> Any:
     The evidence gate runs with the job's token and so reads live. The general
     unit-test job has no token, and a read that cannot authenticate would turn
     every pull request red, so there the same evaluators run over the payloads
-    recorded in ``SNAPSHOT_PATH``. Any other failure of a live read fails.
+    recorded in ``SNAPSHOT_PATH``. A lab unit's refusal of the read, on a lab
+    unit, skips as NOT RUN HERE. Any other failure of a live read fails.
     """
     data, detail = _gh_json(["gh", "api", path], GH_TIMEOUT_S)
     if data is not None:
         return data
     if not any(marker in detail for marker in UNAUTHENTICATED_MARKERS):
+        if os.environ.get(LAB_UNIT_ENV) and detail.startswith(LAB_UNIT_READ_REFUSAL):
+            pytest.skip(f"NOT RUN HERE: this lab unit refused {path}: {detail}")
         pytest.fail(f"GitHub read of {path} failed: {detail}")
     recorded = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
     if path not in recorded:
@@ -198,3 +209,48 @@ def test_scratch_outcomes_planted_runs_violate() -> None:
             "status": "queued",
         }
     )
+
+
+_REFUSED = f"{LAB_UNIT_READ_REFUSAL}repos/x is a PR-state read"
+
+
+def _answer_reads_with(monkeypatch: pytest.MonkeyPatch, detail: str) -> None:
+    monkeypatch.setattr(
+        sys.modules[__name__], "_gh_json", lambda _argv, _timeout: (None, detail)
+    )
+
+
+def test_not_run_here_refused_read_on_a_lab_unit_names_the_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(LAB_UNIT_ENV, "lw-test")
+    _answer_reads_with(monkeypatch, _REFUSED)
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        _read("repos/x")
+    assert str(skipped.value) == (
+        f"NOT RUN HERE: this lab unit refused repos/x: {_REFUSED}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("lab_unit", "detail"),
+    [
+        (None, _REFUSED),
+        ("", _REFUSED),
+        ("lw-test", "gh: Not Found (HTTP 404)"),
+        ("lw-test", "REFUSED (OMN-20911): a GitHub read from a lane"),
+        ("lw-test", f"error connecting; earlier: {_REFUSED}"),
+    ],
+)
+def test_not_run_here_is_not_said_for_any_other_failed_read(
+    monkeypatch: pytest.MonkeyPatch, lab_unit: str | None, detail: str
+) -> None:
+    if lab_unit is None:
+        monkeypatch.delenv(LAB_UNIT_ENV, raising=False)
+    else:
+        monkeypatch.setenv(LAB_UNIT_ENV, lab_unit)
+    _answer_reads_with(monkeypatch, detail)
+    with pytest.raises((pytest.fail.Exception, pytest.skip.Exception)) as ended:
+        _read("repos/x")
+    assert ended.type is pytest.fail.Exception
+    assert str(ended.value) == f"GitHub read of repos/x failed: {detail}"
