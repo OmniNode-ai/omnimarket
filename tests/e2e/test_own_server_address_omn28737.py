@@ -1,10 +1,13 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The cloud sends a customer's work to a public address only (OMN-28737).
+"""The cloud takes no server address from a customer (OMN-28737, AC13).
+
+And where one stands in a saved row all the same, work goes to a public address only.
 
 Realistic failures, written before the code:
 
-1.  A private, loopback, link-local or tailnet (RFC 6598) address is saved or used.
+1.  An address is saved in the cloud, a public one included, at one of its three ways in;
+    or a private, loopback, link-local or tailnet (RFC 6598) address is used.
 2.  The same address in another form gets through: IPv4 inside IPv6, one number, hex,
     octal, a short form, other digits, a dot at the end.
 3.  ``localhost`` or a single-word name inside the cluster gets through.
@@ -12,12 +15,15 @@ Realistic failures, written before the code:
     addresses is one, or when it cannot be looked up at all.
 5.  The name points somewhere else after the save, or between the check and the request.
 6.  A public server answers with a redirect to an inner address, and it is followed.
-7.  The refusal comes after the key was stored, sent to the server or put in the text.
+7.  The refusal comes after the key was stored, sent to the server or put in the text, or
+    after the name was looked up: that alone tells the name's owner something.
 8.  The refusal speaks of OmniNode's hardware instead of the customer's address.
-9.  A public address is refused, or its https certificate no longer checked by its name.
+9.  A key saved earlier with a public address breaks without a word, or its https
+    certificate is no longer checked by its name.
 10. A provider with an address of its own in the catalogue behaves differently.
-11. onex on a person's own computer can no longer use a server there.
-12. The save of a public address opens by accident: that decision is not taken yet.
+11. onex on a person's own computer can no longer add or use a server there.
+12. A save is refused with other words: without a connection name, for Local Provider, or
+    for a hosted provider that was given an address.
 13. Another request leaves before the guarded one: the question for the model list, which
     a call with a very short key counts as a call without one.
 14. The check goes through one way and the request another: a proxy of the environment.
@@ -28,6 +34,7 @@ server of this test on loopback. All else is the real code, HTTP and TLS include
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import socket
@@ -39,16 +46,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from click.testing import CliRunner
 from omnibase_core.models.delegation.wire import ModelInferenceIntent
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretBytes, SecretStr, ValidationError
 
+from omnimarket.cli.cli_secret import models_group
 from omnimarket.config import settings as settings_module
+from omnimarket.handlers.openai_compatible_endpoint import stored_base_url
+from omnimarket.handlers.routing import byok_model_discovery
 from omnimarket.handlers.routing.byok_model_discovery import ModelByokModelDiscovery
+from omnimarket.handlers.routing.byok_model_listing import list_byok_models
 from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
 )
@@ -63,11 +76,28 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_reque
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
     delta,
 )
+from omnimarket.nodes.node_inference_credentials.handlers.handler_inference_credentials import (
+    HandlerInferenceCredentials,
+)
+from omnimarket.nodes.node_inference_credentials.handlers.http_dependencies import (
+    PublisherCredentialIntake,
+)
+from omnimarket.nodes.node_inference_credentials.models.model_inference_credentials_http import (
+    EnumInferenceCredentialsOperation,
+    ModelInferenceCredentialsRequest,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     handler_inference_intent as effect,
 )
 from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_store import (
     apply_credential_registered,
+)
+from omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_tenant_key_register import (
+    HandlerTenantKeyRegister,
+)
+from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_http import (
+    ModelTenantKeyRegisterCommand,
+    ModelWorkflowCaller,
 )
 from omnimarket.projection.credential_publisher import (
     CredentialKeyRefusedError,
@@ -87,8 +117,7 @@ pytestmark = [
 ]
 
 SENTENCE = (
-    "The cloud cannot reach this address. "
-    "Use a public address, or use this server from onex."
+    "The cloud does not take your own server's address. Use this server from onex."
 )
 NAME = "server.example.test"
 PUBLIC = "93.184.216.34"
@@ -97,6 +126,9 @@ MODEL = "own-model"
 
 _real_lookup = socket.getaddrinfo
 _real_connect = socket.create_connection
+#: The suite replaces this read with an error, which would hide a connection from the
+#: tests that look for one. The sockets are stand-ins there, so the real read is safe.
+_real_list = byok_model_discovery.get_models_json
 
 
 class Net:
@@ -309,48 +341,171 @@ def _inner_names(net: Net) -> None:
     net.point("one-inside-by-ipv6.example.test", [PUBLIC, "fe80::1"])
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("url", NOT_PUBLIC)
-async def test_a_save_with_an_address_that_is_not_public_is_refused(
-    url: str, net: Net
-) -> None:
-    _inner_names(net)
-    store = AsyncMock()
-    bus = AsyncMock(spec=ProtocolCredentialEventBus)
-    discover = AsyncMock()
-    with pytest.raises(CredentialKeyRefusedError) as refused:
+@pytest.fixture
+def no_contact(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """Every name lookup and every connection fails, and is written down."""
+    tried: list[str] = []
+
+    def fail(*args: Any, **_kwargs: Any) -> Any:
+        tried.append(repr(args))
+        raise AssertionError(f"contact with {args!r}")
+
+    monkeypatch.setattr(socket, "getaddrinfo", fail)
+    monkeypatch.setattr(socket, "create_connection", fail)
+    monkeypatch.setattr(socket.socket, "connect", fail)
+    monkeypatch.setattr(socket.socket, "connect_ex", fail)
+    monkeypatch.setattr(byok_model_discovery, "get_models_json", _real_list)
+    yield tried
+    assert tried == []
+
+
+def _body(**fields: Any) -> dict[str, Any]:
+    given = {"name": "mine", "key_value": KEY, "models": [MODEL], **fields}
+    return {name: value for name, value in given.items() if value is not None}
+
+
+async def _by_the_api(body: dict[str, Any], store: Any, bus: Any) -> list[str]:
+    """What onex-api does with a save: this request, then this function."""
+    try:
+        request = ModelInferenceCredentialCreateRequest.model_validate(body)
         await register_inference_credential(
-            _request(base_url=url),
-            tenant_id="acme",
-            secret_store=store,
-            event_bus=bus,
-            model_discoverer=discover,
+            request, tenant_id="acme", secret_store=store, event_bus=bus
         )
-    assert str(refused.value) == SENTENCE
-    # The web page already has words of its own for this outcome.
-    assert refused.value.outcome == "BYOK_ENDPOINT_NOT_PUBLIC"
+    except ValidationError as refused:
+        return [error["msg"] for error in refused.errors()]
+    except CredentialKeyRefusedError as refused:
+        # The web page has words of its own for this one outcome.
+        known = refused.outcome == "BYOK_ENDPOINT_NOT_PUBLIC"
+        return [str(refused) if known else refused.outcome]
+    return ["saved"]
+
+
+async def _by_the_mount(body: dict[str, Any], _store: Any, _bus: Any) -> list[str]:
+    """The runtime's own route. Its store is the deployed one, and is not reached."""
+    identity = AsyncMock()
+    identity.resolve.return_value = SimpleNamespace(tenant_id=uuid4())
+    answer = await HandlerInferenceCredentials(
+        intake=PublisherCredentialIntake(), read_model=AsyncMock(), identity=identity
+    ).handle(
+        ModelInferenceCredentialsRequest(
+            operation=EnumInferenceCredentialsOperation.CREATE,
+            body=SecretBytes(json.dumps(body).encode()),
+        )
+    )
+    assert answer.status_code == 422
+    assert KEY not in answer.model_dump_json()
+    assert isinstance(answer.body, dict)
+    detail = answer.body["detail"]
+    return [one["msg"] for one in detail] if isinstance(detail, list) else [str(detail)]
+
+
+async def _by_the_gateway(body: dict[str, Any], store: Any, bus: Any) -> list[str]:
+    """A signed-in ``onex secret register-tenant-key``."""
+    caller = ModelWorkflowCaller(
+        tenant_id=uuid4(),
+        tenant_slug="acme",
+        principal_id="u-1",
+        authenticated_user_id="u-1",
+    )
+    answer = await HandlerTenantKeyRegister(secret_store=store, event_bus=bus).handle(
+        ModelTenantKeyRegisterCommand(caller=caller, body=body)
+    )
+    assert answer.status_code == 422
+    assert KEY not in answer.model_dump_json()
+    return [str(answer.body["detail"])]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("save", [_by_the_api, _by_the_mount, _by_the_gateway])
+@pytest.mark.parametrize(
+    "url", [f"https://{NAME}", f"http://{PUBLIC}:8000", *NOT_PUBLIC]
+)
+async def test_the_cloud_saves_no_server_address(
+    url: str, save: Callable[..., Any], no_contact: list[str]
+) -> None:
+    store, bus = AsyncMock(), AsyncMock(spec=ProtocolCredentialEventBus)
+    for provider in ("openai_compatible", "local", "gemini", "glm"):
+        for connection in ("mine", None):
+            body = _body(provider=provider, base_url=url, connection_id=connection)
+            assert await save(body, store, bus) == [SENTENCE], (provider, connection)
     store.set_secret.assert_not_called()
     bus.publish_envelope.assert_not_called()
-    discover.assert_not_called()
-    assert net.dialled == []
-
-
-def test_a_save_without_a_connection_name_gets_the_same_sentence() -> None:
-    """The web page sends the address alone; that save never reaches the check above."""
-    with pytest.raises(ValidationError) as refused:
-        _request(base_url=f"http://{HOME}:8000", connection_id=None)
-    assert [error["msg"] for error in refused.value.errors()] == [SENTENCE]
-    assert KEY not in str(refused.value)
+    assert no_contact == []
 
 
 @pytest.mark.asyncio
-async def test_the_save_of_a_public_address_stays_closed(net: Net) -> None:
-    """If custom addresses may be saved in the cloud is not decided."""
-    net.point(NAME, [PUBLIC])
-    with pytest.raises(ValueError, match="local endpoint registration"):
-        await _save(_request(base_url=f"https://{NAME}"))
-    with pytest.raises(ValidationError, match="connection identity"):
-        _request(base_url=f"https://{NAME}", connection_id=None)
+async def test_the_recorder_sees_a_save_that_is_let_through(
+    no_contact: list[str],
+) -> None:
+    """The control for the test above: the operator's way in asks the server."""
+    request = _request(base_url=f"http://{PUBLIC}:8000")
+    with contextlib.suppress(AssertionError):
+        await _save(request, allow_custom_endpoint=True)
+    assert PUBLIC in no_contact[0]
+    no_contact.clear()
+
+
+@pytest.mark.parametrize("provider", ["openai_compatible", "local"])
+def test_the_cloud_asks_no_own_server_for_its_models(
+    provider: str, no_contact: list[str]
+) -> None:
+    """The model list and the test of a saved key both end in this one function."""
+    listing = list_byok_models(provider, KEY)
+    assert (listing.outcome, listing.models) == ("unsupported", ())
+    assert no_contact == []
+
+
+# --- onex on the person's own computer ------------------------------------------
+
+
+@pytest.mark.parametrize("provider", ["local", "openai_compatible"])
+def test_onex_still_takes_an_address_of_this_network(
+    provider: str, net: Net, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``onex models add`` for Local Provider and OpenAI-Compatible, as a person runs it."""
+    setup = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
+    credentials = "omnimarket.inference.local_byok_credential_adapter"
+    state = tmp_path / "state"
+    state.mkdir()
+    (tmp_path / "home").mkdir()
+    overlay = state / "bifrost_overrides.yaml"
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("BIFROST_OVERLAY_PATH", str(overlay))
+    for module in (setup, credentials):
+        monkeypatch.setattr(
+            f"{module}.default_evidence_db_path", lambda: state / "delegation.sqlite"
+        )
+    monkeypatch.setattr(byok_model_discovery, "get_models_json", _real_list)
+    with server() as (port, seen):
+        url = f"http://{HOME}:{port}"
+
+        def answered(backend_id: str, model: str | None = None) -> tuple[int, str, str]:
+            receipt = tmp_path / "receipt.json"
+            said = {
+                "status": "success",
+                "backend_id": backend_id,
+                "model": model or MODEL,
+                "endpoint": f"{url}/v1/chat/completions",
+            }
+            receipt.write_text(json.dumps(said), encoding="utf-8")
+            return 0, "hello\n", f"receipt: {receipt}\n"
+
+        monkeypatch.setattr(f"{setup}.run_pinned_delegation", answered)
+        done = CliRunner().invoke(
+            models_group,
+            ["add", provider, "--url", url, "--model", MODEL],
+            input=None if provider == "local" else KEY,
+        )
+        assert done.exit_code == 0, done.output
+        stored = (
+            overlay.read_text(encoding="utf-8")
+            if provider == "local"
+            else str(stored_base_url(provider))
+        )
+    assert url in stored
+    assert SENTENCE not in done.output
+    assert set(net.dialled) == {HOME}
+    assert {one["path"] for one in seen} == {"/v1/models"}
 
 
 # --- the run -------------------------------------------------------------------
@@ -613,8 +768,6 @@ async def test_a_hosted_provider_is_saved_and_routed_as_before(
     assert decision.endpoint_url == backend.endpoint_url
     # A catalogue address is no customer's address: nothing is looked up for it.
     assert net.dialled == []
-    with pytest.raises(ValidationError, match="connection identity"):
-        _request(provider=provider, base_url=f"http://{HOME}", connection_id=None)
 
 
 @pytest.mark.parametrize("provider", HOSTED)
@@ -646,9 +799,9 @@ def test_local_provider_stays_refused() -> None:
 async def test_a_saved_server_answers_a_task_until_its_name_points_inside(
     net: Net, ask: Callable[..., Any], tmp_path: Path
 ) -> None:
-    """Save, row, route, request, answer; then the same row with the name moved.
+    """A row with an address in the cloud: route, request, answer; then the name moves.
 
-    The save uses the operator's way in, for the hosted one is closed.
+    No customer can save one. An operator can, and such a row is not cut off here.
     """
     net.point(NAME, [PUBLIC])
     db = SqliteDatabaseAdapter(tmp_path / "rows.sqlite")

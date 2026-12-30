@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 """The one rule for the addresses the cloud may send a customer's work to (OMN-28737).
 
-A customer may name a server of their own. A cloud that asks any address it is given
-can be made to ask its own network, so only a public one counts. The save, the routing
-terminus and the request itself all ask this handler; none holds a copy of the rule.
+A customer's save with an address is refused, so this is the second lock: an address can
+still stand in a row, and a cloud that asks any address can be made to ask its own
+network. The routing terminus and the request both ask this handler; neither holds a copy
+of the rule.
 """
 
 from __future__ import annotations
@@ -77,13 +78,6 @@ class HandlerPublicAddress:
     def is_non_public_url(self, url: str) -> bool:
         """The same for the host of ``url``; no host is not public."""
         return self.is_non_public_host(self._host(url))
-
-    def points_to_public(self, url: str) -> bool:
-        """Whether the host of ``url`` is public and found now."""
-        try:
-            return bool(self.handle(self._host(url)))
-        except (OSError, ValueError):  # not found, no name at all, or not public
-            return False
 
     def _is_public(self, address: IPv4Address | IPv6Address) -> bool:
         if isinstance(address, IPv6Address):

@@ -73,7 +73,7 @@ lab_proof_surface:
     host_classes: [lab]
 # OMN-28737: asked in process, so they are declared here and not in handler_routing.
 in_process_handlers:
-  # The one rule for the addresses the cloud may ask; the save, the routing and the request use it.
+  # The one rule for the addresses the cloud may ask; the routing and the request use it.
   public_address:
     handler:
       module: "omnimarket.nodes.node_inference_credentials.handlers.handler_public_address"

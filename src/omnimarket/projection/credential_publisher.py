@@ -615,7 +615,7 @@ async def register_inference_credential(
         CredentialStoreWriteRejectedError: the store declined the write.
     """
     if request.base_url is not None and not allow_custom_endpoint:
-        await HOSTED_SERVER_SAVE.handle(request.provider, request.base_url)
+        HOSTED_SERVER_SAVE.handle(request.provider)
     plan, detected_model = await _resolve_registration_plan(request, plan_detector)
     model: str | None
     if request.models:

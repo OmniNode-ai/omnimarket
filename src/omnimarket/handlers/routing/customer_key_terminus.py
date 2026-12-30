@@ -80,7 +80,7 @@ from omnimarket.nodes.node_model_setup_effect.connection_storage import (
     read_named_connections,
 )
 from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG, HOUSE_TENANT_UUID
-from omnimarket.protocols.protocol_public_address import ADDRESS_NOT_PUBLIC_MESSAGE
+from omnimarket.protocols.protocol_public_address import SERVER_ADDRESS_REFUSED_MESSAGE
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
 # The customer-facing error code. A stable, machine-readable contract: gateway
@@ -176,7 +176,7 @@ class EnumCustomerKeyRefusalReason(StrEnum):
     # Not actionable by the customer: a routing/overlay misconfiguration.
     LAB_BACKEND_ON_CUSTOMER_PATH = "lab_backend_on_customer_path"
     # OMN-28737: the customer's own server has an address that is not public.
-    # Actionable: use a public address, or the server from onex.
+    # Actionable: use the server from onex.
     ADDRESS_NOT_PUBLIC = "address_not_public"
     # OMN-25506: the customer's registered key was accepted at register time but
     # the provider refused it at run time (HTTP 401 or 403). Actionable: replace
@@ -232,7 +232,7 @@ _REASON_REMEDIATION: Final[Mapping[EnumCustomerKeyRefusalReason, str]] = {
         "tenant. Registering the same key again does not clear this; replace "
         "it with a valid provider key and retry."
     ),
-    EnumCustomerKeyRefusalReason.ADDRESS_NOT_PUBLIC: ADDRESS_NOT_PUBLIC_MESSAGE,
+    EnumCustomerKeyRefusalReason.ADDRESS_NOT_PUBLIC: SERVER_ADDRESS_REFUSED_MESSAGE,
 }
 
 

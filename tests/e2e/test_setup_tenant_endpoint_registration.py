@@ -340,7 +340,7 @@ async def test_hosted_intake_does_not_gain_custom_url_network_access() -> None:
     )
     store = AsyncMock()
     store.set_secret.return_value = True
-    with pytest.raises(ValueError, match="local endpoint registration"):
+    with pytest.raises(ValueError, match="does not take your own server"):
         await register_inference_credential(
             request,
             tenant_id="tenant",

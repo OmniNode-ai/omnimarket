@@ -9,9 +9,9 @@ from typing import NoReturn, Protocol, runtime_checkable
 
 @runtime_checkable
 class ProtocolHostedServerSave(Protocol):
-    """Refuses such a save; the text says which of two reasons."""
+    """Refuses such a save, whatever the address is."""
 
-    async def handle(self, provider: str, base_url: str) -> NoReturn: ...
+    def handle(self, provider: str) -> NoReturn: ...
 
 
 __all__ = ["ProtocolHostedServerSave"]

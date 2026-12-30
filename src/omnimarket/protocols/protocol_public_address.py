@@ -1,24 +1,28 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The one rule for the addresses the cloud may send a customer's work to (OMN-28737)."""
+"""The one rule for the addresses the cloud may send a customer's work to (OMN-28737).
+
+The cloud takes no server address from a customer, so no save asks this rule. It is the
+second lock, for an address that stands in a saved row all the same.
+"""
 
 from __future__ import annotations
 
 from typing import Final, Protocol, runtime_checkable
 
-ADDRESS_NOT_PUBLIC_MESSAGE: Final = (
-    "The cloud cannot reach this address. "
-    "Use a public address, or use this server from onex."
+#: What a customer reads, at the save and in a task.
+SERVER_ADDRESS_REFUSED_MESSAGE: Final = (
+    "The cloud does not take your own server's address. Use this server from onex."
 )
-#: The outcome of a refused save; the web page has its own words for it.
-ADDRESS_NOT_PUBLIC_OUTCOME: Final = "BYOK_ENDPOINT_NOT_PUBLIC"
+#: The outcome of a refused save, any address. The web page knows this word.
+SERVER_ADDRESS_REFUSED_OUTCOME: Final = "BYOK_ENDPOINT_NOT_PUBLIC"
 
 
 class AddressNotPublicError(ValueError):
     """The address is not one the cloud may ask. The text names no address."""
 
     def __init__(self) -> None:
-        super().__init__(ADDRESS_NOT_PUBLIC_MESSAGE)
+        super().__init__(SERVER_ADDRESS_REFUSED_MESSAGE)
 
 
 @runtime_checkable
@@ -45,14 +49,10 @@ class ProtocolPublicAddress(Protocol):
         """The same for the host of ``url``; no host is not public."""
         ...
 
-    def points_to_public(self, url: str) -> bool:
-        """Whether the host of ``url`` is public and found now. Waits for the lookup."""
-        ...
-
 
 __all__ = [
-    "ADDRESS_NOT_PUBLIC_MESSAGE",
-    "ADDRESS_NOT_PUBLIC_OUTCOME",
+    "SERVER_ADDRESS_REFUSED_MESSAGE",
+    "SERVER_ADDRESS_REFUSED_OUTCOME",
     "AddressNotPublicError",
     "ProtocolPublicAddress",
 ]
