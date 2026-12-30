@@ -4,7 +4,7 @@
 
 The node ticket closer's ``GitCloneMergeReader`` answers with one merge per ticket and is
 frozen (OMN-27518), so the per-repository reading the Temporal closer needs lives here and
-reuses its clone, log and process bound.
+reuses its clone and log reads, one read for each listed repository.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ class RepositoryMergeReader(GitCloneMergeReader):
 
     @classmethod
     def run_git(cls, clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
-        """One git read of a clone, in the bound and environment the merge reads use."""
+        """One git read of a clone, in the time limit and environment the merge reads use."""
         return cls._git(clone, *args)
 
     def merges_by_repository(self, ticket_id: str) -> dict[str, tuple[str, str]]:
@@ -33,16 +33,14 @@ class RepositoryMergeReader(GitCloneMergeReader):
         the newest of them first.
 
         ``unread_repositories`` then names every repository not read: one with no
-        clone, one whose log failed and one past the process bound.
+        clone, one whose log failed and one whose read passed its time limit.
         """
         held: list[tuple[int, str, str, Path]] = []
         unread: list[str] = []
-        spawned = 0
         for repository in self._overlay.pr_repositories:
             clone = clone_path(self._home, repository)
             index = None
-            if clone.is_dir() and spawned < self._max_git_processes:
-                spawned += 1
+            if clone.is_dir():
                 try:
                     index = self._index(clone, f"origin/{repository.default_branch}")
                 except subprocess.TimeoutExpired:

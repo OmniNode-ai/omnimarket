@@ -13,11 +13,17 @@ import pytest
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
-from omnimarket.handlers.declared_repositories import PACKAGED_OVERLAY
+from omnimarket.handlers.declared_repositories import (
+    PACKAGED_OVERLAY,
+    load_scope_overlay,
+)
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     EnumRuntimeReceiptKind,
     ModelRuntimeReceipt,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_repository_merges import (
+    RepositoryMergeReader,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
     running_image,
@@ -28,10 +34,14 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_p
     repository_holds,
     with_declared_sources,
 )
+from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    ModelCloseoutRuling,
+)
 from tests.nodes.node_sprint_closer_effect.closeout_seam import (
     DESCRIPTION,
     MERGED_REF,
     TICKET,
+    Dod,
     Linear,
     World,
     assert_done,
@@ -210,18 +220,110 @@ def test_running_proof_every_repo_sets_done_when_each_is_proven(world: World) ->
 
 
 def test_running_proof_every_repo_reader_not_reached_is_unread(tmp_path: Path) -> None:
-    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_repository_merges import (
-        RepositoryMergeReader,
-    )
-
-    for name in ENTRIES:
+    for name in list(ENTRIES)[:2]:
         clone = tmp_path / name
         sha = _commit(clone, f"fix({TICKET}): {name}")
         _git(clone, "update-ref", "refs/remotes/origin/dev", sha)
-    reader = RepositoryMergeReader(tmp_path, _overlay(), max_git_processes=2)
+    reader = RepositoryMergeReader(tmp_path, _overlay())
     found = reader.merges_by_repository(TICKET)
     assert set(found) == set(list(ENTRIES)[:2])
     assert set(reader.unread_repositories) == set(list(ENTRIES)[2:])
+
+
+def _repository_scope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    missing: str | None = None,
+    failed: str | None = None,
+) -> World:
+    """Twenty listed repositories; only the twentieth has the ticket's merge."""
+    world = World(
+        tmp_path, monkeypatch, repository="project-20", running_receipt="lab_pass"
+    )
+    scope = yaml.safe_load(world.scope_path.read_text(encoding="utf-8"))
+    seed = tmp_path / "seed"
+    sha = _commit(seed, "unrelated work")
+    _git(seed, "update-ref", "refs/remotes/origin/dev", sha)
+    entries = []
+    for number in range(1, 20):
+        name = f"project-{number}"
+        branch = "absent" if name == failed else "dev"
+        entries.append(
+            {"name": name, "default_branch": branch, "location": "under_registry"}
+        )
+        if name != missing:
+            clone = world.home / name
+            _git(world.home, "clone", "-q", str(seed), name)
+            _git(clone, "update-ref", "refs/remotes/origin/dev", sha)
+    scope["pr_repositories"] = entries + scope["pr_repositories"]
+    world.scope_path.write_text(yaml.safe_dump(scope), encoding="utf-8")
+    return world
+
+
+def _ruling(world: World) -> ModelCloseoutRuling:
+    dod = Dod(world.sha)
+    sources = world.sources(Linear(), dod=dod)
+    assert sources.closeout is not None
+    assert sources.pr_state is not None
+    return sources.closeout.ask(
+        ticket_id=TICKET,
+        read=sources.linear.read_issue(TICKET).read,
+        criteria=("AC1",),
+        watcher=sources.pr_state(),
+        dod_state=dod.state,
+    )
+
+
+def test_every_listed_repository_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _repository_scope(tmp_path, monkeypatch)
+    reader = RepositoryMergeReader(world.home, load_scope_overlay(world.scope_path))
+    assert reader.merges_by_repository(TICKET) == {
+        world.clone.name: (str(world.clone), world.sha)
+    }
+    assert reader.unread_repositories == ()
+
+
+def test_every_listed_repository_is_read_by_closeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ruling = _ruling(_repository_scope(tmp_path, monkeypatch))
+    assert ruling.may_close, ruling.missing
+
+
+def test_unreadable_repository_still_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing, failed, slow = "project-2", "project-7", "project-11"
+    world = _repository_scope(tmp_path, monkeypatch, missing=missing, failed=failed)
+    overlay = load_scope_overlay(world.scope_path)
+    unread = (missing, failed, slow)
+    successful = []
+    real_git = RepositoryMergeReader._git
+
+    def read(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        if clone.name == slow:
+            raise subprocess.TimeoutExpired(["git", *args], timeout=1)
+        result = real_git(clone, *args)
+        if result.returncode == 0:
+            successful.append(clone.name)
+        return result
+
+    monkeypatch.setattr(RepositoryMergeReader, "_git", staticmethod(read))
+    reader = RepositoryMergeReader(world.home, overlay)
+    found = reader.merges_by_repository(TICKET)
+    assert reader.unread_repositories == unread
+    assert successful == [
+        r.name for r in overlay.pr_repositories if r.name not in unread
+    ]
+    assert found == {world.clone.name: (str(world.clone), world.sha)}
+    ruling = _ruling(world)
+    assert not ruling.may_close
+    assert (
+        f"not read: the merges of {', '.join(unread)} were not read" in ruling.missing
+    )
 
 
 @pytest.mark.parametrize(
