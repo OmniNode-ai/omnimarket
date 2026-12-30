@@ -105,7 +105,7 @@ async def _run(
     trigger: str = "test",
 ) -> ModelSprintCloserRunResult:
     plan = ModelSprintCloserPlan(
-        owner_assignees=(),
+        owner_assignees=(closer_seam.UNASSIGNED_OWNER,),
         actor="test (none)",
         trigger=trigger,
         dry_run=dry_run,
@@ -225,6 +225,7 @@ def _run_by_hand(
     bus = _Bus()
     sources = _sources_over_the_real_publisher(bus, home_root, monkeypatch)
     monkeypatch.setattr(runtime_sprint_closer, "live_sources", lambda _: sources)
+    monkeypatch.setenv("ONEX_SPRINT_OWNER_ASSIGNEES", closer_seam.UNASSIGNED_OWNER)
     code = runtime_sprint_closer.main(
         ["run-once", "--omni-home", str(home_root), *flags]
     )
@@ -353,6 +354,7 @@ async def test_dry_run_sends_nothing_about_the_tickets_either(
     if by_hand:
         monkeypatch.setattr(runtime_sprint_closer, "live_sources", lambda _: sources)
         flags = [] if dry_run else ["--live"]
+        monkeypatch.setenv("ONEX_SPRINT_OWNER_ASSIGNEES", closer_seam.UNASSIGNED_OWNER)
         # The run by hand calls asyncio itself, so it runs on a thread of its own.
         await asyncio.to_thread(
             runtime_sprint_closer.main,

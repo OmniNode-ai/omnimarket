@@ -43,18 +43,23 @@ class HandlerNumbersGrounded:
         Its numbers count as given too. It decides nothing else: whether the
         check runs, and which counts of a list are honest, is read from
         ``grounding_source`` alone, so a file can turn a refusal into a pass and
-        never the reverse. In a file, ``30_000`` is also read as ``30000``.
+        never the reverse. In a file, ``30_000`` is also read as ``30000``, and a
+        comma joins digits only in the thousands form, as in ``31,000``.
         """
         policy = resolve_numeric_grounding_policy()
         joined = tuple(
             re.sub(policy.file_grouped_pattern, lambda m: m[0].replace("_", ""), text)
             for text in files_read
         )
+        thousands_or_comma = rf"({policy.file_thousands_pattern})|,"
         verdict = evaluate_numeric_grounding(
             content=content,
             grounding_source=grounding_source,
             policy=policy,
-            files_read=files_read + joined,
+            files_read=tuple(
+                re.sub(thousands_or_comma, lambda m: m[1] or ", ", text)
+                for text in files_read + joined
+            ),
         )
         if not verdict.evaluated:
             return None, False, ()

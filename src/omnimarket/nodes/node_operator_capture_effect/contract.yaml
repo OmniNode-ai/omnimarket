@@ -35,8 +35,8 @@ runtime_profiles: [effects]
 contract_version:
   major: 0
   minor: 2
-  patch: 0
-node_version: "0.2.0"
+  patch: 1
+node_version: "0.2.1"
 description: "Record each operator prompt from the bus as ledger rows: decisions, asks, ideas, preferences."
 input_model:
   name: "ModelOperatorPromptRecord"
@@ -50,6 +50,12 @@ handler:
   module: "omnimarket.nodes.node_operator_capture_effect.handlers.handler_operator_capture_effect"
   class: "HandlerOperatorCaptureEffect"
   input_model: "omnimarket.models.operator_capture.ModelOperatorPromptRecord"
+# The worker the effect handler runs over the inbox: rows, appends, attempts. Named here so the
+# contract holds it; no handler_routing, so no shared runtime attaches the node.
+inbox_worker:
+  handler:
+    module: "omnimarket.nodes.node_operator_capture_effect.handlers.handler_capture_process"
+    class: "HandlerCaptureProcess"
 descriptor:
   node_archetype: effect
   purity: effectful
