@@ -44,6 +44,8 @@ OPTIONAL_KEYS = {
     "merged_max_age_hours",
     "runtime_merged_max_age_hours",
     "alarm_repeat_minutes",
+    # Unset ends a paused roll on the next UTC day (test_busy_host_pause_omn28116).
+    "max_paused_minutes",
     # Read only by the scheduled roll's gate, which the factory builds with a day record.
     "roll_window",
     "drain_log_since_seconds",
