@@ -18,10 +18,15 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
 from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
     handler_delegation_routing as routing,
 )
+from tests.unit.routing.test_bifrost_overlay_added_backend_validation_omn17099 import (
+    _BIFROST_CONFIG_PATH,
+    _write_overlay,
+)
 
 pytestmark = pytest.mark.unit
 
 _DOCUMENTED = 12345
+_FALLBACK = 23456
 _DECLARED = 4321
 
 
@@ -43,6 +48,8 @@ def _row(**overrides: Any) -> dict[str, Any]:
 def documented(monkeypatch: pytest.MonkeyPatch) -> dict[tuple[str, str], int]:
     """The output limits the model catalogue documents, by provider and model."""
     limits = {("local", "example-model"): _DOCUMENTED}
+    # A wire default must not be able to stand in for the catalogue fallback.
+    monkeypatch.setitem(catalog_config()["output_budget"], "fallback_tokens", _FALLBACK)
     real = model_catalog.catalog_entry
 
     def entry(provider: str, model_id: str, **kwargs: Any) -> Any:
@@ -93,6 +100,7 @@ def test_resolver_still_refuses_a_limit_that_is_not_a_positive_integer(
     ("declared", "expected", "key_env"),
     [
         ({}, _DOCUMENTED, None),
+        ({"model_name": "other-model"}, _FALLBACK, None),
         (
             {"max_tokens": 4321, "api_key_env": " EXAMPLE_KEY "},
             _DECLARED,
@@ -146,5 +154,51 @@ def test_routing_reducer_reads_the_same_limit(
     try:
         loaded = routing._load_bifrost_endpoints()["local-coder"]
         assert (loaded.max_tokens, loaded.api_key_env) == (expected, key_env)
+    finally:
+        routing._load_bifrost_endpoints.cache_clear()
+
+
+@pytest.fixture
+def overlay_limits(
+    documented: dict[tuple[str, str], int],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> dict[str, int]:
+    """Add new IDs so both readers validate the overlay before resolving limits."""
+    overlay = _write_overlay(
+        tmp_path,
+        [
+            _row(backend_id="site-known", secret_ref=None),
+            _row(backend_id="site-other", model_name="other-model", secret_ref=None),
+            _row(backend_id="site-limited", max_tokens=_DECLARED, secret_ref=None),
+            _row(backend_id="site-dark", endpoint_url=None, secret_ref=None),
+        ],
+    )
+    monkeypatch.setenv("BIFROST_CONTRACT_PATH", str(_BIFROST_CONFIG_PATH))
+    monkeypatch.setenv("BIFROST_OVERLAY_PATH", str(overlay))
+    return {
+        "site-known": _DOCUMENTED,
+        "site-other": _FALLBACK,
+        "site-limited": _DECLARED,
+    }
+
+
+def test_resolver_reads_overlay_added_limits(overlay_limits: dict[str, int]) -> None:
+    for backend_id, expected in overlay_limits.items():
+        resolved = resolve_delegation_backend("code_generation", backend_id=backend_id)
+        assert resolved.max_tokens == expected
+    with pytest.raises(RuntimeError, match="site-dark"):
+        resolve_delegation_backend("code_generation", backend_id="site-dark")
+
+
+def test_routing_reducer_reads_overlay_added_limits(
+    overlay_limits: dict[str, int],
+) -> None:
+    routing._load_bifrost_endpoints.cache_clear()
+    try:
+        loaded = routing._load_bifrost_endpoints()
+        for backend_id, expected in overlay_limits.items():
+            assert loaded[backend_id].max_tokens == expected
+        assert "site-dark" not in loaded
     finally:
         routing._load_bifrost_endpoints.cache_clear()
