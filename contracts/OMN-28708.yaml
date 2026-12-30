@@ -36,6 +36,12 @@ context:
       proposed_by: lane=q-rsd-waitceiling-1740r2
       accepted_by: lane=q-rsd-testwaitreader2-1600
       accepted_at: '2026-12-29T21:07:00Z'
+    dod-omn28708-nothing-sent-twice:
+    - label: AC2
+      criterion_hash: "sha256:d3676906b4abd3018a447b758535601a104e6d3a9caf0c2011230c1c22188734"
+      proposed_by: lane=q-rsd-placetaken-0245r2
+      accepted_by: lane=q-rsd-placetakenreader-0600
+      accepted_at: '2026-12-30T09:46:00Z'
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
