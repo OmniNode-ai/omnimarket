@@ -1897,7 +1897,16 @@ class _Run:
 
     # -- closing -------------------------------------------------------------
 
-    def close(self, outcome: EnumRunOutcome, **named: object) -> None:
+    def unanswered_models(self) -> int:
+        """Model calls still out whose usage nobody reported: the total is then a lower bound."""
+        return sum(
+            c.delegation is not None and key != self.answered
+            for key, c in self.pending.items()
+        )
+
+    def close(
+        self, outcome: EnumRunOutcome, *, ends_now: bool = False, **named: object
+    ) -> None:
         if outcome is EnumRunOutcome.TESTS_PASSED:
             source = module_source(self.contract, self.bodies, list(self.specs))
             if _digest(source) != self.typed_artifact:
@@ -1908,12 +1917,17 @@ class _Run:
             EnumRunOutcome.UNSERVED,
             EnumRunOutcome.UNASSIGNED,
         ):
-            # Do not cancel an answer or a test already in flight when spending stops.
-            if self.pending:
+            # Do not cancel an answer or a test already in flight when spending stops,
+            # unless a test has had its whole wait: that ends the run in this step.
+            spent = "the token budget is exhausted"
+            if ends_now:
+                spent = f"{named['error']}; {spent}"
+            elif self.pending:
                 return
             outcome = EnumRunOutcome.UNFINISHED
-            named["error"] = "the token budget is exhausted"
+            named["error"] = spent
         self.outcome = outcome
+        self.calls_without_usage += self.unanswered_models()
         self.pending = {}
         proof: dict[str, object] = {}
         if outcome is EnumRunOutcome.TESTS_PASSED:
@@ -2735,12 +2749,15 @@ class _Run:
             )
         )
 
-    def give_up(self, call: ModelPendingCall, reason: str) -> None:
+    def give_up(
+        self, call: ModelPendingCall, reason: str, *, ends_now: bool = False
+    ) -> None:
         """Close the run over one call, naming every other call it cancels."""
         level, item = call.gate.split(":", 1)
         others = ", ".join(f"{c.gate} {k}" for k, c in sorted(self.pending.items()))
         self.close(
             EnumRunOutcome.UNSERVED,
+            ends_now=ends_now,
             level=EnumGenerationLevel(level),
             item=item,
             function=call.function,
@@ -2756,7 +2773,7 @@ class _Run:
             }
         )
         if call.delegation is not None:
-            self.now = self.at or self.now
+            self.now = max(self.now, self.at or self.now)
             self.send_delegation(call.function, call.delegation.prompt, again)
         elif call.test_run is not None:
             correlation_id = self._next_id()
@@ -2823,7 +2840,7 @@ class _Run:
             whole = self.base.limits.max_test_wait_seconds
             reason = f"no answer from a test runner within {whole} seconds"
             self.verdict_of_none(call, reason)
-            self.give_up(call, reason)
+            self.give_up(call, reason, ends_now=True)
         else:
             self.verdict_of_none(call, _REASKED_TEST)
             self.send_again(call, call.unserved_calls)
@@ -3178,7 +3195,12 @@ class HandlerFunctionGenerationReducer:
         """End a state that cannot be trusted, once: nothing is sent and nothing pending consumed."""
         waiting = ", ".join(sorted(state.pending)) or "none"
         closed = state.model_copy(
-            update={"outcome": EnumRunOutcome.REFUSED, "phase": EnumRunPhase.CLOSED}
+            update={
+                "outcome": EnumRunOutcome.REFUSED,
+                "phase": EnumRunPhase.CLOSED,
+                "calls_without_usage": state.calls_without_usage
+                + _Run(state).unanswered_models(),
+            }
         )
         ended = _end_event(
             closed,

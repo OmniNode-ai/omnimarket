@@ -24,7 +24,9 @@ from omnimarket.models.function_generation import (
     ModelGenerationAnswered,
     ModelGenerationCallSent,
     ModelGenerationCheckDue,
+    ModelGenerationEarlierRunFound,
     ModelGenerationEnded,
+    ModelGenerationReduceInput,
     ModelGenerationRow,
     ModelGenerationRunAdmitted,
     ModelGenerationState,
@@ -39,6 +41,10 @@ from omnimarket.models.function_generation import (
 from omnimarket.models.function_generation.model_messages import ModelPendingCall
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
+    ModelFunctionGenerationRunLimits,
+)
+from omnimarket.nodes.node_function_generation_reducer.handlers.handler_function_generation_reducer import (
+    HandlerFunctionGenerationReducer,
 )
 from tests.nodes.node_function_generation_orchestrator.loop_bus import LoopBus, tick
 from tests.nodes.node_function_generation_reducer.generation_fixtures import (
@@ -932,3 +938,246 @@ def test_ending_call_comes_first_otherwise_retry_by_key(
                     "model request used stale stored time"
                 )
     assert assignments[0] == assignments[1], "call ids depend on row insertion order"
+
+
+SPENT = "the token budget is exhausted"
+
+
+def _rewrite(loop: _Waiting, **update: object) -> None:
+    """Change the stored row between two messages, as a later reading of it would find it."""
+    changed = loop.state.model_copy(update=update)
+    loop.bus.rows[job_key_of(RUN_ID)] = (
+        loop.stored().model_copy(update={"run": changed}).model_dump_json()
+    )
+
+
+def _spend(loop: _Waiting, budget: int = 1) -> None:
+    _rewrite(loop, token_budget=budget, tokens_in=budget)
+
+
+def _whole_spent(others: str) -> tuple[_Waiting, ModelTestRunRequest | None]:
+    """A spent budget, a test about to pass its whole wait, and no or one other call."""
+    if others == "none":
+        loop = _Waiting(whole=31)
+    else:
+        loop, _ = _pair("TM", False, whole=31)
+    _spend(loop)
+    loop.bus.restart()
+    return loop, next(
+        (c.test_run for c in loop.state.pending.values() if c.test_run), None
+    )
+
+
+@pytest.mark.parametrize("later", ["answer", "unrun", "tick"])
+@pytest.mark.parametrize("others", ["none", "one", "several_tests"])
+def test_ending_call_comes_first_with_a_spent_budget(others: str, later: str) -> None:
+    if others == "several_tests":
+        loop = _Waiting(whole=31, imports=False)
+        assert len(loop.state.pending) > 2
+        _spend(loop)
+        loop.bus.restart()
+        test = loop.calls("test")[0]
+    else:
+        loop, found = _whole_spent(others)
+        assert found is not None
+        test = found
+    before = loop.state
+    out = loop.due(31)
+    assert not _commands(out)
+    (end,) = [m for m in out if isinstance(m, ModelGenerationEnded)]
+    assert end.outcome is EnumRunOutcome.UNFINISHED
+    assert "no answer from a test runner within 31 seconds" in end.error
+    assert SPENT in end.error
+    assert loop.state.pending == {}
+    assert loop.state.sent == before.sent, "a new call was numbered at the end"
+    closed = loop.stored()
+    loop.bus.restart()
+    if later == "tick":
+        assert loop.due(600) == []
+    else:
+        result = run_tests(test)
+        if later == "unrun":
+            result = result.model_copy(update={"unrun": "no runner", "results": ()})
+        assert loop.result(result, 32) == []
+    assert loop.stored() == closed
+
+
+def _three_models_and_a_test() -> tuple[_Waiting, list[ModelPendingCall]]:
+    loop = _Waiting(whole=90, imports=False)
+    tasks = loop.models()
+    loop.reply(tasks["line_total"], AT)
+    models = [c for c in loop.state.pending.values() if c.delegation is not None]
+    assert len(models) >= 2
+    assert any(c.test_run is not None for c in loop.state.pending.values())
+    return loop, models
+
+
+@pytest.mark.parametrize("budget", [None, 1000, 10])
+def test_ending_call_comes_first_counts_every_cancelled_model_call(
+    budget: int | None,
+) -> None:
+    loop, models = _three_models_and_a_test()
+    if budget is not None:
+        _rewrite(loop, token_budget=budget)
+    out = _late(loop, models[0], 90)
+    (end,) = [m for m in out if isinstance(m, ModelGenerationEnded)]
+    assert not _commands(out)
+    assert end.outcome is (
+        EnumRunOutcome.UNFINISHED if budget == 10 else EnumRunOutcome.UNSERVED
+    )
+    assert "no answer from a test runner within 90 seconds" in end.error
+    assert (SPENT in end.error) == (budget == 10)
+    unanswered = len(models) - 1
+    assert end.calls_without_usage == unanswered, "the late reply was charged"
+    assert end.tokens_at_least
+    assert (end.tokens_in, end.tokens_out) == (17, 9)
+    assert loop.state.calls_without_usage == unanswered
+    _continued_keeps(loop.state, unanswered)
+
+
+def _continued_keeps(earlier: ModelGenerationState, unanswered: int) -> None:
+    """The next pass of the closed run still says that its total is a lower bound."""
+    next_id = UUID("00000000-0000-4000-9000-000000000001")
+    reducer = HandlerFunctionGenerationReducer()
+    request = request_for(contract_data()).model_copy(
+        update={
+            "correlation_id": next_id,
+            "contract": earlier.contract,
+            "frame_source": earlier.frame_source,
+            "continues_run_id": earlier.run_id,
+        }
+    )
+    started = reducer.handle(
+        ModelGenerationReduceInput(
+            state=None,
+            message=request,
+            limits=ModelFunctionGenerationOverlay.model_validate(
+                earlier.limits.model_dump()
+            ),
+            arrived_at=AT,
+        )
+    )
+    assert started.state is not None
+    ((key, _),) = started.state.pending.items()
+    read = reducer.handle(
+        ModelGenerationReduceInput(
+            state=started.state,
+            message=ModelGenerationEarlierRunFound(
+                correlation_id=UUID(key),
+                run_id=next_id,
+                earlier_run_id=earlier.run_id,
+                run=earlier,
+            ),
+            arrived_at=AT,
+        )
+    )
+    assert read.state is not None
+    assert read.state.calls_without_usage == unanswered
+
+
+def test_ending_call_comes_first_counts_models_an_exhausted_call_cancels() -> None:
+    loop = _Waiting(whole=900, imports=False)
+    loop.models()
+    loop.due(60)
+    calls = len(loop.state.pending)
+    assert calls > 1
+    end = _ended(loop.due(120))
+    assert end.calls_without_usage == 2 * calls, "a cancelled call was not counted"
+    assert end.tokens_at_least
+
+
+def test_ending_call_comes_first_counts_models_a_refused_row_leaves_open() -> None:
+    loop, models = _three_models_and_a_test()
+    held = ModelFunctionGenerationRunLimits.model_validate(
+        {**loop.state.limits.model_dump(), "max_test_wait_seconds": None}
+    )
+    _rewrite(loop, limits=held)
+    out = loop.due(1)
+    (end,) = [m for m in out if isinstance(m, ModelGenerationEnded)]
+    assert end.outcome is EnumRunOutcome.REFUSED
+    assert end.calls_without_usage == len(models)
+    assert end.tokens_at_least
+
+
+@pytest.mark.parametrize("last_round", ["", "M"])
+@pytest.mark.parametrize("test_beside", [True, False])
+def test_absent_runner_uses_no_round_beside_a_retired_model_call(
+    test_beside: bool, last_round: str
+) -> None:
+    loop, _ = _pair("TM", False, whole=300, spent=last_round)
+    calls = loop.state.pending
+    test = next(c.test_run for c in calls.values() if c.test_run)
+    assert test is not None
+    model_key = next(k for k, c in calls.items() if c.delegation)
+    if not test_beside:
+        _rewrite(loop, pending={model_key: calls[model_key]})
+    else:
+        loop.receipt(test, 10)
+    _spend(loop)
+    loop.bus.restart()
+    sent = loop.state.sent
+    out = loop.due(60)
+    assert not _commands(out), "a spent budget asked again"
+    assert model_key not in loop.state.pending
+    assert loop.state.sent == sent
+    assert loop.state.calls_without_usage == 1
+    if not test_beside:
+        (end,) = [m for m in out if isinstance(m, ModelGenerationEnded)]
+        assert end.outcome is EnumRunOutcome.UNFINISHED
+        assert end.error == SPENT
+        assert loop.due(61) == []
+        return
+    assert loop.state.outcome is None
+    loop.bus.restart()
+    answered = loop.reply(test, _at(69))
+    assert any(isinstance(m, ModelGenerationVerdict) and m.passed for m in answered)
+
+
+def test_absent_runner_uses_no_round_and_a_receipt_never_moves_the_first_time() -> None:
+    loop = _Waiting(whole=90, admitted=20)
+    (test,) = loop.calls("test")
+    assert loop.receipt(test, 5) == []
+    held = loop.state.pending[str(test.correlation_id)]
+    assert held.first_asked_at == _at(20), "an earlier stamp moved the whole wait"
+    test = loop.check_retry(test, loop.due(65), 65, 20)
+    assert loop.due(109) == []
+    loop.check_end(loop.due(110), 90)
+
+
+def test_ending_call_comes_first_every_overdue_sibling_of_a_missed_reply() -> None:
+    loop = _Waiting(whole=900, imports=False)
+    before = loop.state
+    keys = sorted(before.pending)
+    assert len(keys) > 2
+    replying = before.pending[keys[-1]]
+    assert replying.test_run is not None
+    requests = _commands(loop.result(run_tests(replying.test_run), 63))
+    wanted = [before.pending[k].test_run for k in keys]
+    assert [m.item for m in requests] == [t.item for t in wanted if t is not None]
+    assert not set(keys).intersection(loop.state.pending)
+
+
+def test_ending_call_comes_first_retry_never_carries_an_older_time() -> None:
+    loop, keys = _pair("TM", False, whole=900)
+    _rewrite(loop, emitted_at=_at(100))
+    requests = _commands(_late(loop, loop.state.pending[keys[1]], 63))
+    (model,) = [m for m in requests if isinstance(m, ModelDelegationRequest)]
+    assert model.emitted_at == _at(100), "the request is older than the stored run"
+    assert loop.state.emitted_at == _at(100)
+
+
+@pytest.mark.parametrize(("when", "ends"), [(60, False), (90, True)])
+def test_ending_call_comes_first_is_never_a_retired_model_call(
+    when: int, ends: bool
+) -> None:
+    loop, keys = _pair("MT", False, spent="M")
+    _spend(loop)
+    out = loop.due(when)
+    assert keys[0] not in loop.state.pending, "the model call was not retired"
+    if ends:
+        (end,) = [m for m in out if isinstance(m, ModelGenerationEnded)]
+        assert end.outcome is EnumRunOutcome.UNFINISHED
+        assert loop.state.pending == {}
+    else:
+        (again,) = _commands(out)
+        assert isinstance(again, ModelTestRunRequest), "the silent test was left out"
