@@ -349,7 +349,7 @@
     "place": "cloud",
     "address": "custom address",
     "task_type": "document",
-    "model": "openai/gpt-oss-120b",
+    "model": "nvidia/nemotron-3-super-120b-a12b",
     "fields": {
      "max_tokens": 4096,
      "temperature": 0.5,
@@ -364,7 +364,7 @@
     "place": "computer",
     "address": "custom address",
     "task_type": "document",
-    "model": "openai/gpt-oss-120b",
+    "model": "nvidia/nemotron-3-super-120b-a12b",
     "fields": {
      "max_tokens": 65536,
      "temperature": 0.3,
@@ -507,7 +507,7 @@
     "place": "cloud",
     "address": "custom address",
     "task_type": "reasoning",
-    "model": "openai/gpt-oss-120b",
+    "model": "nvidia/nemotron-3-super-120b-a12b",
     "fields": {
      "max_tokens": 4096,
      "temperature": 0.3,
@@ -522,7 +522,7 @@
     "place": "computer",
     "address": "custom address",
     "task_type": "reasoning",
-    "model": "openai/gpt-oss-120b",
+    "model": "nvidia/nemotron-3-super-120b-a12b",
     "fields": {
      "max_tokens": 65536,
      "temperature": 0.3,
