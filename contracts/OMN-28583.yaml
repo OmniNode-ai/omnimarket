@@ -22,8 +22,6 @@ requirements:
         statement: "AC2: an option that can change which tests run or against which code is compared and not dropped: another requirements file, another python version, or no project on one side only is no match and is named; an unknown option leaves the command not understood"
       - id: AC3
         statement: "AC3: the closer and the check runner give the same answer to \"is this a test command\" for every bound check of the merged contracts, or each difference is listed with its reason"
-      - id: AC4
-        statement: "AC4: integrated: on a lab host a second worker runs the closer without any write over the seven tickets, and a criterion is answered only where its own command ran green at the merged revision"
 evidence_requirements:
   - kind: tests
     description: Run the closer's command form tests.

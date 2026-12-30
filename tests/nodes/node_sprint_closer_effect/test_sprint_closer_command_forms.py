@@ -328,6 +328,30 @@ def test_options_are_compared_and_the_ticket_says_which(tmp_path: Path) -> None:
     assert "transition" not in tracker.writes
 
 
+def test_options_are_compared_and_a_failed_run_is_not_named(tmp_path: Path) -> None:
+    state = passing(_with("--all-extras"))
+    state["checks"][0]["status"] = "failed"
+    tracker = Linear(one_criterion(_PLAIN))
+    outcome = run_closer(tracker, state, tmp_path)
+    named = [m for m in outcome.missing if m.startswith("AC1 is open:")]
+    assert len(named) == 1, outcome.missing
+    assert "other options" not in named[0]
+    assert "transition" not in tracker.writes
+
+
+def test_options_are_compared_and_another_tests_run_is_not_named(
+    tmp_path: Path,
+) -> None:
+    tracker = Linear(one_criterion(_PLAIN))
+    outcome = run_closer(
+        tracker, passing("uv run --all-extras pytest tests/test_other.py -q"), tmp_path
+    )
+    named = [m for m in outcome.missing if m.startswith("AC1 is open:")]
+    assert len(named) == 1, outcome.missing
+    assert "other options" not in named[0]
+    assert "transition" not in tracker.writes
+
+
 # Why the check runner counts a bound check as a test run and the closer does not. Each is deliberate: the closer
 # answers a criterion with a run, so it reads only a command whose exit status is that of pytest.
 _PIPED = "the exit status is that of a pipeline, not of the test run"
