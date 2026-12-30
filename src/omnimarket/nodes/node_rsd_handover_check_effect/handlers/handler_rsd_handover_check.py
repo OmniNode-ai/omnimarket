@@ -739,6 +739,35 @@ def new_findings(head: str, base: str, folders: Sequence[str]) -> tuple[str, ...
     return tuple(new)
 
 
+def ordinary_command(command: str) -> str:
+    """The command without the closed form's first two words, else the command itself.
+
+    A command of the closed form is one whose first word is exactly ``env`` and that is made of these
+    parts, in this order: ``env PYTHONDONTWRITEBYTECODE=1 uv run``; then nothing or ``--frozen``; then
+    ``pytest`` or ``python -m pytest``; then at least one word. Exactly one space stands between two
+    words. Nothing stands before the first word or after the last one, not even a space or a line
+    break. Each word behind ``pytest`` holds only ASCII letters, digits and the signs
+    ``_ . / : , = @ + -``.
+
+    For a command of the closed form the answer is the command without its first two words,
+    ``env PYTHONDONTWRITEBYTECODE=1`` and the one space behind them: everything from ``uv`` on stays
+    character for character, ``uv run`` and ``--frozen`` included.
+
+    For every other command the answer is the command itself, unchanged, character for character:
+    nothing is stripped, re-quoted, re-spaced or shortened. That holds for every command whose first
+    word is not exactly ``env``, and for every other command whose first word is: another variable, a
+    second variable, another value, an ``env`` option, quoted words, shell signs, patterns, a line
+    break, any other ``uv run`` flag, any other interpreter or program, and no word behind ``pytest``.
+
+    The function reads the command's text only: it runs nothing, reads no environment, refuses
+    nothing and raises nothing for any text.
+    """
+    pattern = r"env PYTHONDONTWRITEBYTECODE=1 uv run(?: --frozen)? (?:pytest|python -m pytest) [A-Za-z0-9_./:,=@+\-]+(?: [A-Za-z0-9_./:,=@+\-]+)*"
+    if re.fullmatch(pattern, command):
+        return command[len("env PYTHONDONTWRITEBYTECODE=1 ") :]
+    return command
+
+
 class _SelectedFileParts(ChangeParts):
     """The merge base control, over only the files the head run selected from."""
 
@@ -1297,7 +1326,8 @@ class HandlerRsdHandoverCheck:
             )
             passed = _PassedParts(runner, base, settings, notes)
             try:
-                parts.prepare()
+                if parts.checks.hooks:
+                    _ = parts.staged_tree
                 self._run_parts(
                     self._parts(
                         request,
@@ -1392,7 +1422,7 @@ class HandlerRsdHandoverCheck:
         found += [
             (
                 f"evidence {item} {value}",
-                partial(parts.evidence, item, value),
+                partial(parts.evidence, item, ordinary_command(value)),
                 (item, value),
             )
             for item, value in parts.evidence_tests(contract, before)

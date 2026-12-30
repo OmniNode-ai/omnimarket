@@ -60,6 +60,10 @@ dependencies:
     dependency_type: internal
     description: "the run's end answer: completed, degraded or failed, from the listed, errored and unreached tickets."
     required: true
+  - name: omnimarket.nodes.node_image_labels_read_effect
+    dependency_type: internal
+    description: "the labels behind a running image's digest, asked through ProtocolImageLabels; composed by live_sources."
+    required: true
   - name: temporalio
     dependency_type: library
     description: "the workflow, the activities, the worker, the schedule and the seen-running start."
@@ -86,6 +90,25 @@ handler_routing:
       handler:
         name: HandlerRequirementReport
         module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_requirement_report
+    # OMN-26906: what the expected workloads serve, the verdict on it, and a ticket's holds with that verdict first.
+    - operation: running_build_read
+      handler:
+        name: HandlerRunningBuildRead
+        module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read
+      input_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build.ModelRunningBuildReadRequest
+      output_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build.ModelRunningBuildObservation
+    - operation: running_build_decision
+      handler:
+        name: HandlerRunningBuildDecision
+        module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_decision
+      input_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build.ModelRunningBuildDecisionRequest
+      output_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build.ModelRunningBuildVerdict
+    - operation: running_build_holds
+      handler:
+        name: HandlerRunningBuildHolds
+        module: omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_decision
+      input_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build_holds.ModelRunningBuildHoldsRequest
+      output_model: omnimarket.nodes.node_sprint_closer_effect.models.model_running_build_holds.ModelRunningBuildHolds
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -173,14 +196,13 @@ sprint_closer:
     omnibase_core: {running_receipt: lock_pin}
     omnibase_spi: {running_receipt: lock_pin}
     omniclaude: {running_receipt: installed_plugin, plugin_id: onex@omninode-tools}
-  # The runtime whose ready pods name the running image; its labels record what runs (OMN-28339).
+  # The workloads whose serving pods name the running images; their labels record what runs (OMN-28339).
   running_image:
-    deployment: omninode-runtime
     timeout_seconds: 30
-    # Where the running image is read (OMN-26906): the namespace, the cluster command and the expected workloads are the
-    # store's sprint_closer_running_image record; the registry address is the store value named by
-    # node_lab_rollout_scheduled_effect settings_store.registry_url, held in the folder below. The record's values must
-    # not be stored before the change that uses the expected workloads is merged.
+    # Where the running images are read (OMN-26906): the namespace, the cluster command and the expected workloads are
+    # the store's sprint_closer_running_image record; the registry address is the store value named by
+    # node_lab_rollout_scheduled_effect settings_store.registry_url, held in the folder below. A merge counts as running
+    # only when every expected workload serves an image that contains it.
     registry_setting_folder: /shared/env
 # The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
 env_dependencies:

@@ -934,3 +934,28 @@ def test_handover_declared_folder_shards_keep_folders_whole_and_balance_seconds(
     assert second == ("t/b/one.py", "t/b/two.py", "t/one.py")
     assert folder_shards(["t/b.py", "t/a.py"], {}) == (("t/a.py", "t/b.py"), ())
     assert folder_shards([], {}) == ((), ())
+
+
+def test_handover_declared_folder_shards_are_balanced_by_recorded_seconds(
+    tmp_path: Path,
+) -> None:
+    # By name the folders would pair a with c; by recorded seconds c stands alone.
+    always = ["tests/a/test_a.py", "tests/b/test_b.py", "tests/c/test_c.py"]
+    adjacency = ADJACENCY.replace(
+        "  - tests/gates/", "  - tests/a/\n  - tests/b/\n  - tests/c/"
+    )
+    seconds = dict(zip(always, (1.0, 2.0, 40.0), strict=True))
+    root = _repo(
+        tmp_path,
+        contract=_contract(),
+        base_files={
+            "scripts/ci/test_selection_adjacency.yaml": adjacency,
+            "config/test_file_durations.json": json.dumps(seconds),
+            **dict.fromkeys(always, PASSES),
+        },
+    )
+
+    result = _check(root)
+
+    assert "tests of every change, 1 (1): 0 red" in _ran(result), result
+    assert "tests of every change, 2 (3): 0 red" in _ran(result), result

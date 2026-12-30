@@ -76,6 +76,14 @@ broker_acl_grants:
 # the refresh keeps (keys from the document's root joined by "/"); ``document_model`` is the model the whole document
 # must satisfy with the value set. A declared setting holds no secret: its values ride in the audit row.
 settable_settings:
+  # OMN-28609: the lander's one-target window. No record means the lander writes as it does without the setting.
+  - overlay_id: landing_window
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.pr_landing_window.model_pr_landing_window_setting:ModelPrLandingWindowSetting"
+    first_document: {}
+    whole_document: true
   # OMN-28247: the hosts the capture silence watch expects, each a canonical name with its aliases. The list lives only in
   # the store; the watch ends its run failed without it.
   - overlay_id: capture_expected_hosts
@@ -1491,6 +1499,13 @@ settable_settings:
     document_model: "omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer_running_image:ModelSprintCloserRunningImage"
     first_document: {}
     whole_document: true
+  # OMN-26906: how long the image labels read waits for one registry answer. No file holds a value.
+  - overlay_id: node_image_labels_read_effect
+    loader_asserted: false
+    key: registry_call_timeout_seconds
+    path: registry_call_timeout_seconds
+    document_model: "omnimarket.models.image_labels.model_image_labels:ModelImageLabelsReadSettings"
+    first_document: {}
   # OMN-28340: the operating limits of the sprint closer and of the local Done gate. The set value replaces the record
   # whole and the models need all their keys. A closer run, and a local Done gate run, stops while its record is unread.
   - overlay_id: sprint_closer_limits

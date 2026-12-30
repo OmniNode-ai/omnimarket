@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from omnimarket.models.model_lab_line_rule import load_lab_line_rule
 from omnimarket.nodes.node_landing_proof_gate_compute.models.model_proof_gate import (
     ModelProofGatePolicy,
 )
@@ -17,4 +16,4 @@ POLICY_FILE = Path(__file__).resolve().parent.parent / "policy.json"
 
 def load_policy(path: Path | None = None) -> ModelProofGatePolicy:
     data = json.loads((path or POLICY_FILE).read_text())
-    return ModelProofGatePolicy(**data, lab_rule=load_lab_line_rule())
+    return ModelProofGatePolicy(**data)

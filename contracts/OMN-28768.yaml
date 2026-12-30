@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28768
+title: "The hand-over check reads a test command that starts with env PYTHONDONTWRITEBYTECODE=1"
+summary: >-
+  The hand-over check repeats a test command of the closed form that begins with env PYTHONDONTWRITEBYTECODE=1 as the
+  command without that beginning, and sets the variable at the evidence run at the head and at its control. Every other
+  command is read as before. AC4 stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28768-closed-form
+    statement: The hand-over check can repeat a test command that sets one variable in front.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a test command of the closed form (env PYTHONDONTWRITEBYTECODE=1 uv run, then nothing or --frozen, then pytest or python -m pytest, then plain words only) is read as the same test run as the command without its beginning, for every such command of the repository's own contracts, and both the run at the head and its control get that variable"
+      - id: AC2
+        statement: "AC2: every other start stays unread (another variable, a second one, another value, an unset switch, quoted words, shell signs, an environment flag, no word behind pytest); with a passing head and no control declared impossible the verdict is CANNOT-CHECK as before"
+      - id: AC3
+        statement: "AC3: every test command of the repository's contracts that is read today gets the same answer as before"
+evidence_requirements:
+  - kind: tests
+    description: Run the node tests of the hand-over check.
+    command: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+context:
+  ac_binding_provenance:
+    dod-omn28768-same-run:
+      - label: AC1
+        criterion_hash: "17ef96ddcb1c2de127a2ad0d0185194fd35ea8d0836745c1a1232d62259157fa"
+        proposed_by: "lane=q-rsd-prefixbuild2-0900"
+        accepted_by: "lane=q-rsd-prefixoutread-1030r2"
+        accepted_at: "2026-12-30T11:41:59Z"
+    dod-omn28768-other-start:
+      - label: AC2
+        criterion_hash: "19363715307365f625fee6003a0d962f8d53811ccee35a5bbd41d82a406ff70d"
+        proposed_by: "lane=q-rsd-prefixbuild2-0900"
+        accepted_by: "lane=q-rsd-prefixoutread-1030r2"
+        accepted_at: "2026-12-30T11:41:59Z"
+    dod-omn28768-todays-readings:
+      - label: AC3
+        criterion_hash: "a70879a27d44e3bf32847174eb5a8a5e45bda4c167f13a602249969778584d1b"
+        proposed_by: "lane=q-rsd-prefixbuild2-0900"
+        accepted_by: "lane=q-rsd-prefixoutread-1030r2"
+        accepted_at: "2026-12-30T11:41:59Z"
+dod_evidence:
+  - id: dod-omn28768-same-run
+    description: A command of the closed form runs as the command without its beginning, with the variable at the head and at the control.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q -k env_start_is_the_same_run
+        cwd: .
+  - id: dod-omn28768-other-start
+    description: Every other start stays unread.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q -k other_start_stays_unread
+        cwd: .
+  - id: dod-omn28768-todays-readings
+    description: Every command read today gets the same answer.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q -k todays_readings_unchanged
+        cwd: .
+  - id: dod-omn28768-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      function that reads the closed form.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_rsd_handover_check_effect/handlers/handler_rsd_handover_check.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def ordinary_command(' > /dev/null"
+        cwd: .
+  - id: dod-omn28768-integration-proof
+    description: Run the node tests of the hand-over check at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28768 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect -q'
+        cwd: .

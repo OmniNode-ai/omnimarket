@@ -1134,3 +1134,46 @@ def test_handover_uncompleted_read_of_other_jobs_claims_is_said_beside_an_extra_
     assert _also(result) == [
         "also delivers AC7, not given to this job; the CLAIMs of other jobs were not read"
     ], result.notes
+
+
+def test_handover_uncompleted_read_of_other_jobs_claims_still_names_the_holder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The ticket's other rows are far over one answer; its CLAIMs alone are not.
+    stored = _Stored(
+        [
+            _claim("AC1", stored=True),
+            _claim("AC7", stored=True, lane="job-beta", req="peer"),
+            *_peer_rows(400),
+        ]
+    )
+
+    result = _run(
+        tmp_path, monkeypatch, stored, contract=_contract(delivers='["AC1", "AC7"]')
+    )
+
+    assert _also(result) == [
+        "also delivers AC7, not given to this job; AC7 is on the CLAIM of job-beta"
+    ], result.notes
+
+
+def test_handover_uncompleted_read_of_other_jobs_claims_refused_is_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = "word " * 800
+    peers = [
+        _claim("AC7", stored=True, lane=f"job-{n}", req=f"peer-{n}") + " " + text
+        for n in range(400)
+    ]
+
+    result = _run(
+        tmp_path,
+        monkeypatch,
+        _Stored([_claim("AC1", stored=True), *peers]),
+        contract=_contract(delivers='["AC1", "AC7"]'),
+    )
+
+    assert result.line == "RSD-HANDOVER READY owed=0", result
+    assert _also(result) == [
+        "also delivers AC7, not given to this job; the CLAIMs of other jobs were not read"
+    ], result.notes

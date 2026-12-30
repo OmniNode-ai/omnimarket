@@ -1,0 +1,88 @@
+schema_version: 1.0.0
+ticket_id: OMN-28603
+title: The GitHub gateway returns the original commits of a merged pull request with proof that none is missing
+summary: The merged_pr read takes include_commits and returns the original commits with full messages only when the list is
+  proven whole; otherwise it names why and returns no commit. A read that does not ask is unchanged. AC4, the read through
+  the deployed gateway on a lab host, stays open.
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: []
+delivers:
+- AC1
+- AC2
+- AC3
+requirements:
+- id: req-omn28603-commit-list-proven-whole
+  statement: A merged pull request's commit list is complete only when nothing can be missing.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: asked for it, the gateway''s read of a merged pull request returns the full ids and messages of all its
+      original commits with the expected and the read number, and says complete only when repository, number, merged state,
+      head and merge id are the same before and after paging, every id is there once, the numbers are equal and the last id
+      is the head -- falsifier: `uv run pytest tests/nodes/node_github_repo_gateway_effect -q -k commit_list_is_proven_whole`
+      fails at the merge base'
+  - id: AC2
+    statement: 'AC2: a lost middle page, a page delivered twice, a head that moved while reading, a missing number, a missing
+      message and a list at the cap each end as unknown with their own reason and without a single author -- falsifier: `uv
+      run pytest tests/nodes/node_github_repo_gateway_effect -q -k incomplete_commit_list_is_unknown` fails at the merge base'
+- id: req-omn28603-plain-read-unchanged
+  statement: A caller that does not ask pays nothing and sees no change.
+  acceptance:
+  - id: AC3
+    statement: 'AC3: a caller that does not ask for the commits gets the same answer as before and costs no further request
+      -- falsifier: `uv run pytest tests/nodes/node_github_repo_gateway_effect -q -k plain_merged_read_is_unchanged` fails
+      when every read fetches the commits'
+evidence_requirements:
+- kind: tests
+  description: The read function runs over a strict ordered replay of GitHub's documented REST answers; no live call.
+  command: uv run pytest tests/nodes/node_github_repo_gateway_effect -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn28603-ac1
+  description: AC1 commit lists of 1, 3, 205 and 249 commits come back complete with every id and full message.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_github_repo_gateway_effect -q --no-cov -k commit_list_is_proven_whole
+    cwd: .
+- id: dod-omn28603-ac2
+  description: AC2 each broken listing ends unknown with its own reason and carries no commit.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_github_repo_gateway_effect -q --no-cov -k incomplete_commit_list_is_unknown
+    cwd: .
+- id: dod-omn28603-ac3
+  description: AC3 a read that does not ask sends one request and returns the same fields as before.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_github_repo_gateway_effect -q --no-cov -k plain_merged_read_is_unchanged
+    cwd: .
+- id: dod-omn28603-deploy-head-content
+  description: >-
+    Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+    include_commits request field and the commit list reader. The live gateway read is AC4 and stays open.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_github_repo_gateway_effect/handlers/handler_merged_pr_read.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -c -e '^def _read_pr_commit_list' -e '    if not request.include_commits:' | grep -x 2"
+- id: dod-omn28603-integration-proof
+  description: Run the commit list tests at the pushed revision on a lab worker. It binds no criterion; the read through the
+    deployed gateway is AC4 and stays open.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'uv run onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane
+      dod-integration-proof-28603 --kind test -- uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect -q --no-cov'
+    cwd: .

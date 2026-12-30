@@ -17,6 +17,14 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import SecretStr
 
+from omnimarket.nodes.node_claude_pool_limit_recheck_compute.handlers.handler_limit_recheck import (
+    HandlerLimitRecheck,
+)
+from omnimarket.nodes.node_claude_pool_limit_recheck_compute.models import (
+    ModelLimitRecheckPolicy,
+    ModelLimitRecheckRequest,
+    ModelLimitRecheckResult,
+)
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_limit_probe import (
     PROBE_MODULE,
     HeadlessLimitProbe,
@@ -68,14 +76,18 @@ class Runner:
 
 
 def probe(
-    runner: Runner, *, stored: bool = True, markers: Sequence[str] = ()
+    runner: Runner,
+    *,
+    stored: bool = True,
+    markers: Sequence[str] = (),
+    at: datetime = NOW,
 ) -> HeadlessLimitProbe:
     return HeadlessLimitProbe(
         secret=lambda _label: SecretStr(TOKEN) if stored else None,
         settings=SETTINGS,
         lane_overlay_yaml=lambda: "dependencies: []\n",
         run=runner,
-        now=lambda: NOW,
+        now=lambda: at,
         python="python-under-test",
         challenge_markers=markers,
     )
@@ -179,6 +191,60 @@ def test_the_token_is_redacted_from_a_receipt_before_it_is_read() -> None:
 )
 def test_parse_reset(text: str, expected: datetime | None) -> None:
     assert parse_reset(text, SETTINGS, NOW) == expected
+
+
+@pytest.mark.parametrize(
+    ("now", "stated", "expected"),
+    [
+        ("2026-12-30T17:00", "Jan 1, 4am", "2027-01-01T04:00:07"),
+        ("2026-12-31T23:30", "Jan 1, 4am", "2027-01-01T04:00:07"),
+        ("2026-12-31T23:30", "Dec 31, 11pm", "2026-12-31T23:00:07"),
+        ("2027-01-01T00:30", "Dec 31, 11pm", "2026-12-31T23:00:07"),
+        ("2027-01-01T17:00", "Dec 31, 4am", "2026-12-31T04:00:07"),
+        ("2027-01-01T17:00", "Jan 3, 4am", "2027-01-03T04:00:07"),
+        ("2027-12-31T23:30", "Feb 29, 11am", "2028-02-29T11:00:07"),
+        ("2028-03-05T12:00", "Feb 29, 11am", "2028-02-29T11:00:07"),
+    ],
+)
+def test_parse_reset_takes_the_year_nearest_the_clock(
+    now: str, stated: str, expected: str
+) -> None:
+    at = datetime.fromisoformat(now).replace(tzinfo=UTC)
+    assert parse_reset(f"resets {stated}", SETTINGS, at) == (
+        datetime.fromisoformat(expected).replace(tzinfo=UTC)
+    )
+
+
+def recheck(at: datetime, stated: str, until: datetime) -> ModelLimitRecheckResult:
+    """What the pool does to a limited mark when the probe at ``at`` is told ``stated``."""
+    text = f"You've hit your weekly limit · resets {stated} (UTC)"
+    answer = probe(Runner(receipt(text, code=1)), at=at).probe("onexbot")
+    return HandlerLimitRecheck().handle(
+        ModelLimitRecheckRequest(
+            label="onexbot",
+            fingerprint="4d2430e0",
+            until=until,
+            now=at,
+            policy=ModelLimitRecheckPolicy(interval_seconds=3600),
+            probe=answer,
+        )
+    )
+
+
+def test_year_nearest_december_date_read_on_1_january_leaves_the_mark() -> None:
+    at = datetime(2027, 1, 1, 17, 0, tzinfo=UTC)
+    got = recheck(at, "Dec 31, 4am", datetime(2027, 1, 2, 17, 0, tzinfo=UTC))
+    assert got.action == "keep"
+    assert got.command is not None
+    assert got.command.new_until is None
+
+
+def test_year_nearest_january_date_read_on_31_december_holds_until_it() -> None:
+    at = datetime(2026, 12, 31, 23, 30, tzinfo=UTC)
+    got = recheck(at, "Jan 3, 4am", datetime(2027, 1, 1, 0, 0, tzinfo=UTC))
+    assert got.action == "replace"
+    assert got.command is not None
+    assert got.command.new_until == datetime(2027, 1, 3, 4, 0, 7, tzinfo=UTC)
 
 
 def test_control_a_hung_probe_process_is_an_error_not_a_hang(
