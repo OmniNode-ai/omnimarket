@@ -1,0 +1,810 @@
+{
+ "bounds": {
+  "dups": true
+ },
+ "count_with_the_reducer_that_wrote_this_file": {
+  "executions": 1,
+  "most_approvals_of_one_grant": 1,
+  "most_executions_of_one_revision_and_attempt": 1
+ },
+ "faults_with_the_reducer_that_wrote_this_file": [],
+ "faulty_reducer_shows": "an approval that does not change the line",
+ "history_found": [
+  [
+   "lease",
+   0
+  ],
+  [
+   "mark",
+   0
+  ],
+  [
+   "send",
+   0
+  ],
+  [
+   "duplicate",
+   0
+  ],
+  [
+   "consume",
+   0
+  ],
+  [
+   "consume",
+   1
+  ]
+ ],
+ "history_whole": [
+  [
+   "lease",
+   0
+  ],
+  [
+   "mark",
+   0
+  ],
+  [
+   "send",
+   0
+  ],
+  [
+   "duplicate",
+   0
+  ],
+  [
+   "consume",
+   0
+  ],
+  [
+   "consume",
+   1
+  ],
+  [
+   "lapse",
+   0
+  ],
+  [
+   "revoke",
+   1
+  ],
+  [
+   "lease",
+   1
+  ],
+  [
+   "release",
+   1
+  ],
+  [
+   "mark",
+   1
+  ],
+  [
+   "send",
+   1
+  ],
+  [
+   "consume",
+   2
+  ],
+  [
+   "reply",
+   2
+  ],
+  [
+   "claim",
+   2
+  ],
+  [
+   "take_slot",
+   2
+  ],
+  [
+   "exec",
+   2
+  ],
+  [
+   "seen",
+   2
+  ],
+  [
+   "report_seen",
+   2
+  ],
+  [
+   "end",
+   2
+  ],
+  [
+   "receipt_ok",
+   2
+  ],
+  [
+   "settle",
+   5
+  ]
+ ],
+ "line_at_the_end": "done",
+ "right_count": {
+  "most_approvals_of_one_grant": 1,
+  "most_executions_of_one_revision_and_attempt": 1
+ },
+ "steps": [
+  {
+   "answer": "applied",
+   "command": {
+    "event": {
+     "assignment_digest": null,
+     "at": "2030-01-01T00:00:00Z",
+     "cause": null,
+     "grant_id": null,
+     "holder": "p1",
+     "kind": "lease_asked",
+     "lease": "ended",
+     "lease_number": null,
+     "no_process": null,
+     "outcome": null,
+     "provenance": null,
+     "read_revision": null,
+     "read_send_number": null,
+     "run": null,
+     "slot": "free",
+     "source_number": null,
+     "text": null,
+     "verdict": null
+    },
+    "row": {
+     "accepted": {
+      "digest": "a",
+      "number": 1
+     },
+     "assignment": null,
+     "attempt": 1,
+     "attempts_allowed": 1,
+     "consumed": false,
+     "hold": null,
+     "holder": null,
+     "lease_number": 0,
+     "line_key": "synthetic-line-1",
+     "pending": null,
+     "phase": "open",
+     "send_number": 0,
+     "start_seen": null
+    },
+    "row_version": "version-as-read"
+   },
+   "step": "lease",
+   "topic": "onex.cmd.omnimarket.placer-row-decision-requested.v1",
+   "which": 0
+  },
+  {
+   "answer": "applied",
+   "command": {
+    "event": {
+     "assignment_digest": "d1",
+     "at": "2030-01-01T00:00:00Z",
+     "cause": null,
+     "grant_id": "g1",
+     "holder": "p1",
+     "kind": "marked",
+     "lease": null,
+     "lease_number": 1,
+     "no_process": null,
+     "outcome": null,
+     "provenance": null,
+     "read_revision": null,
+     "read_send_number": null,
+     "run": null,
+     "slot": null,
+     "source_number": null,
+     "text": null,
+     "verdict": null
+    },
+    "row": {
+     "accepted": {
+      "digest": "a",
+      "number": 1
+     },
+     "assignment": null,
+     "attempt": 1,
+     "attempts_allowed": 1,
+     "consumed": false,
+     "hold": null,
+     "holder": "p1",
+     "lease_number": 1,
+     "line_key": "synthetic-line-1",
+     "pending": null,
+     "phase": "leased",
+     "send_number": 0,
+     "start_seen": null
+    },
+    "row_version": "version-as-read"
+   },
+   "step": "mark",
+   "topic": "onex.cmd.omnimarket.placer-row-decision-requested.v1",
+   "which": 0
+  },
+  {
+   "step": "send",
+   "which": 0
+  },
+  {
+   "step": "duplicate",
+   "which": 0
+  },
+  {
+   "answer": "applied",
+   "command": {
+    "event": {
+     "assignment_digest": null,
+     "at": "2030-01-01T00:00:00Z",
+     "cause": null,
+     "grant_id": null,
+     "holder": "p1",
+     "kind": "consume_asked",
+     "lease": "live",
+     "lease_number": null,
+     "no_process": null,
+     "outcome": null,
+     "provenance": null,
+     "read_revision": null,
+     "read_send_number": null,
+     "run": {
+      "assignment_digest": "d1",
+      "attempt": 1,
+      "grant_id": "g1",
+      "lease_number": 1,
+      "line_key": "synthetic-line-1",
+      "revision": 1,
+      "send_number": 1,
+      "text_digest": "a"
+     },
+     "slot": null,
+     "source_number": null,
+     "text": null,
+     "verdict": null
+    },
+    "row": {
+     "accepted": {
+      "digest": "a",
+      "number": 1
+     },
+     "assignment": {
+      "assignment_digest": "d1",
+      "attempt": 1,
+      "grant_id": "g1",
+      "lease_number": 1,
+      "revision": 1,
+      "send_number": 1,
+      "text_digest": "a"
+     },
+     "attempt": 1,
+     "attempts_allowed": 1,
+     "consumed": false,
+     "hold": null,
+     "holder": "p1",
+     "lease_number": 1,
+     "line_key": "synthetic-line-1",
+     "pending": null,
+     "phase": "leased",
+     "send_number": 1,
+     "start_seen": null
+    },
+    "row_version": "version-as-read"
+   },
+   "step": "consume",
+   "topic": "onex.cmd.omnimarket.placer-row-decision-requested.v1",
+   "which": 0
+  },
+  {
+   "answer": "already_consumed",
+   "command": {
+    "event": {
+     "assignment_digest": null,
+     "at": "2030-01-01T00:00:00Z",
+     "cause": null,
+     "grant_id": null,
+     "holder": "p1",
+     "kind": "consume_asked",
+     "lease": "live",
+     "lease_number": null,
+     "no_process": null,
+     "outcome": null,
+     "provenance": null,
+     "read_revision": null,
+     "read_send_number": null,
+     "run": {
+      "assignment_digest": "d1",
+      "attempt": 1,
+      "grant_id": "g1",
+      "lease_number": 1,
+      "line_key": "synthetic-line-1",
+      "revision": 1,
+      "send_number": 1,
+      "text_digest": "a"
+     },
+     "slot": null,
+     "source_number": null,
+     "text": null,
+     "verdict": null
+    },
+    "row": {
+     "accepted": {
+      "digest": "a",
+      "number": 1
+     },
+     "assignment": {
+      "assignment_digest": "d1",
+      "attempt": 1,
+      "grant_id": "g1",
+      "lease_number": 1,
+      "revision": 1,
+      "send_number": 1,
+      "text_digest": "a"
+     },
+     "attempt": 1,
+     "attempts_allowed": 1,
+     "consumed": true,
+     "hold": null,
+     "holder": "p1",
+     "lease_number": 1,
+     "line_key": "synthetic-line-1",
+     "pending": null,
+     "phase": "leased",
+     "send_number": 1,
+     "start_seen": null
+    },
+    "row_version": "version-as-read"
+   },
+   "step": "consume",
+   "topic": "onex.cmd.omnimarket.placer-row-decision-requested.v1",
+   "which": 1
+  },
+  {
+   "step": "lapse",
+   "which": 0
+  },
+  {
+   "answer": "applied",
+   "command": {
+    "event": {
+     "assignment_digest": null,
+     "at": "2030-01-01T00:00:00Z",
+     "cause": "successor",
+     "grant_id": null,
+     "holder": null,
+     "kind": "revocation_due",
+     "lease": "ended",
+     "lease_number": null,
+     "no_process": null,
+     "outcome": null,
+     "provenance": null,
+     "read_revision": null,
+     "read_send_number": null,
+     "run": null,
+     "slot": null,
+     "source_number": null,
+     "text": null,
+     "verdict": null
+    },
+    "row": {
+     "accepted": {
+      "digest": "a",
+      "number": 1
+     },
+     "assignment": {
+      "assignment_digest": "d1",
+      "attempt": 1,
+      "grant_id": "g1",
+      "lease_number": 1,
+      "revision": 1,
+      "send_number": 1,
+      "text_digest": "a"
+     },
+     "attempt": 1,
+     "attempts_allowed": 1,
+     "consumed": true,
+     "hold": null,
+     "holder": "p1",
+     "lease_number": 1,
+     "line_key": "synthetic-line-1",
+     "pending": null,
+     "phase": "leased",
+     "send_number": 1,
+     "start_seen": null
+    },
+    "row_version": "version-as-read"
+   },
+   "step": "revoke",
+   "topic": "onex.cmd.omnimarket.placer-row-decision-requested.v1",
+   "which": 1
+  },
+  {
+   "answer": "applied",
+   "command": {
+    "event": {
+     "assignment_digest": null,
+     "at": "2030-01-01T00:00:00Z",
+     "cause": null,
+     "grant_id": null,
+     "holder": "p2",
+     "kind": "lease_asked",
+     "lease": "ended",
+     "lease_number": null,
+     "no_process": null,
+     "outcome": null,
+     "provenance": null,
+     "read_revision": null,
+     "read_send_number": null,
+     "run": null,
+     "slot": "revoked",
+     "source_number": null,
+     "text": null,
+     "verdict": null
+    },
+    "row": {
+     "accepted": {
+      "digest": "a",
+      "number": 1
+     },
+     "assignment": {
+      "assignment_digest": "d1",
+      "attempt": 1,
+      "grant_id": "g1",
+      "lease_number": 1,
+      "revision": 1,
+      "send_number": 1,
+      "text_digest": "a"
+     },
+     "attempt": 1,
+     "attempts_allowed": 1,
+     "consumed": true,
+     "hold": null,
+     "holder": "p1",
+     "lease_number": 1,
+     "line_key": "synthetic-line-1",
+     "pending": null,
+     "phase": "leased",
+     "send_number": 1,
+     "start_seen": null
+    },
+    "row_version": "version-as-read"
+   },
+   "step": "lease",
+   "topic": "onex.cmd.omnimarket.placer-row-decision-requested.v1",
+   "which": 1
+  },
+  {
+   "answer": "applied",
+   "command": {
+    "event": {
+     "assignment_digest": null,
+     "at": "2030-01-01T00:00:00Z",
+     "cause": null,
+     "grant_id": null,
+     "holder": "p2",
+     "kind": "release_asked",
+     "lease": null,
+     "lease_number": 2,
+     "no_process": null,
+     "outcome": null,
+     "provenance": null,
+     "read_revision": null,
+     "read_send_number": null,
+     "run": null,
+     "slot": "revoked",
+     "source_number": null,
+     "text": null,
+     "verdict": null
+    },
+    "row": {
+     "accepted": {
+      "digest": "a",
+      "number": 1
+     },
+     "assignment": {
+      "assignment_digest": "d1",
+      "attempt": 1,
+      "grant_id": "g1",
+      "lease_number": 1,
+      "revision": 1,
+      "send_number": 1,
+      "text_digest": "a"
+     },
+     "attempt": 1,
+     "attempts_allowed": 1,
+     "consumed": true,
+     "hold": null,
+     "holder": "p2",
+     "lease_number": 2,
+     "line_key": "synthetic-line-1",
+     "pending": null,
+     "phase": "leased",
+     "send_number": 1,
+     "start_seen": null
+    },
+    "row_version": "version-as-read"
+   },
+   "step": "release",
+   "topic": "onex.cmd.omnimarket.placer-row-decision-requested.v1",
+   "which": 1
+  },
+  {
+   "answer": "applied",
+   "command": {
+    "event": {
+     "assignment_digest": "d2",
+     "at": "2030-01-01T00:00:00Z",
+     "cause": null,
+     "grant_id": "g2",
+     "holder": "p2",
+     "kind": "marked",
+     "lease": null,
+     "lease_number": 2,
+     "no_process": null,
+     "outcome": null,
+     "provenance": null,
+     "read_revision": null,
+     "read_send_number": null,
+     "run": null,
+     "slot": null,
+     "source_number": null,
+     "text": null,
+     "verdict": null
+    },
+    "row": {
+     "accepted": {
+      "digest": "a",
+      "number": 1
+     },
+     "assignment": null,
+     "attempt": 1,
+     "attempts_allowed": 1,
+     "consumed": false,
+     "hold": null,
+     "holder": "p2",
+     "lease_number": 2,
+     "line_key": "synthetic-line-1",
+     "pending": null,
+     "phase": "leased",
+     "send_number": 1,
+     "start_seen": null
+    },
+    "row_version": "version-as-read"
+   },
+   "step": "mark",
+   "topic": "onex.cmd.omnimarket.placer-row-decision-requested.v1",
+   "which": 1
+  },
+  {
+   "step": "send",
+   "which": 1
+  },
+  {
+   "answer": "applied",
+   "command": {
+    "event": {
+     "assignment_digest": null,
+     "at": "2030-01-01T00:00:00Z",
+     "cause": null,
+     "grant_id": null,
+     "holder": "p2",
+     "kind": "consume_asked",
+     "lease": "live",
+     "lease_number": null,
+     "no_process": null,
+     "outcome": null,
+     "provenance": null,
+     "read_revision": null,
+     "read_send_number": null,
+     "run": {
+      "assignment_digest": "d2",
+      "attempt": 1,
+      "grant_id": "g2",
+      "lease_number": 2,
+      "line_key": "synthetic-line-1",
+      "revision": 1,
+      "send_number": 2,
+      "text_digest": "a"
+     },
+     "slot": null,
+     "source_number": null,
+     "text": null,
+     "verdict": null
+    },
+    "row": {
+     "accepted": {
+      "digest": "a",
+      "number": 1
+     },
+     "assignment": {
+      "assignment_digest": "d2",
+      "attempt": 1,
+      "grant_id": "g2",
+      "lease_number": 2,
+      "revision": 1,
+      "send_number": 2,
+      "text_digest": "a"
+     },
+     "attempt": 1,
+     "attempts_allowed": 1,
+     "consumed": false,
+     "hold": null,
+     "holder": "p2",
+     "lease_number": 2,
+     "line_key": "synthetic-line-1",
+     "pending": null,
+     "phase": "leased",
+     "send_number": 2,
+     "start_seen": null
+    },
+    "row_version": "version-as-read"
+   },
+   "step": "consume",
+   "topic": "onex.cmd.omnimarket.placer-row-decision-requested.v1",
+   "which": 2
+  },
+  {
+   "step": "reply",
+   "which": 2
+  },
+  {
+   "step": "claim",
+   "which": 2
+  },
+  {
+   "step": "take_slot",
+   "which": 2
+  },
+  {
+   "step": "exec",
+   "which": 2
+  },
+  {
+   "step": "seen",
+   "which": 2
+  },
+  {
+   "answer": "applied",
+   "command": {
+    "event": {
+     "assignment_digest": null,
+     "at": "2030-01-01T00:00:00Z",
+     "cause": null,
+     "grant_id": null,
+     "holder": null,
+     "kind": "seen_running",
+     "lease": null,
+     "lease_number": null,
+     "no_process": null,
+     "outcome": null,
+     "provenance": "target_reading",
+     "read_revision": null,
+     "read_send_number": null,
+     "run": {
+      "assignment_digest": "d2",
+      "attempt": 1,
+      "grant_id": "g2",
+      "lease_number": 2,
+      "line_key": "synthetic-line-1",
+      "revision": 1,
+      "send_number": 2,
+      "text_digest": "a"
+     },
+     "slot": null,
+     "source_number": null,
+     "text": null,
+     "verdict": null
+    },
+    "row": {
+     "accepted": {
+      "digest": "a",
+      "number": 1
+     },
+     "assignment": {
+      "assignment_digest": "d2",
+      "attempt": 1,
+      "grant_id": "g2",
+      "lease_number": 2,
+      "revision": 1,
+      "send_number": 2,
+      "text_digest": "a"
+     },
+     "attempt": 1,
+     "attempts_allowed": 1,
+     "consumed": true,
+     "hold": null,
+     "holder": "p2",
+     "lease_number": 2,
+     "line_key": "synthetic-line-1",
+     "pending": null,
+     "phase": "leased",
+     "send_number": 2,
+     "start_seen": null
+    },
+    "row_version": "version-as-read"
+   },
+   "step": "report_seen",
+   "topic": "onex.cmd.omnimarket.placer-row-decision-requested.v1",
+   "which": 2
+  },
+  {
+   "step": "end",
+   "which": 2
+  },
+  {
+   "step": "receipt_ok",
+   "which": 2
+  },
+  {
+   "answer": "applied",
+   "command": {
+    "event": {
+     "assignment_digest": null,
+     "at": "2030-01-01T00:00:00Z",
+     "cause": null,
+     "grant_id": null,
+     "holder": "p2",
+     "kind": "receipt_read",
+     "lease": "live",
+     "lease_number": 2,
+     "no_process": null,
+     "outcome": "ok",
+     "provenance": "target_receipt",
+     "read_revision": null,
+     "read_send_number": null,
+     "run": {
+      "assignment_digest": "d2",
+      "attempt": 1,
+      "grant_id": "g2",
+      "lease_number": 2,
+      "line_key": "synthetic-line-1",
+      "revision": 1,
+      "send_number": 2,
+      "text_digest": "a"
+     },
+     "slot": "taken",
+     "source_number": null,
+     "text": null,
+     "verdict": null
+    },
+    "row": {
+     "accepted": {
+      "digest": "a",
+      "number": 1
+     },
+     "assignment": {
+      "assignment_digest": "d2",
+      "attempt": 1,
+      "grant_id": "g2",
+      "lease_number": 2,
+      "revision": 1,
+      "send_number": 2,
+      "text_digest": "a"
+     },
+     "attempt": 1,
+     "attempts_allowed": 1,
+     "consumed": true,
+     "hold": null,
+     "holder": "p2",
+     "lease_number": 2,
+     "line_key": "synthetic-line-1",
+     "pending": null,
+     "phase": "leased",
+     "send_number": 2,
+     "start_seen": {
+      "provenance": "target_reading",
+      "seen_at": "2030-01-01T00:00:00Z"
+     }
+    },
+    "row_version": "version-as-read"
+   },
+   "step": "settle",
+   "topic": "onex.cmd.omnimarket.placer-row-decision-requested.v1",
+   "which": 5
+  }
+ ],
+ "synthetic": true,
+ "way": "applied_answer_with_line_unchanged"
+}
