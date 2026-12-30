@@ -5,10 +5,12 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from omnibase_core.types import JsonType
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from omnimarket.models.queue_backfill import ModelQueueLine
 
 _TS = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
 
@@ -16,6 +18,36 @@ _TS = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
 class EnumHourlyTickDecisionKind(StrEnum):
     PROBE = "probe"
     RECORD = "record"
+    UNREAD = "unread"
+
+
+class ModelUnreadReading(BaseModel):
+    """One reading the tick could not take, with the refusal as its cause."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 _.-]*$")
+    cause: str
+
+    @field_validator("cause", mode="before")
+    @classmethod
+    def _collapse_cause(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            # A queue line reads a backslash and n as a line break, so no backslash stays.
+            value = " ".join(value.replace("\\", "/").split())
+            if not value:
+                raise ValueError("hourly-tick: unread reading cause is empty")
+        return value
+
+
+class ModelUnreadRepairConfig(BaseModel):
+    """The node contract's ``unread_repair`` settings; the caller supplies them."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane_prefix: str
+    ticket: str
+    repo: str
 
 
 class ModelTickState(BaseModel):
@@ -62,7 +94,7 @@ class ModelSweepRequest(BaseModel):
 
 
 class ModelHourlyTickDecisionRequest(BaseModel):
-    """probe: file contents in, window state out. record: state and sweep in, completion out."""
+    """probe: file contents in, window state out. record: state and sweep in, completion out. unread: readings that could not be taken, named and queued."""
 
     model_config = ConfigDict(frozen=True, populate_by_name=True, extra="forbid")
 
@@ -83,10 +115,34 @@ class ModelHourlyTickDecisionRequest(BaseModel):
         validation_alias="fireId",
         pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9._-]*)?$",
     )
+    unread_readings: tuple[ModelUnreadReading, ...] = Field(
+        default=(), validation_alias="unreadReadings"
+    )
+    open_lanes: tuple[str, ...] = Field(default=(), validation_alias="openLanes")
+    unread_repair: ModelUnreadRepairConfig | None = Field(
+        default=None, validation_alias="unreadRepair"
+    )
 
     @model_validator(mode="after")
     def _kind_needs_its_fields(self) -> Self:
         probe_fields = ("now", "checkpoint_text", "sweep_pointer_text", "ledger_text")
+        if self.kind is EnumHourlyTickDecisionKind.UNREAD:
+            if self.now is None or not (
+                self.unread_readings
+                or self.checkpoint_text is not None
+                or self.sweep_pointer_text is not None
+                or self.ledger_text is not None
+            ):
+                raise ValueError("hourly-tick: unread requires now and a reading")
+            if self.unread_repair is None:
+                raise ValueError("hourly-tick: unread requires unread_repair")
+            if self.state is not None or self.sweep is not None:
+                raise ValueError("hourly-tick: unread does not take state or sweep")
+            return self
+        if self.unread_readings or self.open_lanes or self.unread_repair:
+            raise ValueError(
+                f"hourly-tick: {self.kind.value} does not take unread_readings, open_lanes or unread_repair"
+            )
         if self.kind is EnumHourlyTickDecisionKind.PROBE:
             missing = [f for f in probe_fields if getattr(self, f) is None]
             if missing:
@@ -108,8 +164,8 @@ class ModelHourlyTickDecisionResult(BaseModel):
     model_config = ConfigDict(frozen=True, populate_by_name=True)
 
     kind: EnumHourlyTickDecisionKind
-    state: ModelTickState
-    checkpoint_line: str
+    state: ModelTickState | None = None
+    checkpoint_line: str | None = None
     facts_source: str | None = None
     sweep_request: ModelSweepRequest | None = None
     completion_line: str | None = None
@@ -119,3 +175,6 @@ class ModelHourlyTickDecisionResult(BaseModel):
         default=None, validation_alias="class", serialization_alias="class"
     )
     result_payload: dict[str, JsonType] | None = None
+    unread_readings: tuple[ModelUnreadReading, ...] = ()
+    unread_lines: tuple[str, ...] = ()
+    repair_line: ModelQueueLine | None = None

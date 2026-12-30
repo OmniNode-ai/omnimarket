@@ -56,6 +56,8 @@ class ModelLabAlarmScheduleResult(BaseModel):
     exit_code: int
     stdout: str = ""
     stderr: str = ""
+    #: The unit file text, set only by a dry install; its stdout starts with the same text.
+    rendered: str = ""
 
 
 def run_command(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -171,6 +173,48 @@ def render_launchd(
     )
 
 
+class _Acts:
+    """Every command and file change of the scheduler goes through here, so a dry run names exactly what a live one does.
+
+    Dry, nothing runs and nothing changes: each call answers with the line saying what it would have done.
+    """
+
+    def __init__(self, run: Runner, dry_run: bool) -> None:
+        self.run = run
+        self.dry_run = dry_run
+
+    def command(self, cmd: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        if self.dry_run:
+            return subprocess.CompletedProcess(
+                cmd, 0, f"would run: {' '.join(cmd)}\n", ""
+            )
+        return self.run(cmd)
+
+    def write(self, target: Path, body: bytes) -> str:
+        if target.exists() and target.read_bytes() == body:
+            return f"{target.name} unchanged\n"
+        if self.dry_run:
+            return f"would write: {target}\n"
+        target.write_bytes(body)
+        return f"wrote {target}\n"
+
+    def remove(self, target: Path) -> str:
+        if not target.exists():
+            return ""
+        if self.dry_run:
+            return f"would remove: {target}\n"
+        target.unlink()
+        return f"removed {target}\n"
+
+    def mkdir(self, path: Path) -> str:
+        if path.is_dir():
+            return ""
+        if self.dry_run:
+            return f"would create directory: {path}\n"
+        path.mkdir(parents=True, exist_ok=True)
+        return ""
+
+
 class LabAlarmScheduler:
     """Install, remove and run the schedule on one declared host."""
 
@@ -247,16 +291,17 @@ class LabAlarmScheduler:
                 )
         except ValueError as exc:
             return ModelLabAlarmScheduleResult(exit_code=1, stderr=f"{exc}\n")
-        if dry_run:
-            text = "".join(body.decode("utf-8") + "\n" for _, body in files)
-            return ModelLabAlarmScheduleResult(exit_code=0, stdout=text)
+        acts = _Acts(self.run, dry_run)
+        rendered_text = "".join(body.decode("utf-8") + "\n" for _, body in files)
+        output = rendered_text if dry_run else ""
         python = omni_root / host.venv / "bin" / "python"
-        if not python.is_file():
+        if not dry_run and not python.is_file():
             return ModelLabAlarmScheduleResult(
                 exit_code=1, stderr=f"no venv interpreter at {python}\n"
             )
         probe = ", ".join((f"{NODE_MODULE}.__main__", *RUNTIME_IMPORTS))
-        started = self.run([str(python), "-c", f"import {probe}"])
+        started = acts.command([str(python), "-c", f"import {probe}"])
+        output += started.stdout
         if started.returncode:
             return ModelLabAlarmScheduleResult(
                 exit_code=1,
@@ -265,25 +310,22 @@ class LabAlarmScheduler:
                     f"the run would not start\n{started.stderr}"
                 ),
             )
-        (omni_root / self.overlay.schedule.state_directory).mkdir(
-            parents=True, exist_ok=True
-        )
-        output = ""
+        output += acts.mkdir(omni_root / self.overlay.schedule.state_directory)
         for target, body in files:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if target.exists() and target.read_bytes() == body:
-                output += f"{target.name} unchanged\n"
-            else:
-                target.write_bytes(body)
-                output += f"wrote {target}\n"
-        return self._activate(host, output)
+            output += acts.mkdir(target.parent)
+            output += acts.write(target, body)
+        done = self._activate(host, output, acts)
+        return done.model_copy(update={"rendered": rendered_text}) if dry_run else done
 
     def _activate(
-        self, host: ModelLabAlarmScheduleHost, output: str
+        self,
+        host: ModelLabAlarmScheduleHost,
+        output: str,
+        acts: _Acts,
     ) -> ModelLabAlarmScheduleResult:
         if host.scheduler == "launchd":
             # A loaded agent keeps its old definition until it is booted out.
-            self.run(["launchctl", "bootout", self.target])
+            output += acts.command(["launchctl", "bootout", self.target]).stdout
             steps = [["launchctl", "bootstrap", f"gui/{self.uid}", str(self.plist)]]
         else:
             steps = [
@@ -291,46 +333,50 @@ class LabAlarmScheduler:
                 ["systemctl", "--user", "enable", "--now", self.timer_name],
             ]
         for step in steps:
-            done = self.run(step)
+            done = acts.command(step)
             output += done.stdout
             if done.returncode:
                 return ModelLabAlarmScheduleResult(
                     exit_code=done.returncode, stdout=output, stderr=done.stderr
                 )
+        if acts.dry_run:
+            return ModelLabAlarmScheduleResult(exit_code=0, stdout=output)
         return ModelLabAlarmScheduleResult(
             exit_code=0,
             stdout=output
             + f"installed on {host.name}: every {self.overlay.schedule.interval_seconds} seconds\n",
         )
 
-    def uninstall(self, name: str) -> ModelLabAlarmScheduleResult:
+    def uninstall(
+        self, name: str, *, dry_run: bool = False
+    ) -> ModelLabAlarmScheduleResult:
         """The rollback: stop the schedule and remove its unit files."""
         host = self._declared(name)
         if isinstance(host, ModelLabAlarmScheduleResult):
             return host
+        acts = _Acts(self.run, dry_run)
         output = ""
         if host.scheduler == "launchd":
-            done = self.run(["launchctl", "bootout", self.target])
+            done = acts.command(["launchctl", "bootout", self.target])
             output += done.stdout
-            self.plist.unlink(missing_ok=True)
-            return ModelLabAlarmScheduleResult(
-                exit_code=0, stdout=output + f"removed {self.plist}\n"
-            )
-        done = self.run(["systemctl", "--user", "disable", "--now", self.timer_name])
+            output += acts.remove(self.plist)
+            return ModelLabAlarmScheduleResult(exit_code=0, stdout=output)
+        done = acts.command(
+            ["systemctl", "--user", "disable", "--now", self.timer_name]
+        )
         output += done.stdout
         for unit in (self.timer_name, self.service_name):
-            target = self.unit_dir / unit
-            if target.exists():
-                target.unlink()
-                output += f"removed {target}\n"
-        reloaded = self.run(["systemctl", "--user", "daemon-reload"])
+            output += acts.remove(self.unit_dir / unit)
+        reloaded = acts.command(["systemctl", "--user", "daemon-reload"])
         return ModelLabAlarmScheduleResult(
             exit_code=reloaded.returncode,
             stdout=output + reloaded.stdout,
             stderr=reloaded.stderr,
         )
 
-    def run_now(self, name: str) -> ModelLabAlarmScheduleResult:
+    def run_now(
+        self, name: str, *, dry_run: bool = False
+    ) -> ModelLabAlarmScheduleResult:
         host = self._declared(name)
         if isinstance(host, ModelLabAlarmScheduleResult):
             return host
@@ -339,7 +385,7 @@ class LabAlarmScheduler:
             if host.scheduler == "launchd"
             else ["systemctl", "--user", "start", self.service_name]
         )
-        done = self.run(command)
+        done = _Acts(self.run, dry_run).command(command)
         return ModelLabAlarmScheduleResult(
             exit_code=done.returncode,
             stdout=done.stdout or f"ran the schedule on {name} once\n",

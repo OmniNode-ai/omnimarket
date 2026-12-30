@@ -35,8 +35,14 @@ from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_limit_probe
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_claude_token_pool import (
     HandlerClaudeTokenPool,
 )
+from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_command_line import (
+    HandlerPoolCommandLine,
+)
 from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool import (
     ModelClaudeTokenPoolRequest,
+)
+from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_pool_command_line import (
+    ModelPoolCommandLineRequest,
 )
 from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_rotation import (
     ModelLimitProbeSettings,
@@ -123,8 +129,16 @@ def test_seam_the_exact_mark_command_parses_in_the_pool_cli() -> None:
     )
     handler._mark_pool_account("h", "onexbot", 60.0, capture, exact=True)
     tail = scripts[0].split("mark-limited", 1)[1].split("\\n")[0].strip("'\" ")
-    parsed = cli._parser().parse_args(["mark-limited", *tail.split()])
-    assert (parsed.label, parsed.seconds, parsed.exact) == ("onexbot", 61.0, True)
+    parsed = (
+        HandlerPoolCommandLine()
+        .handle(ModelPoolCommandLineRequest(argv=("mark-limited", *tail.split())))
+        .values
+    )
+    assert (parsed["label"], parsed["seconds"], parsed["exact"]) == (
+        "onexbot",
+        61.0,
+        True,
+    )
 
 
 def test_seam_overlay_without_the_limit_recheck_block_is_valid_and_a_bad_block_is_refused() -> (

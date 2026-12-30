@@ -79,6 +79,7 @@ from datetime import datetime, timedelta
 from functools import cache
 from typing import Final
 
+from omnimarket.handlers.binding_verdict_reading import refused_bindings
 from omnimarket.handlers.cause_signature import (
     CAUSE_PREFIX,
     UNREAD,
@@ -308,6 +309,7 @@ class _Tick:
         default_factory=dict
     )
     released: set[str] = field(default_factory=set)
+    lease_ended: set[str] = field(default_factory=set)
     skips: dict[str, EnumLandingLandSkipReason] = field(default_factory=dict)
     liveness_files: dict[str, tuple[str, ...]] = field(default_factory=dict)
     non_required_red: tuple[ModelLandingNonRequiredRed, ...] = ()
@@ -616,6 +618,7 @@ def _observe_lease(t: _Tick, lease: ModelLandingLease) -> None:
         ended = t.lifted(lease)  # read before the release removes the table's row
         t.bridge.release(pr, lease.lease_id, t.now)
         del t.leases[pr]
+        t.lease_ended.add(pr)
         if is_cause(pr):
             _cause_lease_ended(t, ended)
             return
@@ -1424,7 +1427,9 @@ def _cause_candidate(t: _Tick, p: ModelLandingPrFacts) -> bool:
         stall = timedelta(minutes=t.facts.policy.wait_stall_minutes)
         if p.gate_since is None or t.now - p.gate_since <= stall:
             return False
-    if _shared_verdict_refs(t, p, t.record_of(p.pr)):
+    if _running_under_ended_lease(t, p) or _shared_verdict_refs(
+        t, p, t.record_of(p.pr)
+    ):
         return False
     return not (
         p.red_class in RERUNNABLE_RED_CLASSES
@@ -1528,6 +1533,7 @@ def _form_causes(t: _Tick) -> None:
             or p.state is not EnumLandingPrState.OPEN
             or p.collaborator
             or any(s in CAUSE_EXCLUDED_SUSPENSIONS for s in p.suspensions)
+            or _running_under_ended_lease(t, p)
             or not _parked_pr(t, p)
         ):
             continue
@@ -1816,12 +1822,18 @@ def _dispatch_merged_tree(t: _Tick, p: ModelLandingPrFacts, base_head: str) -> N
 def _merge(t: _Tick, p: ModelLandingPrFacts) -> None:
     """Merge pinned to the head; a runtime PR lands only holding the token (R6).
 
+    A head on which a recorded verdict refuses a binding is not merged until a newer verdict accepts that
+    binding or the head changes (OMN-20497).
+
     A PR that carries a lab-bound check lands only on a pass of the current attempt on this exact head (J8): any
     other reading holds the head with its own named reason. A new-work PR lands only on a CLEAN review verdict for
     its exact head: any other review reading holds the head with its own named reason. A new-work PR also lands
     only with a success ``fable-review-gate`` commit status on its exact head: a missing, failing, unread or
     older-head status holds it with its own named reason.
     """
+    if refused_bindings(p.binding_verdicts, p.head_sha):
+        t.skips[p.pr] = EnumLandingLandSkipReason.BINDING_REFUSED
+        return
     reading = read_lab_check(p, t.now, t.facts.policy)
     if reading is not None and reading.verdict is not EnumLabCheckVerdict.PASS:
         t.skips[p.pr] = SKIP_FOR_VERDICT[reading.verdict]
@@ -1936,16 +1948,26 @@ def _stale_cancelled(p: ModelLandingPrFacts) -> bool:
     )
 
 
+def _carries_lab_line(p: ModelLandingPrFacts) -> bool:
+    """The PR's newest Lab line names this exact head."""
+    return p.lab_line is not None and p.lab_line.named_head == p.head_sha
+
+
 def _refresh_stale_cancelled(
     t: _Tick, p: ModelLandingPrFacts, rec: ModelLandingPrRecord
 ) -> None:
     """One update-branch per head, at most ``max_stale_refreshes`` per PR; never a worker.
 
-    A merge-queue base takes none (OMN-20497): the PR is named degraded at once.
+    A merge-queue base takes none (OMN-20497): the PR is named degraded at once. Nor does a head its newest Lab line
+    names (OMN-27903): no check of it failed, so no base repair allows a new head, which would void the Lab line.
     """
     if p.head_sha in rec.update_heads:  # refreshed already: wait for the new head
         return
-    if p.merge_queue or rec.stale_refreshes >= t.facts.policy.max_stale_refreshes:
+    if (
+        p.merge_queue
+        or _carries_lab_line(p)
+        or rec.stale_refreshes >= t.facts.policy.max_stale_refreshes
+    ):
         t.degraded.append(
             ModelLandingDegraded(
                 reason=EnumLandingDegradedReason.STALE_REFRESH_EXHAUSTED,
@@ -2032,12 +2054,16 @@ def _red_from_older_base(t: _Tick, p: ModelLandingPrFacts) -> bool:
     red that is neither green nor red on the base is unread, the PR's own. A repo
     whose base head or green checks are unread, a conflicting head and a head
     with a red of its own keep the worker path.
+
+    A head its newest Lab line names is red from its base only with ``base_repaired``
+    (OMN-27903): the update makes a new head, which voids the Lab line.
     """
     if (
         p.ci is not EnumLandingCi.RED
         or not p.lacks_base_head
         or p.merge_state is EnumLandingMergeState.CONFLICTING
         or p.red_class is not EnumLandingRedClass.PRODUCT
+        or (_carries_lab_line(p) and not p.base_repaired)
     ):
         return False
     repo = repo_of(p.pr)
@@ -2372,6 +2398,19 @@ def _unworked_past_bound(t: _Tick, p: ModelLandingPrFacts) -> bool:
     )
 
 
+def _running_under_ended_lease(t: _Tick, p: ModelLandingPrFacts) -> bool:
+    """A red head with a required check still running as its lease ends (OMN-27211).
+
+    The caller gathered these facts under the lease and left its gate for running
+    checks off. A required context that has neither passed, failed nor been
+    cancelled has not finished. The next tick's facts carry the caller's gate.
+    """
+    if p.pr not in t.lease_ended or p.ci is not EnumLandingCi.RED:
+        return False
+    finished = {*p.passed_checks, *p.red_checks, *p.cancelled_checks}
+    return bool(set(p.required_contexts or ()) - finished)
+
+
 def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
     if p.state is not EnumLandingPrState.OPEN:
         return
@@ -2424,6 +2463,8 @@ def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
                 if p.open_parents
                 else EnumLandingLandSkipReason.LEASED
             )
+        return
+    if _running_under_ended_lease(t, p):
         return
     needs_worker = (
         p.ci is EnumLandingCi.RED or p.merge_state is EnumLandingMergeState.CONFLICTING

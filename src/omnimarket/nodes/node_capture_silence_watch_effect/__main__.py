@@ -20,9 +20,9 @@ from omnimarket.nodes.node_capture_silence_watch_effect.container.container_capt
 )
 from omnimarket.nodes.node_capture_silence_watch_effect.handlers.handler_capture_silence_watch import (
     HandlerCaptureSilenceWatch,
+    capture_exit_code,
 )
 from omnimarket.nodes.node_capture_silence_watch_effect.models import (
-    EnumCaptureWatchState,
     ModelCaptureWatchTrigger,
 )
 from omnimarket.topic_namespace import apply_topic_namespace
@@ -99,18 +99,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"INDETERMINATE: {exc}\n")
         return 3
     sys.stdout.write(result.model_dump_json() + "\n")
-    if (
-        any(
-            verdict.state is EnumCaptureWatchState.UNKNOWN
-            for verdict in result.verdicts
-        )
-        or any(not delivery.published for delivery in result.deliveries)
-        or not result.heartbeat_published
-    ):
-        return 3
-    if result.deliveries:
-        return 2
-    return 0
+    return capture_exit_code(result)
 
 
 if __name__ == "__main__":

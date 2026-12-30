@@ -164,6 +164,8 @@ class EnumEvidenceUnverifiableCause(StrEnum):
     # never started carry the same cause. Set ONLY from this process's own
     # ``GatePhaseBoundExceeded``; blocks like every member here.
     GATE_PHASE_BOUND_EXCEEDED = "gate_phase_bound_exceeded"
+    #: OMN-28340. The local Done gate's bounds were not read from the settings store, so it ran no check.
+    GATE_BOUNDS_UNREAD = "gate_bounds_unread"
     # OMN-20032 (GC.9). The check passed at the head, and the must-fail control
     # that says whether it would have failed before the change could not run:
     # the PR's diff was unreadable, the earlier commit was not in the clone, the
@@ -674,6 +676,9 @@ class ModelDodVerifyState(BaseModel):
     budget_checks_not_run: int | None = Field(
         default=None, ge=0, exclude_if=lambda value: value is None
     )
+    # OMN-27905: the dispatch budget this verdict was reached under. Kept in
+    # memory for the covered window only, never published.
+    dispatch_budget_s: float | None = Field(default=None, exclude=True)
     # OMN-15391: checks that executed and exited 0 but whose exit status cannot
     # depend on the product change. Counted separately and NEVER folded into
     # ``verified_count`` — that field is the completion tally an operator reads
