@@ -311,6 +311,15 @@ def test_a_parked_block_absent_from_the_snapshot_is_passed_over() -> None:
 
 
 @pytest.mark.unit
+def test_a_block_with_no_readable_signature_adds_no_state_key() -> None:
+    """An older reader of the stored state refuses a key it does not know."""
+    first = _tick()
+    parked = _tick(first, result=_result(first, reason="no_criterion_to_bind"))
+    [record] = parked.next_state.records
+    assert "blocked_signatures" not in record.model_dump(mode="json")
+
+
+@pytest.mark.unit
 def test_two_bare_blocks_park_but_still_join_a_cause() -> None:
     """A bare block names nothing, so its readable failure may still be worked as a cause."""
     problem = {GATE: "No matching acceptance criterion"}
