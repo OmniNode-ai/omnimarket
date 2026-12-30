@@ -101,13 +101,12 @@ def test_preexisting_machine_is_kept(answer: int | None) -> None:
     receipt = _walk(host)
     failure = receipt.failure_text or ""
 
+    # The list is the only command: no clone is sent over a listed name.
+    assert host.verbs == ["list"]
     assert VM in host.machines
-    assert "delete" not in host.verbs
-    assert "stop" not in host.verbs
-    assert "set" not in host.verbs
-    assert "run" not in host.verbs
     assert receipt.outcome == EnumWalkOutcome.FAILED
     assert receipt.vm_deleted is False
+    assert f"VM {VM} is already listed, so no clone was sent" in failure
     assert f"VM {VM} was not created by this walk" in failure
     assert "It is not known" not in failure
 

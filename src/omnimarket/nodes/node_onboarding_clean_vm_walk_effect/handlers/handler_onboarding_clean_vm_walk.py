@@ -268,9 +268,9 @@ class HandlerOnboardingCleanVmWalk:
         refused: list[str] = []
         failures: list[str] = []
         log = ""
-        # The walk owns the VM only when the reading before the clone did not show
-        # the name and the clone then exited 0. After any other answer nothing says
-        # who created a VM of that name, so cleanup leaves it alone.
+        # No clone is sent when the reading before it shows the name. The walk owns
+        # the VM only when its clone then exited 0. After any other answer nothing
+        # says who created a VM of that name, so cleanup leaves it alone.
         vm_owned = False
         preexisting = False
         clone_issued = False
@@ -351,6 +351,10 @@ class HandlerOnboardingCleanVmWalk:
                 )
             listed = run(EnumWalkStepKind.TART_LIST)
             preexisting = request.vm_name in listed.stdout.split()
+            if preexisting:
+                raise RuntimeError(
+                    f"VM {request.vm_name} is already listed, so no clone was sent"
+                )
             try:
                 clone = issue(EnumWalkStepKind.TART_CLONE)
             except StepNotDocumentedError:
@@ -361,10 +365,8 @@ class HandlerOnboardingCleanVmWalk:
                 raise
             clone_issued = True
             clone_exit = clone.exit_code
-            vm_owned = clone_exit == 0 and not preexisting
+            vm_owned = clone_exit == 0
             _require_success(clone, EnumWalkStepKind.TART_CLONE)
-            if preexisting:
-                raise RuntimeError(f"VM {request.vm_name} was there before the clone")
             run(EnumWalkStepKind.TART_SET_SPEC)
             run(EnumWalkStepKind.TART_RUN)
             request = bind_guest_ip(request, run(EnumWalkStepKind.TART_IP).stdout)

@@ -247,23 +247,16 @@ def test_lost_clone_names_the_vm_and_deletes_nothing(
     assert f"It is not known who created VM {VM_NAME}" in (receipt.failure_text or "")
 
 
-def test_refused_clone_of_an_existing_vm_name_leaves_that_vm_alone() -> None:
+def test_listed_vm_name_gets_no_clone_and_is_left_alone() -> None:
     # The caller-supplied name belongs to a VM this walk did not create.
     req = request()
     runner = ScriptedRunner(req)
     runner.scripted[EnumWalkStepKind.TART_LIST] = [
         ModelRunnerResult(exit_code=0, stdout=f"{VM_NAME}\n", stderr="")
     ]
-    runner.scripted[EnumWalkStepKind.TART_CLONE] = [
-        ModelRunnerResult(
-            exit_code=1,
-            stdout="",
-            stderr=f'Error: VM "{VM_NAME}" already exists',
-        )
-    ]
     receipt = walk_receipt(req, runner)
     assert receipt.outcome == EnumWalkOutcome.FAILED
-    assert runner.calls == [EnumWalkStepKind.TART_LIST, EnumWalkStepKind.TART_CLONE]
+    assert runner.calls == [EnumWalkStepKind.TART_LIST]
     assert receipt.vm_deleted is False
     failure = receipt.failure_text or ""
     assert f"VM {VM_NAME} was not created by this walk" in failure

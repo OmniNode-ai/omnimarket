@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-28738
 title: 'The clean VM walk receipt says a machine was not created by the walk when that is not known'
-summary: node_onboarding_clean_vm_walk_effect reads the local VM names before the clone, deletes a VM only when the name was absent and the clone exited 0, and after any other clone answer the receipt says it is not known who created the machine.
+summary: node_onboarding_clean_vm_walk_effect reads the local VM names before the clone, sends no clone when the name is listed, deletes a VM only when its own clone exited 0, and after any other clone answer the receipt says it is not known who created the machine.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []

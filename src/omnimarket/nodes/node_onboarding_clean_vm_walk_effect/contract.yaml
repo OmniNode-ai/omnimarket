@@ -85,7 +85,7 @@ metadata:
   - operator_tooling
 documented_steps:
 - kind: tart_list
-  description: Read the local VM names before the clone, so a VM already there is never deleted.
+  description: Read the local VM names before the clone; when the name is listed, send no clone and leave that VM alone.
 - kind: tart_clone
   description: Clone the stock image into a fresh walk VM.
 - kind: tart_set_spec
