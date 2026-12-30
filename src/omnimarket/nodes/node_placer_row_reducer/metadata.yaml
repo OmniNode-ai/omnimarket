@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_placer_row_reducer
+version: 0.1.0
+description: Decide the new row, the intents and one reason for one line of the placer's queue and one event.
+omnibase_core_compat: '>=0.47.31,<0.48.0'
+entry_points:
+  onex.nodes:
+    node_placer_row_reducer: omnimarket.nodes.node_placer_row_reducer
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+- pydantic>=2.0
+license: MIT
+authors:
+- OmniNode Team
+tags:
+- reducer
+- placer
+pack: operator_tooling
+display_name: Placer Row Reducer
+node_role: reducer
