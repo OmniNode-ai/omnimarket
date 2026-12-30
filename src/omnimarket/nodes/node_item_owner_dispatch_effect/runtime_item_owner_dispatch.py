@@ -17,6 +17,7 @@ import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.inmemory_adapters import (
     InMemoryBriefPreparer,
@@ -54,6 +55,9 @@ from omnimarket.nodes.node_item_owner_dispatch_effect.overlay import (
 from omnimarket.nodes.node_item_owner_dispatch_effect.protocols import (
     LedgerUnreadableError,
 )
+from omnimarket.nodes.node_open_work_roll_compute.handlers.handler_open_work_roll import (
+    HandlerOpenWorkRoll,
+)
 
 REGISTRY_ROOT_TOKEN = "{registry_root}"
 EXIT_PLACEMENT_FAILED = 1
@@ -74,35 +78,23 @@ def _build_inmemory(
     root: Path,
     environ: Mapping[str, str],
     clock: Callable[[], datetime],
-) -> tuple[HandlerItemOwnerDispatch, HandlerUnownedReading]:
+) -> dict[str, Any]:
     dispatch = overlay.dispatch
     runner_path = environ.get(dispatch.runner_env, "")
     claude_dir = (
         environ.get(dispatch.claude_dir_env, "") if dispatch.claude_dir_env else ""
     )
     ledger = InMemoryLedger()
-    plan_owner = InMemoryPlanOwner()
     briefs = InMemoryBriefPreparer()
-    owner = HandlerItemOwnerDispatch(
-        overlay=overlay,
-        rows=ledger,
-        plan_owner=plan_owner,
-        reservation=InMemoryReservation(),
-        briefs=briefs,
-        runner=InMemoryLanePlacer(briefs),
-        appender=ledger,
-        runner_path=runner_path,
-        claude_dir=claude_dir,
-        clock=clock,
-    )
-    reading = HandlerUnownedReading(
-        overlay=overlay,
-        rows=ledger,
-        plan_owner=plan_owner,
-        appender=ledger,
-        clock=clock,
-    )
-    return owner, reading
+    return {
+        "rows": ledger,
+        "plan_owner": InMemoryPlanOwner(),
+        "briefs": briefs,
+        "runner": InMemoryLanePlacer(briefs),
+        "appender": ledger,
+        "runner_path": runner_path,
+        "claude_dir": claude_dir,
+    }
 
 
 def _build_runtime(
@@ -111,7 +103,7 @@ def _build_runtime(
     root: Path,
     environ: Mapping[str, str],
     clock: Callable[[], datetime],
-) -> tuple[HandlerItemOwnerDispatch, HandlerUnownedReading]:
+) -> dict[str, Any]:
     dispatch = overlay.dispatch
     runner_path = environ.get(dispatch.runner_env, "")
     claude_dir = (
@@ -130,40 +122,23 @@ def _build_runtime(
     plan_settings = overlay.plan_owner.model_copy(
         update={"command": _resolve(overlay.plan_owner.command, root)}
     )
-    rows = LedgerQueryRows(settings, clock)
-    plan_owner_cmd = CommandPlanOwnerMissing(plan_settings)
-    appender = CommandRowAppender(settings)
     briefs_dir = root / dispatch.briefs_dir
-    plugin_root = (
-        Path(runner_path).resolve().parents[overlay.brief.runner_root_levels - 1]
-    )
-    owner = HandlerItemOwnerDispatch(
-        overlay=overlay,
-        rows=rows,
-        plan_owner=plan_owner_cmd,
-        reservation=InMemoryReservation(),
-        briefs=LaneBriefPreparer(
+    return {
+        "rows": LedgerQueryRows(settings, clock),
+        "plan_owner": CommandPlanOwnerMissing(plan_settings),
+        "briefs": LaneBriefPreparer(
             briefs_dir,
-            plugin_root,
+            Path(runner_path).resolve().parents[overlay.brief.runner_root_levels - 1],
             overlay.brief,
             model=dispatch.model,
             ticket=dispatch.ticket,
             environ=environ,
         ),
-        runner=SubprocessLanePlacer(dispatch.settle_seconds, briefs_dir),
-        appender=appender,
-        runner_path=runner_path,
-        claude_dir=claude_dir,
-        clock=clock,
-    )
-    reading = HandlerUnownedReading(
-        overlay=overlay,
-        rows=rows,
-        plan_owner=plan_owner_cmd,
-        appender=appender,
-        clock=clock,
-    )
-    return owner, reading
+        "runner": SubprocessLanePlacer(dispatch.settle_seconds, briefs_dir),
+        "appender": CommandRowAppender(settings),
+        "runner_path": runner_path,
+        "claude_dir": claude_dir,
+    }
 
 
 _BACKEND_BUILDERS = {
@@ -180,9 +155,22 @@ def build_handlers(
     clock: Callable[[], datetime] = _utc_now,
 ) -> tuple[HandlerItemOwnerDispatch, HandlerUnownedReading]:
     """The owner step and the reading wired to the overlay's backend."""
-    return _BACKEND_BUILDERS[overlay.backend](
+    ports = _BACKEND_BUILDERS[overlay.backend](
         overlay, root=root, environ=environ, clock=clock
     )
+    owner = HandlerItemOwnerDispatch(
+        overlay=overlay,
+        clock=clock,
+        reservation=InMemoryReservation(),
+        tracker=HandlerOpenWorkRoll().handle,
+        **ports,
+    )
+    reading = HandlerUnownedReading(
+        overlay=overlay,
+        clock=clock,
+        **{key: ports[key] for key in ("rows", "plan_owner", "appender")},
+    )
+    return owner, reading
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -191,9 +179,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--omni-home", dest="registry_root", type=Path, required=True)
     parser.add_argument("--run-id", default="")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--tracker-file", type=Path)
     args = parser.parse_args(argv)
     overlay = load_overlay()
     run_id = args.run_id or os.environ.get("ONEX_RUN_STEP_KEY", "") or "by-hand"
+    table = args.tracker_file.read_text("utf-8") if args.tracker_file else ""
     try:
         owner, reading = build_handlers(
             overlay, root=args.registry_root, environ=os.environ
@@ -206,7 +196,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             return EXIT_CODES[result.verdict]
         if args.command == "plan":
-            sys.stdout.write(owner.plan().model_dump_json() + "\n")
+            sys.stdout.write(
+                owner.plan(table, record=not args.dry_run).model_dump_json() + "\n"
+            )
             return 0
         if args.command == "place":
             due = ModelOwnerDue.model_validate_json(sys.stdin.read() or "{}")
@@ -214,7 +206,9 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(placed.model_dump_json() + "\n")
             return 0
         result_tick = owner.handle(
-            ModelItemOwnerRequest(run_id=run_id, dry_run=args.dry_run)
+            ModelItemOwnerRequest(
+                run_id=run_id, dry_run=args.dry_run, tracker_table=table
+            )
         )
     except LedgerUnreadableError as exc:
         sys.stdout.write(f"item-owner UNREADABLE {exc}\n")

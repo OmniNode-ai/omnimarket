@@ -30,6 +30,7 @@ from omnimarket.nodes.node_item_owner_dispatch_effect.handlers import (
 )
 from omnimarket.nodes.node_item_owner_dispatch_effect.handlers.handler_item_owner_dispatch import (
     HandlerItemOwnerDispatch,
+    tracker_items,
 )
 from omnimarket.nodes.node_item_owner_dispatch_effect.handlers.handler_unowned_reading import (
     EXIT_CODES,
@@ -50,6 +51,12 @@ from omnimarket.nodes.node_item_owner_dispatch_effect.models import (
 )
 from omnimarket.nodes.node_item_owner_dispatch_effect.overlay import (
     ModelItemOwnerOverlay,
+)
+from omnimarket.nodes.node_open_work_roll_compute.handlers.handler_open_work_roll import (
+    HandlerOpenWorkRoll,
+)
+from omnimarket.nodes.node_open_work_roll_compute.models import (
+    ModelOpenWorkRollRequest,
 )
 
 pytestmark = pytest.mark.unit
@@ -128,6 +135,7 @@ def _handler(
         runner_path="/runner/onex_remote_lane.py",
         claude_dir="",
         clock=clock,
+        tracker=HandlerOpenWorkRoll().handle,
     )
 
 
@@ -145,7 +153,9 @@ def _owned_rows(ledger: InMemoryLedger) -> list[str]:
 def test_four_sources_fold_to_four_items_and_a_replay_adds_none() -> None:
     rows = (BLOCKED, RULING, CAPTURE)
     first = fold_items(rows, (PLAN_RULE,), _stamp(T0), POLICY)
-    assert sorted(item.source for item in first.items) == sorted(EnumItemSource)
+    assert sorted(item.source for item in first.items) == sorted(
+        source for source in EnumItemSource if source is not EnumItemSource.TRACKER
+    )
     assert all(item.state is EnumItemState.OPEN for item in first.items)
     assert {
         item.item_id
@@ -247,6 +257,7 @@ def test_one_owner_per_item_across_two_concurrent_runs() -> None:
             runner_path="/runner/onex_remote_lane.py",
             claude_dir="",
             clock=clock,
+            tracker=HandlerOpenWorkRoll().handle,
         )
         results.append(handler.handle(ModelItemOwnerRequest(run_id=name)))
 
@@ -349,6 +360,7 @@ def test_a_placement_that_failed_appends_no_owner_and_is_retried() -> None:
         runner_path="/r",
         claude_dir="",
         clock=clock,
+        tracker=HandlerOpenWorkRoll().handle,
     )
     result = handler.handle(ModelItemOwnerRequest(run_id="r"))
     assert [p.skip for p in result.placed] == [EnumOwnerSkip.PLACEMENT_FAILED]
@@ -502,3 +514,98 @@ def test_a_decision_ruling_and_a_corrected_ticket_ruling_end_no_open_item() -> N
     )
     items = fold_items((TICKET_RULING, correction), (), _stamp(T0), POLICY).items
     assert [i.state for i in items] == [EnumItemState.DONE]
+
+
+# --- AC6: the tracker's next step is an item, keyed by the row id -------------------------------------------------
+
+TRACKER = (
+    "## Open\n\n"
+    "| Item | Owner | Next check | Notes |\n"
+    "| --- | --- | --- | --- |\n"
+    "| W101 | planner-session (live) | 2026-11-19T16:00Z | next: read the receipt [checked 11:00Z old] |\n"
+    "| W102 | planner-session (live) | DONE 2026-11-19T10:00Z | finished |\n"
+    "| W103 | operator-park 2026-11-30 | 2026-11-19T16:00Z | waits for a decision |\n"
+    "| W104 | planner-session (live) | 2026-11-19T16:00Z |  |\n"
+)
+SESSION = "2026-11-19T10:00:00Z | CLAIM | lane=planner-session | ticket=OMN-1 | actor=x | model=x | plans the rows"
+
+
+def _tracker_run(
+    ledger: InMemoryLedger,
+    clock: Clock,
+    placer: ClaimingPlacer,
+    table: str = TRACKER,
+    *,
+    dry_run: bool = False,
+) -> ModelItemOwnerResult:
+    return _handler(ledger, clock, placer).handle(
+        ModelItemOwnerRequest(run_id="r", dry_run=dry_run, tracker_table=table)
+    )
+
+
+def test_item_owner_dispatch_tracker_next_step_owned_only_by_a_session_is_one_item_and_one_lane() -> (
+    None
+):
+    ledger = InMemoryLedger((SESSION,))
+    clock = Clock(T0)
+    placer = ClaimingPlacer(ledger, clock)
+    first = _tracker_run(ledger, clock, placer)
+    assert [(i.source, i.source_ref, i.state) for i in first.items] == [
+        (EnumItemSource.TRACKER, "tracker row W101", EnumItemState.OPEN)
+    ]
+    assert first.items[0].summary == "next: read the receipt"
+    assert first.placed == (), "an item first seen now is younger than the bound"
+    clock.at = T0 + timedelta(minutes=31)
+    second = _tracker_run(ledger, clock, placer)
+    assert [p.started for p in second.placed] == [True]
+    clock.at = T0 + timedelta(minutes=46)
+    third = _tracker_run(ledger, clock, placer)
+    reworded = _tracker_run(
+        ledger, clock, placer, TRACKER.replace("read the receipt", "read it again")
+    )
+    assert third.placed == ()
+    assert reworded.placed == ()
+    assert len(placer.placed) == 1
+    assert len([r for r in ledger.rows if "kind=item" in r]) == 1
+
+
+def test_item_owner_dispatch_tracker_next_step_named_by_a_live_lane_is_owned() -> None:
+    claim = "2026-11-19T11:00:00Z | CLAIM | lane=rows-1100 | ticket=OMN-1 | actor=x | model=x | rows W101, W1010"
+    ledger = InMemoryLedger((SESSION, claim))
+    clock = Clock(T0)
+    result = _tracker_run(ledger, clock, ClaimingPlacer(ledger, clock))
+    assert [(i.state, i.running_lane) for i in result.items] == [
+        (EnumItemState.OWNED, "rows-1100")
+    ]
+    rows = HandlerOpenWorkRoll().handle(
+        ModelOpenWorkRollRequest(table_text=TRACKER, now=_stamp(T0))
+    )
+    other = tracker_items(
+        (claim.replace("W101, W1010", "W1010"),), rows.open_rows, _stamp(T0), POLICY
+    )
+    assert [i.state for i in other] == [EnumItemState.OPEN]
+
+
+def test_item_owner_dispatch_tracker_next_step_failed_or_ended_lane_gives_the_next_generation() -> (
+    None
+):
+    ledger = InMemoryLedger((SESSION,))
+    clock = Clock(T0)
+    placer = ClaimingPlacer(ledger, clock)
+    _tracker_run(ledger, clock, placer)
+    clock.at = T0 + timedelta(minutes=31)
+    lane = _tracker_run(ledger, clock, placer).placed[0].lane
+    ledger.append(
+        f"{_stamp(clock.at)} | TERMINAL | lane={lane} | ticket=OMN-1 | outcome=blocked | friction=none | stuck"
+    )
+    clock.at += timedelta(minutes=31)
+    again = _tracker_run(ledger, clock, placer)
+    assert [p.lane for p in again.placed] == [lane.replace("-g1", "-g2")]
+
+
+def test_item_owner_dispatch_tracker_next_step_dry_run_writes_nothing() -> None:
+    ledger = InMemoryLedger((SESSION,))
+    clock = Clock(T0)
+    result = _tracker_run(ledger, clock, ClaimingPlacer(ledger, clock), dry_run=True)
+    assert len(result.items) == 1
+    assert ledger.rows == [SESSION]

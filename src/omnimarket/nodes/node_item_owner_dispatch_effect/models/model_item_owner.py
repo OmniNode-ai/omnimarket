@@ -24,6 +24,7 @@ class EnumItemSource(StrEnum):
     RULING = "ruling"
     PLAN_OWNER = "plan-owner"
     OPERATOR_CAPTURE = "operator-capture"
+    TRACKER = "tracker"
 
 
 class EnumItemState(StrEnum):
@@ -110,6 +111,8 @@ class ModelItemOwnerRequest(_Frozen):
     #: The run that asks (a Temporal workflow id/run id, or a by-hand id); written on the ``state=owned`` row.
     run_id: str = Field(min_length=1)
     dry_run: bool = False
+    #: The open-work tracker's markdown text; empty means the tracker source is not read this pass.
+    tracker_table: str = ""
 
 
 class ModelItemOwnerResult(_Frozen):

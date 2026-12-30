@@ -15,23 +15,41 @@ failed is reported and retried by the next pass. Three things keep one lane per 
   it twice (the engine's workflow-id uniqueness, not a lease of ours).
 
 The step assigns an owner and nothing else: every item is folded and every skip names a timing or placement fact.
+
+The open-work tracker is the fifth source: its text arrives on the request, the open-work roll reads its rows, and a row
+seen for the first time gets the node's ``kind=item`` row, which is what its age is counted from. An open row with a
+next step is one item keyed by its row id. Its owner cell is not ownership: only a live lane whose CLAIM names the row
+id (or the item's cause) is. A closed row and a row parked on the operator until a later date are no items.
 """
 
 from __future__ import annotations
 
+import hashlib
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+from omnimarket.models.open_work_roll import (
+    ModelOpenRow,
+    ModelOpenWorkRollRequest,
+    ModelOpenWorkRollResult,
+)
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.protocols import (
     ProtocolBriefPreparer,
     ProtocolLaneRunner,
 )
 from omnimarket.nodes.node_item_owner_dispatch_effect.handlers.item_fold import (
+    _index,
+    _record,
+    _rows,
+    _Seed,
     fold_items,
+    item_id_for,
     moment,
     stamp_of,
 )
 from omnimarket.nodes.node_item_owner_dispatch_effect.models import (
+    EnumItemSource,
     EnumItemState,
     EnumOwnerSkip,
     ModelItemOwnerRequest,
@@ -53,6 +71,70 @@ from omnimarket.nodes.node_item_owner_dispatch_effect.protocols import (
     ProtocolRowAppender,
     RowAppendFailedError,
 )
+
+#: A tracker row id is one token holding a digit (``W9859``); a row without one has nothing a lane can name.
+_ROW_ID = re.compile(r"[A-Za-z]+-?\d+[A-Za-z]?")
+_TRACKER_REF = "tracker row "
+
+
+def tracker_items(
+    rows: tuple[str, ...],
+    tracker_rows: tuple[ModelOpenRow, ...],
+    now: str,
+    policy: ModelItemOwnerPolicy,
+) -> tuple[ModelItemRecord, ...]:
+    """Pure: one item per open tracker row with a next step, with its owner state read from the ledger rows."""
+    parsed = _rows(rows)
+    index = _index(parsed, policy)
+    at = moment(now)
+    claims = [
+        (row.stamp, row.token("lane") or "", row.text)
+        for row in parsed
+        if row.row_type == "CLAIM"
+    ]
+    records: dict[str, ModelItemRecord] = {}
+    for tracked in tracker_rows:
+        row_id = tracked.row_ref
+        if (
+            tracked.closed
+            or tracked.parked
+            or not tracked.next_step
+            or not _ROW_ID.fullmatch(row_id)
+        ):
+            continue
+        item_id = item_id_for(EnumItemSource.TRACKER, row_id)
+        first_seen = index.item_rows.get(item_id, now)
+        seed = _Seed(
+            item_id,
+            EnumItemSource.TRACKER,
+            f"{_TRACKER_REF}{row_id}",
+            first_seen,
+            # Keyed by the row id alone: a reworded next step is the same item, so it gets no second lane.
+            hashlib.sha256(f"tracker|{row_id}".encode()).hexdigest()[:12],
+            summary=" ".join(tracked.next_step.split())[: policy.summary_limit],
+            done=any(s >= first_seen for s in index.closed.get(item_id, ())),
+        )
+        record = _record(seed, index, policy, at)
+        named = re.compile(rf"(?<![A-Za-z0-9]){re.escape(row_id)}(?![A-Za-z0-9])")
+        live: str | None = None
+        unowned_since = record.unowned_since
+        for stamp, lane, text in claims:
+            if not lane or not named.search(text):
+                continue
+            ends = [t for t in index.terminals_by_lane.get(lane, ()) if t >= stamp]
+            if ends:
+                unowned_since = max(unowned_since, ends[0])
+            else:
+                live = lane
+        update: dict[str, object] = {"unowned_since": unowned_since}
+        if live and record.running_lane is None and not seed.done:
+            update |= {
+                "state": EnumItemState.OWNED,
+                "running_lane": live,
+                "accountable_owner": record.accountable_owner or live,
+            }
+        records.setdefault(item_id, record.model_copy(update=update))
+    return tuple(records.values())
 
 
 def _cell(value: str) -> str:
@@ -130,6 +212,37 @@ def render_owned_row(
     )
 
 
+def render_seen_row(
+    policy: ModelItemOwnerPolicy, item: ModelItemRecord, now: str, ticket: str
+) -> str:
+    """The first sighting of a tracker item, the stamp its age is counted from."""
+    return " | ".join(
+        [
+            now,
+            "STATUS",
+            f"lane={policy.node_lane}",
+            f"actor={policy.node_actor}",
+            "model=none",
+            f"ticket={ticket}",
+            f"item={item.item_id}",
+            "kind=item",
+            f"source={item.source.value}",
+            f"{_cell(item.source_ref)} first seen with a next step",
+        ]
+    )
+
+
+def read_tracker(
+    tracker: Callable[[ModelOpenWorkRollRequest], ModelOpenWorkRollResult],
+    table_text: str,
+    now: str,
+) -> tuple[ModelOpenRow, ...]:
+    """The tracker's open rows, read by the open-work roll; no table, no rows."""
+    if not table_text:
+        return ()
+    return tracker(ModelOpenWorkRollRequest(table_text=table_text, now=now)).open_rows
+
+
 def render_brief(
     due: ModelOwnerDue, policy: ModelItemOwnerPolicy, now: str, sections: str
 ) -> str:
@@ -168,7 +281,9 @@ class HandlerItemOwnerDispatch:
         runner_path: str,
         claude_dir: str,
         clock: Callable[[], datetime],
+        tracker: Callable[[ModelOpenWorkRollRequest], ModelOpenWorkRollResult],
     ) -> None:
+        self._tracker = tracker
         self._overlay = overlay
         self._rows = rows
         self._plan_owner = plan_owner
@@ -190,20 +305,70 @@ class HandlerItemOwnerDispatch:
             # Source c is read again next pass; the other three sources still get owners.
             return ()
 
-    def plan(self) -> ModelOwnerPlan:
+    def plan(self, tracker_table: str = "", *, record: bool = True) -> ModelOwnerPlan:
         """Read the rows and the plan rules, fold the items and name the due ones; raises LedgerUnreadableError."""
         now = self._now()
+        return self._plan(
+            read_tracker(self._tracker, tracker_table, now), record=record
+        )
+
+    def _plan(
+        self, tracker_rows: tuple[ModelOpenRow, ...], *, record: bool
+    ) -> ModelOwnerPlan:
+        now = self._now()
         policy = self._overlay.policy
-        folded = fold_items(self._rows.read(), self._plan_rules(), now, policy)
-        return plan_owners(folded.items, now, policy)
+        rows = self._rows.read()
+        items = fold_items(rows, self._plan_rules(), now, policy).items
+        items += tracker_items(rows, tracker_rows, now, policy)
+        if record:
+            self._record_first_sightings(items, rows, now)
+        return plan_owners(items, now, policy)
+
+    def _record_first_sightings(
+        self,
+        items: tuple[ModelItemRecord, ...],
+        rows: tuple[str, ...],
+        now: str,
+    ) -> None:
+        policy = self._overlay.policy
+        for item in items:
+            if item.source is not EnumItemSource.TRACKER or any(
+                f"item={item.item_id}" in row and "kind=item" in row for row in rows
+            ):
+                continue
+            try:
+                self._appender.append(
+                    render_seen_row(policy, item, now, self._overlay.dispatch.ticket)
+                )
+            except RowAppendFailedError:
+                # Unrecorded, so the item reads new again and the next pass records it.
+                return
 
     def place(
-        self, due: ModelOwnerDue, run_id: str, *, dry_run: bool = False
+        self,
+        due: ModelOwnerDue,
+        run_id: str,
+        *,
+        dry_run: bool = False,
     ) -> ModelOwnerPlaced:
         """Re-read the item, and when it is still due at this generation, place its lane and write the owner on it."""
-        current = {plan.item.item_id: plan for plan in self.plan().due}.get(
-            due.item.item_id
+        # A tracker item is re-read from the ledger alone: the row it was planned from is on the due item.
+        tracked = (
+            (
+                ModelOpenRow(
+                    row_ref=due.item.source_ref.removeprefix(_TRACKER_REF),
+                    owner_cell="",
+                    next_step=due.item.summary,
+                    closed=False,
+                    parked=False,
+                ),
+            )
+            if due.item.source is EnumItemSource.TRACKER
+            else ()
         )
+        current = {
+            plan.item.item_id: plan for plan in self._plan(tracked, record=False).due
+        }.get(due.item.item_id)
         if current is None or current.reservation_key != due.reservation_key:
             return ModelOwnerPlaced(
                 item_id=due.item.item_id,
@@ -272,7 +437,7 @@ class HandlerItemOwnerDispatch:
         )
 
     def handle(self, request: ModelItemOwnerRequest) -> ModelItemOwnerResult:
-        plan = self.plan()
+        plan = self.plan(request.tracker_table, record=not request.dry_run)
         placed: list[ModelOwnerPlaced] = []
         skipped = list(plan.skipped)
         for due in plan.due:
@@ -313,7 +478,10 @@ __all__ = [
     "HandlerItemOwnerDispatch",
     "owner_lane",
     "plan_owners",
+    "read_tracker",
     "render_brief",
     "render_owned_row",
+    "render_seen_row",
     "reservation_key",
+    "tracker_items",
 ]
