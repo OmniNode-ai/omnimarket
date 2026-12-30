@@ -84,6 +84,13 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.models.overlay_documents.model_capture_expected_hosts_overlay:ModelCaptureExpectedHostsOverlay"
     first_document: {}
+  # OMN-27211: the lab provers the landing controller runs side by side for one repository; with no record it runs one.
+  - overlay_id: node_pr_landing_lab_prover_effect
+    loader_asserted: false
+    key: provers_per_repo
+    path: provers_per_repo
+    document_model: "omnimarket.models.overlay_documents.model_landing_lab_prover_overlay:ModelLandingLabProverOverlay"
+    first_document: {}
   # OMN-28423: the tries of one item without progress after which a function generation run closes as stuck.
   - overlay_id: node_function_generation_orchestrator
     loader_asserted: false
@@ -1485,6 +1492,15 @@ settable_settings:
     document_model: "omnimarket.models.model_operating_limits:ModelDodVerifyGateLimits"
     first_document: {}
     whole_document: true
+  # OMN-25856: seconds one dod_verify check command may run, for every run of the verifier (the Done write's included).
+  # With no record the verifier keeps the ceiling the record replaces. The dispatch budget still clamps each check.
+  - overlay_id: dod_verify_check_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelDodVerifyCheckLimits"
+    first_document: {}
+    whole_document: true
   # OMN-26167, OMN-28340: how long after a full copy of the integration projection the publisher sends the next one;
   # between them a pass sends only its changed and removed rows. With no record every pass sends a full copy.
   - overlay_id: integration_publish_limits
@@ -1711,6 +1727,11 @@ settable_settings:
   - overlay_id: lab_hosts
     key: hosts.{name}.lab_tmp_root
     path: hosts/[name={name}]/lab_tmp_root
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-28167: the directory the registry root's omni_worktrees resolves to on a lab host's data drive; the serve unit installer reads it from the host row.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.lab_worktree_root
+    path: hosts/[name={name}]/lab_worktree_root
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   - overlay_id: lab_hosts
     key: hosts.{name}.lab_cache_root
