@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from datetime import UTC, datetime, timedelta
@@ -188,6 +189,93 @@ async def test_withholds_a_login_and_goes_on(tmp_path: Path) -> None:
     assert f"chars={len(held)} sha256=" in ledger.rows()[0]
     assert _cells(ledger.rows()[0])["withheld_parts"] == "1"
     assert held not in result.model_dump_json()
+
+
+async def test_withholds_a_login_given_to_a_command_or_said_in_prose(
+    tmp_path: Path,
+) -> None:
+    held = "Zq" + "7mk"
+    texts = [
+        f"sshpass -p {held} ssh target",
+        f"mysql -u root -p{held} shop",
+        f"the password is {held}",
+        f"set pw={held}",
+    ]
+    concord = Concord(tmp_path, [message(f"m{n}", t) for n, t in enumerate(texts)])
+    ledger = Ledger(tmp_path)
+
+    result = await _pass(tmp_path, concord, ledger)
+
+    assert result.recorded == ("m0", "m1", "m2", "m3")
+    assert held not in ledger.path.read_text()
+    assert all(held not in e.model_dump_json() for e in ledger.events)
+    assert [e.withheld_parts for e in ledger.events] == [1, 1, 1, 1]
+
+
+_PIN = "482" + "913"
+_WORD = "sword" + "fish"
+_TAGGED_WORD = "Summer" + "#2026"
+_PULL_REQUEST = "DemoOrg/ToolKit#42"
+
+
+@pytest.mark.parametrize(
+    ("text", "held"),
+    [
+        pytest.param(f'the PIN is "{_PIN}" today', _PIN, id="quoted-pin"),
+        pytest.param(f"use {_WORD} as the password", _WORD, id="word-first"),
+        pytest.param('PWD="/srv/work/tree"', None, id="quoted-directory"),
+        pytest.param(f"PASS: {_PULL_REQUEST} is open", None, id="review-verdict"),
+        pytest.param("mysql --version; ssh -p2222 target", None, id="ssh-port"),
+        pytest.param(f"the PIN is {_PIN} today", _PIN, id="bare-pin"),
+        pytest.param(f"use '{_PIN}' as the PIN", _PIN, id="quoted-pin-first"),
+        pytest.param('the PIN is "missing"', None, id="pin-description"),
+        pytest.param(f"the password is {_WORD}", _WORD, id="word-last"),
+        pytest.param("it is the same as the password", None, id="comparison"),
+        pytest.param(f"PWD='{_WORD}'", _WORD, id="quoted-word"),
+        pytest.param(f"pass: {_TAGGED_WORD}", _TAGGED_WORD, id="word-and-number"),
+        pytest.param(f"PASS={_PULL_REQUEST}", _PULL_REQUEST, id="assignment"),
+        pytest.param("mysql --version && ssh -p2222 target", None, id="ssh-after-and"),
+        pytest.param(
+            f"mysql -e 'select 1;' -p{_WORD}; ssh -p2222 target",
+            _WORD,
+            id="client-then-ssh",
+        ),
+        pytest.param(
+            f'mysql -e "select \\\n 1;" -p{_WORD} shop',
+            _WORD,
+            id="continued-query",
+        ),
+        pytest.param("tell me as soon as the password is reset", None, id="as-soon-as"),
+        pytest.param("use the token as the password", None, id="named-thing"),
+        pytest.param(f"set {_WORD} as the password", _WORD, id="word-first-set"),
+        pytest.param(
+            f"mysql -u root -p{_WORD}&{_PIN} shop",
+            f"{_WORD}&{_PIN}",
+            id="client-password-with-ampersand",
+        ),
+        pytest.param(
+            f"mysql -u root shop 2>&1 -p{_WORD}", _WORD, id="client-after-redirect"
+        ),
+    ],
+)
+async def test_withholds_a_login_preserving_other_text(
+    tmp_path: Path, text: str, held: str | None
+) -> None:
+    concord = Concord(tmp_path, [message("m1", text), message("m2", "next one")])
+    ledger = Ledger(tmp_path)
+    expected = text
+    if held is not None:
+        digest = hashlib.sha256(held.encode("utf-8")).hexdigest()
+        marker = f"[withheld login or key: chars={len(held)} sha256={digest}]"
+        expected = text.replace(held, marker, 1)
+
+    result = await _pass(tmp_path, concord, ledger)
+
+    assert result.recorded == ("m1", "m2")
+    rows = [_cells(row) for row in ledger.rows()]
+    want = [(expected, int(held is not None)), ("next one", 0)]
+    assert [(e.text, e.withheld_parts) for e in ledger.events] == want
+    assert [(json.loads(r["text"]), int(r["withheld_parts"])) for r in rows] == want
 
 
 async def _record(
