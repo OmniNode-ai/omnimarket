@@ -23,6 +23,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelMergedPrResult,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_merged_pr_read import (
+    HandlerMergedPrRead,
     read_merged_pr,
 )
 
@@ -338,3 +339,22 @@ def test_include_commits_is_refused_off_merged_pr() -> None:
             pr_number=NUMBER,
             include_commits=True,
         )
+
+
+def test_the_declared_handler_answers_as_the_dispatched_read() -> None:
+    """The class contract.yaml names reads the same pull request the same way."""
+    items = [_commit(i) for i in range(3)]
+    exchanges = _exchanges(_pull(3, head=_sha(2)), [items])
+    dispatched, _transport = _read(exchanges)
+    transport = RecordedGatewayTransport(exchanges=list(exchanges))
+    request = ModelGithubGatewayRequest(
+        operation=EnumGithubGatewayOperation.MERGED_PR,
+        repo=REPO,
+        pr_number=NUMBER,
+        include_commits=True,
+    )
+
+    answered = HandlerMergedPrRead().handle(request, transport)
+
+    transport.assert_drained()
+    assert answered == dispatched
