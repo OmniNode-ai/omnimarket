@@ -431,8 +431,8 @@ providers:
       input_per_1m_usd: 0
       output_per_1m_usd: 0
       source: >-
-        docs.z.ai/guides/overview/pricing, read 2026-09-30: glm-4.5-flash input,
-        cached input and output all Free.
+        docs.z.ai/guides/overview/pricing, read 2026-12-30:
+        input, cached input and output all Free.
     # The prices of the other models are in the model overlay (OMN-26688 AC18).
     limit_model:
       billing: pay_as_you_go

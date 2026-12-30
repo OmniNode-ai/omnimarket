@@ -11,7 +11,6 @@ free price the page does not state.
 from __future__ import annotations
 
 import json
-import re
 from decimal import Decimal
 from pathlib import Path
 
@@ -79,8 +78,8 @@ def test_only_a_model_that_the_page_calls_free_costs_nothing() -> None:
 
 
 def test_each_price_names_the_page_and_the_day_it_was_read() -> None:
-    where = re.compile(r"docs\.z\.ai/guides/overview/pricing, read 20\d\d-\d\d-\d\d")
-    assert [p.model_name for p in _DECLARED if not where.search(p.source)] == []
+    where = f"docs.z.ai/guides/overview/pricing, read {_PAGE['captured_at']}:"
+    assert [p.model_name for p in _DECLARED if where not in p.source] == []
 
 
 def test_the_coding_plan_row_has_no_price() -> None:
