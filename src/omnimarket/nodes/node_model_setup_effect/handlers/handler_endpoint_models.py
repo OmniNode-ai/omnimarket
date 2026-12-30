@@ -74,7 +74,7 @@ class HandlerEndpointModels:
         ):
             rows = body.get("models")
         models: list[str] = []
-        hidden = False
+        hidden = ""
         if isinstance(rows, list):
             for row in rows:
                 model = row.get("id") if isinstance(row, dict) else None
@@ -91,12 +91,16 @@ class HandlerEndpointModels:
                     break
                 # OMN-26688: a provider's row can name listed models that cannot chat,
                 # and OpenCode's list says it of each model itself.
-                if backend is not None and (
-                    cannot_chat(backend, model)
-                    or (from_opencode(row) and not opencode_usable(row))
-                ):
-                    hidden = True
-                    continue
+                if backend is not None:
+                    if from_opencode(row) and not opencode_usable(row):
+                        hidden = "This key lists no model that onex can use."
+                        continue
+                    if cannot_chat(backend, model):
+                        hidden = hidden or (
+                            "This key lists only models that cannot chat. "
+                            "Use a key that can use a chat model."
+                        )
+                        continue
                 if model not in models:
                     models.append(model)
             else:
@@ -104,7 +108,7 @@ class HandlerEndpointModels:
                     return ModelEndpointModelsResult(
                         url=request.url,
                         status="unavailable",
-                        message="This key lists only models that cannot chat. Use a key that can use a chat model.",
+                        message=hidden,
                     )
                 return ModelEndpointModelsResult(
                     url=request.url, status="ready", models=tuple(models)

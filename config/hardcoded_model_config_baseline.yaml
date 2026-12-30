@@ -4225,9 +4225,6 @@ entries:
     family: F
     content_sha1: 870779729f04a579d9b74f9dfdb296564582354a
   - path: src/omnimarket/handlers/routing/gateway_tenant_key_client.py
-    family: F
-    content_sha1: f5de7c488772e1e21a35e6276980a57cfa650f09
-  - path: src/omnimarket/handlers/routing/gateway_tenant_key_client.py
     family: O
     content_sha1: 467cde95857d16dfe76df97af6fc15ec816866d8
   - path: src/omnimarket/handlers/routing/hard_issue_route_check.py

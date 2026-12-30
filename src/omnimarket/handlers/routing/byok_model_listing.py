@@ -425,15 +425,12 @@ def list_byok_models(
         status = exc.response.status_code
         text = exc.response.text if isinstance(exc.response.text, str) else ""
         failure = failure_class_for_status(status, text)
-        outcome: Literal["rejected", "billing", "refused", "inconclusive"] = (
-            "inconclusive"
-        )
-        if failure is EnumDelegationFailureClass.PROVIDER_AUTH_FAILED:
-            outcome = "rejected"
-        elif failure is EnumDelegationFailureClass.PROVIDER_BILLING:
-            outcome = "billing"
-        elif failure is EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED:
-            outcome = "refused"
+        named: dict[object, Literal["rejected", "billing", "refused"]] = {
+            EnumDelegationFailureClass.PROVIDER_AUTH_FAILED: "rejected",
+            EnumDelegationFailureClass.PROVIDER_BILLING: "billing",
+            EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED: "refused",
+        }
+        outcome = named.get(failure, "inconclusive")
         message = provider_message_from_text(text, (secret,)) or f"HTTP {status}"
         return ModelByokModelListing(
             provider=provider,
@@ -450,14 +447,19 @@ def list_byok_models(
             outcome="inconclusive",
             message=f"could not read the model list ({type(exc).__name__}); try again",
         )
-    found = [m for body in bodies for e in _entries(body) if (m := _listed(e))]
+    entries = [e for body in bodies for e in _entries(body)]
+    found = [m for e in entries if (m := _listed(e))]
     unique: dict[str, ModelByokListedModel] = {}
     for model in (m for m in found if not cannot_chat(backend, m.id)):
         unique.setdefault(model.id, model)
-    nothing = "only models that cannot chat" if found else "no models"
+    nothing = "the provider listed no models for this key"
+    if found:
+        nothing = "the provider listed only models that cannot chat for this key"
+    elif any(_text(e.get("id") or e.get("name")) for e in entries):
+        nothing = "This key lists no model that onex can use."
     return ModelByokModelListing(
         provider=provider,
         outcome="listed",
         models=tuple(sorted(unique.values(), key=lambda m: m.id.lower())),
-        message=None if unique else f"the provider listed {nothing} for this key",
+        message=None if unique else nothing,
     )

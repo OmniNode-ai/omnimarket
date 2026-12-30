@@ -97,6 +97,9 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_account_watch import (
     header_name,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_save_models import (
+    HandlerSetupSaveModels,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page import (
     HandlerSetupSettingsPage,
 )
@@ -172,6 +175,9 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice impor
 if TYPE_CHECKING:
     from omnimarket.handlers.model_removal_undo import ModelRemovalSnapshot
     from omnimarket.handlers.update_record import Choice
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_add_models import (
+        ModelSetupCloudKey,
+    )
     from omnimarket.nodes.node_onex_setup_effect.tui_restart import ModelKeptSession
 
 
@@ -203,6 +209,7 @@ class OnexApp(ToastApp):
     what opens them."""
 
     settings_page: HandlerSetupSettingsPage
+    save_models: HandlerSetupSaveModels
 
     def watch_theme(self, name: str) -> None:
         """A theme change brings that theme's own choice of background."""
@@ -2180,6 +2187,15 @@ class OnexApp(ToastApp):
         progress: Callable[[str], None] | None = None,
     ) -> Text | str | None:
         """Store each choice's models with `onex models add` (OMN-23413."""
+
+    @abstractmethod
+    async def offer_in_cloud(
+        self,
+        keys: Sequence[ModelSetupCloudKey],
+        progress: Callable[[str], None] | None,
+    ) -> tuple[Text, ...]:
+        """Offer keys that passed their test for cloud tasks too (OMN-27629 AC16);
+        every page that saves one asks through here, and shows the lines it returns."""
 
     @abstractmethod
     async def test_provider(self, provider: str, *, every: bool = False) -> Text:

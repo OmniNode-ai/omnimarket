@@ -22,6 +22,7 @@ from collections.abc import Callable
 
 import pytest
 from textual.pilot import Pilot
+from textual.widget import Widget
 from textual.widgets import OptionList
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
@@ -121,7 +122,17 @@ async def test_create_token_keeps_sign_in_t1_offered_after_a_short_sign_in(
         assert WORDS["signed_in_as"].format(account=EMAIL) in said
         assert WORDS["stay_question"] in said
         assert _rows(app, "#stay-choices") == [WORDS["stay_not_now"], WORDS["stay_yes"]]
-        assert app.screen.query_one("#stay-choices", OptionList).highlighted == 0
+        choices = app.screen.query_one("#stay-choices", OptionList)
+        assert choices.highlighted == 0
+        # The look of the box, the same for each question that is asked this way.
+        box = choices.parent
+        assert isinstance(box, Widget)
+        assert box.styles.border.top[0] == "round"
+        assert box.region.x == 1
+        assert app.screen.size.height - box.region.bottom == 1  # at the bottom
+        assert box.region.width == app.screen.size.width - 2
+        assert not choices.styles.border
+        assert choices.region.height == 2
 
 
 async def test_create_token_keeps_sign_in_t2_enter_is_not_now(stored: _Stored) -> None:
