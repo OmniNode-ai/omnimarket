@@ -20,6 +20,13 @@ handler:
   class: HandlerDodVerify
   input_model: omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command.ModelDodVerifyStartCommand
 
+# OMN-26934: the Done gate's handler, built in process by the evidence collector.
+# It reads whether a delivered_by change is merged; it owns no topic.
+durable_evidence_gate:
+  handler:
+    module: omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effect
+    class: HandlerDurableEvidenceGateEffect
+
 # OMN-12420: single-handler operation_match with an inline event_model so the
 # runtime unwraps envelope.payload and validates it against the typed command
 # before dispatch. Without event_model the runtime handed the raw envelope dict

@@ -307,7 +307,7 @@ def pull_request(number: int, *, body: str) -> dict[str, object]:
             "sha": HEAD,
             "repo": {"full_name": REPO},
         },
-        "base": {"ref": "dev", "sha": "0" * 40},
+        "base": {"ref": "dev", "sha": "0" * 40, "repo": {"full_name": REPO}},
         "labels": [],
     }
 
