@@ -4,8 +4,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
@@ -18,6 +19,10 @@ from omnimarket.models.landing_decision import ModelLandingFacts
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
     ModelGoalRuleNotLoaded,
 )
+
+type StaleSummaryClassifier = Callable[
+    [Mapping[str, object], str], Literal["rerun", "refresh", "refresh_first"] | None
+]
 
 
 @runtime_checkable

@@ -349,6 +349,245 @@ async def test_enforce_a_green_head_github_still_reports_blocked_stays_pending()
     assert [r for r in emitted if isinstance(r, ModelPrLandingGithubRequest)] == []
 
 
+def _title_copies() -> dict[str, Any]:
+    """Same second. The larger job id passed, the larger workflow run id did not."""
+    head = "a" * 40
+
+    def job(name: str, job_id: int, run: int, conclusion: str) -> dict[str, Any]:
+        return {
+            "id": job_id,
+            "name": name,
+            "head_sha": head,
+            "status": "completed",
+            "conclusion": conclusion,
+            "started_at": "2026-12-29T23:55:00Z",
+            "details_url": f"https://github.com/{CANARY}/actions/runs/{run}/job/{job_id}",
+        }
+
+    return {
+        "pr_number": 4242,
+        "head_sha": head,
+        "required_contexts": ["title", "lint"],
+        "check_runs_body": {
+            "check_runs": [
+                job("title", 502, 99, "success"),
+                job("title", 501, 100, "cancelled"),
+                job("lint", 503, 98, "success"),
+            ]
+        },
+    }
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_blocked_cancelled_twin_gets_one_rerun_and_no_worker(
+    reverse: bool,
+) -> None:
+    store = InMemoryPrLandingRowStore()
+    handler = _contract_handler(store=store)
+    recorded = _title_copies()
+    jobs = recorded["check_runs_body"]["check_runs"]
+    if reverse:
+        jobs.reverse()
+    read = await _canary_to_head_check_read(
+        handler, recorded, mergeable_state="BLOCKED"
+    )
+    reply = _head_checks_answer(read, recorded)
+    copies = tuple(
+        c.model_copy(update={"run_attempt": 3 if c.run_id == 100 else 1})
+        for c in reply.check_runs
+    )
+    reply = reply.model_copy(update={"check_runs": copies})
+    emitted = await handler.handle(reply)
+    assert _states(emitted) == [EnumPrLandingState.CHECKS_PENDING]
+    assert not any(isinstance(e, ModelPrLandingAgentNeeded) for e in emitted)
+    rerun = only_request(emitted)
+    assert rerun.operation is EnumPrLandingGithubOperation.RERUN_RUNS
+    assert rerun.run_ids == (100,)
+    assert rerun.head_sha == recorded["head_sha"]
+    row, _ = await store.load(reply.landing_key)
+    assert row is not None
+    assert row.landing is not None
+    assert row.landing.budgets.rerun_checks == ("title",)
+    assert [(a.check, a.attempt) for a in row.landing.expected_attempts] == [
+        ("title", 4)
+    ]
+    assert rerun.mode is EnumPrLandingGithubMode.DRY_RUN
+    await handler.handle(answer(rerun))
+
+    # A fresh observation and fresh effect answers, not a duplicate correlation.
+    head = recorded["head_sha"]
+    poll = only_request(await handler.handle(_observed(CANARY, 4242, head, minutes=4)))
+    reread = only_request(
+        await handler.handle(
+            answer(poll, pr_state=_pr_state(4242, head, mergeable_state="blocked"))
+        )
+    )
+    assert reread.operation is EnumPrLandingGithubOperation.READ_HEAD_CHECKS
+    fresh = _head_checks_answer(reread, recorded)
+    # Exercise both an old copy and a new, also cancelled attempt. A stale
+    # attempt alone does not exercise the head's rerun budget.
+    if reverse:
+        fresh = fresh.model_copy(
+            update={
+                "check_runs": tuple(
+                    c.model_copy(update={"run_attempt": 4}) if c.run_id == 100 else c
+                    for c in fresh.check_runs
+                )
+            }
+        )
+    again = await handler.handle(fresh)
+    assert _states(again) == [EnumPrLandingState.CHECKS_PENDING]
+    assert not any(
+        isinstance(e, (ModelPrLandingGithubRequest, ModelPrLandingAgentNeeded))
+        for e in again
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "clean",
+        "unknown",
+        "optional",
+        "unread",
+        "missing-required",
+        "pending",
+        "red",
+        "wrong-head",
+        "wrong-pass-head",
+        "wrong-lint-head",
+        "cancel-in-progress",
+        "same-run",
+        "older",
+        "no-run",
+        "no-pass-id",
+        "ambiguous-run",
+        "newer-pass",
+        "newer-pending",
+        "retried",
+        "failed",
+        "skipped",
+    ],
+)
+async def test_blocked_cancelled_twin_requires_proof(case: str) -> None:
+    store = InMemoryPrLandingRowStore()
+    handler = _contract_handler(store=store)
+    recorded = _title_copies()
+    jobs = recorded["check_runs_body"]["check_runs"]
+    passed, cancelled, lint = jobs
+    state = case if case in ("clean", "unknown") else "blocked"
+    if case == "optional":
+        recorded["required_contexts"] = ["lint"]
+    elif case == "missing-required":
+        recorded["required_contexts"].append("tests")
+    elif case == "pending":
+        lint.update(status="in_progress", conclusion=None)
+    elif case == "red":
+        lint.update(conclusion="failure")
+    elif case == "wrong-head":
+        cancelled.update(head_sha="b" * 40)
+    elif case == "wrong-pass-head":
+        passed.update(head_sha="b" * 40)
+    elif case == "wrong-lint-head":
+        lint.update(head_sha="b" * 40)
+    elif case == "cancel-in-progress":
+        cancelled.update(status="in_progress")
+    elif case == "same-run":
+        cancelled.update(details_url=passed["details_url"])
+    elif case == "older":
+        cancelled["details_url"] = cancelled["details_url"].replace("/100/", "/97/")
+    elif case == "no-run":
+        cancelled.update(details_url=None)
+    elif case == "no-pass-id":
+        passed.update(details_url=None)
+    elif case == "ambiguous-run":
+        jobs.append(dict(cancelled, id=499, details_url=None))
+    elif case in ("newer-pass", "newer-pending"):
+        newer = dict(
+            passed, id=499, details_url=passed["details_url"].replace("/99/", "/101/")
+        )
+        if case == "newer-pending":
+            newer.update(status="queued", conclusion=None)
+        jobs.append(newer)
+    elif case == "retried":
+        jobs.append(dict(cancelled, id=504, conclusion="success"))
+    elif case == "failed":
+        cancelled.update(conclusion="failure")
+    elif case == "skipped":
+        passed.update(conclusion="skipped")
+    read = await _canary_to_head_check_read(handler, recorded, mergeable_state=state)
+    reply = _head_checks_answer(read, recorded)
+    if case == "unread":
+        reply = reply.model_copy(update={"required_contexts": None})
+    emitted = await handler.handle(reply)
+    assert all(
+        r.operation is not EnumPrLandingGithubOperation.RERUN_RUNS
+        for r in emitted
+        if isinstance(r, ModelPrLandingGithubRequest)
+    )
+    row, _ = await store.load(reply.landing_key)
+    assert row is not None
+    assert row.landing is not None
+    assert row.landing.budgets.rerun_checks == ()
+    if case == "clean":
+        assert (
+            only_request(emitted).operation
+            is EnumPrLandingGithubOperation.ARM_AUTO_MERGE
+        )
+    elif case == "red":
+        assert _states(emitted) == [EnumPrLandingState.NEEDS_AGENT]
+    else:
+        assert _states(emitted) == [EnumPrLandingState.CHECKS_PENDING]
+
+
+async def test_blocked_cancelled_twin_respects_the_served_base() -> None:
+    # The PR was retargeted after admission. The full read cannot turn
+    # a blocked state into a repair on a branch this controller does not serve.
+    store = InMemoryPrLandingRowStore()
+    handler = _contract_handler(store=store)
+    recorded = _title_copies()
+    read = await _canary_to_head_check_read(
+        handler, recorded, mergeable_state="blocked"
+    )
+    reply = _head_checks_answer(read, recorded)
+    row, version = await store.load(reply.landing_key)
+    assert row is not None
+    assert await store.compare_and_set(
+        reply.landing_key, version, row.model_copy(update={"base_ref": "unserved"})
+    )
+    emitted = await handler.handle(reply)
+    assert _states(emitted) == [EnumPrLandingState.CHECKS_PENDING]
+    assert not any(isinstance(e, ModelPrLandingGithubRequest) for e in emitted)
+
+
+async def test_blocked_cancelled_twin_picks_just_the_highest_required_run() -> None:
+    handler = _contract_handler()
+    recorded = _title_copies()
+    jobs = recorded["check_runs_body"]["check_runs"]
+    jobs.append(
+        dict(
+            jobs[1],
+            name="lint",
+            id=490,
+            details_url=f"https://github.com/{CANARY}/actions/runs/103/job/490",
+        )
+    )
+    jobs.append(
+        dict(
+            jobs[1],
+            name="optional",
+            id=491,
+            details_url=f"https://github.com/{CANARY}/actions/runs/104/job/491",
+        )
+    )
+    jobs.append(dict(jobs[0], name="optional", id=492))
+    read = await _canary_to_head_check_read(
+        handler, recorded, mergeable_state="blocked"
+    )
+    emitted = await handler.handle(_head_checks_answer(read, recorded))
+    assert only_request(emitted).run_ids == (103,)
+
+
 async def test_enforce_reruns_stay_dry_run_for_the_canary() -> None:
     handler = _contract_handler(classifier=_RerunClassifier("CI Summary"))
     recorded = _recorded(3643)
