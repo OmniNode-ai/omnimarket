@@ -3,14 +3,14 @@
 """Readers for the window replay's inputs: the ledger file and its archive rolls, the serve log, the requests (OMN-25629).
 
 The accepted rows are the first line of every row in the ledger texts given (the file of record and its archive
-rolls, oldest roll first; the command reads the files). The refused requests are the serve log's ``refused`` lines joined by request id to the recorded
-append requests (one JSON ``ModelWorkLedgerAppendRequest`` per line); a refusal whose request is not in the
-record cannot be replayed and is reported as unreadable, never skipped.
+rolls, oldest roll first; the command reads the files). The refused requests are the serve log's ``refused:`` and
+``status=refused`` lines joined by request id to the recorded append requests (one JSON
+``ModelWorkLedgerAppendRequest`` per line); a refusal whose request is not in the record, or whose log lines
+carry no rule name, cannot be replayed and is reported as unreadable, never skipped.
 """
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable
 
@@ -23,7 +23,8 @@ from omnimarket.nodes.node_work_ledger_reducer_compute.models.model_work_ledger_
 )
 
 SERVE_REFUSAL_RE = re.compile(
-    r"work-ledger host (?P<host>\S+) request (?P<request_id>[0-9a-fA-F-]{36}) refused: (?P<message>.*)"
+    r"work-ledger host (?P<host>\S+) request (?P<request_id>[0-9a-fA-F-]{36}) "
+    r"(?:refused: (?P<message>.*)|status=refused\b)"
 )
 
 
@@ -37,20 +38,20 @@ def accepted_rows(texts: Iterable[str]) -> tuple[str, ...]:
 def serve_log_refusals(log_text: str) -> dict[str, str]:
     """Request id to the refusal message's first line, for every refused request the log names."""
     found: dict[str, str] = {}
-    for line in log_text.splitlines():
-        match = SERVE_REFUSAL_RE.search(line)
-        if match is not None:
-            found[match["request_id"].lower()] = match["message"].strip()
+    for match in filter(None, map(SERVE_REFUSAL_RE.search, log_text.splitlines())):
+        request_id = match["request_id"].lower()
+        found[request_id] = (match["message"] or found.get(request_id, "")).strip()
     return found
 
 
 def recorded_requests(text: str) -> dict[str, ModelWorkLedgerAppendRequest]:
-    found: dict[str, ModelWorkLedgerAppendRequest] = {}
-    for line in text.splitlines():
-        if line.strip():
-            request = ModelWorkLedgerAppendRequest.model_validate(json.loads(line))
-            found[str(request.request_id).lower()] = request
-    return found
+    return {
+        str(request.request_id).lower(): request
+        for request in map(
+            ModelWorkLedgerAppendRequest.model_validate_json,
+            filter(str.strip, text.splitlines()),
+        )
+    }
 
 
 def join_refusals(
@@ -59,7 +60,7 @@ def join_refusals(
     joined: list[ModelRefusedRequest] = []
     unreadable: list[str] = []
     for request_id, message in refusals.items():
-        request = requests.get(request_id)
+        request = requests.get(request_id) if message else None
         if request is None:
             unreadable.append(request_id)
             continue

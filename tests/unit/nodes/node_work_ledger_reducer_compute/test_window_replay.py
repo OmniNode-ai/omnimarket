@@ -351,6 +351,67 @@ def test_the_serve_log_and_the_request_record_join_by_request_id() -> None:
     assert unreadable == ("33333333-3333-4333-8333-333333333333",)
 
 
+def _done_line(request_id: UUID | str, status: str) -> str:
+    """The serve's one line per finished request, which names no rule."""
+    return (
+        "2026-11-07 09:00:00 INFO omnimarket.work_ledger_bus.bus work-ledger host h1 "
+        f"request {request_id} status={status} exit=65 lines=[] duration_ms=9 \n"
+    )
+
+
+def test_refused_request_replay_counts_a_refusal_the_log_gives_no_rule_name_for() -> (
+    None
+):
+    """A ``status=refused`` line is a refusal: without its rule name it is unreadable, never skipped."""
+    named = "33333333-3333-4333-8333-333333333333"
+    log = (
+        _done_line(FIRST_REQUEST, "refused")
+        + _done_line(SECOND_REQUEST, "accepted")
+        + f"WARNING work-ledger host h1 request {named} refused: OMN-1 gone -- r\n"
+        + _done_line(named, "refused")
+    )
+    refusals = serve_log_refusals(log)
+    record = ModelWorkLedgerAppendRequest(
+        request_id=FIRST_REQUEST,
+        rows=_request().refused_requests[0].rows,
+        requested_by_lane="beta",
+        requesting_host="h1",
+        requested_at=START,
+    )
+    joined, unreadable = join_refusals(
+        refusals, {str(FIRST_REQUEST): record, named: record}
+    )
+    assert [item.request_id for item in joined] == [named]
+    assert joined[0].file_judge_message == "OMN-1 gone -- r"
+    assert unreadable == (str(FIRST_REQUEST),)
+
+
+def test_refused_request_replay_command_fails_on_a_log_that_only_says_refused(
+    tmp_path: Path,
+) -> None:
+    ledger, archive, log, requests = _write_inputs(tmp_path)
+    log.write_text(_done_line(FIRST_REQUEST, "refused"), encoding="utf-8")
+    requests.write_text("", encoding="utf-8")
+    result = CliRunner().invoke(
+        main,
+        [
+            "--ledger",
+            str(ledger),
+            "--archive-dir",
+            str(archive),
+            "--serve-log",
+            str(log),
+            "--requests",
+            str(requests),
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    assert result.output.splitlines()[0].startswith(
+        "differences=1 rows_judged=43 refused_judged=0"
+    )
+    assert str(FIRST_REQUEST) in result.output
+
+
 def _write_inputs(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
     rows = _accepted_rows()
     archive = tmp_path / "archive"

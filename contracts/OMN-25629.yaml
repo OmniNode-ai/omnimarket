@@ -88,6 +88,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py -k "citing_a_ruling or judging_hosts or one_worktree_spelled" -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn25629-refusal-without-rule-name
+  description: A refused request the serve log names only as status=refused counts as a difference and fails the replay, so no refusal of the window is skipped. Both cases fail at the merge base. This does not prove AC2 on a real window, because the refused requests' rows and rule names are not recorded.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py -k "gives_no_rule_name_for or only_says_refused" -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn25629-ac3-accepted-20261206t1945z
   description: Second-lane accepted binding for AC3. The failing control with an altered guard lists differences, and the command run with a planted guard break prints a non-empty difference count and exits non-zero. Both tests fail at the parent of the implementing merge, where the test module is absent.
   source: manual

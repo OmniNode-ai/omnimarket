@@ -55,6 +55,10 @@ outputs:
 terminal_event: onex.evt.omnimarket.work-ledger-reducer-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.work-ledger-reducer-requested.v1
+  # OMN-25629: the window replay is run by hand over a ledger copy and a serve log.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_work_ledger_reducer_compute --ledger <file> --archive-dir <dir> --days 14
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.work-ledger-reducer-requested.v1
