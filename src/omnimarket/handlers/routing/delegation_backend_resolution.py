@@ -862,21 +862,20 @@ def resolve_delegation_backend(
             "overlay must resolve the model identifier at deploy time."
         )
 
-    # OMN-13161: the per-backend output-token budget is contract-resolved — there
-    # is no Python constant or env-var fallback for the value. A backend that omits
-    # max_tokens (or sets a non-positive one) fails closed rather than silently
-    # falling back to a magic number.
+    # OMN-13161: a declared output limit is checked. A row that names none takes
+    # its model's own limit (OMN-18925), never a Python constant or an env var.
+    # A null is a declared value, refused here as the wire model refuses it.
     raw_max_tokens = backend.get("max_tokens")
-    if not isinstance(raw_max_tokens, int) or isinstance(raw_max_tokens, bool):
+    if "max_tokens" not in backend:
+        from omnimarket.handlers.routing.local_byok_route import catalog_output_budget
+
+        raw_max_tokens = catalog_output_budget(backend.get("provider", ""), model_name)[
+            0
+        ]
+    if type(raw_max_tokens) is not int or raw_max_tokens < 1:
         raise RuntimeError(
-            f"backend {backend.get('backend_id')!r} has no integer max_tokens; the "
-            "routing contract (bifrost_delegation.yaml + overlay) must declare a "
-            "per-backend output-token budget (OMN-13161)."
-        )
-    if raw_max_tokens < 1:
-        raise RuntimeError(
-            f"backend {backend.get('backend_id')!r} declares max_tokens="
-            f"{raw_max_tokens}; the per-backend output-token budget must be >= 1."
+            f"backend {backend.get('backend_id')!r}: max_tokens is not a positive "
+            "integer (OMN-13161)."
         )
 
     # OMN-13170: the per-backend HTTP timeout is contract-resolved — there is no

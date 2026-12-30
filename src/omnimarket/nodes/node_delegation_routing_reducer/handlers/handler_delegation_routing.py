@@ -96,6 +96,7 @@ from omnimarket.handlers.routing.delegation_system_prompts import (
     SYSTEM_PROMPTS as _SYSTEM_PROMPTS,
 )
 from omnimarket.handlers.routing.input_exclusion import bounded_members
+from omnimarket.handlers.routing.local_byok_route import catalog_output_budget
 from omnimarket.handlers.routing.measured_correct_ceiling import (
     exceeds_measured_correct_ceiling,
     grounded_input_budget,
@@ -873,16 +874,13 @@ def _load_bifrost_endpoints() -> dict[str, BifrostBackendRef]:
         url = (backend.endpoint_url or "").strip()
         model_name = (backend.model_name or "").strip()
         if url and backend.provider == "local" and not model_name:
-            msg = (
+            raise ProtocolConfigurationError(
                 f"local_model_binding_missing: backend {backend.backend_id!r} "
                 "has an endpoint_url but no model_name. This is an incomplete "
                 "lane binding, not an unavailable model server. Render the "
                 "lane bifrost contract with model_name equal to the served id "
                 "reported by that endpoint's /v1/models; keep the served-id "
-                "attribution check enabled."
-            )
-            raise ProtocolConfigurationError(
-                msg,
+                "attribution check enabled.",
                 context=ModelInfraErrorContext(
                     transport_type=EnumInfraTransportType.FILESYSTEM,
                     operation="load_bifrost_endpoints",
@@ -892,15 +890,14 @@ def _load_bifrost_endpoints() -> dict[str, BifrostBackendRef]:
             continue
         provider = (backend.provider or "").strip()
         if not provider:
-            context = ModelInfraErrorContext.with_correlation(
-                transport_type=EnumInfraTransportType.FILESYSTEM,
-                operation="load_bifrost_endpoints",
-            )
             raise ProtocolConfigurationError(
                 "Bifrost backend "
                 f"{backend.backend_id!r} has an executable endpoint but no "
                 "declared provider provenance.",
-                context=context,
+                context=ModelInfraErrorContext.with_correlation(
+                    transport_type=EnumInfraTransportType.FILESYSTEM,
+                    operation="load_bifrost_endpoints",
+                ),
             )
 
         backends[backend.backend_id] = BifrostBackendRef(
@@ -910,9 +907,12 @@ def _load_bifrost_endpoints() -> dict[str, BifrostBackendRef]:
             timeout_ms=backend.timeout_ms,
             # OMN-13345: carry the contract-declared per-backend output ceiling
             # (cloud-glm: 65536) onto the resolved backend so the routing
-            # decision can thread it to the orchestrator. The wire DTO already
-            # validates max_tokens >= 1, so no default is substituted here.
-            max_tokens=backend.max_tokens,
+            # decision can thread it to the orchestrator. The wire DTO validates
+            # max_tokens >= 1 and defaults it, so a row that names none is read
+            # as naming none and takes its model's own limit (OMN-18925).
+            max_tokens=backend.max_tokens
+            if "max_tokens" in backend.model_fields_set
+            else catalog_output_budget(provider, model_name)[0],
             provider=provider,
             api_key_ref=backend.resolved_secret_ref,
             extra_headers=dict(backend.extra_headers)
@@ -922,11 +922,7 @@ def _load_bifrost_endpoints() -> dict[str, BifrostBackendRef]:
             # which already folds api_key_env in as a last-resort ALTERNATIVE to
             # secret_ref — never both). This is a genuine additional fallback
             # checked alongside a populated secret_ref, not an either/or choice.
-            api_key_env=(
-                backend.api_key_env.strip()
-                if isinstance(backend.api_key_env, str) and backend.api_key_env.strip()
-                else None
-            ),
+            api_key_env=(backend.api_key_env or "").strip() or None,
         )
 
     if not backends:

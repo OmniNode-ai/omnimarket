@@ -14,7 +14,9 @@ inside the overlay's window appends no second row. A condition the overlay route
 per episode under the same window, one push notice on the alert channel and one MSG row addressed to the owner
 lane, retried the same way. A condition the contract lists under ``responder_owners`` gets that row whether or
 not the overlay routes it: its owner is the alarm owner responder's lane, named in the alarm's own text
-(OMN-28302). A request that does not write delivers nothing and keeps nothing.
+(OMN-28302). A ``once_per_window`` condition gets that row only once its episode is ``owner_required_after_hours``
+old, on any ALARM tick whatever became of the post, and once per redispatch window (OMN-26322). A request that
+does not write delivers nothing and keeps nothing.
 """
 
 from __future__ import annotations
@@ -69,6 +71,8 @@ _LAST_ROW = "ledger_last_row"
 _PENDING = "ledger_pending"
 _OWNER_PENDING = "owner_pending"
 _OWNER_LAST = "owner_last"
+_OWNER_OPEN = "owner_open"
+_OWNER_DISPATCHED = "owner_dispatched"
 _FALLBACK_PENDING = "fallback_pending"
 _FALLBACK_LAST = "fallback_last"
 _REPEATED = "repeated"
@@ -254,6 +258,13 @@ class HandlerLabAlarmDeliver:
             key: dict(entry)
             for key, entry in dict(loaded.get(_OWNER_PENDING, {})).items()
         }
+        owner_open: dict[str, str] = dict(loaded.get(_OWNER_OPEN, {}))
+        owner_dispatched: dict[str, str] = {
+            key: stamped
+            for key, stamped in dict(loaded.get(_OWNER_DISPATCHED, {})).items()
+            if now - _parse(stamped)
+            < timedelta(hours=self._owners.redispatch_after_hours)
+        }
         repeated: dict[str, dict[str, str]] = {
             key: dict(marks) for key, marks in dict(loaded.get(_REPEATED, {})).items()
         }
@@ -291,17 +302,24 @@ class HandlerLabAlarmDeliver:
             for key in ended:
                 del active[key]
                 cleared.append(key)
+            # A refused post leaves no active mark, so the first-seen mark is dropped on its own.
+            for key in [k for k in owner_open if k.startswith(prefix)]:
+                if key not in active:
+                    del owner_open[key]
 
         kept = {a.subject for a in request.alarms} | set(request.held_subjects)
         gone = [
             subject
             for subject in (
-                k.removeprefix(prefix) for k in active if k.startswith(prefix)
+                k.removeprefix(prefix)
+                for k in dict.fromkeys((*active, *owner_open))
+                if k.startswith(prefix)
             )
             if subject.startswith(request.cleared_scopes) and subject not in kept
         ]
         for subject in (*request.cleared_subjects, *gone):
             key = f"{prefix}{subject}"
+            owner_open.pop(key, None)
             if key in active:
                 del active[key]
                 cleared.append(key)
@@ -312,7 +330,21 @@ class HandlerLabAlarmDeliver:
         if request.outcome is EnumDeliveryCondition.ALARM:
             for alarm in request.alarms:
                 key = alarm.key
+                once = alarm.condition in self._owners.once_per_window
                 since = _parse(active[key]) if key in active else now
+                if once:
+                    # First seen, not first posted: a late post does not restart the hours.
+                    since = _parse(owner_open[key]) if key in owner_open else since
+                    owner_open[key] = _iso(since)
+                    if (
+                        now - since
+                        >= timedelta(hours=self._owners.owner_required_after_hours)
+                        and key not in owner_pending
+                        and key not in owner_dispatched
+                    ):
+                        owner_work[key] = self._owner_entry(
+                            alarm, request.evidence, now, since=since
+                        )
                 if alarm.condition in self._owners.conditions:
                     # The alarm itself carries its owner: the post and both rows read the same detail.
                     alarm = alarm.model_copy(
@@ -329,6 +361,7 @@ class HandlerLabAlarmDeliver:
                         owner_work=owner_work,
                         evidence=request.evidence,
                         now=now,
+                        once=once,
                     )
                     if steps[key].channel is EnumDeliveryStep.FAILED:
                         unposted[key] = (alarm, steps[key].failure)
@@ -354,7 +387,11 @@ class HandlerLabAlarmDeliver:
                         "raised_at": _iso(now),
                     }
                 owner = EnumDeliveryStep.NOT_DUE
-                if self._owned(alarm.condition) and key not in owner_pending:
+                if (
+                    not once
+                    and self._owned(alarm.condition)
+                    and key not in owner_pending
+                ):
                     # A pending entry keeps its raised_at and its pushed flag; the owner step
                     # below retries it. A stamp in the window suppresses the whole owner step.
                     if key in owner_last:
@@ -404,6 +441,8 @@ class HandlerLabAlarmDeliver:
             else:
                 owner_pending.pop(key, None)
                 owner_last[key] = _iso(now)
+                if entry["condition"] in self._owners.once_per_window:
+                    owner_dispatched[key] = _iso(now)
             prior = steps.get(
                 key,
                 ModelAlarmDelivery(
@@ -439,6 +478,10 @@ class HandlerLabAlarmDeliver:
             saved[_OWNER_PENDING] = owner_pending
         if owner_last:
             saved[_OWNER_LAST] = owner_last
+        if owner_open:
+            saved[_OWNER_OPEN] = owner_open
+        if owner_dispatched:
+            saved[_OWNER_DISPATCHED] = owner_dispatched
         if fallback_pending:
             saved[_FALLBACK_PENDING] = fallback_pending
         if fallback_last:
@@ -586,6 +629,7 @@ class HandlerLabAlarmDeliver:
         owner_work: dict[str, dict[str, str]],
         evidence: str,
         now: datetime,
+        once: bool = False,
     ) -> ModelAlarmDelivery:
         """A subject already in an episode: post and route again once the interval has passed, else nothing.
 
@@ -605,7 +649,8 @@ class HandlerLabAlarmDeliver:
                 if channel is EnumDeliveryStep.DELIVERED:
                     marks["posted"] = _iso(now)
             if (
-                self._owned(alarm.condition)
+                not once
+                and self._owned(alarm.condition)
                 and now - _parse(marks.get("routed", since)) >= interval
             ):
                 owner_work[alarm.key] = self._owner_entry(
