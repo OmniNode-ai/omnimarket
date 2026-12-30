@@ -171,9 +171,12 @@ def from_the_cloud(
     task: str = TASK,
     task_type: str = "document",
     extra_headers: dict[str, str] | None = None,
-    response_format: dict[str, Any] | None = None,
+    **changes: Any,
 ) -> ModelInferenceResponseData:
-    """What the call step gives back for one cloud task. ``local`` and ``vllm`` have no key."""
+    """What the call step gives back for one cloud task. ``local`` and ``vllm`` have no key.
+
+    ``changes`` are fields of the request that reaches the call step.
+    """
     keyless = provider in ("local", "vllm")
     row = None if keyless else resolve_byok_provider_backend(provider)
     backend = "local-coder" if row is None else row.backend_id
@@ -210,8 +213,7 @@ def from_the_cloud(
         )
     )
     (intent,) = [e for e in events if isinstance(e, ModelInferenceIntent)]
-    if response_format is not None:
-        intent = intent.model_copy(update={"response_format": response_format})
+    intent = intent.model_copy(update=changes)
     key = None if keyless else KEY
     with patch.object(call_step, "_resolve_api_key", return_value=key):
         return call_step.HandlerInferenceIntent().handle(intent)

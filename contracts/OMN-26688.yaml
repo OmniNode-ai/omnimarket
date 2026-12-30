@@ -11,6 +11,7 @@ delivers:
 - AC4
 - AC7
 - AC8
+- AC10
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -32,6 +33,8 @@ requirements:
     statement: 'AC7: a provider outside the ten is refused before a key is read, by onex models add and by onex setup. Falsifier: tests/unit/routing/test_omn26688_ten_providers.py::test_ac7_a_provider_outside_the_ten_is_refused_before_its_key_is_read, test_ac7_setup_that_asks_for_the_provider_refuses_one_outside_the_ten and test_ac7_a_setup_plan_with_a_provider_outside_the_ten_is_refused, tests/unit/cli/test_omn26688_key_refusal.py and tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py'
   - id: AC8
     statement: 'AC8: each request, from this computer and in the cloud, has only the fields that the provider''s page allows for that model. Falsifier: tests/unit/delegation/test_provider_request_fields_omn26688.py on the recorded requests, red on the code before the change'
+  - id: AC10
+    statement: 'AC10: a Claude task in the cloud is sent in the format of Anthropic, and its answer is read. Falsifier: tests/unit/delegation/test_claude_in_the_cloud_omn26688.py on a server that answers as Anthropic does, red on the code before the change'
 evidence_requirements:
 - kind: tests
   description: The OMN-26688 provider, metering, key and key-window tests and the OMN-17353 parity suite pass.
@@ -81,6 +84,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/cli/test_omn26688_key_refusal.py tests/unit/nodes/node_onex_setup_effect/test_key_window_only_for_the_ten_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-ac10-claude-in-the-cloud
+  description: 'Real cloud runs of one task against a server on the same machine, with every other address blocked. At the merge base the task goes to the Messages API as a chat request with an Authorization header, and a good answer is read as an empty one, so this item fails there. The workspace number of a key is not part of it yet.'
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_claude_in_the_cloud_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac6
   description: 'Regression guard, bound to no criterion: the Config tab lists the ten. The listing was on dev before this change (omnimarket#8163), so this item also passes at the merge base. The local Done gate runs it. It does not prove AC6, which also needs the live run in dod-omn26688-live-provider-run.'
