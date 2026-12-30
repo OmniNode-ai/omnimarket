@@ -8,7 +8,7 @@ summary: >-
   and was killed with placements running. The node's contract declares the pass budget, the pass counts it from a start
   stamp the prepare step writes, leases at most the waves that can still start and returns the rest uncounted. The CPU and
   submit-command criteria are the manifest change's, not this one's.
-delivers: ["AC41"]
+delivers: ["AC44"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -123,6 +123,11 @@ requirements:
     acceptance:
       - id: "AC41"
         statement: "AC41: isolated: a lab rollout whose apply command is refused before its first change records that nothing was changed, runs no roll back and holds nothing, so the next tick tries again -- falsifier: a test under tests/unit in which the apply raises the refusal the pre-change persistence reading gives fails at the merge base (roll_back is called) and passes with this change, while a refusal after the first change still rolls back"
+  - id: "req-omn28116-ac44"
+    statement: "a long prompt is appended and one queued prompt never holds back the next"
+    acceptance:
+      - id: "AC44"
+        statement: "AC44: isolated: an operator prompt whose ledger rows are longer than one append request takes is appended whole over several requests, every append error is counted as an attempt, and a queued prompt that raises does not stop the prompts after it -- falsifier: uv run pytest tests/unit/nodes/node_operator_capture_effect/test_oversized_prompt_omn28116.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -403,4 +408,47 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac41 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_lab_rollout_scheduled_effect/test_apply_refused_before_change_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac44-oversized-prompt"
+    description: >-
+      Over the real append handler, a prompt longer than one append request lands whole in several appends and the next
+      prompt lands; a raised append error is counted as an attempt; a queued item that raises does not stop the next. The
+      file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC44"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_oversized_prompt_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac44-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the long-prompt test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac44 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_oversized_prompt_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac44-inbox-row-effect"
+    description: >-
+      The inbox message row of a prompt whose words changed to fit one cell names effect=informs and its target, and the
+      real append handler takes all of that prompt's rows under the declared relay rule, judged by the existing contract
+      double for the core-owned evaluator, both for a short prompt and for one whose rows take several requests. It does
+      not cover the evaluator installed on a runtime. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC44"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_inbox_row_effect_omn28116.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28116-ac44-inbox-row-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the inbox-row test file runs through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-28116-ac44-inbox --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_inbox_row_effect_omn28116.py -q --no-cov -p no:randomly"
         cwd: "."

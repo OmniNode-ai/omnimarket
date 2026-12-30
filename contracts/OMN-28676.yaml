@@ -39,8 +39,8 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn28676-numbers-in-files-read
-  description: The focused test file runs the real port, file tools and gate over the four criteria. The AC1 cases for a number
-    that the file writes with underscores fail at the merge base. The other cases hold what the gate already did, so they pass
+  description: The focused test file runs the real port, file tools and gate over the four criteria. Most AC2 cases for
+    digits that a comma parts in a file fail at the merge base. The other cases hold what the gate already did, so they pass
     there too and guard against a change that is too wide.
   source: manual
   binds_ac:

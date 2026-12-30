@@ -58,6 +58,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import Model
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
 from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _CATALOG,
+    _KEYS,
     _LOG,
     _SAVED_KEY,
     _STACK_WIDTH,
@@ -937,9 +938,9 @@ class ProviderModelsScreen(SetupScreen):
         if tested is not None:
             return tested.outcome == "listed"
         provider = self._provider()
-        if _hosted(provider) and not self._has_saved_key(provider):
-            return False
-        return any(e.status == "ready" for e in self._original().values())
+        return (not _hosted(provider) or self._has_saved_key(provider)) and any(
+            e.status == "ready" for e in self._original().values()
+        )
 
     def _show_initial(self) -> None:
         table = self.query_one("#found", ModelTable)
@@ -958,16 +959,20 @@ class ProviderModelsScreen(SetupScreen):
         )
 
     def action_change_key(self) -> None:
-        if _hosted(self._provider()) and not self._busy:
+        if _hosted(self._provider()):
             self._ask_source()
 
     @on(ProviderModelTable.AddAnotherEndpointChosen)
     def _ask_source(self) -> None:
         if self._busy:
             return
-        hosted = _hosted(self._provider())
+        provider = self._provider()
+        # The window sends a typed key before Save: refused here (OMN-26688 AC7).
+        if words := _lazy(_KEYS).outside_provider_words(provider):
+            self._note(words, "warning")
+            return
         window = KeyScreen(
-            self._provider(),
+            provider,
             change=False,
             runner=self._runner,
             list_models=self._list_models,
@@ -978,11 +983,12 @@ class ProviderModelsScreen(SetupScreen):
                 self._tested_catalog = window.tested_catalog
                 self._accepted = False
                 self._listed = None
-                self.query_one("#key" if hosted else "#url", Input).value = value
-                if not hosted and window.entered_key is not None:
-                    self.query_one(
-                        "#key", Input
-                    ).value = window.entered_key.get_secret_value()
+                self.query_one(
+                    "#key" if _hosted(provider) else "#url", Input
+                ).value = value
+                # Only the window for an address keeps a key of its own.
+                if key := window.entered_key:
+                    self.query_one("#key", Input).value = key.get_secret_value()
                 self._show_rows([])
                 self._schedule_find()
 
