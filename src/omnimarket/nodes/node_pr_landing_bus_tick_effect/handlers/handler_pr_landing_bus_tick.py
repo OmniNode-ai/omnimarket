@@ -19,7 +19,7 @@ handle(ModelLandingBusTickRequest) -> ModelLandingBusTickResult, on every host t
 
 The handler reads and writes no file: a host needs the overlay, its name and the bus. This slice
 never constructs a merge, arm or rerun writer. Between the decision and the state record it hands the
-planned steps of an accepted draft to the injected hands, when there are any (OMN-27838).
+planned steps of an accepted draft to the hands serve() is given, when there are any (OMN-27838).
 """
 
 from __future__ import annotations
@@ -216,14 +216,12 @@ class HandlerPrLandingBusTick:
         log: ProtocolTopicLog | None = None,
         decider: ProtocolTickDecider | None = None,
         clock: Callable[[], datetime] | None = None,
-        hands: ProtocolDraftStepHands | None,
     ) -> None:
         self._overlay = overlay if overlay is not None else default_overlay()
         self._host = host
         self._log: ProtocolTopicLog = log if log is not None else InMemoryTopicLog()
         self._decider: ProtocolTickDecider = decider or NodePathDecider()
         self._clock: Callable[[], datetime] = clock or (lambda: datetime.now(UTC))
-        self._hands = hands
         self._topics = bus_tick_topics()
         self._subject = f"{self._overlay.lease.kind}:{self._overlay.scope}"
 
@@ -294,6 +292,16 @@ class HandlerPrLandingBusTick:
 
     # ------------------------------------------------------------------ the tick
     def handle(self, request: ModelLandingBusTickRequest) -> ModelLandingBusTickResult:
+        """One tick that hands no draft step over."""
+        return self.serve(request, hands=None)
+
+    def serve(
+        self,
+        request: ModelLandingBusTickRequest,
+        *,
+        hands: ProtocolDraftStepHands | None,
+    ) -> ModelLandingBusTickResult:
+        """One tick; a served one hands an accepted draft's planned steps to ``hands``."""
         overlay = self._overlay
         if request.scope != overlay.scope:
             raise ValueError(
@@ -379,9 +387,9 @@ class HandlerPrLandingBusTick:
             if draft_step_key(s) not in state.draft_taken
         )
         settings = overlay.draft_steps
-        if self._hands is not None and settings is not None:
+        if hands is not None and settings is not None:
             try:
-                handed = self._hands.handle(
+                handed = hands.handle(
                     ModelDraftStepsRequest(
                         steps=fresh,
                         facts=facts,

@@ -58,6 +58,13 @@
 # <root>/node_pr_landing_decision_compute/overlay.yaml (kind and name), then
 # the exhaustion_owner declared below. The pure tick reads no overlay.
 #
+# 0.5.1 (OMN-27211): the caller leaves its gate for running checks off a PR
+# under a lease. When a lease ends on a tick and a required context of a red
+# head has neither passed, failed nor been cancelled, that tick sends the head
+# no worker, rerun or update and puts it in no shared cause; the next tick's
+# facts, gathered without the lease, carry the caller's gate. An unread
+# required set holds nothing.
+#
 # 0.6.0 (OMN-27838) plans the next step of a draft a second lane accepted at its head and nobody holds: the join of
 # the base, then the whole test run, then the Lab line, one at a time, as draft_steps. A clean behind head is joined
 # by the update_branch action; a conflicting head's join is the heal node's, the test run and Lab line the lab

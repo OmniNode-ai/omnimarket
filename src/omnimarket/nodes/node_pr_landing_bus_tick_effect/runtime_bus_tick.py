@@ -154,14 +154,16 @@ def run_once(
         host=host,
         log=log if log is not None else build_log(overlay),
         clock=clock,
-        hands=None
+    )
+    hands = (
+        None
         if overlay.draft_steps is None
-        else HandlerPrLandingDraftSteps(asyncio.run(_draft_box(overlay.draft_steps))),
+        else HandlerPrLandingDraftSteps(asyncio.run(_draft_box(overlay.draft_steps)))
     )
     results: list[ModelLandingBusTickResult] = []
     try:
         for request in handler.unanswered():
-            results.append(handler.handle(request))
+            results.append(handler.serve(request, hands=hands))
     except (
         Exception
     ) as exc:  # the bus could not be read or written, or the lease log is unreadable
@@ -214,7 +216,6 @@ def request_once(
         host=REQUEST_HOST,
         log=log if log is not None else build_log(overlay),
         clock=clock,
-        hands=None,
     )
     request = handler.request(requested_by)
     return {

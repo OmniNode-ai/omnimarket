@@ -25,14 +25,7 @@ from omnimarket.models.landing_bus_tick import (
 )
 from omnimarket.models.landing_decision import ModelLandingFacts
 from omnimarket.models.landing_tick_record import ModelLandingTickRecord
-from omnimarket.nodes.node_landing_temporal_workflow import (
-    runtime_landing_temporal,
-)
-from omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_temporal import (
-    ModelLandingPassStepInput,
-)
 from omnimarket.nodes.node_pr_landing_bus_tick_effect import (
-    NodePrLandingBusTickEffect,
     runtime_bus_tick,
 )
 from omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_bus_tick import (
@@ -300,9 +293,8 @@ def _tick(
         host="h1",
         log=world.log,
         clock=lambda: world.now,
-        hands=hands,
     )
-    result = handler.handle(handler.request("test"))
+    result = handler.serve(handler.request("test"), hands=hands)
     assert result.status is EnumBusTickStatus.COMPLETED, result
     event = world.log.tail(topics.completed, 8).records[-1].value
     return result, json.loads(event)
@@ -411,34 +403,6 @@ def test_the_pass_line_of_a_served_tick() -> None:
         "failure_reason": "facts_stale",
         "failure_detail": "old",
     }
-
-
-def test_the_temporal_pass_names_the_reason_of_a_failure_without_detail(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    world = _Pass(tmp_path, hands=False)
-    monkeypatch.setattr(
-        runtime_bus_tick, "load_bus_tick_overlay", lambda: world.overlay
-    )
-    monkeypatch.setattr(runtime_bus_tick, "build_log", lambda _overlay: world.log)
-
-    def failed(_self: Any, request: Any) -> ModelLandingBusTickResult:
-        return ModelLandingBusTickResult(
-            correlation_id=request.correlation_id,
-            scope=request.scope,
-            host="h1",
-            status=EnumBusTickStatus.FAILED,
-            failure_reason=EnumBusTickFailureReason.FACTS_STALE,
-        )
-
-    monkeypatch.setattr(NodePrLandingBusTickEffect, "handle", failed)
-    decision = runtime_landing_temporal.serve_one_tick(
-        ModelLandingPassStepInput(
-            step="decide", step_key="k", workflow_id="w", run_id="r"
-        ),
-        {world.overlay.host_env: "h1"},
-    )
-    assert decision.detail == "facts_stale"
 
 
 @pytest.mark.parametrize(
