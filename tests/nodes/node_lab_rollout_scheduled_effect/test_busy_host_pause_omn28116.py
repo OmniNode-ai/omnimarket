@@ -5,7 +5,9 @@
 The declared apply waits on each rollout with a time limit. On a busy host that limit runs out although no runtime has
 failed, and the run used to roll the whole namespace back. It now records a pause, and the next run applies the same
 roll again for the runtimes that are left. A wait that runs out with a failed runtime, a failed migrate Job and every
-other refusal keep the way back. The handler here is the one the node's factory builds for the host tick, over the
+other refusal keep the way back. A pause is bounded, by the settings row max_paused_minutes or else by its UTC day: a
+runtime that never becomes ready without failing, or runtimes that cannot be read, end in the way back. A newer build
+replaces a paused roll. The handler here is the one the node's factory builds for the host tick, over the
 fixture cluster of the once-a-day test.
 
 The apply stderr in ``fixtures/apply_stderr_*`` is what the declared apply script writes. ``qdrant_deadline`` is the
@@ -33,6 +35,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rol
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.container.container_lab_rollout_scheduled import (
     create_handler,
+    load_lab_rollout_keys,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_roll_gate import (
     PAUSE_FILE,
@@ -98,6 +101,7 @@ class BusyCluster(Cluster):
         self.check_detail = ""
         self.pods: list[dict[str, object]] = []
         self.pods_unreadable = False
+        self.check_fails_silently = False
 
     def run(
         self,
@@ -115,7 +119,7 @@ class BusyCluster(Cluster):
             return ModelCommandResult(
                 returncode=1, stdout="", stderr=self.apply_errors.pop(0)
             )
-        if argv[0] == "check-lab" and self.check_detail:
+        if argv[0] == "check-lab" and (self.check_detail or self.check_fails_silently):
             answer = {
                 "signin_ok": False,
                 "answer_ok": False,
@@ -226,17 +230,6 @@ def test_a_host_still_busy_stays_paused_and_keeps_the_first_time(
     assert outcome == "completed", detail
     assert _paused(tmp_path).paused_at == NOW
     assert cluster.applied_tags() == [NEW, NEW]
-
-
-def test_a_roll_still_paused_on_a_later_day_is_a_failed_run(tmp_path: Path) -> None:
-    cluster = _pause_one(tmp_path)
-    cluster.apply_errors = [WAIT]
-
-    outcome, _ = run_tick(cluster, tmp_path, NOW + timedelta(days=1))
-
-    assert outcome == "failed"
-    assert cluster.applied_tags() == [NEW, NEW]
-    assert (tmp_path / PAUSE_FILE).exists()
 
 
 def test_a_wait_with_a_failed_runtime_takes_the_way_back(tmp_path: Path) -> None:
@@ -557,16 +550,183 @@ def test_outside_the_window_a_paused_roll_with_no_failed_runtime_waits(
     assert (tmp_path / PAUSE_FILE).exists()
 
 
-def test_a_roll_paused_over_a_day_is_a_failed_run_outside_the_window(
+#: A runtime that runs, never becomes ready and never restarts: no declared failure names it.
+NEVER_READY_POD = {
+    "metadata": {"name": "runtime-y"},
+    "status": {
+        "containerStatuses": [
+            {"state": {"running": {}}, "ready": False, "restartCount": 0}
+        ]
+    },
+}
+#: The bound the tests store in the settings row.
+BOUND = timedelta(minutes=360)
+
+
+def _bounded(cluster: BusyCluster, row: str = "360") -> BusyCluster:
+    cluster.store[load_lab_rollout_keys()["max_paused_minutes"]] = row
+    return cluster
+
+
+def test_a_runtime_that_never_becomes_ready_is_taken_back_after_the_bound(
+    tmp_path: Path,
+) -> None:
+    cluster = _bounded(_pause_one(tmp_path))
+    cluster.pods = [NEVER_READY_POD]
+    cluster.apply_errors = [WAIT]
+    run_tick(cluster, tmp_path, NOW + timedelta(minutes=30))
+    assert cluster.applied_tags() == [NEW, NEW]
+
+    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(hours=7))
+
+    assert outcome == "failed", detail
+    assert cluster.applied_tags() == [NEW, NEW, OLD]
+    assert "paused for more than 360 minutes" in detail
+    assert cluster.verdicts()[-1] == "rolled_back"
+    assert not (tmp_path / PAUSE_FILE).exists()
+
+
+@pytest.mark.parametrize(
+    ("past", "tags"),
+    [(timedelta(0), [NEW]), (timedelta(minutes=1), [NEW, OLD])],
+    ids=["at-the-bound", "past-the-bound"],
+)
+def test_the_way_back_starts_only_past_the_bound(
+    tmp_path: Path, past: timedelta, tags: list[str]
+) -> None:
+    cluster = _bounded(_pause_one(tmp_path))
+
+    run_tick(cluster, tmp_path, NOW + BOUND + past)
+
+    assert cluster.applied_tags() == tags
+
+
+def test_runtimes_that_cannot_be_read_are_taken_back_after_the_bound(
+    tmp_path: Path,
+) -> None:
+    cluster = _bounded(BusyCluster())
+    cluster.apply_errors = [WAIT]
+    cluster.pods_unreadable = True
+    run_tick(cluster, tmp_path)
+
+    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(hours=7))
+
+    assert outcome == "failed", detail
+    assert cluster.applied_tags() == [NEW, OLD]
+    assert "paused for more than 360 minutes" in detail
+    assert not (tmp_path / PAUSE_FILE).exists()
+
+
+def test_the_roll_taken_back_after_the_bound_is_held_until_a_newer_build(
+    tmp_path: Path,
+) -> None:
+    cluster = _bounded(_pause_one(tmp_path))
+    _host_tick(cluster, tmp_path, NOW + timedelta(hours=7))
+    for name in (MAIN, HELD, DELEGATION):
+        cluster.images[name] = (cluster.images[name][0], OLD)
+
+    _, detail = _host_tick(cluster, tmp_path, NOW + timedelta(days=1))
+
+    assert "is held until a newer build lands" in detail
+    assert cluster.applied_tags() == [NEW, OLD]
+    cluster.tags.append(NEWER)
+    _host_tick(cluster, tmp_path, NOW + timedelta(days=1, minutes=30))
+    assert cluster.applied_tags() == [NEW, OLD, NEWER]
+
+
+def test_a_hold_the_roll_cannot_keep_stops_the_way_back_of_a_spent_bound(
+    tmp_path: Path,
+) -> None:
+    cluster = _bounded(_pause_one(tmp_path))
+    hold(tmp_path, "onex-api", NOW + timedelta(hours=8))
+
+    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(hours=7))
+
+    assert outcome == "failed", detail
+    assert "cannot keep the holds of onex-api" in detail
+    assert "paused for more than 360 minutes" in detail
+    assert cluster.applied_tags() == [NEW]
+    assert (tmp_path / PAUSE_FILE).exists()
+
+
+@pytest.mark.parametrize("row", ["", "0", "six hours"], ids=["no-row", "zero", "text"])
+def test_with_no_usable_bound_row_a_pause_ends_on_the_next_utc_day(
+    tmp_path: Path, row: str
+) -> None:
+    cluster = _bounded(_pause_one(tmp_path), row)
+
+    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(hours=12))
+
+    assert outcome == "completed", detail
+    assert cluster.applied_tags() == [NEW]
+
+    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(hours=18))
+
+    assert outcome == "failed", detail
+    assert "still paused on a later UTC day" in detail
+    assert cluster.applied_tags() == [NEW, OLD]
+    assert not (tmp_path / PAUSE_FILE).exists()
+
+
+def test_a_newer_build_replaces_a_paused_roll(tmp_path: Path) -> None:
+    cluster = _pause_one(tmp_path)
+    cluster.tags.append(NEWER)
+    cluster.images[MAIN] = (cluster.images[MAIN][0], NEW)
+    # The paused Deployment is still rolling: the newer build must not wait for it to be Ready.
+    cluster.writer_replicas = 2
+
+    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(minutes=30))
+
+    assert outcome == "completed", detail
+    assert cluster.applied_tags() == [NEW, NEWER]
+    assert cluster.verdicts()[-1] == "rolled"
+    assert not (tmp_path / PAUSE_FILE).exists()
+
+
+def test_a_replacing_build_keeps_the_paused_way_back_and_the_first_time(
+    tmp_path: Path,
+) -> None:
+    cluster = _bounded(_pause_one(tmp_path))
+    cluster.tags.append(NEWER)
+    for name in (MAIN, HELD, DELEGATION):
+        cluster.images[name] = (cluster.images[name][0], NEW)
+    cluster.apply_errors = [WAIT]
+
+    run_tick(cluster, tmp_path, NOW + timedelta(minutes=30))
+
+    paused = _paused(tmp_path)
+    assert (paused.roll.from_tag, paused.roll.to_tag) == (OLD, NEWER)
+    assert paused.paused_at == NOW
+
+    run_tick(cluster, tmp_path, NOW + timedelta(hours=7))
+
+    assert cluster.applied_tags() == [NEW, NEWER, OLD]
+
+
+def test_a_replacing_build_that_is_refused_goes_back_to_the_paused_from_tag(
     tmp_path: Path,
 ) -> None:
     cluster = _pause_one(tmp_path)
+    cluster.tags.append(NEWER)
+    for name in (MAIN, HELD, DELEGATION):
+        cluster.images[name] = (cluster.images[name][0], NEW)
+    cluster.apply_errors = ["error: forbidden\n"]
 
-    outcome, detail = run_tick(cluster, tmp_path, NOW + timedelta(hours=22))
+    run_tick(cluster, tmp_path, NOW + timedelta(minutes=30))
 
-    assert outcome == "failed", detail
-    assert cluster.applied_tags() == [NEW]
-    assert (tmp_path / PAUSE_FILE).exists()
+    assert cluster.applied_tags() == [NEW, NEWER, OLD]
+
+
+def test_a_failed_check_with_no_detail_takes_the_way_back(tmp_path: Path) -> None:
+    cluster = BusyCluster()
+    cluster.check_fails_silently = True
+
+    outcome, detail = run_tick(cluster, tmp_path)
+
+    assert outcome == "failed"
+    assert "the check gave no detail" in detail
+    assert cluster.applied_tags() == [NEW, OLD]
+    assert not (tmp_path / PAUSE_FILE).exists()
 
 
 def test_outside_the_window_runtimes_that_cannot_be_read_are_a_failed_run(

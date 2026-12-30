@@ -10,7 +10,10 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import ModelRoll
 
 
 class ModelLabRollPause(BaseModel):
-    """A roll whose rollout wait ran out with no failed runtime; the next run applies it again."""
+    """A roll whose rollout wait ran out with no failed runtime; the next run applies it, or a newer build, again.
+
+    ``paused_at`` is the first pause, which the bound counts from.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 

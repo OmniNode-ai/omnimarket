@@ -17,7 +17,7 @@ import re
 import shlex
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -368,6 +368,25 @@ class FileRollPause:
         return ModelLabRollPauseResult(
             waited=True, failed=self.failed_runtimes(request.namespace)
         )
+
+    def overdue(self, pause: ModelLabRollPause, now: datetime) -> str | None:
+        """Why the pause has outlasted its bound, or None while it has not.
+
+        The bound is the settings row; with no row, or one that is not a whole number above zero, it is the end of the
+        UTC day the roll paused on, so no pause is without a bound.
+        """
+        row = self._ctx.optional("max_paused_minutes")
+        if row.isdecimal() and int(row) > 0:
+            if now - pause.paused_at > timedelta(minutes=int(row)):
+                return f"the roll was paused for more than {int(row)} minutes"
+            return None
+        if row:
+            logging.getLogger(__name__).error(
+                "the pause bound row is not a whole number of minutes above zero"
+            )
+        if now.astimezone(UTC).date() > pause.paused_at.astimezone(UTC).date():
+            return "the roll was still paused on a later UTC day"
+        return None
 
     def failed_runtimes(self, namespace: str) -> tuple[str, ...] | None:
         """One line per pod with a failed container, or ``None`` when the pods cannot be read."""
