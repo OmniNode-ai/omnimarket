@@ -27,12 +27,13 @@ from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer impor
 )
 from tests.helpers.operating_limits import CLOSER_LIMITS, LimitsStore
 from tests.nodes.node_sprint_closer_effect.closer_seam import stored_limits
+from tests.nodes.node_sprint_closer_effect.listed_seam import listed
 
 pytestmark = pytest.mark.unit
 
 RECORD = "sprint_closer_limits"
 PLAN = ModelSprintCloserPlan(
-    project_id="p", owner_assignees=("Owner",), actor="test (none)", dry_run=False
+    owner_assignees=("Owner",), actor="test (none)", dry_run=False
 )
 CHANGED: dict[str, object] = {
     "check_timeout_s": 11,
@@ -138,7 +139,7 @@ def test_closer_limits_unread_ends_the_run_before_any_ticket(
     activities = SprintCloserActivities(sources, cast(Any, None))
 
     for run in (
-        lambda: sources.list_ticket_ids(PLAN),
+        lambda: list(sources.list_tickets(PLAN).ticket_ids),
         lambda: sources.run_ticket(PLAN, "OMN-1"),
     ):
         with pytest.raises(LimitsUnreadError) as refused:
@@ -166,6 +167,7 @@ def test_closer_limits_unread_ends_run_once_naming_the_keys(
         ),
     )
 
+    monkeypatch.setenv("ONEX_SPRINT_OWNER_ASSIGNEES", "Owner")
     code = runtime_sprint_closer.main(
         ["run-once", "--live", "--omni-home", str(tmp_path), "--ticket", "OMN-1"]
     )
@@ -180,20 +182,17 @@ def test_closer_limits_from_store_travel_with_the_run(
 ) -> None:
     operating_limits_store.records[RECORD] = dict(CHANGED)
 
-    class Tracker:
-        def open_issue_ids(self, project_id: str) -> list[str]:
-            return ["OMN-1"]
-
     sources = LiveSprintCloserSources(
-        linear=cast(Any, Tracker()),
+        linear=cast(Any, object()),
         dod=cast(Any, object()),
+        **listed(["OMN-1"]),
         ticket_read_limits=stored_limits(),
     )
     raw = SprintCloserActivities(sources, cast(Any, None)).list_tickets(
         PLAN.model_dump_json()
     )
-    listed = ModelSprintCloserTicketList.model_validate_json(raw)
+    answered = ModelSprintCloserTicketList.model_validate_json(raw)
 
-    assert (listed.batch_width, listed.run_budget_seconds) == (2, 15)
-    assert listed.limits is not None
-    assert listed.limits.model_dump() == CHANGED
+    assert (answered.batch_width, answered.run_budget_seconds) == (2, 15)
+    assert answered.limits is not None
+    assert answered.limits.model_dump() == CHANGED

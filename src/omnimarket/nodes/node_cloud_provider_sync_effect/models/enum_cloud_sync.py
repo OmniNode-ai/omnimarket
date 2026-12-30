@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""How a cloud provider request ended, and why (OMN-28737)."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+__all__ = ["EnumCloudSyncStatus", "EnumCloudSyncWhy"]
+
+
+class EnumCloudSyncStatus(StrEnum):
+    DONE = "done"
+    #: The cloud holds nothing new: nothing was sent, or it refused.
+    NOT_DONE = "not_done"
+    #: Sent without a clear answer, and not seen in the list since.
+    NOT_KNOWN = "not_known"
+
+
+class EnumCloudSyncWhy(StrEnum):
+    """The reason; the CLI and the TUI put each in their own words."""
+
+    # Nothing was sent.
+    TURNED_OFF = "turned_off"
+    #: The person's rule: every task stays on models they run.
+    KEPT_HERE = "kept_here"
+    #: Not a name in onex_environments.yaml, or that file cannot be read.
+    UNKNOWN_ENVIRONMENT = "unknown_environment"
+    SIGNED_OUT = "signed_out"
+    NO_CLOUD_KEY = "no_cloud_key"
+    OTHER_ENVIRONMENT = "other_environment"
+    #: No yes, or a yes to another key, provider, team or environment, or the account's key is not
+    #: the one the question named, or the key of this yes was removed since: ask again.
+    NO_YES = "no_yes"
+    NO_KEY = "no_key"
+    #: The cloud cannot reach an address on this computer.
+    NEEDS_ADDRESS = "needs_address"
+    # The cloud's answer.
+    CLOUD_KEY_REFUSED = "cloud_key_refused"
+    CLOUD_PROBLEM = "cloud_problem"
+    NO_ANSWER = "no_answer"
+    #: This environment's server does not have the route yet.
+    NOT_THERE_YET = "not_there_yet"
+    REFUSED = "refused"
+    CHANGED_ELSEWHERE = "changed_elsewhere"
+    GONE = "gone"

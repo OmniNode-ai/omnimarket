@@ -142,6 +142,9 @@ from omnimarket.models.delegation.wire.model_quality_gate import (
 from omnimarket.nodes.node_delegation_quality_gate_reducer.container.container_numbers_grounded import (
     NUMBERS_GROUNDED,
 )
+from omnimarket.nodes.node_delegation_quality_gate_reducer.container.container_stated_limit import (
+    STATED_LIMIT,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifact_blocks import (
     _JSON_FENCE_LANG_TAGS,
     _PYTHON_FENCE_LANG_TAGS,
@@ -188,14 +191,7 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prompt_artif
     prompt_requested_artifact_language,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
-    SENTENCE_LIMIT_WORDS,
-    first_whole_answer_match,
-)
-from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
     count_prose_sentences as _count_prose_sentences,
-)
-from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
-    sentence_limit as _sentence_limit,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.response_contract_class_checks import (
     scored_when_unvetoed,
@@ -215,6 +211,9 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_
     EnumQualityGateCategory,
     ModelQualityGateResult,
     ModelQualityRuleEvaluation,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_stated_limit import (
+    ModelStatedLimitRequest,
 )
 
 # Error phrases that indicate LLM refusal or malformed output.
@@ -1515,7 +1514,9 @@ def _check_within_sentence_limit(
     The prompt is the grounding source. With no stated limit, or no prompt, there
     is nothing to hold the answer to and the check passes.
     """
-    limit = _sentence_limit(grounding_source)
+    limit = STATED_LIMIT.handle(
+        ModelStatedLimitRequest(prompt=grounding_source)
+    ).sentences
     if limit is None:
         return None
     count = _count_prose_sentences(content)
@@ -1533,20 +1534,6 @@ def _check_within_sentence_limit(
 # were longer, and every one was accepted. A per-sentence ceiling ("at most 20
 # words per sentence") is a different rule and is not read as a total.
 _WORD_LIMIT_CHECK = "within_word_limit"
-_WORD_LIMIT_RE = re.compile(
-    r"\b(?:at\s+most|no\s+more\s+than)\s+(\d+|" + "|".join(SENTENCE_LIMIT_WORDS) + r")"
-    r"\s+words?\b(?!\s+(?:per|a|each|every)\b)",
-    re.IGNORECASE,
-)
-
-
-def _word_limit(prompt: str | None) -> int | None:
-    """The first "at most N words" limit the prompt sets on the whole answer."""
-    match = first_whole_answer_match(_WORD_LIMIT_RE, prompt or "")
-    if match is None:
-        return None
-    raw = match.group(1).lower()
-    return int(raw) if raw.isdigit() else SENTENCE_LIMIT_WORDS[raw]
 
 
 def _check_within_word_limit(
@@ -1557,7 +1544,7 @@ def _check_within_word_limit(
     The prompt is the grounding source. With no stated limit, or no prompt, there
     is nothing to hold the answer to and the check passes.
     """
-    limit = _word_limit(grounding_source)
+    limit = STATED_LIMIT.handle(ModelStatedLimitRequest(prompt=grounding_source)).words
     if limit is None:
         return None
     count = len(content.split())

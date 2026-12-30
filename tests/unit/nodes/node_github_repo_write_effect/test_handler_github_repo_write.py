@@ -81,6 +81,8 @@ _MOVED = "a7f20d7a0" + "0" * 31
 _NODE_ID = "PR_kwDOR6jjtc8AAAABFQhbqA"
 _CORRELATION = UUID("00000000-0000-4000-8000-000000020912")
 _LANE = "scm-ops-5d21"
+# A lane the contract gives the ready right (OMN-28340).
+_READY_LANE = "orchestrator-5d21-swarm"
 _RUN = "run-omn20912"
 _NOW = 1_791_000_000.0  # the handler's clock; every recorded reset is an hour later
 _CONTRACT = (
@@ -257,7 +259,7 @@ async def test_pr_create_returns_the_open_pr_for_the_head_without_creating() -> 
 
 async def test_same_idempotency_key_twice_sends_nothing_the_second_time() -> None:
     create = create_pull_request_request(
-        _REPO, title="t", head="h1", base="dev", body="", draft=False
+        _REPO, title="t", head="h1", base="dev", body="", draft=True
     )
     transport = _Recorded(
         [
@@ -296,7 +298,7 @@ async def test_pr_create_refuses_a_moved_branch_tip() -> None:
 
 async def test_pr_create_github_refusal_is_typed() -> None:
     create = create_pull_request_request(
-        _REPO, title="t", head="h2", base="dev", body="", draft=False
+        _REPO, title="t", head="h2", base="dev", body="", draft=True
     )
     transport = _Recorded(
         [
@@ -373,7 +375,12 @@ async def test_pr_ready_marks_a_draft_ready() -> None:
         ]
     )
     result = await _handler(transport).handle(
-        _req(EnumRepoWriteOperation.PR_READY, pr_number=4000, expected_head_sha=_HEAD)
+        _req(
+            EnumRepoWriteOperation.PR_READY,
+            pr_number=4000,
+            expected_head_sha=_HEAD,
+            requested_by_lane=_READY_LANE,
+        )
     )
     assert isinstance(result, ModelRepoWriteCompleted)
     assert result.replayed is False
@@ -383,7 +390,12 @@ async def test_pr_ready_marks_a_draft_ready() -> None:
 async def test_pr_ready_on_a_ready_pr_is_a_replay() -> None:
     transport = _Recorded([(pull_request_request(_REPO, 4000), _ok(_pr()))])
     result = await _handler(transport).handle(
-        _req(EnumRepoWriteOperation.PR_READY, pr_number=4000, expected_head_sha=_HEAD)
+        _req(
+            EnumRepoWriteOperation.PR_READY,
+            pr_number=4000,
+            expected_head_sha=_HEAD,
+            requested_by_lane=_READY_LANE,
+        )
     )
     assert isinstance(result, ModelRepoWriteCompleted)
     assert result.replayed is True
@@ -400,7 +412,12 @@ async def test_graphql_errors_in_a_200_are_a_refusal() -> None:
         ]
     )
     result = await _handler(transport).handle(
-        _req(EnumRepoWriteOperation.PR_READY, pr_number=4000, expected_head_sha=_HEAD)
+        _req(
+            EnumRepoWriteOperation.PR_READY,
+            pr_number=4000,
+            expected_head_sha=_HEAD,
+            requested_by_lane=_READY_LANE,
+        )
     )
     assert isinstance(result, ModelRepoWriteFailed)
     assert result.reason is EnumRepoWriteRefusal.GITHUB_REFUSED
@@ -805,7 +822,12 @@ async def test_workflow_dispatch_refuses_a_moved_ref() -> None:
 async def test_a_repository_not_in_the_enforce_table_runs_dry() -> None:
     transport = _Recorded([])
     result = await _handler(transport, enforce=False).handle(
-        _req(EnumRepoWriteOperation.PR_READY, pr_number=4000, expected_head_sha=_HEAD)
+        _req(
+            EnumRepoWriteOperation.PR_READY,
+            pr_number=4000,
+            expected_head_sha=_HEAD,
+            requested_by_lane=_READY_LANE,
+        )
     )
     assert isinstance(result, ModelRepoWriteCompleted)
     assert result.mode is EnumRepoWriteMode.DRY_RUN

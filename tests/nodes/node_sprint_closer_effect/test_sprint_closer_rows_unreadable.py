@@ -30,9 +30,7 @@ from tests.nodes.node_sprint_closer_effect.closer_seam import AllowingCloseout
 pytestmark = pytest.mark.unit
 
 _LIMIT = "DOD_VERIFY_CHECK_TIMEOUT_S"
-PLAN = ModelSprintCloserPlan(
-    project_id="p", owner_assignees=("Owner",), actor="closer", dry_run=False
-)
+PLAN = ModelSprintCloserPlan(owner_assignees=("Owner",), actor="closer", dry_run=False)
 
 
 class TopicAuthorizationFailedError(Exception):
@@ -60,7 +58,7 @@ class _Linear:
     def comment(self, ticket_id: str, body: str) -> None:
         self.comments.append(body)
 
-    def set_done(self, ticket_id: str) -> None:
+    def set_done(self, ticket_id: str, judged: object = None) -> None:
         self.done.append(ticket_id)
 
 

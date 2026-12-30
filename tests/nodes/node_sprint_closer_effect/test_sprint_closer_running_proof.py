@@ -6,32 +6,43 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
-from omnimarket.handlers.declared_repositories import PACKAGED_OVERLAY
+from omnimarket.handlers.declared_repositories import (
+    PACKAGED_OVERLAY,
+    load_scope_overlay,
+)
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     EnumRuntimeReceiptKind,
     ModelRuntimeReceipt,
 )
-from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
-    running_image,
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_decision import (
+    repository_holds,
+)
+from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_repository_merges import (
+    RepositoryMergeReader,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
     ModelRunningReading,
     RunningBuildReader,
-    repository_holds,
     with_declared_sources,
+)
+from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    ModelCloseoutRuling,
 )
 from tests.nodes.node_sprint_closer_effect.closeout_seam import (
     DESCRIPTION,
     MERGED_REF,
     TICKET,
+    Dod,
     Linear,
     World,
     assert_done,
@@ -210,18 +221,197 @@ def test_running_proof_every_repo_sets_done_when_each_is_proven(world: World) ->
 
 
 def test_running_proof_every_repo_reader_not_reached_is_unread(tmp_path: Path) -> None:
-    from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_repository_merges import (
-        RepositoryMergeReader,
-    )
-
-    for name in ENTRIES:
+    for name in list(ENTRIES)[:2]:
         clone = tmp_path / name
         sha = _commit(clone, f"fix({TICKET}): {name}")
         _git(clone, "update-ref", "refs/remotes/origin/dev", sha)
-    reader = RepositoryMergeReader(tmp_path, _overlay(), max_git_processes=2)
+    reader = RepositoryMergeReader(tmp_path, _overlay())
     found = reader.merges_by_repository(TICKET)
     assert set(found) == set(list(ENTRIES)[:2])
     assert set(reader.unread_repositories) == set(list(ENTRIES)[2:])
+
+
+def _repository_scope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    missing: str | None = None,
+    failed: str | None = None,
+) -> World:
+    """Twenty listed repositories; only the twentieth has the ticket's merge."""
+    world = World(
+        tmp_path, monkeypatch, repository="project-20", running_receipt="lab_pass"
+    )
+    scope = yaml.safe_load(world.scope_path.read_text(encoding="utf-8"))
+    seed = tmp_path / "seed"
+    sha = _commit(seed, "unrelated work")
+    _git(seed, "update-ref", "refs/remotes/origin/dev", sha)
+    entries = []
+    for number in range(1, 20):
+        name = f"project-{number}"
+        branch = "absent" if name == failed else "dev"
+        entries.append(
+            {"name": name, "default_branch": branch, "location": "under_registry"}
+        )
+        if name != missing:
+            clone = world.home / name
+            _git(world.home, "clone", "-q", str(seed), name)
+            _git(clone, "update-ref", "refs/remotes/origin/dev", sha)
+    scope["pr_repositories"] = entries + scope["pr_repositories"]
+    world.scope_path.write_text(yaml.safe_dump(scope), encoding="utf-8")
+    return world
+
+
+def _ruling(world: World) -> ModelCloseoutRuling:
+    dod = Dod(world.sha)
+    sources = world.sources(Linear(), dod=dod)
+    assert sources.closeout is not None
+    assert sources.pr_state is not None
+    return sources.closeout.ask(
+        ticket_id=TICKET,
+        read=sources.linear.read_issue(TICKET).read,
+        criteria=("AC1",),
+        watcher=sources.pr_state(),
+        dod_state=dod.state,
+    )
+
+
+def test_every_listed_repository_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _repository_scope(tmp_path, monkeypatch)
+    reader = RepositoryMergeReader(world.home, load_scope_overlay(world.scope_path))
+    assert reader.merges_by_repository(TICKET) == {
+        world.clone.name: (str(world.clone), world.sha)
+    }
+    assert reader.unread_repositories == ()
+
+
+def test_every_listed_repository_is_read_by_closeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ruling = _ruling(_repository_scope(tmp_path, monkeypatch))
+    assert ruling.may_close, ruling.missing
+
+
+def test_unreadable_repository_still_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing, failed, slow = "project-2", "project-7", "project-11"
+    world = _repository_scope(tmp_path, monkeypatch, missing=missing, failed=failed)
+    overlay = load_scope_overlay(world.scope_path)
+    unread = (missing, failed, slow)
+    successful = []
+    real_git = RepositoryMergeReader._git
+
+    def read(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        if clone.name == slow:
+            raise subprocess.TimeoutExpired(["git", *args], timeout=1)
+        result = real_git(clone, *args)
+        if args[0] == "log" and result.returncode == 0:
+            successful.append(clone.name)
+        return result
+
+    monkeypatch.setattr(RepositoryMergeReader, "_git", staticmethod(read))
+    reader = RepositoryMergeReader(world.home, overlay)
+    found = reader.merges_by_repository(TICKET)
+    assert reader.unread_repositories == unread
+    assert successful == [
+        r.name for r in overlay.pr_repositories if r.name not in unread
+    ]
+    assert found == {world.clone.name: (str(world.clone), world.sha)}
+    ruling = _ruling(world)
+    assert not ruling.may_close
+    assert (
+        f"not read: the merges of {', '.join(unread)} were not read" in ruling.missing
+    )
+
+
+def _inside_parent_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    """The listed folders of ``_repository_scope`` with a registry root that is itself
+    a repository, whose own log does not name the ticket."""
+    world = _repository_scope(tmp_path, monkeypatch)
+    sha = _commit(world.home, "parent work")
+    _git(world.home, "update-ref", "refs/remotes/origin/dev", sha)
+    return world
+
+
+def _empty_folder(folder: Path) -> None:
+    folder.mkdir()
+
+
+def _empty_git_folder(folder: Path) -> None:
+    (folder / ".git").mkdir(parents=True)
+
+
+def _damaged_head(folder: Path) -> None:
+    _git(folder.parent, "init", "-q", folder.name)
+    (folder / ".git" / "HEAD").write_text("damaged", encoding="utf-8")
+
+
+def _assert_only_unread(world: World, name: str) -> None:
+    overlay = load_scope_overlay(world.scope_path)
+    reader = RepositoryMergeReader(world.home, overlay)
+    found = reader.merges_by_repository(TICKET)
+    assert reader.unread_repositories == (name,)
+    assert found == {world.clone.name: (str(world.clone), world.sha)}
+    ruling = _ruling(world)
+    assert not ruling.may_close
+    assert f"not read: the merges of {name} were not read" in ruling.missing
+
+
+@pytest.mark.parametrize("broken", [_empty_folder, _empty_git_folder, _damaged_head])
+def test_unreadable_repository_still_holds_a_folder_that_is_no_clone(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    broken: Callable[[Path], None],
+) -> None:
+    world = _inside_parent_repository(tmp_path, monkeypatch)
+    folder = world.home / "project-2"
+    shutil.rmtree(folder)
+    broken(folder)
+    _assert_only_unread(world, "project-2")
+
+
+@pytest.mark.parametrize("answer", ["times out", "fails"])
+def test_unreadable_repository_still_holds_when_its_root_is_not_told(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    """The question whether the folder is a clone's own root gets no answer, though
+    the log of the folder could be read."""
+    world = _inside_parent_repository(tmp_path, monkeypatch)
+    real_git = RepositoryMergeReader._git
+
+    def read(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        if clone.name == "project-11" and "--show-cdup" in args:
+            if answer == "times out":
+                raise subprocess.TimeoutExpired(["git", *args], timeout=1)
+            return subprocess.CompletedProcess(["git", *args], 128, "", "fatal")
+        return real_git(clone, *args)
+
+    monkeypatch.setattr(RepositoryMergeReader, "_git", staticmethod(read))
+    _assert_only_unread(world, "project-11")
+
+
+@pytest.mark.parametrize("shape", ["worktree", "link"])
+def test_every_listed_repository_is_read_through_a_worktree_or_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    world = _inside_parent_repository(tmp_path, monkeypatch)
+    real = tmp_path / "real"
+    world.clone.rename(real)
+    if shape == "worktree":
+        _git(real, "worktree", "add", "-q", "--detach", str(world.clone))
+        assert (world.clone / ".git").is_file()
+    else:
+        world.clone.symlink_to(real, target_is_directory=True)
+    reader = RepositoryMergeReader(world.home, load_scope_overlay(world.scope_path))
+    assert reader.merges_by_repository(TICKET) == {
+        world.clone.name: (str(world.clone), world.sha)
+    }
+    assert reader.unread_repositories == ()
+    ruling = _ruling(world)
+    assert ruling.may_close, ruling.missing
 
 
 @pytest.mark.parametrize(
@@ -322,37 +512,6 @@ def test_installed_plugin_receipt_holds_with_the_reason(
     assert len(held) == 1
     assert held[0].startswith("omniclaude: ")
     assert expected in held[0], held
-
-
-def _pod(owner: str, digest: str, *, ready: bool = True) -> dict[str, object]:
-    return {
-        "metadata": {"ownerReferences": [{"name": owner}]},
-        "status": {
-            "conditions": [{"type": "Ready", "status": "True" if ready else "False"}],
-            "containerStatuses": [
-                {
-                    "name": "omninode-runtime",
-                    "imageID": f"registry.example:5000/stack/omninode-runtime@{digest}",
-                }
-            ],
-        },
-    }
-
-
-def test_running_infra_label_image_is_the_ready_runtime_pods() -> None:
-    pods = {
-        "items": [
-            _pod("omninode-runtime-6dc6d4fcf4", "sha256:aa"),
-            _pod("omninode-runtime-5b754cc886", "sha256:bb", ready=False),
-            _pod("omninode-runtime-effects-5b754cc886", "sha256:cc"),
-        ]
-    }
-    assert running_image(pods, "omninode-runtime") == (
-        "stack/omninode-runtime",
-        "sha256:aa",
-    )
-    pods["items"].append(_pod("omninode-runtime-7777777777", "sha256:dd"))
-    assert running_image(pods, "omninode-runtime") is None
 
 
 def test_running_proof_every_repo_source_is_declared_and_excuse_is_stored() -> None:

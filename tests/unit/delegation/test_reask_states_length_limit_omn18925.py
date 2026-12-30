@@ -279,4 +279,6 @@ async def test_third_ask_drops_the_limit_after_another_refusal() -> None:
     )
 
     assert "at most 17 words" in second
-    assert third == ""
+    # The rule's own text stays for the rest of the run; the number does not.
+    assert "at most 17 words" not in third
+    assert not any(character.isdigit() for character in third)

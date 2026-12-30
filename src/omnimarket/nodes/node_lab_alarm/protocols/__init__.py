@@ -56,6 +56,16 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale
 )
 
 
+class RolloutPodsUnreadableError(Exception):
+    """The cluster's pods could not be read; the message names the cause."""
+
+
+class ProtocolRolloutPodReader(Protocol):
+    def read_pods(self, kubectl_command: Sequence[str], timeout: float) -> str:
+        """``kubectl get pods --all-namespaces -o json``, or raise RolloutPodsUnreadableError."""
+        ...
+
+
 class ManifestUnreadableError(Exception):
     """The runtime's served manifest could not be read; the message names the cause."""
 
@@ -392,6 +402,14 @@ class ProtocolJobReader(Protocol):
         """One CronJob as ``kubectl get cronjob -o json``; empty when it does not exist, or raise JobsUnreadableError."""
         ...
 
+    def read_namespaces(self, timeout: float) -> str:
+        """The cluster's namespaces as ``kubectl get namespaces -o json``, or raise JobsUnreadableError."""
+        ...
+
+    def read_workloads(self, namespace: str, timeout: float) -> str:
+        """The namespace's Deployments, StatefulSets and DaemonSets as one JSON list, or raise JobsUnreadableError."""
+        ...
+
 
 class K3sDatastoreUnreadableError(Exception):
     """The server's journal or database size could not be read; the message names the cause."""
@@ -601,6 +619,7 @@ __all__ = [
     "ProtocolProjectionNewestReader",
     "ProtocolQueuedJobReader",
     "ProtocolRestartBoundSource",
+    "ProtocolRolloutPodReader",
     "ProtocolRouteLadderReader",
     "ProtocolRunRecordReader",
     "ProtocolRunRecordStore",
@@ -614,6 +633,7 @@ __all__ = [
     "ReceiptMalformedError",
     "ReceiptSurfaceUnreadableError",
     "RestartBoundsUnreadableError",
+    "RolloutPodsUnreadableError",
     "RouteLadderUnreadableError",
     "RunRecordUnreadableError",
     "RunRecordUnwritableError",

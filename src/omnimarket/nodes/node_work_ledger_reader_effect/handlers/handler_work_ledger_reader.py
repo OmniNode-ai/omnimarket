@@ -19,7 +19,11 @@ old watermark (the projection stopped while the node still answers) reads ``stal
 
 from __future__ import annotations
 
+import contextlib
+import os
 import re
+import threading
+import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -30,6 +34,9 @@ from omnimarket.handlers.work_ledger_query_topics import work_ledger_query_max_w
 from omnimarket.nodes.node_work_ledger_reader_effect.handlers.closed_read_probe import (
     is_closed_read,
     judge_closed_read,
+)
+from omnimarket.nodes.node_work_ledger_reader_effect.handlers.detail_capture_bound import (
+    load_contract_section,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.handlers.page_merge import (
     merge_pages,
@@ -46,6 +53,9 @@ from omnimarket.nodes.node_work_ledger_reader_effect.models import (
     ModelReaderOverlay,
     ModelReaderRequest,
     ModelReaderResult,
+)
+from omnimarket.nodes.node_work_ledger_reader_effect.models.model_caller_watch import (
+    ModelCallerWatchSettings,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.protocols import (
     ProtocolClosable,
@@ -135,6 +145,132 @@ def failure_reason(error: str) -> str:
     return f"node-read-failed-{_token(error)}"
 
 
+EXIT = {
+    EnumReaderStatus.OK: 0,
+    EnumReaderStatus.STALE: 1,
+    EnumReaderStatus.NOT_MOVED: 3,
+    EnumReaderStatus.UNREADABLE: 69,
+}
+
+
+def _caller_watch_settings() -> ModelCallerWatchSettings:
+    return ModelCallerWatchSettings.model_validate(
+        load_contract_section("caller_watch")
+    )
+
+
+def watch_caller(caller_pid: int) -> None:
+    """End this process with exit 69 once ``caller_pid`` is no longer its parent.
+
+    For the process entry only: it exits the whole interpreter, from a daemon thread, while the
+    main thread is still blocked in a read.
+    """
+    poll_seconds = _caller_watch_settings().poll_seconds
+
+    def watch() -> None:
+        while os.getppid() == caller_pid:
+            time.sleep(poll_seconds)
+        with contextlib.suppress(OSError):  # the caller's end of stderr may be closed
+            os.write(2, b"READER status=unreadable reason=caller-gone\n")
+        os._exit(EXIT[EnumReaderStatus.UNREADABLE])
+
+    threading.Thread(target=watch, name="caller-watch", daemon=True).start()
+
+
+class CallerBound:
+    """The stages of one read, and the end of the process just before the caller's bound.
+
+    ``started`` is the monotonic instant of the process entry. Without it (a run inside another
+    process) stages are recorded and nothing is ever ended. The bound is ``--caller-bound-seconds``
+    or the environment variable the contract's ``caller_watch`` names.
+    """
+
+    def __init__(self, started: float | None = None) -> None:
+        self._process = started is not None
+        self._stages = [("start", time.monotonic() if started is None else started)]
+        self._answer = threading.Lock()
+        self._armed = False
+        self.handler: HandlerWorkLedgerReader | None = None
+        self.request: ModelReaderRequest | None = None
+
+    def enter(self, stage: str) -> None:
+        self._stages.append((stage, time.monotonic()))
+
+    def times(self) -> str:
+        """Seconds spent in each stage so far, summed by stage name."""
+        seen = list(self._stages)
+        ends = [at for _, at in seen[1:]] + [time.monotonic()]
+        totals: dict[str, float] = {}
+        for (name, at), end in zip(seen, ends, strict=True):
+            totals[name] = totals.get(name, 0.0) + end - at
+        return ",".join(f"{name}:{spent:.3f}" for name, spent in totals.items())
+
+    def arm(
+        self,
+        seconds: float | None,
+        environ: Mapping[str, str],
+        reader: str,
+        query: str,
+    ) -> None:
+        """Start the deadline when this is the process entry and the caller named a bound."""
+        if not self._process:
+            return
+        settings = _caller_watch_settings()
+        try:
+            bound = float(seconds or environ.get(settings.bound_env) or 0)
+        except ValueError:  # not a number: the caller named no bound
+            return
+        if not bound > 0:
+            return
+        margin = min(
+            settings.bound_margin_seconds, bound * settings.bound_margin_max_fraction
+        )
+        left = self._stages[0][1] + bound - margin - time.monotonic()
+        self._armed = True
+        deadline = threading.Timer(max(0.0, left), self._expire, (reader, query))
+        deadline.daemon = True
+        deadline.start()
+
+    def _expire(self, reader: str, query: str) -> None:
+        if not self._answer.acquire(blocking=False):
+            return  # the answer is being printed
+        stage = self._stages[-1][0]
+        line = (
+            f"READER reader={reader} query={query} status=unreadable source=none "
+            f"reason=caller-bound stage={stage} file_read=no stages={self.times()}\n"
+        )
+        try:
+            with contextlib.suppress(OSError):  # the caller's end may be closed
+                os.write(2, line.encode())
+            if self.handler is not None and self.request is not None:
+                self.handler.refuse(self.request, f"caller-bound-at-{stage}")
+        finally:
+            os._exit(EXIT[EnumReaderStatus.UNREADABLE])
+
+    def claim_answer(self) -> str:
+        """Hold the deadline off while the answer is printed; the summary line's stage cells."""
+        self._answer.acquire()
+        self.enter("write")
+        return f" stages={self.times()}" if self._armed else ""
+
+
+def _process_age() -> float:
+    """Seconds since this process started, so the caller's wait for the interpreter counts."""
+    try:
+        stat = Path("/proc/self/stat").read_text(encoding="utf-8")
+        ticks = int(stat.rsplit(")", 1)[1].split()[19])
+        uptime = float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0])
+        return uptime - ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):  # no /proc: the imports' CPU time
+        return time.process_time()
+
+
+def run_process(caller_pid: int, main: Callable[..., int]) -> int:
+    """The process entry: watch the caller, then run ``main`` with a bound that can end it."""
+    watch_caller(caller_pid)
+    return main(bound=CallerBound(time.monotonic() - _process_age()))
+
+
 class HandlerWorkLedgerReader:
     """``handle(ModelReaderRequest) -> ModelReaderResult``."""
 
@@ -145,7 +281,10 @@ class HandlerWorkLedgerReader:
         events: ProtocolReaderEventSink,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         topics: Mapping[str, str] | None = None,
+        bound: CallerBound | None = None,
     ) -> None:
+        self._bound = bound or CallerBound()
+        self._bound.handler = self
         self._topics = dict(load_topics() if topics is None else topics)
         self._overlay = overlay
         self._read = point_read
@@ -154,6 +293,7 @@ class HandlerWorkLedgerReader:
 
     def handle(self, request: ModelReaderRequest) -> ModelReaderResult:
         started = self._clock().astimezone(UTC)
+        self._bound.request = request
         try:
             result = self._handle(request)
             if result.status is EnumReaderStatus.NOT_MOVED:
@@ -161,6 +301,7 @@ class HandlerWorkLedgerReader:
             elapsed = (self._clock().astimezone(UTC) - started).total_seconds()
             return result.model_copy(update={"elapsed_s": max(0.0, elapsed)})
         finally:
+            self._bound.enter("close")
             if isinstance(self._read, ProtocolClosable):
                 self._read.close()
 
@@ -207,6 +348,7 @@ class HandlerWorkLedgerReader:
         age = max(0, round((now - answer.watermark).total_seconds()))
         parity = self._parity(now) if request.read_parity else EnumReaderParity.UNREAD
         if is_closed_read(request, now, bound):
+            self._bound.enter("probe")
             status, reason, probe_age = judge_closed_read(
                 self._read, self._overlay.parity.window_hours, now, bound
             )
@@ -374,6 +516,7 @@ class HandlerWorkLedgerReader:
         )
         # A refused page is read again smaller and does not count against max_pages: the page budget counts answers.
         while len(pages) < max_pages:
+            self._bound.enter("read")
             page = self._read.read(
                 ModelPointQuery(
                     query="rows" if is_rows else request.query.value,
@@ -430,6 +573,7 @@ class HandlerWorkLedgerReader:
             row_ref = request.at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") + (
                 f":{request.lane}" if request.lane else ""
             )
+        self._bound.enter("read")
         page = self._read.read(
             ModelPointQuery(
                 query="open-rulings",
@@ -471,6 +615,7 @@ class HandlerWorkLedgerReader:
         A closed UTC day with no receipt row reads not-exact (OMN-22728). Today has no
         receipt yet, because a receipt is written for the previous day, so it does not."""
         settings = self._overlay.parity
+        self._bound.enter("parity")
         answer = self._read.read(
             ModelPointQuery(
                 query="rows",
@@ -485,6 +630,17 @@ class HandlerWorkLedgerReader:
         if any(day < today for day in answer.unreceipted_days):
             return EnumReaderParity.NOT_EXACT
         return _PARITY.get(answer.parity, EnumReaderParity.UNREAD)
+
+    def refuse(self, request: ModelReaderRequest, reason: str) -> None:
+        """The refused event of a read this process gives up on."""
+        self._finish(
+            request,
+            EnumReaderStatus.UNREADABLE,
+            reason,
+            answer=None,
+            age=None,
+            parity=EnumReaderParity.UNREAD,
+        )
 
     def _finish(
         self,
@@ -528,4 +684,4 @@ class HandlerWorkLedgerReader:
         )
 
 
-__all__ = ["HandlerWorkLedgerReader"]
+__all__ = ["EXIT", "CallerBound", "HandlerWorkLedgerReader", "run_process"]
