@@ -93,9 +93,21 @@ event_bus:
 dependencies:
   packages:
     - "omnibase_core>=0.39.0"
-    - "omnibase-compat>=0.3.1"
 
 metadata:
   transport_type: kafka
   description: "Pure prod-rollback gate compute node"
   author: "OmniNode Platform Team"
+
+# The topic graph gate is right that both edges dangle: the executor that consumes
+# a decision is OMN-28792 and does not exist yet, and the dispatcher that sends the
+# command is the deploy path, not a node. Declaring the edges is the gate's own
+# sanctioned answer for this case; inventing a node to publish or subscribe would be
+# worse than saying where they really go. These sit at the contract root, not under
+# event_bus: parse_contract reads them from the top-level mapping.
+externally_consumed_topics:
+  - onex.evt.omnimarket.prod-rollback-gate-evaluated.v1
+
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.prod-rollback-gate-evaluate.v1
+    producer: "a corridor dispatcher, by hand or from the production deploy path (deploy-onex-prod.yml), once prod has been read back and the second grant is signed; not an omnimarket node contract"

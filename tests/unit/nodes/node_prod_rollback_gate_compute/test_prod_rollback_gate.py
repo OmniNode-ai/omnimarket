@@ -312,3 +312,21 @@ class TestContractTopics:
         assert event_bus["subscribe_topics"] == [
             "onex.cmd.omnimarket.prod-rollback-gate-evaluate.v1"
         ]
+
+
+def test_the_node_is_registered_as_an_onex_node_entry_point() -> None:
+    """AC6. The runtime finds this node only through its entry point.
+
+    The sweep being clean and the metadata scope passing are both true of a
+    tree WITHOUT this node, so neither distinguishes it being registered from
+    it being absent. This names it.
+    """
+    from importlib.metadata import entry_points
+
+    registered = {entry.name for entry in entry_points(group="onex.nodes")}
+
+    assert "node_prod_rollback_gate_compute" in registered
+    assert (
+        entry_points(group="onex.nodes")["node_prod_rollback_gate_compute"].value
+        == "omnimarket.nodes.node_prod_rollback_gate_compute"
+    )

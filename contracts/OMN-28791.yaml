@@ -128,9 +128,12 @@ dod_evidence:
     execution_scope: hosted_and_local
     binds_ac: [AC6]
     checks:
-      # The sweep being clean and metadata passing are both true on dev WITHOUT
-      # this node, so neither discriminates: dod-verify's merge-base control
-      # correctly called that an always-pass. The entry point must be named.
+      # binds_ac requires a test_passes check naming a real test file, and the
+      # sweep being clean and metadata passing are both true on dev WITHOUT
+      # this node, so neither discriminates on its own.
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_prod_rollback_gate_compute -q --no-cov -n 0 -p no:randomly -k registered_as_an_onex_node_entry_point
+        cwd: .
       - check_type: command
         check_value: "uv run python -c \"from importlib.metadata import entry_points; names={e.name for e in entry_points(group='onex.nodes')}; assert 'node_prod_rollback_gate_compute' in names, sorted(names)\""
         cwd: .
