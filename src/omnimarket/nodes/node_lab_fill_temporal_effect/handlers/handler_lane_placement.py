@@ -11,12 +11,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from omnimarket.handlers.rsd_version import load_rsd_settings
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import unfenced
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     NO_PR,
     ModelLaneQueueLine,
     ModelLaneQueueSettings,
     task_text,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_allows_line import (
+    ModelQueueAllowedAct,
 )
 
 
@@ -64,6 +70,42 @@ def place_argv(
     return argv
 
 
+#: The lines of the rule block a queued order carries.
+_RULE_LINE = ("SHELL RULE:", "SECRET RULE:")
+_SCOPE_FLAG = "--out-of-scope"
+
+
+def _in_brief(text: str, lane: str, act: str) -> str:
+    """``text`` with the exception directly after its rule block, or at its end when it carries none (OMN-22990)."""
+    exception = (
+        f"ONE EXCEPTION, from queued order {lane}: {act}. It is the one exception to the rule block and to the "
+        "standing rules, for that act on that target only; every other rule stands."
+    )
+    own = set(unfenced(text).splitlines())
+    lines = text.split("\n")
+    rules = [
+        at
+        for at, line in enumerate(lines)
+        if line.startswith(_RULE_LINE) and line in own
+    ]
+    lines.insert(rules[-1] + 1 if rules else len(lines), exception)
+    return "\n".join(lines)
+
+
+def _in_scope(flags: Sequence[str], lane: str, act: str) -> list[str]:
+    """The exception on its own line under the scope list, which the runner writes into section 3a.7."""
+    under = (
+        f"\nONE EXCEPTION to this list and to the standing rules, from queued order {lane}: {act}. "
+        "Nothing else on the list is excepted."
+    )
+    out = list(flags)
+    for at, flag in enumerate(flags):
+        joined = flag.startswith(f"{_SCOPE_FLAG}=")
+        if joined or (at and flags[at - 1] == _SCOPE_FLAG):
+            out[at] = flag + under
+    return out
+
+
 class HandlerLanePlacement:
     """The launch step's placer, built once a pass."""
 
@@ -84,7 +126,14 @@ class HandlerLanePlacement:
         def place(line: ModelLaneQueueLine) -> tuple[int, str] | None:
             task = task_dir / f"task-{line.lane}.txt"
             answer = task_dir / f"place-{line.lane}.out"
-            task.write_text(task_text(line, datetime.now(UTC), rsd), encoding="utf-8")
+            text = task_text(line, datetime.now(UTC), rsd)
+            flags: Sequence[str] = settings.place_flags
+            # A line that does not read, one the load never saw included, grants nothing.
+            with suppress(ValidationError):
+                if act := ModelQueueAllowedAct.model_validate(line.brief).act:
+                    text = _in_brief(text, line.lane, act)
+                    flags = _in_scope(flags, line.lane, act)
+            task.write_text(text, encoding="utf-8")
             if look is not None:
                 with suppress(Exception):
                     look.seen(line, task)
@@ -94,7 +143,7 @@ class HandlerLanePlacement:
                 settings.runner,
                 line,
                 str(task),
-                settings.place_flags,
+                flags,
             )
             with answer.open("wb") as out:
                 child = subprocess.Popen(

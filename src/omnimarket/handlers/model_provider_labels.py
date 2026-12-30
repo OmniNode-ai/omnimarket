@@ -28,7 +28,8 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits 
 #: OMN-23413: the order every surface lists providers in: the TUI's /config
 #: picker first, then the ones only the CLI offers. Every model server the
 #: developer runs is one Local Provider, named by its endpoint URL.
-_PICKER_ORDER = [p.provider for p in setup_provider_traits().picker_providers()]
+_PICKER = setup_provider_traits().picker_providers()
+_PICKER_ORDER = [p.provider for p in _PICKER]
 _DECLARED_ORDER: tuple[ModelProvider, ...] = tuple(
     sorted(
         DECLARED_PROVIDERS,
@@ -54,8 +55,10 @@ _CLI_ONLY_LABELS: dict[str, str] = {
 MODEL_LABELS: dict[str, str] = {
     **_CLI_ONLY_LABELS,
     **RETIRED_PROVIDERS,
-    **{p.provider: p.label for p in setup_provider_traits().picker_providers()},
+    **{p.provider: p.label for p in _PICKER},
 }
+#: Where a provider's key is made and which kind it takes, as the TUI's key window says it.
+KEY_HINTS: dict[str, str] = {p.provider: p.hint for p in _PICKER}
 #: The provider column's width in text output: the longest name.
 #: The declared providers' names set it; a longer models.dev name runs past it.
 LABEL_WIDTH = max(len(MODEL_LABELS[p]) for p in DECLARED_PROVIDERS)
@@ -112,9 +115,7 @@ ADDABLE_PROVIDERS: tuple[str, ...] = tuple(
     p.provider for p in setup_provider_traits().offered()
 )
 #: The addable providers as a user types them, in /config's order.
-SHOWN_ADDABLE: tuple[str, ...] = tuple(
-    _SHOWN.get(p.provider, p.provider) for p in setup_provider_traits().offered()
-)
+SHOWN_ADDABLE: tuple[str, ...] = tuple(_SHOWN.get(p, p) for p in ADDABLE_PROVIDERS)
 
 
 class ModelProviderAddChoice(ModelProviderChoice):

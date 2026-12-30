@@ -27,6 +27,7 @@ class EnumAnthropicStopReason(StrEnum):
     TOOL_USE = "tool_use"
     PAUSE_TURN = "pause_turn"
     REFUSAL = "refusal"
+    MODEL_CONTEXT_WINDOW_EXCEEDED = "model_context_window_exceeded"
     ABSENT = "absent"
     UNRECOGNISED = "unrecognised"
 
@@ -54,6 +55,7 @@ _FINISH_REASON: dict[EnumAnthropicStopReason, EnumProviderFinishReason] = {
     EnumAnthropicStopReason.TOOL_USE: EnumProviderFinishReason.TOOL_CALLS,
     EnumAnthropicStopReason.PAUSE_TURN: EnumProviderFinishReason.UNRECOGNISED,
     EnumAnthropicStopReason.REFUSAL: EnumProviderFinishReason.CONTENT_FILTER,
+    EnumAnthropicStopReason.MODEL_CONTEXT_WINDOW_EXCEEDED: EnumProviderFinishReason.LENGTH,
     EnumAnthropicStopReason.ABSENT: EnumProviderFinishReason.ABSENT,
     EnumAnthropicStopReason.UNRECOGNISED: EnumProviderFinishReason.UNRECOGNISED,
 }

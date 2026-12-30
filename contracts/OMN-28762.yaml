@@ -6,7 +6,7 @@ title: Every Concord message between agents is recorded on the ledger by one eff
 summary: >-
   A new effect node records each Concord message once on the work ledger and on one bus topic, and names
   the messages that are not recorded. AC6, on the running setup, remains open.
-delivers: [AC1, AC2, AC3, AC4, AC5]
+delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -65,6 +65,16 @@ dod_evidence:
         cwd: .
   - id: dod-omn28762-ac3
     description: A login or key in a text is withheld.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_concord_ledger_effect -q --no-cov --tb=line -k withholds_a_login
+        cwd: .
+  - id: dod-omn28762-ac3-command-and-prose
+    description: >-
+      A password under pw, pwd or pass, given to mysql -p or sshpass -p, or said in words is withheld.
     source: manual
     binds_ac:
       - AC3

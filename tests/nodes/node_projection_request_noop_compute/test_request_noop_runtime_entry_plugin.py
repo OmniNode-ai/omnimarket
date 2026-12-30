@@ -20,6 +20,8 @@ from uuid import uuid4
 import pytest
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 from omnibase_core.models.runtime.model_domain_plugin import ModelDomainPluginConfig
+from omnibase_infra.runtime.models.model_security_config import ModelSecurityConfig
+from omnibase_infra.runtime.protocol_domain_plugin import RegistryDomainPlugin
 
 from omnimarket.nodes.node_projection_request_noop_compute.handlers.handler_projection_request_noop_compute import (
     HandlerProjectionRequestNoopCompute,
@@ -93,10 +95,20 @@ class _Substituted(ast.NodeTransformer):
         if getattr(node.func, "attr", "") == "register_instance":
             node.args = [
                 ast.Name(self._protocol["registration_key"], ast.Load()),
-                ast.Call(ast.Name(self._handler, ast.Load()), [], []),
+                ast.Name(_LIST["handler"]["built_before_try"], ast.Load()),
             ]
             return node
         return self.generic_visit(node)
+
+    def visit_Try(self, node: ast.Try) -> Any:
+        # The one difference in order: the provider is built before the try, so
+        # that a provider that cannot be built raises as itself.
+        built = ast.Assign(
+            [ast.Name(_LIST["handler"]["built_before_try"], ast.Store())],
+            ast.Call(ast.Name(self._handler, ast.Load()), [], []),
+            lineno=node.lineno,
+        )
+        return [built, self.generic_visit(node)]
 
     def visit_Name(self, node: ast.Name) -> Any:
         if node.id == self._protocol["exemplar"]:
@@ -159,7 +171,7 @@ def test_the_container_answers_for_the_protocol_with_the_handler() -> None:
     assert result.success
     assert result.services_registered == ["ProtocolProjectionRequestNoop"]
     interface: type = ProtocolProjectionRequestNoop
-    found = container.get_service(interface)
+    found: object = container.get_service(interface)
     assert isinstance(found, HandlerProjectionRequestNoopCompute)
 
 
@@ -207,3 +219,48 @@ def test_it_activates_and_has_no_dispatchers_consumers_or_resources() -> None:
         assert result.success
         assert "skipped: provider-only plugin" in result.message
         assert result.services_registered == []
+
+
+@pytest.mark.asyncio
+async def test_discovery_registers_one_request_noop_handler_during_wiring(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-28783: exercise the installed entry point and observe each wiring boundary."""
+    monkeypatch.setenv("ONEX_ACTIVE_RUNTIME_PACKAGES", "omnimarket")
+    plugins = RegistryDomainPlugin()
+    # Limit discovery to this provider without replacing entry points or the loader.
+    report = plugins.discover_from_entry_points(
+        security_config=ModelSecurityConfig(
+            allow_third_party_plugins=True,
+            allowed_plugin_namespaces=(PluginProjectionRequestNoop.__module__,),
+        ),
+        strict=True,
+    )
+    name = "projection_request_noop"
+    assert [
+        (entry.entry_point_name, entry.status)
+        for entry in report.entries
+        if entry.entry_point_name == name or entry.plugin_id == name
+    ] == [(name, "accepted")]
+    plugin: object = plugins.get(name)
+    assert type(plugin) is PluginProjectionRequestNoop
+
+    container = ModelONEXContainer(enable_service_registry=True)
+    config = _config(container)
+    registry = container.service_registry
+    interface: type = ProtocolProjectionRequestNoop
+    assert plugin.should_activate(config)
+    assert (await plugin.initialize(config)).success
+    assert await registry.resolve_all_services(interface) == []
+
+    assert (await plugin.wire_handlers(config)).success
+    handlers: list[object] = await registry.resolve_all_services(interface)
+    assert [type(handler) for handler in handlers] == [
+        HandlerProjectionRequestNoopCompute
+    ]
+    assert await container.get_service_async(interface) is handlers[0]
+
+    assert (await plugin.wire_dispatchers(config)).success
+    assert (await plugin.start_consumers(config)).success
+    assert await registry.resolve_all_services(interface) == handlers
+    assert (await plugin.shutdown(config)).success
