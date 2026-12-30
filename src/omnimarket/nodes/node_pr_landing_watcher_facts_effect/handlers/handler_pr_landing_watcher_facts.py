@@ -48,6 +48,9 @@ from omnimarket.models.landing_decision import (
 )
 from omnimarket.models.model_lab_line_rule import load_lab_line_rule
 from omnimarket.models.pr_landing_goal import ModelPrLandingGoalJudged
+from omnimarket.nodes.node_pr_landing_watcher_facts_effect.container import (
+    CLASSIFY_STALE_SUMMARY,
+)
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_errors import (
     WatcherFactsSourceError,
 )
@@ -81,6 +84,7 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.protocols.protocol_wa
     ProtocolLandingFactsSink,
     ProtocolWatcherFactsPublisher,
     ProtocolWatcherStateSource,
+    StaleSummaryClassifier,
 )
 
 _log = logging.getLogger(__name__)
@@ -341,6 +345,8 @@ def _pr_facts(
     lab_comments: Mapping[str, Sequence[str]] | None = None,
     branches: Mapping[str, object] | None = None,
     settings: Mapping[str, object] | None = None,
+    *,
+    classify_summary: StaleSummaryClassifier,
 ) -> ModelLandingPrFacts | None:
     facts = entry.get("facts")
     if not isinstance(facts, dict):
@@ -385,6 +391,7 @@ def _pr_facts(
         ci=verdict,
         red_class=overlay.unclassified_red_class if red else None,
         red_checks=tuple(str(c) for c in ci.get("red") or ()) if red else (),
+        stale_summary_kind=classify_summary(ci, head) if red else None,
         cancelled_checks=tuple(str(c) for c in ci.get("cancelled") or ()),
         required_contexts=None if contexts is None else tuple(contexts),
         passed_checks=_passed_checks(ci),
@@ -404,6 +411,8 @@ def map_watcher_state(
     required: Mapping[str, Sequence[str]] | None = None,
     lab_comments: Mapping[str, Sequence[str]] | None = None,
     held: Mapping[str, str] | None = None,
+    *,
+    classify_summary: StaleSummaryClassifier = CLASSIFY_STALE_SUMMARY,
 ) -> ModelLandingFacts:
     """The watcher state's open pull requests of the overlay's repositories, as one tick of landing facts.
 
@@ -427,7 +436,15 @@ def map_watcher_state(
         and _usable_number(facts.get("number"))
         and _pr_key(facts, overlay) not in (held or {})
         and (
-            pr := _pr_facts(entry, overlay, required, lab_comments, branches, settings)
+            pr := _pr_facts(
+                entry,
+                overlay,
+                required,
+                lab_comments,
+                branches,
+                settings,
+                classify_summary=classify_summary,
+            )
         )
         is not None
     ]

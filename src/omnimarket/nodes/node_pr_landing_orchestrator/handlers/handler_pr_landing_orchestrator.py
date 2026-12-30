@@ -38,6 +38,16 @@ from uuid import UUID, uuid4, uuid5
 from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
 from pydantic import BaseModel
 
+from omnimarket.events.pr_head_check.enum_head_check_verdict import EnumHeadCheckVerdict
+from omnimarket.events.pr_head_check.model_head_check_attempt import (
+    ModelHeadCheckAttempt,
+)
+from omnimarket.events.pr_head_check.model_head_check_verdict import (
+    ModelHeadCheckVerdict,
+)
+from omnimarket.events.pr_landing_github.model_github_check_run_fact import (
+    ModelGithubCheckRunFact,
+)
 from omnimarket.nodes.node_pr_arm_gate_compute.handlers.handler_arm_gate import (
     HandlerPrArmGate,
 )
@@ -46,9 +56,11 @@ from omnimarket.nodes.node_pr_landing_orchestrator.container.container_inmemory 
     bind_row_store,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_ingress import (
+    ModelPrLandingGithubCompletedIngress,
     PrLandingOrchestratorInput,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.models.model_pr_landing_workflow_row import (
+    ModelPrLandingCheckRunRef,
     ModelPrLandingWorkflowRow,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config import (
@@ -85,6 +97,7 @@ from omnimarket.nodes.node_pr_landing_orchestrator.state_codec import (
 )
 
 logger = logging.getLogger(__name__)
+_MERGE_STATES_NOT_SETTLED = frozenset({"unknown", "blocked", "unstable"})
 
 
 class HandlerPrLandingOrchestrator:
@@ -106,12 +119,13 @@ class HandlerPrLandingOrchestrator:
         gate = self._config.gate_facts
         if gate_facts is None and gate is not None:
             gate_facts = ProjectionGateFactsReader(gate)
+        self._classifier = (
+            classifier if classifier is not None else TriageHeadCheckClassifier()
+        )
         self._ports = PrLandingOrchestratorPorts(
             reducer=reducer if reducer is not None else bind_reducer(),
             arm_gate=arm_gate if arm_gate is not None else HandlerPrArmGate(),
-            classifier=classifier
-            if classifier is not None
-            else TriageHeadCheckClassifier(),
+            classify_head_checks=self._classify_head_checks,
             gate_facts=gate_facts,
         )
         self._local_store: ProtocolPrLandingRowStore = (
@@ -125,6 +139,84 @@ class HandlerPrLandingOrchestrator:
     @property
     def handler_category(self) -> Literal["ORCHESTRATOR"]:
         return "ORCHESTRATOR"
+
+    @staticmethod
+    def _cancelled_twin(
+        completed: ModelPrLandingGithubCompletedIngress,
+    ) -> ModelGithubCheckRunFact | None:
+        """Find a required cancelled workflow run above its passing twin.
+
+        Job start times can tie and job IDs can order the copies differently
+        from workflow IDs. Every copy of the highest run must still be cancelled.
+        """
+        required = set(completed.required_contexts or ())
+        by_name: dict[str, list[ModelGithubCheckRunFact]] = {}
+        for check in completed.check_runs:
+            if check.name in required:
+                if check.head_sha != completed.head_sha:
+                    return None
+                by_name.setdefault(check.name, []).append(check)
+
+        candidates: list[ModelGithubCheckRunFact] = []
+        for copies in by_name.values():
+            if any(c.run_id is None for c in copies):
+                continue
+            latest = max(copies, key=lambda c: (c.run_id or 0, c.run_attempt or 1))
+            if any(
+                c.status != "completed" or c.conclusion != "cancelled"
+                for c in copies
+                if c.run_id == latest.run_id
+            ):
+                continue
+            if any(
+                c.status == "completed" and c.conclusion == "success" for c in copies
+            ):
+                candidates.append(latest)
+        return max(candidates, key=lambda c: (c.run_id or 0, c.name), default=None)
+
+    async def _classify_head_checks(
+        self,
+        message: ModelPrLandingGithubCompletedIngress,
+        row: ModelPrLandingWorkflowRow,
+    ) -> tuple[ModelPrLandingWorkflowRow, ModelHeadCheckVerdict]:
+        """Resolve the verdict and its workflow references from the same head read."""
+        verdict = await self._classifier.classify(message, row)
+        if verdict.verdict is not EnumHeadCheckVerdict.GREEN:
+            return row, verdict
+
+        state = (row.merge_state_status or "").lower()
+        served = row.base_ref in self._config.served_base_refs
+        if state == "blocked" and served:
+            # The workflow matched the read to the current landing head.
+            assert row.landing is not None
+            twin = self._cancelled_twin(message)
+            if twin is not None and twin.name not in row.landing.budgets.rerun_checks:
+                # Pin both the rerun and its attempt to the cancellation.
+                assert twin.run_id is not None
+                target = ModelPrLandingCheckRunRef(check=twin.name, run_id=twin.run_id)
+                refs = tuple(
+                    target if r.check == twin.name else r for r in row.check_runs
+                )
+                attempt = ModelHeadCheckAttempt(
+                    check=twin.name, attempt=twin.run_attempt or 1
+                )
+                return row.model_copy(update={"check_runs": refs}), verdict.model_copy(
+                    update={
+                        "verdict": EnumHeadCheckVerdict.CANCELLED,
+                        "rerun_checks": (twin.name,),
+                        "check_attempts": (attempt,),
+                    }
+                )
+
+        # A retarget can leave the PR pending on an unserved base without
+        # a push. Wait for a served, settled snapshot before arm evidence.
+        if state in _MERGE_STATES_NOT_SETTLED or (
+            row.base_ref is not None and not served
+        ):
+            verdict = verdict.model_copy(
+                update={"verdict": EnumHeadCheckVerdict.PENDING}
+            )
+        return row, verdict
 
     def _store(self) -> ProtocolPrLandingRowStore:
         if read_active_state_io_rows() is not None:

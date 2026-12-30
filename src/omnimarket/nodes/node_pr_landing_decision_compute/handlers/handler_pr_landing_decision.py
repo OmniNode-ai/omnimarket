@@ -1431,6 +1431,8 @@ def _cause_candidate(t: _Tick, p: ModelLandingPrFacts) -> bool:
         t, p, t.record_of(p.pr)
     ):
         return False
+    if _stale_summary_red(p) and not _unworked_past_bound(t, p):
+        return False
     return not (
         p.red_class in RERUNNABLE_RED_CLASSES
         and p.head_sha not in t.record_of(p.pr).rerun_heads
@@ -2411,6 +2413,42 @@ def _running_under_ended_lease(t: _Tick, p: ModelLandingPrFacts) -> bool:
     return bool(set(p.required_contexts or ()) - finished)
 
 
+def _stale_summary_red(p: ModelLandingPrFacts) -> bool:
+    """A red head that classify_stale_summary reads as a CI Summary one rerun can clear (OMN-20497).
+
+    ``refresh`` (a skipped matrix row never expanded) needs a new head, not a rerun, and keeps the
+    paths it had. A conflicting head keeps its worker.
+    """
+    return (
+        p.ci is EnumLandingCi.RED
+        and p.merge_state is not EnumLandingMergeState.CONFLICTING
+        and p.stale_summary_kind in ("rerun", "refresh_first")
+    )
+
+
+def _rerun_stale_summary(
+    t: _Tick, p: ModelLandingPrFacts, rec: ModelLandingPrRecord
+) -> bool:
+    """One rerun per head for a stale CI Summary, and no fix worker while it may still clear it.
+
+    True: nothing else is owed this tick. The unworked-red clock bounds the wait: a head still stale
+    past ``unworked_red_seconds`` takes the ordinary worker path.
+    """
+    if not _stale_summary_red(p):
+        return False
+    if rec.unworked_red_since is None:
+        t.put_record(p.pr, unworked_red_since=t.now)
+    if p.head_sha in rec.rerun_heads:
+        return not _unworked_past_bound(t, p)
+    t.put_record(p.pr, rerun_heads=(*rec.rerun_heads, p.head_sha))
+    t.emit(
+        ModelLandingAction(
+            kind=EnumLandingActionKind.RERUN, subject=p.pr, head_sha=p.head_sha
+        )
+    )
+    return True
+
+
 def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
     if p.state is not EnumLandingPrState.OPEN:
         return
@@ -2517,6 +2555,8 @@ def _land_or_work(
         return
     if needs_worker and _external_judgement_stands(t, p):
         return  # a worker judged an external blocker at this head and it still stands: no worker
+    if _rerun_stale_summary(t, p, t.record_of(pr)):
+        return
     if (
         p.ci is EnumLandingCi.RED
         and p.red_class in RERUNNABLE_RED_CLASSES

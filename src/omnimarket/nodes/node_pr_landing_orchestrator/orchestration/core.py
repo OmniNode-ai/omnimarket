@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid5
@@ -49,6 +49,9 @@ from omnimarket.events.pr_arm_gate import (
 )
 from omnimarket.events.pr_head_check.enum_head_check_verdict import (
     EnumHeadCheckVerdict,
+)
+from omnimarket.events.pr_head_check.model_head_check_verdict import (
+    ModelHeadCheckVerdict,
 )
 from omnimarket.events.pr_landing.model_pr_landing_check_attempt import (
     ModelPrLandingCheckAttempt,
@@ -161,7 +164,6 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.outbox import (
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
     ProtocolPrLandingArmGate,
     ProtocolPrLandingGateFacts,
-    ProtocolPrLandingHeadCheckClassifier,
     ProtocolPrLandingReducer,
     call_reducer,
 )
@@ -210,8 +212,6 @@ _READ_OPERATIONS = frozenset(
     }
 )
 _PRE_SEND_REFUSALS = NO_REQUEST_REASONS | {EnumPrLandingGithubFailureReason.QUOTA_FLOOR}
-# GitHub mergeable_state values under which a green head is not yet ready.
-_MERGE_STATES_NOT_SETTLED = frozenset({"unknown", "blocked", "unstable"})
 # GitHub's mergeable_state for a PR that conflicts with its base (OMN-20750).
 _MERGE_STATE_CONFLICTED = "dirty"
 
@@ -328,7 +328,10 @@ class PrLandingOrchestratorPorts:
 
     reducer: ProtocolPrLandingReducer
     arm_gate: ProtocolPrLandingArmGate
-    classifier: ProtocolPrLandingHeadCheckClassifier
+    classify_head_checks: Callable[
+        [ModelPrLandingGithubCompletedIngress, ModelPrLandingWorkflowRow],
+        Awaitable[tuple[ModelPrLandingWorkflowRow, ModelHeadCheckVerdict]],
+    ]
     # The read of the ledger gate facts; None withholds every green head of a
     # config that declares the gate (fail closed).
     gate_facts: ProtocolPrLandingGateFacts | None = None
@@ -1455,17 +1458,7 @@ async def _apply_head_checks(
     if message.not_modified or message.head_sha is None:
         return  # No new verdict to classify.
     leg.row = leg.row.model_copy(update={"check_runs": _check_run_refs(message)})
-    verdict = await leg.ports.classifier.classify(message, leg.row)
-    if verdict.verdict is EnumHeadCheckVerdict.GREEN and (
-        (leg.row.merge_state_status or "").lower() in _MERGE_STATES_NOT_SETTLED
-        or (
-            leg.row.base_ref is not None
-            and leg.row.base_ref not in leg.config.served_base_refs
-        )
-    ):
-        # A retarget can leave the PR pending on an unserved base without a
-        # push. Wait for a served, settled snapshot before reading arm evidence.
-        verdict = verdict.model_copy(update={"verdict": EnumHeadCheckVerdict.PENDING})
+    leg.row, verdict = await leg.ports.classify_head_checks(message, leg.row)
     withheld_reason: str | None = None
     holds_read: tuple[str, ...] = ()
     if verdict.verdict is EnumHeadCheckVerdict.GREEN:
