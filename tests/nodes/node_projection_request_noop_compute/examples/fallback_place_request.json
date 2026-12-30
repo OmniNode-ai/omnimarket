@@ -1,0 +1,24 @@
+{
+  "repo_root": "../../../..",
+  "target": "src/omnimarket/nodes/node_projection_delegation/handlers/handler_runtime_writer.py",
+  "function": "unavailable_request_noop",
+  "before_class": "DelegationProjectionWriter",
+  "imports": [
+    {
+      "module": "omnimarket.models.model_projection_request_noop",
+      "name": "EnumRequestNoopStage"
+    },
+    {
+      "module": "omnimarket.models.model_projection_request_noop",
+      "name": "ModelRequestNoopAnswer"
+    },
+    {
+      "module": "omnimarket.models.model_projection_request_noop",
+      "name": "ModelRequestNoopFailure"
+    },
+    {
+      "module": "omnimarket.models.model_projection_request_noop",
+      "name": "ModelRequestNoopFields"
+    }
+  ]
+}

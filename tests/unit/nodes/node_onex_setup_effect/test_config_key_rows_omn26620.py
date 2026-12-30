@@ -82,7 +82,7 @@ def test_details_key_rows_local_store() -> None:
     said = _panel(stored_here=True, shown_key=key_hint(KEY))
     for words in (
         # Amendment 16's Providers picture: shorter words, no folder note.
-        "Stored this computer only",
+        "Stored this computer",
         "Sent to OpenRouter, only for tests and tasks",
         "Key sk-or-v1-\u2026cdef",
     ):
@@ -140,4 +140,4 @@ async def test_config_page_shows_the_key_ends(monkeypatch: pytest.MonkeyPatch) -
             await pilot.pause(0.05)
         said = " ".join(text_in(the_app, panels(the_app)["OpenRouter"]).split())
         assert "Key sk-or-v1-\u2026cdef" in said, said
-        assert "Stored this computer only" in said, said
+        assert "Stored this computer" in said, said

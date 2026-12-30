@@ -38,6 +38,9 @@ context:
   # with unknown usage adds nothing to the spent budget; a pass that ended before retesting loses the carried bodies;
   # two continuations of one run each get the whole remaining budget; no test fails when a repaired function stays
   # listed as kept.
+  # Read at e0f28c006fef5d0dc655b879642fdf5a22321235: AC23 is accepted below, and the AC18, AC19 and AC20 records
+  # stand. Follow-ups, not refusals: no test fails when a run command that has another run id and another contract
+  # is told the contract first; a stored run this code cannot read is told that reason and not its clashing ids.
   ac_binding_provenance:
     dod-omn28423-refusals-close:
       - label: AC3
@@ -206,7 +209,19 @@ context:
         proposed_by: "lane=q-rsd-looptwofix-1345"
         accepted_by: "lane=q-rsd-looplastreader-1735"
         accepted_at: "2026-12-29T18:51:37Z"
-delivers: [AC18, AC19, AC20]
+    dod-omn28423-check-id:
+      - label: AC23
+        criterion_hash: "3336fc0e8710e3d44ad77b086417a3a2513e05a75797e477cf1ac45396ecfe10"
+        proposed_by: "lane=q-rsd-checkidbuild-2110"
+        accepted_by: "lane=q-rsd-checkidlast-0800"
+        accepted_at: "2026-12-30T08:20:52Z"
+    dod-omn28423-check-id-refusal-order:
+      - label: AC23
+        criterion_hash: "3336fc0e8710e3d44ad77b086417a3a2513e05a75797e477cf1ac45396ecfe10"
+        proposed_by: "lane=q-rsd-checkidtest-0640"
+        accepted_by: "lane=q-rsd-checkidlast-0800"
+        accepted_at: "2026-12-30T08:20:52Z"
+delivers: [AC18, AC19, AC20, AC23]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
@@ -271,6 +286,9 @@ requirements:
       - id: AC20
         statement: >-
           AC20: a run that ended with some functions unfinished is continued as a new pass that names the earlier run, keeps every function that passed byte for byte, tests the kept ones again in the joined part and asks a model only for the missing or failing ones, until the visible tests pass or the token budget is used up
+      - id: AC23
+        statement: >-
+          AC23: a check that the loop generates never carries the id of another check of the run: the id is new among all declared and generated checks, a stored open run whose ids name two different checks is refused once by name, and a repaired helper function always gets its own wrong-body control
 evidence_requirements:
   - kind: tests
     description: Run the function generation tests.
@@ -563,4 +581,26 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k 'contract_digest_survives_the_store or next_pass_keeps_what_passed'
+        cwd: .
+  - id: dod-omn28423-check-id
+    description: >-
+      A generated check carries the digest of its own text in its id, a stored or proposed id that names two checks
+      refuses the run once, and a repaired helper keeps its own wrong-body control.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC23]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer -q --no-cov -n 0 -p no:randomly -k generated_check_id_is_its_own
+        cwd: .
+  - id: dod-omn28423-check-id-refusal-order
+    description: >-
+      A proposed check id that is taken refuses the run also when its tries without progress are used up, and a
+      stored open run that fits two neighbouring refusals is told the first of them.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC23]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_check_id_identity.py -q --no-cov -n 0 -p no:randomly -k 'asked_before_the_limit_of_tries or stored_refusals_keep_their_order or stored_clash_is_told or refused_before_an_unread_row'
         cwd: .
