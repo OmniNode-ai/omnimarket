@@ -8,7 +8,8 @@ model its route declares or a route declares none, appends one STATUS row whose 
 
 Exit codes: 0 every local rung serves its declared model; 1 one does not (the row is appended and the unit shows
 failed); 2 the routing overlay names no local rung or a rung's model list was not read, so it cannot be judged (never
-read as OK). The evidence file ``<state-dir>/last-run.json`` is written for every code.
+read as OK); stderr, which the unit appends to its error log, names the unread input.
+The evidence file ``<state-dir>/last-run.json`` is written for every code.
 """
 
 from __future__ import annotations
@@ -56,7 +57,16 @@ ACTOR = "timer:onex-local-rung-ruling"
 ROW_TICKET = "OMN-26905"
 CELL_SEPARATOR = " | "
 LANE = "local-rung-ruling-tick"
+#: The routing input as stderr and the evidence file name it when it holds no local rung.
+ROUTING_INPUT = "local rung (delegation routing overlay, local_endpoints backends)"
 ROW_NAMESPACE = uuid.UUID("6f1c1e0e-5b3a-5d0e-9d6a-26905a0c1e01")
+
+
+def _say_unread(detail: str) -> None:
+    """One line on stderr naming the input the tick could not read."""
+    sys.stderr.write(
+        f"local rung ruling tick: unread input: {' '.join(detail.split())}\n"
+    )
 
 
 def local_rungs(
@@ -147,7 +157,7 @@ def run_tick(
     rungs = local_rungs(overlay, read_models)
     if not rungs:
         code, reading["verdict"] = EXIT_UNREADABLE, "UNREADABLE"
-        reading["reason"] = "the routing overlay declares no local rung"
+        reading["reason"] = f"no value read for the {ROUTING_INPUT}"
     else:
         verdict = judge(rungs, now)
         reading["verdict"] = verdict.verdict.value
@@ -163,6 +173,8 @@ def run_tick(
         else:
             code = EXIT_OK
     reading["exit_code"] = code
+    if code == EXIT_UNREADABLE:
+        _say_unread(str(reading["reason"]))
     if row is not None:
         append(row)
         reading["row"] = row

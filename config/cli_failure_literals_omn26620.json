@@ -39,10 +39,8 @@
   "f\"that does not look like a {slug} key: a {slug} key starts with {prefix!r}. Nothing was stored. Copy the whole key from the provider's key page and run the command again.\"",
   "f'--host {declared!r} cannot be checked: there is no lab host table on this machine (set {_LAB_HOSTS_ENV}); nothing was stored.'",
   "f'no value was entered for {secret_ref}; nothing was stored.'",
-  "f'no value was supplied for {secret_ref}. Pipe the value in, or run this on a terminal to be prompted for it. The value is never read from a command-line argument.'",
   "f'no {label} key was entered; nothing was stored.'",
-  "f'that looks like a key for {_MODEL_LABELS.get(looks, looks)}, not {label}. Nothing was stored.'",
-  "f'{secret_ref} already has a stored value. Pass --force to replace it. Refusing by default so a re-run of a setup script cannot silently swap a working credential for a stale one.'"
+  "f'that looks like a key for {_MODEL_LABELS.get(looks, looks)}, not {label}. Nothing was stored.'"
  ],
  "src/omnimarket/cli/market.py": [],
  "src/omnimarket/handlers/settings/settings_cli.py": [

@@ -4,16 +4,30 @@
 
 from __future__ import annotations
 
+import math
 from enum import StrEnum
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class EnumHandoverVerdict(StrEnum):
     READY = "READY"
     NOT_READY = "NOT-READY"
     CANNOT_CHECK = "CANNOT-CHECK"
+
+
+class ModelRsdTestsOnChange(BaseModel):
+    """Tests run when a change touches one of the listed paths."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    changed_globs: tuple[str, ...] = Field(
+        min_length=1, description="Path globs that trigger these tests."
+    )
+    tests: tuple[str, ...] = Field(
+        min_length=1, description="Tests run when a changed path matches."
+    )
 
 
 class ModelRsdRepositoryChecks(BaseModel):
@@ -32,10 +46,18 @@ class ModelRsdRepositoryChecks(BaseModel):
     tests: tuple[str, ...] = Field(
         default=(), description="Test files or single tests run for every change."
     )
+    tests_on_change: tuple[ModelRsdTestsOnChange, ...] = Field(
+        default=(),
+        description="Tests run for a change that touches one of the paths.",
+    )
     direct_test_seconds: float | None = Field(
         default=None, ge=0, description="This repository's own direct_test_seconds."
     )
     pytest_args: tuple[str, ...] = ()
+    not_run: tuple[str, ...] = Field(
+        default=(),
+        description="Tests known to be left out of the check, each said as not run in the answer.",
+    )
 
 
 class ModelRsdJobRecord(BaseModel):
@@ -72,7 +94,15 @@ class ModelRsdHandoverCheckRequest(BaseModel):
     heavy_test_seconds: float = Field(gt=0)
     ticket_bus_lane: str = Field(min_length=1)
     ticket_read_timeout_s: float = Field(gt=0)
-    checks: ModelRsdRepositoryChecks = ModelRsdRepositoryChecks()
+    checks: ModelRsdRepositoryChecks | None = Field(
+        default=None,
+        description="This repository's entry; None is a repository with no entry.",
+    )
+    arm: str = Field(
+        default="", description="The job's arm cell; only `none` gets a clause report."
+    )
+    clause_fault_time_limit_s: float | None = Field(default=None, gt=0)
+    clause_faults_per_criterion_max: int | None = Field(default=None, gt=0)
     job_record: ModelRsdJobRecord | None = None
     origin_url: str = Field(
         default="",
@@ -81,6 +111,17 @@ class ModelRsdHandoverCheckRequest(BaseModel):
     own_pull_request: str = Field(
         default="",
         description="This change's own pull request as [owner/]repo#n, when the caller names it.",
+    )
+
+
+class ModelRsdOwedTest(BaseModel):
+    """A test file the map or an edited node picked for this change and the check did not run."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    path: str
+    seconds: float | None = Field(
+        default=None, description="Its recorded seconds; absent when none are recorded."
     )
 
 
@@ -96,10 +137,22 @@ class ModelRsdHandoverCheckResult(BaseModel):
     tail: str = ""
     notes: tuple[str, ...] = ()
     seconds: int = 0
+    clause_report: tuple[str, ...] = Field(
+        default=(), description="The clause-fault lines; they carry no verdict."
+    )
+
+    owed: tuple[ModelRsdOwedTest, ...] | None = Field(
+        default=None,
+        description="Every test file picked for this change and not run here. It changes no "
+        "verdict: a head with owed files is not called ready until each was run and named. "
+        "Absent when the check ended before the tests were chosen.",
+    )
+
     line: str = Field(
         description="The last line printed: the verdict, the failing item or what refused. A READY "
         "line also names each given label that delivers lacks and delivered_by names. A "
-        "CANNOT-CHECK says nothing about the change.",
+        "CANNOT-CHECK says nothing about the change. It ends with owed=<count>, or "
+        "owed=not-selected.",
     )
 
 
@@ -117,6 +170,9 @@ class ModelRsdHandoverCheckPolicy(BaseModel):
     ticket_bus_lane: str = Field(min_length=1)
     ticket_read_timeout_s: float = Field(gt=0)
     repositories: dict[str, ModelRsdRepositoryChecks] = Field(default_factory=dict)
+    # Held by the settings store only; the contract names them and gives no value.
+    clause_fault_time_limit_s: float | None = Field(default=None, gt=0)
+    clause_faults_per_criterion_max: int | None = Field(default=None, gt=0)
     job_record: ModelRsdJobRecordNames
 
 
@@ -131,3 +187,21 @@ class ModelRsdHandoverCheckOverlay(BaseModel):
     direct_test_seconds: float | None = Field(default=None, ge=0)
     heavy_test_seconds: float | None = Field(default=None, gt=0)
     repositories: dict[str, ModelRsdRepositoryChecks] = Field(default_factory=dict)
+    clause_fault_time_limit_s: float | None = Field(default=None, gt=0)
+    clause_faults_per_criterion_max: int | None = Field(default=None, gt=0)
+
+    # A clause limit of the wrong type or not above zero reads as unread: it ends only the
+    # clause report, and the check's other settings are taken as stored.
+    @field_validator("clause_fault_time_limit_s", mode="before")
+    @classmethod
+    def _readable_seconds(cls, value: object) -> object:
+        if not isinstance(value, int | float) or isinstance(value, bool):
+            return None
+        return value if 0 < value < math.inf else None
+
+    @field_validator("clause_faults_per_criterion_max", mode="before")
+    @classmethod
+    def _readable_count(cls, value: object) -> object:
+        if type(value) is not int or value <= 0:
+            return None
+        return value
