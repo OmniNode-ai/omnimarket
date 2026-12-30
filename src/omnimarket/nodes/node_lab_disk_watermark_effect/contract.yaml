@@ -20,7 +20,9 @@ description: >-
   total bytes, or one typed `host-disk-read-failed` event (a volume that cannot be read, class sizes that exceed the
   volume's used bytes past the overlay tolerance, or a refused publish). A class with no declared root is an unread
   class in the event, never read from a default path. The reading file is written first and keeps its shape; the
-  projection node_projection_host_disk keeps the newest reading per host and class.
+  projection node_projection_host_disk keeps the newest reading per host and class. OMN-28167: a run with a volume past
+  its page mark publishes a first `host-disk-read` event holding the volumes and no classes, after its alarm row and
+  before the class scan.
 
   OMN-28171: a host row may declare `sudden_drop` (free_gb, window_minutes): a volume whose free space fell that much
   inside the window appends one disk alarm row naming the folder class that grew. It may also declare roots for the
@@ -62,6 +64,11 @@ schedule:
     # The unit's CPU ceiling, in percent of one CPU: a reading is one single-threaded walk.
     cpu_quota_percent: 100
     description: a first reading at install, then every 300 s
+# OMN-28167: the disk priority of a run. The alarm row, the post and the events, with the processes that send them, run at
+# best effort; the class scan alone runs at idle. The command is given the thread's id as its last argument.
+io_priority:
+  send: [ionice, -c2, -n4, -p]
+  scan: [ionice, -c3, -p]
 # OMN-28047: the measurement behind timeout_start_seconds. Two hosts still end runs on it, and the interval above caps it.
 run_limit_basis:
   longest_run_s: 225.11

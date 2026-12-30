@@ -25,7 +25,8 @@ class HandlerHostDiskRecordRead:
 
     def handle(self, request: ModelHostDiskRead) -> ModelHandlerOutput[None]:
         rows = self._state.rows
-        if isinstance(rows, InMemoryHostDiskRows):
+        # A volumes-only event must not replace the classes held for the host (OMN-28167).
+        if isinstance(rows, InMemoryHostDiskRows) and request.classes:
             rows.record_read(request)
         correlation_id = uuid.uuid5(
             uuid.NAMESPACE_URL,
