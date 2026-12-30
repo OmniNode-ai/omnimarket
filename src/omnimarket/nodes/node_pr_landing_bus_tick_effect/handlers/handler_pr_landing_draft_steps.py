@@ -20,17 +20,15 @@ from omnimarket.models.landing_decision import (
     EnumLandingDraftStep,
     ModelLandingDraftStep,
 )
-from omnimarket.nodes.node_pr_landing_bus_tick_effect.models.model_draft_steps import (
-    ModelDraftStepsRequest,
-    ModelDraftStepsResult,
-)
-from omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal import (
+from omnimarket.models.landing_draft_hands import (
+    ModelLandingLabProverRequest,
+    ModelLandingLabProverResult,
     ModelPrLandingHealRequest,
     ModelPrLandingHealResult,
 )
-from omnimarket.nodes.node_pr_landing_lab_prover_effect.models.model_landing_lab_prover import (
-    ModelLandingLabProverRequest,
-    ModelLandingLabProverResult,
+from omnimarket.nodes.node_pr_landing_bus_tick_effect.models.model_draft_steps import (
+    ModelDraftStepsRequest,
+    ModelDraftStepsResult,
 )
 
 # A heal outcome that used this head's one try; an error, a hold or a deferral is planned again.
