@@ -137,3 +137,11 @@ dod_evidence:
       - check_type: command
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28619 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_repair_question.py -q --no-cov -n 0 -p no:randomly'
         cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn28619-typed-reader-request:
+      - label: AC8
+        criterion_hash: "a2a24a47009dea6e417d91cf9976c0b09ab08a5a516bffe80695fad7c5dd4335"
+        proposed_by: "lane=q-dueclass28619-0712"
+        accepted_by: "lane=q-rsd-dueclassread-1955r3"
+        accepted_at: "2026-12-30T21:28:47Z"
