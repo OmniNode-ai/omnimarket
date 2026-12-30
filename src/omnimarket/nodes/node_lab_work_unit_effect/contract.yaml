@@ -65,6 +65,18 @@ handler_routing:
       handler:
         name: "HandlerLabWorkUnitEffect"
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect"
+    - operation: "wait_for_lab_place"
+      handler:
+        name: "HandlerLabUnitWaitEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_unit_wait_effect"
+      input_model: "omnimarket.models.model_lab_unit_wait_setting.ModelLabUnitPlaceRequest"
+      output_model: "omnimarket.models.model_lab_unit_wait_setting.ModelLabUnitPlaceOutcome"
+    - operation: "admit_lab_work_unit"
+      handler:
+        name: "HandlerLabPlaceAdmissionEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_place_admission_effect"
+      input_model: "omnimarket.models.model_lab_place_arrival.ModelLabPlaceArrivalRequest"
+      output_model: "omnimarket.models.model_lab_place_arrival.ModelLabPlaceArrivalResult"
     - operation: "advertise_host_capacity"
       handler:
         name: "HandlerHostCapacityAdvertiseEffect"
@@ -182,3 +194,14 @@ metadata:
     - "OMN-20105"
     - "OMN-20101"
     - "OMN-16737"
+
+# OMN-28708: the one setting of the waiting of `onex lab-work run --wait-seconds`. The contract names it and holds no
+# value; an unread or absent record means no waiting.
+settings:
+  lab_unit_longest_wait_seconds:
+    overlay_id: lab_unit_wait_limits
+    model: omnimarket.models.model_lab_unit_wait_setting.ModelLabUnitWaitSetting
+    unit: seconds
+    meaning: >-
+      The longest a lab unit's caller may wait for a place after a full-lab refusal. A caller's own number above it is
+      cut to it.

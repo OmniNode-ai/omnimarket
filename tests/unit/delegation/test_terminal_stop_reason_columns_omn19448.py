@@ -98,7 +98,9 @@ def test_local_port_payload_carries_deciding_inference_stop_reason(
     captured: list[dict[str, object]] = []
 
     def capture(
-        event: ModelDelegateSkillTerminalProjection, db: DatabaseAdapter
+        event: ModelDelegateSkillTerminalProjection,
+        db: DatabaseAdapter,
+        price: object = None,
     ) -> None:
         captured.append(event.model_dump(mode="json"))
 

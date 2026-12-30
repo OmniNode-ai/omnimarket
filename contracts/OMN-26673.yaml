@@ -71,6 +71,18 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_ordinary_place_omn26962.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn26673-queue-order-guards"
+    description: >-
+      The plan keeps rank order when a started line is replanned, a started line holds its ticket after the settle time
+      while its lease is renewed, and with no stored count no ordinary line shares the group of the P0 lines.
+      These tests cover ordering behaviour that is already merged; the control reverts that merged change.
+    source: "manual"
+    binds_ac: ["AC7"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_ordinary_place_omn26962.py -q --no-cov -p no:randomly -k 'does_not_start_ahead_of_a_new_p0 or started_lease_still_holds_its_ticket or no_ordinary_line_shares_the_p0_group'"
+        cwd: "."
   - id: "dod-omn26673-cap-refused-deploy"
     description: >-
       Deploy-gate evidence: the plan step of the lane queue fill changes, and no topic, migration or image is added. Reads the

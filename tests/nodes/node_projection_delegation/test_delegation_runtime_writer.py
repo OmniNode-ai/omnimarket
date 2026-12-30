@@ -21,18 +21,42 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
 import yaml
+from omnibase_core.models.container.model_onex_container import ModelONEXContainer
+from omnibase_core.models.delegation.wire.model_delegation_wire_request import (
+    ModelDelegationRequest,
+)
+from omnibase_infra.runtime.auto_wiring import handler_wiring
+from omnibase_infra.runtime.auto_wiring.discovery import discover_contracts_from_paths
+from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
+from omnibase_infra.topology import load_topology_profile
 
 from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
+from omnimarket.enums.enum_projection_noop_reason import EnumProjectionNoopReason
 from omnimarket.models.delegation.wire.model_quality_gate import (
     NO_NAMED_TESTS_UNTESTED_REASON,
+)
+from omnimarket.models.model_projection_delivery_context_error import (
+    ProjectionDeliveryContextMissingError,
+)
+from omnimarket.models.model_projection_request_noop import (
+    EnumRequestNoopStage,
+    ModelRequestNoopFields,
+)
+from omnimarket.nodes.node_projection_delegation.handlers import (
+    handler_runtime_writer as writer_module,
+)
+from omnimarket.nodes.node_projection_delegation.handlers.cloud_run_prompt_store import (
+    CLOUD_RUN_PROMPTS,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation import (
     DelegationProjectionRunner,
@@ -41,7 +65,14 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
     DelegationProjectionWriter,
     HandlerCloudRunPrompt,
 )
+from omnimarket.nodes.node_projection_request_noop_compute.handlers import (
+    HandlerProjectionRequestNoopCompute,
+)
+from omnimarket.projection import runner as runner_module
 from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta
+from omnimarket.protocols.protocol_projection_request_noop import (
+    ProtocolProjectionRequestNoop,
+)
 from tests.test_omn15359_ac3_replay_real_postgres import (
     local_postgres as _native_cluster,
 )
@@ -68,7 +99,224 @@ def _contract() -> dict[str, Any]:
     return loaded
 
 
+@pytest.mark.unit
+def _reached() -> EnumRequestNoopStage:
+    return EnumRequestNoopStage.CALL
+
+
+class TestRequestNoopBoundary:
+    def test_connection_loss_during_tenant_lookup_captures_once_per_delivery(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tenant, run = uuid4(), uuid4()
+        command = ModelDelegationRequest(
+            prompt="Summarise the report.",
+            task_type="document",
+            correlation_id=run,
+            tenant_id=str(tenant),
+            emitted_at=datetime.now(UTC),
+        ).model_dump(mode="json", exclude_none=True)
+        delivery = command | {
+            "_topic": "onex.cmd.omnibase-infra.delegation-request.v1",
+            "_partition": 0,
+            "_offset": 1,
+        }
+        lookup = AsyncMock(side_effect=[asyncpg.ConnectionDoesNotExistError(), tenant])
+        monkeypatch.setattr(
+            BaseProjectionRunner, "_connect_standalone_databases", AsyncMock()
+        )
+        monkeypatch.setattr(AsyncpgAdapter, "fetchval", lookup)
+        container = ModelONEXContainer(enable_service_registry=True)
+        asyncio.run(
+            container.service_registry.register_instance(
+                ProtocolProjectionRequestNoop, HandlerProjectionRequestNoopCompute()
+            )
+        )
+        writer = DelegationProjectionWriter(container)
+        expected = {"projected": False, "projection_noop_reason": "skipped"}
+        try:
+            with patch.object(
+                writer_module,
+                "capture_request_prompt",
+                wraps=writer_module.capture_request_prompt,
+            ) as capture:
+                # The first lookup loses its connection. The writer holds the
+                # prompt under the supplied tenant and finishes this delivery.
+                assert writer.handle(delivery) == expected
+                lookup.assert_awaited_once()
+                capture.assert_called_once()
+                assert CLOUD_RUN_PROMPTS.get(str(tenant), str(run)) == command["prompt"]
+                # Redelivering the same offset starts another handle call.
+                assert writer.handle(delivery) == expected
+                assert lookup.await_count == capture.call_count == 2
+        finally:
+            writer.close()
+            CLOUD_RUN_PROMPTS.discard(str(tenant), str(run))
+
+    def test_returns_the_answer_unchanged_and_asks_once(self) -> None:
+        answer = ModelRequestNoopFields(reason=EnumProjectionNoopReason.SKIPPED)
+        ask = Mock(return_value=answer)
+
+        fields, error_name = writer_module.ask_request_noop(ask, _reached)
+
+        ask.assert_called_once_with()
+        assert fields is answer
+        assert error_name is None
+
+    @pytest.mark.parametrize("error", [LookupError, ValueError, RuntimeError])
+    def test_failure_returns_only_the_type_and_no_reason(
+        self, error: type[Exception]
+    ) -> None:
+        ask = Mock(side_effect=error("private request text"))
+
+        fields, error_name = writer_module.ask_request_noop(ask, _reached)
+
+        ask.assert_called_once_with()
+        assert error_name == error.__name__
+        assert fields.reason is None
+
+    @pytest.mark.parametrize(
+        "signal", [KeyboardInterrupt, SystemExit, asyncio.CancelledError]
+    )
+    def test_control_flow_escapes(self, signal: type[BaseException]) -> None:
+        ask = Mock(side_effect=signal())
+
+        with pytest.raises(signal):
+            writer_module.ask_request_noop(ask, _reached)
+        ask.assert_called_once_with()
+
+
+class _OneMessageConsumer:
+    """Hands ``run`` one record in its first session, then asks the runner to stop."""
+
+    def __init__(self, runner: HandlerCloudRunPrompt, records: list[Any]) -> None:
+        self._runner = runner
+        self._records = records
+
+    async def start(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        return None
+
+    def __aiter__(self) -> _OneMessageConsumer:
+        return self
+
+    async def __anext__(self) -> Any:
+        if self._records:
+            return self._records.pop(0)
+        await self._runner.shutdown()
+        raise StopAsyncIteration
+
+
+class TestOneDeliveryCallsProjectEventOnce:
+    @pytest.mark.parametrize("first_call_raises", [False, True])
+    def test_through_the_runtime_entry(
+        self, monkeypatch: pytest.MonkeyPatch, first_call_raises: bool
+    ) -> None:
+        project = AsyncMock(
+            side_effect=[OSError("lost"), False]
+            if first_call_raises
+            else [False, False]
+        )
+        monkeypatch.setattr(
+            BaseProjectionRunner, "_connect_standalone_databases", AsyncMock()
+        )
+        monkeypatch.setattr(HandlerCloudRunPrompt, "project_event", project)
+        writer = DelegationProjectionWriter(ModelONEXContainer())
+        delivery = {
+            "_topic": "onex.cmd.omnibase-infra.delegation-request.v1",
+            "_partition": 0,
+            "_offset": 1,
+        }
+        try:
+            if first_call_raises:
+                with pytest.raises(OSError, match="lost"):
+                    writer.handle(delivery)
+            else:
+                assert writer.handle(delivery) == {"projected": False}
+            assert project.await_count == 1
+        finally:
+            writer.close()
+
+    @pytest.mark.parametrize("first_call_raises", [False, True])
+    async def test_through_the_base_run_loop(
+        self, monkeypatch: pytest.MonkeyPatch, first_call_raises: bool
+    ) -> None:
+        project = AsyncMock(
+            side_effect=[OSError("lost"), False]
+            if first_call_raises
+            else [False, False]
+        )
+        commit = AsyncMock()
+        runner = HandlerCloudRunPrompt(publish_fn=AsyncMock())
+        record = Mock(
+            topic="onex.cmd.omnibase-infra.delegation-request.v1",
+            partition=0,
+            offset=1,
+            value=b'{"correlation_id": "one-delivery"}',
+        )
+        records = [record]
+        for name in ("_connect_standalone_databases", "_close_standalone_databases"):
+            monkeypatch.setattr(BaseProjectionRunner, name, AsyncMock())
+        monkeypatch.setattr(
+            BaseProjectionRunner, "_start_health_server_if_configured", Mock()
+        )
+        monkeypatch.setattr(
+            BaseProjectionRunner, "kafka_bootstrap_servers", "unused:9092"
+        )
+        monkeypatch.setattr(HandlerCloudRunPrompt, "project_event", project)
+        monkeypatch.setattr(HandlerCloudRunPrompt, "_commit_message", commit)
+        monkeypatch.setattr(runner_module, "RETRY_BASE_DELAY", 0)
+        monkeypatch.setattr(
+            runner_module,
+            "AIOKafkaConsumer",
+            lambda *_a, **_k: _OneMessageConsumer(runner, records),
+        )
+
+        await asyncio.wait_for(runner.run(), timeout=30)
+
+        assert project.await_count == 1
+        assert commit.await_count == (0 if first_call_raises else 1)
+
+
 class TestTheContractRoutesTheInProcessWriter:
+    async def test_auto_wiring_injects_the_runtime_container(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("ONEX_ACTIVE_RUNTIME_PACKAGES", raising=False)
+        manifest = discover_contracts_from_paths([_CONTRACT])
+        assert not manifest.errors
+        topology = load_topology_profile("local")
+        # Boot validates the bindings. No subscriber starts or opens a database.
+        for database in topology.databases.values():
+            for binding in database.bindings.values():
+                if binding.dsn_env:
+                    monkeypatch.setenv(binding.dsn_env, "postgresql:///unused")
+
+        container = ModelONEXContainer(enable_service_registry=True)
+        # Observe the real instances passed to the runtime's projection callbacks.
+        with patch.object(
+            handler_wiring,
+            "_make_projection_dispatch_callback",
+            wraps=handler_wiring._make_projection_dispatch_callback,
+        ) as callbacks:
+            report = await handler_wiring.wire_from_manifest(
+                manifest,
+                MessageDispatchEngine(),
+                container=container,
+                topology=topology,
+                environment="local",
+                subscribe_immediately=False,
+            )
+        assert report.total_wired == 1, report.results
+        assert not report.quarantined_handlers
+        assert callbacks.call_count == len(_contract()["handler_routing"]["handlers"])
+        for call in callbacks.call_args_list:
+            writer = call.args[0]
+            assert isinstance(writer, DelegationProjectionWriter)
+            assert writer._container is container
+
     def test_the_writer_declares_in_process_dispatch(self) -> None:
         assert DelegationProjectionWriter.onex_runtime_inprocess_dispatch is True
         # OMN-27474 AC5: the writer composes the cloud-run prompt runner, the
@@ -187,7 +435,7 @@ class TestOneRuntimeDeliveryWritesTheRow:
             "_connect_standalone_databases",
             connect_fixture_database,
         )
-        writer = DelegationProjectionWriter()
+        writer = DelegationProjectionWriter(ModelONEXContainer())
         try:
             correlation_id = str(uuid4())
             request: dict[str, Any] = {
@@ -255,7 +503,7 @@ class TestOneRuntimeDeliveryWritesTheRow:
         monkeypatch.setattr(
             BaseProjectionRunner, "_connect_standalone_databases", count_pool_opens
         )
-        writer = DelegationProjectionWriter()
+        writer = DelegationProjectionWriter(ModelONEXContainer())
         try:
             correlation_id = str(uuid4())
             request: dict[str, Any] = {
@@ -275,6 +523,63 @@ class TestOneRuntimeDeliveryWritesTheRow:
             count = await admin_conn.fetchval(
                 "SELECT count(*) FROM delegation_events WHERE correlation_id = $1",
                 correlation_id,
+            )
+            assert count == 0
+        finally:
+            await asyncio.to_thread(writer.close)
+            await provisioned.__aexit__(None, None, None)
+
+    async def test_a_held_request_writes_no_row_and_one_without_coordinates_is_refused(
+        self, dsn: str | None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """OMN-28681: refused before any pool opens; a held request stores nothing."""
+        try:
+            provisioned = _provisioned_runner(dsn)
+            _runner, admin_conn, schema = await provisioned.__aenter__()
+        except pytest.skip.Exception as exc:
+            pytest.fail(f"a skip is not a pass: no real Postgres to prove on ({exc})")
+        adapters: list[AsyncpgAdapter] = []
+        base = dsn or _base_dsn()
+        joiner = "&" if "?" in base else "?"
+        scoped_dsn = f"{base}{joiner}search_path={quote(schema)},public"
+
+        async def connect_fixture_database(self: BaseProjectionRunner) -> None:
+            self._db = AsyncpgAdapter(dsn=scoped_dsn)
+            adapters.append(self._db)
+            await self._db.connect()
+
+        monkeypatch.setattr(
+            BaseProjectionRunner,
+            "_connect_standalone_databases",
+            connect_fixture_database,
+        )
+        writer = DelegationProjectionWriter(ModelONEXContainer())
+        try:
+            command = ModelDelegationRequest(
+                prompt="Summarise the report in three bullets.",
+                task_type="document",
+                correlation_id=uuid4(),
+                tenant_id="beta-business-proof",
+                emitted_at=datetime.now(UTC),
+            ).model_dump(mode="json", exclude_none=True)
+            unplaced = command | {
+                "_topic": next(
+                    topic
+                    for topic in _contract()["event_bus"]["subscribe_topics"]
+                    if "delegation-request" in topic
+                ),
+                "_partition": 3,
+            }
+
+            with pytest.raises(ProjectionDeliveryContextMissingError):
+                await asyncio.to_thread(writer.handle, unplaced)
+            assert adapters == [], "a delivery without an offset opened a pool"
+
+            result = await asyncio.to_thread(writer.handle, unplaced | {"_offset": 11})
+            assert result == {"projected": False}
+            count = await admin_conn.fetchval(
+                "SELECT count(*) FROM delegation_events WHERE correlation_id = $1",
+                command["correlation_id"],
             )
             assert count == 0
         finally:

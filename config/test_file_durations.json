@@ -3085,6 +3085,7 @@
   "tests/nodes/node_overlay_setting_set_effect/test_operating_records_settable.py": 7.24,
   "tests/nodes/node_overlay_setting_set_effect/test_p0_checks_setting_omn28115.py": 0.5,
   "tests/nodes/node_overlay_setting_set_effect/test_plans_today_in_flight_omn28308.py": 1.32,
+  "tests/nodes/node_overlay_setting_set_effect/test_publish_failure_limit_setting_omn28283.py": 0.6,
   "tests/nodes/node_overlay_setting_set_effect/test_repo_secret_sets_setting_omn24623.py": 6.57,
   "tests/nodes/node_overlay_setting_set_effect/test_rsd_settings_omn28283.py": 2.33,
   "tests/nodes/node_overlay_setting_set_effect/test_run_receipts_setting_omn27747.py": 1.75,

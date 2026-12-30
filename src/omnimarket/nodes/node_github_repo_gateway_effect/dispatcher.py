@@ -21,6 +21,9 @@ from omnimarket.models.model_github_gateway_io import (
     ModelNotFoundResult,
     ModelRateLimitedResult,
 )
+from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_merged_pr_read import (
+    read_merged_pr,
+)
 from omnimarket.nodes.node_github_repo_gateway_effect.read_operations import (
     read_artifacts,
     read_branch_protection,
@@ -31,7 +34,6 @@ from omnimarket.nodes.node_github_repo_gateway_effect.read_operations import (
     read_job_log_fill,
     read_job_log_tail,
     read_merge_commit_sha,
-    read_merged_pr,
     read_open_pr_facts,
     read_open_prs_list,
     read_pr_heads,

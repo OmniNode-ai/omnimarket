@@ -242,6 +242,13 @@ def goal_fact_max_age_from_block(block: object) -> timedelta:
     return timedelta(seconds=seconds)
 
 
+def load_window_store_names(path: Path = CONTRACT_PATH) -> tuple[str, str]:
+    """The schema and table of the window's rows, from the contract (OMN-28609)."""
+    with path.open(encoding="utf-8") as stream:
+        source = yaml.load(stream, Loader=YAML_LOADER)["window_store"]
+    return str(source["schema"]), str(source["table"])
+
+
 def load_contract_config(path: Path = CONTRACT_PATH) -> PrLandingOrchestratorConfig:
     """The config node_pr_landing_orchestrator's contract.yaml declares."""
     with path.open(encoding="utf-8") as stream:

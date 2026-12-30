@@ -6,17 +6,19 @@ settings store, the cluster command and the registry replaced at their seams.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import yaml
 from pydantic import SecretStr
 
-from omnimarket.handlers import delegation_scenario_settings, lab_dev_build_reads
+from omnimarket.handlers import delegation_scenario_settings
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.overlay_store.customer_path_settings import load_store_setting
 from omnimarket.models.criterion_reading.model_recorded_check_run import (
@@ -30,8 +32,8 @@ from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setti
 )
 from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers import sprint_closer_sources
-from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
-    RunningImageLabels,
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_read import (
+    HandlerRunningBuildRead,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.temporal_sprint_closer import (
     SprintCloserActivities,
@@ -76,6 +78,13 @@ def _record(**changed: Any) -> dict[str, Any]:
     return document
 
 
+# The list calls of one read: the three kinds, then the three again after the labels.
+CLUSTER_READS = [
+    ["invented-cluster-read", "get", kind, "-n", "invented-space", "-o", "json"]
+    for kind in ("pods", "deployments", "replicasets") * 2
+]
+
+
 def _workloads(*rows: tuple[str, list[str]]) -> list[dict[str, Any]]:
     return [{"deployment": name, "containers": names} for name, names in rows]
 
@@ -84,7 +93,10 @@ class _Store:
     """The settings store at its seam: one document per setting, or no answer."""
 
     def __init__(self) -> None:
-        self.documents: dict[str, Any] = {RECORD: _record()}
+        self.documents: dict[str, Any] = {
+            RECORD: _record(),
+            "node_image_labels_read_effect": {"registry_call_timeout_seconds": 1},
+        }
         self.address: str | None = ADDRESS
         self.broken = False
 
@@ -94,6 +106,42 @@ class _Store:
         if overlay_id not in self.documents:
             return None
         return {"document": self.documents[overlay_id]}
+
+
+def _listed(record: dict[str, Any], kind: str, image_id: str) -> list[dict[str, Any]]:
+    """A healthy, finished roll of every workload the stored record expects."""
+    items: list[dict[str, Any]] = []
+    for row in record["expected_workloads"]:
+        name = row["deployment"]
+        meta = {
+            "name": name,
+            "uid": f"d-{name}",
+            "generation": 1,
+            "annotations": {"deployment.kubernetes.io/revision": "1"},
+        }
+        if kind == "deployments":
+            status = {
+                "observedGeneration": 1,
+                "updatedReplicas": 1,
+                "readyReplicas": 1,
+            }
+            items.append({"metadata": meta, "spec": {"replicas": 1}, "status": status})
+            continue
+        owner = "Deployment" if kind == "replicasets" else "ReplicaSet"
+        uid = f"d-{name}" if kind == "replicasets" else f"r-{name}"
+        meta = {
+            **meta,
+            "uid": f"{'r' if kind == 'replicasets' else 'p'}-{name}",
+            "ownerReferences": [{"kind": owner, "uid": uid}],
+        }
+        statuses = [{"name": c, "imageID": image_id} for c in row["containers"]]
+        items.append(
+            {
+                "metadata": meta,
+                "status": {"phase": "Running", "containerStatuses": statuses},
+            }
+        )
+    return items
 
 
 class _Seam:
@@ -106,6 +154,9 @@ class _Seam:
         self.asked: list[tuple[str, str]] = []
         self.cluster_answers = True
         self.registry_answers = True
+        # The source commit the running images name; None until a case states it.
+        self.commit: str | None = None
+        self.blobs: dict[str, bytes] = {}
         seam = self
         real_run = subprocess.run
 
@@ -114,32 +165,40 @@ class _Seam:
             value = seam.store.address if name == ADDRESS_NAME else None
             return None if value is None else SecretStr(value)
 
-        def image_labels(source: Any, repository: str, digest: str) -> dict[str, str]:
-            seam.registries.append(source._base)
+        def put(kind: str, document: dict[str, Any]) -> str:
+            data = json.dumps(document).encode()
+            digest = "sha256:" + hashlib.sha256(data).hexdigest()
+            seam.blobs[f"{kind}/{digest}"] = data
+            return digest
+
+        def image_id() -> str:
+            labels = dict(LABELS)
+            if seam.commit is not None:
+                labels["com.omninode.omnimarket_vcs_ref"] = seam.commit
+            blob = put("blobs", {"config": {"Labels": labels}})
+            manifest = put("manifests", {"config": {"digest": blob}})
+            return f"invented.test/invented-image@{manifest}"
+
+        def get(url: str, **_options: Any) -> httpx.Response:
+            base, _, path = url.partition("/v2/")
+            seam.registries.append(base)
             if not seam.registry_answers:
-                raise OSError("no answer")
-            return dict(LABELS)
+                raise httpx.ConnectError("no answer")
+            kind, ref = path.split("/")[-2:]
+            return httpx.Response(
+                200,
+                content=seam.blobs[f"{kind}/{ref}"],
+                request=httpx.Request("GET", url),
+            )
 
         def run(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
-            if argv[1:3] != ["get", "pods"]:  # the closer's git reads are real
+            if argv[1:2] != ["get"]:  # the closer's git reads are real
                 return real_run(argv, **options)
             seam.commands.append(list(argv))
             if not seam.cluster_answers:
                 raise subprocess.TimeoutExpired(argv, 1)
-            pod = {
-                "metadata": {"ownerReferences": [{"name": "omninode-runtime-abc123"}]},
-                "status": {
-                    "conditions": [{"type": "Ready", "status": "True"}],
-                    "containerStatuses": [
-                        {
-                            "name": "omninode-runtime",
-                            "imageID": "invented.test/invented-image@sha256:"
-                            + "0" * 64,
-                        }
-                    ],
-                },
-            }
-            return subprocess.CompletedProcess(argv, 0, json.dumps({"items": [pod]}))
+            items = _listed(seam.store.documents[RECORD], argv[2], image_id())
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"items": items}))
 
         monkeypatch.setattr(
             declared_source,
@@ -149,9 +208,7 @@ class _Seam:
         monkeypatch.setattr(
             delegation_scenario_settings.SecretStoreSettingsReader, "read", read
         )
-        monkeypatch.setattr(
-            lab_dev_build_reads.HttpImageTagSource, "image_labels", image_labels
-        )
+        monkeypatch.setattr(httpx, "get", get)
         monkeypatch.setattr(subprocess, "run", run)
         for name in RETIRED_NAMES:
             monkeypatch.delenv(name, raising=False)
@@ -173,6 +230,7 @@ class _Reader(_Seam):
             tmp_path,
             closeout_node=object(),
             verifier_receipt=object(),
+            running=runtime_sprint_closer.RUNNING_WORKLOADS,
         )
         assert live.closeout is not None
         self.running = live.closeout.running
@@ -193,21 +251,19 @@ def test_running_image_settings_from_store_are_what_the_cluster_read_uses(
 ) -> None:
     for name in RETIRED_NAMES:
         monkeypatch.setenv(name, "http://environment.invented.test")
-    assert seam.running.image_labels() == LABELS
-    assert seam.commands == [
-        ["invented-cluster-read", "get", "pods", "-n", "invented-space", "-o", "json"]
-    ]
-    assert seam.registries == [ADDRESS]
+    assert seam.running.image_labels().labels == LABELS
+    assert seam.commands == CLUSTER_READS
+    assert set(seam.registries) == {ADDRESS}
     assert {name for _folder, name in seam.asked} == {ADDRESS_NAME}
 
 
 def test_running_image_settings_from_store_are_read_again_each_time(
     seam: _Reader,
 ) -> None:
-    assert seam.running.image_labels() == LABELS
+    assert seam.running.image_labels().labels == LABELS
     seam.store.broken = True
     reading = seam.running.read()
-    assert len(seam.commands) == 1
+    assert seam.commands == CLUSTER_READS
     assert RECORD in reading.reasons["omnibase_infra"]
     assert reading.receipts == ()
 
@@ -315,7 +371,7 @@ def test_running_image_settings_from_store_same_container_in_two_deployments(
             ("invented-api", ["server"]), ("invented-worker", ["server"])
         )
     )
-    assert seam.running.image_labels() == LABELS
+    assert seam.running.image_labels().labels == LABELS
 
 
 @pytest.mark.parametrize(
@@ -353,8 +409,8 @@ def test_running_image_settings_from_store_good_address_is_read(
     seam: _Reader, address: str
 ) -> None:
     seam.store.address = address
-    assert seam.running.image_labels() == LABELS
-    assert seam.registries == [address.rstrip("/")]
+    assert seam.running.image_labels().labels == LABELS
+    assert set(seam.registries) == {address.rstrip("/")}
 
 
 def test_running_image_settings_from_store_contract_holds_no_value() -> None:
@@ -374,8 +430,8 @@ def test_running_image_settings_from_store_contract_holds_no_value() -> None:
 async def test_running_image_settings_from_store_are_read_inside_an_event_loop(
     seam: _Reader,
 ) -> None:
-    assert seam.running.image_labels() == LABELS
-    assert seam.registries == [ADDRESS]
+    assert seam.running.image_labels().labels == LABELS
+    assert set(seam.registries) == {ADDRESS}
 
 
 def _set(overlay_id: str, key: str, value: Any) -> ModelOverlaySettingSetRequest:
@@ -466,7 +522,8 @@ def _decide(
     linear = closeout_seam.Linear()
     sources = world.sources(linear, live_image=True)
     assert sources.closeout is not None
-    assert isinstance(sources.closeout.running.image_labels, RunningImageLabels)
+    reader = sources.closeout.running.image_labels
+    assert isinstance(reader.func.__self__, HandlerRunningBuildRead)
     if lab_sha is not None:
         sources.closeout.running.lab_pass = closeout_seam.LabPass(lab_sha)
     ticket = closeout_seam.TICKET
@@ -496,7 +553,9 @@ def closer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[closeout_seam.World, _Seam]:
     world = closeout_seam.World(tmp_path, monkeypatch)
-    return world, _Seam(monkeypatch)
+    seam = _Seam(monkeypatch)
+    seam.commit = world.sha
+    return world, seam
 
 
 @pytest.mark.parametrize("path", PATHS)
@@ -520,10 +579,10 @@ def test_running_image_settings_from_store_unread_holds_beside_a_lab_receipt(
     assert seam.commands == []
 
 
-# Settings read, but the image was not: decided as before. Holding these is AC5.
+# Settings read, but the workloads or their images were not: the passing lab receipt does not close the ticket.
 @pytest.mark.parametrize("path", PATHS)
 @pytest.mark.parametrize("silent", ["cluster_answers", "registry_answers"])
-def test_running_image_settings_from_store_unanswered_image_read_is_as_before(
+def test_running_image_settings_from_store_unanswered_image_read_holds(
     closer: tuple[closeout_seam.World, _Seam],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -533,7 +592,7 @@ def test_running_image_settings_from_store_unanswered_image_read_is_as_before(
     world, seam = closer
     setattr(seam, silent, False)
     outcome, linear = _decide(path, world, monkeypatch, capsys)
-    closeout_seam.assert_done(outcome, linear)
+    closeout_seam.assert_held(outcome, linear, "omnimarket: merge", "not")
     assert seam.commands != []
 
 
@@ -601,11 +660,12 @@ def test_running_image_settings_from_store_read_and_lacking_receipt_holds(
     capsys: pytest.CaptureFixture[str],
     path: str,
 ) -> None:
-    world, _seam = closer
+    world, seam = closer
     tree = closeout_seam._git(world.clone, "rev-parse", "HEAD^{tree}")
     unrelated = closeout_seam._git(world.clone, "commit-tree", tree, "-m", "unrelated")
+    seam.commit = unrelated
     outcome, linear = _decide(path, world, monkeypatch, capsys, lab_sha=unrelated)
-    closeout_seam.assert_held(outcome, linear, "lacks merge")
+    closeout_seam.assert_held(outcome, linear, "lacks the merge")
 
 
 # Repositories the running image does not speak for: unread settings change nothing.

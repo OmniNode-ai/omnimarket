@@ -821,7 +821,7 @@ src/omnimarket/nodes/node_hook_chain_probe_effect/models/model_hook_chain_probe.
 src/omnimarket/nodes/node_hook_chain_probe_trigger_effect/handlers/handler_hook_chain_probe_trigger.py 1
 src/omnimarket/nodes/node_hook_cloud_forward_effect/handlers/handler_hook_cloud_forward.py 1
 src/omnimarket/nodes/node_hook_delegate_effect/adapters/adapter_delegate_cli.py 1
-src/omnimarket/nodes/node_hook_delegate_effect/cli_claude_hook.py 2
+src/omnimarket/nodes/node_hook_delegate_effect/cli_claude_hook.py 1
 src/omnimarket/nodes/node_hook_delegate_effect/handlers/handler_claude_hook.py 3
 src/omnimarket/nodes/node_hook_delegate_effect/handlers/handler_prompt_delegate.py 5
 src/omnimarket/nodes/node_hook_event_capture/handlers/handler_hook_event_capture.py 1

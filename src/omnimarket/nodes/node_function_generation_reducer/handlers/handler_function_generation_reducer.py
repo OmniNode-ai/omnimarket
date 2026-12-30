@@ -110,10 +110,12 @@ from omnimarket.models.function_generation import (
 )
 from omnimarket.models.function_generation.model_messages import (
     EnumWholeAttempt,
+    ModelCheckRow,
     ModelFailedAnswer,
     ModelPendingCall,
     ModelRepairOrigin,
     ModelRepairRecord,
+    ModelRequestIds,
 )
 from omnimarket.models.overlay_documents.model_function_generation_overlay import (
     ModelFunctionGenerationOverlay,
@@ -1376,6 +1378,73 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def conflicting_check_id(
+    rows: tuple[ModelCheckRow, ...],
+    pending: tuple[ModelRequestIds, ...],
+    reserved: frozenset[str],
+) -> str | None:
+    """Name the check id that does not mean one check.
+
+    rows holds one record for every typed check of a run: check_id, and text, the whole check without its id.
+    pending holds, for each single test request still open, the ids of that request.
+    reserved holds the ids that no typed check may bear.
+
+    An id is in conflict when rows gives it two different texts, or when it stands twice within one pending
+    request, or when it is reserved and a row bears it. Return the smallest id in conflict, or None when no
+    id is in conflict. Equal copies of one row are no conflict, and neither is one id that stands in two
+    separate requests.
+    """
+    conflicts: set[str] = set()
+    texts: dict[str, str] = {}
+    for row in rows:
+        if row.check_id in reserved:
+            conflicts.add(row.check_id)
+        previous = texts.get(row.check_id)
+        if previous is None:
+            texts[row.check_id] = row.text
+        elif previous != row.text:
+            conflicts.add(row.check_id)
+    for request in pending:
+        seen: set[str] = set()
+        for check_id in request.check_ids:
+            if check_id in seen:
+                conflicts.add(check_id)
+            seen.add(check_id)
+    if not conflicts:
+        return None
+    return min(conflicts)
+
+
+def _check_text(check: ModelDoneCheck) -> str:
+    """The whole typed check without its id; object keys sorted, so true stays apart from 1."""
+    return json.dumps(check.model_dump(mode="json", exclude={"id"}), sort_keys=True)
+
+
+def _clashing_id(
+    contract: ModelGenerationContract,
+    added: Mapping[str, tuple[ModelDoneCheck, ...]],
+    origins: Mapping[str, ModelRepairOrigin],
+    pending: Mapping[str, ModelPendingCall],
+    proposal: ModelDoneCheck | None = None,
+) -> str | None:
+    """Put every typed check of a run, and a proposed one, to the decision."""
+    checks = [
+        *contract.checks(),
+        *(check for group in added.values() for check in group),
+        *(origin.check for origin in origins.values()),
+        *([proposal] if proposal else []),
+    ]
+    return conflicting_check_id(
+        rows=tuple(ModelCheckRow(check_id=c.id, text=_check_text(c)) for c in checks),
+        pending=tuple(
+            ModelRequestIds(check_ids=call.test_run.check_ids)
+            for call in pending.values()
+            if call.test_run
+        ),
+        reserved=frozenset({TYPE_CHECK}),
+    )
+
+
 def _end_event(state: ModelGenerationState, **named: object) -> ModelGenerationEnded:
     """Report the same pass and accounting on normal closure and stored-state refusal."""
     return ModelGenerationEnded.model_validate(
@@ -2387,7 +2456,7 @@ class _Run:
         check = checks[test]
         if kind == "helper":
             try:
-                check = self.boundary_check(check, function, args)
+                made = self.boundary_check(check, function, args)
             except (ValueError, KeyError) as exc:
                 self.close(
                     EnumRunOutcome.UNASSIGNED,
@@ -2398,6 +2467,17 @@ class _Run:
                     error=f"the recorded call is no typed input: {exc}",
                 )
                 return
+            if isinstance(made, str):
+                self.close(
+                    EnumRunOutcome.REFUSED,
+                    level=gate.level,
+                    item=gate.item,
+                    function=function,
+                    test=made,
+                    error=f"the proposed check id {made!r} does not name one check",
+                )
+                return
+            check = made
         if gate.tries >= self.base.limits.max_tries_without_progress:
             self.stuck(gate, function, test)
             return
@@ -2435,10 +2515,13 @@ class _Run:
 
     def boundary_check(
         self, above: ModelDoneCheck, helper: str, args: dict[str, str]
-    ) -> ModelDoneCheck:
-        """The new test of a helper: the exact inputs it was called with give a value of its type."""
+    ) -> ModelDoneCheck | str:
+        """The new test of a helper: the exact inputs it was called with give a value of its type.
+
+        Its id carries the digest of the whole check. A text is the id that does not name one check.
+        """
         spec = self.specs[helper]
-        return ModelDoneCheck.model_validate(
+        proposal = ModelDoneCheck.model_validate(
             {
                 "id": f"at_{helper}_{above.id}",
                 "function": helper,
@@ -2454,6 +2537,12 @@ class _Run:
                 "source": above.source,
             }
         )
+        digest = _digest(_check_text(proposal))[:16]
+        check = proposal.model_copy(update={"id": f"gen_{proposal.id}__{digest}"})
+        clash = _clashing_id(
+            self.contract, self.added, self.origins, self.pending, check
+        )
+        return check if clash is None else clash
 
     # -- the whole attempt ---------------------------------------------------
 
@@ -3286,8 +3375,16 @@ class HandlerFunctionGenerationReducer:
         self, request: ModelGenerationReduceInput
     ) -> ModelGenerationReduceOutput:
         state, message = request.state, request.message
-        if state is not None and state.outcome is None and (reason := state.distrust()):
-            return self._refuse_stored(state, reason)
+        if state is not None and state.outcome is None:
+            if reason := state.distrust():
+                return self._refuse_stored(state, reason)
+            clash = _clashing_id(
+                state.contract, state.added_checks, state.origins, state.pending
+            )
+            if clash is not None:
+                return self._refuse_stored(
+                    state, f"the stored check id {clash!r} does not name one check"
+                )
         if isinstance(message, ModelGenerationRunRequest):
             return self._start(state, message, request.limits, request.arrived_at)
         if state is None or state.outcome is not None:

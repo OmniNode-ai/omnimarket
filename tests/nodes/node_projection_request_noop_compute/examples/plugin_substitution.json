@@ -1,0 +1,51 @@
+{
+  "exemplar": {
+    "path": "src/omnimarket/plugins/plugin_code_entity_repository.py",
+    "commit": "8517eb9af61ee915b883fa4540befc3c18c75e03",
+    "class": "PluginCodeEntityRepository"
+  },
+  "target": {
+    "path": "src/omnimarket/nodes/node_projection_request_noop_compute/handlers/handler_projection_request_noop_compute.py",
+    "class": "PluginProjectionRequestNoop",
+    "class_docstring": "Registers the handler above under ``ProtocolProjectionRequestNoop``.\n\n    A domain plugin, found through the ``onex.domain_plugins`` entry point.\n    "
+  },
+  "protocol": {
+    "exemplar": "ProtocolCodeEntityRepository",
+    "target": "ProtocolProjectionRequestNoop",
+    "registration_key": "_DECISION"
+  },
+  "handler": {
+    "exemplar_instance": "self._repository",
+    "target_class": "HandlerProjectionRequestNoopCompute"
+  },
+  "texts": {
+    "Code Entity Repository": "Projection Request No-op",
+    "Code entity repository constructed (pool is lazy)": "nothing to initialize",
+    "DEGRADED_MODE: ServiceRegistry unavailable, code entity repository not registered — node_code_embedding_effect and node_code_enrichment_effect will fail at dispatch (correlation_id=%s)": "DEGRADED_MODE: ServiceRegistry unavailable, no-op decision not registered (correlation_id=%s)",
+    "Code entity repository pool closed": "nothing to close"
+  },
+  "no_resource": {
+    "dropped_methods": [
+      "__init__"
+    ],
+    "dropped_assignments": [
+      "self._repository"
+    ],
+    "dropped_branches": [
+      "self._repository is None",
+      "self._repository is not None"
+    ],
+    "dropped_keywords": [
+      "resources_created"
+    ]
+  },
+  "no_clock": {
+    "reason": "a compute node's file reads no clock",
+    "dropped_assignments": [
+      "start_time"
+    ],
+    "dropped_keywords": [
+      "duration_seconds"
+    ]
+  }
+}

@@ -38,6 +38,7 @@ from omnimarket.nodes.node_pr_landing_github_effect.models import (
     ModelPrLandingGithubRequest,
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    bound,
     passing_gate_facts,
     pending_command,
 )
@@ -86,7 +87,7 @@ def _cmd(operation: EnumPrLandingGithubOperation) -> ModelPrLandingGithubRequest
         data["pr_node_id"] = _NODE
     if operation is EnumPrLandingGithubOperation.DISARM:
         data["armed_method"] = "auto_merge"
-    return ModelPrLandingGithubRequest.model_validate(data)
+    return bound(ModelPrLandingGithubRequest.model_validate(data))
 
 
 _POLICY_READ = ModelGithubHttpResponse(

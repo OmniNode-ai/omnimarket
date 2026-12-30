@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28771
+title: "A request declares where the files of a new node go, and the program writes them there"
+summary: >-
+  node_node_frame_compute takes a layout request beside its frame request: the file and order of every record, enum
+  and protocol, the imports, exports, aliases, document facts and the digests of the decision bodies. A second handler,
+  bound in process through ProtocolFrameLayout, writes the files at the declared places or refuses with a named reason
+  and no file. Requests without a layout are unchanged. AC4 stays open: no route through the node's own command exists.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn28771-declared-layout
+    statement: A declared layout writes a node's files at declared places or refuses.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a request that declares for every record, enum and protocol its file and order, with imports, exports, aliases, document facts and the identified decision bodies, gives the seven new files of omnimarket#9518 from its merge base alone, byte for byte the independently kept target, the same on two runs"
+      - id: AC2
+        statement: "AC2: a request that leaves out or doubles an owner, names a place outside the package, brings a finished file or free source text, or binds a body to another digest is refused with a named reason and no file"
+      - id: AC3
+        statement: "AC3: every request without a layout gives the same files, dump and digest as before"
+context:
+  ac_binding_provenance:
+    dod-omn28771-kept-files:
+      - label: AC1
+        criterion_hash: 7169cba472cbdfdfc3047828fe47a2f0956a71358d3f01d3957e88d85ebb067c
+        proposed_by: lane=q-rsd-framelayoutbuild-0920
+        accepted_by: lane=q-rsd-framelayoutlast-1235
+        accepted_at: "2026-12-30T13:08:52Z"
+    dod-omn28771-refusals:
+      - label: AC2
+        criterion_hash: 91310fbd39d291dc7c9b61a55d9905dcb19a48ee83d87c2398a193fc5006fe0e
+        proposed_by: lane=q-rsd-framelayoutbuild-0920
+        accepted_by: lane=q-rsd-framelayoutlast-1235
+        accepted_at: "2026-12-30T13:08:52Z"
+    dod-omn28771-plain-requests:
+      - label: AC3
+        criterion_hash: 9aa400ffe20ce724328019a0506dd200c56065058bf6f4398245c2792616a921
+        proposed_by: lane=q-rsd-framelayoutbuild-0920
+        accepted_by: lane=q-rsd-framelayoutlast-1235
+        accepted_at: "2026-12-30T13:08:52Z"
+evidence_requirements:
+  - kind: tests
+    description: Run the frame node's tests.
+    command: uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28771-kept-files
+    description: The kept request gives the seven kept files byte for byte, the same on two runs.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly -k declared_layout_rebuilds_the_files
+        cwd: .
+  - id: dod-omn28771-refusals
+    description: A wrong layout is refused by name and writes no file.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly -k declared_layout_is_refused
+        cwd: .
+  - id: dod-omn28771-plain-requests
+    description: Requests without a layout give the same files, dump and digest as before.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly -k without_layout_unchanged
+        cwd: .
+  - id: dod-omn28771-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      layout handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_node_frame_compute/handlers/handler_node_frame_layout.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def lay_out(' > /dev/null"
+        cwd: .
+  - id: dod-omn28771-integration-proof
+    description: Run the frame node's tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28771 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_node_frame_compute -q --no-cov -n 0 -p no:randomly'
+        cwd: .

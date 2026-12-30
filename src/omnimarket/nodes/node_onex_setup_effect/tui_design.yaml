@@ -1012,7 +1012,8 @@ words:
   config_hidden: "•••••••• hidden"
   # Where a key is kept and where it goes (OMN-26620 AC62).
   config_stored: "Stored"
-  config_stored_here: "this computer only"
+  # Not "only": a key may be in the cloud too (OMN-27629 AC16).
+  config_stored_here: "this computer"
   config_stored_team: "in your team's secret store"
   config_sent_to: "Sent to"
   config_address: "Address"
@@ -1195,6 +1196,22 @@ words:
   cloud_not_set_up: "{where} needs a cloud key: choose Set up cloud in /settings and paste one."
   cloud_off_signed_out: "You are not signed in to {where}, so tasks run on this computer: type /login to use cloud again."
   cloud_key_rejected: "{where} did not accept your cloud key: choose Set up cloud in /settings and paste a new one."
+  # OMN-27629 AC16: a provider key that passed its test, for cloud tasks too (YES BOX-27629).
+  in_cloud_question: "Also use this key in the cloud?"
+  in_cloud_about: "Tasks you send to OmniNode Cloud can then use your {provider} models."
+  # The cloud keeps one provider per team, and one key of it (YES BOX2-27629, Amendment 18).
+  in_cloud_team: "This becomes the provider for your team's cloud tasks. If your team already has a key for {provider} in the cloud, this one replaces it for everyone."
+  in_cloud_not_now: Not now
+  in_cloud_yes: "Yes, use it in the cloud too"
+  in_cloud_sending: "Saving your {provider} key in the cloud..."
+  in_cloud_done: "Your {provider} key now works in the cloud too."
+  in_cloud_sign_in: "Sign in with /login to use this key in the cloud too."
+  in_cloud_refused: "The cloud did not take your {provider} key: {reason}. It still works on this computer."
+  # The answer was lost after the key went out: nobody here knows if it is stored (Amendment 18).
+  in_cloud_lost: "The cloud did not answer, so your {provider} key may or may not be saved there. Look at Provider API Keys on the web. The key works on this computer."
+  in_cloud_no_answer: "it did not answer"
+  in_cloud_problem: "it had a problem"
+  in_cloud_key_rejected: "{where} refused your cloud key"
   settings_cloud_button: Set up cloud
   cloud_setup_title: Set up cloud
   cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from your OmniNode dashboard. onex checks it with the cloud and keeps it safe on this computer."
@@ -1660,7 +1677,8 @@ words:
   card_no_prices: "{count} · prices not listed on models.dev"
   card_unknown: "Its models are read once your key is in."
   card_newest: "Newest  {models}"
-  card_host: "Your key is sent only to {host}."
+  # OMN-27629 AC16: a yes to the offer sends the key to the cloud too.
+  card_host: "Your key is sent to {host}, and to the cloud only if you say yes."
   card_local: "Any server that speaks the OpenAI API, on this computer, your network or your tailnet. Nothing is sent anywhere else."
   # OMN-27629 AC16 (screen 2, approved 2026-12-16): greyed under the Address box. Placeholders only:
   # this is a public repository, so another machine is never named.
@@ -1847,7 +1865,7 @@ words:
   privacy_cloud: "OmniNode Cloud{where}"
   privacy_and: "{some} and {last}"
   privacy_files: "Files  Only those you name with @, and what a model reads in this project. Never .env files or SSH keys"
-  privacy_keys_kept: "Keys  Stay here, readable only by you. Each goes only to its own provider"
+  privacy_keys_kept: "Keys  Stay here, readable only by you. Each goes only to its own provider, and to the cloud if you say yes"
   privacy_history: "History  Stays here, in {folders}, readable only by you."
   privacy_history_chosen: "Each task's events are also kept in {folder}."
   privacy_history_events: "Each task's events also go to your message server {server}."

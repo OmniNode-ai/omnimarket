@@ -395,12 +395,17 @@ class SettingsScreen(ModalScreen[None]):
         return "\n".join(parts)
 
     async def _read(self, environment: str | None) -> None:
+        """Read the account, or switch, and show it. Esc or closing onex can take the
+        page away at any wait (OMN-28699): Textual turns ``display`` off as the
+        removal starts, before the widgets go (``is_mounted`` stays on)."""
         app = cast("OnexApp", self.app)
         said: list[str] = []
         try:
             view = await asyncio.to_thread(settings_view, environment, said.append)
         except Exception:  # anything uncaught here closes the app with a traceback
             _LOG.debug("settings failed after saying %s", said, exc_info=True)
+            if not self.display:
+                return
             words = "settings_switch_failed"
             if environment is None:
                 self.query_one("#saccount", Static).update("")
@@ -411,9 +416,10 @@ class SettingsScreen(ModalScreen[None]):
                     words += "_again"
             self._settings_note(Text(_say(words), style=_style("warning")))
             return
-        app.sign_command_worked("settings")
-        await self._show(view, said, environment is not None)
-        if environment is not None:
+        if self.display:
+            app.sign_command_worked("settings")
+            await self._show(view, said, environment is not None)
+        if environment is not None and app.is_running:
             app.refresh_status_soon()
 
     def _settings_note(self, text: Text) -> None:
@@ -430,21 +436,27 @@ class SettingsScreen(ModalScreen[None]):
                 view=view, said=tuple(said), team_run=team_run(), switched_here=here
             )
         )
-        account = page.account or _say("header_signed_out")
         self.query_one("#saccount", Static).update(
-            _say("settings_email", account=account)
+            _say("settings_email", account=page.account or _say("header_signed_out"))
         )
-        self.query_one("#senvironment", SettingRow).update(
-            _say("settings_environment", environment=page.environment_shown)
-        )
-        self.query_one("#sdashboard", SettingRow).update(
-            _say("settings_dashboard", dashboard=view.get("dashboard") or "")
-        )
-        self.query_one("#slocal", SettingRow).update(_say("settings_local"))
         ready = cloud_ready()
-        self.query_one("#scloud", SettingRow).update(
-            _say("settings_cloud_ready" if ready else "settings_cloud_setup")
-        )
+        for row, words in (
+            (
+                "#senvironment",
+                _say("settings_environment", environment=page.environment_shown),
+            ),
+            (
+                "#sdashboard",
+                _say("settings_dashboard", dashboard=view.get("dashboard") or ""),
+            ),
+            ("#slocal", _say("settings_local")),
+            (
+                "#scloud",
+                _say("settings_cloud_ready" if ready else "settings_cloud_setup"),
+            ),
+            ("#stheme", _say("settings_theme", theme=theme_label(self.app.theme))),
+        ):
+            self.query_one(row, SettingRow).update(words)
         self.query_one("#settings-cloud", Button).display = not ready
         self._seen = drew(self._seen, page)
         self._show_waits()
@@ -454,12 +466,11 @@ class SettingsScreen(ModalScreen[None]):
             self.query_one("#settings-signout", Button),
             _say("settings_sign_in" if self._signed_out else "settings_sign_out"),
         )
-        self.query_one("#stheme", SettingRow).update(
-            _say("settings_theme", theme=theme_label(self.app.theme))
-        )
         self._settings_note(Text("\n".join(page.notes)))
         envs = self.query_one("#senvs", Horizontal)
         await envs.remove_children()
+        if not self.display:
+            return
         self.query_one("#senvironment", SettingRow).display = page.environment_listed
         if page.others:
             switch = Static(_say("settings_switch"))
