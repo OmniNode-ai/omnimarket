@@ -296,6 +296,34 @@ def test_unchanged_blocked_reason_cannot_return_as_a_cause_worker() -> None:
 
 
 @pytest.mark.unit
+def test_a_signature_first_read_after_the_block_keeps_the_park() -> None:
+    first = _tick()
+    parked = _tick(first, result=_result(first, reason="no_criterion_to_bind"))
+    read = _tick(parked, red_annotations={GATE: "No matching acceptance criterion"})
+    assert _dispatches(read) == 0
+
+
+@pytest.mark.unit
+def test_a_parked_block_absent_from_the_snapshot_is_passed_over() -> None:
+    first = _tick()
+    parked = _tick(first, result=_result(first, reason="no_criterion_to_bind"))
+    assert _dispatches(_tick(parked, present=False)) == 0
+
+
+@pytest.mark.unit
+def test_two_bare_blocks_park_but_still_join_a_cause() -> None:
+    """A bare block names nothing, so its readable failure may still be worked as a cause."""
+    problem = {GATE: "No matching acceptance criterion"}
+    first = _tick(red_annotations=problem)
+    retry = _tick(first, result=_result(first), red_annotations=problem)
+    assert _dispatches(retry) == 1
+    parked = _tick(retry, result=_result(retry), red_annotations=problem)
+    [hold] = parked.blocked_holds
+    assert hold.reason == "bare_blocked"
+    assert [cause.key for cause in parked.next_state.causes]
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     "fields",
     [
