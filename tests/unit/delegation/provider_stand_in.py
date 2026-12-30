@@ -57,6 +57,12 @@ KEY = "acme.customer.41f7c2d9e0"
 TENANT = "a0ea038d-8538-494c-b004-4ceaf9677fac"
 TASK = "Write two sentences about the sea."
 CUSTOM = "https://models.example.com/v1/chat/completions"
+# The made-up names that tests give a server, and one public address for all of them.
+# No request goes there: the stand-in takes it first.
+EXAMPLE_NAMES = frozenset(
+    {"example.com", "models.example.com", "opencode.ai.example.com", "notopencode.ai"}
+)
+EXAMPLE_ADDRESS = "93.184.215.14"
 SAID = "### ANSWER\nThe sea is wide. It is also deep."
 
 
@@ -134,6 +140,12 @@ def every_provider_is_here(monkeypatch: pytest.MonkeyPatch) -> Iterator[StandIn]
     here = StandIn()
     send = httpx.HTTPTransport.handle_request
     connect = socket.socket.connect
+    look_up = socket.getaddrinfo
+
+    def example_names_are_public(host: Any, *args: Any, **kwargs: Any) -> Any:
+        if host in EXAMPLE_NAMES:
+            host = EXAMPLE_ADDRESS
+        return look_up(host, *args, **kwargs)
 
     def to_the_stand_in(
         self: httpx.HTTPTransport, request: httpx.Request
@@ -149,6 +161,7 @@ def every_provider_is_here(monkeypatch: pytest.MonkeyPatch) -> Iterator[StandIn]
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", to_the_stand_in)
     monkeypatch.setattr(socket.socket, "connect", only_this_machine)
+    monkeypatch.setattr(socket, "getaddrinfo", example_names_are_public)
     monkeypatch.delenv("DELEGATION_RUNTIME_PROFILE", raising=False)
     try:
         yield here
