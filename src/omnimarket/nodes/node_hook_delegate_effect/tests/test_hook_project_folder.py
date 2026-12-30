@@ -1086,8 +1086,8 @@ def test_file_contents_at_most_one_ordinary_line_is_hidden_beside_a_value() -> N
         below += shown[-3] != after
     assert (above, below) == (0, 28)
     lines = ['url = "http://h/a?b=c"', '  "DB_PASSWORD": [', f'    "{_FIRST}"', "  ]"]
-    shown = secret_lines.hide_secrets("\n".join(["x = 1", *lines, "z = 1"]))
-    assert shown.split("\n")[0::5] == ["x = 1", "z = 1"]
+    shown = secret_lines.hide_secrets("\n".join(["x = 1", *lines, "z = 1"])).split("\n")
+    assert shown[0::5] == ["x = 1", "z = 1"]
 
 
 @pytest.mark.parametrize("seed", range(4))
