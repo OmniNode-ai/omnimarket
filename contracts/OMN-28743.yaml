@@ -63,3 +63,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_frame_place_compute/test_rule_edges.py -q --no-cov -n 0 -p no:randomly -k 'long_header or double_underscore'
         cwd: .
+  - id: dod-omn28743-faithful
+    description: A result that differs from what request and answers say is refused, as are ambiguous lines and a name bound twice.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_frame_place_compute/test_faithful.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

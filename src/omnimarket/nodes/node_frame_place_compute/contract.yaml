@@ -11,6 +11,9 @@ node_version: {major: 1, minor: 0, patch: 0}
 description: >
   Pure text tool: puts types into a shared file, an open function into its file and a model's answer into an open
   function, changes no other byte, and refuses the whole request by a named reason. No disk, model, bus or clock.
+  The finished file is compared with the tree that the request and the answers describe; comments and blank lines
+  may differ or be lost. It refuses more than it must in two cases: a function that only declares a requested name
+  global and reads it, and a module level comprehension whose own variable has a requested name.
 
 lab_proof_surface:
   runs_by: command

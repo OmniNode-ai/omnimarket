@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import ast
 import builtins
+import copy
 import hashlib
 import io
 import json
 import re
-import textwrap
+import symtable
 import tokenize
 
 from omnimarket.codegen.models import ModelGeneratedFile
@@ -18,6 +19,7 @@ from omnimarket.handlers.python_names import (
     bound_and_read,
 )
 from omnimarket.nodes.node_frame_place_compute.models.model_frame_place_compute import (
+    EnumPlaceClause,
     EnumPlaceOperation,
     EnumPlaceRefusal,
     ModelFramePlaceComputeRequest,
@@ -40,7 +42,7 @@ class HandlerFramePlaceCompute:
         self,
         request: ModelFramePlaceComputeRequest,
     ) -> ModelFramePlaceComputeResult:
-        return place(
+        return place_checked(
             files=request.files,
             answers=request.answers,
             placements=request.placements,
@@ -262,7 +264,7 @@ def answer_statements(
             code = answer
     else:
         code = answer
-    code = textwrap.dedent(code)
+    code = dedented_outside_literals(code)
     if not code.strip():
         return ModelPlaceText(
             text="",
@@ -325,6 +327,15 @@ def answer_statements(
                 name=name,
             ),
         )
+    if func.name == name and answer_left_open(tree, name):
+        return ModelPlaceText(
+            text="",
+            refusal=ModelPlaceRefusal(
+                reason=EnumPlaceRefusal.ANSWER_STILL_OPEN,
+                path="",
+                name=name,
+            ),
+        )
     code_lines = code.splitlines()
     header_end = func.lineno
     depth = 0
@@ -347,29 +358,6 @@ def answer_statements(
                 name=name,
             ),
         )
-    body = list(func.body)
-    if (
-        body
-        and isinstance(body[0], ast.Expr)
-        and isinstance(body[0].value, ast.Constant)
-        and isinstance(body[0].value.value, str)
-    ):
-        body = body[1:]
-    if len(body) == 1 and isinstance(body[0], ast.Raise):
-        exc = body[0].exc
-        if (
-            isinstance(exc, ast.Name)
-            and exc.id == "NotImplementedError"
-            and body[0].cause is None
-        ):
-            return ModelPlaceText(
-                text="",
-                refusal=ModelPlaceRefusal(
-                    reason=EnumPlaceRefusal.ANSWER_STILL_OPEN,
-                    path="",
-                    name=name,
-                ),
-            )
     return ModelPlaceText(text=code, refusal=None)
 
 
@@ -533,10 +521,10 @@ def body_indented(
 
     _out: list[str] = []
     for _ln, _text in _raw:
-        if _text.strip() == "":
-            _out.append("")
-        elif _ln in _string_lines:
+        if _ln in _string_lines:
             _out.append(_text)
+        elif _text.strip() == "":
+            _out.append("")
         elif _base and _text.startswith(_base):
             _out.append(_target + _text[len(_base) :])
         else:
@@ -815,6 +803,600 @@ def module_refusal(
             name=name,
         )
     return None
+
+
+def lines_ambiguous(
+    text: str,
+    is_file: bool,
+) -> bool:
+    for index, char in enumerate(text):
+        if char == "\r" and text[index + 1 : index + 2] == "\n":
+            continue
+        if char in (
+            "\r",
+            "\x0b",
+            "\x0c",
+            "\x1c",
+            "\x1d",
+            "\x1e",
+            "\x85",
+            "\u2028",
+            "\u2029",
+        ):
+            return True
+    if is_file:
+        try:
+            encoding, _ = tokenize.detect_encoding(
+                io.BytesIO(text.encode("utf-8")).readline
+            )
+        except SyntaxError:
+            return True
+        if encoding != "utf-8":
+            return True
+    return False
+
+
+def answer_tree(
+    answer: str,
+) -> ast.Module | None:
+    lines: list[str] = answer.split("\n")
+    first_idx: int | None = None
+    last_idx: int | None = None
+    for i, line in enumerate(lines):
+        if line.strip() != "":
+            if first_idx is None:
+                first_idx = i
+            last_idx = i
+    code: str = answer
+    if (first_idx is not None and last_idx is not None and first_idx < last_idx) and (
+        lines[first_idx].lstrip(" \t").startswith("```")
+        and lines[last_idx].strip() == "```"
+    ):
+        code = "\n".join(lines[first_idx + 1 : last_idx])
+    try:
+        indented: bool = False
+        for line in code.split("\n"):
+            stripped: str = line.lstrip(" \t")
+            if stripped == "" or stripped.startswith("#"):
+                continue
+            indented = line[0] in (" ", "\t")
+            break
+        if indented:
+            parsed: ast.Module = ast.parse("if True:\n" + code)
+            if len(parsed.body) != 1:
+                return None
+            stmt: ast.stmt = parsed.body[0]
+            if not isinstance(stmt, ast.If) or stmt.orelse:
+                return None
+            return ast.Module(body=stmt.body, type_ignores=[])
+        return ast.parse(code)
+    except (SyntaxError, ValueError):
+        return None
+
+
+def answer_left_open(
+    tree: ast.Module,
+    name: str,
+) -> bool:
+    func: ast.FunctionDef | ast.AsyncFunctionDef | None = None
+    for stmt in tree.body:
+        if (
+            isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and stmt.name == name
+        ):
+            func = stmt
+            break
+    if func is None:
+        return False
+    body = func.body
+    if (
+        body
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+        and isinstance(body[0].value.value, str)
+    ):
+        body = body[1:]
+    for stmt in body:
+        if (
+            isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Constant)
+            and stmt.value.value is Ellipsis
+        ):
+            continue
+        if isinstance(stmt, ast.Pass):
+            continue
+        if isinstance(stmt, ast.Raise) and stmt.exc is not None:
+            exc = stmt.exc
+            if isinstance(exc, ast.Call):
+                exc = exc.func
+            if isinstance(exc, ast.Name) and exc.id == "NotImplementedError":
+                continue
+            if isinstance(exc, ast.Attribute) and exc.attr == "NotImplementedError":
+                continue
+        return False
+    return True
+
+
+def dedented_outside_literals(
+    code: str,
+) -> str:
+    lines: list[str] = code.split("\n")
+    literal: set[int] = set()
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(code).readline))
+    except Exception:
+        return code
+    depth: int = 0
+    fstring_start: int | None = None
+    for tok in tokens:
+        if tok.type == tokenize.FSTRING_START:
+            if depth == 0:
+                fstring_start = tok.start[0]
+            depth += 1
+        elif tok.type == tokenize.FSTRING_END:
+            depth -= 1
+            if depth == 0 and fstring_start is not None:
+                for row in range(fstring_start + 1, tok.end[0] + 1):
+                    literal.add(row - 1)
+                fstring_start = None
+        elif tok.type == tokenize.STRING and tok.end[0] > tok.start[0]:
+            for row in range(tok.start[0] + 1, tok.end[0] + 1):
+                literal.add(row - 1)
+    margin: str | None = None
+    for index, line in enumerate(lines):
+        if index in literal:
+            continue
+        if line.strip(" \t") == "":
+            continue
+        leading: str = line[: len(line) - len(line.lstrip(" \t"))]
+        if margin is None:
+            margin = leading
+        else:
+            limit: int = min(len(margin), len(leading))
+            pos: int = 0
+            while pos < limit and margin[pos] == leading[pos]:
+                pos += 1
+            margin = margin[:pos]
+        if margin == "":
+            break
+    if margin is None:
+        margin = ""
+    result: list[str] = []
+    for index, line in enumerate(lines):
+        if index in literal:
+            result.append(line)
+        elif line.strip(" \t") == "":
+            result.append("")
+        elif margin and line.startswith(margin):
+            result.append(line[len(margin) :])
+        else:
+            result.append(line)
+    return "\n".join(result)
+
+
+def expected_definition(
+    tree: ast.Module,
+    source: str,
+    name: str,
+    before_class: str,
+) -> ast.Module:
+    parsed = ast.parse(source)
+    if len(parsed.body) != 1:
+        raise ValueError("source must contain exactly one statement")
+    definition = parsed.body[0]
+    if not isinstance(
+        definition, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    ):
+        raise ValueError("source must contain exactly one definition")
+
+    def definition_name(statement: ast.stmt) -> str | None:
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return statement.name
+        return None
+
+    new_body: list[ast.stmt] = []
+    replaced = False
+    for statement in tree.body:
+        if not replaced and definition_name(statement) == name:
+            new_body.append(definition)
+            replaced = True
+        else:
+            new_body.append(statement)
+
+    if not replaced:
+        inserted = False
+        for statement in new_body:
+            if (
+                not inserted
+                and isinstance(statement, ast.ClassDef)
+                and statement.name == before_class
+            ):
+                new_body.insert(new_body.index(statement), definition)
+                inserted = True
+                break
+        if not inserted:
+            raise ValueError(f"no class named {before_class!r} in tree")
+
+    return ast.Module(body=new_body, type_ignores=[])
+
+
+def expected_body(
+    tree: ast.Module,
+    answer_module: ast.Module,
+    name: str,
+) -> ast.Module | None:
+    def _is_docstring(stmt: ast.stmt) -> bool:
+        return (
+            isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Constant)
+            and isinstance(stmt.value.value, str)
+        )
+
+    if not answer_module.body:
+        return None
+    answer_func: ast.stmt = answer_module.body[0]
+    if not isinstance(answer_func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return None
+
+    new_statements: list[ast.stmt] = list(answer_func.body)
+    if new_statements and _is_docstring(new_statements[0]):
+        new_statements = new_statements[1:]
+    if not new_statements:
+        return None
+
+    targets: list[ast.FunctionDef | ast.AsyncFunctionDef] = [
+        stmt
+        for stmt in tree.body
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and stmt.name == name
+    ]
+    if len(targets) != 1:
+        return None
+    target = targets[0]
+
+    target_docstring: list[ast.stmt] = []
+    if target.body and _is_docstring(target.body[0]):
+        target_docstring = [target.body[0]]
+    elif _is_docstring(new_statements[0]):
+        return None
+
+    new_target = copy.copy(target)
+    new_target.body = target_docstring + new_statements
+
+    return ast.Module(
+        body=[new_target if stmt is target else stmt for stmt in tree.body],
+        type_ignores=[],
+    )
+
+
+def expected_imports(
+    tree: ast.Module,
+    imports: tuple[ModelPlaceImport, ...],
+) -> ast.Module:
+    present: set[tuple[str, str, str]] = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ImportFrom) and stmt.level == 0:
+            for alias in stmt.names:
+                present.add((stmt.module or "", alias.name, alias.asname or ""))
+
+    wanted: list[ModelPlaceImport] = []
+    seen: set[tuple[str, str, str]] = set()
+    for imp in imports:
+        key = (imp.module, imp.name, imp.alias)
+        if key in seen or key in present:
+            continue
+        seen.add(key)
+        wanted.append(imp)
+
+    by_module: dict[str, list[ModelPlaceImport]] = {}
+    for imp in wanted:
+        by_module.setdefault(imp.module, []).append(imp)
+
+    eligible_index: dict[str, int] = {}
+    for index, stmt in enumerate(tree.body):
+        if (
+            isinstance(stmt, ast.ImportFrom)
+            and stmt.level == 0
+            and stmt.module in by_module
+        ) and (
+            stmt.module not in eligible_index
+            and all(alias.asname is None for alias in stmt.names)
+        ):
+            eligible_index[stmt.module] = index
+
+    new_body: list[ast.stmt] = []
+    for index, stmt in enumerate(tree.body):
+        if (
+            isinstance(stmt, ast.ImportFrom)
+            and stmt.module is not None
+            and eligible_index.get(stmt.module) == index
+        ):
+            module_wanted = by_module[stmt.module]
+            existing_names = {alias.name for alias in stmt.names}
+            new_plain: list[str] = []
+            for imp in module_wanted:
+                if imp.alias == "" and imp.name not in existing_names:
+                    new_plain.append(imp.name)
+            if new_plain:
+                ordered = ordered_names(
+                    (*(alias.name for alias in stmt.names), *new_plain)
+                )
+                new_body.append(
+                    ast.ImportFrom(
+                        module=stmt.module,
+                        names=[ast.alias(name=name, asname=None) for name in ordered],
+                        level=0,
+                    )
+                )
+            else:
+                new_body.append(stmt)
+            for imp in module_wanted:
+                if imp.alias != "":
+                    new_body.append(
+                        ast.ImportFrom(
+                            module=stmt.module,
+                            names=[ast.alias(name=imp.name, asname=imp.alias)],
+                            level=0,
+                        )
+                    )
+        else:
+            new_body.append(stmt)
+
+    return ast.Module(body=new_body, type_ignores=[])
+
+
+def expected_tree(
+    content: str,
+    answers: tuple[ModelPlaceAnswer, ...],
+    placements: tuple[ModelPlaceOperation, ...],
+) -> ast.Module | None:
+    try:
+        tree = ast.parse(content)
+    except (SyntaxError, ValueError):
+        return None
+    for placement in placements:
+        if placement.operation == EnumPlaceOperation.BODY:
+            answer = next(
+                (item for item in answers if item.answer_id == placement.answer_id),
+                None,
+            )
+            if answer is None:
+                return None
+            answer_module = answer_tree(answer.text)
+            if answer_module is None:
+                return None
+            new_tree = expected_body(tree, answer_module, placement.name)
+            if new_tree is None:
+                return None
+            tree = new_tree
+        else:
+            try:
+                tree = expected_definition(
+                    tree,
+                    placement.source,
+                    placement.name,
+                    placement.before_class,
+                )
+            except (SyntaxError, ValueError):
+                return None
+        tree = expected_imports(tree, placement.imports)
+    return tree
+
+
+def bound_elsewhere(
+    source: str,
+    path: str,
+    import_names: tuple[str, ...],
+    definition_names: tuple[str, ...],
+) -> str:
+    table = symtable.symtable(source, path, "exec")
+    names = sorted(set(import_names) | set(definition_names))
+    module_identifiers = set(table.get_identifiers())
+    for name in names:
+        if name in module_identifiers:
+            symbol = table.lookup(name)
+            if symbol.is_imported() and (
+                symbol.is_assigned() or symbol.is_declared_global()
+            ):
+                return name
+    stack: list[symtable.SymbolTable] = list(table.get_children())
+    while stack:
+        child = stack.pop()
+        identifiers = set(child.get_identifiers())
+        for name in names:
+            if name in identifiers:
+                symbol = child.lookup(name)
+                if symbol.is_global() and (
+                    symbol.is_assigned() or symbol.is_imported()
+                ):
+                    return name
+        stack.extend(child.get_children())
+    return ""
+
+
+def taken_without(
+    source: str,
+    path: str,
+    name: str,
+) -> bool:
+    tree = ast.parse(source)
+    tree.body = [
+        node
+        for node in tree.body
+        if not (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and node.name == name
+        )
+    ]
+    text = ast.unparse(tree)
+    table = symtable.symtable(text, path, "exec")
+    if name in table.get_identifiers():
+        symbol = table.lookup(name)
+        if symbol.is_assigned() or symbol.is_imported() or symbol.is_declared_global():
+            return True
+    stack: list[symtable.SymbolTable] = list(table.get_children())
+    while stack:
+        child = stack.pop()
+        if name in child.get_identifiers():
+            symbol = child.lookup(name)
+            if symbol.is_global() and (symbol.is_assigned() or symbol.is_imported()):
+                return True
+        stack.extend(child.get_children())
+    return False
+
+
+def faithful_refusal(
+    files: tuple[ModelPlaceFile, ...],
+    answers: tuple[ModelPlaceAnswer, ...],
+    placements: tuple[ModelPlaceOperation, ...],
+    outcome: ModelFramePlaceComputeResult,
+) -> ModelPlaceRefusal | None:
+    present: dict[str, str] = {}
+    for entry in files:
+        present[entry.file.relative_path] = entry.file.content
+    finished: dict[str, str] = dict(present)
+    for generated in outcome.files:
+        finished[generated.relative_path] = generated.content
+    requested = sorted({placement.path for placement in placements})
+    for path in requested:
+        path_placements = tuple(
+            placement for placement in placements if placement.path == path
+        )
+        expected = expected_tree(present.get(path, ""), answers, path_placements)
+        if expected is None:
+            return ModelPlaceRefusal(
+                reason=EnumPlaceRefusal.PLACEMENT_NOT_FAITHFUL,
+                path=path,
+                name="",
+                clause=EnumPlaceClause.EXPECTED_TREE,
+            )
+        try:
+            actual = ast.parse(finished.get(path, ""))
+        except SyntaxError:
+            return ModelPlaceRefusal(
+                reason=EnumPlaceRefusal.PLACEMENT_NOT_FAITHFUL,
+                path=path,
+                name="",
+                clause=EnumPlaceClause.EXPECTED_TREE,
+            )
+        if ast.dump(expected) != ast.dump(actual):
+            return ModelPlaceRefusal(
+                reason=EnumPlaceRefusal.PLACEMENT_NOT_FAITHFUL,
+                path=path,
+                name="",
+                clause=EnumPlaceClause.EXPECTED_TREE,
+            )
+    for path in requested:
+        path_placements = tuple(
+            placement for placement in placements if placement.path == path
+        )
+        import_names = tuple(
+            import_.alias if import_.alias else import_.name
+            for placement in path_placements
+            for import_ in placement.imports
+        )
+        definition_names = tuple(
+            placement.name
+            for placement in path_placements
+            if placement.operation is not EnumPlaceOperation.BODY
+        )
+        text = finished.get(path, "")
+        conflict = bound_elsewhere(text, path, import_names, definition_names)
+        if conflict:
+            return ModelPlaceRefusal(
+                reason=EnumPlaceRefusal.IMPORT_CONFLICT,
+                path=path,
+                name=conflict,
+                clause=EnumPlaceClause.BINDING,
+            )
+        for name in sorted(definition_names):
+            if taken_without(text, path, name):
+                return ModelPlaceRefusal(
+                    reason=EnumPlaceRefusal.IMPORT_CONFLICT,
+                    path=path,
+                    name=name,
+                    clause=EnumPlaceClause.BINDING,
+                )
+    return None
+
+
+def place_checked(
+    files: tuple[ModelPlaceFile, ...],
+    answers: tuple[ModelPlaceAnswer, ...],
+    placements: tuple[ModelPlaceOperation, ...],
+) -> ModelFramePlaceComputeResult:
+    try:
+        refusal = request_refusal(files, answers)
+        if refusal is not None:
+            return ModelFramePlaceComputeResult(
+                files=(),
+                ranges=(),
+                refusal=refusal,
+                digest="",
+            )
+        for entry in files:
+            if lines_ambiguous(entry.file.content, True):
+                return ModelFramePlaceComputeResult(
+                    files=(),
+                    ranges=(),
+                    refusal=ModelPlaceRefusal(
+                        reason=EnumPlaceRefusal.LINES_AMBIGUOUS,
+                        path=entry.file.relative_path,
+                        name="",
+                        clause=None,
+                    ),
+                    digest="",
+                )
+        for answer in answers:
+            if lines_ambiguous(answer.text, False):
+                return ModelFramePlaceComputeResult(
+                    files=(),
+                    ranges=(),
+                    refusal=ModelPlaceRefusal(
+                        reason=EnumPlaceRefusal.LINES_AMBIGUOUS,
+                        path="",
+                        name=answer.answer_id,
+                        clause=None,
+                    ),
+                    digest="",
+                )
+        for placement in placements:
+            if lines_ambiguous(placement.source, False):
+                return ModelFramePlaceComputeResult(
+                    files=(),
+                    ranges=(),
+                    refusal=ModelPlaceRefusal(
+                        reason=EnumPlaceRefusal.LINES_AMBIGUOUS,
+                        path=placement.path,
+                        name=placement.name,
+                        clause=None,
+                    ),
+                    digest="",
+                )
+        outcome = place(files, answers, placements)
+        if outcome.refusal is not None:
+            return outcome
+        faithful = faithful_refusal(files, answers, placements, outcome)
+        if faithful is not None:
+            return ModelFramePlaceComputeResult(
+                files=(),
+                ranges=(),
+                refusal=faithful,
+                digest="",
+            )
+        return outcome
+    except Exception:
+        return ModelFramePlaceComputeResult(
+            files=(),
+            ranges=(),
+            refusal=ModelPlaceRefusal(
+                reason=EnumPlaceRefusal.PLACEMENT_NOT_FAITHFUL,
+                path="",
+                name="",
+                clause=EnumPlaceClause.EXPECTED_TREE,
+            ),
+            digest="",
+        )
 
 
 def place(
@@ -1105,7 +1687,10 @@ def place(
                             EnumPlaceRefusal.REPLACED_DIGEST_MISMATCH, path, name
                         )
                     )
-            if signature_differs(before_text, name, result.text):
+            received = answer_tree(answer.text)
+            if signature_differs(
+                before_text, name, ast.unparse(received) if received else ""
+            ):
                 return refusal_outcome(
                     make_refusal(EnumPlaceRefusal.ANSWER_SIGNATURE_DIFFERS, path, name)
                 )
@@ -1222,7 +1807,7 @@ def place(
 
     changed_paths = sorted(p for p in present if current[p] != present[p])
 
-    for p in changed_paths:
+    for p in sorted({placement.path for placement in placements}):
         mod_refusal = module_refusal(p, current[p])
         if mod_refusal is not None:
             return refusal_outcome(mod_refusal)

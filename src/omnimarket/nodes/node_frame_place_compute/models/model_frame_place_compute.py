@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.codegen.models import ModelGeneratedFile
 
@@ -45,6 +45,15 @@ class EnumPlaceRefusal(StrEnum):
     IMPORT_LINE_COMMENTED = "import_line_commented"
     MODULE_DOES_NOT_COMPILE = "module_does_not_compile"
     UNRESOLVED_NAME = "unresolved_name"
+    LINES_AMBIGUOUS = "lines_ambiguous"
+    PLACEMENT_NOT_FAITHFUL = "placement_not_faithful"
+
+
+class EnumPlaceClause(StrEnum):
+    """One closed set of the protocol."""
+
+    EXPECTED_TREE = "expected_tree"
+    BINDING = "binding"
 
 
 class ModelPlaceFile(BaseModel):
@@ -99,6 +108,9 @@ class ModelPlaceRefusal(BaseModel):
     reason: EnumPlaceRefusal
     path: str
     name: str
+    clause: EnumPlaceClause | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ModelPlaceRange(BaseModel):
