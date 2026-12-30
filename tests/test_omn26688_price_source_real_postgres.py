@@ -36,7 +36,17 @@ from tests.unit.projection.test_delegation_data_source_experiment_omn19448 impor
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_a_run_with_a_price_source_is_stored_without_it() -> None:
+@pytest.mark.parametrize(
+    "price",
+    [
+        {"price_source": "models.dev", "price_read_at": "2026-12-28T06:00:00Z"},
+        # Every terminal from the bus: the local store clears its two columns then.
+        None,
+    ],
+)
+async def test_a_run_is_stored_without_a_price_source(
+    price: dict[str, object] | None,
+) -> None:
     async with _provisioned_runner() as (_runner, conn, schema):
         registry_migration = (
             _MIGRATIONS_DIR.parent.parent
@@ -60,10 +70,7 @@ async def test_a_run_with_a_price_source_is_stored_without_it() -> None:
             HandlerProjectionDelegation().project_delegate_skill_terminal,
             ModelDelegateSkillTerminalProjection.from_payload(payload),
             PostgresSyncProjectionAdapter(_base_dsn(), schema=schema),
-            price={
-                "price_source": "models.dev",
-                "price_read_at": "2026-12-28T06:00:00Z",
-            },
+            price=price,
         )
         assert written.rows_upserted == 1
         row = await conn.fetchrow(

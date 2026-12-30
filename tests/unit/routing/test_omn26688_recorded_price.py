@@ -23,11 +23,14 @@ Failure modes, listed before the tests. "New" fails on the code before the chang
       again; or the source stays beside another cost
   P12 the record sent to the platform, or a list of columns shared with it, changes
   P13 the dispatch writes or asks for the new columns in a store that is not the local file
-  P14 a price list is asked while metering reads
+  P14 a price list is asked while metering reads a priced run (what made reading slow; how
+      long 25,000 runs take is measured by hand and not timed here)
   P15 a test arm's price, a tier's flat rate, a free model or a stored zero counts as spend
   P16 a store without the new columns or with older views can no longer be read, also one
-      that this process cannot write
+      that this process cannot write, or one so old that a table is renamed on its update
   P17 new: the rule and the views from before cannot read a store of the new version
+  And new: an error while the source is worked out loses the record of a run whose provider
+      has already answered
 
 The runs are real local dispatches; only the provider's answer is made here.
 """
@@ -73,6 +76,9 @@ from omnimarket.nodes.node_metering_summary_compute import (
 from omnimarket.nodes.node_onex_setup_effect.metering_page import parse_metering
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
+)
+from omnimarket.nodes.node_projection_delegation.handlers.handler_run_price_source import (
+    HandlerRunPriceSource,
 )
 from omnimarket.nodes.node_projection_delegation.models.model_run_savings_columns import (
     RUN_SAVINGS_INPUT_COLUMNS,
@@ -299,6 +305,15 @@ class _PricedLists(_Lists):
         return answer
 
 
+def _keep_priced_list(
+    provider: str, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The provider's own list, read and kept as the page that shows it does."""
+    monkeypatch.setattr(byok_model_discovery, "get_models_json", _PricedLists())
+    monkeypatch.setattr(model_catalog, "_onex_home", lambda: state)
+    model_catalog.list_and_remember_models(provider, "a made-up key")
+
+
 # ---------------------------------------------------------------- one call, one source
 
 
@@ -332,11 +347,7 @@ def test_ac3_a_run_on_a_saved_key_counts_at_its_recorded_price(
     lists.models = [model]
     _add(provider, model)
     if case == "own list":
-        # The provider's list, read and kept by the page that shows it.
-        priced = _PricedLists()
-        monkeypatch.setattr(byok_model_discovery, "get_models_json", priced)
-        monkeypatch.setattr(model_catalog, "_onex_home", lambda: state)
-        model_catalog.list_and_remember_models(provider, "a made-up key")
+        _keep_priced_list(provider, state, monkeypatch)
     usage = {"cost": 0.5} if case.startswith("reported") else {}
 
     run = _run(state, monkeypatch, provider, lambda *_: (_ANSWER, usage))
@@ -388,6 +399,24 @@ def test_ac3_a_run_that_failed_after_a_paid_call_shows_its_spend_and_no_saving(
     assert Decimal(str(run.row["modelled_savings_usd"] or 0)) == 0
 
 
+def test_ac3_an_error_about_the_source_does_not_lose_the_run(
+    lists: _Lists, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The provider has answered and is paid: the run is recorded, with no source."""
+    _models_dev(monkeypatch, {("openrouter", _MODEL): 0.4})
+    _add("openrouter", _MODEL)
+
+    def broken(*_: Any) -> Any:
+        raise RuntimeError("made up")
+
+    monkeypatch.setattr(HandlerRunPriceSource, "handle", broken)
+    run = _run(state, monkeypatch, "openrouter")
+    assert run.receipt["status"] == "completed"
+    assert run.row["cost_usd"] == 1.32e-05
+    assert _source(run) == (None, None)
+    assert _shown(state, run.id) == _UNKNOWN
+
+
 # ----------------------------------------------------------------- runs with several calls
 
 
@@ -424,6 +453,21 @@ def test_ac3_two_calls_from_one_source_name_it_once(
     assert _tried(run) == ["byok-openrouter", "byok-gemini"]
     assert _source(run) == ("models.dev", _READ_AT)
     assert _shown(state, run.id) == _everywhere("0.000066")
+
+
+def test_ac3_a_run_with_two_read_times_keeps_the_older(
+    lists: _Lists, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P3: the first key is priced from the provider's list, kept just now, and the second
+    from the models.dev copy of two days before."""
+    _models_dev(monkeypatch, {("gemini", _MODEL): 0.4})
+    _add("openrouter", _MODEL)
+    _add("gemini", _MODEL)
+    _keep_priced_list("openrouter", state, monkeypatch)
+    run = _ask(_port(state, monkeypatch, _first_refused))
+    assert _tried(run) == ["byok-openrouter", "byok-gemini"]
+    assert _source(run) == ("openrouter + models.dev", _READ_AT)
+    assert _shown(state, run.id) == _everywhere("0.0000264")
 
 
 def test_ac3_a_local_call_before_the_saved_key_needs_no_source(
@@ -709,7 +753,6 @@ def test_ac3_a_store_from_before_is_still_read(
     _add("openrouter", _MODEL)
     run = _run(state, monkeypatch, "openrouter")
     _as_before(state)
-    SqliteDatabaseAdapter(state / "records.sqlite")
     store = state / "records.sqlite"
     if not writable:
         store.chmod(0o444)
@@ -726,6 +769,36 @@ def test_ac3_a_store_from_before_is_still_read(
     finally:
         state.chmod(0o755)
         store.chmod(0o644)
+
+
+def test_ac3_a_store_with_the_oldest_claims_table_still_opens(
+    lists: _Lists, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P16: its update renames that table, and SQLite refuses a rename while a view names a
+    column that is not there yet."""
+    _models_dev(monkeypatch, {("openrouter", _MODEL): 0.4})
+    _add("openrouter", _MODEL)
+    old = _run(state, monkeypatch, "openrouter")
+    _as_before(state)
+    with _records(state) as conn:
+        conn.execute("DROP TABLE delegate_skill_command_claims")
+        conn.execute(
+            "CREATE TABLE delegate_skill_command_claims "
+            "(correlation_id TEXT PRIMARY KEY, tenant_id TEXT, claimed_at TEXT, "
+            "terminal_json TEXT)"
+        )
+        gone = conn.execute(
+            "DELETE FROM omnimarket_sqlite_store_steps "
+            "WHERE step = 'omn21349_claims_delivery_id_shape'"
+        )
+        assert gone.rowcount == 1
+    run = _run(state, monkeypatch, "openrouter")
+    assert _source(run) == ("models.dev", _READ_AT)
+    spends = {
+        r.correlation_id: r.spend_usd
+        for r in read_metering_records(db_path=state / "records.sqlite")
+    }
+    assert spends == {old.id: None, run.id: Decimal("0.0000132")}
 
 
 # ------------------------------------------------------------------------- written again
@@ -854,6 +927,9 @@ def test_ac3_metering_reads_a_recorded_price_and_asks_nobody(
     _models_dev(monkeypatch, {("openrouter", _MODEL): 0.4})
     _add("openrouter", _MODEL)
     _run(state, monkeypatch, "openrouter")
+    with _records(state) as conn:
+        # A row that names its key's route here too, the one name the reader looks up.
+        conn.execute("UPDATE delegation_events SET delegated_to = 'byok-openrouter'")
     asked: list[object] = []
 
     def refuse(*args: Any, **_: Any) -> Any:
@@ -863,7 +939,7 @@ def test_ac3_metering_reads_a_recorded_price_and_asks_nobody(
     monkeypatch.setattr(model_catalog, "models_dev_price_with_read_time", refuse)
     monkeypatch.setattr(model_catalog, "pricing_models_dev_index", refuse)
     (record,) = read_metering_records(db_path=state / "records.sqlite")
-    assert record.tokens_out == 22
+    assert (record.tokens_out, record.spend_usd) == (22, Decimal("0.0000132"))
     assert _json(state)["runs_total"] == 1
     assert asked == []
 

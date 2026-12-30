@@ -10,6 +10,7 @@ price stays unknown, so a part of its cost is never shown as all of it.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from decimal import Decimal
 from typing import Final
@@ -22,6 +23,8 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
     ModelDelegateSkillTerminalProjection,
 )
 from omnimarket.pricing import resolve_tier_cost
+
+logger = logging.getLogger(__name__)
 
 #: The charge the provider stated in its answer, which replaces the calculated cost.
 _PROVIDER_REPORTED: Final = "provider_reported"
@@ -114,12 +117,24 @@ class HandlerRunPriceSource:
     def columns(
         self, calls: Sequence[object], terminal: ModelDelegateSkillTerminalProjection
     ) -> dict[str, object]:
-        """The two columns for the dispatch's own calls, as the projection writes them."""
-        return self.handle(
-            ModelRunPriceSourceRequest.model_validate(
+        """The two columns for the dispatch's own calls, as the projection writes them.
+
+        The provider has answered and is paid by now, so an error here costs the source and
+        never the record of the run.
+        """
+        try:
+            request = ModelRunPriceSourceRequest.model_validate(
                 {"calls": calls, "terminal": terminal}
             )
-        ).model_dump()
+            return self.handle(request).model_dump()
+        except Exception:
+            logger.warning(
+                "could not tell where the cost of run %s came from; it is stored "
+                "without a price source",
+                terminal.correlation_id,
+                exc_info=True,
+            )
+            return ModelRunPriceSource().model_dump()
 
     def handle(self, request: ModelRunPriceSourceRequest) -> ModelRunPriceSource:
         run = request.terminal

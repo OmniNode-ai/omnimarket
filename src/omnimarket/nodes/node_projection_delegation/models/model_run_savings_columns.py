@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 """The delegation_events columns the per-run saving reads (handler_run_savings).
 
-Both writers and the store recompute read exactly these, so a saving describes
-the inputs actually written.
+Both writers and the store recompute read exactly these, the local writer and the
+recompute one more (LOCAL_RUN_SAVINGS_INPUT_COLUMNS), so a saving describes the inputs
+actually written.
 """
 
 from typing import Final

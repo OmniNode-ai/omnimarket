@@ -505,10 +505,9 @@ def refresh_local_priced_models(conn: sqlite3.Connection, db_path: object) -> No
 # counting one serves backends NULL until a recount finds every call stated. backends
 # holds a JSON array, which the exposure declares in json_columns.
 USAGE_BY_MODEL_DAY_BACKENDS_STEP = "omn25861_usage_by_model_day_backends"
-# OMN-26688 AC3: where a run's stored cost came from, and when that price was read. Its own
-# step, and not DELEGATION_EVENTS_DECLARED_COLUMNS: a store this process cannot write has to
-# open without them. No shared store has them.
-RUN_PRICE_SOURCE_STEP = "omn26688_delegation_events_price_source"
+# The delegation_events pair, OMN-26688 AC3: where a run's stored cost came from, and when that
+# price was read. Not in DELEGATION_EVENTS_DECLARED_COLUMNS: a store this process cannot write
+# has to open without them. No shared store has them.
 _LATER_ADDED_COLUMNS = (
     ("usage_by_model_day_calls", "backend", "TEXT"),
     ("usage_by_model_day", "backends", "TEXT"),
@@ -518,9 +517,11 @@ _LATER_ADDED_COLUMNS = (
 
 
 def add_later_columns(conn: sqlite3.Connection) -> None:
-    """Give a store the columns above that it lacks. Every step that names it adds them all.
+    """Give a store the columns above that it lacks.
 
-    It runs after the OMN-21015 tier step, which rebuilds the day table. Nullable with no
+    Run by the step below and, before it, by every step that creates the savings view, so the
+    columns are there before a view reads them. Both come after the OMN-21015 tier step,
+    which rebuilds the day table. Nullable with no
     default, so every kept call and row reads NULL: nothing recorded which backend a stored
     call was reached through (OMN-25861), or where a stored run's price came from (OMN-26688).
     The columns are read under the step's write lock.
@@ -572,12 +573,7 @@ LOCAL_RUN_STORE_STEPS: tuple[
     (
         USAGE_BY_MODEL_DAY_BACKENDS_STEP,
         add_later_columns,
-        "added the usage-by-model-day backend columns",
-    ),
-    (
-        RUN_PRICE_SOURCE_STEP,
-        add_later_columns,
-        "added the columns that name where a run's price came from",
+        "added the usage-by-model-day backend columns and the source of a run's price",
     ),
     (
         "omn23413_hook_routing_decisions",
