@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib
 import json
 import subprocess
@@ -15,6 +16,8 @@ import pytest
 import yaml
 
 from tests.nodes.node_node_frame_compute.layout_support import (
+    LAMP_PROTOCOL,
+    LAMP_TYPES,
     NODE,
     REPO,
     files_of,
@@ -23,7 +26,9 @@ from tests.nodes.node_node_frame_compute.layout_support import (
     interpreter_env,
     kept_request,
     kept_target,
+    lamp_request,
     lay_out,
+    lay_out_declared,
     module_names,
     write_tree,
 )
@@ -263,3 +268,52 @@ def test_declared_layout_rebuilds_the_files_when_either_handler_is_imported_firs
 
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "7"
+
+
+def test_declared_layout_rebuilds_the_files_keeping_the_default_of_an_aliased_field() -> (
+    None
+):
+    result = lay_out_declared(lamp_request())
+
+    assert result.refusals == ()
+    written = files_of(result)[LAMP_TYPES]
+    assert '    shade: str = Field("amber", serialization_alias=SHADE_KEY)\n' in written
+
+
+def test_declared_layout_rebuilds_the_files_with_an_enum_value_unchanged() -> None:
+    value = 'dim "low" \\new é\n\u2028\x0c end'
+    request = lamp_request()
+    source = request["frame"]["protocol_source"]
+    request["frame"]["protocol_source"] = source.replace('"calm"', repr(value))
+
+    result = lay_out_declared(request)
+
+    assert result.refusals == ()
+    enum = next(
+        node
+        for node in ast.parse(files_of(result)[LAMP_TYPES]).body
+        if isinstance(node, ast.ClassDef) and node.name == "EnumLampMood"
+    )
+    assert [
+        ast.literal_eval(s.value) for s in enum.body if isinstance(s, ast.Assign)
+    ] == [value]
+
+
+@pytest.mark.parametrize(
+    ("declared", "decorators"), [(True, ["runtime_checkable"]), (False, [])]
+)
+def test_declared_layout_rebuilds_the_files_with_the_declared_decorator(
+    declared: bool, decorators: list[str]
+) -> None:
+    request = lamp_request()
+    request["protocol_files"][0]["runtime_checkable"] = declared
+
+    result = lay_out_declared(request)
+
+    assert result.refusals == ()
+    protocol = next(
+        node
+        for node in ast.parse(files_of(result)[LAMP_PROTOCOL]).body
+        if isinstance(node, ast.ClassDef)
+    )
+    assert [ast.unparse(item) for item in protocol.decorator_list] == decorators

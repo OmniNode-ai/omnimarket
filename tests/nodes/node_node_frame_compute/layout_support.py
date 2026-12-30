@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import importlib
 import json
 import os
 import subprocess
@@ -13,6 +14,8 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute import (
     ModelNodeFrameComputeResult,
@@ -45,6 +48,82 @@ def lay_out(request: dict[str, Any]) -> ModelNodeFrameComputeResult:
 
     model = ModelNodeFrameLayoutRequest.model_validate_json(json.dumps(request))
     return HandlerNodeFrameLayout().handle(model)
+
+
+def lay_out_declared(request: dict[str, Any]) -> ModelNodeFrameComputeResult:
+    """Ask the handler that the node's contract binds in process."""
+    contract = REPO / "src/omnimarket/nodes/node_node_frame_compute/contract.yaml"
+    binding = yaml.safe_load(contract.read_text("utf-8"))["in_process_handlers"]
+    declared = binding["frame_layout"]["handler"]
+    handler = getattr(importlib.import_module(declared["module"]), declared["class"])()
+    result: ModelNodeFrameComputeResult = handler.handle(
+        ModelNodeFrameLayoutRequest.model_validate_json(json.dumps(request))
+    )
+    return result
+
+
+LAMP_TYPES = "src/omnimarket/models/model_lamp_toy.py"
+LAMP_PROTOCOL = "src/omnimarket/protocols/protocol_lamp_toy.py"
+
+
+def lamp_request() -> dict[str, Any]:
+    """A small invented request: one enum, one record with a defaulted, aliased field."""
+    signature = "def pick_shade(facts: ModelLampFacts) -> ModelLampChoice:"
+    doc = '''    """Answer the shade of the facts."""\n'''
+    protocol_source = (
+        "from __future__ import annotations\n\n"
+        "from enum import StrEnum\nfrom typing import Protocol\n\n"
+        "from pydantic import BaseModel\n\n\n"
+        'class EnumLampMood(StrEnum):\n    CALM = "calm"\n\n\n'
+        "class ModelLampFacts(BaseModel):\n    mood: EnumLampMood\n\n\n"
+        'class ModelLampChoice(BaseModel):\n    shade: str = "amber"\n\n\n'
+        "class LampShade(Protocol):\n"
+        "    def pick_shade(self, facts: ModelLampFacts) -> ModelLampChoice:\n"
+        + doc.replace("    ", "        ", 1)
+        + "        ...\n"
+    )
+    body = f"{signature}\n{doc}    return ModelLampChoice()\n"
+    return {
+        "frame": {
+            "node_name": "LampShadeCompute",
+            "node_kind": "compute",
+            "protocol_name": "LampShade",
+            "protocol_source": protocol_source,
+            "bodies": [{"name": "pick_shade", "source": body}],
+        },
+        "types_files": [
+            {
+                "path": LAMP_TYPES,
+                "docstring": "What a lamp is told and what it answers.",
+                "names": [
+                    "EnumLampMood",
+                    "ModelLampFacts",
+                    "ModelLampChoice",
+                    "ModelLampShadeComputeRequest",
+                    "ModelLampShadeComputeResult",
+                ],
+            }
+        ],
+        "protocol_files": [
+            {
+                "path": LAMP_PROTOCOL,
+                "docstring": "The service that picks a shade.",
+                "name": "ProtocolLampShade",
+                "class_docstring": "One method: the handler's ``handle``.",
+                "handler_class": "HandlerLampShadeCompute",
+                "runtime_checkable": True,
+            }
+        ],
+        "existing": [{"name": "SHADE_KEY", "module": "omnimarket.enums.enum_lamp"}],
+        "aliases": [
+            {"record": "ModelLampChoice", "field": "shade", "constant": "SHADE_KEY"}
+        ],
+        "handler_exports": ["HandlerLampShadeCompute"],
+        "documents": None,
+        "body_digests": [{"name": "pick_shade", "sha256": digest_of(body)}],
+        "adapter_reference": "omnimarket.lamp:PluginLamp",
+        "entry_names": ["lamp_shade"],
+    }
 
 
 def files_of(result: ModelNodeFrameComputeResult) -> dict[str, str]:

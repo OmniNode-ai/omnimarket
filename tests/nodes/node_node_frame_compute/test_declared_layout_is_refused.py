@@ -15,7 +15,9 @@ from tests.nodes.node_node_frame_compute.layout_support import (
     NODE,
     digest_of,
     kept_request,
+    lamp_request,
     lay_out,
+    lay_out_declared,
 )
 
 _ENUM_MODULE = "omnimarket.enums.enum_projection_noop_reason"
@@ -280,3 +282,20 @@ def test_declared_layout_is_refused_by_the_request_model(label: str) -> None:
         lay_out(request)
 
     assert field in str(raised.value)
+
+
+# too short to hold src, the package and a file
+@pytest.mark.parametrize(
+    "path", ["src", "", "src/", "src/omnimarket", "src/model_lamp.py"]
+)
+def test_declared_layout_is_refused_when_a_place_has_too_few_parts(path: str) -> None:
+    request = lamp_request()
+    request["types_files"][0]["path"] = path
+
+    result = lay_out_declared(request)
+
+    assert result.files == ()
+    assert result.complete_files == ()
+    assert [(item.reason, item.parameter) for item in result.refusals] == [
+        ("path is not a normalized relative POSIX path", path)
+    ]
