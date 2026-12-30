@@ -150,10 +150,14 @@ context:
       - label: AC46
         criterion_hash: "00396622828a1c4ed22acf9f1c6aae27a61ce60ae80e27f829fa2161cc0b37ea"
         proposed_by: "lane=q-reaskrules18925-0455"
+        accepted_by: "lane=q-rd9573-2345-r3"
+        accepted_at: "2026-12-30T00:25:24Z"
     dod-omn18925-limit-mark-rules-deploy:
       - label: AC46
         criterion_hash: "00396622828a1c4ed22acf9f1c6aae27a61ce60ae80e27f829fa2161cc0b37ea"
         proposed_by: "lane=q-reaskrules18925-0455"
+        accepted_by: "lane=q-rd9573-2345-r3"
+        accepted_at: "2026-12-30T00:25:24Z"
 requirements:
   - id: "req-blank-output-unscored"
     statement: |-
