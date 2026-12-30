@@ -19,6 +19,9 @@ class ModelQueueTicketRefusalsRequest(BaseModel):
     read_ticket: Callable[[str], Any]
     #: The load's environment, which names the settings store and may name the admitted assignees.
     env: dict[str, str]
+    #: ``(repo, base)`` to the text of that base branch's ``.pre-commit-config.yaml``, or None when it cannot be read.
+    #: With no reader, nothing is appended to a kept line's brief.
+    read_config: Callable[[str, str], str | None] | None = None
 
 
 class ModelQueueTicketRefusal(BaseModel):

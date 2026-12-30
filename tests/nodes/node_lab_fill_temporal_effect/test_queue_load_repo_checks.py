@@ -11,6 +11,7 @@ import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -411,3 +412,77 @@ def test_a_newly_declared_contract_hook_is_told_without_a_mark(tmp_path: Path) -
         "- new-contract-push-rule (omnimarket@dev:contracts/OMN-1.yaml)",
         "  > # A new contract rule at push.",
     ]
+
+
+ARCHITECTURE_CONTRACT = (
+    Path(__file__).resolve().parents[3]
+    / "src/omnimarket/nodes/node_canonical_architecture_check_compute/contract.yaml"
+)
+GATE_CONFIG = """
+repos:
+  - repo: local
+    hooks:
+      - id: handler-di-gate
+"""
+
+
+def _writer_rules() -> dict[str, Any]:
+    declared = yaml.safe_load(ARCHITECTURE_CONTRACT.read_text(encoding="utf-8"))
+    rules: dict[str, Any] = declared["config"]["writer_rules"]
+    return rules
+
+
+def _told_lines() -> list[str]:
+    rules = _writer_rules()
+    return [rules["heading"], *(f"  > {rule}" for rule in rules["rules"])]
+
+
+def test_a_code_order_is_told_the_declared_writer_rules_once(tmp_path: Path) -> None:
+    """The rules the architecture contract declares are in the stored brief before a writer starts (OMN-22933)."""
+    assert {
+        "canonical-architecture-check",
+        "handler-di-gate",
+        "canonical-file-shape",
+    } == set(_writer_rules()["gate_hooks"])
+    assert len(_writer_rules()["rules"]) == 4
+    _clone(tmp_path)
+    store = InMemoryFloorStateStore()
+    src = _line("q-src", 1, "fix-site: omnimarket@dev:src/omnimarket/a.py")
+    assert _load(tmp_path, store, src) == 0
+
+    lines = _stored(store, "q-src").splitlines()
+    for told in _told_lines():
+        assert lines.count(told) == 1, told
+    first = _stored(store, "q-src")
+    again = src.replace(src.split("\t")[5], first.replace("\n", "\\n"))
+    assert _load(tmp_path, store, again) == 0
+    assert _stored(store, "q-src").count(_writer_rules()["heading"]) == 1
+
+
+def test_one_gate_hook_in_the_base_config_is_enough(tmp_path: Path) -> None:
+    """A line that declares no site is still a code order on a repository that runs a gate."""
+    config = tmp_path / "config.yaml"
+    config.write_text(GATE_CONFIG, encoding="utf-8")
+    _clone(tmp_path, config=config)
+    store = InMemoryFloorStateStore()
+    assert _load(tmp_path, store, _line("q-bare", 1)) == 0
+
+    assert _told_lines()[0] in _stored(store, "q-bare").splitlines()
+
+
+def test_no_gate_or_a_read_only_line_is_told_nothing(tmp_path: Path) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "repos:\n  - repo: local\n    hooks:\n      - id: ruff\n", encoding="utf-8"
+    )
+    _clone(tmp_path, config=config)
+    gated = tmp_path / "gated"
+    gated.mkdir()
+    _clone(gated)
+    store = InMemoryFloorStateStore()
+    assert _load(tmp_path, store, _line("q-nogate", 1)) == 0
+    assert _load(gated, store, _line("q-read", 2, "kind: analysis")) == 0
+
+    heading = _writer_rules()["heading"]
+    assert heading not in _stored(store, "q-nogate")
+    assert heading not in _stored(store, "q-read")
