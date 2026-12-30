@@ -215,6 +215,10 @@ class EnumEvidenceUnverifiableCause(StrEnum):
     # Set only after this process looks the tool up itself, never from the
     # command's output. Still blocks Done. The message names the tool.
     TOOL_NOT_AVAILABLE = "tool_not_available"
+
+    # OMN-21217: a database check, and no throwaway database could be started on
+    # this host, so the command was never run.
+    DATABASE_NOT_AVAILABLE = "database_not_available"
     # The gateway returned no usable check-run listing for the deciding head.
     # Set from the read result, never from a check's output. Still blocks Done.
     CHECK_RUN_READ_FAILED = "check_run_read_failed"
@@ -663,6 +667,9 @@ class ModelDodVerifyState(BaseModel):
     budget_checks_not_run: int | None = Field(
         default=None, ge=0, exclude_if=lambda value: value is None
     )
+    # OMN-27905: the dispatch budget this verdict was reached under. Kept in
+    # memory for the covered window only, never published.
+    dispatch_budget_s: float | None = Field(default=None, exclude=True)
     # OMN-15391: checks that executed and exited 0 but whose exit status cannot
     # depend on the product change. Counted separately and NEVER folded into
     # ``verified_count`` — that field is the completion tally an operator reads

@@ -117,6 +117,9 @@ from omnimarket.nodes.node_captured_secret_store_effect.handlers.handler_capture
 from omnimarket.nodes.node_captured_secret_store_effect.models.model_captured_secret_store_request import (
     ModelCapturedSecretStoreRequest,
 )
+from omnimarket.nodes.node_local_secret_store_effect.handlers import (
+    handler_local_secret_store as local_keys,
+)
 from omnimarket.nodes.node_model_setup_effect.cli_local_pick import (
     added_as,
     offered_rows,
@@ -155,7 +158,7 @@ from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 __all__ = ["delete_secret_value", "models_group", "secret_group", "store_secret_value"]
 
 
-def _refused(error: model_keys.ModelKeyRefusedError) -> click.ClickException:
+def _refused(error: Exception) -> click.ClickException:
     """The shared path's refusal as this command's error. Its text is unchanged."""
     return click.ClickException(str(error))
 
@@ -212,10 +215,12 @@ def _prompt_value(secret_ref: str) -> str:
 
 
 def _read_value(secret_ref: str) -> str:
-    """Take the value from stdin when piped, or from a prompt on a terminal."""
-    if _stdin_is_tty():
-        return _prompt_value(secret_ref)
-    return sys.stdin.read().strip()
+    """Take the value from stdin when piped, or from a prompt on a terminal.
+
+    Nothing is read for a provider onex knows and does not offer (OMN-26688 AC7).
+    """
+    local_keys.refuse_outside(secret_ref)
+    return _prompt_value(secret_ref) if _stdin_is_tty() else sys.stdin.read().strip()
 
 
 @click.group("secret", cls=SecretGroup)
@@ -625,25 +630,18 @@ def set_secret(
     key to the provider's endpoints as a one-token request, or named with --plan
     (which sends nothing).
     """
+    local_keys.refuse_outside(secret_ref)  # before the advice to pass --force
     store = LocalByokCredentialStore()
     _drain_pending_credential_events(store.db_path)
     if (
         not force
         and store_read(lambda: asyncio.run(store.get_secret(secret_ref))) is not None
     ):
-        raise click.ClickException(
-            f"{secret_ref} already has a stored value. Pass --force to "
-            "replace it. Refusing by default so a re-run of a setup script "
-            "cannot silently swap a working credential for a stale one."
-        )
+        raise _refused(local_keys.already_stored(secret_ref))
 
     value = _read_value(secret_ref)
     if not value:
-        raise click.ClickException(
-            f"no value was supplied for {secret_ref}. Pipe the value in, or "
-            "run this on a terminal to be prompted for it. The value is never "
-            "read from a command-line argument."
-        )
+        raise _refused(local_keys.no_value(secret_ref))
 
     store_secret_value(
         secret_ref,
@@ -991,7 +989,7 @@ def list_models(as_json: bool, verbose: bool) -> None:
 
 
 @models_group.command("default-model")
-@click.argument("provider", type=_model_choice)
+@click.argument("provider", type=local_keys.OfferedProviderChoice())
 def default_model(provider: str) -> None:
     """Print the model onboarding registers for PROVIDER. Nothing is stored.
 
@@ -1004,21 +1002,21 @@ def default_model(provider: str) -> None:
 
         onex models add openrouter --model MODEL_ID
     """
-    name = provider.lower()
-    if name not in OVERLAY_DEFAULT_PROVIDERS:
+    if provider not in OVERLAY_DEFAULT_PROVIDERS:
         # A23 fixer f17, item 1: one plain line and no "Error:" prefix, as models add.
         try:
-            click.echo(listed_default_model(name, lambda: _read_model_key(name)))
+            click.echo(
+                listed_default_model(provider, lambda: _read_model_key(provider))
+            )
         except model_keys.ModelKeyRefusedError as refusal:
             click.echo(str(refusal), err=True)
             sys.exit(1)
         return
-    request = ModelModelSetupRequest(operation="default_model", provider=name)
+    request = ModelModelSetupRequest(operation="default_model", provider=provider)
     try:
-        result = _model_handler().handle(request)
+        click.echo(_model_handler().handle(request).models[0])
     except ModelSetupRefusedError as refusal:
-        raise click.ClickException(str(refusal)) from None
-    click.echo(result.models[0])
+        raise _refused(refusal) from None
 
 
 @models_group.command("remove")

@@ -36,10 +36,13 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation imp
     DelegationProjectionRunner,
 )
 from omnimarket.projection.envelope import envelope_tenant_identity
+from omnimarket.projection.models import ProjectionTableConfig
+from omnimarket.projection.snapshot_publisher import SnapshotPayloadTooLargeError
 from omnimarket.protocols.protocol_projection_request_noop import (
     ProtocolProjectionRequestNoop,
 )
 
+logger = logging.getLogger(__name__)
 _LOG = logging.getLogger(__name__)
 # The container's look-up key: typed as a plain class, since a protocol is abstract.
 _DECISION: type = ProtocolProjectionRequestNoop
@@ -132,6 +135,28 @@ class HandlerCloudRunPrompt(DelegationProjectionRunner):
             # Dropped only after an applied write, so a redelivery still finds it.
             discard_held_prompt(data, tenant, raw_tenant)
         return projected
+
+    async def publish_snapshot_delta(
+        self, exposure: ProjectionTableConfig, **delta: Any
+    ) -> bool:
+        """An aggregate view too big for one record is logged and left out (OMN-23369).
+
+        The same row encodes to the same size every time. Raising left the tenant
+        dirty, so every view was read again once per interval, with no write. The
+        other views publish, and the next write reads this one again. A per-row
+        delta still raises: it is that row's only carrier.
+        """
+        try:
+            return await super().publish_snapshot_delta(exposure, **delta)
+        except SnapshotPayloadTooLargeError as err:
+            if exposure not in self._aggregate_exposures:
+                raise
+            logger.error(
+                "OMN-23369: aggregate view not published for tenant %s: %s",
+                delta.get("tenant_id"),
+                err,
+            )
+            return False
 
     async def _route_malformed_to_dlq(
         self, data: dict[str, Any], reason: str, meta: MessageMeta | None = None

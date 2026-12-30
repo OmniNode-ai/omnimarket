@@ -58,6 +58,14 @@ handler_routing:
       handler:
         name: HandlerQueuePlaces
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_places
+    - operation: queue_refused_starts
+      handler:
+        name: HandlerRefusedStarts
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_refused_starts
+    - operation: queue_ticket_refusals
+      handler:
+        name: HandlerQueueTicketRefusals
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_ticket_refusals
     - operation: start_look
       handler:
         name: HandlerStartLook
@@ -66,10 +74,18 @@ handler_routing:
       handler:
         name: HandlerStartLookCount
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_start_look_count
+    - operation: second_reader_outcome
+      handler:
+        name: HandlerSecondReaderOutcome
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_second_reader_outcome
     - operation: place_line
       handler:
         name: HandlerLanePlacement
         module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lane_placement
+    - operation: admit_queue_step
+      handler:
+        name: HandlerQueueStepAdmission
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_queue_step_admission
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -154,6 +170,11 @@ lane_queue:
   resend_block:
     lookback_seconds: 2592000
     row_limit: 50
+  # The lab cluster job that fills the queue. A Temporal activity's queue step takes no line while the read below lists it,
+  # or answers anything but a clean "no such job" (exit 0 and no output); a kubectl with no cluster context is such an answer.
+  second_filler:
+    job: lab-mac-jobs/fill-tick
+    read_argv: [kubectl, get, cronjob, fill-tick, -n, lab-mac-jobs, --ignore-not-found, -o, name]
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
   bounds:
@@ -183,6 +204,10 @@ lane_queue:
   lane_rows:
     command_env: ONEX_LEDGER_BUS_READ_COMMAND
     remote_lane_cell: "actor=script:onex-remote-lane"
+    # A start the host lane cap refused: the runner's STATUS row carries this exit and quotes this typed code. The lane's
+    # line is given back without spending a send while that row is the lane's newest and no later CLAIM exists.
+    refused_start_exit: "76"
+    refused_start_code: host_lane_cap
     # A remote lane holds room only while it can still be running: the runner ends a lane at its 90-minute default limit plus
     # the guard's grace and the ssh backstop. A CLAIM older than this with no TERMINAL is a lane whose runner died before it
     # wrote one, and counting it held the ceiling full (66 counted against 40 while 15 ran, 2026-12-15T17:25Z).

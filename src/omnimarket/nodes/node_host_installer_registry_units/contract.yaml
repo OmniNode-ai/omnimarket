@@ -124,6 +124,8 @@ command_line:
 # (the holder of sweeping_role, else the first such host of the lab host table) compares every unit on every available
 # host without an excluded role, sends one MSG to report_to for each host with a difference or an unread unit, and
 # installs a stale unit only when it may be restarted by itself.
+# A unit's `hosts` list (`every` or a lab host table row name) says where it belongs: a host on it that lacks
+# the unit has it reported as missing, and installed there under the same rules. A unit with no list is never missing.
 # A unit under carries_other_work (cluster agent, containers, model servers, runners, long-running serves) or named in
 # external_installers is never installed by it, only reported.
 host_units_reconcile:
@@ -498,6 +500,7 @@ units:
   # The same reader on a Linux pool host (OMN-22878): a systemd user service and timer, so every lab host keeps the
   # host-list projection the lab tools, serve units and host drift read (RULING 2026-11-07T15:59:02Z).
   overlay-store-refresh-systemd:
+    hosts: [every]
     platform: systemd
     kind: registry_module_tick
     label: onex-overlay-store-refresh
@@ -573,6 +576,7 @@ units:
   # ended on it, whichever launcher started them. The paths, ages and branch prefix are the node's overlay, found under
   # ONEX_SKILL_OVERLAY_ROOTS; this unit holds none of them. The 240 s limit is under the 300 s interval.
   lane-closeout-sweep-systemd:
+    hosts: [every]
     platform: systemd
     kind: registry_module_tick
     label: onex-lane-closeout-sweep
@@ -866,6 +870,7 @@ units:
   # host reads that overlay from the root its ONEX_SKILL_OVERLAY_ROOTS names, so an install names the overlays directory
   # (path_overrides) the way the other overlay-driven units do.
   lane-ctx-ledger-dedupe:
+    hosts: [every]
     platform: systemd
     kind: registry_module_tick
     label: onex-lane-ctx-ledger-dedupe
@@ -932,6 +937,7 @@ units:
   # h051, h053, h201 and h202 was 35 days old. The period (120 s), the 100 s run limit and the projection lag (60 s) sum
   # to under the 300 s a ruling may take to reach a host; a test holds that sum. The probe runs the module's help request.
   ledger-host-mirror-systemd:
+    hosts: [every]
     platform: systemd
     kind: registry_module_tick
     label: onex-ledger-host-mirror
@@ -1515,6 +1521,9 @@ units:
         LAB_ROLLOUT_IMAGE_INFRA_MIGRATE: LAB_ROLLOUT_IMAGE_INFRA_MIGRATE
         LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE: LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE
         LAB_ROLLOUT_RETIRED_DEPLOYMENTS: LAB_ROLLOUT_RETIRED_DEPLOYMENTS
+        # Both rows are written before this unit is installed: the reader refuses to start on a row the store lacks.
+        LAB_ROLLOUT_ROLL_WINDOW: LAB_ROLLOUT_ROLL_WINDOW
+        LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS: LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS
     environment:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_LEDGER_WRITE_VIA: "bus"
@@ -1567,6 +1576,8 @@ units:
         LAB_ROLLOUT_IMAGE_API: LAB_ROLLOUT_IMAGE_API
         LAB_ROLLOUT_IMAGE_INFRA_MIGRATE: LAB_ROLLOUT_IMAGE_INFRA_MIGRATE
         LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE: LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE
+        LAB_ROLLOUT_ROLL_WINDOW: LAB_ROLLOUT_ROLL_WINDOW
+        LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS: LAB_ROLLOUT_DRAIN_LOG_SINCE_SECONDS
     environment:
       LAB_ROLLOUT_FOLLOWS: "lab-rollout"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"

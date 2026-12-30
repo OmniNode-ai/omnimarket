@@ -6,7 +6,8 @@ title: "A code answer with no named test is stored as undetermined, never as pas
 summary: >-
   The gate records an untested code answer, but the delegate-skill terminal dropped that record and the stored row read
   passed with score 1.000. The terminal now carries the rule evaluations and the projection stores such a row with no
-  pass flag, no score and an undetermined content verdict. The answer stays accepted.
+  pass flag, no score and an undetermined content verdict. The reply to the caller carries no pass flag and no score
+  either. The answer stays accepted, and the model comparison counts it as accepted.
 delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
@@ -18,6 +19,16 @@ context:
         criterion_hash: "sha256:94087d8eee2bf074c36dc0c9451029970a94d48f6aebbcddce9634c920dd19bf"
         accepted_by: "lane=q-rd8983d-0410"
         accepted_at: "2026-12-28T05:09:39Z"
+    dod-omn28293-reply-states-stored:
+      - label: AC3
+        criterion_hash: "sha256:94087d8eee2bf074c36dc0c9451029970a94d48f6aebbcddce9634c920dd19bf"
+        accepted_by: "lane=q-rd9567-1025"
+        accepted_at: "2026-12-29T11:13:40Z"
+    dod-omn28293-comparison-counts-accepted:
+      - label: AC3
+        criterion_hash: "sha256:94087d8eee2bf074c36dc0c9451029970a94d48f6aebbcddce9634c920dd19bf"
+        accepted_by: "lane=q-rd9567-1025"
+        accepted_at: "2026-12-29T11:13:40Z"
 requirements:
   - id: "req-omn28293-untested-undetermined"
     statement: >-
@@ -41,6 +52,26 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation/test_omn28293_code_without_test_undetermined.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28293-reply-states-stored"
+    description: >-
+      The reply to the caller for the replayed run carries no pass flag and no score,
+      the answer stays accepted, and a passed named test still reads passed.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_omn28293_code_without_test_undetermined.py -q --no-cov -p no:randomly -k reply"
+        cwd: "."
+  - id: "dod-omn28293-comparison-counts-accepted"
+    description: >-
+      The replayed reply of an untested code answer is counted as accepted by the model comparison, for each of its three
+      code task types; a reply that did not pass is still counted as rejected.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_omn28293_code_without_test_undetermined.py::test_the_comparison_counts_an_untested_reply_as_accepted -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28293-integration-proof"
     description: >-

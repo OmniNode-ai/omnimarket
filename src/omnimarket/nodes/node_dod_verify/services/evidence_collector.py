@@ -96,8 +96,16 @@ from omnimarket.models.model_local_done_gate_receipt_store import (
     missing_receipt_reason,
     receipt_reads_verified,
 )
+from omnimarket.models.model_operating_limits import (
+    ModelCheckCeiling,
+    ModelCheckCeilingRequest,
+)
+from omnimarket.nodes.contract_topics import contract_section
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
     SCM_CACHE_DIR_ENV,
+)
+from omnimarket.nodes.node_dod_verify.handlers.handler_check_ceiling import (
+    HandlerCheckCeiling,
 )
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_evidence_github_effect import (
     HandlerDodEvidenceGithubEffect,
@@ -378,26 +386,31 @@ def _git_op_timeout_s() -> float:
     op is the failure mode the ceiling exists to prevent.
     """
     raw = os.environ.get(_GIT_OP_TIMEOUT_ENV, "").strip()
+    return _seconds_or_default(raw, _GIT_OP_TIMEOUT_ENV, _DEFAULT_GIT_OP_TIMEOUT_S)
+
+
+_CHECK_CEILING = HandlerCheckCeiling()
+
+
+def _seconds_or_default(raw: str, env_name: str, default: int) -> float:
+    """``raw``, read from ``env_name``, as a positive number of seconds, else ``default``.
+
+    A malformed or non-positive value never removes the bound.
+    """
     if not raw:
-        return float(_DEFAULT_GIT_OP_TIMEOUT_S)
+        return float(default)
     try:
         value = float(raw)
     except ValueError:
+        value = 0.0
+    if value <= 0:
         logger.warning(
-            "%s=%r is not a number; using the %ss default.",
-            _GIT_OP_TIMEOUT_ENV,
+            "%s=%r is not a positive number; using the %ss default.",
+            env_name,
             raw,
-            _DEFAULT_GIT_OP_TIMEOUT_S,
+            default,
         )
-        return float(_DEFAULT_GIT_OP_TIMEOUT_S)
-    if value < 0:
-        logger.warning(
-            "%s=%r is negative; using the %ss default.",
-            _GIT_OP_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_GIT_OP_TIMEOUT_S,
-        )
-        return float(_DEFAULT_GIT_OP_TIMEOUT_S)
+        return float(default)
     return value
 
 
@@ -471,27 +484,7 @@ def _check_timeout_s() -> float:
     introduce while fixing how a trip is RECORDED.
     """
     raw = os.environ.get(_CHECK_TIMEOUT_ENV, "").strip()
-    if not raw:
-        return float(_DEFAULT_CHECK_TIMEOUT_S)
-    try:
-        value = float(raw)
-    except ValueError:
-        logger.warning(
-            "%s=%r is not a number; using the %ss default.",
-            _CHECK_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_CHECK_TIMEOUT_S,
-        )
-        return float(_DEFAULT_CHECK_TIMEOUT_S)
-    if value <= 0:
-        logger.warning(
-            "%s=%r is not positive; using the %ss default.",
-            _CHECK_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_CHECK_TIMEOUT_S,
-        )
-        return float(_DEFAULT_CHECK_TIMEOUT_S)
-    return value
+    return _seconds_or_default(raw, _CHECK_TIMEOUT_ENV, _DEFAULT_CHECK_TIMEOUT_S)
 
 
 # OMN-16846 D2: fail closed on the product clone a check's declared
@@ -693,27 +686,9 @@ def _hermetic_sync_timeout_s() -> float:
     falls back to the default rather than disabling the bound.
     """
     raw = os.environ.get(_HERMETIC_SYNC_TIMEOUT_ENV, "").strip()
-    if not raw:
-        return float(_DEFAULT_HERMETIC_SYNC_TIMEOUT_S)
-    try:
-        value = float(raw)
-    except ValueError:
-        logger.warning(
-            "%s=%r is not a number; using the %ss default.",
-            _HERMETIC_SYNC_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_HERMETIC_SYNC_TIMEOUT_S,
-        )
-        return float(_DEFAULT_HERMETIC_SYNC_TIMEOUT_S)
-    if value <= 0:
-        logger.warning(
-            "%s=%r is not positive; using the %ss default.",
-            _HERMETIC_SYNC_TIMEOUT_ENV,
-            raw,
-            _DEFAULT_HERMETIC_SYNC_TIMEOUT_S,
-        )
-        return float(_DEFAULT_HERMETIC_SYNC_TIMEOUT_S)
-    return value
+    return _seconds_or_default(
+        raw, _HERMETIC_SYNC_TIMEOUT_ENV, _DEFAULT_HERMETIC_SYNC_TIMEOUT_S
+    )
 
 
 def _uv_project_root(start: Path) -> Path | None:
@@ -933,6 +908,22 @@ _BARE_PYTHON_INVOCATION_RE = re.compile(
 _VERIFIER_ENV_FAILURE_MARKER = "VERIFIER_ENVIRONMENT:"
 # OMN-28460: a declared external tool is absent, so the check was not run.
 _TOOL_NOT_AVAILABLE_MARKER = "TOOL_NOT_AVAILABLE:"
+_DATABASE_NOT_AVAILABLE_MARKER = "DATABASE_NOT_AVAILABLE:"
+_NOT_RUN_MARKERS = (
+    (
+        _HERMETIC_ENV_FAILURE_MARKER,
+        EnumEvidenceUnverifiableCause.HERMETIC_ENV_UNAVAILABLE,
+    ),
+    (_TOOL_NOT_AVAILABLE_MARKER, EnumEvidenceUnverifiableCause.TOOL_NOT_AVAILABLE),
+    (
+        _VERIFIER_ENV_FAILURE_MARKER,
+        EnumEvidenceUnverifiableCause.VERIFIER_ENVIRONMENT,
+    ),
+    (
+        _DATABASE_NOT_AVAILABLE_MARKER,
+        EnumEvidenceUnverifiableCause.DATABASE_NOT_AVAILABLE,
+    ),
+)
 
 # Reads a candidate module name OUT of a failure. Extraction only -- never the
 # deciding fact. See ``_verifier_environment_reason``.
@@ -2539,6 +2530,9 @@ class EvidenceCollector:
         # one with no ticket reader injected, left their comparison with the live
         # ticket to the trusted pre-merge check.
         self._criteria_delegated = False
+        # OMN-25856: this run's answers to ``_check_ceiling``, so it reads the
+        # stored per-check ceiling once.
+        self._ceilings: dict[ModelCheckCeilingRequest, ModelCheckCeiling] = {}
         # OMN-20858: what the criteria-drift check established for the last
         # ticket-contract collect(). None when the contract records no criteria
         # (nothing to drift from) or no contract was loaded, so "not measured"
@@ -3131,6 +3125,7 @@ class EvidenceCollector:
         """
         self._trace = DISABLED_TRACE
         self._gate_ended = None
+        self._ceilings.clear()
         self.acceptance_summary = None
         self.contract_subject = None
         self.contract_groups = []
@@ -4435,7 +4430,7 @@ class EvidenceCollector:
             facts=facts,
             runner=runner,
             repo_dir=repo_dir,
-            timeout_seconds=max(1, int(clamp_to_budget(_check_timeout_s()))),
+            timeout_seconds=max(1, int(clamp_to_budget(self._check_ceiling().seconds))),
             cited_tickets=(ticket_id,),
         )
         return [self._with_control(head, control), *results[1:]]
@@ -5148,7 +5143,7 @@ class EvidenceCollector:
                             "the %ss per-check budget and was killed, so it "
                             "never reached a verdict. %s",
                             evidence_id,
-                            _check_timeout_s(),
+                            self._check_ceiling().seconds,
                             msg,
                         )
                         return ModelEvidenceCheckResult(
@@ -5162,12 +5157,12 @@ class EvidenceCollector:
                             if msg.startswith(DISPATCH_BUDGET_MARKER)
                             else (
                                 "CHECK_BUDGET_EXCEEDED: this run killed the "
-                                f"command at its {_check_timeout_s()}s "
+                                f"command at its {self._check_ceiling().seconds}s "
                                 "per-check ceiling, so the command reached no "
                                 "verdict and this is not a statement about the "
                                 "ticket. The ceiling is the verifier's, not the "
                                 "product's: raise it with "
-                                f"{_CHECK_TIMEOUT_ENV} for this host, or make "
+                                f"{self._check_ceiling().raise_with}, or make "
                                 "the check cheaper. This still blocks a "
                                 f"Done-flip. Runner output: {msg}"
                             ),
@@ -5184,67 +5179,25 @@ class EvidenceCollector:
                     # (behavior_proving=0) purely because of a venv shape.
                     # Still blocking, never counted verified — the change is in
                     # HOW the block is recorded, not WHETHER it blocks.
-                    # OMN-16846 D1/AC3, applied to the local path's own
-                    # setup failure: the lock-exact environment could not be
-                    # built, so the command never executed and made no
-                    # statement about the product. Positively identified from
-                    # this process's own marker, emitted by
-                    # ``_ensure_hermetic_uv_env`` -- never grepped out of a
-                    # check's output, which a product under test could forge.
-                    if msg.startswith(_HERMETIC_ENV_FAILURE_MARKER):
+                    # Each marker is written by ``_run_command_check`` about what
+                    # it found itself (the environment, a tool, its own
+                    # interpreter, a database), never grepped from a check's
+                    # output. The command reached no verdict; Done stays blocked.
+                    not_run = next(
+                        (c for m, c in _NOT_RUN_MARKERS if msg.startswith(m)), None
+                    )
+                    if not_run is not None:
                         logger.error(
-                            "Recording %s as unverifiable: the lock-exact "
-                            "behaviour-check environment could not be built, "
-                            "so the check never executed. %s",
+                            "Recording %s as unverifiable (%s): %s",
                             evidence_id,
+                            not_run.value,
                             msg,
                         )
                         return ModelEvidenceCheckResult(
                             evidence_id=evidence_id,
                             description=description,
                             status=EnumEvidenceCheckStatus.SKIPPED,
-                            unverifiable_cause=(
-                                EnumEvidenceUnverifiableCause.HERMETIC_ENV_UNAVAILABLE
-                            ),
-                            message=msg,
-                            proof_class=item_proof_class,
-                            product_clones=tuple(clones),
-                        )
-                    # OMN-28460: from this process's own marker, written only
-                    # after it looked the tool up itself. Still blocks Done.
-                    if msg.startswith(_TOOL_NOT_AVAILABLE_MARKER):
-                        return ModelEvidenceCheckResult(
-                            evidence_id=evidence_id,
-                            description=description,
-                            status=EnumEvidenceCheckStatus.SKIPPED,
-                            unverifiable_cause=(
-                                EnumEvidenceUnverifiableCause.TOOL_NOT_AVAILABLE
-                            ),
-                            message=msg,
-                            proof_class=item_proof_class,
-                            product_clones=tuple(clones),
-                        )
-                    # OMN-18756, the interpreter sibling of the marker branch
-                    # above and carried on the same terms: emitted by
-                    # ``_run_command_check``, which is the only frame that
-                    # knows it re-pointed the interpreter, and never grepped
-                    # out of a check's output.
-                    if msg.startswith(_VERIFIER_ENV_FAILURE_MARKER):
-                        logger.error(
-                            "Recording %s as unverifiable: the check was "
-                            "routed to this verifier's own interpreter, which "
-                            "cannot import a module the command needs, so the "
-                            "command made no statement about the product. %s",
-                            evidence_id,
-                            msg,
-                        )
-                        return ModelEvidenceCheckResult(
-                            evidence_id=evidence_id,
-                            description=description,
-                            status=EnumEvidenceCheckStatus.SKIPPED,
-                            unverifiable_cause=(
-                                EnumEvidenceUnverifiableCause.VERIFIER_ENVIRONMENT
-                            ),
+                            unverifiable_cause=not_run,
                             message=msg,
                             proof_class=item_proof_class,
                             product_clones=tuple(clones),
@@ -7303,6 +7256,15 @@ class EvidenceCollector:
         shim.chmod(0o755)
         return bin_dir
 
+    def _check_ceiling(self) -> ModelCheckCeiling:
+        """This run's per-check ceiling; the store replaces the value given."""
+        request = ModelCheckCeilingRequest(
+            replaced_s=_check_timeout_s(), replaced_by=_CHECK_TIMEOUT_ENV
+        )
+        if request not in self._ceilings:
+            self._ceilings[request] = _CHECK_CEILING.handle(request)
+        return self._ceilings[request]
+
     def _run_command_check(
         self,
         check: dict[str, Any],
@@ -7605,7 +7567,8 @@ class EvidenceCollector:
         # OMN-26725: an integration proof declares its own wait; every other
         # command keeps the global ceiling, and the dispatch budget still clamps.
         proof_ceiling_s = integration_proof_ceiling_s(cmd_str)
-        timeout_s = clamp_to_budget(max(_check_timeout_s(), proof_ceiling_s or 0.0))
+        ceiling_s = max(self._check_ceiling().seconds, proof_ceiling_s or 0.0)
+        timeout_s = clamp_to_budget(ceiling_s)
         outcome_key: tuple[str, str | None, str, str | None, float] | None = None
         if (
             check.get("check_type") == "test_passes"
@@ -7619,7 +7582,7 @@ class EvidenceCollector:
                 # The unclamped ceiling: a different ceiling can change the verdict
                 # (a timeout), so it is part of the key; the clamped value shrinks
                 # every call and would defeat the memo.
-                max(_check_timeout_s(), proof_ceiling_s or 0.0),
+                ceiling_s,
             )
             remembered = self._command_outcomes.get(outcome_key)
             if remembered is not None:
@@ -7693,6 +7656,14 @@ class EvidenceCollector:
                             cmd_str,
                         ),
                     )
+            if result.returncode == contract_section(
+                _CONTRACT_PATH, "database_not_available", "exit_code"
+            ):
+                return False, _with_command(
+                    f"{_DATABASE_NOT_AVAILABLE_MARKER} no database could be had, "
+                    f"so this check was not run. Runner output: {detail}",
+                    cmd_str,
+                )
             missing = missing_declared_tool(
                 cmd_str,
                 declared_tools=declared_external_tools(_CONTRACT_PATH),
