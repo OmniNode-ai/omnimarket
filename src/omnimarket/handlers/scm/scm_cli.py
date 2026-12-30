@@ -103,7 +103,6 @@ from omnimarket.handlers.scm.scm_duplicate_guard import (
 )
 from omnimarket.handlers.scm.scm_gateway_open_prs import GatewayOpenPrFactsSource
 from omnimarket.handlers.scm.scm_git_credential import git_credential_command
-from omnimarket.handlers.scm.scm_ready_place import label_waiting, waiting_label
 from omnimarket.handlers.scm.scm_rerun_request import rerun_request_command
 from omnimarket.handlers.scm.scm_slow_note import (
     CHECKING,
@@ -1277,7 +1276,6 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
                 raise click.UsageError(f"--input {item!r} is not KEY=VALUE")
             inputs[key] = value
         replaces = _replaces_given(fields.pop("replaces", ()))
-        waiting = ""
         if spec.operation == EnumRepoWriteOperation.PR_CREATE:
             # One fix, one pull request (OMN-17427): a duplicate or an unreadable check opens nothing.
             refused = with_slow_note(
@@ -1298,9 +1296,8 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
             )
             if refused is not None:
                 sys.exit(refused)
-            waiting = "" if dry_run else waiting_label(repo, fields, body)
-            if waiting:
-                fields["draft"] = True
+            # Draft unless --no-draft; the write node decides who opens ready (OMN-28340).
+            fields["draft"] = fields.get("draft") is not False
         run = fields.pop("run", None)
         claims_dir = fields.pop("claims_dir", None)
         claim = (
@@ -1379,8 +1376,6 @@ def _write_command(spec: ModelScmVerb) -> click.Command:
             doing=waiting_for(correlation_id),
             every_s=slow_note_every_s(),
         )
-        if waiting and code == 0:
-            label_waiting(repo, waiting, terminals[-1])
         sys.exit(code)
 
     decorated: Callable[..., None] = command
