@@ -144,6 +144,9 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_run_savings im
 from omnimarket.nodes.node_projection_delegation.models.model_attempt_reduction import (
     reduce_delegation_attempts,
 )
+from omnimarket.nodes.node_projection_delegation.models.model_run_savings_columns import (
+    LOCAL_RUN_SAVINGS_INPUT_COLUMNS,
+)
 from omnimarket.nodes.node_projection_delegation.models.model_terminal_precedence import (
     NOT_REACHED,
     NOT_ROUTED,
@@ -182,6 +185,7 @@ from omnimarket.projection.snapshot_publisher import (
     encode_snapshot_delta,
     resolve_snapshot_bootstrap_servers,
 )
+from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from omnimarket.projection.tenant_isolation import (
     HOUSE_TENANT_UUID,
     TenantRequiredError,
@@ -652,6 +656,7 @@ class HandlerProjectionDelegation:
         row: dict[str, object],
         *,
         insert_only_columns: frozenset[str] = frozenset(),
+        price: Mapping[str, object] | None = None,
     ) -> int:
         """The ONE durable write to ``delegation_events``, attested and republished.
 
@@ -670,6 +675,9 @@ class HandlerProjectionDelegation:
         indistinguishable from "an unscoped principal wrote this". The runtime
         kernel's own adapter is in that state today (OMN-18159 AC5), so this is
         a live condition rather than a hypothetical one.
+
+        OMN-26688 AC3: the local file also keeps where the run's cost came from
+        (``price``). No other store has the columns, so none is asked for them.
         """
         if not isinstance(db, ProtocolProjectionAttestedWrite):
             raise TypeError(
@@ -681,6 +689,9 @@ class HandlerProjectionDelegation:
                 "writer. Implement ProtocolProjectionAttestedWrite on this "
                 "adapter (OMN-18159 AC5)."
             )
+        local_file = isinstance(db, SqliteDatabaseAdapter)
+        if local_file:
+            row = {**row, **_price_source_columns(db, row, price)}
         written = db.upsert_returning(
             TABLE,
             CONFLICT_KEY,
@@ -691,7 +702,11 @@ class HandlerProjectionDelegation:
                 dict.fromkeys(c for e in self._row_exposures for c in e.columns)
             ),
             derive=modelled_run_savings_columns,
-            input_columns=RUN_SAVINGS_INPUT_COLUMNS,
+            input_columns=(
+                LOCAL_RUN_SAVINGS_INPUT_COLUMNS
+                if local_file
+                else RUN_SAVINGS_INPUT_COLUMNS
+            ),
             derived_columns=RUN_SAVINGS_DERIVED_COLUMNS,
         )
         self._publish_row_snapshot(written)
@@ -1075,6 +1090,7 @@ class HandlerProjectionDelegation:
         db: DatabaseAdapter,
         *,
         data_source: str = DATA_SOURCE_REAL,
+        price: Mapping[str, object] | None = None,
     ) -> ModelProjectionResult:
         """UPSERT a typed delegate-skill terminal event into delegation_events.
 
@@ -1088,6 +1104,9 @@ class HandlerProjectionDelegation:
         raises a validation error in from_payload() rather than being silently
         dropped here. Dedup against synthetic re-emits is handled by the
         correlation_id UPSERT key plus _preserve_existing_evidence.
+
+        ``price`` names where the run's cost came from (OMN-26688 AC3). The in-process
+        dispatch knows it. It never comes on the wire, so a terminal from the bus has none.
         """
         # OMN-19448: typed synthetic provenance; the fixture seed wins.
         data_source = HandlerDelegationDataSourceFold().handle(
@@ -1275,7 +1294,12 @@ class HandlerProjectionDelegation:
         _stamp_unmeasured_latency(row, event.execution_duration_ms)
         apply_modelled_terminal_savings(row, event)
         ok = bool(
-            self._write_delegation_row(db, row, insert_only_columns=tenant_insert_only)
+            self._write_delegation_row(
+                db,
+                row,
+                insert_only_columns=tenant_insert_only,
+                price=price,
+            )
         )
         return ModelProjectionResult(rows_upserted=1 if ok else 0)
 
@@ -3012,6 +3036,25 @@ def _keep_stored_attempt_history(
 
 def _is_blank(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _price_source_columns(
+    db: DatabaseAdapter,
+    row: Mapping[str, object],
+    price: Mapping[str, object] | None,
+) -> Mapping[str, object]:
+    """The local file's two columns that name where the run's cost came from.
+
+    A writer that names no source leaves the stored one beside the cost it priced, and
+    clears it beside another cost, where it would name a wrong price.
+    """
+    if price is not None and price["price_source"]:
+        return price
+    cost = _as_decimal(row.get("cost_usd"))
+    stored = db.query(TABLE, {CONFLICT_KEY: row[CONFLICT_KEY]})
+    if not cost or (stored and _as_decimal(stored[0].get("cost_usd")) == cost):
+        return {}
+    return {"price_source": None, "price_read_at": None}
 
 
 def _stored_row(row: dict[str, object]) -> dict[str, object]:

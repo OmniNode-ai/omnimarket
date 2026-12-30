@@ -1,0 +1,29 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 22 and seed -1688066846910256319 with 4 workers on 4 cores with 3641MB heap and 64MB offheap memory.
+Parsing file <work>/PlacerQueueGrant.tla
+Parsing file /tmp/Integers.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/Naturals.tla
+Parsing file <work>/PlacerGrant.tla
+Parsing file /tmp/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module PlacerGrant
+Semantic processing of module PlacerQueueGrant
+Starting... (2026-12-28 13:08:45)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-28 13:08:46.
+Progress(10) at 2026-12-28 13:08:49: 5,689 states generated (5,689 s/min), 1,639 distinct states found (1,639 ds/min), 800 states left on queue.
+Progress(23) at 2026-12-28 13:09:49: 3,310,044 states generated (3,304,355 s/min), 526,138 distinct states found (524,499 ds/min), 95,397 states left on queue.
+Progress(29) at 2026-12-28 13:10:49: 6,783,325 states generated (3,473,281 s/min), 984,468 distinct states found (458,330 ds/min), 58,289 states left on queue.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 4.2E-7
+  based on the actual fingerprints:  val = 5.0E-8
+8010909 states generated, 1134836 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 38.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 3).
+Finished in 02min 25s at (2026-12-28 13:11:10)

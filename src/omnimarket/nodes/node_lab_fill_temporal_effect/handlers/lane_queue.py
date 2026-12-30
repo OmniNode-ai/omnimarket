@@ -462,8 +462,15 @@ def queue_age(brief: str, placed: datetime) -> str | None:
     )
 
 
-#: Every code job carries this: what to do when its change is a draft that only waits for a ready place.
+#: Every job carries this. Its change stays a draft until a second reader accepted it, and only the orchestrator marks it
+#: ready; the words ending the first part are the ones the second-reader source reads to queue the reading (OMN-27838).
+#: The second part says what to do when a change is a draft that only waits for a ready place.
 DRAFT_HELD_LINE = (
+    "second-reader: a change of this job is a draft (pr-create --draft) and stays one. A second reader who wrote none of "
+    "the change accepts it first, and ONLY the orchestrator marks a change ready: no line marks a change ready or hands "
+    "one off with needs=land itself, even where a step of this brief or of the runner says to hand off. While no second "
+    "reader has accepted the head of a draft you finished, end outcome=done with an end row that carries "
+    "pr=<repo>#<n> and head=<sha> cells and the words: wants a second reader from another lane.\n"
     "held-draft: a change the ready limit or a draft order keeps as a draft is not yours to mark ready or hand off. "
     "Do the useful work on it (repair a red, prove the head, post the proof), and when waiting is all that is left end "
     "outcome=done saying 'done, waits for the ready list', never blocked or partial."
@@ -478,7 +485,8 @@ def task_text(
     """The brief, with the line's own pull request continued and every other one it names cited.
 
     A job with an OMN ticket then carries one ``rsd-version:`` line, which the runner copies onto its CLAIM and TERMINAL,
-    and a version 2 code job its two steps, under ``rsd`` or the settings in force (OMN-28202). With ``placed`` it ends
+    and a version 2 code job its two steps, under ``rsd`` or the settings in force (OMN-28202). Every job is then told that
+    its change stays a draft (``DRAFT_HELD_LINE``). With ``placed`` it ends
     with the age of the brief's ``Read at`` time."""
     text = re.sub(rf"(?m)^{VERSION_LINE_PREFIX.strip()}.*(?:\n|$)", "", line.brief)
     if added := delivers_line(line.brief):
@@ -500,8 +508,7 @@ def task_text(
             )
         )
         text += "".join(f"\n{each}" for each in decided.launch_lines)
-        if not is_read_only(line.brief):
-            text += f"\n{DRAFT_HELD_LINE}"
+    text += f"\n{DRAFT_HELD_LINE}"
     age = None if placed is None else queue_age(line.brief, placed)
     return text + "\n" + (age + "\n" if age else "")
 

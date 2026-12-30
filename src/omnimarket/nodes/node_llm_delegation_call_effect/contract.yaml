@@ -631,6 +631,14 @@ file_tools:
     - "credentials"
     - "credentials.json"
     - "*.tfvars"
+    - "creds.json"
+    - "secrets.yaml"
+    - "secrets.yml"
+    - "*.tfstate"
+    - "*.tfstate.*backup"
+    - "*.kdbx"
+    - ".htpasswd"
+    - ".bash_history"
   readable_names: [".env.example", ".env.sample", ".env.template"]
   # OMN-28191: the check for secrets inside a file looks at the time of the processor for its own thread at each step.
   # It refuses the text at the first step past this limit, or before a question that would pass it by the second

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from functools import partial
 
 import yaml
 from omnibase_infra.runtime.models.model_postgres_pool_config import (
@@ -14,6 +15,9 @@ from omnibase_infra.runtime.providers.provider_postgres_pool import ProviderPost
 from omnibase_infra.runtime.state_io.state_store_adapter import StateStoreAdapter
 
 from omnimarket.config.settings import get_settings
+from omnimarket.enums.enum_pr_landing_refusal_detail import (
+    EnumPrLandingRefusalDetail,
+)
 from omnimarket.events.pr_landing.model_pr_landing_observation import (
     landing_key,
 )
@@ -32,10 +36,18 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.contract_config
     load_contract_config,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
+    holds_mutation,
+    match_in_flight,
     owns_mutation,
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.row_store import (
     decode_row,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
+    PendingAnswer,
+    PendingRead,
+    not_authorized,
+    unreadable,
 )
 
 # The load half of StateStoreAdapter. The effect cannot write the row.
@@ -69,13 +81,46 @@ async def is_command_pending(
     policy_read: ModelGithubPrStateFact,
     *,
     load: LoadLanding = _load,
-) -> bool:
-    """A stale refusal must not be undone by a later delivery of that request."""
-    stored = await load(landing_key(command.repository, command.pr_number))
-    return stored is not None and await owns_mutation(
-        decode_row(stored[0]),
+) -> PendingAnswer:
+    """The first read of a queued command; the answer is false when it refuses.
+
+    A stale refusal must not be undone by a later delivery of that request.
+    """
+    key = landing_key(command.repository, command.pr_number)
+
+    async def read() -> PendingRead | None:
+        stored = await load(key)
+        if stored is None:
+            return None
+        return PendingRead(key=key, version=stored[1], row=decode_row(stored[0]))
+
+    def refused(refusal: str) -> PendingAnswer:
+        return PendingAnswer(command=command, refusal=refusal)
+
+    detail = EnumPrLandingRefusalDetail
+    try:
+        first = await read()
+    except Exception:
+        # A store or decoding diagnostic stays local.
+        return refused(unreadable(detail.READ_FAILED))
+    outstanding = None if first is None else match_in_flight(first.row, command)
+    if first is None or outstanding is None:
+        return refused(not_authorized(detail.DISPATCH_NOT_OWNED))
+    if outstanding.recovery_uncertain:
+        return refused(not_authorized(detail.SEND_UNCERTAIN))
+    if command.goal_binding is None:
+        return refused(not_authorized(detail.BINDING_MISSING))
+    if not await owns_mutation(
+        first.row,
         command,
         policy_read,
         config=load_contract_config(),
         arm_gate=bind_arm_gate(),
+    ):
+        return refused(not_authorized())
+    return PendingAnswer(
+        command=command,
+        first=first,
+        read_again=read,
+        still_owns=partial(holds_mutation, command=command, policy_read=policy_read),
     )

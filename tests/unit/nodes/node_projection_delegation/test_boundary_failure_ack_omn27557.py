@@ -16,6 +16,7 @@ import logging
 from typing import Any
 
 import pytest
+from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 
 from omnimarket.models.boundary_failure_terminal import (
     acknowledge_boundary_failure_terminal,
@@ -105,7 +106,7 @@ def test_boundary_failure_ack_budget_readings_still_writes_a_delegation_terminal
 def test_boundary_failure_ack_runtime_writer_never_reaches_the_host(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    writer = DelegationProjectionWriter()
+    writer = DelegationProjectionWriter(ModelONEXContainer())
 
     def _refuse(*_args: object, **_kwargs: object) -> bool:
         raise AssertionError("the delivery host (pool, producer, dispatch) was reached")
@@ -124,7 +125,7 @@ def test_boundary_failure_ack_runtime_writer_never_reaches_the_host(
 def test_boundary_failure_ack_runtime_writer_hands_a_delegation_terminal_to_the_host(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    writer = DelegationProjectionWriter()
+    writer = DelegationProjectionWriter(ModelONEXContainer())
     seen: list[str] = []
 
     def _deliver(topic: str, data: dict[str, Any], meta: object) -> bool:
@@ -165,7 +166,7 @@ def test_boundary_failure_ack_logs_one_duration_on_each_path(
 ) -> None:
     caplog.set_level(logging.INFO, logger="omnimarket.handlers.delivery_timing")
 
-    writer = DelegationProjectionWriter()
+    writer = DelegationProjectionWriter(ModelONEXContainer())
     delivery = {**BOUNDARY_FAILURE, "_topic": FAILED_TOPIC, "_partition": 0}
     assert writer.handle({**delivery, "_offset": 9}) == {"projected": True}
     assert writer._host.thread is None

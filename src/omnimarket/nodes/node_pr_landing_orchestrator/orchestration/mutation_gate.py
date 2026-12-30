@@ -7,6 +7,9 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
+from omnimarket.enums.enum_pr_landing_refusal_detail import (
+    EnumPrLandingRefusalDetail,
+)
 from omnimarket.enums.enum_pr_landing_withheld_reason import (
     EnumPrLandingWithheldReason,
 )
@@ -30,6 +33,11 @@ from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.gate_facts impo
 )
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.ports import (
     ProtocolPrLandingGateFacts,
+)
+from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.write_authorization import (
+    PendingAnswer,
+    judge_write,
+    unreadable,
 )
 
 GateFactsFactory = Callable[[PrLandingGateFactsConfig], ProtocolPrLandingGateFacts]
@@ -67,15 +75,15 @@ async def mutation_refusal(
     operation: EnumPrLandingGithubOperation,
     clock: Callable[[], float],
     reader_factory: GateFactsFactory,
-    command_pending: Callable[[], Awaitable[bool]],
+    command_pending: Callable[[], Awaitable[PendingAnswer]],
     title: str = "",
     labels: tuple[str, ...] = (),
 ) -> tuple[str | None, tuple[str, ...]]:
     """The refusal code (None allows the write) and the holds read.
 
-    Only the code leaves on a refusal; private projection details stay local.
-    A HOLD row or a hold word is returned to be recorded and never refuses
-    (OMN-28628).
+    Only the code leaves on a refusal, and no holds with it; private projection
+    details stay local. A HOLD row or a hold word is returned to be recorded
+    and never refuses (OMN-28628).
     """
     unknown = EnumPrLandingWithheldReason.LEDGER_HOLDS_UNKNOWN.value
     try:
@@ -113,19 +121,39 @@ async def mutation_refusal(
     if decision.withheld is not None:
         return decision.withheld.value, ()
 
-    # Recheck the dispatched identity after reading the projections. An old
-    # delivery can outlive a terminal refusal, even at the same PR and head.
+    # The arm gate runs inside the first read; then the policy and its age limit
+    # are loaded, and the same row is read once more, last (OMN-20866). After
+    # that read only the clock is taken and the answer judged: no file, no log
+    # and no await before the caller's send.
     denied = EnumPrLandingWithheldReason.MUTATION_NOT_AUTHORIZED.value
     try:
-        if not await command_pending():
-            return denied, ()
-        current = load_contract_config()
-        if not _authorized(current, repository, operation, base_ref):
-            return denied, ()
-        finished = datetime.fromtimestamp(clock(), UTC)
+        pending = await command_pending()
     except Exception:
-        # Neither database diagnostics nor a missing row authorize a write.
+        # Neither database diagnostics nor a failed gate authorize a write.
         return denied, ()
+    if pending.refusal is not None:
+        return pending.refusal, ()
+    first, read_again, still_owns = (
+        pending.first,
+        pending.read_again,
+        pending.still_owns,
+    )
+    if first is None or read_again is None or still_owns is None:
+        return denied, ()
+    try:
+        current = load_contract_config()
+        max_age = current.goal_fact_max_age
+    except Exception:
+        return unreadable(EnumPrLandingRefusalDetail.AGE_LIMIT_UNREAD), ()
+    if max_age is None:
+        return unreadable(EnumPrLandingRefusalDetail.AGE_LIMIT_UNREAD), ()
+    if not _authorized(current, repository, operation, base_ref):
+        return denied, ()
+    try:
+        second = await read_again()
+    except Exception:
+        return unreadable(EnumPrLandingRefusalDetail.READ_FAILED), ()
+    finished = datetime.fromtimestamp(clock(), UTC)
     if (
         current.gate_facts != gate
         or finished < now
@@ -134,5 +162,15 @@ async def mutation_refusal(
         return unknown, ()
     if newest is None or finished - newest > gate.ledger_freshness_bound:
         return unknown, ()
+    refusal = judge_write(
+        pending.command,
+        first,
+        second,
+        still_owns,
+        now=finished,
+        max_age=max_age,
+    )
+    if refusal is not None:
+        return refusal, ()
     rows = tuple(f"hold_row:{hold_id}" for hold_id in decision.hold_ids)
     return None, (*rows, *marker_holds(title, labels))

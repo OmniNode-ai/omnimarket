@@ -61,10 +61,18 @@ def test_a_bare_auth_substring_is_not_an_auth_rejection() -> None:
     [
         "provider HTTP 401 Unauthorized for http://127.0.0.1:8000/v1/chat/completions",
         "provider HTTP 403 Forbidden for http://127.0.0.1:8000/v1/chat/completions",
-        "401 invalid x-api-key",
-        "Unauthorized",
     ],
 )
 def test_a_rejected_credential_keeps_its_class(message: str) -> None:
     """The control: a provider that answered 401/403 still reads auth failed."""
     assert _inference_error_failure_class(message) is Failure.PROVIDER_AUTH_FAILED
+
+
+@pytest.mark.parametrize("message", ["401 Unauthorized", "Unauthorized"])
+def test_a_bare_401_is_not_a_rejected_credential(message: str) -> None:
+    """OMN-28736: only a proxy in front of the provider still writes this.
+
+    The call step gives the class of every status that a provider answered, so this
+    message says nothing about the provider's key.
+    """
+    assert _inference_error_failure_class(message) is Failure.UNKNOWN

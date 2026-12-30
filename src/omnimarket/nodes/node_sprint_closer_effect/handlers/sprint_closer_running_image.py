@@ -1,11 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The labels of the image the ready runtime pod runs (OMN-28339).
+"""The settings the closer's read of the running workloads needs (OMN-28339).
 
-The cluster names the image by digest; the registry holds its labels. Anything that cannot
-be read, no ready pod, or ready pods running different images, is ``None``.
-
-Where to read comes from the settings store each time (OMN-26906): the namespace, the cluster command and the
+``HandlerRunningBuildRead`` reads the cluster and the registry with them. Where to read comes from the settings store each time (OMN-26906): the namespace, the cluster command and the
 expected workloads from ``sprint_closer_running_image``, and the registry address from the name the lab rollout
 declares. An unread value raises ``RunningImageSettingUnreadError``, which names the record and the field.
 """
@@ -13,24 +10,14 @@ declares. An unread value raises ``RunningImageSettingUnreadError``, which names
 from __future__ import annotations
 
 import asyncio
-import json
 import re
-import subprocess
-from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
 
 from pydantic import SecretStr
 
 from omnimarket.handlers.delegation_scenario_settings import (
     ProtocolSettingStore,
     SecretStoreSettingsReader,
-)
-from omnimarket.handlers.lab_dev_build_decision import LabDevBuildError
-from omnimarket.handlers.lab_dev_build_reads import (
-    HttpImageTagSource,
-    ProtocolRegistryReader,
-    make_fetch,
 )
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
@@ -111,87 +98,3 @@ def read_registry_address(
             f"{setting}: it is not http or https with a host and an optional port"
         )
     return address
-
-
-def running_image(pods: Mapping[str, Any], deployment: str) -> tuple[str, str] | None:
-    """The (repository, digest) every ready pod of the deployment runs; None otherwise."""
-    owner = re.compile(rf"{re.escape(deployment)}-[a-z0-9]+")
-    images: set[str] = set()
-    for pod in pods.get("items") or ():
-        meta, status = pod.get("metadata", {}), pod.get("status", {})
-        if meta.get("deletionTimestamp") or not any(
-            owner.fullmatch(ref.get("name", ""))
-            for ref in meta.get("ownerReferences") or ()
-        ):
-            continue
-        if not any(
-            c.get("type") == "Ready" and c.get("status") == "True"
-            for c in status.get("conditions") or ()
-        ):
-            continue
-        for container in status.get("containerStatuses") or ():
-            if container.get("name") == deployment:
-                images.add(container.get("imageID", ""))
-    if len(images) != 1:
-        return None
-    name, _, digest = images.pop().rpartition("@")
-    repository = name.removeprefix("docker-pullable://").partition("/")[2]
-    if not repository or not digest.startswith("sha256:"):
-        return None
-    return repository, digest
-
-
-class RunningImageLabels:
-    """Reads the settings, then the running image's labels, each time it is called."""
-
-    def __init__(
-        self,
-        *,
-        deployment: str,
-        timeout_seconds: int,
-        settings: Callable[[], ModelSprintCloserRunningImage],
-        registry_address: Callable[[], str],
-        registry: ProtocolRegistryReader | None = None,
-    ) -> None:
-        self._deployment = deployment
-        self._timeout = timeout_seconds
-        self._settings = settings
-        self._registry_address = registry_address
-        self._registry = registry
-
-    def __call__(self) -> Mapping[str, str] | None:
-        # The expected workloads are read and checked here; which pods count is unchanged.
-        record = self._settings()
-        address = self._registry_address()
-        registry = self._registry or HttpImageTagSource(
-            address, make_fetch(self._timeout)
-        )
-        try:
-            answer = subprocess.run(
-                [
-                    record.cluster_command,
-                    "get",
-                    "pods",
-                    "-n",
-                    record.namespace,
-                    "-o",
-                    "json",
-                ],
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=self._timeout,
-            )
-            image = running_image(json.loads(answer.stdout), self._deployment)
-            if image is None:
-                return None
-            return registry.image_labels(*image)
-        except (
-            OSError,
-            subprocess.SubprocessError,
-            ValueError,
-            LookupError,
-            AttributeError,
-            LabDevBuildError,
-        ):
-            return None

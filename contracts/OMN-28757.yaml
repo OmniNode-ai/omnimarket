@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28757
+title: "The ticket closer reads the merges of every listed repository, not only the first sixteen"
+summary: >-
+  The sprint closer's per-repository merge reader reads every repository its scope document lists, with no count of
+  reads. A repository it cannot read still holds the ticket and is named. AC3 stays open for a dry run with the
+  installed closer on a real ticket.
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28757-all-repositories:
+      - label: AC1
+        criterion_hash: "cd637eb48def08e50ecf6bc4c07c1a2ec0cc74b616b371dfd32f77310a64fa2d"
+        proposed_by: "lane=q-rsd-allrepos2-0045"
+        accepted_by: "lane=q-rsd-emptyreader-0450"
+        accepted_at: "2026-12-30T05:35:45Z"
+    dod-omn28757-unread-repositories:
+      - label: AC2
+        criterion_hash: "36066bec1c0569f25e37a41c853238f9b477a469b16b787279f55121c84d85ce"
+        proposed_by: "lane=q-rsd-allrepos2-0045"
+        accepted_by: "lane=q-rsd-emptyreader-0450"
+        accepted_at: "2026-12-30T05:35:45Z"
+    dod-omn28757-folder-that-is-no-clone:
+      - label: AC2
+        criterion_hash: "36066bec1c0569f25e37a41c853238f9b477a469b16b787279f55121c84d85ce"
+        proposed_by: "lane=q-rsd-emptyclone-0335"
+        accepted_by: "lane=q-rsd-emptyreader-0450"
+        accepted_at: "2026-12-30T05:35:45Z"
+requirements:
+  - id: req-omn28757-repository-merges
+    statement: The closer checks every listed repository for merges before deciding whether the ticket may close.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the closer reads every repository its scope document lists, however many there are, and none is left out because of a count"
+      - id: AC2
+        statement: "AC2: a listed repository that truly cannot be read (no clone, a failed log, a read past its time limit) still holds the ticket and is named, and the others are still read"
+evidence_requirements:
+  - kind: tests
+    description: Exercise repository reads and the closeout ruling over local Git histories.
+    command: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_running_proof.py -q
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28757-all-repositories
+    description: A merge in the last listed repository reaches the closeout ruling.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_running_proof.py -q -k every_listed_repository_is_read
+        cwd: .
+  - id: dod-omn28757-unread-repositories
+    description: Missing clones, failed logs and timeouts hold the ticket while the remaining reads finish.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_running_proof.py -q -k unreadable_repository_still_holds
+        cwd: .
+  - id: dod-omn28757-folder-that-is-no-clone
+    description: An empty or damaged clone folder inside a parent repository is named as unread and holds the ticket.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_running_proof.py -q -k folder_that_is_no_clone
+        cwd: .
+  - id: dod-omn28757-integration-proof
+    description: Exercise the reader and closeout ruling at the pushed revision on a lab worker.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28757 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_running_proof.py -q'
+        cwd: .

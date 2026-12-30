@@ -321,7 +321,9 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
     cost on one is still no price. A stored zero on a ``:free`` model id, with
     tokens recorded, is measured spend $0 on any route (AC38), and any other
     cost on one is no price. Off a free route, a stored zero on a model the
-    pricing manifest prices above zero is no price either.
+    pricing manifest prices above zero is no price either. A positive cost on a model
+    the manifest does not list is spend when the run recorded its ``price_source``
+    (OMN-26688 AC3); no price list is asked then.
     """
     raw = row.get("cost_usd")
     free = _free_run(row) and _tokens_recorded(row)
@@ -346,6 +348,9 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
     table = _load_table()
     entry = table.get_entry(model) or table.get_entry(model.lower())
     if entry is None:
+        # OMN-26688 AC3: the run recorded where its price came from (local store only).
+        if row.get("price_source") and spend > 0:
+            return spend
         from omnimarket.handlers import model_catalog
         from omnimarket.handlers.routing.byok_provider_backends import (
             byok_model_price_with_source,
@@ -367,19 +372,15 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
                 models_dev_price=model_catalog.models_dev_price_with_read_time,
             )
             if priced is not None:
-                prices, _, _ = priced
                 # OMN-27474 spec r5 AC15: a catalogue "free" price prices nothing. A
                 # positive cost on it is a tier's flat rate, and a zero cost reaches
                 # here only off a free route and on an id not ending ":free" (both
                 # returned above), where the 2026-12-18 limit leaves it unmeasured --
                 # as the savings view, which prices only from the manifest, leaves it.
-                catalogue_free = prices == (Decimal("0"), Decimal("0"))
-                if catalogue_free:
-                    return None
                 # OMN-27474 F30 (review 2026-12-25): a stored zero on a model the
                 # catalogue prices above zero is no price either, as for a model
                 # the manifest prices above zero below.
-                return None if spend == 0 else spend
+                return spend if any(priced[0]) and spend != 0 else None
         return _projection_priced_overlay_spend(row, spend)
     free = entry.input_cost_per_1k == 0 and entry.output_cost_per_1k == 0
     if free:
