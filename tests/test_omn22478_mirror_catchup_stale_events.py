@@ -4,9 +4,8 @@
 
 Read on the dev lane on 2026-11-06: the delegation writer waited 20 s for each of
 128 events an hour from three tenants that are in no dev registry, about 43 minutes
-of every hour. The wait comes from ``tenant_registry_resolution``: the mirror's
-newest ``observed_at`` is behind the event, so the watermark test never says
-"caught up", and a quiet registry keeps it behind every event.
+of every hour. The wait came from ``tenant_registry_resolution``, and nothing about the event's own
+age ended it.
 
 The wait exists for a mint in flight when the event was produced (OMN-18198), and
 the mirror lands such a mint within 8.78 s at worst. An event already older than the
@@ -28,6 +27,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from omnimarket.handlers import tenant_mirror_catchup_limit as catchup_limit
 from omnimarket.models import tenant_mirror_catchup_policy as catchup_policy
 from omnimarket.projection import tenant_registry_resolution as resolution
 from omnimarket.projection.tenant_registry_resolution import (
@@ -65,7 +65,8 @@ class _FakeDb:
 def _window(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(catchup_policy, "utc_now", lambda: NOW)
     monkeypatch.setattr(resolution, "MIRROR_CATCHUP_POLL_SECONDS", 0.001)
-    monkeypatch.setattr(resolution, "MIRROR_CATCHUP_DEADLINE_SECONDS", 20.0)
+    # OMN-22629: the limit comes from the settings store; 20 s stands in for it here.
+    monkeypatch.setattr(catchup_limit, "stored_catchup_limit_seconds", lambda: 20.0)
     monkeypatch.delenv("TENANT_MIRROR_CATCHUP_EVENT_AGE_LIMIT_SECONDS", raising=False)
     catchup_policy.get_catchup_settings.cache_clear()
     yield
@@ -115,9 +116,9 @@ async def test_error_an_event_older_than_the_window_is_refused_without_a_wait(
     assert not db.sleeps, "an event past the window must not be waited for"
     assert db.row_lookups == 1
     message = str(refused.value)
-    assert "OMN-22478" in message
+    assert "OMN-22629" in message
     assert "was not waited for" in message
-    assert QUIET_WATERMARK.isoformat() in message
+    assert QUIET_WATERMARK.isoformat() not in message
     assert produced_at.isoformat() in message
     assert "No identity will be invented or defaulted" in message
 

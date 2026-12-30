@@ -17,24 +17,20 @@ was minted at 18:01:42.487 and mirrored at 18:01:51.267 -- the slowest of the
 28 -- and its delegation terminal was refused at 18:01:51, in the same second
 the row landed. The mint and the delegation raced.
 
-THE DISCRIMINATOR IS THE WATERMARK, AND THESE TESTS ARE ABOUT KEEPING THE TWO
-REFUSALS APART. "The mirror has not caught up to this event yet" and "nobody
-ever minted this tenant" look identical at the point of refusal and need
-opposite treatments: the first must wait, the second must quarantine at once.
-Treating them alike in either direction is a defect -- quarantining the first is
-the bug this closes, and waiting on the second would stall every unknown tenant
-for the full window, which is how a guard like this wedges a partition (the
-failure OMN-17985 reclassified these refusals to avoid).
+THE WAIT ENDS WITH THE EVENT'S AGE (OMN-22629). The mirror's ``max(observed_at)`` is
+behind every event while no tenant is being created, so it says nothing about
+whether this tenant is on its way. A missing row is waited for until it is there or
+until the settings store's limit after the event time.
 """
 
 from __future__ import annotations
 
-import typing as t
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
 
+from omnimarket.handlers import tenant_mirror_catchup_limit as catchup_limit
 from omnimarket.models import tenant_mirror_catchup_policy as catchup_policy
 from omnimarket.projection import tenant_registry_resolution as resolution
 from omnimarket.projection.tenant_registry_resolution import (
@@ -117,13 +113,9 @@ class _FakeDb:
 
 @pytest.fixture
 def quick_window(monkeypatch: pytest.MonkeyPatch) -> _FakeDb | None:
-    """Shrink the real window so the tests do not spend 20 seconds proving it.
-
-    The CONSTANTS are asserted separately, against the measurement, so shrinking
-    them here cannot hide a window that was silently set to zero in the source.
-    """
+    """A small stored limit so the tests do not spend seconds proving the wait."""
     monkeypatch.setattr(resolution, "MIRROR_CATCHUP_POLL_SECONDS", 0.001)
-    monkeypatch.setattr(resolution, "MIRROR_CATCHUP_DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr(catchup_limit, "stored_catchup_limit_seconds", lambda: 0.05)
     # OMN-22478: an event older than the window is not waited for. These tests
     # model a race, so the clock stands 10 ms after the racing event, inside the shrunken window.
     monkeypatch.setattr(
@@ -164,42 +156,27 @@ async def test_a_mint_newer_than_the_watermark_parks_and_then_resolves(
 
 
 @pytest.mark.asyncio
-async def test_a_caught_up_mirror_refuses_at_once_and_never_waits(
+async def test_a_newer_watermark_does_not_end_the_wait(
     monkeypatch: pytest.MonkeyPatch, quick_window: None
 ) -> None:
-    """RED half, and the one that keeps the fix from wedging a partition.
-
-    When the watermark is at or past the event, the mirror has already
-    processed every tenant event up to that moment. A tenant it does not hold
-    was never minted, and waiting cannot change that. Stalling here would make
-    every genuinely unknown tenant pay the full window -- which is the failure
-    mode, not the fix.
-    """
-    absent = uuid4()
-    db = _FakeDb(tenant_uuid=absent, watermark=WATERMARK_CAUGHT_UP, rows_after=99)
+    """Another tenant's observation says nothing about this one (OMN-22629)."""
+    tenant = uuid4()
+    db = _FakeDb(tenant_uuid=tenant, watermark=WATERMARK_CAUGHT_UP, rows_after=2)
     await _sleepless(monkeypatch, db)
 
-    with pytest.raises(TenantRegistryResolutionError) as caught:
-        await async_resolve_write_tenant_uuid(db, str(absent), event_timestamp=EVENT_AT)
-
-    assert not db.sleeps, "a caught-up mirror must not be waited on"
-    assert db.row_lookups == 1, "one lookup, one refusal"
-    assert "OMN-16831" in str(caught.value), (
-        "a caught-up mirror yields the UNKNOWN-TENANT refusal, not the lag one"
+    resolved = await async_resolve_write_tenant_uuid(
+        db, str(tenant), event_timestamp=EVENT_AT
     )
+
+    assert resolved == str(tenant)
+    assert db.sleeps
 
 
 @pytest.mark.asyncio
-async def test_a_lag_that_outlasts_the_window_says_so_and_carries_the_watermark(
+async def test_a_wait_that_runs_out_names_the_event_and_the_limit(
     monkeypatch: pytest.MonkeyPatch, quick_window: None
 ) -> None:
-    """The dead-letter must distinguish the two refusals, not just refuse.
-
-    A quarantined record reading "no row for this tenant" is consistent with
-    both "nobody minted it" and "the feed is broken", and those need different
-    people to act. The watermark and the event's own timestamp are what tell
-    them apart, so they go in the message.
-    """
+    """The dead letter carries the event time and never calls the mirror behind."""
     tenant = uuid4()
     db = _FakeDb(tenant_uuid=tenant, watermark=WATERMARK_BEHIND, rows_after=10**6)
     await _sleepless(monkeypatch, db)
@@ -208,11 +185,11 @@ async def test_a_lag_that_outlasts_the_window_says_so_and_carries_the_watermark(
         await async_resolve_write_tenant_uuid(db, str(tenant), event_timestamp=EVENT_AT)
 
     message = str(caught.value)
-    assert "OMN-18198" in message
-    assert WATERMARK_BEHIND.isoformat() in message, "the watermark must be named"
-    assert EVENT_AT.isoformat() in message, "so must the event it is behind"
-    assert "is NOT the unknown-tenant refusal" in message
-    assert db.sleeps, "the window must actually have been waited out"
+    assert "OMN-22629" in message
+    assert EVENT_AT.isoformat() in message
+    assert WATERMARK_BEHIND.isoformat() not in message
+    assert db.watermark_reads == 0
+    assert db.sleeps, "the wait must actually have been waited out"
 
 
 @pytest.mark.asyncio
@@ -260,44 +237,7 @@ async def test_a_caller_that_passes_no_timestamp_behaves_exactly_as_before(
     assert "OMN-16831" in str(caught.value)
 
 
-@pytest.mark.asyncio
-async def test_an_unanswerable_watermark_keeps_the_behaviour_this_path_had(
-    monkeypatch: pytest.MonkeyPatch, quick_window: None
-) -> None:
-    """An empty or missing mirror must not be waited on, and here is why.
-
-    The instinct is that an unanswerable question should not license the
-    harsher outcome, so it should wait. That is backwards here, because WAITING
-    is the new behaviour and refusing at once is what this path already did. A
-    lane that has not applied the mirror migration answers ``None`` for every
-    event; waiting would stall every one of them for the full window before
-    refusing it anyway, which trades a correct refusal for a wedged consumer.
-
-    Waiting is spent only where the mirror demonstrably holds rows AND is
-    demonstrably behind the event. Everywhere else, nothing changes.
-    """
-    absent = uuid4()
-    db = _FakeDb(tenant_uuid=absent, watermark=None, rows_after=99)
-    await _sleepless(monkeypatch, db)
-
-    with pytest.raises(TenantRegistryResolutionError) as caught:
-        await async_resolve_write_tenant_uuid(db, str(absent), event_timestamp=EVENT_AT)
-
-    assert not db.sleeps, "an unanswerable watermark must not be waited on"
-    assert db.row_lookups == 1
-    assert "OMN-16831" in str(caught.value)
-
-
-def test_the_window_is_bounded_by_the_measured_worst_case() -> None:
-    """The constants must stay tied to the measurement that justified them.
-
-    Measured worst case on onex-dev: 8.78 s. A window at or below that would
-    refuse the very race it exists to absorb; an unbounded one is a wedged
-    partition. The assertion is a range, not an equality, so tuning stays
-    possible and zeroing it does not.
-    """
-    assert resolution.MIRROR_CATCHUP_DEADLINE_SECONDS > 8.78
-    assert resolution.MIRROR_CATCHUP_DEADLINE_SECONDS <= 60.0
+def test_the_poll_is_short() -> None:
     assert 0 < resolution.MIRROR_CATCHUP_POLL_SECONDS <= 2.0
 
 
@@ -343,10 +283,3 @@ def test_only_the_terminal_write_paths_opt_into_the_wait() -> None:
         "_resolve_write_tenant_uuid; a third call site opting in is a "
         "deliberate decision, not a drive-by"
     )
-
-
-def test_the_resolver_module_exports_the_watermark_reader() -> None:
-    """The watermark is now part of this module's contract, not a private hack."""
-    assert "async_registry_mirror_watermark" in resolution.__all__
-    assert "MIRROR_CATCHUP_DEADLINE_SECONDS" in resolution.__all__
-    assert t.TYPE_CHECKING or callable(resolution.async_registry_mirror_watermark)
