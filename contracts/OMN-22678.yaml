@@ -5,7 +5,8 @@ ticket_id: OMN-22678
 title: "The lane queue refuses a new name for work it already holds"
 summary: >-
   queue-load refuses a line whose ticket, change and brief are held by a line under another name that is waiting, leased
-  or running, or that ended done on the same head. Lines of other verbs and backfills that store lines are not changed.
+  or running, or that ended done on the same head; a name one letter apart from a running line is stored once the change
+  has a newer head. Lines of other verbs and backfills that store lines are not changed.
   Only AC5 is delivered, and only its lane queue half that this repository holds; the file its falsifier names lives in
   the plugin repository.
 delivers: [AC5]

@@ -10,12 +10,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
@@ -98,6 +101,47 @@ class Lab:
         )
         self.rows.write_text(json.dumps([row]), encoding="utf-8")
         return row
+
+    def end_rows(self, *cells: str) -> None:
+        """End rows of ``FIRST``, one a second; the read answers them newest first."""
+        start = datetime.now(UTC) + timedelta(seconds=2)
+        rows = [
+            f"{(start + timedelta(seconds=n)).strftime('%Y-%m-%dT%H:%M:%SZ')}"
+            f" | TERMINAL | lane={FIRST} | ticket={TICKET} | {said}"
+            for n, said in enumerate(cells)
+        ]
+        self.rows.write_text(json.dumps(rows[::-1]), encoding="utf-8")
+
+    def commit(self, when: datetime) -> str:
+        """The change's head becomes a commit of the scratch clone made at ``when``; its sha."""
+        clone = self.root / PR.partition("#")[0]
+        stamp = f"{int(when.timestamp())} +0000"
+        dates = {
+            "GIT_AUTHOR_DATE": stamp,
+            "GIT_COMMITTER_DATE": stamp,
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.invalid",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.invalid",
+        }
+
+        def git(*args: str) -> str:
+            done = subprocess.run(
+                ["git", "-C", str(clone), *args],
+                env=scrub_git_location_env(os.environ) | dates,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return done.stdout.strip()
+
+        if not clone.exists():
+            clone.mkdir()
+            git("init", "-q")
+        git("commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", stamp)
+        sha = git("rev-parse", "HEAD")
+        self.head(sha)
+        return sha
 
     def queue(self) -> HandlerFloorFillWorkQueue:
         return HandlerFloorFillWorkQueue(
@@ -223,6 +267,186 @@ def test_the_same_name_loads_again(
 ) -> None:
     assert lab.load(capsys, _line(FIRST)) == {}
     assert lab.load(capsys, _line(FIRST, read_at="2026-12-30T07:16:00Z")) == {}
+
+
+DONE_WITH_HEAD = f"outcome=done | pr={PR} | head={HEAD}"
+#: The row the runner writes after the lane's own one: the same end, no head.
+RUNNER_DONE = "closes-CLAIM=2026-12-30T07:17:08Z | outcome=done | host=h000"
+
+
+def _sent(lab: Lab, capsys: pytest.CaptureFixture[str], line: str = "") -> None:
+    assert lab.load(capsys, line or _line(FIRST)) == {}
+    lab.send(FIRST)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [(DONE_WITH_HEAD, RUNNER_DONE), (RUNNER_DONE, DONE_WITH_HEAD)],
+    ids=["head-on-the-older-row", "head-on-the-newer-row"],
+)
+def test_any_end_row_of_the_send_gives_the_head(
+    lab: Lab, capsys: pytest.CaptureFixture[str], rows: tuple[str, str]
+) -> None:
+    _sent(lab, capsys)
+    lab.end_rows(*rows)
+    assert "ended done" in lab.load(capsys, _copy())[COPY]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        (RUNNER_DONE,),
+        ("outcome=done | head=", RUNNER_DONE),
+        (DONE_WITH_HEAD, "outcome=partial"),
+    ],
+    ids=["no-row-names-a-head", "an-empty-head", "the-newest-outcome-is-not-done"],
+)
+def test_a_send_not_shown_done_on_this_head_is_loaded_again(
+    lab: Lab, capsys: pytest.CaptureFixture[str], rows: tuple[str, ...]
+) -> None:
+    _sent(lab, capsys)
+    lab.end_rows(*rows)
+    assert lab.load(capsys, _copy()) == {}
+
+
+def test_two_end_rows_with_two_heads_hold_either_head(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _sent(lab, capsys)
+    lab.end_rows(DONE_WITH_HEAD, f"outcome=done | head={NEW_HEAD}")
+    assert COPY in lab.load(capsys, _copy())
+
+
+def _later() -> datetime:
+    return datetime.now(UTC) + timedelta(minutes=5)
+
+
+@pytest.mark.parametrize("copy", [COPY, f"{FIRST}a"])
+def test_a_letter_copy_of_a_running_line_is_loaded_when_the_head_moved(
+    lab: Lab, capsys: pytest.CaptureFixture[str], copy: str
+) -> None:
+    _sent(lab, capsys)
+    lab.commit(_later())
+    assert lab.load(capsys, _copy(copy)) == {}
+
+
+def test_two_letter_names_of_one_order_are_loaded_when_the_head_moved(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert lab.load(capsys, _line(f"{FIRST}a")) == {}
+    lab.send(f"{FIRST}a")
+    lab.commit(_later())
+    assert lab.load(capsys, _copy()) == {}
+
+
+def test_a_letter_copy_of_a_running_line_on_the_same_head_is_refused(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab.commit(datetime.now(UTC) - timedelta(minutes=5))
+    _sent(lab, capsys)
+    assert "(running)" in lab.load(capsys, _copy())[COPY]
+
+
+@pytest.mark.parametrize(
+    "copy",
+    [
+        f"{FIRST}-r2",
+        f"{FIRST}bc",
+        f"{FIRST}0b",
+        "q-rd9691b-2250",
+        "q-second-reader",
+    ],
+    ids=["round", "two-letters", "five-digits", "letter-elsewhere", "another-name"],
+)
+def test_another_new_name_of_a_running_line_is_refused_when_the_head_moved(
+    lab: Lab, capsys: pytest.CaptureFixture[str], copy: str
+) -> None:
+    _sent(lab, capsys)
+    lab.commit(_later())
+    assert "(running)" in lab.load(capsys, _copy(copy))[copy]
+
+
+@pytest.mark.parametrize("state", ["waiting", "leased"])
+def test_a_letter_copy_of_a_line_not_yet_sent_is_refused_after_a_new_head(
+    lab: Lab, capsys: pytest.CaptureFixture[str], state: str
+) -> None:
+    assert lab.load(capsys, _line(FIRST)) == {}
+    if state == "leased":
+        assert lab.queue().lease(FIRST, "placer")
+    lab.commit(_later())
+    assert f"({state})" in lab.load(capsys, _copy())[COPY]
+
+
+@pytest.mark.parametrize("clone", ["absent", "without-the-head"])
+def test_a_head_the_clone_cannot_date_keeps_a_running_line_held(
+    lab: Lab, capsys: pytest.CaptureFixture[str], clone: str
+) -> None:
+    _sent(lab, capsys)
+    if clone == "without-the-head":
+        lab.commit(_later())
+    lab.head(NEW_HEAD)
+    assert "(running)" in lab.load(capsys, _copy())[COPY]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [subprocess.TimeoutExpired("git", 1), FileNotFoundError("git")],
+    ids=["too-slow", "no-git"],
+)
+def test_a_git_error_keeps_a_running_line_held(
+    lab: Lab,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    _sent(lab, capsys)
+    lab.commit(_later())
+    real = subprocess.run
+
+    def run(args: list[str], **kwargs: Any) -> Any:
+        if args[0] == "git" and "--format=%ct" in args:
+            raise error
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert "(running)" in lab.load(capsys, _copy())[COPY]
+
+
+@pytest.mark.parametrize(
+    ("second_task", "refused"),
+    [("Do part b.", False), ("Do part a.", True)],
+    ids=["two-parts", "one-part-twice"],
+)
+def test_parts_of_one_job_are_two_orders(
+    lab: Lab, capsys: pytest.CaptureFixture[str], second_task: str, refused: bool
+) -> None:
+    said = lab.load(
+        capsys,
+        _line(f"{FIRST}a", task="Do part a."),
+        _line(f"{FIRST}b", task=second_task),
+    )
+    assert (f"{FIRST}b" in said) is refused
+
+
+def test_a_done_line_with_no_change_holds_its_work_whatever_the_head(
+    lab: Lab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _sent(lab, capsys, _line(FIRST, pr="-"))
+    lab.end_rows("outcome=done")
+    assert "ended done" in lab.load(capsys, _copy(pr="-"))[COPY]
+
+
+@pytest.mark.parametrize("state", ["done", "running"])
+def test_an_unread_watcher_state_is_no_head(
+    lab: Lab, capsys: pytest.CaptureFixture[str], state: str
+) -> None:
+    """A done line is not shown done on the present head, so it loads; a running line stays held."""
+    _sent(lab, capsys)
+    lab.commit(_later())
+    lab.watcher.unlink()
+    if state == "done":
+        lab.end_rows(DONE_WITH_HEAD)
+    assert (COPY in lab.load(capsys, _copy())) is (state == "running")
 
 
 def test_the_handler_reads_the_queue_states_the_queue_writes() -> None:

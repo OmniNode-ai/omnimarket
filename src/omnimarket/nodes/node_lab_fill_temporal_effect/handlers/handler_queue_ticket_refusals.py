@@ -54,6 +54,8 @@ FILL_SETTINGS_RECORD = "node_lab_fill_effect"
 #: them and a handler may not import another handler module; a test holds these to that declaration.
 END_MARK = "Previous end of this lane"
 STATE_DONE, STATE_LEASED, STATE_REFUSED = "done", "leased", "refused"
+#: The one letter that follows a lane name's four digits: q-x-0100, q-x-0100a and q-x-0100b are one order's names.
+_NAME_LETTER = re.compile(r"(?<=-\d{4})[a-z](?=-|$)")
 #: The commit checks a load appends to a stored brief, which a line not yet loaded does not carry.
 _REPO_CHECKS = re.compile(
     rf"{re.escape(REPO_CHECKS_SENTENCE)}:\n```text\n.*?\n```", re.DOTALL
@@ -197,7 +199,7 @@ class HandlerQueueTicketRefusals:
                 ticket, pr, self._work(cells[5].replace("\\n", "\n"), names)
             ):
                 continue
-            if said := self._still_held(request, other, pr, row):
+            if said := self._still_held(request, other, pr, row, new=lane):
                 return (
                     f"HELD-WORK {lane}: this ticket and brief are held by line {other} {said}; fix: do not send it "
                     "under another name"
@@ -217,37 +219,51 @@ class HandlerQueueTicketRefusals:
         lane: str,
         pr: str,
         row: Mapping[str, Any],
+        *,
+        new: str,
     ) -> str:
-        """How line ``lane`` holds its work: waiting, leased, running, or ended done on the change's present head."""
+        """How line ``lane`` holds its work: waiting, leased, running, or ended done on the change's present head.
+        A running line lets ``new`` through when the two names are one letter apart and the head moved since it was
+        sent: a repeat of one order is the same change, head and task."""
         if row.get("state") != STATE_DONE:
             return "(leased)" if row.get("state") == STATE_LEASED else "(waiting)"
         placed = str(row.get("placed_at") or "")
         closed = (MERGED_REASON_PREFIX, ALREADY_MET_REASON_PREFIX)
         if not placed or str(row.get("reason", "")).startswith(closed):
             return ""
-        end = self._end_row(request, lane, datetime.fromisoformat(placed))
-        if not end:
+        rows = self._end_rows(request, lane, datetime.fromisoformat(placed))
+        if not rows:
             life = int(request.config["lane_rows"]["running_life_seconds"])
             now = request.now() if request.now else datetime.now(UTC)
             age = now - datetime.fromisoformat(placed)
             if age > timedelta(seconds=life):
                 return ""
+            if _NAME_LETTER.sub("", new) == _NAME_LETTER.sub(
+                "", lane
+            ) and self._moved_since(request, pr, placed):
+                return ""
             return f"(running): sent at {placed} and no end row of it was read"
-        said = dict(c.split("=", 1) for c in end.split(" | ") if "=" in c)
-        if said.get("outcome") != "done":
+        cells = [
+            dict(c.split("=", 1) for c in row_text.split(" | ") if "=" in c)
+            for row_text in rows
+        ]
+        if cells[-1].get("outcome") != "done":
             return ""
-        head, now_head = said.get("head", ""), self._head(request, pr)
-        if pr != "-" and not (head and now_head and now_head.startswith(head)):
-            return ""
-        return f"which ended done, end row: {' | '.join(end.split(' | ')[:3])}"
+        if pr != "-":
+            now_head = self._head(request, pr)
+            if not any(
+                cell.get("head") and now_head.startswith(cell["head"]) for cell in cells
+            ):
+                return ""
+        return f"which ended done, end row: {' | '.join(rows[-1].split(' | ')[:3])}"
 
-    def _end_row(
+    def _end_rows(
         self,
         request: ModelQueueTicketRefusalsRequest,
         lane: str,
         since: datetime,
-    ) -> str:
-        """The newest TERMINAL row of ``lane`` written since it was sent, empty when none was read."""
+    ) -> list[str]:
+        """All TERMINAL rows of ``lane`` written since it was sent, oldest first, empty when none was read."""
         config = request.config["lane_rows"]
         command_env = str(config["command_env"])
         declared = str(
@@ -255,7 +271,7 @@ class HandlerQueueTicketRefusals:
         )
         command = shlex.split(request.env.get(command_env) or declared)
         if not command:
-            return ""
+            return []
         query = {
             "query": "rows",
             "kinds": ["TERMINAL"],
@@ -274,8 +290,8 @@ class HandlerQueueTicketRefusals:
             )
             answer = json.loads(done.stdout)
             if done.returncode != 0 or answer["status"] != "ok":
-                return ""
-            return max((str(line) for line in answer["lines"]), default="")
+                return []
+            return sorted(str(line) for line in answer["lines"])
         except (
             OSError,
             subprocess.TimeoutExpired,
@@ -283,7 +299,37 @@ class HandlerQueueTicketRefusals:
             LookupError,
             TypeError,
         ):
-            return ""
+            return []
+
+    def _moved_since(
+        self, request: ModelQueueTicketRefusalsRequest, pr: str, placed: str
+    ) -> bool:
+        """Whether the change's present head was committed after ``placed``, so it was not the head then; False when
+        the clone cannot say."""
+        head = self._head(request, pr)
+        try:
+            done = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(
+                        Path(str(request.config["pr_state"]["clone_root"]))
+                        / pr.partition("#")[0]
+                    ),
+                    "show",
+                    "-s",
+                    "--format=%ct",
+                    "--end-of-options",
+                    f"{head}^{{commit}}",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=int(request.config["pr_state"]["git_timeout_seconds"]),
+                check=False,
+            )
+            return int(done.stdout) > datetime.fromisoformat(placed).timestamp()
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return False
 
     def _head(self, request: ModelQueueTicketRefusalsRequest, pr: str) -> str:
         """The change's head as the PR watcher's state holds it, empty when it holds none."""
