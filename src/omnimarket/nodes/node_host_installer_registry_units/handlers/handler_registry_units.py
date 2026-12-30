@@ -1719,6 +1719,18 @@ class HandlerRegistryUnits:
             f"OnCalendar={self.calendar_expression(label, interval)}\nPersistent=true"
         )
 
+    @staticmethod
+    def random_delay_lines(label: str, schedule: dict[str, Any]) -> str:
+        """The start offset of a timer that declares ``random_delay_seconds``: random per host, the same at every start."""
+        delay = schedule.get("random_delay_seconds")
+        if delay is None:
+            return ""
+        if type(delay) is not int or not 0 < delay < int(schedule["start_interval"]):
+            raise ValueError(
+                f"{label} random_delay_seconds {delay!r} is not a whole number of seconds inside its interval"
+            )
+        return f"\nRandomizedDelaySec={delay}\nFixedRandomDelay=true"
+
     def render_systemd(
         self,
         request: ModelRegistryUnitsRequest,
@@ -1778,9 +1790,12 @@ class HandlerRegistryUnits:
         )
         timer = timer.replace(
             "__RUN_AT_LOAD__",
-            "OnActiveSec=1s"
-            if unit["schedule"]["run_at_load"]
-            else self.calendar_lines(str(unit["label"]), interval),
+            (
+                "OnActiveSec=1s"
+                if unit["schedule"]["run_at_load"]
+                else self.calendar_lines(str(unit["label"]), interval)
+            )
+            + self.random_delay_lines(str(unit["label"]), unit["schedule"]),
         )
         left = re.search(r"__[A-Z_]+__", service + timer)
         if (

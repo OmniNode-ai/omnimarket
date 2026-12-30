@@ -106,3 +106,48 @@ def test_registry_units_contract_renders_the_pinned_service_and_timer(
     assert refused.status == "failure"
     assert "not the expected revision" in refused.stderr
     assert not refused.rendered
+
+
+def test_the_uv_cache_timer_starts_at_a_fixed_random_offset_of_its_host(
+    tmp_path: Path,
+) -> None:
+    """OMN-28167, AC149: every lab host keeps the same calendar slots, so without an offset they walk in the same minute.
+
+    ``FixedRandomDelay`` makes systemd derive the offset from the machine id, the user and the unit name, so each host has
+    its own and keeps it across reloads.
+    """
+    unit = load_units()[UNIT]
+    branch = tmp_path / "branch"
+    revision = make_checkout(branch, entry=unit["entry_file"])
+    result = HandlerRegistryUnits(Recorder()).handle(
+        request(
+            tmp_path,
+            unit=UNIT,
+            mode="dry-run",
+            project_path=str(branch),
+            expected_revision=revision,
+        )
+    )
+
+    assert result.status == "success", result.stderr
+    lines = result.rendered.splitlines()
+    calendar = lines.index("OnCalendar=*-*-* 00/6:00:00")
+    assert lines[calendar + 1 : calendar + 4] == [
+        "Persistent=true",
+        "RandomizedDelaySec=3600",
+        "FixedRandomDelay=true",
+    ]
+
+
+def test_a_timer_with_no_declared_offset_is_rendered_as_before() -> None:
+    assert HandlerRegistryUnits.random_delay_lines("u", {"start_interval": 60}) == ""
+
+
+@pytest.mark.parametrize("value", [0, -1, 21600, 90000, "3600", True, 1.5])
+def test_an_offset_that_is_not_a_delay_inside_the_interval_is_refused(
+    value: object,
+) -> None:
+    with pytest.raises(ValueError, match="random_delay_seconds"):
+        HandlerRegistryUnits.random_delay_lines(
+            "u", {"start_interval": 21600, "random_delay_seconds": value}
+        )

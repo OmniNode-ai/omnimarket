@@ -81,6 +81,39 @@ async def test_the_first_set_creates_the_record_with_the_hosts() -> None:
     )
 
 
+def measured_hosts(threads: int) -> list[JsonValue]:
+    return [
+        {
+            "name": "example-host",
+            "docker_timeout_seconds": 5,
+            "docker_mount_guard": False,
+            "uv_caches": [
+                {
+                    "path": "/example/cache/uv",
+                    "uv_binary": "uv",
+                    "min_gib": 20,
+                    "timeout_seconds": 60,
+                    "size_walk_threads": threads,
+                }
+            ],
+        }
+    ]
+
+
+async def test_a_size_walk_thread_number_is_written_on_a_uv_cache_row() -> None:
+    handler, bus, _ = build(live={})
+    result = await handler.handle(req(KEY, measured_hosts(4)))
+    row = json.loads(bus.on(result.loaded_topic)[-1][1])
+    assert row["document"]["hosts"][0]["uv_caches"][0]["size_walk_threads"] == 4
+
+
+async def test_a_size_walk_thread_number_of_zero_is_refused() -> None:
+    handler, bus, _ = build(live={})
+    with pytest.raises(SettingValueInvalidError):
+        await handler.handle(req(KEY, measured_hosts(0)))
+    assert bus.published == []
+
+
 async def test_an_empty_hosts_list_is_refused_and_nothing_is_published() -> None:
     handler, bus, _ = build(live={})
     with pytest.raises(SettingValueInvalidError):
