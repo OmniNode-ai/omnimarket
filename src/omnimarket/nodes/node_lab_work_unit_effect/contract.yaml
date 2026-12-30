@@ -71,6 +71,12 @@ handler_routing:
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_unit_wait_effect"
       input_model: "omnimarket.models.model_lab_unit_wait_setting.ModelLabUnitPlaceRequest"
       output_model: "omnimarket.models.model_lab_unit_wait_setting.ModelLabUnitPlaceOutcome"
+    - operation: "admit_lab_work_unit"
+      handler:
+        name: "HandlerLabPlaceAdmissionEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_place_admission_effect"
+      input_model: "omnimarket.models.model_lab_place_arrival.ModelLabPlaceArrivalRequest"
+      output_model: "omnimarket.models.model_lab_place_arrival.ModelLabPlaceArrivalResult"
     - operation: "advertise_host_capacity"
       handler:
         name: "HandlerHostCapacityAdvertiseEffect"

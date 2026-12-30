@@ -11,6 +11,7 @@ from omnimarket.models.model_lab_unit_wait import (
     EnumLabUnitWaitExit,
     EnumLabUnitWaitStep,
 )
+from omnimarket.models.model_lab_work_unit import ModelLabWorkUnitReceipt
 
 
 class ModelLabUnitWaitSetting(BaseModel):
@@ -32,13 +33,15 @@ class ModelLabUnitPlaceRequest(BaseModel):
 
 
 class ModelLabUnitPlaceOutcome(BaseModel):
-    """The last placement and the rule's words on it. Only ``send`` sends the unit."""
+    """The last placement, the rule's words on it and, after a ``send``, the unit's answer."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     placement: ModelPlacement
     step: EnumLabUnitWaitStep
     exit_word: EnumLabUnitWaitExit
+    #: The answer of the sent unit, None when nothing was sent.
+    receipt: ModelLabWorkUnitReceipt | None = None
 
 
 __all__ = [

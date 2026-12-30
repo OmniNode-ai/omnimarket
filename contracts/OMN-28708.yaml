@@ -5,9 +5,10 @@ ticket_id: OMN-28708
 title: "A test asked for in a full lab waits for its place, up to a stored longest time, and is sent once"
 summary: >-
   `onex lab-work run --wait-seconds N` waits, up to the stored ceiling, for the first place a newer advertisement offers
-  after a full-pool refusal, and sends one unit. The checks, written before the build, drive the command through its real
-  entry with the real placement, scripted capacity advertisements and a clock the test moves. No second worker has checked
-  the criteria.
+  after a full-pool refusal, and sends one unit. A host that is asked to start a unit at once and has no free place says
+  so at arrival, and only that typed answer makes the caller ask for the next place, under the first deadline. The checks
+  drive the command through its real entry with the real placement, and a real pool host over the in-memory bus. No second
+  worker has checked the criteria as they are worded now.
 delivers: [AC1, AC2]
 context:
   ac_binding_provenance:
@@ -45,7 +46,7 @@ requirements:
       - id: AC1
         statement: "AC1: a caller that asks for waiting gets the first place an allowed host offers after a full-lab refusal, with exactly one unit sent, and ends with 75 and the time waited when the stored ceiling is over; an unread or absent ceiling means no waiting"
       - id: AC2
-        statement: "AC2: every other refusal, a dry run and every caller that does not ask for waiting behave as before, and nothing is sent a second time whatever the first answer was"
+        statement: "AC2: every other refusal, a dry run and every caller that does not ask for waiting behave as before, and nothing is sent a second time unless the host's typed answer says that the unit was not started because its place was taken"
 evidence_requirements:
   - kind: tests
     description: Run the waiting checks.
@@ -105,4 +106,23 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py -q --no-cov -n 0 -p no:randomly -k "without_a_stored_ceiling or beside_unknown_keys or without_a_document"
+        cwd: .
+  - id: dod-omn28708-nothing-sent-twice
+    description: >-
+      Nothing is sent a second time unless the host's typed answer says the unit was not started because its place was
+      taken; every other answer, a caller that does not wait and a host without the capability behave as before.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    supersedes_ac_binding:
+      - item: dod-omn28708-changes-nothing-else
+        label: AC2
+        reason_kind: superseded_by
+        superseded_by: dod-omn28708-nothing-sent-twice
+        reason: AC2 was reworded on the ticket; the old binding was accepted against the old words.
+        retired_by: lane=q-rsd-placetaken-0245r2
+        retired_at: "2026-12-30T03:41:55Z"
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_caller_waiting_omn28708.py tests/unit/lab_work/test_place_taken_omn28708.py tests/unit/lab_work/test_place_rules_omn28708.py -q --no-cov -n 0 -p no:randomly -k lab_unit_wait_changes_nothing_else
         cwd: .

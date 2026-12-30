@@ -22,7 +22,6 @@ import logging
 import os
 import signal
 import sys
-import uuid
 from functools import partial
 from pathlib import Path
 from typing import cast
@@ -39,12 +38,8 @@ from omnimarket.lab_work.bus import (
     LabWorkCaller,
     LabWorkHost,
 )
-from omnimarket.models.model_lab_unit_wait import EnumLabUnitWaitStep
 from omnimarket.models.model_lab_unit_wait_setting import ModelLabUnitPlaceRequest
-from omnimarket.nodes.node_lab_placement_compute.handlers import newest_per_host
-from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_unit_wait import (
-    HandlerNodeLabUnitWait,
-)
+from omnimarket.nodes.node_lab_placement_compute import handlers as rules
 from omnimarket.nodes.node_lab_placement_compute.runtime_lab_judge import judge_command
 from omnimarket.nodes.node_lab_work_unit_effect import (
     DEFAULT_ALLOWED_EXECUTABLES,
@@ -257,7 +252,7 @@ def hosts_command(
                 )
             finally:
                 await caller.stop()
-        heard = newest_per_host(ads)
+        heard = rules.newest_per_host(ads)
         newest = [ad for ad in heard if ad.host_name not in avoid_hosts]
         for ad in heard:
             if ad.host_name in avoid_hosts:
@@ -362,31 +357,35 @@ def run_command(
                     repo=repo,
                     kind=kind,
                 )
-                waiter.serving(caller, HandlerNodeLabUnitWait().handle, err, place)
+                waiter.serving(
+                    caller,
+                    rules.HandlerNodeLabUnitWait().handle,
+                    err,
+                    place,
+                    unit=partial(
+                        ModelLabWorkUnitRequest,
+                        repo=repo,
+                        commit_sha=sha,
+                        argv=words,
+                        kind=cast(WorkKind, kind),
+                        timeout_seconds=timeout_seconds,
+                        lane=lane,
+                        need_tools=list(need_tools),
+                    ),
+                    token=rules.HandlerNodeLabStartNowToken().handle,
+                    again=rules.HandlerNodeLabUnitAskAgain().handle,
+                )
                 asked = {"wait_asked": wait_seconds, "dry_run": dry_run}
                 outcome = await waiter.handle(
                     ModelLabUnitPlaceRequest(need_tools=need_tools, **asked)
                 )
-                if outcome.step is not EnumLabUnitWaitStep.SEND:
+                if outcome.receipt is None:
                     return unsent_exit(
                         outcome, err, EXIT_NO_HOST, EXIT_NO_ADVERTISEMENT
                     )
-                request = ModelLabWorkUnitRequest(
-                    work_unit_id=f"lw-{uuid.uuid4().hex[:16]}",
-                    target_host=outcome.placement.host_name,
-                    repo=repo,
-                    commit_sha=sha,
-                    argv=words,
-                    kind=cast(WorkKind, kind),
-                    timeout_seconds=timeout_seconds,
-                    lane=lane,
-                    need_tools=list(need_tools),
-                )
-                err(f"lab-work: sent {request.work_unit_id} to {request.target_host}")
-                receipt = await caller.dispatch(request)
             finally:
                 await caller.stop()
-        return report_receipt(receipt, click.echo, err, EXIT_NOT_RUN)
+        return report_receipt(outcome.receipt, click.echo, err, EXIT_NOT_RUN)
 
     try:
         code = asyncio.run(main())
