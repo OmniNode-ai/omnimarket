@@ -125,6 +125,12 @@ in_process_handlers:
     handler:
       module: "omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_numbers_grounded"
       class: "HandlerNumbersGrounded"
+  # Built in process by container/container_stated_limit.py. The gate calls it for
+  # the checks within_sentence_limit and within_word_limit. It subscribes to nothing.
+  stated_limit:
+    handler:
+      module: "omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_stated_limit"
+      class: "HandlerStatedLimit"
 error_handling:
   retry_policy:
     max_retries: 0
