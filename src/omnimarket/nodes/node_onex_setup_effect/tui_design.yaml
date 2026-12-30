@@ -711,6 +711,10 @@ words:
   secret_captured_login_refused: "The onex CLI could not sign in to the secret store. Check the writer settings in ~/.onex/config.yaml, then try again."
   secret_captured_write_failed: "The onex CLI could not save the value to the secret store. Run onex doctor to see why, then try again."
   model_key_plan_barred: "Nothing was stored. {reason}"
+  model_key_plans_refused: "every {provider} plan refused that key. Check that you copied the whole key from the provider's key page. Nothing was stored."
+  model_key_plan_unclear: "more than one {provider} plan accepts that key, and they are metered differently, so this command will not choose for you. Run it again with --plan {plans}. Nothing was stored."
+  model_key_plan_unknown: "could not tell which {provider} plan that key belongs to (a plan could not be reached, or answered with a throttle). Run the command again with --plan {plans}. Nothing was stored."
+  model_no_credit: "{provider} accepted your key, but this account has no credit. Add credit with {provider} before you use the key."
   model_key_pending_unreadable: "The onex CLI could not read the Credentials-page updates saved in {file}. Nothing was applied or dropped. Inspect the file, and remove it only if the page already shows what it should."
   model_key_pending_not_applied: "The onex CLI could not apply the Credentials-page updates waiting in {file}. They are kept. Run onex secret list again once the store is readable."
   model_key_page_not_updated_saved: "{ref} is {done}, but the onex CLI could not update the Credentials page. The update is saved in {file}; run onex secret list to apply it."
@@ -1012,7 +1016,8 @@ words:
   config_hidden: "•••••••• hidden"
   # Where a key is kept and where it goes (OMN-26620 AC62).
   config_stored: "Stored"
-  config_stored_here: "this computer only"
+  # Not "only": a key may be in the cloud too (OMN-27629 AC16).
+  config_stored_here: "this computer"
   config_stored_team: "in your team's secret store"
   config_sent_to: "Sent to"
   config_address: "Address"
@@ -1195,6 +1200,22 @@ words:
   cloud_not_set_up: "{where} needs a cloud key: choose Set up cloud in /settings and paste one."
   cloud_off_signed_out: "You are not signed in to {where}, so tasks run on this computer: type /login to use cloud again."
   cloud_key_rejected: "{where} did not accept your cloud key: choose Set up cloud in /settings and paste a new one."
+  # OMN-27629 AC16: a provider key that passed its test, for cloud tasks too (YES BOX-27629).
+  in_cloud_question: "Also use this key in the cloud?"
+  in_cloud_about: "Tasks you send to OmniNode Cloud can then use your {provider} models."
+  # The cloud keeps one provider per team, and one key of it (YES BOX2-27629, Amendment 18).
+  in_cloud_team: "This becomes the provider for your team's cloud tasks. If your team already has a key for {provider} in the cloud, this one replaces it for everyone."
+  in_cloud_not_now: Not now
+  in_cloud_yes: "Yes, use it in the cloud too"
+  in_cloud_sending: "Saving your {provider} key in the cloud..."
+  in_cloud_done: "Your {provider} key now works in the cloud too."
+  in_cloud_sign_in: "Sign in with /login to use this key in the cloud too."
+  in_cloud_refused: "The cloud did not take your {provider} key: {reason}. It still works on this computer."
+  # The answer was lost after the key went out: nobody here knows if it is stored (Amendment 18).
+  in_cloud_lost: "The cloud did not answer, so your {provider} key may or may not be saved there. Look at Provider API Keys on the web. The key works on this computer."
+  in_cloud_no_answer: "it did not answer"
+  in_cloud_problem: "it had a problem"
+  in_cloud_key_rejected: "{where} refused your cloud key"
   settings_cloud_button: Set up cloud
   cloud_setup_title: Set up cloud
   cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from your OmniNode dashboard. onex checks it with the cloud and keeps it safe on this computer."
@@ -1213,6 +1234,12 @@ words:
   went_to_two: "sent to {provider} and {other}"
   went_to_more: "sent to {provider} and {count} more"
   went_to_cloud: "sent to OmniNode Cloud{where}"
+  # The same on the one line of a small window, where the words above leave no room for the
+  # tokens (OMN-26620 AC251).
+  line_to: "to {provider}"
+  line_to_two: "to {provider}, {other}"
+  line_to_more: "to {provider}, {count} more"
+  line_to_cloud: "to Cloud{where}"
   cloud_failed: "The cloud task did not finish (run {run}). Send it again in a moment."
   cloud_no_provider_key: "Your team has no model provider key on {where} yet, so the cloud has no model to run this task. Add one in the OmniNode app under Provider keys, then send the task again."
   cloud_provider_key_rejected: "The model provider refused your team's provider key on {where}. Add a new one in the OmniNode app under Provider keys, then send the task again."
@@ -1654,7 +1681,8 @@ words:
   card_no_prices: "{count} · prices not listed on models.dev"
   card_unknown: "Its models are read once your key is in."
   card_newest: "Newest  {models}"
-  card_host: "Your key is sent only to {host}."
+  # OMN-27629 AC16: a yes to the offer sends the key to the cloud too.
+  card_host: "Your key is sent to {host}, and to the cloud only if you say yes."
   card_local: "Any server that speaks the OpenAI API, on this computer, your network or your tailnet. Nothing is sent anywhere else."
   # OMN-27629 AC16 (screen 2, approved 2026-12-16): greyed under the Address box. Placeholders only:
   # this is a public repository, so another machine is never named.
@@ -1841,7 +1869,7 @@ words:
   privacy_cloud: "OmniNode Cloud{where}"
   privacy_and: "{some} and {last}"
   privacy_files: "Files  Only those you name with @, and what a model reads in this project. Never .env files or SSH keys"
-  privacy_keys_kept: "Keys  Stay here, readable only by you. Each goes only to its own provider"
+  privacy_keys_kept: "Keys  Stay here, readable only by you. Each goes only to its own provider, and to the cloud if you say yes"
   privacy_history: "History  Stays here, in {folders}, readable only by you."
   privacy_history_chosen: "Each task's events are also kept in {folder}."
   privacy_history_events: "Each task's events also go to your message server {server}."
@@ -2057,6 +2085,7 @@ words:
   run_saved: "saved {saved}"
   # A finished task in a small window is one line (AC199).
   line_saved: "saved {saved}"
+  line_cost_unmeasured: "cost ?"
   run_saved_unmeasured: "savings not measured"
   run_id: "run {run}"
   # Copying (OMN-26620 AC219): the bottom line after a task, and what is said then.

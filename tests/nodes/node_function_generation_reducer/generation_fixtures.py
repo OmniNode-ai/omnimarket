@@ -439,7 +439,11 @@ def run_tests(run: ModelTestRunRequest) -> ModelTestRunCompleted:
             case = getattr(cases, f"test_{check_id}")
             try:
                 if case.__code__.co_argcount:
-                    case(lambda _name, value, said=said: said.append(value))
+                    case(
+                        lambda _name, value, said=said: (
+                            said.append(value) if _name != "observation" else None
+                        )
+                    )
                 else:
                     case()
             except Exception as exc:

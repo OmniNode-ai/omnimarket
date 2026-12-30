@@ -50,6 +50,8 @@ class ModelMatchedEntry(BaseModel):
     runs_by: str = Field(..., min_length=1)
     reason: str = Field(..., min_length=1)
     substitute_how: str = Field(..., min_length=1)
+    host_classes: tuple[str, ...] = ()
+    focused_tests: bool = False
 
 
 class ModelFoundProof(BaseModel):
@@ -94,4 +96,5 @@ class ModelChangedPathLiveResult(BaseModel):
     unmatched_nodes: tuple[str, ...] = ()
     evidence: str = Field(..., min_length=1)
     notes: tuple[str, ...] = ()
+    owed_after_deploy: tuple[str, ...] = ()
     use: ModelNotApplicableUse | None = None

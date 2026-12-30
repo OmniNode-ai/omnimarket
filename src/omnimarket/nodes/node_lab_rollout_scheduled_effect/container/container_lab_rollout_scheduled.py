@@ -37,11 +37,21 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_failed_
     OWNER_CONDITION,
     HandlerFailedRollAlarm,
 )
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_roll_gate import (
+    HandlerLabRollGate,
+    scheduled_roll,
+)
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled import (
     HandlerLabRolloutScheduled,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_record_proven_build import (
     HandlerRecordProvenBuild,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_record_writer_move import (
+    HandlerRecordWriterMove,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_schema_backup_gate import (
+    HandlerSchemaBackupGate,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelLabRolloutSettings,
@@ -57,7 +67,7 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_r
 )
 
 
-def _contract() -> dict[str, object]:
+def _contract() -> dict[str, Any]:
     loaded = yaml.safe_load(
         resources.files("omnimarket.nodes.node_lab_rollout_scheduled_effect")
         .joinpath("contract.yaml")
@@ -70,25 +80,24 @@ def _contract() -> dict[str, object]:
 def load_lab_rollout_keys() -> dict[str, str]:
     """The settings-store key name of every logical value, as the node contract declares them."""
     block = _contract()["settings_store"]
-    assert isinstance(block, dict)
     return {str(name): str(key) for name, key in block.items()}
+
+
+def _config_block(name: str) -> dict[str, Any]:
+    """One mapping of the contract's ``config``."""
+    block: dict[str, Any] = _contract()["config"][name]
+    return block
 
 
 def load_lab_alarm_channel_settings() -> tuple[str, int]:
     """The contract's ``config.lab_rollout_alarm`` block: the alert library under the registry root and the send bound."""
-    config = _contract()["config"]
-    assert isinstance(config, dict)
-    block = config["lab_rollout_alarm"]
-    assert isinstance(block, dict)
+    block = _config_block("lab_rollout_alarm")
     return str(block["alert_channel_library"]), int(block["send_timeout_seconds"])
 
 
 def load_lab_alarm_owner_bounds() -> tuple[float, float]:
     """The contract's ``config.lab_rollout_alarm`` owner bounds: required after, redispatch after (hours)."""
-    config = _contract()["config"]
-    assert isinstance(config, dict)
-    block = config["lab_rollout_alarm"]
-    assert isinstance(block, dict)
+    block = _config_block("lab_rollout_alarm")
     return (
         float(block["owner_required_after_hours"]),
         float(block["redispatch_after_hours"]),
@@ -97,11 +106,7 @@ def load_lab_alarm_owner_bounds() -> tuple[float, float]:
 
 def load_lab_branch_deploy_settings() -> dict[str, Any]:
     """The contract's ``config.lab_branch_deploy`` block: the branch build recipe, the hold and its bounds."""
-    config = _contract()["config"]
-    assert isinstance(config, dict)
-    block = config["lab_branch_deploy"]
-    assert isinstance(block, dict)
-    return {str(key): value for key, value in block.items()}
+    return _config_block("lab_branch_deploy")
 
 
 def create_record_proven_handler(
@@ -145,6 +150,8 @@ def create_handler(
     alarm_gate_file: Path | None = None,
     alarm_owner_row: Callable[[str, uuid.UUID], tuple[bool, str]] | None = None,
     wait: ProtocolRollWait | None = None,
+    backup_alarm: ProtocolPinAlarmHold | None = None,
+    records: Path | None = None,
 ) -> HandlerLabRolloutScheduled:
     """The handler with all five ports and its settings read from the store.
 
@@ -154,13 +161,25 @@ def create_handler(
     keys = load_lab_rollout_keys()
     ctx = LabRolloutContext(reader, keys, runner)
     tags = ImageTagReader(ctx)
-    workloads = WorkloadReader(ctx)
-    config = _contract()["config"]
-    assert isinstance(config, dict)
-    factory = config["lab_factory_image"]
-    assert isinstance(factory, dict)
-    lag = config["lab_merged_lag"]
-    assert isinstance(lag, dict)
+    # A state directory for the records makes this the scheduled roll: member holds, the gate and the record writer.
+    scheduled = None
+    if records is not None:
+        declared = _config_block("lab_roll_gate")
+        scheduled = scheduled_roll(
+            reader=reader,
+            keys=keys,
+            runner=runner,
+            tags=tags,
+            records=records,
+            declared=declared,
+            gate=HandlerLabRollGate,
+            writer=lambda holds: HandlerRecordWriterMove(
+                ctx=ctx, tags=tags, declared=declared, holds=holds
+            ),
+        )
+    workloads = WorkloadReader(ctx) if scheduled is None else scheduled.workloads
+    factory = _config_block("lab_factory_image")
+    lag = _config_block("lab_merged_lag")
     history = (
         None
         if registry_root is None
@@ -195,7 +214,9 @@ def create_handler(
     ports = LabRolloutPorts(
         registry=tags,
         workloads=workloads,
-        applier=DeclaredApplier(ctx, tags, workloads),
+        applier=DeclaredApplier(ctx, tags, workloads)
+        if scheduled is None
+        else scheduled.applier,
         check=DeclaredCheck(ctx),
         status=status,
         hold=hold,
@@ -216,9 +237,12 @@ def create_handler(
         runtime_lag_alarm=runtime_lag_alarm,
         alarm=alarm,
         wait=wait,
+        backup_gate=HandlerSchemaBackupGate(ctx=ctx, registry_root=registry_root),
+        backup_alarm=backup_alarm,
+        scheduled=scheduled,
     )
     namespace = reader.read(keys["namespace"])
-    defaults = dict(config["lab_rollout"])
+    defaults = dict(_config_block("lab_rollout"))
     # The settings store overrides the contract's watched namespaces and maximum age.
     watched = ctx.optional("pin_namespaces")
     if watched:

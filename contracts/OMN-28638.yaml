@@ -1,0 +1,134 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28638
+title: "The lab proof is read together with its author"
+summary: >-
+  One function in the landing proof gate's handler answers, for one full head, whether the newest eligible lab line
+  that names it records a pass, reading each text together with its author. The landing proof gate answers through it, and the auto-merge workflow hands it
+  the author, the fork state and each comment's author, then arms only the head that was proved. The integrated
+  reading over recorded pull requests stays open.
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28638-function:
+      - label: AC1
+        criterion_hash: "70483d5432763e6af0edcbdd894a28c97c440d540716c120da5c44470ff2304b"
+        proposed_by: "lane=q-rsd-proofauthor-1535"
+        accepted_by: "lane=q-proofreader-1700"
+        accepted_at: "2026-12-27T18:59:12Z"
+    dod-omn28638-workflow-hands-authors:
+      - label: AC2
+        criterion_hash: "8b37ff3c794431071bb50a2b76f72f7ace5fb31008bbfda826107c2a986b1b99"
+        proposed_by: "lane=q-rsd-proofauthor-1535"
+        accepted_by: "lane=q-proofreader-1700"
+        accepted_at: "2026-12-27T18:59:12Z"
+    dod-omn28638-patch-way:
+      - label: AC3
+        criterion_hash: "cef95e683bc1aec7627d39c7e7d8894e627dcf7deec2301a14f20340911bb9c1"
+        proposed_by: "lane=q-rsd-proofauthor-1535"
+        accepted_by: "lane=q-rsd-proofreader2-2210"
+        accepted_at: "2026-12-27T23:05:25Z"
+    dod-omn28638-newest-result:
+      - label: AC3
+        criterion_hash: "cef95e683bc1aec7627d39c7e7d8894e627dcf7deec2301a14f20340911bb9c1"
+        proposed_by: "lane=q-rsd-proofverdict-1930"
+        accepted_by: "lane=q-rsd-proofreader2-2210"
+        accepted_at: "2026-12-27T23:05:25Z"
+requirements:
+  - id: req-omn28638-proof-with-author
+    statement: The lab proof of a pull request is read together with its author.
+    acceptance:
+      - id: AC1
+        statement: "AC1: one function answers for one full head whether the newest eligible lab line naming it records a pass"
+      - id: AC2
+        statement: "AC2: the auto-merge workflow hands author, fork state and comment authors to the proof gate, which answers through that function"
+      - id: AC3
+        statement: "AC3: the way by an equal patch stays for other commits and is never taken for a name of the present head"
+evidence_requirements:
+  - kind: tests
+    description: Run the function's tests and the workflow's gate tests.
+    command: uv run --frozen pytest tests/unit/models/test_lab_line_proof.py tests/ci/test_auto_merge_proof_gate.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28638-function
+    description: The function answers per head from eligible lab lines, the newest deciding.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/models/test_lab_line_proof.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn28638-newest-line-decides
+    description: >-
+      The newest eligible lab line that names the head decides, and only a recorded pass on it passes: a later line
+      with other words, or none, gives no pass. It supersedes the earlier claim on AC1, whose acceptance was made at
+      an earlier head; no second worker has checked AC1 at this one.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/models/test_lab_line_proof.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+    supersedes_ac_binding:
+      - item: dod-omn28638-function
+        label: AC1
+        reason_kind: superseded_by
+        superseded_by: dod-omn28638-newest-line-decides
+        reason: >-
+          The rule of the function changed after the acceptance: the newest line naming the head now decides whatever
+          its words are, so that acceptance does not cover this head.
+        retired_by: q-rsd-proofstrict-2325
+        retired_at: "2026-12-27T23:39:22Z"
+  - id: dod-omn28638-workflow-hands-authors
+    description: The workflow's own step hands the authors over and input without them is unread.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_auto_merge_proof_gate.py -q --no-cov -n 0 -p no:randomly -k author
+        cwd: .
+  - id: dod-omn28638-patch-way
+    description: The way by an equal patch is not taken for a name of the present head.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_auto_merge_proof_gate.py -q --no-cov -n 0 -p no:randomly -k present_head_is_not_a_patch_twin
+        cwd: .
+  - id: dod-omn28638-newest-result
+    description: The equal-patch way takes neither the present head nor a failed line at another commit.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_auto_merge_proof_gate.py -q --no-cov -n 0 -p no:randomly -k "failed_line_one or present_head_is_not_a_patch_twin"
+        cwd: .
+  - id: dod-omn28638-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      function the gate answers through.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_landing_proof_gate_compute/handlers/handler_landing_proof_gate.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'def read_lab_proof(' > /dev/null"
+        cwd: .
+  - id: dod-omn28638-integration-proof
+    description: Run the gate and function tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28638 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_auto_merge_proof_gate.py tests/unit/models/test_lab_line_proof.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

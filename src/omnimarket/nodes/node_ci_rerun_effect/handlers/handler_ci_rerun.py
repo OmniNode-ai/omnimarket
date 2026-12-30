@@ -325,7 +325,8 @@ def whole_run_rerun_refusal(run: dict[str, object], jobs: object) -> str | None:
     """Why a whole-run re-run is refused, or None when it is allowed (OMN-27739).
 
     Allowed only for a completed run that failed, or that is completed while a
-    job of its latest attempt still reads unfinished (a ghost).
+    job of its current attempt still reads unfinished (a ghost). Only the first
+    page of the run's jobs is read.
     """
     if run.get("status") != "completed":
         return f"run is not completed (status={run.get('status')!r}); not re-run"
@@ -334,15 +335,22 @@ def whole_run_rerun_refusal(run: dict[str, object], jobs: object) -> str | None:
     job_rows = (
         [j for j in jobs if isinstance(j, dict)] if isinstance(jobs, list) else []
     )
-    attempts = [
-        attempt for j in job_rows if isinstance(attempt := j.get("run_attempt"), int)
-    ]
-    latest = max(attempts) if attempts else None
-    if any(
-        j.get("status") in _UNFINISHED_JOB_STATUSES
-        and (latest is None or j.get("run_attempt", latest) == latest)
-        for j in job_rows
-    ):
+    # The first page of filter=all can contain only earlier attempts.
+    # Never promote its highest job attempt to the current run attempt.
+    current = run.get("run_attempt")
+    if "run_attempt" in run or any("run_attempt" in job for job in job_rows):
+        if type(current) is not int or current < 1:
+            return "cannot identify the current run attempt; not re-run"
+        if any(
+            type(n := job.get("run_attempt")) is int and n > current for job in job_rows
+        ):
+            return "jobs are newer than the run observation; not re-run"
+        job_rows = [
+            job
+            for job in job_rows
+            if type(job.get("run_attempt")) is int and job["run_attempt"] == current
+        ]
+    if any(job.get("status") in _UNFINISHED_JOB_STATUSES for job in job_rows):
         return None
     return (
         "run is completed and neither failed nor holds a ghost job "

@@ -20,6 +20,9 @@ from omnimarket.handlers.routing.gateway_tenant_key_client import (
     GatewayKeyRegistrationError,
     register_through_gateway,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_key_answer import (
+    HandlerSetupKeyAnswer,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -43,6 +46,7 @@ def test_register_401_names_the_origin_and_where_the_key_is_valid() -> None:
             name="openrouter",
             models=None,
             http_client=client,
+            read_answer=HandlerSetupKeyAnswer().handle,
         )
     message = str(excinfo.value)
     assert _ORIGIN in message

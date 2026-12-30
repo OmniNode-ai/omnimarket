@@ -22,7 +22,11 @@ summary: >-
   record. No value of that key is written here; the pass prints none until the record holds it.
   The fourteenth criterion reads the queued-tickets part's stored lines in bulk. The run on the lab cluster needs the
   image built after the merge and is not delivered here.
-delivers: ["AC15"]
+  The sixteenth criterion prints the seconds of each part of the lanes read and of placement, keeps the last step reached
+  with the previous-pass record so the next pass prints it for a killed one, and names the holder of a held line. No
+  deadline, window, limit or skip rule changes. The run on the lab cluster needs the image built after the merge and is
+  not delivered here.
+delivers: ["AC16"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -40,6 +44,12 @@ context:
       proposed_by: lane=q-queuedread28003-1752
       accepted_by: lane=accept2-1855
       accepted_at: "2026-12-26T19:53:13Z"
+    dod-omn28003-ac16-stage-seconds:
+    - label: AC16
+      criterion_hash: "sha256:cf3d6fe6aa28e875ea49fc5c83d83962e02f97f425ebb4fa5e46047e802012ce"
+      proposed_by: lane=q-filltimes26673-2150-r4
+      accepted_by: lane=q-rd9695-2320-r2
+      accepted_at: "2026-12-30T05:17:37Z"
 requirements:
   - id: "req-omn28003-ac1"
     statement: "one queued lane is sent end to end under the floor and ceiling rule"
@@ -101,6 +111,11 @@ requirements:
     acceptance:
       - id: "AC15"
         statement: "AC15: isolated: a fill pass whose stored lines cover less than the declared warning time of placements prints a QUEUE-LOW line naming the stored count and the placements of that time, while work is still left, and prints none when they cover it -- falsifier: uv run pytest tests/nodes/node_lane_fill_tick_effect -q -k queue_low fails at the merge base and passes on the change"
+  - id: "req-omn28003-ac16"
+    statement: "a slow or killed fill pass says where its time went and a held line names its holder"
+    acceptance:
+      - id: "AC16"
+        statement: "AC16: isolated: a fill pass prints the seconds of each part of its lanes read, the pass after a killed one prints the stage the killed pass reached, and a held line's reason names the holding lane -- falsifier: a test of the fill tick in which a pass is cut after the lanes read and the next pass prints no stage for it, or a held line whose reason names no lane"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -279,4 +294,28 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect -q --no-cov -p no:randomly -k queue_low"
+        cwd: "."
+  - id: "dod-omn28003-ac16-stage-seconds"
+    description: >-
+      The pass runs through main with a clock each fake moves. It prints the seconds of each part; a pass killed in the lane
+      rows, the host settle, the placer or a placement is told by the next one with the step it reached; a line held by a
+      running lane or by a line of the same pass names it. At the merge base ten of the eleven tests fail.
+    source: "manual"
+    binds_ac: ["AC16"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_stage_seconds_omn28003.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28003-ac16-holder-and-cut-guards"
+    description: >-
+      A pass with no room and the queue-plan verb name the running lane that holds a line, a line is never named as its
+      own holder, a holder that is gone is cleared, a pass killed before its first step ends is told by the next one and
+      a pass that raised is not. These tests cover behaviour that is already merged; the control reverts that change.
+    source: "manual"
+    binds_ac: ["AC16"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_fill_tick_effect/test_held_holder_and_cut_pass_omn28003.py -q --no-cov -p no:randomly"
         cwd: "."

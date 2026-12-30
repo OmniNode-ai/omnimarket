@@ -32,7 +32,9 @@ description: >
   row (prompt and session hashed) with the rule that decided it; a delegated row also holds the model,
   run id and outcome, and a failed write never changes the prompt. It returns the hook's whole output: non-blocking
   context carrying an accepted answer for Claude to relay, or, when the prompt passes to Claude,
-  the delegated exchanges Claude has not yet seen, once. The claude_hook operation (OMN-26620 AC98)
+  the delegated exchanges Claude has not yet seen, oldest first, whole or in numbered parts, each
+  consumed only after its output was written and flushed (OMN-28671); while a delegation runs, or
+  more than one hand-over waits, a further prompt goes to Claude undelegated. The claude_hook operation (OMN-26620 AC98)
   is the customer plugin's whole prompt hook, run as `onex delegation-hook`: the switch, the
   sensitivity gate, the classifier and then prompt_delegate; any failure prints nothing.
 handler:

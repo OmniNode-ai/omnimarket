@@ -62,6 +62,10 @@ capture_sources:
     actor_pattern: null
     actor_silence_seconds: 14400
     source_stale_seconds: 900
+    # OMN-28247: the hosts of this settings record (key hosts: a list of canonical name plus aliases) are judged by name; one
+    # unseen inside active_window_seconds is looked up at any age only while the record's look_beyond_window is true.
+    # Every other host is judged only inside the window. The record lives only in the store.
+    expected_hosts_record: capture_expected_hosts
 
 db_io:
   db_tables:
@@ -97,6 +101,16 @@ event_bus:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.capture-silence-watch-requested.v1
+  external_trigger: "One host timer tick runs the node's tick module, which calls the node inside its own process (the unit is declared in the host installer's contract)."
+  host_unit:
+    unit: capture-silence-watch
+
+lab_proof_surface:
+  runs_by: host_unit
+  reason: "The onex-capture-silence-watch timer of a lab host runs the node every 300 s in its own process."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host, then one dry-run tick from that head on a lab host"
+    host_classes: [lab]
 
 externally_consumed_topics:
   - onex.evt.omnimarket.capture-silence-watch-evaluated.v1

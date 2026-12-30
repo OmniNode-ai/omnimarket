@@ -180,6 +180,13 @@ class ModelGithubGatewayRequest(BaseModel):
             "(cut at MAX_TEXT_CHARS); off by default so a plain read stays small."
         ),
     )
+    include_commits: bool = Field(
+        default=False,
+        description=(
+            "merged_pr only: also return the original commits with proof that none "
+            "is missing."
+        ),
+    )
     workflow: str | None = Field(
         default=None,
         pattern=r"^[A-Za-z0-9_.-]+$",
@@ -255,6 +262,8 @@ class ModelGithubGatewayRequest(BaseModel):
             data.pop("file_path", None)
         if data.get("include_output") is False:
             data.pop("include_output")
+        if data.get("include_commits") is False:
+            data.pop("include_commits")
         return data
 
     @model_validator(mode="after")
@@ -283,6 +292,11 @@ class ModelGithubGatewayRequest(BaseModel):
                 raise ValueError("fill_on_miss is supported only for job_log_tail.")
             if self.cache_only:
                 raise ValueError("fill_on_miss and cache_only are exclusive.")
+        if (
+            self.include_commits
+            and self.operation is not EnumGithubGatewayOperation.MERGED_PR
+        ):
+            raise ValueError("include_commits is supported only for merged_pr.")
         if (
             self.operation is EnumGithubGatewayOperation.COMMIT_CHECK_RUNS
             and self.head_sha is None
@@ -936,6 +950,57 @@ class ModelRepoFileResult(BaseModel):
         return self
 
 
+class EnumPrCommitListUnknown(StrEnum):
+    """Why a merged PR's commit list is not proven whole."""
+
+    NOT_MERGED = "not_merged"
+    MISSING_COUNT = "missing_count"
+    LIST_AT_CAP = "list_at_cap"
+    PAGE_UNREAD = "page_unread"
+    CHANGED_WHILE_READING = "changed_while_reading"
+    MISSING_COMMIT_ID = "missing_commit_id"
+    MISSING_MESSAGE = "missing_message"
+    DUPLICATE_COMMIT = "duplicate_commit"
+    COUNT_MISMATCH = "count_mismatch"
+    HEAD_NOT_LAST = "head_not_last"
+    MESSAGES_TOO_LARGE = "messages_too_large"
+
+
+class ModelPrCommit(BaseModel):
+    """One original commit of a pull request, with its full message."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    sha: str
+    message: str
+
+
+class ModelPrCommitList(BaseModel):
+    """The original commits when proven whole; otherwise the reason and no commit."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    complete: bool
+    unknown_reason: EnumPrCommitListUnknown | None = None
+    expected_count: int | None = None
+    read_count: int = 0
+    commits: list[ModelPrCommit] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _reason_matches_completeness(self) -> ModelPrCommitList:
+        if self.complete and self.unknown_reason is not None:
+            raise ValueError("a complete commit list carries no unknown_reason.")
+        if not self.complete and self.unknown_reason is None:
+            raise ValueError("an incomplete commit list names its unknown_reason.")
+        if not self.complete and self.commits:
+            raise ValueError("an incomplete commit list carries no commits.")
+        if self.complete and not (
+            self.expected_count == self.read_count == len(self.commits) > 0
+        ):
+            raise ValueError(
+                "a complete commit list must match expected, read and len(commits) > 0."
+            )
+        return self
+
+
 class ModelMergedPrResult(BaseModel):
     """PR state, head refs and merge details (replaces ``gh pr view --json``)."""
 
@@ -951,6 +1016,16 @@ class ModelMergedPrResult(BaseModel):
     base_ref: str
     merge_commit_sha: str | None = None
     merged_at: str | None = None
+    commit_list: ModelPrCommitList | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_an_unset_commit_list(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        dumped = dict(handler(self))
+        if dumped.get("commit_list") is None:
+            dumped.pop("commit_list", None)
+        return dumped
 
 
 class ModelPrReviewThreadComment(BaseModel):
@@ -1141,6 +1216,7 @@ __all__: list[str] = [
     "MAX_TEXT_CHARS",
     "EnumArtifactFetchRefusal",
     "EnumGithubGatewayOperation",
+    "EnumPrCommitListUnknown",
     "GithubGatewayResult",
     "ModelArtifactContent",
     "ModelArtifactSummary",
@@ -1167,6 +1243,8 @@ __all__: list[str] = [
     "ModelOpenPrSummary",
     "ModelOpenPrsResult",
     "ModelPrComment",
+    "ModelPrCommit",
+    "ModelPrCommitList",
     "ModelPrHead",
     "ModelPrHeadsResult",
     "ModelPrReviewThread",

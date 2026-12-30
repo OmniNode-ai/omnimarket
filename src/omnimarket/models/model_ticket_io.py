@@ -16,6 +16,10 @@ from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContrac
 from omnibase_core.models.ticket.model_ticket_draft import ModelTicketDraft
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.models.model_guarded_done import (
+    EnumGuardedAnswer,
+    ModelExpectedTicket,
+)
 from omnimarket.models.model_requirement_report import ModelRequirementReport
 
 _TICKET_IO_DEFAULTS = yaml.safe_load(
@@ -349,6 +353,23 @@ class ModelCreateTicketRequest(BaseModel):
         description="The criterion line that takes the named line's place (replace_criterion).",
     )
 
+    judging: bool | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description=(
+            "read only: read live, past the kept copies and any read in flight, and "
+            "answer the evidence a Done is judged on as ``judged``."
+        ),
+    )
+    expected: ModelExpectedTicket | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description=(
+            "transition to the state named Done only: the issue id, state id, assignee "
+            "id (null for none) and time of last change the Done was judged on; it is "
+            "written only for exactly these."
+        ),
+    )
     requesting_principal: str = Field(
         default="",
         description=(
@@ -360,6 +381,15 @@ class ModelCreateTicketRequest(BaseModel):
     @model_validator(mode="after")
     def _fields_for_operation(self) -> ModelCreateTicketRequest:
         op = self.operation
+        if self.judging and op is not EnumTicketOperation.READ:
+            raise ValueError("judging is only valid with operation=read")
+        if self.expected is not None and (
+            op is not EnumTicketOperation.TRANSITION
+            or self.state.strip().casefold() != "done"
+        ):
+            raise ValueError(
+                "expected is only valid with operation=transition and state=Done"
+            )
         if self.draft is not None:
             if op is not EnumTicketOperation.CREATE or self.draft_id is None:
                 raise ValueError("draft requires operation=create and draft_id")
@@ -571,6 +601,14 @@ class ModelCreateTicketResult(BaseModel):
         exclude_if=_unset,
         description="read: seconds since read_at; set with read_at.",
     )
+    judged: ModelExpectedTicket | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description=(
+            "judging read: what a Done may be judged on, from the answer that shows the "
+            "state; left out when any part of it was not read."
+        ),
+    )
     comment_id: str = Field(default="", description="Created comment id (comment).")
     guard_path: str = Field(
         default="", description="The ticket-creation guard that admitted a create."
@@ -588,6 +626,14 @@ class ModelCreateTicketResult(BaseModel):
         description=(
             "The description sent to Linear (create) or read from it (read). Empty for "
             "every other operation: they answer with the two hashes and the lines added."
+        ),
+    )
+    guarded_answer: EnumGuardedAnswer | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description=(
+            "Set for a request that carried expected, and only then: not_written, "
+            "reads_done or unresolved."
         ),
     )
     ok: bool = Field(

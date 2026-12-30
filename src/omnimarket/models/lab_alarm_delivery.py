@@ -102,7 +102,7 @@ class ModelLabAlarmDeliveryRequest(BaseModel):
     alarms: tuple[ModelLabAlarm, ...] = ()
     #: The condition's own reading, quoted in the ledger row.
     evidence: str = ""
-    #: When set on an OK request, send this notice before clearing each active episode.
+    #: When set on an OK request, send this notice once before clearing the active episodes.
     recovery_detail: str = ""
     #: Subjects whose episodes this run ends, for a condition whose subjects clear one at a time (OMN-23242).
     cleared_subjects: tuple[str, ...] = ()

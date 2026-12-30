@@ -274,7 +274,7 @@ def test_whole_ticket_list_is_what_a_run_reads(tmp_path: Path) -> None:
     order.mark("OMN-1")
     sources = _sources(tmp_path, _stored_age())
     sources.read_order = order
-    selection = sources.list_tickets(_plan())
+    selection = sources.list_tickets(_plan(dry_run=False))
     assert selection.ticket_ids == ("OMN-2", "OMN-1")
     assert selection.list_read_at == "2026-12-25T01:00:00Z"
     assert selection.list_unread is None
@@ -462,6 +462,7 @@ def test_ticket_list_unread_by_a_live_run_by_hand_sends_no_owed_list(
     sources = _sources(tmp_path, _stored_age())
     sources.readings_owed_publisher = sent.append
     monkeypatch.setattr(runtime_sprint_closer, "live_sources", lambda _home: sources)
+    monkeypatch.setenv("ONEX_SPRINT_OWNER_ASSIGNEES", "Owner")
     rc = runtime_sprint_closer.main(
         ["run-once", "--live", "--omni-home", str(tmp_path)]
     )

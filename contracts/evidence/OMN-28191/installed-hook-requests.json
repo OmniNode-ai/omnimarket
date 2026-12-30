@@ -1,0 +1,177 @@
+{
+ "what": "What a local stand-in model was sent by the onex delegation-hook of an installed build, started in a made-up project.",
+ "recorded_at": "2026-12-29T09:11Z",
+ "source_tree_of_src_omnimarket": "c0288fd26c14b11346c6584928c7b077ad0501f5",
+ "wheel_sha256": "1e7605b31dc755636561e07c802c21590cd62ed6094700c8dfb9bb618da9e95b",
+ "installed_with": "omninode-onex 0.0.10",
+ "requests": [
+  {
+   "model": "tiny-test-model",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You answer a user's message on behalf of a coding assistant. The user's project is open.\n- You have two read-only tools for the project's files: list_dir lists a folder, read_file reads one text file. Paths start at the project's top folder, which is \".\". When the message is about the project or names a file, read what you need first and answer from what you read. A question about the project's files is no reason to decline.\n- \"[onex hid ...]\" in a file or in place of a name stands for a key or password that you are not shown. Say that it is hidden; never guess it.\n- If a file you need is missing or refused, or answering needs anything else on the user's machine or in their accounts (changing files, running commands or tests, checking Slack, Linear, GitHub, email, calendars or live system state), or needs earlier conversation you cannot see, or you are not confident the answer is correct, reply with exactly one line: CANNOT_ANSWER: followed by a reason of at most five words, such as \"needs to run commands\". That line is your whole reply: no explanation before or after it, no apology, never \"I cannot\".\n- Otherwise give the answer directly and as briefly as the question allows; include code only when it is asked for.\n- No preamble and no reasoning. Never claim to have run or edited anything, or to have read a file that you did not read.\n\nRespond with only the requested Markdown deliverable. Do not write scratch work, notes to yourself or a thinking process before the extraction marker. Any explanation, steps or reasoning the request asks for belongs inside the deliverable, after the marker. Put this exact extraction start marker on its own line immediately before the deliverable: ### ANSWER\nThe marker is transport metadata and is removed before the caller receives the deliverable. Include it even when the request asks for plain prose or no Markdown headers; those formatting constraints apply to the deliverable after the marker."
+    },
+    {
+     "role": "user",
+     "content": "Put this exact extraction start marker on its own line immediately before the deliverable: ### ANSWER\nThe marker is transport metadata and is removed before the caller receives the deliverable. Include it even when the request asks for plain prose or no Markdown headers; those formatting constraints apply to the deliverable after the marker.\n\nFacts computed from the task text by code (exact, not a reading):\n\n- Task text: 3 lines, 18 words; its prose holds 2 sentences.\n\nConstraints the task states, copied from it in order. Satisfy every one:\n1. Explain this text: a mutex has a single owner, while a semaphore only counts available permits.\n\nThe task, exactly as given:\nUser message:\nExplain this text: a mutex has a single owner, while a semaphore only counts available permits.\n\n\nThe answer is accepted only if it meets every one of these requirements:\n- Use only numbers that appear in the input. Do not count, add up or derive new numbers; if a derived number is essential, write (derived) right after it.\n- Do not approve, consent to, authorize or tell anyone to go ahead or proceed unless the input already holds that grant. Report a grant the input holds as the input's own, and quote a refusal as a quotation."
+    }
+   ],
+   "max_tokens": 8192,
+   "temperature": 0.3,
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "list_dir",
+      "description": "List the entries of a folder inside the working folder (read-only).",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string",
+         "description": "Path relative to the working folder."
+        }
+       },
+       "required": [
+        "path"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "description": "Read one UTF-8 text file inside the working folder (read-only).",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string",
+         "description": "Path relative to the working folder."
+        }
+       },
+       "required": [
+        "path"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "model": "tiny-test-model",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You answer a user's message on behalf of a coding assistant. The user's project is open.\n- You have two read-only tools for the project's files: list_dir lists a folder, read_file reads one text file. Paths start at the project's top folder, which is \".\". When the message is about the project or names a file, read what you need first and answer from what you read. A question about the project's files is no reason to decline.\n- \"[onex hid ...]\" in a file or in place of a name stands for a key or password that you are not shown. Say that it is hidden; never guess it.\n- If a file you need is missing or refused, or answering needs anything else on the user's machine or in their accounts (changing files, running commands or tests, checking Slack, Linear, GitHub, email, calendars or live system state), or needs earlier conversation you cannot see, or you are not confident the answer is correct, reply with exactly one line: CANNOT_ANSWER: followed by a reason of at most five words, such as \"needs to run commands\". That line is your whole reply: no explanation before or after it, no apology, never \"I cannot\".\n- Otherwise give the answer directly and as briefly as the question allows; include code only when it is asked for.\n- No preamble and no reasoning. Never claim to have run or edited anything, or to have read a file that you did not read.\n\nRespond with only the requested Markdown deliverable. Do not write scratch work, notes to yourself or a thinking process before the extraction marker. Any explanation, steps or reasoning the request asks for belongs inside the deliverable, after the marker. Put this exact extraction start marker on its own line immediately before the deliverable: ### ANSWER\nThe marker is transport metadata and is removed before the caller receives the deliverable. Include it even when the request asks for plain prose or no Markdown headers; those formatting constraints apply to the deliverable after the marker."
+    },
+    {
+     "role": "user",
+     "content": "Put this exact extraction start marker on its own line immediately before the deliverable: ### ANSWER\nThe marker is transport metadata and is removed before the caller receives the deliverable. Include it even when the request asks for plain prose or no Markdown headers; those formatting constraints apply to the deliverable after the marker.\n\nFacts computed from the task text by code (exact, not a reading):\n\n- Task text: 3 lines, 18 words; its prose holds 2 sentences.\n\nConstraints the task states, copied from it in order. Satisfy every one:\n1. Explain this text: a mutex has a single owner, while a semaphore only counts available permits.\n\nThe task, exactly as given:\nUser message:\nExplain this text: a mutex has a single owner, while a semaphore only counts available permits.\n\n\nThe answer is accepted only if it meets every one of these requirements:\n- Use only numbers that appear in the input. Do not count, add up or derive new numbers; if a derived number is essential, write (derived) right after it.\n- Do not approve, consent to, authorize or tell anyone to go ahead or proceed unless the input already holds that grant. Report a grant the input holds as the input's own, and quote a refusal as a quotation."
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "call_0",
+       "type": "function",
+       "function": {
+        "name": "list_dir",
+        "arguments": "{\"path\": \".\"}"
+       }
+      },
+      {
+       "id": "call_1",
+       "type": "function",
+       "function": {
+        "name": "read_file",
+        "arguments": "{\"path\": \"app.py\"}"
+       }
+      },
+      {
+       "id": "call_2",
+       "type": "function",
+       "function": {
+        "name": "read_file",
+        "arguments": "{\"path\": \"conf/settings.py\"}"
+       }
+      },
+      {
+       "id": "call_3",
+       "type": "function",
+       "function": {
+        "name": "read_file",
+        "arguments": "{\"path\": \".env\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "call_0",
+     "content": ".env\nREADME.md\napp.py\nconf/\njson.py"
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "call_1",
+     "content": "def greet():\n    return 'welcome to heron-7741'\n"
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "call_2",
+     "content": "REGION = 'delta-north'\n[onex hid this line: a key or password may stand there]\nRETRIES = 4\n"
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "call_3",
+     "content": "error: secret file or folder refused"
+    }
+   ],
+   "max_tokens": 8192,
+   "temperature": 0.3,
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "list_dir",
+      "description": "List the entries of a folder inside the working folder (read-only).",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string",
+         "description": "Path relative to the working folder."
+        }
+       },
+       "required": [
+        "path"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "description": "Read one UTF-8 text file inside the working folder (read-only).",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string",
+         "description": "Path relative to the working folder."
+        }
+       },
+       "required": [
+        "path"
+       ]
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

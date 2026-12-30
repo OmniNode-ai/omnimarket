@@ -83,6 +83,10 @@ FIXTURE = (
     / "recorded_case_output.json"
 )
 ANTHROPIC_URL = "https://api.anthropic.com/v1/chat/completions"
+TEMPORARY_FAILURE = (
+    f"provider HTTP 503 Service Unavailable for {ANTHROPIC_URL}; "
+    "response_body=overloaded"
+)
 BACKEND_REF = "byok-anthropic"
 MODEL = "claude-sonnet-5-5"
 TASK = "test"
@@ -144,24 +148,25 @@ def _route(cid: UUID, tenant_id: str, secret_ref: str | None) -> ModelRoutingDec
     )
 
 
-def _failed_call(cid: UUID) -> ModelInferenceResponseData:
+def _failed_call(cid: UUID, error_message: str) -> ModelInferenceResponseData:
     return ModelInferenceResponseData(
         correlation_id=cid,
         content="",
         model_used=MODEL,
         latency_ms=210,
-        error_message=_recorded_401(),
+        error_message=error_message,
     )
 
 
 def _drive_one_failed_attempt(
-    tenant_id: str, secret_ref: str | None
+    tenant_id: str, secret_ref: str | None, error_message: str
 ) -> tuple[HandlerDelegationWorkflow, UUID, list[Any]]:
     handler = HandlerDelegationWorkflow()
     cid = uuid4()
     handler.handle_delegation_request(_request(cid, tenant_id))
     handler.handle_routing_decision(_route(cid, tenant_id, secret_ref))
-    return handler, cid, list(handler.handle_inference_response(_failed_call(cid)))
+    failed = _failed_call(cid, error_message)
+    return handler, cid, list(handler.handle_inference_response(failed))
 
 
 def test_the_recorded_cases_all_ended_on_the_one_anthropic_rung() -> None:
@@ -198,7 +203,9 @@ def test_a_failed_house_overlay_route_climbs_to_the_platform_ladder(
     frontier_unconfigured_bifrost: None,
 ) -> None:
     """RED at the base: the house route was re-issued to the same backend, no climb."""
-    handler, cid, events = _drive_one_failed_attempt(str(HOUSE_TENANT_UUID), None)
+    handler, cid, events = _drive_one_failed_attempt(
+        str(HOUSE_TENANT_UUID), None, _recorded_401()
+    )
 
     assert not [e for e in events if isinstance(e, ModelInferenceIntent)], (
         "the house route was re-issued to the same backend that answered 401"
@@ -229,8 +236,13 @@ def test_a_failed_house_overlay_route_climbs_to_the_platform_ladder(
 def test_a_failed_customer_route_is_still_reissued_to_the_customers_own_key(
     frontier_unconfigured_bifrost: None,
 ) -> None:
-    """Control: a customer talks only to the provider the customer chose (no climb)."""
-    handler, cid, events = _drive_one_failed_attempt(CUSTOMER_TENANT, CUSTOMER_REF)
+    """Control: a customer talks only to the provider the customer chose (no climb).
+
+    The failure is a temporary one. A refused key is not asked again (OMN-28736).
+    """
+    handler, cid, events = _drive_one_failed_attempt(
+        CUSTOMER_TENANT, CUSTOMER_REF, TEMPORARY_FAILURE
+    )
 
     assert not [e for e in events if isinstance(e, ModelRoutingIntent)]
     reissued = [e for e in events if isinstance(e, ModelInferenceIntent)]
