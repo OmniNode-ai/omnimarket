@@ -35,7 +35,10 @@ from omnimarket.handlers.routing import spread_load_snapshot
 from omnimarket.models.delegation.model_endpoint_load_snapshot import (
     ModelEndpointLoadSnapshot,
 )
-from omnimarket.models.delegation.model_load_read_memory import ModelLoadReadMemory
+from omnimarket.models.delegation.model_load_read_memory import (
+    ModelLoadReadMemory,
+    ModelLoadScrapeRequest,
+)
 from omnimarket.nodes import node_llm_delegation_call_effect as owner_node
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     handler_unanswered_load_read as memory,
@@ -426,6 +429,26 @@ def test_parallel_unanswered_reads_read_the_setting_one_at_a_time(
     _read(_Servers(_AWAY_URL, _UP_URL))
 
     assert most == [1, 1]
+
+
+def test_a_fetch_with_no_url_is_refused() -> None:
+    with pytest.raises(ValueError, match="url"):
+        ModelLoadScrapeRequest(url="", fetch=_Servers())
+
+
+@pytest.mark.usefixtures("_thirty_seconds")
+def test_a_read_that_ends_in_an_os_error_is_not_repeated_inside_the_time() -> None:
+    asked: Counter[str] = Counter()
+
+    def fetch(url: str) -> str:
+        asked[_server(url)] += 1
+        raise ConnectionResetError("connection reset")
+
+    first = reader.read_endpoint_load({_AWAY: _AWAY_URL}, as_of=_AS_OF, fetch=fetch)
+    second = reader.read_endpoint_load({_AWAY: _AWAY_URL}, as_of=_AS_OF, fetch=fetch)
+
+    assert asked[_server(_AWAY_URL)] == 1
+    assert first.unanswering() == second.unanswering() == frozenset({_AWAY})
 
 
 def test_the_effect_contract_names_the_handler() -> None:
