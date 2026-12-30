@@ -117,7 +117,10 @@ class HttpDelegationPickupSource:
             written = [datetime.fromisoformat(row["written_at"]) for row in rows]
             runs = tuple(
                 ModelDelegationPickupRun(
-                    queue_wait_ms=row["queue_wait_ms"], written_at=at
+                    queue_wait_ms=row["queue_wait_ms"],
+                    written_at=at,
+                    terminal_ok=row.get("terminal_ok"),
+                    terminal_failure_cause=row.get("terminal_failure_cause"),
                 )
                 for row, at in zip(rows, written, strict=True)
                 if row["data_source"] == _REAL

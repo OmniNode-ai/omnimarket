@@ -135,6 +135,18 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_container_restarts import 
 from omnimarket.nodes.node_lab_alarm.handlers.handler_container_restarts import (
     load_topics as container_restarts_load_topics,
 )
+from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_check_tenant_failing import (
+    HandlerDelegationCheckTenantFailing,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_check_tenant_failing import (
+    events_for as delegation_check_tenant_failing_events_for,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_check_tenant_failing import (
+    load_rules as delegation_check_tenant_failing_load_rules,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_check_tenant_failing import (
+    load_topics as delegation_check_tenant_failing_load_topics,
+)
 from omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_consumer_live import (
     HandlerDelegationConsumerLive,
 )
@@ -295,6 +307,9 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts i
     EnumContainerRestartsOutcome,
     ModelContainerRestartsCommand,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_check_tenant import (
+    ModelDelegationCheckTenantCommand,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_consumer_live import (
     EnumDelegationConsumerLiveOutcome,
     ModelDelegationConsumerLiveCommand,
@@ -440,6 +455,7 @@ __all__ = [
     "read_store_not_ready_bound",
     "run_condition_verb",
     "run_container_restarts",
+    "run_delegation_check_tenant_failing",
     "run_delegation_queue_wait",
     "run_deployment_not_ready",
     "run_failed_jobs",
@@ -2180,6 +2196,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "hygiene-last-run-stale-probe",
     "delegation-queue-wait",
     "delegation-queue-wait-probe",
+    "delegation-check-tenant-failing",
+    "delegation-check-tenant-failing-probe",
 )
 
 _FAULT_ENUMS: dict[
@@ -2278,6 +2296,13 @@ def add_condition_parsers(
         sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
             fault="none"
         )
+    for verb in (
+        "delegation-check-tenant-failing",
+        "delegation-check-tenant-failing-probe",
+    ):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     # The loaded-code-sha read only reads: no probe form and no --fault to inject
     sub.add_parser(
         "loaded-code-sha", help="Read the sha the lane's deploy agent has loaded"
@@ -2309,6 +2334,8 @@ def run_condition_verb(
         return run_hygiene_last_run_stale(verb, overlay=overlay)
     if base == "delegation-queue-wait":
         return run_delegation_queue_wait(verb, overlay=overlay)
+    if base == "delegation-check-tenant-failing":
+        return run_delegation_check_tenant_failing(verb, overlay=overlay)
     if base == "failed-jobs":
         return run_failed_jobs(verb, overlay=overlay)
     if base == "db-standby":
@@ -2477,6 +2504,78 @@ def run_delegation_queue_wait(
     if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
         return 2
     return _DELEGATION_QUEUE_WAIT_EXIT[result.outcome]
+
+
+# ---------------------------------------------------------------------------
+# Delegation check tenant failing
+# ---------------------------------------------------------------------------
+
+
+_DELEGATION_CHECK_TENANT_EXIT = {
+    "OK": 0,
+    "ALARM": 2,
+    "INDETERMINATE": 3,
+}
+
+
+def run_delegation_check_tenant_failing(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay | None = None,
+    handler: HandlerDelegationCheckTenantFailing | None = None,
+    out: Callable[[str], object] | None = None,
+) -> int:
+    """One delegation-check-tenant-failing tick; the probe form delivers nothing."""
+    write_out = out or sys.stdout.write
+    if handler is None:
+        settings = (
+            overlay.delegation_check_tenant_failing if overlay is not None else None
+        )
+        if settings is None or overlay is None or overlay.bus.backend != "runtime":
+            sys.stderr.write(
+                "LAB-ALARM-REFUSED delegation_check_tenant_failing: the overlay has no "
+                "delegation_check_tenant_failing block or its bus backend is not runtime, "
+                "so there is no projection to read\n"
+            )
+            return 1
+        rules = delegation_check_tenant_failing_load_rules()
+        handler = HandlerDelegationCheckTenantFailing(
+            rules=rules,
+            sources={
+                tenant: HttpDelegationPickupSource(
+                    url_reader=_projection_api_url,
+                    exposure=load_pickup_exposure(),
+                    tenant=tenant,
+                    timeout_seconds=rules.timeout_seconds,
+                )
+                for tenant in settings.tenants
+            },
+            delivery=_delivery_for(overlay),
+            clock=lambda: datetime.now(UTC),
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelDelegationCheckTenantCommand(
+            correlation_id=f"lab-alarm-delegation-check-tenant-failing-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    for topic, body in delegation_check_tenant_failing_events_for(
+        result, delegation_check_tenant_failing_load_topics()
+    ):
+        write_out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    write_out(
+        f"DELEGATION-CHECK-TENANT-FAILING outcome={result.outcome.value} "
+        f"alarms={len(result.alarms)} "
+        f"reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    for alarm in result.alarms:
+        write_out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        write_out(f"DELIVERY {entry}\n")
+    if "delivery-failed" in result.failure:
+        return 2
+    return _DELEGATION_CHECK_TENANT_EXIT[result.outcome.value]
 
 
 # ---------------------------------------------------------------------------

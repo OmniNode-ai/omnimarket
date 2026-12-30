@@ -4,11 +4,11 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28022"
 title: "Delegation check probe runs as a lab Kubernetes CronJob in lab-checks"
 summary: >-
-  This change delivers AC6: a check the probe cannot read prints one journal line naming each missing part, and the run
-  exits as failed. AC7, the customer-machine legs of C13, C14 and C17 measuring the shipped onex, is delivered on the
-  base branch and its evidence is carried unchanged. AC1 to AC5 (the CronJob, its settings row, the retired host
-  unit and the manifest tests) are not delivered here.
-delivers: ["AC6"]
+  This change delivers AC14: repeated failed runs of a delegation check tenant raise one delivered alarm naming the
+  tenant and the failing step, as a condition of the lab alarm node, and AC15: a test holds the failing step read and
+  a test holds the silent probe verb. The evidence of AC6 and AC7, delivered on the
+  base branch, is carried unchanged. The other criteria of the ticket are not delivered here.
+delivers: ["AC14", "AC15"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +22,16 @@ context:
       - label: AC7
         criterion_hash: "f50c9d1ef23ecda3bb01fee6bf64b5d1f3593fde3a452e2e0142db583e057c19"
         proposed_by: lane=probeparts-2335
+    dod-omn28022-ac14-check-tenant-repeated-failure:
+      - label: AC14
+        criterion_hash: "fc7981e0609af7a146504291ebaa794cf84a50a4496e266e526282b79a5117cf"
+        proposed_by: lane=q-tenantalarm-2157
+        accepted_by: lane=q-rd9451-0812
+        accepted_at: "2026-12-29T08:49:58Z"
+    dod-omn28022-ac15-cause-read-silent-probe:
+      - label: AC15
+        criterion_hash: "db9b02e55f6ce2d3cc892e0ec408dd799005184327a3245ac03b140445aabb2a"
+        proposed_by: lane=q-fix9451-2355
 requirements:
   - id: "req-omn28022-ac6-unread-check-named-and-red"
     statement: "a check the probe cannot read names its missing part and counts red"
@@ -35,6 +45,18 @@ requirements:
       - id: "AC7"
         statement: >-
           AC7: isolated: the CLI walk reads the click group behind the launcher function, the local run installs the launcher package, and the lab key is read by store reference -- falsifier: uv run pytest tests/nodes/node_delegation_check_probe_effect fails when the walk loads the function itself, the install names omnibase-core or the store is not read
+  - id: "req-omn28022-ac14-check-tenant-failures-alarm"
+    statement: "repeated failed runs of a delegation check tenant raise one delivered alarm"
+    acceptance:
+      - id: "AC14"
+        statement: >-
+          AC14: isolated: repeated failed runs of a delegation check tenant raise one delivered alarm naming the tenant and the failing step -- falsifier: uv run pytest tests/nodes/node_lab_alarm -q -k delegation_check_repeated_failure
+  - id: "req-omn28022-ac15-cause-read-and-silent-probe"
+    statement: "a test holds the failing step read and a test holds the silent probe verb"
+    acceptance:
+      - id: "AC15"
+        statement: >-
+          AC15: isolated: the pickup source of the delegation check reads terminal_failure_cause and the probe verb does not deliver to the alarm channel, each held by a test -- falsifier: uv run pytest tests/nodes/node_delegation_check_effect/test_probe_cause_and_channel_omn28022.py -q fails with either line removed from the source and passes on the change
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -71,6 +93,34 @@ dod_evidence:
         cwd: "."
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28022-ac14-check-tenant-repeated-failure"
+    description: >-
+      The lab alarm condition reads each listed check tenant's newest delegation runs and alarms through the delivery
+      node on repeated failures. Red at the merge base, where the test file and the condition do not exist. The second
+      check is the deploy-gate evidence: the change adds no command topic, migration or image.
+    source: "manual"
+    binds_ac: ["AC14"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm -q -k delegation_check_repeated_failure --no-cov -p no:randomly"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_delegation_check_tenant_failing.py tests/nodes/node_lab_alarm/test_lab_alarm_cli_binding.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28022-ac15-cause-read-silent-probe"
+    description: >-
+      Two tests: the alarm names the failing step the HTTP pickup source read from the served row, and the -probe verb
+      posts nothing to the alarm channel. Each fails when its source line is removed. Red at the merge base, where the
+      imported condition does not exist. The check is also the deploy-gate evidence: the change adds no command topic,
+      migration or image.
+    source: "manual"
+    binds_ac: ["AC15"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_check_effect/test_probe_cause_and_channel_omn28022.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28022-integration-proof"
     description: >-

@@ -182,6 +182,12 @@ description: >
   block has no live member on that block's topic, OK when it has one, INDETERMINATE when the broker cannot be read, lists no group, or a
   group named for the topic is rebalancing. The delegation-chain-canary verb runs it in the same tick.
 
+  The delegation-check-tenant-failing condition (HandlerDelegationCheckTenantFailing, verb delegation-check-tenant-failing, OMN-28022) reads each
+  check tenant the overlay lists its own newest page of delegation runs from the decisions exposure. It alarms when a tenant's newest
+  consecutive_failures judged runs all failed, naming the tenant, the count, the failing step and the newest run's time; a pass among
+  them raises none and ends the tenant's episode, whatever the other tenants read. A tenant with no judged run or an unreadable source is
+  undecided, never stops the others, and makes the run INDETERMINATE when nothing alarms.
+
 handler:
   module: omnimarket.nodes.node_lab_alarm.handlers.handler_broker_lag
   class: HandlerBrokerLag
@@ -296,6 +302,10 @@ cli_handlers:
     handler:
       name: HandlerDelegationQueueWait
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_queue_wait
+  - operation: delegation_check_tenant_failing
+    handler:
+      name: HandlerDelegationCheckTenantFailing
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_delegation_check_tenant_failing
 
 # HandlerEffectsHeld (omnimarket.nodes.node_lab_alarm.handlers.handler_effects_held, input
 # ModelEffectsHeldCommand) takes its overlay settings, group reader, state store, lane dispatcher and clock
@@ -362,6 +372,8 @@ topics:
   delegation_queue_wait_run_started: onex.evt.omnimarket.lab-alarm-delegation-queue-wait-started.v1
   delegation_queue_wait_run_completed: onex.evt.omnimarket.lab-alarm-delegation-queue-wait-completed.v1
   delegation_queue_wait_run_failed: onex.evt.omnimarket.lab-alarm-delegation-queue-wait-failed.v1
+  delegation_check_tenant_failing_run_completed: onex.evt.omnimarket.lab-alarm-delegation-check-tenant-failing-completed.v1
+  delegation_check_tenant_failing_run_failed: onex.evt.omnimarket.lab-alarm-delegation-check-tenant-failing-failed.v1
   delegation_chain_canary_requested: onex.cmd.omnimarket.lab-alarm-delegation-chain-canary-requested.v1
   delegation_chain_canary_run_started: onex.evt.omnimarket.lab-alarm-delegation-chain-canary-started.v1
   delegation_chain_canary_run_completed: onex.evt.omnimarket.lab-alarm-delegation-chain-canary-completed.v1
@@ -507,6 +519,8 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-delegation-queue-wait-started.v1
   - onex.evt.omnimarket.lab-alarm-delegation-queue-wait-completed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-queue-wait-failed.v1
+  - onex.evt.omnimarket.lab-alarm-delegation-check-tenant-failing-completed.v1
+  - onex.evt.omnimarket.lab-alarm-delegation-check-tenant-failing-failed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-started.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-completed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-failed.v1
@@ -570,6 +584,12 @@ endpoints:
     path: /projection/{exposure}
     method: GET
     description: "Read-only: the newest page of the delegation decisions exposure from the projection API."
+
+# The delegation check tenant failing condition (OMN-28022): the run count and the read bound. The values live
+# only here; the code holds no default of its own.
+delegation_check_tenant_failing:
+  consecutive_failures: 2
+  timeout_seconds: 10
 
 # The reading the delegation queue-wait condition's pick-up share is taken from (OMN-19132 AC8): node_projection_delegation's
 # decisions exposure, which holds queue_wait_ms of every machine's runs. Its bounds are settings, never values here.
@@ -639,6 +659,8 @@ alarm_sources:
   # Posts to the lab alarm channel under the OPERATOR-CONSENT row of 2026-09-23T10:43:34Z for the durable lab alarm.
   - {condition: delegation_queue_wait, severity: page, review_name: delegation pick-up wait, basis: default, posts_via: router, operation: delegation_queue_wait,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_delegation_queue_wait.py:104}
+  - {condition: delegation_check_tenant_failing, severity: page, review_name: "none (a delegation check tenant's runs failed in a row)", basis: default, posts_via: router, operation: delegation_check_tenant_failing,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_delegation_check_tenant_failing.py:1}
   # --- delivered through node_lab_alarm_deliver_effect by another node: declared, not routed by this table ---
   - {condition: clone_local_work_refused, severity: fix-cause, review_name: host-drift clone drift, basis: nearest, posts_via: deliver-effect,
      raised_at: omnimarket/src/omnimarket/nodes/node_canonical_clone_dirty_converge_effect/contract.yaml:101,

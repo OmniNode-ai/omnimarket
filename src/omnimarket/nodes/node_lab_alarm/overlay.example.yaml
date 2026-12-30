@@ -118,6 +118,11 @@ delegation_queue_wait:
   recent_window_seconds: 900
   queue_wait_above_ms: 30000
   execution_below_ms: 10000
+# The delegation check tenant failing condition (OMN-28022). Needed by the delegation-check-tenant-failing verbs
+# only. Each listed check tenant's delegation runs are read from the decisions exposure, one source per tenant;
+# the run count that alarms and the read bound live in the node's contract, never here.
+delegation_check_tenant_failing:
+  tenants: [example-check-tenant]
 
 # The dev-tag heartbeat condition (OMN-24400). Needed by the dev-tag-heartbeat verbs only; the other verbs run without it.
 # The deploy agent re-reads every followed repository each minute and publishes a beat every 15 minutes, so the alarm script's
@@ -642,6 +647,22 @@ condition_schedules:
   delegation-queue-wait:
     unit_name: example-lab-alarm-delegation-queue-wait
     launchd_label: example.lab-alarm-delegation-queue-wait
+    state_directory: .onex_state/lab-alarm
+    interval_seconds: 300
+    timeout_seconds: 120
+    hosts:
+      - name: example-mac
+        scheduler: launchd
+        venv: examplepkg/.venv
+        environment:
+          EXAMPLE_SETTING: $OMNI_HOME/example
+      - name: example-linux
+        scheduler: systemd-user
+        venv: examplepkg/.venv
+        environment: {}
+  delegation-check-tenant-failing:
+    unit_name: example-lab-alarm-delegation-check-tenant-failing
+    launchd_label: example.lab-alarm-delegation-check-tenant-failing
     state_directory: .onex_state/lab-alarm
     interval_seconds: 300
     timeout_seconds: 120
