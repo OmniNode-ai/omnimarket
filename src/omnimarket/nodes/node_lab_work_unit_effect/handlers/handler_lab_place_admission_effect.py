@@ -43,7 +43,7 @@ from ..models import (
 
 if TYPE_CHECKING:
     from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus
-    from omnimarket.lab_work.bus import ModelLabWorkTopics
+    from omnimarket.protocols.protocol_lab_work_handlers import ProtocolLabWorkTopics
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +155,7 @@ class HandlerLabPlaceAdmissionEffect:
 
     def judging(
         self,
-        topics: ModelLabWorkTopics,
+        topics: ProtocolLabWorkTopics,
         max_command_age_seconds: int,
         now: Callable[[], datetime],
     ) -> HandlerLabPlaceAdmissionEffect:
