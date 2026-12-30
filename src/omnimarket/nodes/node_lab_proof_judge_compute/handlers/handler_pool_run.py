@@ -39,11 +39,13 @@ from omnimarket.nodes.node_lab_proof_judge_compute.protocols import (
 
 _SUBJECT = re.compile(r"^pr-subject (\S+)#(\d+) head=([0-9a-f]{40}) ", re.M)
 _CHANGED = re.compile(r"^pr-changed (\S+)#(\d+) (\S.*)$", re.M)
+_TESTS_HEADER = re.compile(r"^== (\S+) at (\S+).*$", re.M)
 _FOCUSED_EXIT = re.compile(
     r"^(?P<repo>\S+) focused rc=(?P<rc>\d+) (?P<at>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$",
     re.M,
 )
 _PASSED = re.compile(r"\b[1-9]\d* passed\b")
+_SKIPPED = re.compile(r"\b[1-9]\d* skipped\b")
 
 
 def _test_files(run: ModelPoolFocusedRun, bare: str) -> tuple[str, ...]:
@@ -66,17 +68,29 @@ def _tests_the_node(path: str, node: str) -> bool:
     )
 
 
-def _passed_at(run: ModelPoolFocusedRun, bare: str) -> str:
-    """When the repository's focused tests passed; ValueError with the reason when the text does not say they did."""
+def _passed_at(
+    run: ModelPoolFocusedRun, bare: str, head: str, *, only_node_tests: bool
+) -> str:
+    """Return the focused exit time only for a pass attributable to this node at the PR head."""
     exits = [m for m in _FOCUSED_EXIT.finditer(run.tests) if m.group("repo") == bare]
     if len(exits) != 1:
         raise ValueError("the run has no single focused-tests exit line")
     if exits[0].group("rc") != "0":
         raise ValueError("the focused tests did not exit 0")
     before = run.tests[: exits[0].start()]
-    start = before.rfind(f"== {bare} at ")
-    if start < 0 or not _PASSED.search(before[start:]):
+    headers = list(_TESTS_HEADER.finditer(before))
+    if not headers or headers[-1].groups() != (bare, head):
+        raise ValueError(
+            "the focused tests header does not match the repository and pull request head"
+        )
+    output = before[headers[-1].end() :]
+    if not _PASSED.search(output):
         raise ValueError("the focused tests report no passed test")
+    # The pool prints one summary per repository. All passes could belong to the other files.
+    if not only_node_tests and _SKIPPED.search(output):
+        raise ValueError(
+            "the mixed run skipped tests and cannot attribute a pass to the node"
+        )
     return exits[0].group("at")
 
 
@@ -94,10 +108,11 @@ def _receipt(
         raise ValueError(
             f"the run's host class {run.host_class} is not one the declaration accepts"
         )
-    finished_at = _passed_at(run, bare)
     paths = _test_files(run, bare)
-    if not any(_tests_the_node(path, entry.node) for path in paths):
+    node_files = tuple(path for path in paths if _tests_the_node(path, entry.node))
+    if not node_files:
         raise ValueError("the run ran no test of the node")
+    finished_at = _passed_at(run, bare, head, only_node_tests=node_files == paths)
     return ModelSubstituteReceipt.model_validate(
         {
             "receipt_id": f"{entry.node}-{head[:12]}-{run.host}-focused",

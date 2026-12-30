@@ -73,10 +73,13 @@ def _probe(nodes: tuple[str, ...], proof: dict[str, Any]) -> str:
 
 
 def _tests(
-    rc: int = 0, summary: str = "3 passed in 0.50s", kind: str = "focused"
+    rc: int = 0,
+    summary: str = "3 passed in 0.50s",
+    kind: str = "focused",
+    commit: str = HEAD,
 ) -> str:
     return (
-        f"== omnimarket at {'d' * 40} sync 2026-12-29T20:00:00Z\n"
+        f"== omnimarket at {commit} sync 2026-12-29T20:00:00Z\n"
         f"{summary}\nomnimarket {kind} rc={rc} {DONE_AT}\n"
     )
 
@@ -167,6 +170,26 @@ def test_a_declaration_with_no_later_reading_owes_nothing() -> None:
         (_run(tests=_tests(kind="suite")), OPTED, "no single focused-tests exit line"),
         (_run(tests="no-focused-tests: none\n"), OPTED, "no single focused-tests"),
         (_run(tests=_tests(summary="3 skipped in 0.1s")), OPTED, "no passed test"),
+        (_run(tests=_tests(commit=HEAD[:-1] + "d")), OPTED, "pull request head"),
+        (_run(tests=_tests(commit=HEAD + "d")), OPTED, "pull request head"),
+        (_run(tests=_tests().partition("\n")[2]), OPTED, "pull request head"),
+        (_run(tests="log: " + _tests()), OPTED, "pull request head"),
+        (
+            _run(tests=_tests().replace("== omnimarket", "== other")),
+            OPTED,
+            "pull request head",
+        ),
+        (
+            _run(
+                tests=_tests(summary="2 passed, 3 skipped in 0.5s"),
+                test_files=[
+                    f"omnimarket:{TEST}",
+                    f"omnimarket:tests/{OTHER}/test_x.py",
+                ],
+            ),
+            OPTED,
+            "skipped",
+        ),
         (
             _run(test_files=[f"omnimarket:tests/nodes/{OTHER}/test_x.py"]),
             OPTED,
@@ -193,7 +216,40 @@ def test_a_run_that_does_not_prove_the_node_records_nothing(
     assert result.verdict.value == "FAIL"
     assert result.missing_proof_nodes == (NODE,)
     assert recorded == []
+    assert result.substitute_proofs == ()
     assert any(why in note and NODE in note for note in result.notes)
+
+
+@pytest.mark.parametrize(
+    ("other_node", "summary"),
+    [(NODE, "2 passed, 3 skipped in 0.5s"), (OTHER, "3 passed in 0.5s")],
+)
+def test_mixed_files_count_when_the_node_has_a_pass(
+    other_node: str, summary: str
+) -> None:
+    earlier = _tests(commit="d" * 40, summary="3 skipped").replace(
+        "omnimarket", "other"
+    )
+    result, recorded = _judge(
+        _run(
+            tests=earlier + _tests(summary=summary),
+            test_files=[
+                f"omnimarket:{TEST}",
+                f"omnimarket:tests/{other_node}/test_x.py",
+            ],
+        )
+    )
+
+    assert result.verdict.value == "NOT_APPLICABLE"
+    assert [receipt.node for receipt in recorded] == [NODE]
+
+
+def test_a_pass_in_another_section_does_not_count() -> None:
+    earlier = _tests().replace("omnimarket", "other")
+    result, recorded = _judge(_run(tests=earlier + _tests(summary="3 skipped")))
+
+    assert result.missing_proof_nodes == (NODE,)
+    assert recorded == []
 
 
 def test_a_request_with_no_focused_run_is_judged_as_before() -> None:
