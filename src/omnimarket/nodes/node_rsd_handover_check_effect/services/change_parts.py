@@ -273,15 +273,12 @@ class ChangeParts:
                     "worktree", "remove", "--force", str(self.scratch / name)
                 )
 
-    def prepare(self) -> None:
-        """The scratch tree every hook reads, made once before the parts start."""
-        if self.checks.hooks:
-            _ = self.staged_tree
-
     def evidence(self, item: str, value: str) -> list[Red]:
         """One evidence command the change adds to its contract, run in the job's worktree."""
         code, output = self.runner.run(
-            ["bash", "-c", value], f"evidence {item}", env=self.env
+            ["bash", "-c", value],
+            f"evidence {item}",
+            env={**self.env, "PYTHONDONTWRITEBYTECODE": "1"},
         )
         if code == 0:
             return self._must_fail_at_base(item, value)
@@ -360,6 +357,7 @@ class ChangeParts:
             env={
                 **self.env,
                 "PYTHONPATH": self.control_env(request.repo_dir)["PYTHONPATH"],
+                "PYTHONDONTWRITEBYTECODE": "1",
             },
         )
         xml = report.read_text(encoding="utf-8") if report.is_file() else ""
