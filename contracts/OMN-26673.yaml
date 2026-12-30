@@ -7,8 +7,9 @@ summary: >-
   The queue orders declared priorities numerically and keeps arrival order within a rank.
   When the host cap refuses a P0 start, AC7 returns the line to its original place without
   spending a send. Only independent host pins can share an ordinary place with P0 work.
-  The earlier evidence for AC6 remains in this contract.
-delivers: ["AC7"]
+  The queue door asks a code line that creates a file for its search verdict and takes no loose script
+  as a site (AC62). The earlier evidence for AC6 and AC7 remains in this contract.
+delivers: ["AC62"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -23,6 +24,11 @@ requirements:
     acceptance:
       - id: "AC7"
         statement: "AC7: isolated: the queue plan gives a sent line back, without spending a send, when the newest STATUS row of its lane says the host lane cap refused the start (exit=76, code host_lane_cap) and no later CLAIM exists, and leaves a lane that failed after it ran as it is -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_cap_refused_line_given_back_omn26673.py -q fails at the merge base and passes on the change"
+  - id: "req-omn26673-ac62"
+    statement: "the queue door asks a code line that creates a file for its search verdict and takes no loose script"
+    acceptance:
+      - id: "AC62"
+        statement: "AC62: isolated: the lane queue door refuses a code line that creates a file unless its brief holds one line `Search:` with the parts found and the verdict REUSE, COMPOSE, EXTEND or NEW, and refuses a line whose fix site is a loose script -- falsifier: `uv run pytest tests -q -k queue_door_search_verdict` fails when the recorded line that ordered a new cleaner beside the existing disk nodes is accepted"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -91,4 +97,33 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "grep -F 'claimed=claimed - starts_said.unclaimed' src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py"
+        cwd: "."
+  - id: "dod-omn26673-door-search-verdict"
+    description: >-
+      The recorded order for one new disk cleaner is refused as a queue line until it carries its search verdict, and a
+      line whose site is a loose script is refused. Red at the merge base, where the door takes both.
+    source: "manual"
+    binds_ac: ["AC62"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_door_search_verdict_omn26673.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26673-door-search-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the tests of the node that holds the queue door run through the lab work unit.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26673 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26673-door-search-deploy"
+    description: >-
+      Deploy-gate evidence: the queue door of the lab fill node calls one more handler of that node; no topic, migration or
+      image is added. Reads the checked-out head.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "grep -F 'QUEUE_BRIEF_LINES.handle(said).refusals' src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py"
         cwd: "."

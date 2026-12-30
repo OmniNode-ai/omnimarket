@@ -75,7 +75,10 @@ def test_fill_line_site_declared_path_must_exist_at_base() -> None:
 
 
 def test_fill_line_site_declared_creates_needs_parent_directory() -> None:
-    assert _verdict(f"creates: pkg@dev:src/pkg/sub/new.py\n{QUOTE}") == ()
+    assert (
+        _verdict(f"creates: pkg@dev:src/pkg/sub/new.py\nSearch: src/pkg; NEW\n{QUOTE}")
+        == ()
+    )
     assert _has(
         _verdict(f"creates: pkg@dev:src/nowhere/new.py\n{QUOTE}"), "SITE-UNDECLARED"
     )
