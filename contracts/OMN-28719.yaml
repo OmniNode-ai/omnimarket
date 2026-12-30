@@ -11,6 +11,32 @@ delivers: [AC1, AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28719-observed:
+      - label: AC1
+        criterion_hash: "sha256:2bb983e7c219abb3acda1c6ace8ef58d4daadf4c0334f1491e12e4b86479e955"
+        proposed_by: lane=q-rsd-landersettlechecks-1940r3
+        accepted_by: lane=q-rsd-landersettlereader-0420r2
+        accepted_at: "2026-12-30T05:56:00Z"
+    dod-omn28719-one-write:
+      - label: AC2
+        criterion_hash: "sha256:f5e292cf8d23f0b2557cf7d39b6ed4070ef753b9b3b934a3d1dac32a2bb95c7b"
+        proposed_by: lane=q-rsd-landersettlechecks-1940r3
+        accepted_by: lane=q-rsd-landersettlereader-0420r2
+        accepted_at: "2026-12-30T05:56:00Z"
+    dod-omn28719-answered-or-observed:
+      - label: AC3
+        criterion_hash: "sha256:e48c9b7f4da3aeef67fcf3d84e4f85b57521670a8c1ac47efb28f364247daba6"
+        proposed_by: lane=q-rsd-landersettlechecks-1940r3
+        accepted_by: lane=q-rsd-landersettlereader-0420r2
+        accepted_at: "2026-12-30T05:56:00Z"
+    dod-omn28719-settle-cases:
+      - label: AC2
+        criterion_hash: "sha256:f5e292cf8d23f0b2557cf7d39b6ed4070ef753b9b3b934a3d1dac32a2bb95c7b"
+        proposed_by: lane=q-rsd-landersettlebuild-0120
+        accepted_by: lane=q-rsd-landersettlereader-0420r2
+        accepted_at: "2026-12-30T05:56:00Z"
 requirements:
   - id: req-omn28719-window-settles
     statement: An unsettled landing window settles when its change is seen merged.
