@@ -100,6 +100,9 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_add_models i
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_key import (
     HandlerSetupCloudKey,
 )
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_save_models import (
+    HandlerSetupSaveModels,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page import (
     HandlerSetupSettingsPage,
 )
@@ -562,6 +565,7 @@ class OnexTui(OnexApp):
     settings_page = HandlerSetupSettingsPage()
     sign_command = HandlerSetupSignCommand()
     add_models = HandlerSetupAddModels()
+    save_models = HandlerSetupSaveModels()
     cloud_key = HandlerSetupCloudKey()
 
     def __init__(
@@ -2133,12 +2137,14 @@ class OnexTui(OnexApp):
         outcome = Text("\n").join(lines)
         self._toast(outcome, ok=all_ok, fix="fix_test")
         if passed:  # first: a small window shows only the top of it all
-            in_cloud = await self._offer_in_cloud(passed, progress)
+            in_cloud = await self.offer_in_cloud(passed, progress)
             outcome = Text("\n").join((*in_cloud, outcome))
         return outcome
 
-    async def _offer_in_cloud(
-        self, keys: list[ModelSetupCloudKey], progress: Callable[[str], None] | None
+    async def offer_in_cloud(
+        self,
+        keys: Sequence[ModelSetupCloudKey],
+        progress: Callable[[str], None] | None,
     ) -> tuple[Text, ...]:
         """Offer keys that passed their test for cloud tasks too (OMN-27629 AC16)."""
         return await self.cloud_key.handle(

@@ -58,7 +58,7 @@ def _no_cloud_offer(monkeypatch: pytest.MonkeyPatch) -> None:
     async def none(*_args: object) -> tuple[()]:
         return ()
 
-    monkeypatch.setattr(cli_tui.OnexTui, "_offer_in_cloud", none)
+    monkeypatch.setattr(cli_tui.OnexTui, "offer_in_cloud", none)
 
 
 @pytest.fixture(autouse=True)

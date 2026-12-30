@@ -222,7 +222,8 @@ async def _until(pilot: Pilot[int], done: Callable[[], bool]) -> None:
 
 
 async def _add(app: OnexTui, pilot: Pilot[int], *choices: Any) -> None:
-    """Save a key on the Providers page of /config, as its add window does."""
+    """Save a key as "change key" on the Providers page of /config does. How a person
+    gets to each save, key by key: test_key_in_cloud_by_hand_omn27629.py."""
     await sup.start(pilot)
     await sup.command(pilot, "config")
     await _until(pilot, lambda: isinstance(app.screen, ProvidersScreen))

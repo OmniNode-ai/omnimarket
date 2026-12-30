@@ -273,6 +273,11 @@ metadata:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_add_models"
         class: "HandlerSetupAddModels"
       description: "Adds models with onex models add, which tests each, and says how it ended."
+    - operation: "tui_save_models"
+      handler:
+        module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_save_models"
+        class: "HandlerSetupSaveModels"
+      description: "Saves what is ticked in the models window, tests it, and names a typed key to offer for the cloud too."
     - operation: "tui_cloud_key"
       handler:
         module: "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_cloud_key"
