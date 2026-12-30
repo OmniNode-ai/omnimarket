@@ -309,6 +309,7 @@ class _Tick:
         default_factory=dict
     )
     released: set[str] = field(default_factory=set)
+    lease_ended: set[str] = field(default_factory=set)
     skips: dict[str, EnumLandingLandSkipReason] = field(default_factory=dict)
     liveness_files: dict[str, tuple[str, ...]] = field(default_factory=dict)
     non_required_red: tuple[ModelLandingNonRequiredRed, ...] = ()
@@ -617,6 +618,7 @@ def _observe_lease(t: _Tick, lease: ModelLandingLease) -> None:
         ended = t.lifted(lease)  # read before the release removes the table's row
         t.bridge.release(pr, lease.lease_id, t.now)
         del t.leases[pr]
+        t.lease_ended.add(pr)
         if is_cause(pr):
             _cause_lease_ended(t, ended)
             return
@@ -1425,7 +1427,9 @@ def _cause_candidate(t: _Tick, p: ModelLandingPrFacts) -> bool:
         stall = timedelta(minutes=t.facts.policy.wait_stall_minutes)
         if p.gate_since is None or t.now - p.gate_since <= stall:
             return False
-    if _shared_verdict_refs(t, p, t.record_of(p.pr)):
+    if _running_under_ended_lease(t, p) or _shared_verdict_refs(
+        t, p, t.record_of(p.pr)
+    ):
         return False
     return not (
         p.red_class in RERUNNABLE_RED_CLASSES
@@ -1529,6 +1533,7 @@ def _form_causes(t: _Tick) -> None:
             or p.state is not EnumLandingPrState.OPEN
             or p.collaborator
             or any(s in CAUSE_EXCLUDED_SUSPENSIONS for s in p.suspensions)
+            or _running_under_ended_lease(t, p)
             or not _parked_pr(t, p)
         ):
             continue
@@ -2393,6 +2398,19 @@ def _unworked_past_bound(t: _Tick, p: ModelLandingPrFacts) -> bool:
     )
 
 
+def _running_under_ended_lease(t: _Tick, p: ModelLandingPrFacts) -> bool:
+    """A red head with a required check still running as its lease ends (OMN-27211).
+
+    The caller gathered these facts under the lease and left its gate for running
+    checks off. A required context that has neither passed, failed nor been
+    cancelled has not finished. The next tick's facts carry the caller's gate.
+    """
+    if p.pr not in t.lease_ended or p.ci is not EnumLandingCi.RED:
+        return False
+    finished = {*p.passed_checks, *p.red_checks, *p.cancelled_checks}
+    return bool(set(p.required_contexts or ()) - finished)
+
+
 def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
     if p.state is not EnumLandingPrState.OPEN:
         return
@@ -2445,6 +2463,8 @@ def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
                 if p.open_parents
                 else EnumLandingLandSkipReason.LEASED
             )
+        return
+    if _running_under_ended_lease(t, p):
         return
     needs_worker = (
         p.ci is EnumLandingCi.RED or p.merge_state is EnumLandingMergeState.CONFLICTING
