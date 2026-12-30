@@ -13,6 +13,7 @@ delivers:
 - AC8
 - AC10
 - AC11
+- AC15
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -38,6 +39,8 @@ requirements:
     statement: 'AC10: a Claude task in the cloud is sent in the format of Anthropic, and its answer is read. Falsifier: tests/unit/delegation/test_claude_in_the_cloud_omn26688.py on a server that answers as Anthropic does, red on the code before the change'
   - id: AC11
     statement: 'AC11: an answer that was cut, refused or broken off is never given as finished, in the cloud and on this computer. Falsifier: tests/unit/delegation/test_cut_and_failed_answers_omn26688.py on the end words of the providers, red on the code before the change'
+  - id: AC15
+    statement: 'AC15: each cloud task to opencode.ai carries x-opencode-session and the User-Agent onex/<version>; all tries of one task carry the same session id, two tasks never share one, and no other provider gets these headers. Falsifier: tests/unit/delegation/test_opencode_session_in_the_cloud_omn26688.py on the real cloud request code and a server on the same machine, red on the code before the change'
 evidence_requirements:
 - kind: tests
   description: The OMN-26688 provider, metering, key and key-window tests and the OMN-17353 parity suite pass.
@@ -105,6 +108,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_cut_and_failed_answers_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26688-ac15-opencode-session
+  description: 'Real cloud runs against a server on the same machine, with every other address blocked. At the merge base a task to OpenCode or OpenCode Go carries neither the session id nor the name of onex, so this item fails there. The tests that no other address gets the two headers also pass there and are regression guards. No real provider is asked, so this does not prove that OpenCode accepts the id.'
+  source: manual
+  binds_ac:
+  - AC15
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_opencode_session_in_the_cloud_omn26688.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26688-ac6
   description: 'Regression guard, bound to no criterion: the Config tab lists the ten. The listing was on dev before this change (omnimarket#8163), so this item also passes at the merge base. The local Done gate runs it. It does not prove AC6, which also needs the live run in dod-omn26688-live-provider-run.'

@@ -76,6 +76,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     describe_model_name_source,
 )
+from omnimarket.handlers.routing.provider_client_headers import client_headers
 from omnimarket.inference.local_byok_credential_adapter import (
     MODEL_CHOSEN_BY_CATALOGUE,
     resolve_local_byok_model_chooser,
@@ -1424,6 +1425,9 @@ class HandlerInferenceIntent:
             correlation_id = str(intent.correlation_id)
             params = {SELF_HOSTED_CORRELATION_QUERY_PARAM: correlation_id}
             headers[SELF_HOSTED_CORRELATION_HEADER] = correlation_id
+        # OMN-26688 AC15: what the provider's docs ask every client to send, as the
+        # user's own computer sends it. One task is one conversation.
+        headers.update(client_headers(base_url, str(intent.correlation_id)))
 
         ceiling_seconds = _ceiling_seconds_for(intent)
         timeout = _resolve_effective_timeout(intent)
