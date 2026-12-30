@@ -72,7 +72,6 @@ from omnimarket.nodes.node_silent_failure_alarm_compute import (
     HandlerQuietHostAlarm,
     HandlerThroughputResultsAlarm,
     HandlerTickLivenessAlarm,
-    host_id,
 )
 
 from ..host_table import read_unavailable_hosts
@@ -121,6 +120,7 @@ from .command_drainer_watch import CommandDrainerWatchProbe
 from .decision_pin import DECISION_PIN, pin_row, pin_summary, read_decision_pin
 from .drainer_watch import DrainerWatchProbe
 from .failed_delivery import FAILED_DELIVERY, DeliveryReader, raise_failed_deliveries
+from .hook_events_database import read_newest_hook_events
 from .host_conditions import (
     DAILY_BACKUP,
     FAILED_UNITS,
@@ -1606,37 +1606,12 @@ class HandlerSilentFailureAlarm:
                 {},
                 "ONEX_HOOK_EVENTS_COMMAND is not set; the host timer has no way to read the table",
             )
-        try:
-            done = subprocess.run(
-                list(command),
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=self._options.hook_events_timeout_seconds,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            return {}, one_line(exc, "the command could not run")
-        if done.returncode != 0:
-            tail = one_line(done.stderr.strip()[-200:], "no stderr")
-            return {}, f"the command exited {done.returncode}: {tail}"
-        newest: dict[str, datetime] = {}
-        for line in done.stdout.splitlines():
-            if not line.strip():
-                continue
-            name, _, text = line.partition("|")
-            try:
-                at = datetime.fromisoformat(text.strip())
-            except ValueError:
-                return {}, f"unparseable line {one_line(line, 'empty')[:80]!r}"
-            if at.tzinfo is None:
-                return (
-                    {},
-                    f"stamp without a zone in line {one_line(line, 'empty')[:80]!r}",
-                )
-            host = host_id(name, self._options.host_aliases)
-            if host is not None:
-                newest[host] = max(newest.get(host, at), at)
-        return newest, ""
+        return read_newest_hook_events(
+            command,
+            self._options.hook_events_database_file,
+            self._options.hook_events_timeout_seconds,
+            self._options.host_aliases,
+        )
 
     @staticmethod
     def _read_controller_decisions(
