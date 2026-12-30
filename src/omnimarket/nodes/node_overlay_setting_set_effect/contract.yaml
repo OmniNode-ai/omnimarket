@@ -84,6 +84,13 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.models.overlay_documents.model_capture_expected_hosts_overlay:ModelCaptureExpectedHostsOverlay"
     first_document: {}
+  # OMN-28247: whether the watch looks up a listed host unseen inside its window at any age. Absent reads as off.
+  - overlay_id: capture_expected_hosts
+    loader_asserted: false
+    key: look_beyond_window
+    path: look_beyond_window
+    document_model: "omnimarket.models.overlay_documents.model_capture_expected_hosts_overlay:ModelCaptureExpectedHostsOverlay"
+    first_document: {}
   # OMN-28423: the tries of one item without progress after which a function generation run closes as stuck.
   - overlay_id: node_function_generation_orchestrator
     loader_asserted: false
