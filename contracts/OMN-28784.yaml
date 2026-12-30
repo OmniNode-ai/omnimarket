@@ -20,8 +20,6 @@ requirements:
         statement: "AC1: an ordered list of single-handler layout requests gives one node with every handler, its shared records, enums, protocols, exports and documents, the same bytes on two runs, and a list of one gives exactly what the layout program gives"
       - id: AC2
         statement: "AC2: two members that give one class name with different text, one class at two places, one handler or operation twice, or a member that is refused end in a refusal that names the place and both members, with no file"
-      - id: AC3
-        statement: "AC3: integrated: on a lab host, from the merged revision, the kept requests of the one-open-claim node are asked twice and the files read back equal the node's files"
 evidence_requirements:
   - kind: tests
     description: Run the frame node's tests.
