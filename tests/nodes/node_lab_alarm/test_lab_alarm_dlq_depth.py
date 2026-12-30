@@ -19,6 +19,8 @@ from omnibase_infra.nodes.node_dlq_depth_monitor_effect.handlers.handler_dlq_dep
     HandlerDlqDepthMonitor,
 )
 
+from omnimarket.models.lab_alarm_delivery import ModelLabAlarmDeliveryRequest
+from omnimarket.nodes.node_lab_alarm import runtime_lab_alarm_conditions
 from omnimarket.nodes.node_lab_alarm.handlers.alarm_route import (
     GatedAlarmChannel,
     HandlerAlarmSeverityRoute,
@@ -389,3 +391,49 @@ def test_dlq_depth_the_lane_transport_reads_without_a_group(
     assert seen["consumer"]["enable_auto_commit"] is False
     assert seen["consumer_stopped"]
     assert seen["admin_closed"]
+
+
+def test_dlq_depth_the_window_is_the_declared_one() -> None:
+    result = _Rig(InMemoryDlqTransport({_OTHER: (2, 2)}), window_seconds=600).run()
+    assert result.alarms == (f"{_OTHER}: 2 record(s) in 600s (bound 0), 2 retained",)
+
+
+@pytest.mark.parametrize("error", [OSError("disk"), ValueError("bad")])
+def test_dlq_depth_a_delivery_that_raises_fails_the_run(error: Exception) -> None:
+    class _Broken:
+        def handle(self, request: object) -> object:
+            raise error
+
+    transport = InMemoryDlqTransport({_OTHER: (1, 0)})
+    handler = HandlerDlqDepth(
+        monitor=HandlerDlqDepthMonitor(transport=transport, kill_switch_disabled=False),
+        transport=transport,
+        bounds=load_bounds(),
+        delivery=_Broken(),
+    )
+    lines: list[str] = []
+    assert run_tick("dlq-depth", handler, lines.append) == 2
+    result = handler.handle(ModelDlqDepthCommand(correlation_id="c"))
+    assert result.failure == f"delivery-unavailable:{type(error).__name__}"
+
+
+def test_dlq_depth_the_cli_verb_hands_the_verdict_to_the_overlay_delivery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+
+    class _Spy:
+        def handle(self, request: ModelLabAlarmDeliveryRequest) -> object:
+            seen.append(f"{request.condition}:{request.outcome.value}")
+            raise OSError("stop here")
+
+    raw = yaml.safe_load(
+        (_NODES / "node_lab_alarm" / "overlay.example.yaml").read_text(encoding="utf-8")
+    )
+    overlay_dir = tmp_path / "node_lab_alarm"
+    overlay_dir.mkdir()
+    (overlay_dir / "overlay.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
+    monkeypatch.setattr(runtime_lab_alarm_conditions, "_delivery_for", lambda _: _Spy())
+    assert main(["dlq-depth"]) == 2
+    assert seen == ["dlq_depth:INDETERMINATE"]
