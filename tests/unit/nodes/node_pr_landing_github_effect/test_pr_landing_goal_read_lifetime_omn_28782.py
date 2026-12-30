@@ -226,6 +226,9 @@ class Lab(World):
             **extra,
         )
 
+    def goal_pool_is_open(self) -> bool:
+        return [p.closed for p in self.pools if p.answered_goal] == [False]
+
     def assert_all_closed(self) -> None:
         assert self.pools, "no connection pool was opened"
         assert [p for p in self.pools if not p.closed] == []
@@ -367,6 +370,19 @@ async def test_landing_row_reader_closes_after_a_sent_request(lab: Lab) -> None:
     command = await granted_command(lab)
     result = await lab.writing_part().handle(command)
     only_merge(lab, result)
+    lab.assert_all_closed()
+
+
+async def test_landing_row_reader_closes_only_once_the_request_is_answered(
+    lab: Lab,
+) -> None:
+    """The last reader is open while the request is out, and closed afterwards."""
+    command = await granted_command(lab)
+    open_at_send: list[bool] = []
+    lab.on_merge = _sync(lambda: open_at_send.append(lab.goal_pool_is_open()))
+    result = await lab.writing_part().handle(command)
+    only_merge(lab, result)
+    assert open_at_send == [True], lab.events
     lab.assert_all_closed()
 
 
