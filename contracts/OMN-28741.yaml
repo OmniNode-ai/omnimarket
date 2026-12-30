@@ -18,43 +18,43 @@ context:
       - label: AC1
         criterion_hash: "sha256:20f012fbc2ae7a8c770f25a3e62f9572eaf146f6df25fb213242e506e72299a8"
         proposed_by: lane=q-rsd-endfolderchecks-1340
-        accepted_by: lane=q-rsd-endfolderseven-0755
-        accepted_at: "2026-12-30T08:03:24Z"
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
     dod-omn28741-run-folder-kept:
       - label: AC2
         criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
         proposed_by: lane=q-rsd-endfolderchecks-1340
-        accepted_by: lane=q-rsd-endfolderseven-0755
-        accepted_at: "2026-12-30T08:03:24Z"
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
     dod-omn28741-run-folder-only:
       - label: AC3
         criterion_hash: "sha256:db249b2665149601a33c1f49ae5b6de861eaaafa1ae37f960b6c06e4f93423a9"
         proposed_by: lane=q-rsd-endfolderchecks-1340
-        accepted_by: lane=q-rsd-endfolderseven-0755
-        accepted_at: "2026-12-30T08:03:24Z"
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
     dod-omn28741-container-read:
       - label: AC2
         criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
         proposed_by: lane=q-rsd-endfolderdocker-1925
-        accepted_by: lane=q-rsd-endfolderseven-0755
-        accepted_at: "2026-12-30T08:03:24Z"
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
     dod-omn28741-end-lines:
       - label: AC1
         criterion_hash: "sha256:20f012fbc2ae7a8c770f25a3e62f9572eaf146f6df25fb213242e506e72299a8"
         proposed_by: lane=q-rsd-endfoldertests-0410
-        accepted_by: lane=q-rsd-endfolderseven-0755
-        accepted_at: "2026-12-30T08:03:24Z"
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
       - label: AC2
         criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
         proposed_by: lane=q-rsd-endfoldertests-0410
-        accepted_by: lane=q-rsd-endfolderseven-0755
-        accepted_at: "2026-12-30T08:03:24Z"
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
     dod-omn28741-archive-after-proof:
       - label: AC2
         criterion_hash: "sha256:3b580bc90d5b596bdd226635f5cb5f4ecd8dd6d6a509f44ff605d662ad61116f"
         proposed_by: lane=q-rsd-endfoldersix-0630
-        accepted_by: lane=q-rsd-endfolderseven-0755
-        accepted_at: "2026-12-30T08:03:24Z"
+        accepted_by: lane=q-rsd-endfoldernine-0930
+        accepted_at: "2026-12-30T09:54:51Z"
 requirements:
   - id: req-omn28741-ended-run-folder
     statement: The run folder of an ended job is removed whole after a verified archive, or left untouched.
