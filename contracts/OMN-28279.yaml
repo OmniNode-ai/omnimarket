@@ -9,6 +9,32 @@ delivers: [AC3, AC7, AC8]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28279-code-job-size-band:
+      - label: AC3
+        criterion_hash: "07c6acd6e7ddbf808f1163037102fd66c5757d5a7052871f52a34f2278a2bf6f"
+        proposed_by: "lane=q-fw2628279-1611"
+        accepted_by: "lane=q-rsd-codejobreader2-0630"
+        accepted_at: "2026-12-30T06:47:05Z"
+    dod-omn28279-code-job-every-delivery:
+      - label: AC3
+        criterion_hash: "07c6acd6e7ddbf808f1163037102fd66c5757d5a7052871f52a34f2278a2bf6f"
+        proposed_by: "lane=q-rsd-codejobstop-0430"
+        accepted_by: "lane=q-rsd-codejobreader2-0630"
+        accepted_at: "2026-12-30T06:47:05Z"
+    dod-omn28279-code-job-final-tests:
+      - label: AC7
+        criterion_hash: "523e4c79fb7d00fa1220913e14571659ee9b5beb934b8ca8dfa7afacbb6cf5bb"
+        proposed_by: "lane=q-rsd-codejobtests-2155"
+        accepted_by: "lane=q-rsd-codejobreader2-0630"
+        accepted_at: "2026-12-30T06:47:05Z"
+    dod-omn28279-code-job-list-served:
+      - label: AC8
+        criterion_hash: "c1c3718e0cc820d25b6605431797383fbca9ab1be008e77ff5ce476a8bb3cee2"
+        proposed_by: "lane=q-rsd-codejobtests-2155"
+        accepted_by: "lane=q-rsd-codejobreader2-0630"
+        accepted_at: "2026-12-30T06:47:05Z"
 requirements:
   - id: req-code-job-events
     statement: Every code job leaves two countable events, and a job cut off by time says so.
