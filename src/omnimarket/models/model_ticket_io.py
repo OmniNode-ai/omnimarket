@@ -353,12 +353,21 @@ class ModelCreateTicketRequest(BaseModel):
         description="The criterion line that takes the named line's place (replace_criterion).",
     )
 
+    judging: bool | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description=(
+            "read only: read live, past the kept copies and any read in flight, and "
+            "answer the evidence a Done is judged on as ``judged``."
+        ),
+    )
     expected: ModelExpectedTicket | None = Field(
         default=None,
         exclude_if=_unset,
         description=(
-            "transition to the state named Done only: the issue id, state id and assignee "
-            "id (null for none) the Done was judged on; it is written only for exactly these."
+            "transition to the state named Done only: the issue id, state id, assignee "
+            "id (null for none) and time of last change the Done was judged on; it is "
+            "written only for exactly these."
         ),
     )
     requesting_principal: str = Field(
@@ -372,6 +381,8 @@ class ModelCreateTicketRequest(BaseModel):
     @model_validator(mode="after")
     def _fields_for_operation(self) -> ModelCreateTicketRequest:
         op = self.operation
+        if self.judging and op is not EnumTicketOperation.READ:
+            raise ValueError("judging is only valid with operation=read")
         if self.expected is not None and (
             op is not EnumTicketOperation.TRANSITION
             or self.state.strip().casefold() != "done"
@@ -589,6 +600,14 @@ class ModelCreateTicketResult(BaseModel):
         default=None,
         exclude_if=_unset,
         description="read: seconds since read_at; set with read_at.",
+    )
+    judged: ModelExpectedTicket | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description=(
+            "judging read: what a Done may be judged on, from the answer that shows the "
+            "state; left out when any part of it was not read."
+        ),
     )
     comment_id: str = Field(default="", description="Created comment id (comment).")
     guard_path: str = Field(

@@ -1378,6 +1378,11 @@ class HandlerInferenceIntent:
         native = _native_request(intent)
         if native is not None:
             headers = anthropic_messages.native_headers(native, api_key or None)
+        # OMN-26688 AC10: the workspace of the key is cut from what the provider says, as
+        # the key is, on each address that takes one.
+        row = resolve_byok_backend_by_endpoint(base_url)
+        workspace = row.workspace_header if row is not None else None
+        private = tuple(said for name, said in headers.items() if name == workspace)
 
         # OMN-17098: fail-closed model-attribution guard, the same one OMN-16419
         # put on ``HandlerLlmDelegationCall`` and the one this handler -- the path
@@ -1393,7 +1398,7 @@ class HandlerInferenceIntent:
         # not name, and ``None`` ("no evidence") never refuses the call. A keyless
         # local server is checked as before.
         served_ids: frozenset[str] | None = None
-        sent_keys = secrets_from_headers(headers)
+        sent_keys = secrets_from_headers(headers) + private
         if not sent_keys:
             served_ids = transport.get_served_model_ids(base_url, extra_headers=headers)
         if served_ids is not None and intent.model not in served_ids:

@@ -462,8 +462,15 @@ def queue_age(brief: str, placed: datetime) -> str | None:
     )
 
 
-#: Every code job carries this: what to do when its change is a draft that only waits for a ready place.
+#: Every job carries this. Its change stays a draft until a second reader accepted it, and only the orchestrator marks it
+#: ready; the words ending the first part are the ones the second-reader source reads to queue the reading (OMN-27838).
+#: The second part says what to do when a change is a draft that only waits for a ready place.
 DRAFT_HELD_LINE = (
+    "second-reader: a change of this job is a draft (pr-create --draft) and stays one. A second reader who wrote none of "
+    "the change accepts it first, and ONLY the orchestrator marks a change ready: no line marks a change ready or hands "
+    "one off with needs=land itself, even where a step of this brief or of the runner says to hand off. While no second "
+    "reader has accepted the head of a draft you finished, end outcome=done with an end row that carries "
+    "pr=<repo>#<n> and head=<sha> cells and the words: wants a second reader from another lane.\n"
     "held-draft: a change the ready limit or a draft order keeps as a draft is not yours to mark ready or hand off. "
     "Do the useful work on it (repair a red, prove the head, post the proof), and when waiting is all that is left end "
     "outcome=done saying 'done, waits for the ready list', never blocked or partial."
@@ -478,7 +485,8 @@ def task_text(
     """The brief, with the line's own pull request continued and every other one it names cited.
 
     A job with an OMN ticket then carries one ``rsd-version:`` line, which the runner copies onto its CLAIM and TERMINAL,
-    and a version 2 code job its two steps, under ``rsd`` or the settings in force (OMN-28202). With ``placed`` it ends
+    and a version 2 code job its two steps, under ``rsd`` or the settings in force (OMN-28202). Every job is then told that
+    its change stays a draft (``DRAFT_HELD_LINE``). With ``placed`` it ends
     with the age of the brief's ``Read at`` time."""
     text = re.sub(rf"(?m)^{VERSION_LINE_PREFIX.strip()}.*(?:\n|$)", "", line.brief)
     if added := delivers_line(line.brief):
@@ -500,8 +508,7 @@ def task_text(
             )
         )
         text += "".join(f"\n{each}" for each in decided.launch_lines)
-        if not is_read_only(line.brief):
-            text += f"\n{DRAFT_HELD_LINE}"
+    text += f"\n{DRAFT_HELD_LINE}"
     age = None if placed is None else queue_age(line.brief, placed)
     return text + "\n" + (age + "\n" if age else "")
 
@@ -769,6 +776,7 @@ def plan_tick(
     runner_refused: Mapping[str, tuple[datetime, int, str]] | None = None,
     busy_tickets: Collection[str] = (),
     busy_prs: Collection[str] = (),
+    holders: Mapping[str, str] | None = None,
     draft_pr: DraftPrReader | None = None,
     places: ProtocolQueuePlaces,
 ) -> ModelLaneQueuePlan:
@@ -791,7 +799,8 @@ def plan_tick(
     whether a pull request is an open draft: a repair line (``q-pr-``) continuing one is not leased and stays queued
     until the change is ready again (OMN-27100). ``bounds.ordinary_places`` allows ordinary lines to start alongside P0
     only on independent pinned hosts. A line held by its ticket or pull request carries that reason on its row,
-    with no attempt counted.
+    with no attempt counted. ``holders`` names the running lane that holds each busy ticket and pull request, so the
+    reason names it; a holding line or a line taken earlier in the plan is named the same way.
     """
     crashed = crashed or {}
     every_claim = set(claimed)
@@ -924,9 +933,7 @@ def plan_tick(
     holding = started_lines + _lines_in_flight(
         queue, rows, placer, every_claim, now, settle=settle, grace=grace
     )
-    tickets = {line.ticket for line in holding} | set(busy_tickets)
-    tickets -= {NO_TICKET, ""}
-    prs = set(busy_prs).union(*(named_prs(line.pr, line.brief) for line in holding))
+    owners = places.owners((*busy_tickets, *busy_prs), holders, holding)
     already, unsettled, malformed = [], [], []
     pr_merged: list[str] = []
     pr_closed: list[str] = []
@@ -969,23 +976,25 @@ def plan_tick(
                 malformed.append(lane)
             continue
         second = second_lane_prs(line.brief)
-        busy = not prs.isdisjoint(second) if second else line.ticket in tickets
+        keys = second or (line.ticket,)
         if not places.admit(
             queue,
             placer,
             lane,
             row,
             resumed=lane in resumed,
-            busy=busy,
+            busy=not owners.keys().isdisjoint(keys),
             by_pr=bool(second),
             full_reason=RUN_FULL if full else "",
+            holder=places.holder(owners, lane, keys),
         ):
             continue
         if started is not None:
             queue.clear_started(lane, placer)
         hosts[lane] = line.host
-        tickets.add(line.ticket)
-        prs.update(named_prs(line.pr, line.brief), second)
+        places.take(
+            owners, lane, (line.ticket, *named_prs(line.pr, line.brief), *second)
+        )
     # Resumed leases use the same rank and age as freshly leased lines.
     order = places.handle(
         ModelQueuePlacesRequest(
@@ -1011,6 +1020,7 @@ def plan_tick(
                 full=len(take) >= room,
                 room=room,
                 now=now,
+                owners=owners,
             ),
         )
         for lane in (*marked, *order.marked)

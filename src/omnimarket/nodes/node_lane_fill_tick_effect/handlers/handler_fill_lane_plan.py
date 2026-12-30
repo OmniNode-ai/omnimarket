@@ -44,6 +44,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     LaneQueueInputError,
     LedgerRowBatch,
     ModelLaneRows,
+    running_holders,
     running_prs,
     running_tickets,
 )
@@ -142,6 +143,7 @@ class HandlerFillLanePlan:
             on_refused=self._report.closing(self._batch.refused()),
             busy_tickets=running_tickets(lanes),
             busy_prs=running_prs(lanes),
+            holders=running_holders(lanes),
             no_host=lanes.no_host,
             host_state=lanes.host_state,
             runner_refused=lanes.runner_refused,

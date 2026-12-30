@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_image_labels_read_effect
+contract_name: node_image_labels_read_effect
+node_name: node_image_labels_read_effect
+lifecycle: experimental
+node_type: effect
+runtime_profiles: []
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: "0.1.0"
+description: >-
+  The labels behind one image digest, read from a registry over HTTP (OMN-26906, AC5). The one question is which labels
+  the runnable manifests of repository@digest carry. Every manifest and config is accepted only when its bytes hash to
+  the digest it was asked by, an index is read for every platform and the attestation entry is left out. An answer that
+  is cut, refused or not what the digest names, and an unread time limit, leave the image unread with the reason.
+input_model:
+  name: ModelImageLabelsReadRequest
+  module: omnimarket.models.image_labels.model_image_labels
+  description: The registry address and the repository@digest to read.
+output_model:
+  name: ModelImageRead
+  module: omnimarket.models.image_labels.model_image_labels
+  description: The labels of each runnable manifest, or the reason the image was not read.
+handler:
+  module: omnimarket.nodes.node_image_labels_read_effect.handlers.handler_image_labels_read
+  class: HandlerImageLabelsRead
+  input_model: omnimarket.models.image_labels.model_image_labels.ModelImageLabelsReadRequest
+  output_model: omnimarket.models.image_labels.model_image_labels.ModelImageRead
+# No handler_routing: the node subscribes to no topic and the sprint closer builds the handler in process, through
+# ProtocolImageLabels. This is the shape node_delegation_completion_rate_effect declares for a handler the bus never reaches.
+
+# The time one registry answer is waited for, held only in the settings store: this names the record, the key, its type
+# and unit. A value that is not stored leaves the image unread and names the key.
+stored_limits:
+  overlay_id: node_image_labels_read_effect
+  keys:
+    registry_call_timeout_seconds:
+      type: integer
+      unit: seconds
+      meaning: How long one registry answer (a manifest or a config blob) is waited for.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  # The sprint closer asks this node in its own process, through ProtocolImageLabels.
+  callers:
+    - path: src/omnimarket/nodes/node_sprint_closer_effect/contract.yaml
+lab_proof_surface:
+  runs_by: command
+  reason: "The node subscribes to no topic; the sprint closer calls it in process."
+  substitute_proof:
+    how: "The node's own tests at the change's exact head on a lab host"
+    host_classes: [lab]
+descriptor:
+  node_archetype: effect
+  runtime_profiles: []
+  purity: effectful
+  idempotent: true
+metadata:
+  transport_type: http
+  description: Read the labels behind one image digest from a registry.
+  author: OmniNode Team
+  created: '2026-12-28'
