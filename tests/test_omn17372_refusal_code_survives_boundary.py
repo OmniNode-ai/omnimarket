@@ -256,7 +256,7 @@ def test_the_flattened_refusal_still_classifies_to_the_wire_code(
         assert _REMEDIATION_PHRASE in terminal.failure_reason.casefold()
     elif reason is EnumCustomerKeyRefusalReason.ADDRESS_NOT_PUBLIC:
         # OMN-28737: the customer can fix this one; the text says how.
-        assert "Use a public address" in terminal.failure_reason
+        assert "Use this server from onex" in terminal.failure_reason
     else:
         # OMN-24562: a route refusal names its own reason, not a key to register.
         assert "does not clear this" in terminal.failure_reason
