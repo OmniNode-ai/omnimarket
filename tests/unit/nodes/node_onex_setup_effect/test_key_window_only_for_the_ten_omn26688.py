@@ -163,13 +163,19 @@ async def test_ac7_the_key_window_still_opens_for_one_of_the_ten(way: Any) -> No
     assert opened, words
 
 
+@pytest.mark.parametrize("change", [False, True], ids=["new-key", "changed-key"])
 @pytest.mark.parametrize(("provider", "said"), [("glm", True), ("openai", False)])
 async def test_r9_the_zai_window_says_which_key_may_be_used(
-    provider: str, said: bool
+    provider: str, said: bool, change: bool
 ) -> None:
     made, _backend = add._app()
     async with made.run_test(size=(140, 40)) as pilot:
-        window = await add._window(pilot, made, provider)
+        await start(pilot)
+        window = KeyScreen(
+            provider, change=change, runner=made._runner, list_models=None
+        )
+        made.push_screen(window)
+        await settle(pilot)
         shown = str(window.query_one("#ks-hint", Static).render())
         assert window.query("#ks-save"), "the window that saves the key"
 

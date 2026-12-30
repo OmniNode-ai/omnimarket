@@ -32,7 +32,8 @@ F9.  A key that Z.AI marks with 1315, on either address, is saved, or its text i
 F10. The refusal waits for the Coding Plan address, which may not answer.
 F11. A normal key is refused. That includes an older one that both addresses answer.
 F12. The person is not told, before the key is saved, that only a Standard API Key
-     may be used and why. Or another provider's key gets that sentence.
+     may be used and why, by ``onex secret set`` or by ``onex models add``. Or another
+     provider's key gets that sentence.
 
 The stand-in for Z.AI sits below the real HTTP client: the model list, the
 one-token request, the reading of the answer, the command and the cloud intake
@@ -52,7 +53,6 @@ from click.testing import CliRunner, Result
 from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
 
 from omnimarket.cli.cli_secret import models_group, secret_group
-from omnimarket.handlers.handler_model_keys import resolve_plan
 from omnimarket.handlers.routing import byok_model_discovery
 from omnimarket.handlers.routing.byok_plan_detection import detect_byok_plan
 from omnimarket.handlers.routing.byok_provider_backends import (
@@ -65,6 +65,9 @@ from omnimarket.inference.local_byok_credential_adapter import (
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
 from omnimarket.nodes.node_model_setup_effect.handlers import handler_model_setup
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
+    setup_provider_traits,
+)
 from omnimarket.projection.credential_publisher import (
     CredentialPlanUndeterminedError,
     ModelInferenceCredentialCreateRequest,
@@ -113,7 +116,6 @@ def _unreachable(request: httpx.Request) -> httpx.Response:
 
 NO_CREDIT = _error(429, "1113")
 TOO_MANY = _error(429, "1302")
-WINDOW_SPENT = _error(429, "1308")
 WRONG_KEY = _error(401, "1000")
 PLAN_KEY = _error(429, "1315")
 
@@ -195,11 +197,17 @@ async def test_ac13_no_credit_on_both_addresses_is_a_general_key(zai: FakeZai) -
     ("general", "coding", "outcome"),
     [
         pytest.param(NO_CREDIT, _answers, "not_permitted", id="F3-plan-key"),
-        pytest.param(NO_CREDIT, WINDOW_SPENT, "not_permitted", id="F3-plan-key-spent"),
+        *(
+            pytest.param(
+                NO_CREDIT, _error(429, spent), "not_permitted", id=f"F3-{spent}"
+            )
+            for spent in ("1308", "1310", "1316", "1317")
+        ),
         pytest.param(NO_CREDIT, _unreachable, "inconclusive", id="F4-unreachable"),
         pytest.param(NO_CREDIT, TOO_MANY, "inconclusive", id="F4-too-many"),
         pytest.param(NO_CREDIT, WRONG_KEY, "inconclusive", id="F4-refused-there"),
         pytest.param(WRONG_KEY, WRONG_KEY, "rejected", id="F5-wrong-key"),
+        pytest.param(_error(403, "0"), _error(403, "0"), "rejected", id="F5-403"),
         pytest.param(WRONG_KEY, NO_CREDIT, "inconclusive", id="F5-only-plan-knows-it"),
         pytest.param(TOO_MANY, NO_CREDIT, "inconclusive", id="F6-general-too-many"),
         pytest.param(TOO_MANY, TOO_MANY, "inconclusive", id="F6-both-too-many"),
@@ -215,8 +223,21 @@ async def test_ac13_only_no_credit_on_both_addresses_gives_a_plan(
     assert (found.outcome, found.plan) == (outcome, None)
 
 
-async def test_ac13_no_credit_inside_a_200_is_read_the_same(zai: FakeZai) -> None:
-    zai.general = zai.coding = _error(200, "1113")
+def _answers_with_an_error(_request: httpx.Request) -> httpx.Response:
+    choices = [{"message": {"role": "assistant", "content": ""}}]
+    return httpx.Response(200, json={"choices": choices, "error": {"code": "1113"}})
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(_error(200, "1113"), id="inside-a-200"),
+        pytest.param(_error(400, "1113"), id="with-a-400"),
+        pytest.param(_answers_with_an_error, id="next-to-choices"),
+    ],
+)
+async def test_ac13_no_credit_is_read_by_its_code(zai: FakeZai, answer: Answer) -> None:
+    zai.general = zai.coding = answer
 
     found = await detect_byok_plan("glm", _KEY)
 
@@ -232,6 +253,7 @@ async def test_ac13_no_credit_inside_a_200_is_read_the_same(zai: FakeZai) -> Non
         pytest.param(NO_CREDIT, PLAN_KEY, id="F9-plan-address-marks-it"),
         pytest.param(WRONG_KEY, PLAN_KEY, id="F9-only-plan-address-knows-it"),
         pytest.param(_error(200, "1315"), _unreachable, id="F9-inside-a-200"),
+        pytest.param(_error(400, "1315"), _unreachable, id="F9-with-a-400"),
     ],
 )
 async def test_ac14_a_key_zai_marks_as_a_plan_key_is_refused(
@@ -332,13 +354,55 @@ def test_ac14_the_command_says_which_key_may_be_used_before_it_saves(
     assert said < done.output.index(f"Stored {_REF}")
 
 
-def test_ac14_another_provider_does_not_get_the_sentence() -> None:
-    said: list[str] = []
+def _models_add(monkeypatch: pytest.MonkeyPatch, provider: str, model: str) -> str:
+    """What ``onex models add`` prints; its one test of the key does not pass here."""
+    monkeypatch.setattr(
+        handler_model_setup,
+        "run_pinned_delegation",
+        lambda *_args, **_kw: (1, "", "onex delegate failed: no_answer: (run abc)"),
+    )
+    done = CliRunner().invoke(
+        models_group, ["add", provider, "--model", model], input=f"{_KEY}\n"
+    )
+    assert f"Waiting for {model} to answer" in done.output, done.output
+    return done.output
 
-    assert resolve_plan("openai", "made-up", None, said.append) == (None, None)
-    assert resolve_plan("anthropic", "made-up", None, said.append) == (None, None)
 
-    assert said == []
+def test_ac14_models_add_says_which_key_may_be_used_before_it_tests_it(
+    zai: FakeZai, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    zai.general = _answers
+
+    said = _models_add(monkeypatch, "zai", _MODEL)
+
+    assert _WHY_NOT_A_PLAN_KEY in said
+    assert said.index("Create a Standard API Key") < said.index("Waiting for")
+
+
+def test_ac14_models_add_does_not_say_it_for_opencode(
+    zai: FakeZai, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = resolve_byok_provider_backend("opencode")
+    assert row is not None
+    model = row.default_models[0]
+    monkeypatch.setattr(
+        httpx.HTTPTransport,
+        "handle_request",
+        lambda _self, _request: httpx.Response(200, json={"data": [{"id": model}]}),
+    )
+
+    said = _models_add(monkeypatch, "opencode", model)
+
+    assert "Coding Plan" not in said
+    assert "Standard API Key" not in said
+
+
+def test_ac14_only_the_hint_of_zai_speaks_of_a_plan_key() -> None:
+    offered = setup_provider_traits().offered()
+
+    assert len(offered) == 10
+    assert [p.provider for p in offered if "Coding Plan" in p.hint] == ["glm"]
+    assert [p.provider for p in offered if "Standard API Key" in p.hint] == ["glm"]
 
 
 def test_ac13_the_command_still_refuses_a_wrong_key(zai: FakeZai) -> None:
