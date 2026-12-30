@@ -21,7 +21,8 @@
 #   filesystem is read once, and only below min_free_gib are entries untouched for keep_days evicted, oldest first, until the entries'
 #   own bytes bring the free space to target_free_gib.
 #   `size_walk_threads` on a `min_gib` rule: the most threads that walk may use. The walk is then limited to the CPUs that give
-#   at most that many (4 gives one CPU and 3 threads) and runs at idle I/O priority. Unset: no limit.
+#   at most that many (4 gives one CPU and 3 threads) and runs at idle I/O priority. Unset: no limit. A host without taskset or ionice
+#   runs no walk and the pass records an error.
 # docker_timeout_seconds: the most one docker call may take; past it the runner state or the container mounts read as unreadable.
 hosts:
   - name: pool-a

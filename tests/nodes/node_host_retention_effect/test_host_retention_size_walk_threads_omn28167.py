@@ -266,40 +266,40 @@ def test_the_limit_stays_inside_the_cpus_the_pass_itself_may_use(
     assert seen == [[*prefix, "5,9", *walk], [*prefix, "2,5,9", *walk]]
 
 
-def test_a_host_without_ionice_still_limits_the_cpus(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen: list[list[str]] = []
-
-    def fake(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        seen.append(argv)
-        return subprocess.CompletedProcess(argv, 0, "4096\n", "")
-
-    monkeypatch.setattr(subprocess, "run", fake)
-    monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: {0, 1}, raising=False)
-    monkeypatch.setattr(
-        shutil, "which", lambda name: None if name == "ionice" else f"/usr/bin/{name}"
-    )
-
-    _size("uv", tmp_path, 1)
-
-    walk = ["uv", "cache", "size", "--cache-dir", str(tmp_path)]
-    assert seen == [["taskset", "-c", "1", *walk]]
-
-
+@pytest.mark.parametrize("missing", ["taskset", "ionice"])
 def test_a_declared_limit_that_cannot_be_applied_runs_no_walk(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: str
 ) -> None:
     ran: list[list[str]] = []
     monkeypatch.setattr(subprocess, "run", lambda argv, **_kw: ran.append(argv))
     monkeypatch.setattr(
-        shutil, "which", lambda name: None if name == "taskset" else f"/usr/bin/{name}"
+        shutil, "which", lambda name: None if name == missing else f"/usr/bin/{name}"
     )
 
-    with pytest.raises(OSError, match="taskset"):
+    with pytest.raises(OSError, match=missing):
         _size("uv", tmp_path, 1)
 
     assert ran == []
+
+
+def test_an_ionice_that_cannot_set_the_class_runs_no_walk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    ionice = bin_dir / "ionice"
+    ionice.write_text(
+        '#!/bin/sh\necho "ionice: ioprio_set failed" >&2\nexit 1\n', encoding="utf-8"
+    )
+    ionice.chmod(ionice.stat().st_mode | stat.S_IXUSR)
+    marker = tmp_path / "uv-ran"
+    uv = _fake_uv(tmp_path, f'touch "{marker}"; echo 12345')
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+
+    with pytest.raises(OSError, match="ioprio_set"):
+        _size(uv, tmp_path, 1)
+
+    assert not marker.exists()
 
 
 def test_a_limited_walk_that_outlives_its_timeout_is_killed_and_names_uv(

@@ -3,7 +3,7 @@
 """Size a uv cache on a limited number of CPUs, at idle I/O priority (OMN-28167).
 
 ``uv cache size`` sizes the threads of its walk from the CPUs it may run on and reads no variable for it, so the limit is on
-the CPUs. Without ``taskset`` it cannot be applied, which is an error: a declared limit is never silently dropped.
+the CPUs. Without ``taskset`` or ``ionice`` it cannot be applied, which is an error: a declared limit is never silently dropped.
 """
 
 from __future__ import annotations
@@ -28,11 +28,12 @@ class HandlerUvCacheSizeWalk:
     def handle(self, request: ModelUvCacheSizeWalkRequest) -> ModelUvCacheSizeWalk:
         if not shutil.which("taskset"):
             raise OSError("size_walk_threads is declared and taskset is not installed")
+        if not shutil.which("ionice"):
+            raise OSError("size_walk_threads is declared and ionice is not installed")
         allowed = sorted(os.sched_getaffinity(0))[-request.walk_cpus :]
-        # A host with no ``ionice`` keeps its own I/O order.
-        idle = ["ionice", "-c3"] if shutil.which("ionice") else []
         argv = [
-            *idle,
+            "ionice",
+            "-c3",
             "taskset",
             "-c",
             ",".join(str(cpu) for cpu in allowed),
