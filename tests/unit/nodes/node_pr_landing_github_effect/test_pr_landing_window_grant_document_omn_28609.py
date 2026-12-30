@@ -860,7 +860,7 @@ def test_grant_from_the_stored_window_document_unanswered_store_is_not_absent() 
 
     class Down:
         def __getattr__(self, _name: str) -> Any:
-            raise OSError("the settings store does not answer")
+            raise AttributeError("the settings store does not answer")
 
     with pytest.raises(NodeOverlayStoreUnansweredError):
         read_window_document(ModelPrLandingWindowSetting, store=Down())

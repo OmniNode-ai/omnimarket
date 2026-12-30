@@ -743,7 +743,7 @@ class HandlerPrLandingOrchestrator:
         """Read, and where the rule says so write, until the dispatch has one answer."""
         window_key, records = _keys(row.repository)
         record_key = f"{records}{member.window_number}"
-        for _step in _SETTLE_STEPS:
+        for _ in _SETTLE_STEPS:
             payload = store.load(record_key).payload
             record = json.loads(payload) if payload is not None else {}
             stored = store.load(window_key)

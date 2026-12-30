@@ -1165,7 +1165,7 @@ async def _answer_of_the_writing_part(change: Callable[[World], None]) -> str | 
 
 
 def _leave_as_is(world: World) -> None:
-    del world  # the exact grant, unchanged
+    """The exact grant, unchanged."""
 
 
 def _remove_grant(world: World) -> None:
@@ -1262,7 +1262,7 @@ async def test_dispatch_requires_one_exact_current_grant_setting_deleted(
     assert (outcome(world), len(world.writes)) == (None, writes)
 
     world.setting = back
-    emitted = await next_pass(world, minutes=100)
+    await next_pass(world, minutes=100)
     assert outcome(world) == ("merged" if sent else "unsent")
     assert len(world.writes) == writes
     assert world.merges == world.writes
