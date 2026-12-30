@@ -427,7 +427,12 @@ def test_ac13_a_key_with_credit_is_not_told_that_credit_is_missing(
 
 
 def _delegate_ends_with(
-    failure_class: str, code: str, error: str
+    failure_class: str,
+    code: str,
+    error: str,
+    *,
+    status: int = 429,
+    why: str = "every_rung_rate_limited",
 ) -> tuple[int, str, str]:
     """What the ``onex delegate --json`` child gave on 2026-12-30 for a 429 of Z.AI.
 
@@ -437,7 +442,7 @@ def _delegate_ends_with(
     terminal = {
         "status": "failed",
         "terminal_failure_cause": "returned_to_caller",
-        "terminal_failure_reason": "every_rung_rate_limited",
+        "terminal_failure_reason": why,
         "provider": f"https://api.z.ai{_GENERAL}/chat/completions",
         "model_name": _MODEL,
         "error_message": f"no model you chose finished the task; {error}",
@@ -445,7 +450,7 @@ def _delegate_ends_with(
             {
                 "model_id": _MODEL,
                 "failure_class": failure_class,
-                "http_status": 429,
+                "http_status": status,
                 "provider_code": code,
                 "error_message": error,
             }
@@ -465,6 +470,15 @@ RUN_WITHOUT_CREDIT = _delegate_ends_with(
     "1113",
     f"PROVIDER_BILLING (HTTP 429 for model {_MODEL!r}): The provider refused on "
     "your account's billing.",
+)
+#: Another provider's answer for the same cause, such as OpenRouter's.
+RUN_PAYMENT_REQUIRED = _delegate_ends_with(
+    "provider_billing",
+    "402",
+    f"PROVIDER_BILLING (HTTP 402 for model {_MODEL!r}): The provider refused on "
+    "your account's billing.",
+    status=402,
+    why="every_rung_failed",
 )
 RUN_TOO_MANY = _delegate_ends_with(
     "rate_limited", "1302", f"RATE_LIMITED (HTTP 429 for model {_MODEL!r})"
@@ -489,11 +503,18 @@ def _models_add(
     return done.output
 
 
+@pytest.mark.parametrize(
+    "run",
+    [
+        pytest.param(RUN_WITHOUT_CREDIT, id="1113-with-a-429"),
+        pytest.param(RUN_PAYMENT_REQUIRED, id="a-402"),
+    ],
+)
 def test_ac13_models_add_ends_with_the_missing_credit(
-    zai: FakeZai, monkeypatch: pytest.MonkeyPatch
+    zai: FakeZai, monkeypatch: pytest.MonkeyPatch, run: tuple[int, str, str]
 ) -> None:
     """``models add`` tests each key once and keeps none that fails (OMN-26620 AC52)."""
-    said = _models_add(monkeypatch, "glm", _MODEL, RUN_WITHOUT_CREDIT)
+    said = _models_add(monkeypatch, "glm", _MODEL, run)
 
     assert _stored() == []
     assert "Z.AI accepted your key, but this account has no credit" in said
