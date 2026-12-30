@@ -2,7 +2,7 @@
   "captured_at": "2026-12-30",
   "ticket": "OMN-26688",
   "source": "developers.openai.com/api/docs/models/<id>.md, the row \"Chat Completions\" of the table \"Endpoints\" (public)",
-  "note": "116 pages read: the 111 that OpenAI's index links and 5 old ones that it does not. Each page's dated snapshots count with their model. Two pages have no such row.",
+  "note": "116 pages read: the 111 that OpenAI's index links and 5 old ones that it does not. Each page's dated snapshots count with their model. Two pages have no such row. Two ids of one family are not in this record, because a rule of this repository allows the name of that family in no file. Their pages say \"Not supported\".",
   "not_linked": [
     "dall-e-2",
     "dall-e-3",
@@ -162,8 +162,6 @@
     "gpt-live-1",
     "gpt-live-1.1",
     "gpt-live-transcribe",
-    "gpt-oss-120b",
-    "gpt-oss-20b",
     "gpt-realtime",
     "gpt-realtime-1.5",
     "gpt-realtime-2",

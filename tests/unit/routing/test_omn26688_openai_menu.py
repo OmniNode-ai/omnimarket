@@ -60,6 +60,15 @@ def test_m1_a_later_snapshot_of_a_model_that_cannot_chat_is_not_offered() -> Non
     assert _menu("openai", ["o3-pro-2027-01-31", "o1-pro-2027-01-31"]) == set()
 
 
+def test_m1_the_family_that_the_record_cannot_name_is_not_offered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The repository allows the family's name in no file: an invented id stands in.
+    ids = ["gpt-6-luna", "nova-oss-120b"]
+    assert _menu("openai", ids) == {"gpt-6-luna"}
+    assert _setup(monkeypatch, "openai", ids)[0] == {"gpt-6-luna"}
+
+
 def test_m2_every_model_that_can_chat_is_offered() -> None:
     offered = _menu("openai", SUPPORTED + NOT_SUPPORTED)
     assert sorted(set(SUPPORTED) - offered) == []
@@ -73,6 +82,7 @@ def test_m2_every_model_that_can_chat_is_offered() -> None:
         "o1-pro-max",  # a longer name than a listed one, not its snapshot
         "o3-2025-06-10-pro",  # a date in the middle is not a snapshot of o3-pro
         "gpt-7-oliver",  # "live" inside a word is not the kind "live"
+        "gpt-7-gloss",  # "oss" inside a word is not the kind "oss"
         "ft:gpt-6-luna:acme::a1b2c3d4",
         "ft:gpt-6-luna:acme:image-live-tts:a1b2c3d4",  # its owner's words
     ],
