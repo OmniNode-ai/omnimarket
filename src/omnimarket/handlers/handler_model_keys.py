@@ -162,6 +162,13 @@ def _refuse_plan_not_permitted(provider: str, plan: str) -> None:
         ) from None
 
 
+#: The sentence for a key whose plan the check did not find; any other outcome is "unknown".
+_UNDECIDED_PLAN = {
+    "rejected": "model_key_plans_refused",
+    "ambiguous": "model_key_plan_unclear",
+}
+
+
 def resolve_plan(
     provider: str | None, value: str, plan_option: str | None, echo: Echo = _quiet
 ) -> tuple[str | None, str | None]:
@@ -213,22 +220,13 @@ def resolve_plan(
     if detection.plan is not None:
         _refuse_plan_not_permitted(provider, detection.plan)
         echo(f"Detected plan: {detection.plan}.")
+        if detection.outcome == "no_credit":
+            echo(cli_failure.say("model_no_credit", provider=MODEL_LABELS[provider]))
         return detection.plan, detection.model
-    if detection.outcome == "rejected":
-        raise ModelKeyRefusedError(
-            f"every {provider} plan refused that key. Check that you copied the "
-            "whole key from the provider's key page. Nothing was stored."
-        )
-    if detection.outcome == "ambiguous":
-        raise ModelKeyRefusedError(
-            f"more than one {provider} plan accepts that key, and they are metered "
-            "differently, so this command will not choose for you. Run it again "
-            f"with --plan {' or --plan '.join(routable)}. Nothing was stored."
-        )
+    sentence = _UNDECIDED_PLAN.get(detection.outcome, "model_key_plan_unknown")
+    plans = " or --plan ".join(routable)
     raise ModelKeyRefusedError(
-        f"could not tell which {provider} plan that key belongs to (a plan could "
-        "not be reached, or answered with a throttle). Run the command again "
-        f"with --plan {' or --plan '.join(routable)}. Nothing was stored."
+        cli_failure.say(sentence, provider=provider, plans=plans)
     )
 
 
