@@ -37,6 +37,7 @@ from omnimarket.delegated_test_loop.lab_run_bus import (
     ProtocolLabRunBus,
     event_type_for,
 )
+from omnimarket.handlers.prompt_screening.key_shapes import KEY_SHAPES
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
@@ -90,23 +91,38 @@ _RECORDED = frozenset(
 
 
 _TOKEN_PATTERNS: tuple[re.Pattern[str], ...] = (
+    KEY_SHAPES,
     re.compile(r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}"),
     re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
 )
 _PEM_BEGIN = re.compile(r"-----BEGIN [^-]*PRIVATE KEY-----")
-_PEM_END = re.compile(r"-----END [^-]*PRIVATE KEY-----[^\n]*")
-_URL_USERINFO = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://([^/@\s]+:[^/@\s]+)@")
-_FLAG = re.compile(
-    r"--(?:password|token|secret|api-key)(?:=(\S*)|\s+(\S+))", re.IGNORECASE
+_PEM_END = re.compile(r"(-----END [^-]*PRIVATE KEY-----)[^\n]*")
+#: A URL's login: ``user:password`` with either side empty or not, or a long user alone (a token).
+_URL_USERINFO = re.compile(r"://([^/\s\"'<>@:]*:[^/\s\"'<>]+|[^/\s\"'<>@:?#]{12,})@")
+#: A name and its separator, never its value: a value may hold the next name (``Note: password=x``).
+_NAMED = re.compile(
+    r"(?<![A-Za-z0-9_.-])(?P<name>[A-Za-z0-9_.-]+)\\?[\"']?\s*(?:=|:(?!:|//))\s*"
 )
+_FLAG = re.compile(r"(?<![A-Za-z0-9_.-])(?P<name>--[A-Za-z][A-Za-z0-9-]*)\s+")
+_VALUE = re.compile(r"(?i:Basic|Bearer|Token)\s+\S+|\"[^\"\n]*\"|'[^'\n]*'|\S+")
 _USER_FLAG = re.compile(r"-u\s+(\S+)")
-_ASSIGNMENT = re.compile(
-    r"(?P<quote>[\"']?)(?P<name>[A-Za-z_][A-Za-z0-9_.-]*)(?P=quote)"
-    r"(?P<sep>\s*=\s*|:\s+)"
-    r"(?P<value>(?i:Basic|Bearer|Token)\s+\S+|\"[^\"]*\"|'[^']*'|\S+)"
+# A random string under no name: a long run read as many short fragments, or a long unbroken word of
+# letters and digits. A run that carries a date stamp is a file, lane or image name.
+_LONG_RUN = re.compile(r"[A-Za-z0-9+/=_-]{24,}")
+_WORD_PART = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+")
+_LONG_WORD = re.compile(r"[A-Za-z0-9]{32,}")
+_DATE_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}|\d{8}T\d{6}Z")
+_HEX_WORD = re.compile(r"[0-9a-fA-F]+")
+#: The words before a hex run that name it as a commit or a digest.
+_HASH_NAMED = re.compile(
+    r"(?:\b(?:head|commit|sha|sha1|sha256|sha-256|digest|revision|rev|base|tree|blob|at|merge|merged)\b"
+    r"[\s=:]{0,3}|#\d{1,7}[\s=:(]{1,3}|@)\Z",
+    re.IGNORECASE,
 )
-_SCHEME_WORDS = frozenset({"basic", "bearer", "token"})
+_HASH_NAME_CHARS = 16
+_RUN_CHARS = 24
+_FRAGMENT_CHARS = 2.7
 
 
 def _quoted_span(text: str, start: int, end: int) -> tuple[int, int]:
@@ -115,33 +131,59 @@ def _quoted_span(text: str, start: int, end: int) -> tuple[int, int]:
     return start, end
 
 
-def _collect(text: str) -> list[tuple[int, int]]:
+def _random_spans(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
-    for pattern in CREDENTIAL_VALUE_PATTERNS:
+    for run in _LONG_RUN.finditer(text):
+        token = run.group()
+        if _DATE_STAMP.search(token):
+            continue
+        parts = _WORD_PART.findall(token)
+        chars = sum(map(len, parts))
+        if (
+            chars >= _RUN_CHARS
+            and any(c.islower() for c in token)
+            and any(c.isupper() for c in token)
+            and chars / len(parts) < _FRAGMENT_CHARS
+        ):
+            spans.append(run.span())
+            continue
+        for found in _LONG_WORD.finditer(token):
+            word = found.group()
+            if word.isdigit() or word.isalpha():
+                continue
+            start, end = run.start() + found.start(), run.start() + found.end()
+            before = text[max(0, start - _HASH_NAME_CHARS) : start]
+            if _HEX_WORD.fullmatch(word) and _HASH_NAMED.search(before):
+                continue
+            spans.append((start, end))
+    return spans
+
+
+def _collect(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = _random_spans(text)
+    for pattern in (*CREDENTIAL_VALUE_PATTERNS, *_TOKEN_PATTERNS):
         for match in pattern.finditer(text):
             spans.append(match.span())
-    for pattern in _TOKEN_PATTERNS:
-        for match in pattern.finditer(text):
-            spans.append(match.span())
+    covered = 0
     for begin in _PEM_BEGIN.finditer(text):
+        if begin.start() < covered:  # an opener inside a block already withheld
+            continue
         end_match = _PEM_END.search(text, begin.end())
         spans.append((begin.start(), end_match.end() if end_match else len(text)))
+        # The rest of the end line is withheld too, but it may open the next block.
+        covered = end_match.end(1) if end_match else len(text)
     for match in _URL_USERINFO.finditer(text):
         spans.append(match.span(1))
-    for match in _FLAG.finditer(text):
-        group = 1 if match.group(1) is not None else 2
-        start, end = match.span(group)
-        spans.append(_quoted_span(text, start, end))
     for match in _USER_FLAG.finditer(text):
-        value = match.group(1)
-        if ":" in value:
+        if ":" in match.group(1):
             spans.append(_quoted_span(text, *match.span(1)))
-    for match in _ASSIGNMENT.finditer(text):
-        if not is_credential_field_name(match.group("name")):
-            continue
-        start, end = match.span("value")
-        start, end = _quoted_span(text, start, end)
-        spans.append((start, end))
+    for pattern in (_NAMED, _FLAG):
+        for match in pattern.finditer(text):
+            if not is_credential_field_name(match.group("name")):
+                continue
+            value = _VALUE.match(text, match.end())
+            if value is not None:
+                spans.append(_quoted_span(text, *value.span()))
     return spans
 
 
@@ -311,7 +353,8 @@ class ConcordLedgerPass:
     async def run(self, request: ModelConcordLedgerRequest) -> ModelConcordLedgerResult:
         try:
             messages = self._listed()
-            recorded = recorded_message_cells(await self._ledger.recorded_rows())
+            oldest = min((m.sent_at for m in messages), default=request.now)
+            recorded = recorded_message_cells(await self._ledger.recorded_rows(oldest))
         except (ConcordUnavailableError, ConcordLedgerUnreadableError) as exc:
             return _failed(request, str(exc))
         absent = [m for m in messages if _cell(m.message_id) not in recorded]
@@ -336,12 +379,14 @@ class ConcordLedgerPass:
                 f"concord returned {len(rows)} messages, the whole limit: older ones may be unread"
             )
         try:
-            return [ModelConcordListedMessage.model_validate(row) for row in rows]
+            listed = [ModelConcordListedMessage.model_validate(row) for row in rows]
         except ValidationError as exc:
             fields = sorted({str(e["loc"][0]) for e in exc.errors(include_input=False)})
             raise ConcordUnavailableError(
                 f"a concord message lacks a usable {', '.join(fields)}"
             ) from None
+        # A message listed twice is one message: one event, one row.
+        return list({m.message_id: m for m in listed}.values())
 
     async def _record(
         self,
@@ -354,7 +399,9 @@ class ConcordLedgerPass:
         refused: list[str] = []
         error = ""
         for message in absent[: self._settings.max_messages_per_pass]:
-            text, parts = withhold_logins(message.content)
+            # A text may hold half a character (a cut emoji), which no bus or file takes.
+            content = message.content.encode("utf-8", "backslashreplace").decode()
+            text, parts = withhold_logins(content)
             event = ModelConcordMessageRecorded(
                 event_id=uuid5(NAMESPACE_URL, f"concord-message/{message.message_id}"),
                 message_id=message.message_id,
@@ -461,32 +508,76 @@ class BusConcordLedger:
                 f"the ledger did not answer an append: {type(exc).__name__}"
             ) from None
 
-    async def recorded_rows(self) -> tuple[str, ...]:
-        rows: list[str] = []
-        cursor: str | None = None
-        for _ in range(self._settings.query_max_pages):
-            result = await asyncio.to_thread(self._page, cursor)
-            rows.extend(row.text for row in result.rows)
-            cursor = result.next_cursor
-            if cursor is None:
-                if result.truncated:
-                    raise ConcordLedgerUnreadableError("the ledger read was cut")
-                return tuple(rows)
-        raise ConcordLedgerUnreadableError(
-            "the ledger read has more pages than allowed"
-        )
+    async def recorded_rows(self, oldest_sent_at: datetime) -> tuple[str, ...]:
+        """Every row of this node that can name a message sent at ``oldest_sent_at`` or later.
 
-    def _page(self, cursor: str | None) -> ModelWorkLedgerQueryResult:
-        correlation_id = uuid4()
-        request = ModelWorkLedgerQueryRequest(
-            correlation_id=correlation_id,
-            query=EnumWorkLedgerQueryKind.ROWS,
-            since=self._settings.ledger_rows_since,
+        The read starts at the node's own newest row and goes back a window at a time, no window longer
+        than the query node answers. A row is written after its message was sent, so no window before the
+        oldest listed message, less the skew of two hosts' clocks, holds one of them.
+        """
+        newest = await asyncio.to_thread(self._newest_row_at)
+        if newest is None:
+            return ()
+        skew = timedelta(seconds=self._settings.ledger_clock_skew_seconds)
+        floor = oldest_sent_at - skew
+        window = timedelta(days=self._settings.ledger_window_days)
+        until = newest + skew
+        lines: list[str] = []
+        pages = 0
+        while until > floor:
+            since = max(floor, until - window)
+            cursor: str | None = None
+            size = self._settings.query_page_size
+            while True:
+                if pages >= self._settings.query_max_pages:
+                    raise ConcordLedgerUnreadableError(
+                        "the ledger read has more pages than allowed"
+                    )
+                pages += 1
+                result = await asyncio.to_thread(self._page, since, until, cursor, size)
+                refusal = result.refusal
+                too_large = refusal is not None and refusal.code == "answer_too_large"
+                if too_large and size > 1:  # long messages: ask for fewer rows a page
+                    size //= 2
+                    continue
+                _require_answer(result)
+                lines.extend(result.lines)
+                cursor = result.next_cursor
+                if cursor is None:
+                    if result.truncated:
+                        raise ConcordLedgerUnreadableError("the ledger read was cut")
+                    break
+            until = since
+        return tuple(lines)
+
+    def _newest_row_at(self) -> datetime | None:
+        """The stamp of this node's newest row, ``None`` when it has written none."""
+        result = self._ask(
+            query=EnumWorkLedgerQueryKind.LATEST_STATE,
             lanes=(ROW_LANE,),
             kinds=("STATUS",),
-            page_size=self._settings.query_page_size,
-            cursor=cursor,
         )
+        _require_answer(result)
+        return max((entry.at for entry in result.latest), default=None)
+
+    def _page(
+        self, since: datetime, until: datetime, cursor: str | None, size: int
+    ) -> ModelWorkLedgerQueryResult:
+        # ``lane`` and not ``lanes``: the query node narrows its row count by ``lane`` alone.
+        return self._ask(
+            query=EnumWorkLedgerQueryKind.ROWS,
+            since=since,
+            until=until,
+            lane=ROW_LANE,
+            kinds=("STATUS",),
+            page_size=size,
+            cursor=cursor,
+            lines_only=True,
+        )
+
+    def _ask(self, **fields: Any) -> ModelWorkLedgerQueryResult:
+        correlation_id = uuid4()
+        request = ModelWorkLedgerQueryRequest(correlation_id=correlation_id, **fields)
         try:
             terminal = self._query.ask(request, correlation_id)
             body = terminal.payload
@@ -495,18 +586,16 @@ class BusConcordLedger:
                 body = inner if isinstance(inner, dict) else {}
             if terminal.failed:
                 raise ConcordLedgerUnreadableError("the ledger query failed")
-            result = ModelWorkLedgerQueryResult.model_validate(body)
-        except ConcordLedgerUnreadableError:
-            raise
+            return ModelWorkLedgerQueryResult.model_validate(body)
         except (ProjectionUnreadableError, ValidationError) as exc:
             raise ConcordLedgerUnreadableError(
                 f"the ledger query gave no answer: {type(exc).__name__}"
             ) from None
-        if result.status != "ok" or result.error or result.refusal is not None:
-            raise ConcordLedgerUnreadableError(
-                f"the ledger query answered {result.status}"
-            )
-        return result
+
+
+def _require_answer(result: ModelWorkLedgerQueryResult) -> None:
+    if result.status != "ok" or result.error or result.refusal is not None:
+        raise ConcordLedgerUnreadableError(f"the ledger query answered {result.status}")
 
 
 LedgerOpener = Callable[

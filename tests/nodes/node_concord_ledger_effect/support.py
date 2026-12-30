@@ -130,7 +130,7 @@ class Ledger:
     def rows(self) -> list[str]:
         return [r for r in self.path.read_text().splitlines() if r]
 
-    async def recorded_rows(self) -> tuple[str, ...]:
+    async def recorded_rows(self, _oldest_sent_at: datetime) -> tuple[str, ...]:
         if self.unreadable:
             raise ConcordLedgerUnreadableError("the ledger query gave no answer")
         return () if self.lags else tuple(self.rows())

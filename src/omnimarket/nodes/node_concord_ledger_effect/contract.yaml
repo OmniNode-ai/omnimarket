@@ -83,7 +83,8 @@ concord_ledger:
   max_messages_per_pass: 200        # a longer backlog is finished by later passes
   check_min_age_seconds: 300        # check names only messages at least this old
   ledger_lane: dev                  # the bus lane the ledger query node answers on
-  ledger_rows_since: "2026-12-29T00:00:00Z"  # no row of this node is older
+  ledger_window_days: 31            # one read covers at most this; the query node refuses a longer window
+  ledger_clock_skew_seconds: 86400  # read this far past the oldest send time and the newest row's stamp
   query_page_size: 50
   query_max_pages: 2000
   bus_lane: dev

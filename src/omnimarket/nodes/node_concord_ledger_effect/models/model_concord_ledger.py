@@ -30,7 +30,8 @@ class ModelConcordLedgerSettings(BaseModel):
     max_messages_per_pass: int = Field(ge=1)
     check_min_age_seconds: int = Field(ge=0)
     ledger_lane: str = Field(min_length=1)
-    ledger_rows_since: AwareDatetime
+    ledger_window_days: int = Field(ge=1, le=31)
+    ledger_clock_skew_seconds: int = Field(ge=0)
     query_page_size: int = Field(ge=1)
     query_max_pages: int = Field(ge=1)
     bus_lane: str = Field(min_length=1)

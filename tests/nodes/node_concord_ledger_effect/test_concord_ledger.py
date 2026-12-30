@@ -37,6 +37,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
     work_ledger_query_replay as replay,
 )
 from tests.nodes.node_concord_ledger_effect.support import (
+    NOW,
     Concord,
     Ledger,
     message,
@@ -405,3 +406,27 @@ async def test_one_row_per_message_and_a_field_cannot_forge_a_cell(
 
     (row,) = ledger.rows()
     assert " | to=" not in row
+
+
+async def test_withholds_a_login_beside_half_a_character_and_goes_on(
+    tmp_path: Path,
+) -> None:
+    """A cut emoji in one text stops neither that message nor the next."""
+    concord = Concord(
+        tmp_path,
+        [
+            message("m1", "half \ud83d and password=" + "ab\ud83dcdefgh"),
+            message("m2", "next"),
+        ],
+    )
+    ledger = Ledger(tmp_path)
+
+    result = await HandlerConcordLedger(ledger_opener=ledger.opened).handle(
+        ModelConcordLedgerRequest(
+            mode=EnumConcordLedgerMode.RECORD, now=NOW, settings=overrides(concord)
+        )
+    )
+
+    assert (result.status, result.recorded) == ("ok", ("m1", "m2"))
+    assert "half \\ud83d and password=[withheld" in ledger.events[0].text
+    assert "cdefgh" not in ledger.events[0].text

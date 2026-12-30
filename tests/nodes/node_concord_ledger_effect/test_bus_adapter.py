@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -32,7 +32,6 @@ from omnimarket.nodes.node_concord_ledger_effect.protocols import (
     ConcordLedgerUnreadableError,
 )
 from omnimarket.nodes.node_lab_alarm.protocols import ProjectionUnreadableError
-from tests.unit.nodes.node_work_ledger_query_effect.state_fixtures import record
 
 pytestmark = pytest.mark.unit
 
@@ -45,7 +44,28 @@ class _Terminal:
         self.failed = failed
 
 
+_NEWEST = datetime(2026, 12, 30, 3, 0, tzinfo=UTC)
+_OLDEST_SENT = datetime(2026, 12, 30, 1, 0, tzinfo=UTC)
+
+
+def _latest(*stamps: datetime, **more: Any) -> dict[str, Any]:
+    """A latest-state answer: the node's newest row at each stamp."""
+    entries = [
+        {
+            "subject_kind": "lane",
+            "subject": "concord-ledger",
+            "row_type": "STATUS",
+            "row_id": f"r{index}",
+            "at": stamp,
+        }
+        for index, stamp in enumerate(stamps)
+    ]
+    return {"query": "latest-state", "latest": entries, **more}
+
+
 class _Query:
+    """Answers each request with the next page it was given; the first is the latest-state read."""
+
     def __init__(self, *pages: dict[str, Any], failed: bool = False) -> None:
         self.pages = list(pages)
         self.failed = failed
@@ -68,8 +88,8 @@ class _Query:
         return _Terminal(answer.model_dump(mode="json"), self.failed)
 
 
-def _rows(text: str, **more: Any) -> dict[str, Any]:
-    return {"rows": [record(text, "r1")], **more}
+def _lines(text: str, **more: Any) -> dict[str, Any]:
+    return {"lines": [text], **more}
 
 
 @pytest_asyncio.fixture
@@ -92,30 +112,70 @@ def _ledger(query: Any, bus: Any, **overrides: Any) -> BusConcordLedger:
 
 async def test_recorded_rows_are_read_page_by_page(bus: Any) -> None:
     second = _ROW.replace("m1", "m2")
-    query = _Query(_rows(_ROW, next_cursor="c1"), _rows(second))
+    query = _Query(_latest(_NEWEST), _lines(_ROW, next_cursor="c1"), _lines(second))
 
-    assert await _ledger(query, bus).recorded_rows() == (_ROW, second)
+    rows = await _ledger(query, bus).recorded_rows(_OLDEST_SENT)
 
-    first, next_page = query.requests
-    assert (first.lanes, first.kinds) == (("concord-ledger",), ("STATUS",))
-    assert first.since == datetime(2026, 12, 29, tzinfo=UTC)
+    assert rows == (_ROW, second)
+    latest, first, next_page = query.requests
+    assert (latest.query.value, latest.lanes, latest.kinds) == (
+        "latest-state",
+        ("concord-ledger",),
+        ("STATUS",),
+    )
+    assert (first.lane, first.lanes, first.kinds) == ("concord-ledger", (), ("STATUS",))
+    assert first.until == _NEWEST + timedelta(days=1)
+    assert first.since == _OLDEST_SENT - timedelta(days=1)
     assert (first.cursor, next_page.cursor) == (None, "c1")
+    assert first.lines_only
+
+
+_UNREAD = {"status": "error", "error": "database not read"}
 
 
 @pytest.mark.parametrize(
-    "query",
+    "pages",
     [
-        _Query(),
-        _Query(_rows(_ROW, truncated=True)),
-        _Query(_rows(_ROW, next_cursor="c1"), _rows(_ROW, next_cursor="c2")),
-        _Query(_rows(_ROW, status="error", error="database not read")),
-        _Query(_rows(_ROW), failed=True),
+        (),
+        (_latest(**_UNREAD),),
+        (_latest(_NEWEST),),
+        (_latest(_NEWEST), _lines(_ROW, truncated=True)),
+        (
+            _latest(_NEWEST),
+            _lines(_ROW, next_cursor="c1"),
+            _lines(_ROW, next_cursor="c2"),
+        ),
+        (_latest(_NEWEST), _lines(_ROW, **_UNREAD)),
+        (_latest(_NEWEST), _lines(_ROW, error="half read")),
+        (_latest(_NEWEST), _lines(_ROW, status="refused")),
     ],
-    ids=["no_answer", "cut", "too_many_pages", "error", "failed_terminal"],
+    ids=[
+        "no_answer",
+        "latest_error",
+        "no_page",
+        "cut",
+        "too_many_pages",
+        "error",
+        "error_text_only",
+        "refused",
+    ],
 )
-async def test_a_partial_ledger_read_is_an_error(query: _Query, bus: Any) -> None:
+async def test_a_partial_ledger_read_is_an_error(
+    pages: tuple[dict[str, Any], ...], bus: Any
+) -> None:
     with pytest.raises(ConcordLedgerUnreadableError):
-        await _ledger(query, bus, query_max_pages=2).recorded_rows()
+        await _ledger(_Query(*pages), bus, query_max_pages=2).recorded_rows(
+            _OLDEST_SENT
+        )
+
+
+async def test_a_failed_terminal_is_an_error(bus: Any) -> None:
+    query = _Query(_latest(_NEWEST), failed=True)
+
+    with pytest.raises(ConcordLedgerUnreadableError):
+        await _ledger(query, bus).recorded_rows(_OLDEST_SENT)
+
+    assert len(query.requests) == 1
 
 
 def _event() -> ModelConcordMessageRecorded:

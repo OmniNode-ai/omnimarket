@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Protocol
 
 from omnimarket.models.work_ledger_append import (
@@ -30,8 +31,11 @@ class ProtocolConcordList(Protocol):
 
 
 class ProtocolConcordLedger(Protocol):
-    async def recorded_rows(self) -> tuple[str, ...]:
-        """The ledger rows of earlier passes, whole, or ``ConcordLedgerUnreadableError``."""
+    async def recorded_rows(self, oldest_sent_at: datetime) -> tuple[str, ...]:
+        """The rows of earlier passes that can name a message sent at ``oldest_sent_at`` or later.
+
+        All of them, or ``ConcordLedgerUnreadableError``.
+        """
         ...
 
     async def publish(self, event: ModelConcordMessageRecorded) -> None:
