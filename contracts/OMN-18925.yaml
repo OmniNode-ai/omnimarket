@@ -3,12 +3,20 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC41"]
+delivers: ["AC69"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn18925-handover-rows-in-parts:
+      - label: AC69
+        criterion_hash: "c076b929633f52eba9d89cf5c7554dc211c2e79a0fa21f083d6136b5a950c0b1"
+        proposed_by: "lane=q-handsize18925-0017"
+    dod-omn18925-handover-rows-in-parts-deploy:
+      - label: AC69
+        criterion_hash: "c076b929633f52eba9d89cf5c7554dc211c2e79a0fa21f083d6136b5a950c0b1"
+        proposed_by: "lane=q-handsize18925-0017"
     dod-omn18925-run-record-read:
       - label: AC58
         criterion_hash: "b93d6d15b1249228e165d41d35529c6660b3eb1793bff21fceae413dbd1eb3ff"
@@ -387,6 +395,13 @@ requirements:
       - id: "AC64"
         statement: |-
           AC64: isolated: a backend row that names no output limit is accepted by the delegation backend resolver and by the routing reducer, which both give it the documented maximum output of its model (the declared catalogue fallback where no source states one), a limit the row declares is kept, and the resolver still refuses a value that is not a positive integer -- falsifier: uv run pytest tests/unit/routing/test_omn18925_absent_output_limit.py -q fails at the merge base and passes on the change
+  - id: "req-handover-rows-in-parts"
+    statement: |-
+      The hand-over check reads its job's work record rows in parts when one answer cannot hold them.
+    acceptance:
+      - id: "AC69"
+        statement: |-
+          AC69: isolated: the hand-over check reads the work record rows of its job in parts when one answer cannot hold them, asks a smaller part when a part is too large, and reads no list when a part is not answered -- falsifier: uv run pytest tests/nodes/node_rsd_handover_check_effect/test_handover_rows_in_parts.py -q fails at the merge base and passes on the change
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -1072,3 +1087,28 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-length-limit-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_reask_states_length_limit_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-handover-rows-in-parts"
+    description: "The hand-over check reads rows that one answer cannot hold in parts, answered by the real query node, and reads no list when a part is not answered."
+    source: "manual"
+    binds_ac: ["AC69"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_rows_in_parts.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-handover-rows-in-parts-deploy"
+    description: "Deploy-gate evidence: the handler and the query node's declared answer bound, run at the checked-out head, read a list that one answer cannot hold. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC69"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_rows_in_parts.py -q --no-cov -n 0 -p no:randomly -k one_answer_cannot_hold"
+        cwd: "."
+  - id: "dod-omn18925-handover-rows-integration-proof"
+    description: "The read-in-parts tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-handover-rows-omn18925 --kind test -- uv run --frozen pytest tests/nodes/node_rsd_handover_check_effect/test_handover_rows_in_parts.py -q --no-cov -n 0 -p no:randomly"
