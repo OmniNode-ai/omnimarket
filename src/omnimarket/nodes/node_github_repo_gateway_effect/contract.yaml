@@ -7,7 +7,7 @@
 # returns a small discriminated-union result. Reuses the existing GitHub
 # GraphQL/REST transport; performs no mutation and no subprocess shell-out.
 name: node_github_repo_gateway_effect
-contract_version: {major: 1, minor: 9, patch: 0}
+contract_version: {major: 1, minor: 10, patch: 0}
 node_type: effect
 node_version: {major: 1, minor: 3, patch: 0}
 lifecycle: experimental
@@ -30,6 +30,13 @@ job_log_cache:
   # typed refusal inside these bounds; it is never left without a terminal reply.
   lock_wait_seconds: 30
   download_deadline_seconds: 45
+
+# OMN-28603: the merged_pr read's commit list. GitHub lists at most 250 commits of
+# a pull request, so a list that long is unknown; the messages travel in one bus
+# event and are never cut.
+pr_commit_list:
+  list_cap: 250
+  max_message_bytes: 524288
 
 cli_aliases:
   job-log-cached:
@@ -131,7 +138,7 @@ operations:
   - name: commit_statuses
     description: "Request ModelGithubGatewayRequest with head_sha, result ModelCommitStatusesResult (id, context, state, target_url per status, newest first); replaces gh api repos/<r>/commits/<sha>/statuses."
   - name: merged_pr
-    description: "Request ModelGithubGatewayRequest, result ModelMergedPrResult; replaces gh pr view --json state,mergedAt,mergeCommit,headRefOid,headRefName,baseRefName."
+    description: "Request ModelGithubGatewayRequest, result ModelMergedPrResult; replaces gh pr view --json state,mergedAt,mergeCommit,headRefOid,headRefName,baseRefName. With include_commits it also returns commit_list: the original commits with full messages when proven whole, else an unknown reason and no commit."
 
   # A PR's review threads: ids, path, line and resolved state, which only
   # GraphQL reports. The id a reply to a thread names is root_comment_id.
@@ -170,6 +177,14 @@ handler_routing:
       handler:
         name: HandlerGithubRepoGatewayEffect
         module: omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_github_repo_gateway
+
+# OMN-28603: the merged_pr read's handler, bound here so the canonical checks find it.
+# It routes nothing: the dispatcher calls it for the gateway handler above.
+secondary_handlers:
+  merged_pr_read:
+    handler:
+      name: HandlerMergedPrRead
+      module: omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_merged_pr_read
 
 # Any runtime that loads this node may answer it (OMN-21423): every such
 # runtime joins the one consumer group the runtime derives for the node, so

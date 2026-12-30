@@ -54,55 +54,50 @@ SHADOW_WORKFLOW_NAME = "LandingShadowWorkflow"
 SHADOW_ACTIVITY_NAME = "landing_shadow_step"
 
 
-class LandingPassStepActivity:
-    """The one activity. The worker hands in its environment, so no handler reads the process environment itself."""
+class _StepActivity:
+    """One step process per attempt. The worker hands in its environment, so no handler reads it itself."""
 
     def __init__(self, base_env: Mapping[str, str]) -> None:
         self._base_env = dict(base_env)
 
-    @activity.defn(name=ACTIVITY_NAME)
-    async def landing_pass_step(self, argv: list[str], step_input_json: str) -> str:
+    async def _run(
+        self, argv: list[str], step_input_json: str, step_name: str, step_key: str
+    ) -> str:
         """Run one step's node command; its last output line is the step's answer. A non-zero exit fails the attempt."""
-        step_input = ModelLandingPassStepInput.model_validate_json(step_input_json)
         result = await run_step_process(
             tuple(argv),
             step_input_json,
-            step_name=step_input.step,
-            step_key=step_input.step_key,
+            step_name=step_name,
+            step_key=step_key,
             attempt=activity.info().attempt,
             base_env=self._base_env,
-            heartbeat=lambda: activity.heartbeat(step_input.step_key),
+            heartbeat=lambda: activity.heartbeat(step_key),
         )
         if result.exit_code != 0:
             raise RuntimeError(
-                f"step {step_input.step_key} exited {result.exit_code}: {result.error}"
+                f"step {step_key} exited {result.exit_code}: {result.error}"
             )
         return result.output
 
 
-class LandingShadowStepActivity:
-    """The shadow's one activity: one tick's decision compared with the live decide function; it acts on nothing."""
+class LandingPassStepActivity(_StepActivity):
+    """The pass's one activity."""
 
-    def __init__(self, base_env: Mapping[str, str]) -> None:
-        self._base_env = dict(base_env)
+    @activity.defn(name=ACTIVITY_NAME)
+    async def landing_pass_step(self, argv: list[str], step_input_json: str) -> str:
+        step_input = ModelLandingPassStepInput.model_validate_json(step_input_json)
+        return await self._run(
+            argv, step_input_json, step_input.step, step_input.step_key
+        )
+
+
+class LandingShadowStepActivity(_StepActivity):
+    """The shadow's one activity: one tick's decision compared with the live decide function; it acts on nothing."""
 
     @activity.defn(name=SHADOW_ACTIVITY_NAME)
     async def landing_shadow_step(self, argv: list[str], step_input_json: str) -> str:
         step_input = ModelLandingShadowStepInput.model_validate_json(step_input_json)
-        result = await run_step_process(
-            tuple(argv),
-            step_input_json,
-            step_name="shadow",
-            step_key=step_input.step_key,
-            attempt=activity.info().attempt,
-            base_env=self._base_env,
-            heartbeat=lambda: activity.heartbeat(step_input.step_key),
-        )
-        if result.exit_code != 0:
-            raise RuntimeError(
-                f"step {step_input.step_key} exited {result.exit_code}: {result.error}"
-            )
-        return result.output
+        return await self._run(argv, step_input_json, "shadow", step_input.step_key)
 
 
 @workflow.defn(name=SHADOW_WORKFLOW_NAME)
@@ -145,8 +140,8 @@ class LandingShadowWorkflow:
 class LandingPassWorkflow:
     """decide (the bus tick node) -> one act step per action of a declared kind, when the plan acts.
 
-    A plan with a sweep shadow step then runs it for the decided controller tick; its failure is recorded in the
-    result and never fails the pass.
+    A plan with a sweep shadow step then runs it for the decided controller tick, and a plan with a contract heal
+    step runs that last; a failure of either is recorded in the result and never fails the pass.
     """
 
     @workflow.run
@@ -223,7 +218,21 @@ class LandingPassWorkflow:
                     status="error",
                     detail=str(exc.cause)[:300],
                 )
+        healed = ""
+        if plan.steps.contract_heal:
+            try:
+                healed = await step(
+                    "contract_heal",
+                    plan.steps.contract_heal,
+                    None,
+                    tick=decision.tick,
+                )
+            except ActivityError as exc:
+                if isinstance(exc.cause, CancelledError):
+                    raise
+                healed = f"error: {str(exc.cause)[:300]}"
         return ModelLandingPassResult(
+            contract_heal=healed,
             sweep_shadow=shadow,
             workflow_id=wf_id,
             run_id=run_id,
@@ -233,21 +242,22 @@ class LandingPassWorkflow:
         ).model_dump_json()
 
 
-async def start_pass(
+async def _start(
     client: Any,
-    plan: ModelLandingPassPlan,
+    workflow_name: str,
+    plan_json: str,
     *,
     workflow_id: str,
     task_queue: str,
-    execution_timeout: timedelta = DEFAULT_EXECUTION_TIMEOUT,
+    execution_timeout: timedelta,
 ) -> ModelLandingPassStart:
-    """Start one pass under ``workflow_id``; while a pass with that id runs, start nothing and answer ``pass_running``."""
+    """Start one run under ``workflow_id``; while one with that id runs, start nothing and answer ``pass_running``."""
     from temporalio.exceptions import WorkflowAlreadyStartedError
 
     try:
         handle = await client.start_workflow(
-            WORKFLOW_NAME,
-            plan.model_dump_json(),
+            workflow_name,
+            plan_json,
             id=workflow_id,
             task_queue=task_queue,
             id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
@@ -268,6 +278,25 @@ async def start_pass(
     )
 
 
+async def start_pass(
+    client: Any,
+    plan: ModelLandingPassPlan,
+    *,
+    workflow_id: str,
+    task_queue: str,
+    execution_timeout: timedelta = DEFAULT_EXECUTION_TIMEOUT,
+) -> ModelLandingPassStart:
+    """Start one pass under ``workflow_id``; while a pass with that id runs, start nothing and answer ``pass_running``."""
+    return await _start(
+        client,
+        WORKFLOW_NAME,
+        plan.model_dump_json(),
+        workflow_id=workflow_id,
+        task_queue=task_queue,
+        execution_timeout=execution_timeout,
+    )
+
+
 async def start_shadow(
     client: Any,
     plan: ModelLandingShadowPlan,
@@ -277,27 +306,11 @@ async def start_shadow(
     execution_timeout: timedelta = DEFAULT_EXECUTION_TIMEOUT,
 ) -> ModelLandingPassStart:
     """Start one shadow run under ``workflow_id``; while one with that id runs, start nothing."""
-    from temporalio.exceptions import WorkflowAlreadyStartedError
-
-    try:
-        handle = await client.start_workflow(
-            SHADOW_WORKFLOW_NAME,
-            plan.model_dump_json(),
-            id=workflow_id,
-            task_queue=task_queue,
-            id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
-            execution_timeout=execution_timeout,
-        )
-    except WorkflowAlreadyStartedError as exc:
-        return ModelLandingPassStart(
-            started=False,
-            workflow_id=workflow_id,
-            run_id=str(getattr(exc, "run_id", "") or ""),
-            detail=PASS_RUNNING,
-        )
-    return ModelLandingPassStart(
-        started=True,
+    return await _start(
+        client,
+        SHADOW_WORKFLOW_NAME,
+        plan.model_dump_json(),
         workflow_id=workflow_id,
-        run_id=str(handle.result_run_id or ""),
-        detail="started",
+        task_queue=task_queue,
+        execution_timeout=execution_timeout,
     )

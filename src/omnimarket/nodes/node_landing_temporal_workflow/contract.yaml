@@ -23,6 +23,9 @@ description: >-
   A controller-tick pass then runs the superseded-run sweep node in shadow as one more activity: a dry run over the
   request the controller wrote for that tick, recorded with each row's kind and outcome. The controller step stays the
   one that cancels.
+
+  Last, a controller-tick pass starts the contract heal of node_pr_landing_heal_effect for our conflicted changes, as
+  one more activity. Its failure is recorded in the result and never fails the pass.
 input_model:
   name: ModelLandingPassActGuardRequest
   module: omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_temporal
@@ -140,6 +143,10 @@ landing_temporal:
       enabled: false
       shim_file: .local/share/omni/lane-bin/gh
       token_command: ""
+    # OMN-27684: the contract heal of our conflicted changes, after the tick. The step only starts a detached repair
+    # run (one at a time) and answers; the heal node's contract holds what the run reads, its limits and its push
+    # switch, which is off while this pass runs in shadow.
     steps:
       decide: ["{python}", "-m", "omnimarket.nodes.node_landing_temporal_workflow", "controller-tick"]
       sweep_shadow: ["{python}", "-m", "omnimarket.nodes.node_superseded_run_sweep_effect.runtime_sweep_shadow", "shadow-step"]
+      contract_heal: ["{python}", "-m", "omnimarket.nodes.node_pr_landing_heal_effect.runtime_pr_landing_heal_pass", "heal-step"]

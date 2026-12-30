@@ -28,7 +28,12 @@ def place_argv(
     task_file: str,
     place_flags: Sequence[str],
 ) -> list[str]:
-    """The remote-lane runner's ``place`` command for one line."""
+    """The remote-lane runner's ``place`` command for one line.
+
+    The runner answers once the lane is started, not once its host has reported (OMN-27840): a later plan reads the
+    report (a CLAIM, a no-host or refusal STATUS row), and reopens a line with none as never started. The flag wins over
+    a stored ``--placement-wait-s``.
+    """
     argv = [
         *launch_prefix,
         python,
@@ -46,6 +51,7 @@ def place_argv(
         task_file,
         "--model",
         line.model.partition(":")[0],
+        "--start-arg=--no-placement-wait",
         *place_flags,
     ]
     if line.pr != NO_PR:
