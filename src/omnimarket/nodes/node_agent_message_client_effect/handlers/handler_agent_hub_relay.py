@@ -13,7 +13,7 @@ sender that is not on the peer list is counted and left in the topic. The read a
 whose sender proof fails (``rejections``); the peer list keeps the relay to registered senders.
 
 The first pass relays nothing: it starts the room cursor at the room's latest message and the topic
-cursor at now, so history is never replayed into either side.
+cursor at now, so that pass replays no history into either side.
 
 A message dated ahead of the relay's clock does not move the topic cursor (OMN-28236). It is read again
 on each pass until its time comes, so its id is kept that long, outside the bound on the other ids. A

@@ -546,11 +546,12 @@ def test_a_recipient_concord_does_not_hold_waits_and_blocks_no_one() -> None:
     relay.run()
     relay.node.hear(f"@{later} for later", "evt-12", at=5)
     relay.node.hear(f"@{SESSION} for now", "evt-13", at=50)
-    report = relay.run()
+    # Both messages are due by now: one dated ahead would not move the position, whatever waits.
+    report = _run_at(relay, timedelta(minutes=1))
     assert report.waiting_recipients == ("evt-12",)
     assert report.to_concord == ("evt-13",)
     relay.concord.agents.add(later)
-    report = relay.run()
+    report = _run_at(relay, timedelta(minutes=2))
     assert report.to_concord == ("evt-12",)
     assert [to for to, _ in relay.concord.posted] == [SESSION, later]
 

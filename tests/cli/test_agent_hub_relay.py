@@ -274,7 +274,8 @@ def test_a_message_dated_ahead_does_not_hide_the_next_one(
     relay.run_at(timedelta())
     relay.hear("evt-odd", ahead, sender=sender)
     relay.run_at(timedelta(minutes=3))
-    relay.hear("evt-next", timedelta(hours=5))
+    # Sent between two passes, so bringing the position back to the clock alone would miss it.
+    relay.hear("evt-next", timedelta(hours=4))
     relay.run_at(timedelta(hours=5))
     relay.run_at(timedelta(hours=5, minutes=5))
     expected = ["evt-odd", "evt-next"] if sender == PEER else ["evt-next"]
