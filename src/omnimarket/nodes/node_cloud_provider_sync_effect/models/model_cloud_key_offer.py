@@ -4,8 +4,14 @@
 
 from __future__ import annotations
 
+from typing import Literal
+from uuid import UUID
+
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from omnimarket.nodes.node_cloud_provider_sync_effect.models.enum_cloud_sync import (
+    EnumCloudSyncWhy,
+)
 from omnimarket.nodes.node_cloud_provider_sync_effect.models.model_cloud_provider_sync import (
     ModelCloudProviderListResult,
 )
@@ -26,13 +32,16 @@ class _Frozen(BaseModel):
 
 
 class ModelCloudKeyAnswer(_Frozen):
-    """Whether the question about this very key was answered, or, with ``keep``, that it is."""
+    """What is known about this very key: that its question was answered, or that a save of it was
+    begun and nobody knows how it ended. Read, unless it is kept or dropped."""
 
     environment: str
-    team: str
+    team_id: UUID
     provider: str
     key: SecretStr = Field(exclude=True, repr=False)
+    about: Literal["question", "open_save"] = "question"
     keep: bool = False
+    drop: bool = False
 
 
 class ModelCloudKeyAnswered(_Frozen):
@@ -48,13 +57,16 @@ class ModelCloudKeyOfferRequest(_Frozen):
 
 
 class ModelCloudKeyOffer(_Frozen):
-    """What a person says yes or no to. ``listed.why`` is set when there is nothing to ask,
-    because the cloud's keys were not read."""
+    """What a person says yes or no to. ``why`` is set when there is nothing to ask, because the
+    cloud's keys were not read or the cloud did not say whose cloud key this is."""
 
     asked: ModelCloudKeyOfferRequest
     listed: ModelCloudProviderListResult
+    why: EnumCloudSyncWhy | None = None
     #: This key was answered about before, for this account and environment.
     answered: bool = False
+    #: An earlier save of this key was begun, and nobody knows how it ended.
+    open_save: bool = False
     question: str = ""
     #: The account, who uses the key, the key it replaces, and what cloud tasks use then.
     facts: tuple[str, ...] = ()

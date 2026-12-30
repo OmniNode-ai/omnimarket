@@ -14,6 +14,9 @@ L6  a request leaves although nobody is signed in, the cloud key is of another e
 L7  the server of 8 December has no models in its list: the command fails, or says that there are none
 L8  the command is written but not installed, so the person who types it hears "No such command"
 L9  a script that asks for JSON gets sentences, or a key
+L10 the page names the account that was typed at the cloud login, or hides the list because the
+    cloud does not say whose cloud key it is
+L11 times with and without a zone in one list end in a traceback
 """
 
 from __future__ import annotations
@@ -204,3 +207,44 @@ def test_the_command_is_installed_and_on_the_help_page(computer: Computer) -> No
     assert "Which providers are on this computer, in your cloud, or both." in " ".join(
         page.split()
     )
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_the_account_is_the_one_the_cloud_names(
+    computer: Computer, missing: bool
+) -> None:
+    """L10: the list itself does not depend on the name."""
+    computer.onex.keep_cloud_key("dev", team="a-name-someone-typed")
+    computer.dev.add("openai", ["m"])
+    if missing:
+        computer.dev.whoami_answer = (404, '{"detail": "Not Found"}')
+
+    result = computer.models("cloud")
+
+    assert result.exit_code == 0, result.output
+    said = "account not known" if missing else "account team-a"
+    assert f"Cloud dev, {said}" in result.output
+    assert "a-name-someone-typed" not in result.output
+    assert _line(result.output, "OpenAI") == "only in cloud dev [cloud models: m]"
+
+
+def test_times_with_and_without_a_zone_are_compared_as_utc(computer: Computer) -> None:
+    """L11: 20:30 in India is 15:00 UTC, so the key of 16:00 is the newer one."""
+    rows = [
+        {
+            "api_key_ref": model,
+            "provider": "openai",
+            "created_at": when,
+            "models": [model],
+        }
+        for model, when in (
+            ("older", "2026-12-01T20:30:00+05:30"),
+            ("newer", "2026-12-01T16:00:00"),
+        )
+    ]
+    computer.dev.list_answer = (200, json.dumps(rows))
+
+    result = computer.models("cloud")
+
+    assert result.exit_code == 0, result.output
+    assert _line(result.output, "OpenAI") == "only in cloud dev [cloud models: newer]"

@@ -17,10 +17,11 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final, NoReturn
+from typing import Annotated, Any, Final, Literal, NoReturn
 from urllib.parse import quote
+from uuid import UUID
 
 import click
 import httpx
@@ -29,13 +30,27 @@ from omnibase_core.cli.cli_user_config import user_config_path
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_core.models.container.model_onex_container import ModelONEXContainer
 from omnibase_core.utils.util_run_coro_sync import run_coro_sync
+from omnibase_infra.errors import InfraUnavailableError
+from omnibase_infra.gateway.client.gateway_identity_verifier import (
+    GatewayIdentityVerifier,
+)
+from omnibase_infra.gateway.client.gateway_transport_httpx import (
+    GatewayHttpResponse,
+)
 from omnibase_infra.gateway.client.store_gateway_credential import (
     StoreGatewayCredential,
 )
 from omnibase_infra.gateway.models.model_gateway_api_key import (
     ModelGatewayApiKeyCredential,
 )
-from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
+from omnibase_infra.gateway.models.model_gateway_identity import ModelGatewayIdentity
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    SecretStr,
+    TypeAdapter,
+    ValidationError,
+)
 
 from omnimarket.handlers.model_provider_labels import (
     LABEL_WIDTH,
@@ -92,6 +107,7 @@ __all__ = [
     "cloud_name",
     "create_cloud_provider_container",
     "ended_words",
+    "stopped_words",
     "why_words",
 ]
 
@@ -99,6 +115,27 @@ __all__ = [
 _NO_ROUTE = (httpx.codes.NOT_FOUND, httpx.codes.METHOD_NOT_ALLOWED)
 #: What the server says for a key that is not there; an unknown route says something else.
 _KEY_GONE = "inference credential not found"
+
+
+def surely_refused(status: int | None) -> bool:
+    """Whether the server says that it did nothing. Its own time limit, 408, does not say so."""
+    return (
+        status is not None
+        and httpx.codes.is_client_error(status)
+        and status != httpx.codes.REQUEST_TIMEOUT
+    )
+
+
+def unclear(status: int | None) -> EnumCloudSyncWhy:
+    """Why nobody knows how a write ended: nothing came back, or an answer that does not say."""
+    if status is None:
+        return EnumCloudSyncWhy.NO_ANSWER
+    return EnumCloudSyncWhy.CLOUD_PROBLEM
+
+
+def in_utc(when: datetime) -> datetime:
+    """A time without a zone is UTC, so that all can be compared."""
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
 
 
 class CloudNotUsableError(Exception):
@@ -116,7 +153,7 @@ class ModelStoredKey(BaseModel):
     #: What the save called it; the web page sends a name of its own.
     name: str | None = None
     provider: str
-    created_at: datetime
+    created_at: Annotated[datetime, AfterValidator(in_utc)]
     revoked_at: datetime | None = None
     models: list[str] | None = None
     version: int | None = None
@@ -136,7 +173,7 @@ _ROWS = TypeAdapter(list[ModelStoredKey])
 
 class CloudProviderSession:
     """The environment in use, with the cloud key read once: a change of environment or
-    team in another window cannot turn a request already begun."""
+    cloud key in another window cannot turn a request already begun."""
 
     def __init__(
         self,
@@ -145,8 +182,7 @@ class CloudProviderSession:
         settings: ModelCloudProviderSyncSettings,
     ) -> None:
         self.gateway = gateway
-        self.api_key = cloud_key.api_key
-        self.team = cloud_key.tenant_slug
+        self.cloud_key = cloud_key
         self.settings = settings
 
     def http(self) -> httpx.Client:
@@ -168,7 +204,7 @@ class CloudProviderSession:
         """One call to a route the contract names. Text that cannot be written into a
         request, such as a key with a broken character, is refused with nothing sent."""
         route = self.settings.routes[operation]
-        headers = {"x-api-key": self.api_key.get_secret_value()}
+        headers = {"x-api-key": self.cloud_key.api_key.get_secret_value()}
         if save_id is not None:
             headers["Idempotency-Key"] = save_id
         with self.http() as client:
@@ -196,6 +232,16 @@ class CloudProviderSession:
         except ValueError:
             answer = {}
         return response.status_code, answer if isinstance(answer, dict) else {}
+
+    def account(self) -> ModelGatewayIdentity:
+        """Whose cloud key this is, as the cloud says. The name saved beside the key is not
+        asked: it can be one that a person typed."""
+        asked = WhoamiTransport(self)
+        verifier = GatewayIdentityVerifier(transport=asked, credential=self.cloud_key)
+        try:
+            return run_coro_sync(verifier.verify())
+        except ModelOnexError:
+            raise CloudNotUsableError(asked.why) from None
 
     def stored_keys(self) -> list[ModelStoredKey]:
         """The account's keys, newest first, with those that are no longer in use."""
@@ -225,6 +271,32 @@ class CloudProviderSession:
             if found is not None:
                 return found
         return None
+
+
+class WhoamiTransport:
+    """The verifier's one request, sent like every other of the session. It keeps why there was no
+    name: the verifier says it in words that belong to another command."""
+
+    def __init__(self, session: CloudProviderSession) -> None:
+        self._session = session
+        self.why = EnumCloudSyncWhy.CLOUD_PROBLEM
+
+    async def get(
+        self,
+        url: str,
+        timeout: float | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> GatewayHttpResponse:
+        try:
+            response = self._session.request("whoami")
+        except httpx.HTTPError:
+            self.why = EnumCloudSyncWhy.NO_ANSWER
+            raise InfraUnavailableError("the cloud did not answer") from None
+        if response.status_code == httpx.codes.UNAUTHORIZED:
+            self.why = EnumCloudSyncWhy.CLOUD_KEY_REFUSED
+        elif response.status_code in (*_NO_ROUTE, httpx.codes.FORBIDDEN):
+            self.why = EnumCloudSyncWhy.ACCOUNT_NOT_TOLD
+        return GatewayHttpResponse(response.status_code, response.text)
 
 
 def ended(
@@ -338,17 +410,23 @@ class HandlerCloudProviderList:
         self, request: ModelCloudProviderListRequest
     ) -> ModelCloudProviderListResult:
         """The providers here first, then those only in the cloud. A list that was not
-        read leaves ``in_cloud`` open: it never says that a provider is only here."""
+        read leaves ``in_cloud`` open: it never says that a provider is only here. A list
+        whose account the cloud does not name is still a list."""
         why: EnumCloudSyncWhy | None = None
+        account_why: EnumCloudSyncWhy | None = None
         rows: list[ModelStoredKey] = []
-        team = None
+        account: ModelGatewayIdentity | None = None
         sessions = self._container.get_service(CloudProviderSessions)
         try:
             session = sessions.open(request.environment)
             rows = session.stored_keys()
-            team = session.team
         except CloudNotUsableError as error:
             why = error.why
+        else:
+            try:
+                account = session.account()
+            except CloudNotUsableError as error:
+                account_why = error.why
         newest: dict[str, ModelStoredKey] = {}
         for row in rows:
             if row.in_use:
@@ -368,9 +446,11 @@ class HandlerCloudProviderList:
             )
         return ModelCloudProviderListResult(
             environment=request.environment,
-            team=team,
+            team=account.tenant_slug if account else None,
+            team_id=account.tenant_id if account else None,
             providers=tuple(providers),
             why=why,
+            account_why=account_why,
             models_there=all(row.lists_models for row in rows) if rows else None,
         )
 
@@ -378,11 +458,11 @@ class HandlerCloudProviderList:
 class HandlerCloudProviderKeySave:
     """The key is sent once, in the body of one request. It goes into no log and no result.
 
-    A save should retire the account's earlier key of that provider. When the list does not show
-    that key yet, both stay active, a disconnect of one leaves the other in use, and nobody is
-    told. When the list shows it just after it was read here, it is retired without a word. On a
-    server of 8 December tasks go to both active keys if their names differ. The node cannot
-    prevent this: the list lags a few seconds, and the route takes no condition.
+    A save retires the account's earlier key of that provider. A key that came just after the
+    list was read here is retired without a word: the route takes no condition. A server without
+    a record of its own, such as that of 8 December, retires only what its list shows, which lags
+    a few seconds: after two saves close together both keys stay active, tasks go to both, and a
+    disconnect of one leaves the other in use.
     """
 
     def __init__(self, container: ModelONEXContainer) -> None:
@@ -410,7 +490,6 @@ class HandlerCloudProviderKeySave:
                 yes is None
                 or yes.provider != request.provider
                 or yes.environment != request.environment
-                or yes.team != session.team
                 or yes.key != request.key
             ):
                 raise CloudNotUsableError(EnumCloudSyncWhy.NO_YES)
@@ -438,6 +517,9 @@ class HandlerCloudProviderKeySave:
             }
             if request.models:
                 body["models"] = list(request.models)
+            # Last, with the cloud key that sends the save: it decides which account gets the key.
+            if session.account().tenant_id != yes.team_id:
+                raise CloudNotUsableError(EnumCloudSyncWhy.NO_YES)
             status, answer = session.write("save_key", body, save_id=yes.id)
         except CloudNotUsableError as error:
             return ended(request, not_done, error.why)
@@ -448,12 +530,11 @@ class HandlerCloudProviderKeySave:
             return ended(request, not_done, EnumCloudSyncWhy.CLOUD_KEY_REFUSED)
         if status in _NO_ROUTE:
             return ended(request, not_done, EnumCloudSyncWhy.NOT_THERE_YET)
-        if status is not None and httpx.codes.is_client_error(status):
+        if surely_refused(status):
             said = reason(answer).replace(key, "[key]")
             return ended(request, not_done, EnumCloudSyncWhy.REFUSED, detail=said)
         if session.look_for(lambda row: row.name == name) is None:
-            unknown = EnumCloudSyncStatus.NOT_KNOWN
-            return ended(request, unknown, EnumCloudSyncWhy.NO_ANSWER)
+            return ended(request, EnumCloudSyncStatus.NOT_KNOWN, unclear(status))
         return ended(request, done)
 
 
@@ -489,7 +570,7 @@ class HandlerCloudProviderModelsChange:
             return ended(request, not_done, EnumCloudSyncWhy.GONE)
         if status in _NO_ROUTE:
             return ended(request, not_done, EnumCloudSyncWhy.NOT_THERE_YET)
-        if status is not None and httpx.codes.is_client_error(status):
+        if surely_refused(status):
             return ended(request, not_done, EnumCloudSyncWhy.REFUSED, detail=said)
         stored = session.look_for(
             lambda row: (
@@ -499,8 +580,7 @@ class HandlerCloudProviderModelsChange:
             )
         )
         if stored is None:
-            unknown = EnumCloudSyncStatus.NOT_KNOWN
-            return ended(request, unknown, EnumCloudSyncWhy.NO_ANSWER)
+            return ended(request, EnumCloudSyncStatus.NOT_KNOWN, unclear(status))
         return ended(request, done, version=stored.version)
 
 
@@ -522,7 +602,12 @@ _WHY: Final[dict[EnumCloudSyncWhy, str]] = {
     EnumCloudSyncWhy.OTHER_ENVIRONMENT: (
         "Your saved cloud key is not for {cloud}. Run: {key} and paste one for it."
     ),
-    EnumCloudSyncWhy.NO_YES: "The account's keys changed while onex asked. Run the command again.",
+    EnumCloudSyncWhy.NO_YES: (
+        "Your cloud account or its keys changed while onex asked. Run the command again."
+    ),
+    EnumCloudSyncWhy.ACCOUNT_NOT_TOLD: (
+        "{cloud} does not tell onex whose account your cloud key is for."
+    ),
     EnumCloudSyncWhy.NO_KEY: "There is no key to send.",
     EnumCloudSyncWhy.NEEDS_ADDRESS: (
         "{cloud} does not take your own server's address. Use this server from onex."
@@ -540,6 +625,17 @@ _WHY: Final[dict[EnumCloudSyncWhy, str]] = {
 }
 
 
+#: The cloud can give these answers to the key itself. Every other reason for "not done" is from
+#: before the save.
+_TO_THE_KEY: Final = frozenset(
+    {
+        EnumCloudSyncWhy.CLOUD_KEY_REFUSED,
+        EnumCloudSyncWhy.NOT_THERE_YET,
+        EnumCloudSyncWhy.REFUSED,
+    }
+)
+
+
 def cloud_name(environment: str) -> str:
     """``cloud dev`` or ``cloud staging``; ``OmniNode Cloud`` for customers."""
     return f"cloud {environment}" if badge_for(environment) else "OmniNode Cloud"
@@ -554,14 +650,23 @@ def provider_label(provider: str) -> str:
     return MODEL_LABELS.get(provider, provider)
 
 
+def _onex(environment: str) -> str:
+    """The start of a command for this environment."""
+    return f"onex --{environment}" if badge_for(environment) else "onex"
+
+
+def _look(environment: str) -> str:
+    """The command that shows whether a key is there."""
+    return f"{_onex(environment)} models cloud"
+
+
 def why_words(why: EnumCloudSyncWhy, environment: str) -> str:
     """The reason, with the command that helps in this environment."""
-    flag = f" --{environment}" if badge_for(environment) else ""
     return start(
         _WHY[why].format(
             cloud=cloud_name(environment),
             login=sign_in_command(environment),
-            key=f"onex{flag} cloud login --api-key-stdin",
+            key=f"{_onex(environment)} cloud login --api-key-stdin",
         )
     )
 
@@ -583,11 +688,21 @@ def question(environment: str) -> str:
 
 
 def question_facts(
-    provider: str, environment: str, team: str, *, replaces: bool
+    provider: str,
+    environment: str,
+    team: str,
+    *,
+    replaces: bool,
+    open_save: bool = False,
 ) -> tuple[str, ...]:
     """What a yes means, before it is asked for."""
     label, cloud = provider_label(provider), cloud_name(environment)
+    earlier = (
+        "An earlier try to save this key there ended without a clear answer. "
+        f"Look first with: {_look(environment)}"
+    )
     return (
+        *((earlier,) if open_save else ()),
         f"Account: {team}. Everyone in this account will use it.",
         f"It replaces the {label} key that is in {cloud} now."
         if replaces
@@ -602,17 +717,29 @@ def ended_words(result: ModelCloudSyncResult) -> str:
     if result.status is EnumCloudSyncStatus.DONE:
         return f"Your {label} key now works in {cloud} too."
     if result.status is EnumCloudSyncStatus.NOT_KNOWN or result.why is None:
+        silent = result.why is EnumCloudSyncWhy.NO_ANSWER
+        what = "did not answer" if silent else "had a problem"
         return (
-            f"{start(cloud)} did not answer, and its list does not show your {label} key. "
-            "The key may or may not be saved there. It still works on this computer."
+            f"{start(cloud)} {what}, and its list does not show your {label} key. "
+            "The key may or may not be saved there. "
+            f"Look with: {_look(result.environment)}. It still works on this computer."
         )
     why = why_words(result.why, result.environment)
     if result.why is EnumCloudSyncWhy.REFUSED and result.detail:
         reason = result.detail.rstrip(".")
         why = f"{start(cloud)} did not take your {label} key: {reason}."
-    if result.why in CLOUD_ANSWERS:
+    if result.why in _TO_THE_KEY:
         return f"{why} The key still works on this computer."
     return f"{why} {NOTHING_SENT}"
+
+
+def stopped_words(provider: str, environment: str) -> str:
+    """After Ctrl-C while a save was on its way."""
+    label, cloud = provider_label(provider), cloud_name(environment)
+    return (
+        f"You stopped onex before {cloud} gave a clear answer. Your {label} key may be saved "
+        f"there. Look with: {_look(environment)}"
+    )
 
 
 class HandlerCloudProviderWords:
@@ -633,7 +760,9 @@ class HandlerCloudProviderWords:
         elif listed.models_there is False:
             note = f"{start(cloud)} does not show models and their order yet."
         return ModelCloudProviderPlaces(
-            title="" if listed.why else f"{start(cloud)}, account {listed.team}",
+            title=""
+            if listed.why
+            else f"{start(cloud)}, account {listed.team or 'not known'}",
             places=tuple(
                 ModelCloudProviderPlace(
                     provider=row.provider,
@@ -646,8 +775,9 @@ class HandlerCloudProviderWords:
         )
 
 
-#: Which keys a person already answered about, so that onex asks once. An answer is for one key,
-#: provider, account and environment. The file holds no key, only a salted hash.
+#: Which keys a person already answered about, so that onex asks once, and which saves were begun
+#: without a known end. Each entry is for one key, provider, account and environment. The file
+#: holds no key, only a salted hash.
 _FILE = "cloud-key-answers.json"
 
 
@@ -685,24 +815,34 @@ def _mark(salt: str, key: SecretStr) -> str:
 
 
 class HandlerCloudKeyAnswers:
-    """Reads one answer, or keeps it."""
+    """Reads one entry, keeps it or drops it."""
 
     def __init__(self, container: ModelONEXContainer) -> None:
         self._container = container
 
     def handle(self, request: ModelCloudKeyAnswer) -> ModelCloudKeyAnswered:
-        name = json.dumps([request.environment, request.team, request.provider])
+        name = json.dumps(
+            [
+                request.about,
+                request.environment,
+                str(request.team_id),
+                request.provider,
+            ]
+        )
         kept = _read()
-        if not request.keep:
-            mark = kept.get(name, "")
-            same = _mark(mark.partition(":")[0], request.key) == mark
+        mark = kept.get(name, "")
+        same = _mark(mark.partition(":")[0], request.key) == mark
+        if not (request.keep or (request.drop and same)):
             return ModelCloudKeyAnswered(answered=same)
-        kept[name] = _mark(secrets.token_hex(16), request.key)
+        if request.keep:
+            kept[name] = _mark(secrets.token_hex(16), request.key)
+        else:
+            del kept[name]
         try:
             _write(kept)
         except OSError:  # not kept: onex asks again, and the save stays what it was
             return ModelCloudKeyAnswered(answered=False)
-        return ModelCloudKeyAnswered(answered=True)
+        return ModelCloudKeyAnswered(answered=request.keep)
 
 
 def _signed_in(environment: str) -> bool:
@@ -724,45 +864,52 @@ class HandlerCloudKeyOffer:
         self._container = container
 
     def handle(self, request: ModelCloudKeyOfferRequest) -> ModelCloudKeyOffer:
-        """Nothing is sent but the request for the list. Without the list there is no question:
-        nobody knows then if a key would be replaced."""
+        """Nothing is sent but the requests for the list and for the account's name. Without
+        both there is no question: nobody knows then who gets the key and what it replaces."""
         environment = run_environment()[0]
         listed = self._container.get_service(HandlerCloudProviderList).handle(
             ModelCloudProviderListRequest(
                 environment=environment, here=(request.provider,)
             )
         )
-        offer = ModelCloudKeyOffer(asked=request, listed=listed)
-        if listed.why is not None:
+        offer = ModelCloudKeyOffer(
+            asked=request, listed=listed, why=listed.why or listed.account_why
+        )
+        if offer.why is not None:
             return offer
+        open_save = self._note(offer, "open_save")
         return offer.model_copy(
             update={
-                "answered": self._answer(offer, keep=False),
+                "answered": self._note(offer, "question"),
+                "open_save": open_save,
                 "question": question(environment),
                 "facts": question_facts(
                     request.provider,
                     environment,
                     listed.team or "",
                     replaces=bool(self._now(offer).in_cloud),
+                    open_save=open_save,
                 ),
             }
         )
 
     def decline(self, offer: ModelCloudKeyOffer) -> None:
         """A no: nothing is sent, and this key is not asked about again by itself."""
-        self._answer(offer, keep=True)
+        self._note(offer, "question", keep=True)
 
     def accept(self, offer: ModelCloudKeyOffer) -> ModelCloudSyncResult:
         """A yes to the facts of ``offer``: the key is sent once. When the environment, the
-        team or the key it replaces changed since, nothing is sent."""
+        account or the key it replaces changed since, nothing is sent. The save is noted before
+        it begins, so also one that is cut off is known the next time."""
         asked, listed = offer.asked, offer.listed
         yes = ModelCloudKeyYes(
             provider=asked.provider,
             environment=listed.environment,
-            team=listed.team or "",
+            team_id=self._account(offer),
             replaces=self._now(offer).api_key_ref,
             key=asked.key,
         )
+        self._note(offer, "open_save", keep=True)
         ended = self._container.get_service(HandlerCloudProviderKeySave).handle(
             ModelCloudProviderKeySaveRequest(
                 environment=listed.environment,
@@ -772,9 +919,22 @@ class HandlerCloudKeyOffer:
                 yes=yes,
             )
         )
-        if ended.status is EnumCloudSyncStatus.DONE:
-            self._answer(offer, keep=True)
+        done = ended.status is EnumCloudSyncStatus.DONE
+        if done:
+            self._note(offer, "question", keep=True)
+        # A save that surely did nothing says nothing about an earlier one.
+        if done or (
+            ended.status is EnumCloudSyncStatus.NOT_DONE and not offer.open_save
+        ):
+            self._note(offer, "open_save", drop=True)
         return ended
+
+    @staticmethod
+    def _account(offer: ModelCloudKeyOffer) -> UUID:
+        """The account that the facts name. Without one nobody was asked, so no yes counts."""
+        if offer.listed.team_id is None:
+            raise CloudNotUsableError(EnumCloudSyncWhy.ACCOUNT_NOT_TOLD)
+        return offer.listed.team_id
 
     @staticmethod
     def _now(offer: ModelCloudKeyOffer) -> ModelCloudProvider:
@@ -782,15 +942,25 @@ class HandlerCloudKeyOffer:
         provider = offer.asked.provider
         return next(row for row in offer.listed.providers if row.provider == provider)
 
-    def _answer(self, offer: ModelCloudKeyOffer, *, keep: bool) -> bool:
+    def _note(
+        self,
+        offer: ModelCloudKeyOffer,
+        about: Literal["question", "open_save"],
+        *,
+        keep: bool = False,
+        drop: bool = False,
+    ) -> bool:
+        """What is known about this key, or a change of it."""
         answers = self._container.get_service(HandlerCloudKeyAnswers)
         return answers.handle(
             ModelCloudKeyAnswer(
                 environment=offer.listed.environment,
-                team=offer.listed.team or "",
+                team_id=self._account(offer),
                 provider=offer.asked.provider,
                 key=offer.asked.key,
+                about=about,
                 keep=keep,
+                drop=drop,
             )
         ).answered
 
@@ -864,6 +1034,23 @@ def _takes_no_key(provider: str) -> bool:
     return provider in settings.address_providers
 
 
+def _tested(provider: str) -> bool:
+    """Whether the key saved now passed its last test. The record names no key, so a test from
+    before this key was saved was of an earlier one."""
+    ref = credential_store.resolve_local_byok_credential_ref(provider) or ""
+    saved = credential_store.local_credential_registered_at(ref) or ""
+    try:
+        kept = json.loads(
+            credential_store.local_model_tests_path().read_text(encoding="utf-8")
+        )
+        test = kept[provider]
+        moment = in_utc(datetime.fromisoformat(test["tested_at"]))
+        this_key = moment >= in_utc(datetime.fromisoformat(saved))
+        return this_key and test["status"] == "passed"
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def _offer(
     provider: str, key: SecretStr
 ) -> tuple[HandlerCloudKeyOffer, ModelCloudKeyOffer]:
@@ -882,18 +1069,19 @@ def _ask_and_send(
     err: bool = False,
 ) -> None:
     """Say what a yes means, ask unless it was given, and send the key once."""
-    environment, why = offer.listed.environment, offer.listed.why
+    environment, why = offer.listed.environment, offer.why
     cloud = cloud_name(environment)
     if why is not None:
         unread = (
             f"onex could not read the keys in {cloud}, so it does not know if this key "
             "would replace one."
         )
-        _stop(
-            why_words(why, environment),
-            unread if why in CLOUD_ANSWERS else "",
-            NOTHING_SENT,
-        )
+        unnamed = "onex must know first whose account your cloud key is for."
+        if why not in CLOUD_ANSWERS:
+            more = ""
+        else:
+            more = unread if offer.listed.why else unnamed
+        _stop(why_words(why, environment), more, NOTHING_SENT)
     click.echo(f"Your {provider_label(offer.asked.provider)} key:", err=err)
     for line in offer.facts:
         click.echo(f"  {line}", err=err)
@@ -907,7 +1095,10 @@ def _ask_and_send(
             offers.decline(offer)
             click.echo(NOTHING_SENT)
             return
-    ended = offers.accept(offer)
+    try:
+        ended = offers.accept(offer)
+    except KeyboardInterrupt:
+        _stop(stopped_words(offer.asked.provider, environment))
     if ended.status is not EnumCloudSyncStatus.DONE:
         _stop(ended_words(ended))
     click.echo(ended_words(ended), err=err)
@@ -940,6 +1131,12 @@ def add_command(provider: str, yes: bool) -> None:
     if credential_store.local_byok_key_test_failed(provider):
         _stop(
             f"The last test of your {label} key failed.",
+            f"Run: onex models test {provider}.",
+            NOTHING_SENT,
+        )
+    if not _tested(provider):
+        _stop(
+            f"Your {label} key was not tested yet.",
             f"Run: onex models test {provider}.",
             NOTHING_SENT,
         )

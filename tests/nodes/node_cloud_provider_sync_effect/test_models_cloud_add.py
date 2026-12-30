@@ -19,13 +19,23 @@ A10 ``--yes`` sends more than the one provider that was named
 A11 a "no" is not kept, so the question that comes by itself returns for the same key; or it is
     kept too widely: for a replaced key, another environment or another account
 A12 the answer cannot be written down, and a saved key is told as not saved, or a "no" crashes
+A13 the question names the account that was typed at the cloud login, and the key goes to another
+A14 the cloud key is replaced by one of another account while the question is open
+A15 the cloud does not say whose cloud key it is, and onex asks or sends all the same
+A16 Ctrl-C after the key left reads as "not sent"
+A17 an answer with a problem is told as no answer, or as a sure no
+A18 after an end that nobody knows, the next question says nothing about it
+A19 a key that was never tested, or whose recorded test was of an earlier key, goes to the cloud
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
+from uuid import UUID
 
 import click
 import pytest
@@ -46,6 +56,10 @@ from tests.nodes.node_cloud_provider_sync_effect.computer import (
     Computer,
     computer,
     onex,
+)
+from tests.nodes.node_cloud_provider_sync_effect.stand_in_cloud import (
+    TEAM_A,
+    TEAM_B,
 )
 
 pytestmark = pytest.mark.unit
@@ -100,16 +114,16 @@ def test_a_yes_sends_the_key_once_to_the_environment_in_use(
 
 @pytest.mark.parametrize("typed", ["\n", "n\n", "no\n", ""])
 def test_anything_but_a_yes_sends_nothing(computer: Computer, typed: str) -> None:
-    """A2, AC3. The one request is the read of the account's list, from before the question:
-    the question must say if a key is replaced. From the answer on, nothing leaves."""
+    """A2, AC3. The two requests are from before the question: the account's list and its
+    name, which the question must say. From the answer on, nothing leaves."""
     result = computer.models("cloud", "add", "openai", typed=typed)
 
     assert "Nothing was sent." in result.output
     assert set(computer.sent().values()) == {0}
-    assert computer.heard() == {"dev": 1, "staging": 0, "prod": 0}
-    (read,) = computer.dev.heard
-    assert read.method == "GET"
-    assert PLANTED not in read.path + read.headers + read.body
+    assert computer.heard() == {"dev": 2, "staging": 0, "prod": 0}
+    for read in computer.dev.heard:
+        assert read.method == "GET"
+        assert PLANTED not in read.path + read.headers + read.body
 
 
 def test_ctrl_c_sends_nothing(
@@ -213,7 +227,9 @@ def test_a_lost_answer_that_the_list_does_not_settle_is_said_as_it_is(
     result = computer.models("cloud", "add", "openai", "--yes")
 
     assert result.exit_code == 1
+    assert "Cloud dev did not answer" in result.output
     assert "may or may not be saved" in result.output
+    assert "onex --dev models cloud" in result.output
     assert "Nothing was sent" not in result.output
     assert computer.sent()["dev"] == 1
     _no_trace(computer, result.output, caplog)
@@ -266,19 +282,14 @@ def test_no_key_and_an_address_stop_before_any_request(
     assert set(computer.heard().values()) == {0}
 
 
-def test_a_key_whose_last_test_failed_stays_here(
-    computer: Computer, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_key_whose_last_test_failed_stays_here(computer: Computer) -> None:
     """A9."""
-    from omnimarket.inference import local_byok_credential_adapter
-
-    monkeypatch.setattr(
-        local_byok_credential_adapter, "local_byok_key_test_failed", lambda _p: True
-    )
+    computer.record_test("openai", "failed")
 
     result = computer.models("cloud", "add", "openai", "--yes")
 
     assert result.exit_code == 1
+    assert "The last test of your OpenAI key failed." in result.output
     assert "onex models test openai" in result.output
     assert set(computer.heard().values()) == {0}
 
@@ -316,7 +327,7 @@ def test_an_answer_is_kept_for_this_key_account_and_environment_only(
 
     def answered(
         environment: str = "dev",
-        team: str = "team-a",
+        team: tuple[str, str] = TEAM_A,
         provider: str = "openai",
         key: str = PLANTED,
     ) -> bool:
@@ -326,7 +337,7 @@ def test_an_answer_is_kept_for_this_key_account_and_environment_only(
             .handle(
                 ModelCloudKeyAnswer(
                     environment=environment,
-                    team=team,
+                    team_id=UUID(team[0]),
                     provider=provider,
                     key=SecretStr(key),
                 )
@@ -340,7 +351,7 @@ def test_an_answer_is_kept_for_this_key_account_and_environment_only(
 
     assert answered()
     assert not answered(key=PLANTED + "-new")
-    assert not answered(team="team-b")
+    assert not answered(team=TEAM_B)
     assert not answered(environment="staging")
     assert not answered(provider="gemini")
 
@@ -380,3 +391,221 @@ def test_an_answer_that_cannot_be_kept_changes_nothing_else(
     said = "works in cloud dev" if typed == "y\n" else "Nothing was sent."
     assert said in result.output
     assert computer.sent()["dev"] == int(typed == "y\n")
+
+
+def test_the_question_names_the_account_that_the_cloud_names(
+    computer: Computer,
+) -> None:
+    """A13: ``cloud login --tenant-slug NAME`` keeps NAME without asking the cloud."""
+    computer.onex.keep_cloud_key("dev", team="a-name-someone-typed")
+
+    result = computer.models("cloud", "add", "openai", typed="y\n")
+
+    assert result.exit_code == 0, result.output
+    assert "Account: team-a. Everyone in this account will use it." in result.output
+    assert "a-name-someone-typed" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("account", "sent"), [(TEAM_B, 0), (TEAM_A, 1)], ids=["another", "the_same"]
+)
+def test_a_cloud_key_replaced_while_the_question_is_open(
+    computer: Computer,
+    monkeypatch: pytest.MonkeyPatch,
+    account: tuple[str, str],
+    sent: int,
+) -> None:
+    """A14: the saved name stays the same. A new cloud key of the same account is fine."""
+    computer.dev.other_keys["cloud-key-new"] = account
+
+    def yes(*_a: object, **_k: object) -> bool:
+        computer.onex.keep_cloud_key("dev", key="cloud-key-new")
+        return True
+
+    monkeypatch.setattr(click, "confirm", yes)
+
+    result = computer.models("cloud", "add", "openai")
+
+    assert computer.sent()["dev"] == sent
+    assert result.exit_code == 1 - sent, result.output
+    assert "cloud-key-new" in computer.dev.heard[-1].headers
+    if not sent:
+        assert "changed while onex asked" in result.output
+        assert "Nothing was sent." in result.output
+
+
+_NO_NAME: dict[str, dict[str, Any]] = {
+    "no_route": {"whoami_answer": (404, '{"detail": "Not Found"}')},
+    "not_allowed": {"whoami_answer": (403, '{"message": "Forbidden"}')},
+    "problem": {"whoami_answer": (500, "{}")},
+    "moved": {"whoami_answer": (302, "")},
+    "not_json": {"whoami_answer": (200, "<html>sign in</html>")},
+    "no_account": {"whoami_answer": (200, "{}")},
+    "no_id": {"whoami_answer": (200, '{"tenant_id": "x", "tenant_slug": "team-a"}')},
+    "silent": {"whoami_silent": True},
+}
+
+
+@pytest.mark.parametrize("flag", [(), ("--yes",)])
+@pytest.mark.parametrize("answer", _NO_NAME)
+def test_without_the_accounts_name_there_is_no_question(
+    computer: Computer, answer: str, flag: tuple[str, ...]
+) -> None:
+    """A15."""
+    for name, value in _NO_NAME[answer].items():
+        setattr(computer.dev, name, value)
+
+    result = computer.models("cloud", "add", "openai", *flag, typed="y\n")
+
+    assert result.exit_code == 1
+    assert "Use this key" not in result.output
+    assert "Account:" not in result.output
+    assert "whose account your cloud key is for" in result.output
+    assert "could not read the keys" not in result.output
+    assert "Nothing was sent." in result.output
+    assert computer.sent()["dev"] == 0
+
+
+@pytest.mark.parametrize("answer", _NO_NAME)
+def test_the_account_is_asked_for_again_right_before_the_save(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    """A14, A15: the cloud named it for the question, and then no more."""
+
+    def yes(*_a: object, **_k: object) -> bool:
+        for name, value in _NO_NAME[answer].items():
+            setattr(computer.dev, name, value)
+        return True
+
+    monkeypatch.setattr(click, "confirm", yes)
+
+    result = computer.models("cloud", "add", "openai")
+
+    assert result.exit_code == 1
+    assert "Nothing was sent." in result.output
+    assert computer.sent()["dev"] == 0
+
+
+def _cut(_seconds: float) -> None:
+    raise KeyboardInterrupt
+
+
+def test_ctrl_c_after_the_key_left_says_that_it_may_be_saved(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A16: the cloud has the key, its answer was lost, and Ctrl-C comes during the look."""
+    computer.dev.drop_after_write = True
+    monkeypatch.setattr(handler_cloud_provider_sync.time, "sleep", _cut)
+
+    result = computer.models("cloud", "add", "openai", "--yes")
+
+    assert result.exit_code == 1
+    assert "Your OpenAI key may be saved there." in result.output
+    assert "onex --dev models cloud" in result.output
+    assert "Aborted!" not in result.output
+    assert "Nothing was sent" not in result.output
+    assert len(computer.dev.active("openai")) == computer.sent()["dev"] == 1
+
+
+@pytest.mark.parametrize("status", [500, 503, 302, 408, 200, 201])
+def test_an_answer_with_a_problem_is_no_silence_and_no_sure_no(
+    computer: Computer, status: int
+) -> None:
+    """A17: 200 and 201 name no key."""
+    computer.dev.refuse_write = (status, {})
+
+    result = computer.models("cloud", "add", "openai", "--yes")
+
+    assert result.exit_code == 1
+    assert "did not answer" not in result.output
+    assert "did not take" not in result.output
+    assert "Cloud dev had a problem" in result.output
+    assert "may or may not be saved" in result.output
+    assert "onex --dev models cloud" in result.output
+    assert computer.sent()["dev"] == 1
+
+
+@pytest.mark.parametrize("status", [408, 500, 503])
+def test_a_key_that_was_stored_before_the_problem_is_found(
+    computer: Computer, status: int
+) -> None:
+    """A17."""
+    computer.dev.answer_after_write = (status, {})
+
+    result = computer.models("cloud", "add", "openai", "--yes")
+
+    assert result.exit_code == 0, result.output
+    assert "works in cloud dev" in result.output
+    assert computer.sent()["dev"] == 1
+
+
+_EARLIER = "An earlier try to save this key there ended without a clear answer."
+
+
+@pytest.mark.parametrize("end", ["lost", "ctrl_c"])
+def test_after_an_unknown_end_the_next_try_first_says_to_look(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    """A18: until a save of this key is known to have worked."""
+    first = computer.models("cloud", "add", "openai", typed="n\n")
+    computer.dev.drop_before_write = True
+    with monkeypatch.context() as patch:
+        if end == "ctrl_c":
+            patch.setattr(handler_cloud_provider_sync.time, "sleep", _cut)
+        computer.models("cloud", "add", "openai", "--yes")
+    computer.dev.drop_before_write = False
+    declined = computer.models("cloud", "add", "openai", typed="n\n")
+    again = computer.models("cloud", "add", "openai", typed="y\n")
+    after = computer.models("cloud", "add", "openai", typed="n\n")
+
+    assert _EARLIER not in first.output
+    for said in (declined.output, again.output):
+        assert _EARLIER in said
+        assert said.index("onex --dev models cloud") < said.index("Use this key")
+    assert "works in cloud dev" in again.output
+    assert _EARLIER not in after.output
+
+
+def test_a_refusal_is_a_known_end(computer: Computer) -> None:
+    """A18: a later refusal does not settle an earlier unknown end either."""
+    computer.dev.refuse_write = (422, {"detail": "no"})
+    computer.models("cloud", "add", "openai", "--yes")
+    assert _EARLIER not in computer.models("cloud", "add", "openai", typed="n\n").output
+
+    computer.dev.refuse_write = (503, {})
+    computer.models("cloud", "add", "openai", "--yes")
+    computer.dev.refuse_write = (422, {"detail": "no"})
+    computer.models("cloud", "add", "openai", "--yes")
+
+    assert _EARLIER in computer.models("cloud", "add", "openai", typed="n\n").output
+
+
+def _never(computer: Computer) -> None:
+    computer.keep_key("gemini", "g", test=None)
+
+
+def _of_an_earlier_key(computer: Computer) -> None:
+    computer.keep_key("gemini", "g", test=None)
+    computer.record_test("gemini", "passed", datetime.now(UTC) - timedelta(hours=1))
+
+
+def _throttled(computer: Computer) -> None:
+    computer.keep_key("gemini", "g", test="throttled")
+
+
+@pytest.mark.parametrize("before", [_never, _of_an_earlier_key, _throttled])
+@pytest.mark.parametrize("flag", [(), ("--yes",)])
+def test_a_key_without_a_passed_test_is_not_offered(
+    computer: Computer, before: Callable[[Computer], None], flag: tuple[str, ...]
+) -> None:
+    """A19, AC2."""
+    before(computer)
+
+    result = computer.models("cloud", "add", "gemini", *flag, typed="y\n")
+
+    assert result.exit_code == 1
+    assert "was not tested yet" in result.output
+    assert "onex models test gemini" in result.output
+    assert "Nothing was sent." in result.output
+    assert "Use this key" not in result.output
+    assert set(computer.heard().values()) == {0}

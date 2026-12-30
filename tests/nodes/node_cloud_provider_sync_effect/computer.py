@@ -5,6 +5,7 @@ sign-in and cloud key, keys in the real local store, and one stand-in cloud for 
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from click.testing import CliRunner, Result
 from pydantic import SecretStr
 
 from omnimarket.inference.local_byok_credential_adapter import (
+    local_model_tests_path,
     register_local_byok_credential,
 )
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
@@ -78,9 +80,27 @@ class Computer:
         self._sessions.clear(environment)
 
     def keep_key(
-        self, provider: str, *models: str, key: str = PLANTED, **more: Any
+        self,
+        provider: str,
+        *models: str,
+        key: str = PLANTED,
+        test: str | None = "passed",
+        **more: Any,
     ) -> None:
+        """A key and, unless ``test`` is None, how its last test ended."""
         register_local_byok_credential(provider, key, models=models or None, **more)
+        if test is not None:
+            self.record_test(provider, test)
+
+    def record_test(
+        self, provider: str, status: str, when: datetime | None = None
+    ) -> None:
+        """As ``onex models test`` records it."""
+        path = local_model_tests_path()
+        kept = json.loads(path.read_text("utf-8")) if path.is_file() else {}
+        moment = (when or datetime.now(UTC)).isoformat(timespec="seconds")
+        kept[provider] = {"provider": provider, "status": status, "tested_at": moment}
+        path.write_text(json.dumps(kept), encoding="utf-8")
 
     def terminal(self, there: bool = True) -> None:
         """Whether a person sits at the terminal; typed text is piped in either way."""
