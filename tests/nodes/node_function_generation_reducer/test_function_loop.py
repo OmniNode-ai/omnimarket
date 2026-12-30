@@ -1278,7 +1278,10 @@ def test_repair_order_a_helper_is_repaired_before_the_caller_that_it_broke() -> 
     run, out = _to_the_part({"line_total": _HELPER_NO_INT})
     assert _repaired(run, out) == "line_total"
     # The new test is the helper's own: the inputs it was called with, not the caller's check.
-    assert "at_line_total_part_ten" in run.tests(out)[0].check_ids
+    assert any(
+        c.startswith("gen_at_line_total_part_ten__")
+        for c in run.tests(out)[0].check_ids
+    )
     assert "part_ten" not in run.tests(out)[0].check_ids
     asked = run.feed(run_tests(run.tests(out)[0]))
     assert list(run.tasks(asked)) == ["line_total"]
