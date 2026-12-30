@@ -1119,45 +1119,41 @@ class SignedInScreen(ModalScreen[str | None]):
         self.dismiss(event.option_id)
 
 
-class StaySignedInScreen(ModalScreen[bool]):
-    """After a sign-in that is the short kind: the long-lived token, as onex setup
-    offers it, Not now by default (OMN-27629 AC15, screen 1)."""
+class YesNoScreen(ModalScreen[bool]):
+    """A question over the page, at the bottom, answered "no" by default and by Esc."""
 
     CSS = """
-    StaySignedInScreen { align: center bottom; background: $background 60%; }
-    #stay-box { width: 100%; height: auto; border: round $border; padding: 0 2; margin: 0 1 1 1; background: $background; }
-    #stay-keys { color: $text-muted; }
-    #stay-said, #stay-choices, #stay-keys { margin-top: 1; }
-    #stay-choices { height: auto; max-height: 4; border: none; background: $background; padding: 0; }
-    #stay-choices > .option-list--option { padding: 0; }
+    YesNoScreen { align: center bottom; background: $background 60%; }
+    YesNoScreen > Vertical { width: 100%; height: auto; border: round $border; padding: 0 2; margin: 0 1 1 1; background: $background; }
+    YesNoScreen .ask-keys { color: $text-muted; }
+    YesNoScreen Static, YesNoScreen OptionList { margin-top: 1; }
+    YesNoScreen OptionList { height: auto; max-height: 4; border: none; background: $background; padding: 0; }
+    YesNoScreen OptionList > .option-list--option { padding: 0; }
     """
+    SCOPED_CSS = False  # else the rules name no subclass
+    AUTO_FOCUS = "OptionList"
     BINDINGS = [
         Binding("escape", "not_now", show=False),
         Binding("question_mark", "keys", show=False),
     ]
+    #: The start of the widgets' ids, the words keys of the text, and of the choices.
+    NAME: ClassVar[str]
+    SAYS: ClassVar[tuple[str, ...]]
+    CHOICES: ClassVar[dict[str, str]]
 
     def action_keys(self) -> None:
         self.app.push_screen(KeysScreen(page="main"))
 
-    def __init__(self, account: str) -> None:
+    def __init__(self, **names: str) -> None:
         super().__init__()
-        self._account = account
+        self._names = names
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="stay-box"):
-            yield Static(
-                Text(
-                    _say("signed_in_as", account=self._account)
-                    + "\n\n"
-                    + _say("stay_question")
-                ),
-                id="stay-said",
-            )
-            yield _Choices({"no": "stay_not_now", "yes": "stay_yes"}, id="stay-choices")
-            yield Static(_say("signed_in_keys"), id="stay-keys")
-
-    def on_mount(self) -> None:
-        self.query_one("#stay-choices", OptionList).focus()
+        with Vertical():
+            said = "\n\n".join(_say(words, **self._names) for words in self.SAYS)
+            yield Static(Text(said), id=f"{self.NAME}-said")
+            yield _Choices(self.CHOICES, id=f"{self.NAME}-choices")
+            yield Static(_say("signed_in_keys"), classes="ask-keys")
 
     def action_not_now(self) -> None:
         self.dismiss(False)
@@ -1165,6 +1161,24 @@ class StaySignedInScreen(ModalScreen[bool]):
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         event.stop()
         self.dismiss(event.option_id == "yes")
+
+
+class StaySignedInScreen(YesNoScreen):
+    """After a sign-in that is the short kind: the long-lived token, as onex setup
+    offers it, Not now by default (OMN-27629 AC15, screen 1)."""
+
+    NAME = "stay"
+    SAYS = ("signed_in_as", "stay_question")
+    CHOICES = {"no": "stay_not_now", "yes": "stay_yes"}
+
+
+class KeyInCloudScreen(YesNoScreen):
+    """A provider's key passed its test: use it for cloud tasks too, Not now by
+    default (OMN-27629 AC16)."""
+
+    NAME = "in-cloud"
+    SAYS = ("in_cloud_question", "in_cloud_about", "in_cloud_team")
+    CHOICES = {"no": "in_cloud_not_now", "yes": "in_cloud_yes"}
 
 
 class KeyScreen(ModalScreen[str | None]):

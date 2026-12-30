@@ -1,0 +1,81 @@
+from datetime import datetime
+from enum import StrEnum
+from typing import Protocol
+from pydantic import BaseModel, JsonValue
+
+class EnumLabUnitWaitStep(StrEnum):
+    SEND = 'send'
+    SHOWN = 'shown'
+    END = 'end'
+    READ_CEILING = 'read_ceiling'
+    NOT_WAITING = 'not_waiting'
+    KEEP_WAITING = 'keep_waiting'
+    ASK_AGAIN = 'ask_again'
+    GIVE_UP = 'give_up'
+
+class EnumLabUnitWaitSay(StrEnum):
+    ASKING_AGAIN = 'asking_again'
+    CAPPED = 'capped'
+    CEILING_ABSENT = 'ceiling_absent'
+    CEILING_UNREAD = 'ceiling_unread'
+    NOT_ASKED = 'not_asked'
+    CEILING_NOT_USABLE = 'ceiling_not_usable'
+    WAITED = 'waited'
+    PLACEMENT = 'placement'
+
+class EnumLabUnitWaitExit(StrEnum):
+    SHOWN = 'shown'
+    GAVE_UP = 'gave_up'
+    NOTHING_JUDGED = 'nothing_judged'
+    REFUSED = 'refused'
+
+class EnumLabUnitCeilingSource(StrEnum):
+    VALUE = 'value'
+    ABSENT = 'absent'
+    UNREAD = 'unread'
+
+class EnumLabUnitWaitMark(StrEnum):
+    ABSENT = 'absent'
+    UNREAD = 'unread'
+    UNUSABLE = 'unusable'
+    NOT_ASKED = 'not asked'
+
+class ModelLabUnitEffectiveWait(BaseModel):
+    seconds: int | None
+    mark: EnumLabUnitWaitMark | None
+
+class ModelLabUnitHostReason(BaseModel):
+    host_name: str
+    reason: str
+
+class ModelLabUnitReading(BaseModel):
+    host_name: str
+    advertised_at: datetime
+
+class ModelLabUnitWaitVerdict(BaseModel):
+    step: EnumLabUnitWaitStep
+    deadline: float | None = None
+    capped: bool = False
+
+class ModelLabUnitWaitAnswer(BaseModel):
+    step: EnumLabUnitWaitStep
+    ends: bool
+    deadline: float | None
+    wait_seconds: float
+    seen: tuple[ModelLabUnitReading, ...]
+    told_reason: str
+    waited_seconds: float
+    said: tuple[EnumLabUnitWaitSay, ...]
+
+class WaitRules(Protocol):
+    def effective_wait(self, wait_asked: int | None, ceiling: JsonValue, ceiling_source: EnumLabUnitCeilingSource) -> ModelLabUnitEffectiveWait: ...
+    def newer_reading(self, seen: tuple[ModelLabUnitReading, ...], heard: tuple[ModelLabUnitReading, ...]) -> bool: ...
+    def next_step(self, wait_asked: int | None, dry_run: bool, placed: bool, refusal: str, ceiling_read: bool, effective_wait: int | None, previous_deadline: float | None, now: float, newer_reading: bool) -> ModelLabUnitWaitVerdict: ...
+    def wait_seconds(self, next_step: ModelLabUnitWaitVerdict, now: float) -> float: ...
+    def seen_after(self, next_step: ModelLabUnitWaitVerdict, previous_deadline: float | None, seen: tuple[ModelLabUnitReading, ...], heard: tuple[ModelLabUnitReading, ...]) -> tuple[ModelLabUnitReading, ...]: ...
+    def reasons(self, host_reasons: tuple[ModelLabUnitHostReason, ...], need_tools: tuple[str, ...]) -> str: ...
+    def told_reason(self, placed: bool, reasons: str, held_reason: str) -> str: ...
+    def waited_seconds(self, effective_wait: int | None, previous_deadline: float | None, now: float) -> float: ...
+    def said(self, next_step: ModelLabUnitWaitVerdict, previous_deadline: float | None, mark: EnumLabUnitWaitMark | None) -> tuple[EnumLabUnitWaitSay, ...]: ...
+    def answer(self, next_step: ModelLabUnitWaitVerdict, wait_seconds: float, seen_after: tuple[ModelLabUnitReading, ...], told_reason: str, waited_seconds: float, said: tuple[EnumLabUnitWaitSay, ...]) -> ModelLabUnitWaitAnswer: ...
+    def exit_word(self, next_step: ModelLabUnitWaitVerdict, refusal: str, hosts_unjudged: bool) -> EnumLabUnitWaitExit: ...

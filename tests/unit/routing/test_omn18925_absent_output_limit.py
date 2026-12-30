@@ -61,11 +61,10 @@ def documented(monkeypatch: pytest.MonkeyPatch) -> dict[tuple[str, str], int]:
     return limits
 
 
-@pytest.mark.parametrize("row", [_row(), _row(max_tokens=None)])
 def test_resolver_takes_the_models_documented_limit(
-    documented: dict[tuple[str, str], int], row: dict[str, Any]
+    documented: dict[tuple[str, str], int],
 ) -> None:
-    resolved = resolve_delegation_backend("code_generation", backends=[row])
+    resolved = resolve_delegation_backend("code_generation", backends=[_row()])
     assert resolved.max_tokens == _DOCUMENTED
 
 
@@ -86,7 +85,7 @@ def test_resolver_keeps_a_limit_the_row_declares(
     assert resolved.max_tokens == _DECLARED
 
 
-@pytest.mark.parametrize("declared", [0, -1, True, "4096", 1.5])
+@pytest.mark.parametrize("declared", [None, 0, -1, True, "4096", 1.5])
 def test_resolver_still_refuses_a_limit_that_is_not_a_positive_integer(
     documented: dict[tuple[str, str], int], declared: object
 ) -> None:
@@ -96,29 +95,11 @@ def test_resolver_still_refuses_a_limit_that_is_not_a_positive_integer(
         )
 
 
-@pytest.mark.parametrize(
-    ("declared", "expected", "key_env"),
-    [
-        ({}, _DOCUMENTED, None),
-        ({"model_name": "other-model"}, _FALLBACK, None),
-        (
-            {"max_tokens": 4321, "api_key_env": " EXAMPLE_KEY "},
-            _DECLARED,
-            "EXAMPLE_KEY",
-        ),
-        ({"api_key_env": "  "}, _DOCUMENTED, None),
-    ],
-)
-def test_routing_reducer_reads_the_same_limit(
-    documented: dict[tuple[str, str], int],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    declared: dict[str, object],
-    expected: int,
-    key_env: str | None,
+def _bind_contract(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, row: dict[str, Any]
 ) -> None:
+    """Make a one-row contract file the one the routing reducer loads."""
     contract = tmp_path / "bifrost_delegation.yaml"
-    row = _row(**declared)
     rule = {
         "rule_id": "d4e5f6a7-0001-4000-8000-000000000001",
         "priority": 10,
@@ -150,10 +131,48 @@ def test_routing_reducer_reads_the_same_limit(
     )
     monkeypatch.setenv("BIFROST_CONTRACT_PATH", str(contract))
     monkeypatch.delenv("BIFROST_OVERLAY_PATH", raising=False)
+
+
+@pytest.mark.parametrize(
+    ("declared", "expected", "key_env"),
+    [
+        ({}, _DOCUMENTED, None),
+        ({"model_name": "other-model"}, _FALLBACK, None),
+        (
+            {"max_tokens": 4321, "api_key_env": " EXAMPLE_KEY "},
+            _DECLARED,
+            "EXAMPLE_KEY",
+        ),
+        ({"api_key_env": "  "}, _DOCUMENTED, None),
+    ],
+)
+def test_routing_reducer_reads_the_same_limit(
+    documented: dict[tuple[str, str], int],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    declared: dict[str, object],
+    expected: int,
+    key_env: str | None,
+) -> None:
+    _bind_contract(monkeypatch, tmp_path, _row(**declared))
     routing._load_bifrost_endpoints.cache_clear()
     try:
         loaded = routing._load_bifrost_endpoints()["local-coder"]
         assert (loaded.max_tokens, loaded.api_key_env) == (expected, key_env)
+    finally:
+        routing._load_bifrost_endpoints.cache_clear()
+
+
+def test_routing_reducer_refuses_a_limit_written_as_null(
+    documented: dict[tuple[str, str], int],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _bind_contract(monkeypatch, tmp_path, _row(max_tokens=None))
+    routing._load_bifrost_endpoints.cache_clear()
+    try:
+        with pytest.raises(Exception, match="max_tokens"):
+            routing._load_bifrost_endpoints()
     finally:
         routing._load_bifrost_endpoints.cache_clear()
 

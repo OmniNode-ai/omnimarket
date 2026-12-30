@@ -354,6 +354,13 @@ requirements:
       - id: "AC58"
         statement: |-
           AC58: isolated: the declared database sweep answers, for the correlation id of a delegation run, every claim row with its delivery id, its time and whether a final answer is held, and every record of that run in the event ledger with topic, partition, offset, time and envelope id, and no request text -- falsifier: uv run pytest tests/nodes/node_database_sweep/test_claim_read_by_correlation.py -q
+  - id: "req-c16-gateway-submit"
+    statement: |-
+      A C16 probe submit the gateway could not authenticate is sent once more by the submit node.
+    acceptance:
+      - id: "AC65"
+        statement: |-
+          AC65: isolated: the C16 gateway submit node sends a submit answered 503 authentication is temporarily unavailable once more under a new correlation id and returns both sends, and a 503 on both stays refused -- falsifier: uv run pytest tests/unit/nodes/node_c16_gateway_submit_effect/test_c16_gateway_submit_omn18925.py -q in omnimarket fails at the merge base and passes on the change
   - id: "req-absent-row-limit"
     statement: |-
       A backend row that names no output limit is accepted and takes its model's own.
@@ -975,6 +982,27 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-run-record-read-omn18925 --kind test -- uv run --frozen pytest tests/nodes/node_database_sweep/test_claim_read_by_correlation.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-c16-submit-node"
+    description: "The C16 gateway submit node sends a submit answered 503 authentication is temporarily unavailable once more under a new correlation id and returns both sends; a 503 on both stays refused."
+    source: "manual"
+    binds_ac: ["AC65"]
+    delivered_by:
+      - label: AC43
+        change: OmniNode-ai/omnibase_infra#7086
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_c16_gateway_submit_effect/test_c16_gateway_submit_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn18925-c16-submit-node-deploy"
+    description: "Deploy-gate evidence: the node run by its contract as a process against a loopback gateway at the checked-out head resubmits once and records no key. No topic, migration or image is added."
+    source: "manual"
+    binds_ac: ["AC65"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_c16_gateway_submit_effect/test_c16_gateway_submit_omn18925.py -q --no-cov -n 0 -p no:randomly -k command_resubmits"
+        cwd: "."
   - id: "dod-omn18925-absent-row-limit"
     description: "A row with no output limit resolves with its model's own, in the resolver and the routing reducer; a declared limit is kept and a bad one refused."
     source: "manual"

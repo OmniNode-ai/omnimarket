@@ -53,6 +53,10 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits 
     ModelSetupPickerProvider,
     setup_provider_traits,
 )
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_save_models import (
+    ModelSetupModelsSaved,
+    ModelSetupSaveModels,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import ModelTuiUsage
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
@@ -79,14 +83,12 @@ from omnimarket.nodes.node_onex_setup_effect.tui_base import (
     _hint_text,
     _hosted,
     _is_route,
-    _json_rows,
     _keyed_server,
     _label,
     _lazy,
     _list_and_remember_models,
     _listed_entry,
     _listing_problem,
-    _not_saved,
     _on_server,
     _picker,
     _provider_labels,
@@ -1091,7 +1093,7 @@ class ProviderModelsScreen(SetupScreen):
         url = None if _hosted(provider) else self._value("url")
         key = self._value("key")
         models = chosen if key else added
-        failures: list[str] = []
+        saved = ModelSetupModelsSaved()
         try:
             if models:
                 choice = ModelTuiSetupChoice(
@@ -1100,31 +1102,24 @@ class ProviderModelsScreen(SetupScreen):
                     models=models,
                     key=SecretStr(key) if key else None,
                 )
-                argv = choice.models_argv()
-                if argv[:2] == ("models", "add"):
-                    argv += ("--json",)
                 self._note(_say("add_testing_save", models=", ".join(models)))
-                code, out, _ = await self._runner.capture(
-                    argv, stdin=key + "\n" if key else None
+                saved = await app.save_models.handle(
+                    ModelSetupSaveModels(
+                        provider=provider,
+                        label=_label(provider),
+                        hosted=_hosted(provider),
+                        argv=choice.models_argv(),
+                        models=models,
+                        key=choice.key,
+                        url=url,
+                    ),
+                    self._runner,
                 )
-                refused = _not_saved(argv, _json_rows(out))
-                if refused:  # nothing was added, so nothing is removed either
-                    self._note(refused, "warning")
-                    self._accepted = False
+                if saved.problem:
+                    self._note(saved.problem, "warning")
+                    if saved.refused:  # nothing was added, so nothing is removed either
+                        self._accepted = False
                     return
-                tested = {
-                    str(row["model"]): row.get("status")
-                    for row in _json_rows(out)
-                    if row.get("model") and row.get("status")
-                }
-                if code and not tested:
-                    self._note(_say("add_save_retry"), "warning")
-                    return
-                failures.extend(m for m, status in tested.items() if status != "passed")
-                if not url:
-                    # The add may already report a tested model, including a fallback.
-                    remaining = [m for m in models if m not in tested]
-                    failures.extend(await self._test_models(provider, remaining))
             # Replacing a key writes the exact chosen list in one operation.
             if removed and not (key and chosen):
                 flags: tuple[str, ...] = ("--url", url) if url else ()
@@ -1153,35 +1148,34 @@ class ProviderModelsScreen(SetupScreen):
                 )
             app.refresh_status_soon()
             app.read_usage_again()
-            if failures:
+            in_cloud: tuple[Text, ...] = ()
+            if saved.failures:
                 app.notify(
-                    _say("add_failed_test", model=", ".join(failures)),
+                    _say("add_failed_test", model=", ".join(saved.failures)),
                     severity="warning",
                 )
-            if not failures:
+            else:
                 changed = ", ".join((*models, *removed)) or self._provider()
                 app.toast(_say("key_saved", models=changed), "success")
+            if saved.for_cloud:  # the key that was typed here (OMN-27629 AC16)
+                in_cloud = await app.offer_in_cloud((saved.for_cloud,), self._note)
             self.dismiss(None)
-            if models and not failures and app.kept_task is None:
-                app.change_page(partial(app.switch_tab, "model"))
+            if models and not saved.failures and app.kept_task is None:
+                app.change_page(partial(self._on_to_models, app, in_cloud))
+            elif _say("in_cloud_sign_in") in [line.plain for line in in_cloud]:
+                app.toast(_say("in_cloud_sign_in"), "info")  # no toast has said it yet
         except Exception:
             self._accepted = False
             self._note(_say("add_save_retry"), "warning")
         finally:
             self._busy = False
 
-    async def _test_models(self, provider: str, models: list[str]) -> list[str]:
-        failed = []
-        for model in models:
-            code, output, _ = await self._runner.capture(
-                ("models", "test", provider, "--model", model, "--json")
-            )
-            if code or not any(
-                row.get("model") == model and row.get("status") == "passed"
-                for row in _json_rows(output)
-            ):
-                failed.append(model)
-        return failed
+    @staticmethod
+    async def _on_to_models(app: OnexApp, in_cloud: tuple[Text, ...]) -> None:
+        """Your models, and under them what the cloud answered."""
+        await app.switch_tab("model")
+        if in_cloud and isinstance(app.screen, ModelPickScreen):
+            app.screen.outcome(Text("\n").join(in_cloud))
 
 
 class RemoveModelScreen(ModalScreen[bool]):

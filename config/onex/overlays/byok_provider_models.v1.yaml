@@ -73,3 +73,42 @@ rows:
         source: >-
           platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22:
           Claude Opus 5.6, base input $4 / MTok, output $20 / MTok.
+  # OMN-26688. OpenAI's list gives ids only, and onex sends every task to Chat
+  # Completions. The setting comes from the row "Chat Completions" in the table
+  # "Endpoints" of each model's page (developers.openai.com/api/docs/models/<id>.md),
+  # as read on `read_on`: `models` are those marked "Not supported", and in `kinds`
+  # no page is marked "Supported" (the page of gpt-live-1.2 has no such row). A menu
+  # leaves out every id that has one of `kinds` as a whole word, and each of
+  # `models` with its dated snapshots. An id named by neither is offered, so a new
+  # model shows until its page is read and this setting is updated. The kind `oss`
+  # stands for two models marked "Not supported" that cannot be listed under
+  # `models`: a rule of this repository allows the name of their family in no file.
+  - provider: openai
+    plan: api
+    not_chat:
+      read_on: 2026-12-30
+      kinds:
+        [embedding, moderation, transcribe, whisper, tts, image, realtime, live, dall, sora, oss]
+      models:
+        - "babbage-002"
+        - "codex-mini-latest"
+        - "computer-use-preview"
+        - "davinci-002"
+        - "gpt-5-codex"
+        - "gpt-5-pro"
+        - "gpt-5.1-codex"
+        - "gpt-5.1-codex-max"
+        - "gpt-5.1-codex-mini"
+        - "gpt-5.2-codex"
+        - "gpt-5.2-pro"
+        - "gpt-5.3-codex"
+        - "gpt-5.4-pro"
+        - "gpt-5.5-pro"
+        - "gpt-5.6-cyber"
+        - "gpt-6-cyber"
+        - "gpt-daybreak-blue-latest"
+        - "gpt-daybreak-red-latest"
+        - "o1-pro"
+        - "o3-deep-research"
+        - "o3-pro"
+        - "o4-mini-deep-research"

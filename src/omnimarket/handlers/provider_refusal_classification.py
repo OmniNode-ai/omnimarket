@@ -125,6 +125,63 @@ _SUBSCRIPTION_TEXT: re.Pattern[str] = re.compile(
 _MODERATION_TEXT: re.Pattern[str] = re.compile(
     r"moderation|guardrail|request blocked|content (?:policy|filter)", re.IGNORECASE
 )
+#: How a provider says that this key may not use this one model (OMN-28736). Read
+#: 2026-12-29: OpenAI and Reflection ``model_not_found`` (OpenAI sends it with a 403 for
+#: a project that has no access to the model), Z.AI 1211 "Unknown Model" (HTTP 400) and
+#: 1311 "Your current subscription plan does not yet include access to" (HTTP 429), and
+#: OpenRouter's 403 for a region. OpenCode documents a 403 for a model but no text for it.
+_MODEL_NOT_OFFERED_CODES: frozenset[str] = frozenset(
+    {"model_not_found", "1211", "1311"}
+)
+_MODEL_NOT_OFFERED_TEXT: re.Pattern[str] = re.compile(
+    r"this model is not available in your region", re.IGNORECASE
+)
+#: How a LiteLLM server says it, with a 403 and in older releases with a 401 (its
+#: v1.115.1, litellm/proxy/_types.py and auth/model_access_denied.py, read 2026-12-30).
+#: Its sentence also has "API key" and "invalid" in it, but the key is good.
+_LITELLM_MODEL_DENIED_TYPES: frozenset[str] = frozenset(
+    {
+        "key_model_access_denied",
+        "team_model_access_denied",
+        "user_model_access_denied",
+        "customer_model_access_denied",
+        "org_model_access_denied",
+        "project_model_access_denied",
+        "agent_model_access_denied",
+    }
+)
+_LITELLM_MODEL_DENIED_TEXT: re.Pattern[str] = re.compile(
+    r"is not available for this api key, or the model name is invalid", re.IGNORECASE
+)
+#: How an error inside a 200 says that the key itself is refused, read in its type and
+#: its message: the type of OpenRouter, of Anthropic and Reflection, or of OpenAI, or one
+#: of the sentences above. A word such as "key" is not enough (OMN-28736).
+REFUSED_KEY_IN_A_200: re.Pattern[str] = re.compile(
+    rf"^(?:authentication|authentication_error|invalid_api_key) |{_INVALID_KEY_TEXT.pattern}",
+    re.IGNORECASE,
+)
+#: Kinds told by the status with one of these codes or sentences. The first one counts.
+_KIND_RULES: tuple[
+    tuple[str, frozenset[int], frozenset[str], re.Pattern[str] | None], ...
+] = (
+    ("billing", frozenset({400, 403}), frozenset(), _BILLING_TEXT),
+    ("billing", frozenset({400, 429}), frozenset(), _OWN_LIMIT_TEXT),
+    ("billing", frozenset({429}), frozenset(), _NO_BALANCE_TEXT),
+    (
+        "not_offered",
+        frozenset({400, 403, 429}),
+        _MODEL_NOT_OFFERED_CODES,
+        _MODEL_NOT_OFFERED_TEXT,
+    ),
+    (
+        "not_offered",
+        frozenset({401, 403}),
+        _LITELLM_MODEL_DENIED_TYPES,
+        _LITELLM_MODEL_DENIED_TEXT,
+    ),
+    ("suspended", frozenset({403}), _SUSPENDED_CODES, None),
+    ("subscription", frozenset({403}), _SUBSCRIPTION_CODES, _SUBSCRIPTION_TEXT),
+)
 #: How a server says that a task is longer than its model takes (OMN-26620 AC208).
 #: Read 2026-12-24 in the providers' docs (Anthropic, OpenAI, Z.AI), and in reports of
 #: the answers of vLLM, llama.cpp, LM Studio, Ollama, OpenRouter and Google.
@@ -158,6 +215,7 @@ CLASS_OF_REFUSAL: dict[str, EnumDelegationFailureClass] = {
     "daily_quota": EnumDelegationFailureClass.RATE_LIMITED,
     "bad_key": EnumDelegationFailureClass.PROVIDER_AUTH_FAILED,
     "too_long": EnumDelegationFailureClass.CONTEXT_TOO_LARGE,
+    "not_offered": EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND,
     "moderation": EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
     "subscription": EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
     "suspended": EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
@@ -216,27 +274,22 @@ def provider_refusal_kind(
 
     ``billing`` (no credit or a spend cap), ``moderation``, ``subscription``,
     ``suspended``, ``refused`` (a 403 that names none of those: about the
-    account, not a bad key), ``bad_key`` (a 401, or a documented invalid-key
-    text), ``rate_limit`` (a throttle worth a short wait), ``daily_quota`` (a
-    429 that lasts until the provider's reset), ``too_long`` (the task does not
-    fit the model), or ``None`` when the status is not one of these. See the docs
-    list above.
+    account, not a bad key), ``bad_key`` (a 401 that gives no other reason, or a
+    documented invalid-key text), ``rate_limit`` (a throttle worth a short wait),
+    ``daily_quota`` (a 429 that lasts until the provider's reset), ``not_offered``
+    (this key may not use this model), ``too_long`` (the task does not fit the model),
+    or ``None`` when the status is not one of these. See the docs list above.
     """
     text = detail or ""
     markers, metadata_keys = _body_markers(text)
     if status_code == 402 or markers & _BILLING_CODES:
         return "billing"
-    if status_code in (400, 403) and _BILLING_TEXT.search(text):
-        return "billing"
-    if status_code in (400, 429) and _OWN_LIMIT_TEXT.search(text):
-        return "billing"
-    if status_code == 429 and _NO_BALANCE_TEXT.search(text):
-        return "billing"
+    for kind, statuses, codes, sentence in _KIND_RULES:
+        if status_code in statuses and (
+            markers & codes or (sentence and sentence.search(text))
+        ):
+            return kind
     if status_code == 403:
-        if markers & _SUSPENDED_CODES:
-            return "suspended"
-        if markers & _SUBSCRIPTION_CODES or _SUBSCRIPTION_TEXT.search(text):
-            return "subscription"
         if metadata_keys & _MODERATION_METADATA_KEYS or _MODERATION_TEXT.search(text):
             return "moderation"
         if _INVALID_KEY_TEXT.search(text):

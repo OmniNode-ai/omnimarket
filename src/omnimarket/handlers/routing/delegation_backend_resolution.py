@@ -864,8 +864,9 @@ def resolve_delegation_backend(
 
     # OMN-13161: a declared output limit is checked. A row that names none takes
     # its model's own limit (OMN-18925), never a Python constant or an env var.
+    # A null is a declared value, refused here as the wire model refuses it.
     raw_max_tokens = backend.get("max_tokens")
-    if raw_max_tokens is None:
+    if "max_tokens" not in backend:
         from omnimarket.handlers.routing.local_byok_route import catalog_output_budget
 
         raw_max_tokens = catalog_output_budget(backend.get("provider", ""), model_name)[

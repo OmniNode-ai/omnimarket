@@ -7,8 +7,8 @@ from source text with Python's own parser, so no code of the request is imported
 the models, the handler and one plain typed decision without a body for each method. The same request gives the same
 bytes. What cannot be expressed is refused by method and parameter, and then nothing is written.
 
-Compute: the decisions run in declaration order; a parameter named like an earlier method takes its result, every
-other parameter is a field of the request, and a result no later method takes is a field of the result. Reducer: one
+Compute decisions run in declaration order. A parameter takes a picked field, the whole result of an earlier
+method with the same name, or a request field, in that order. Unconsumed results form the output. Reducer: one
 decision ``(state, event)`` that returns one record holding the new state; the handler keeps nothing between calls.
 Records are imported by absolute package path.
 
@@ -43,6 +43,7 @@ from omnimarket.nodes.node_node_frame_compute.models.model_node_frame_compute im
     ModelFrameEnum,
     ModelFrameField,
     ModelFrameMethod,
+    ModelFramePick,
     ModelFrameRecord,
     ModelFrameRefusal,
     ModelFrameVersionedReducer,
@@ -821,12 +822,76 @@ def read_enum(node: ast.ClassDef) -> ModelFrameEnum | None:
     return ModelFrameEnum(name=node.name, members=tuple(members))
 
 
+type _Picks = Mapping[tuple[str, str], ModelFramePick]
+
+
+def _resolve_picks(
+    picks: Sequence[ModelFramePick],
+    methods: Sequence[ModelFrameMethod],
+    records: Sequence[ModelFrameRecord],
+) -> tuple[_Picks, ModelFrameRefusal | None]:
+    """Resolve explicit sources by parameter occurrence before matching whole results."""
+    if not picks:
+        return {}, None
+
+    def refuse(pick: ModelFramePick, reason: str) -> tuple[_Picks, ModelFrameRefusal]:
+        return {}, ModelFrameRefusal(
+            method=pick.decision, parameter=pick.parameter, reason=reason
+        )
+
+    positions = {method.name: i for i, method in enumerate(methods)}
+    by_name = {record.name: record for record in records}
+    resolved: dict[tuple[str, str], ModelFramePick] = {}
+    for pick in picks:
+        key = (pick.decision, pick.parameter)
+        if key in resolved:
+            return refuse(pick, "two picks for one parameter")
+        if pick.decision not in positions:
+            return refuse(pick, "unknown pick decision")
+        method = methods[positions[pick.decision]]
+        parameters = [p for p in method.parameters if p.name == pick.parameter]
+        if not parameters:
+            return refuse(pick, "unknown pick parameter")
+        if len(parameters) != 1:
+            return refuse(pick, "ambiguous pick parameter")
+        if parameters[0].default is not None:
+            return refuse(pick, "default on a pick parameter")
+
+        if pick.from_step not in positions:
+            return refuse(pick, "unknown pick step")
+        if pick.from_step == pick.decision:
+            return refuse(pick, "pick from the same decision")
+        if positions[pick.from_step] > positions[pick.decision]:
+            return refuse(pick, "pick from a later decision")
+        if pick.parameter in positions and pick.parameter != pick.from_step:
+            return refuse(pick, "pick shadows another decision")
+
+        producer = methods[positions[pick.from_step]]
+        record = by_name.get(producer.returns)
+        if record is None:
+            return refuse(pick, "pick step does not return a record")
+        if not pick.field.isidentifier():
+            return refuse(pick, "pick needs a direct field name")
+        fields = [f for f in record.fields if f.name == pick.field]
+        if not fields:
+            return refuse(pick, "unknown pick field")
+        if len(fields) != 1:
+            return refuse(pick, "ambiguous pick field")
+        if fields[0].default is not None:
+            return refuse(pick, "default on a picked field")
+        if fields[0].type != parameters[0].type:
+            return refuse(pick, "pick field and parameter have different types")
+        resolved[key] = pick
+    return resolved, None
+
+
 def request_fields(
     methods: Sequence[ModelFrameMethod],
+    picks: _Picks,
 ) -> tuple[tuple[ModelFrameField, ...], ModelFrameRefusal | None]:
     """
-    The fields of a compute node's request. The methods are decisions run in order; a parameter named like an EARLIER
-    method takes that method's result, every other parameter is a request field.
+    Each pick supplies one parameter. Of the remaining parameters, one named like an earlier method takes that
+    method's result. The rest are request fields.
     Walk methods in order and their parameters in order. A refusal is
     ModelFrameRefusal(method=the method's name, parameter=the parameter's name, reason=...) and the function then
     returns ((), refusal):
@@ -845,6 +910,8 @@ def request_fields(
     fields: list[ModelFrameField] = []
     for method in methods:
         for param in method.parameters:
+            if (method.name, param.name) in picks:
+                continue
             if param.name in earlier:
                 if param.type != earlier[param.name]:
                     return (), ModelFrameRefusal(
@@ -885,19 +952,16 @@ def request_fields(
     return tuple(fields), None
 
 
-def result_fields(methods: Sequence[ModelFrameMethod]) -> tuple[ModelFrameField, ...]:
-    """
-    The fields of a compute node's result: every method, in order, whose result no LATER method takes (no later method
-    has a parameter named like it) gives ModelFrameField(name=method name, type=method returns).
-    """
+def result_fields(
+    methods: Sequence[ModelFrameMethod], picks: _Picks
+) -> tuple[ModelFrameField, ...]:
+    """After request validation, only earlier results can match a parameter name."""
+    consumed = {param.name for method in methods for param in method.parameters}
+    consumed.update(pick.from_step for pick in picks.values())
     return tuple(
         ModelFrameField(name=method.name, type=method.returns)
-        for index, method in enumerate(methods)
-        if not any(
-            parameter.name == method.name
-            for later in methods[index + 1 :]
-            for parameter in later.parameters
-        )
+        for method in methods
+        if method.name not in consumed
     )
 
 
@@ -1119,6 +1183,7 @@ def compute_handle_text(
     result: str,
     methods: Sequence[ModelFrameMethod],
     outputs: Sequence[ModelFrameField],
+    picks: _Picks,
 ) -> str:
     """
     The handler class of a compute node, ending in one newline. It runs the decisions in order. For class_name
@@ -1140,7 +1205,8 @@ def compute_handle_text(
                     b=b_value,
                 )
     For each method: `<name>_value = <name>(` then one `<param>=<source>,` line per parameter and `)` on its own line;
-    with no parameters the one line `<name>_value = <name>()`. A parameter whose name is an EARLIER method's name takes
+    with no parameters the one line `<name>_value = <name>()`. A pick reads the selected field of a previous result.
+    Otherwise a parameter whose name is an earlier method's name takes
     `<that>_value`, every other one `request.<param>`. The return builds `result` with one
     `<field.name>=<field.name>_value,` line per field of `outputs`.
     """
@@ -1160,11 +1226,13 @@ def compute_handle_text(
         else:
             lines.append(f"        {method.name}_value = {method.name}(")
             for param in method.parameters:
-                source = (
-                    f"{param.name}_value"
-                    if param.name in seen
-                    else f"request.{param.name}"
-                )
+                pick = picks.get((method.name, param.name))
+                if pick is not None:
+                    source = f"{pick.from_step}_value.{pick.field}"
+                elif param.name in seen:
+                    source = f"{param.name}_value"
+                else:
+                    source = f"request.{param.name}"
                 lines.append(f"            {param.name}={source},")
             lines.append("        )")
         seen.add(method.name)
@@ -1960,6 +2028,19 @@ class HandlerNodeFrameCompute:
                 )
             )
 
+        if request.picks and request.node_kind is EnumCodeNodeKind.REDUCER:
+            pick = request.picks[0]
+            return _refused(
+                ModelFrameRefusal(
+                    method=pick.decision,
+                    parameter=pick.parameter,
+                    reason="picks require a compute node",
+                )
+            )
+        picks, refusal = _resolve_picks(request.picks, methods, records)
+        if refusal is not None:
+            return _refused(refusal)
+
         outputs: tuple[ModelFrameField, ...] = ()
         inputs: Sequence[ModelFrameField]
         if versioned is not None:
@@ -1988,10 +2069,10 @@ class HandlerNodeFrameCompute:
             inputs = methods[0].parameters
             result_name = methods[0].returns
         else:
-            inputs, refusal = request_fields(methods)
+            inputs, refusal = request_fields(methods, picks)
             if refusal is not None:
                 return _refused(refusal)
-            outputs = result_fields(methods)
+            outputs = result_fields(methods, picks)
             result_name = result_model
 
         package = f"node_{stem}"
@@ -2022,7 +2103,7 @@ class HandlerNodeFrameCompute:
             handler_class = reducer_handle_text(handler_name, request_model, methods[0])
         else:
             handler_class = compute_handle_text(
-                handler_name, request_model, result_model, methods, outputs
+                handler_name, request_model, result_model, methods, outputs, picks
             )
         decisions = [decision_text(method) for method in methods]
         code = "\n\n".join((handler_class, *decisions))
