@@ -9,11 +9,13 @@ environment already carries.
 
 from __future__ import annotations
 
+import ipaddress
 from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Annotated, Any
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -85,6 +87,12 @@ class ModelSqliteStore(BaseModel):
     )
 
 
+def _bare_host(value: str) -> str:
+    if ":" in value:
+        ipaddress.ip_address(value)
+    return value
+
+
 class ModelDailyStoreDumps(BaseModel):
     """Where the stores run and where their dumps go. No key names a login."""
 
@@ -100,7 +108,12 @@ class ModelDailyStoreDumps(BaseModel):
     # copy goes to one of them. Empty, no target can be judged and every store is refused.
     # an entry is a bare host name or address: any other spelling would match no machine, so it is refused at load
     cluster_copy_hosts: tuple[
-        Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:-]+$")], ...
+        Annotated[
+            str,
+            StringConstraints(pattern=r"^[A-Za-z0-9._:-]+$"),
+            AfterValidator(_bare_host),
+        ],
+        ...,
     ] = ()
     directory: str = Field(min_length=1)
     keep: int = Field(ge=1)

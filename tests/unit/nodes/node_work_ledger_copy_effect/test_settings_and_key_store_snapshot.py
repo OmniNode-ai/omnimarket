@@ -427,7 +427,16 @@ def test_store_copy_colocation_makes_no_copy_when_the_addresses_are_unread(
 
 @pytest.mark.parametrize(
     "declared",
-    ["", " ", " second-host", "copier@second-host", "192.0.2.20/24", "[2001:db8::20]"],
+    [
+        "",
+        " ",
+        " second-host",
+        "copier@second-host",
+        "192.0.2.20/24",
+        "[2001:db8::20]",
+        "second-host:22",
+        "192.0.2.20:5432",
+    ],
 )
 def test_store_copy_colocation_refuses_a_setting_entry_that_names_no_machine(
     lab: _Lab, declared: str
