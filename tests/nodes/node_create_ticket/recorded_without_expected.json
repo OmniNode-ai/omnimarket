@@ -1,262 +1,346 @@
 {
   "another_state": {
-    "answer": {
-      "correlation_id": "00000000-0000-0000-0000-000000000001",
-      "idempotency_key": "k-1",
-      "operation": "transition",
-      "outcome": "completed",
-      "replayed": false,
-      "requested_by_lane": "lane-a",
-      "requested_by_run": null,
-      "result": {
-        "assignee": "",
-        "assignee_id": "",
-        "attachment_urls": null,
-        "batch": [],
-        "candidate_ids": [],
-        "chain_read": false,
-        "children": null,
-        "cleared_ids": [],
-        "comment_id": "",
-        "contract": null,
-        "contract_completeness": "stub",
-        "description_body": "",
-        "description_sha256_after": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
-        "description_sha256_before": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
-        "dry_run": false,
-        "finding_codes": [],
-        "fingerprint": null,
-        "guard_path": "stand-in",
-        "interfaces_touched": [],
-        "is_seam_ticket": false,
-        "lines_added": [],
-        "matches": [],
-        "ok": true,
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
         "operation": "transition",
-        "parent_id": "",
-        "project_cleared": false,
-        "project_id": "",
-        "project_name": "",
-        "refusal": "",
-        "relations_read": false,
-        "route": null,
-        "skipped": [],
-        "state_history": null,
-        "state_history_read": false,
-        "state_history_unread_reason": "",
-        "status": "transitioned",
-        "team": "Omninode",
-        "ticket_id": "OMN-91001",
-        "ticket_status": "Paused",
-        "ticket_url": "https://linear.invalid/OMN-91001",
-        "title": "",
-        "updated_at": null,
-        "validation_errors": [],
-        "writer_id": ""
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+          "description_sha256_before": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "stand-in",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [],
+          "matches": [],
+          "ok": true,
+          "operation": "transition",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "transitioned",
+          "team": "Omninode",
+          "ticket_id": "OMN-91001",
+          "ticket_status": "Paused",
+          "ticket_url": "https://linear.invalid/OMN-91001",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
       }
-    },
+    ],
     "calls": [
-      [
-        "GetIssue",
-        {
+      {
+        "query": "query GetIssue($id: String!) { issue(id: $id) { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } }",
+        "variables": {
           "id": "OMN-91001"
         }
-      ],
-      [
-        "GetIssueTeamState",
-        {
+      },
+      {
+        "query": "query GetIssueTeamState($identifier: String!, $name: String!) { issue(id: $identifier) { team { states(filter: { name: { eq: $name } }) { nodes { id type } } } } }",
+        "variables": {
           "identifier": "OMN-91001",
           "name": "Paused"
         }
-      ],
-      [
-        "GetIssueTeamState",
-        {
+      },
+      {
+        "query": "query GetIssueTeamState($identifier: String!, $name: String!) { issue(id: $identifier) { team { states(filter: { name: { eq: $name } }) { nodes { id type } } } } }",
+        "variables": {
           "identifier": "OMN-91001",
           "name": "Paused"
         }
-      ],
-      [
-        "GetWorkflowState",
-        {
+      },
+      {
+        "query": "query GetWorkflowState($id: String!) { workflowState(id: $id) { id name type } }",
+        "variables": {
           "id": "st-paused"
         }
-      ],
-      [
-        "UpdateIssue",
-        {
+      },
+      {
+        "query": "mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } } }",
+        "variables": {
           "id": "OMN-91001",
           "input": {
             "stateId": "st-paused"
           }
         }
-      ]
+      }
+    ]
+  },
+  "append_criteria": {
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
+        "operation": "append_criteria",
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "284016f36c089812ef62439c43ad07efd4168ae68d076a6a6d2f10154c7b4c6f",
+          "description_sha256_before": "d2587f0dff671a47021df74e3c3d9d1fe857832bbfe5a6773e7cddf6f76e0704",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [
+            "- [ ] AC2: Another"
+          ],
+          "matches": [],
+          "ok": true,
+          "operation": "append_criteria",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "criteria_appended",
+          "team": "Omninode",
+          "ticket_id": "OMN-91001",
+          "ticket_status": "",
+          "ticket_url": "",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
+      }
+    ],
+    "calls": [
+      {
+        "query": "query GetIssue($id: String!) { issue(id: $id) { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } }",
+        "variables": {
+          "id": "OMN-91001"
+        }
+      },
+      {
+        "query": "mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } } }",
+        "variables": {
+          "id": "OMN-91001",
+          "input": {
+            "description": "## Acceptance Criteria\n- [ ] AC1: Original\n- [ ] AC2: Another\n"
+          }
+        }
+      }
     ]
   },
   "comment": {
-    "answer": {
-      "correlation_id": "00000000-0000-0000-0000-000000000001",
-      "idempotency_key": "k-1",
-      "operation": "comment",
-      "outcome": "completed",
-      "replayed": false,
-      "requested_by_lane": "lane-a",
-      "requested_by_run": null,
-      "result": {
-        "assignee": "",
-        "assignee_id": "",
-        "attachment_urls": null,
-        "batch": [],
-        "candidate_ids": [],
-        "chain_read": false,
-        "children": null,
-        "cleared_ids": [],
-        "comment_id": "c-1",
-        "contract": null,
-        "contract_completeness": "stub",
-        "description_body": "",
-        "description_sha256_after": "",
-        "description_sha256_before": "",
-        "dry_run": false,
-        "finding_codes": [],
-        "fingerprint": null,
-        "guard_path": "",
-        "interfaces_touched": [],
-        "is_seam_ticket": false,
-        "lines_added": [],
-        "matches": [],
-        "ok": true,
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
         "operation": "comment",
-        "parent_id": "",
-        "project_cleared": false,
-        "project_id": "",
-        "project_name": "",
-        "refusal": "",
-        "relations_read": false,
-        "route": null,
-        "skipped": [],
-        "state_history": null,
-        "state_history_read": false,
-        "state_history_unread_reason": "",
-        "status": "commented",
-        "team": "Omninode",
-        "ticket_id": "OMN-91001",
-        "ticket_status": "",
-        "ticket_url": "",
-        "title": "",
-        "updated_at": null,
-        "validation_errors": [],
-        "writer_id": ""
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "c-1",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "",
+          "description_sha256_before": "",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [],
+          "matches": [],
+          "ok": true,
+          "operation": "comment",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "commented",
+          "team": "Omninode",
+          "ticket_id": "OMN-91001",
+          "ticket_status": "",
+          "ticket_url": "",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
       }
-    },
+    ],
     "calls": [
-      [
-        "AddComment",
-        {
+      {
+        "query": "mutation AddComment($input: CommentCreateInput!) { commentCreate(input: $input) { success comment { id body createdAt user { id name } } } }",
+        "variables": {
           "input": {
             "body": "one note",
             "issueId": "OMN-91001"
           }
         }
-      ]
+      }
     ]
   },
   "create": {
-    "answer": {
-      "correlation_id": "00000000-0000-0000-0000-000000000001",
-      "idempotency_key": "k-1",
-      "operation": "create",
-      "outcome": "completed",
-      "replayed": false,
-      "requested_by_lane": "lane-a",
-      "requested_by_run": null,
-      "result": {
-        "assignee": "",
-        "assignee_id": "",
-        "attachment_urls": null,
-        "batch": [],
-        "candidate_ids": [],
-        "chain_read": false,
-        "children": null,
-        "cleared_ids": [],
-        "comment_id": "",
-        "contract": null,
-        "contract_completeness": "stub",
-        "description_body": "",
-        "description_sha256_after": "51d5d547f49c0f7229fa7000645a3793919e8e24dc49a562ce3cd634750e03f4",
-        "description_sha256_before": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "dry_run": false,
-        "finding_codes": [],
-        "fingerprint": null,
-        "guard_path": "stand-in",
-        "interfaces_touched": [],
-        "is_seam_ticket": false,
-        "lines_added": [
-          "created-by-lane: lane-a",
-          "",
-          "one description"
-        ],
-        "matches": [],
-        "ok": true,
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
         "operation": "create",
-        "parent_id": "",
-        "project_cleared": false,
-        "project_id": "",
-        "project_name": "",
-        "refusal": "",
-        "relations_read": false,
-        "requirement_report": {
-          "closer_holds": [],
-          "counts": null,
-          "report_version": "1.0.0",
-          "requirement_count": null,
-          "requirements": [],
-          "skipped_labels": [],
-          "status": "reader_unavailable",
-          "unavailable_reason": "stand-in"
-        },
-        "route": "free_text",
-        "skipped": [],
-        "state_history": null,
-        "state_history_read": false,
-        "state_history_unread_reason": "",
-        "status": "created",
-        "team": "Omninode",
-        "ticket_id": "OMN-91002",
-        "ticket_status": "",
-        "ticket_url": "https://linear.invalid/OMN-91002",
-        "title": "one title",
-        "updated_at": null,
-        "validation_errors": [],
-        "writer_id": ""
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "51d5d547f49c0f7229fa7000645a3793919e8e24dc49a562ce3cd634750e03f4",
+          "description_sha256_before": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "stand-in",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [
+            "created-by-lane: lane-a",
+            "",
+            "one description"
+          ],
+          "matches": [],
+          "ok": true,
+          "operation": "create",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "requirement_report": {
+            "closer_holds": [],
+            "counts": null,
+            "report_version": "1.0.0",
+            "requirement_count": null,
+            "requirements": [],
+            "skipped_labels": [],
+            "status": "reader_unavailable",
+            "unavailable_reason": "stand-in"
+          },
+          "route": "free_text",
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "created",
+          "team": "Omninode",
+          "ticket_id": "OMN-91002",
+          "ticket_status": "",
+          "ticket_url": "https://linear.invalid/OMN-91002",
+          "title": "one title",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
       }
-    },
+    ],
     "calls": [
-      [
-        "GetTeamByName",
-        {
+      {
+        "query": "query GetTeamByName($name: String!) { teams(filter: { name: { eq: $name } }) { nodes { id } } }",
+        "variables": {
           "name": "Omninode"
         }
-      ],
-      [
-        "GetBacklogState",
-        {
+      },
+      {
+        "query": "query GetBacklogState($teamId: ID!) { workflowStates(filter: { team: { id: { eq: $teamId } }, name: { eq: \"Backlog\" } }) { nodes { id } } }",
+        "variables": {
           "teamId": "team-1"
         }
-      ],
-      [
-        "GetViewer",
-        {}
-      ],
-      [
-        "GetLabel",
-        {
+      },
+      {
+        "query": "query GetViewer { viewer { id } }",
+        "variables": {}
+      },
+      {
+        "query": "query GetLabel($name: String!) { issueLabels(filter: { name: { eq: $name } }, first: 1) { nodes { id } } }",
+        "variables": {
           "name": "lane-created"
         }
-      ],
-      [
-        "CreateIssue",
-        {
+      },
+      {
+        "query": "mutation CreateIssue($teamId: String!, $title: String!, $description: String!, $parentId: String, $stateId: String, $assigneeId: String, $labelIds: [String!]) { issueCreate(input: { teamId: $teamId, title: $title, description: $description, parentId: $parentId, stateId: $stateId, assigneeId: $assigneeId, labelIds: $labelIds, projectId: null }) { issue { identifier url } } }",
+        "variables": {
           "assigneeId": "user-writer",
           "description": "created-by-lane: lane-a\n\none description",
           "labelIds": [
@@ -266,140 +350,1033 @@
           "teamId": "team-1",
           "title": "one title"
         }
-      ],
-      [
-        "GetIssueProject",
-        {
+      },
+      {
+        "query": "query GetIssueProject($id: String!) { issue(id: $id) { identifier createdAt labels { nodes { name } } project { name } } }",
+        "variables": {
           "id": "OMN-91002"
         }
-      ]
+      }
     ]
   },
   "done": {
-    "answer": {
-      "correlation_id": "00000000-0000-0000-0000-000000000001",
-      "idempotency_key": "k-1",
-      "operation": "transition",
-      "outcome": "completed",
-      "replayed": false,
-      "requested_by_lane": "lane-a",
-      "requested_by_run": null,
-      "result": {
-        "assignee": "",
-        "assignee_id": "",
-        "attachment_urls": null,
-        "batch": [],
-        "candidate_ids": [],
-        "chain_read": false,
-        "children": null,
-        "cleared_ids": [],
-        "comment_id": "",
-        "contract": null,
-        "contract_completeness": "stub",
-        "description_body": "",
-        "description_sha256_after": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
-        "description_sha256_before": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
-        "dry_run": false,
-        "finding_codes": [],
-        "fingerprint": null,
-        "guard_path": "stand-in",
-        "interfaces_touched": [],
-        "is_seam_ticket": false,
-        "lines_added": [],
-        "matches": [],
-        "ok": true,
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
         "operation": "transition",
-        "parent_id": "",
-        "project_cleared": false,
-        "project_id": "",
-        "project_name": "",
-        "refusal": "",
-        "relations_read": false,
-        "route": null,
-        "skipped": [],
-        "state_history": null,
-        "state_history_read": false,
-        "state_history_unread_reason": "",
-        "status": "transitioned",
-        "team": "Omninode",
-        "ticket_id": "OMN-91001",
-        "ticket_status": "Done",
-        "ticket_url": "https://linear.invalid/OMN-91001",
-        "title": "",
-        "updated_at": null,
-        "validation_errors": [],
-        "writer_id": ""
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+          "description_sha256_before": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "stand-in",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [],
+          "matches": [],
+          "ok": true,
+          "operation": "transition",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "transitioned",
+          "team": "Omninode",
+          "ticket_id": "OMN-91001",
+          "ticket_status": "Done",
+          "ticket_url": "https://linear.invalid/OMN-91001",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
       }
-    },
+    ],
     "calls": [
-      [
-        "GetIssue",
-        {
+      {
+        "query": "query GetIssue($id: String!) { issue(id: $id) { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } }",
+        "variables": {
           "id": "OMN-91001"
         }
-      ],
-      [
-        "GetIssueTeamState",
-        {
+      },
+      {
+        "query": "query GetIssueTeamState($identifier: String!, $name: String!) { issue(id: $identifier) { team { states(filter: { name: { eq: $name } }) { nodes { id type } } } } }",
+        "variables": {
           "identifier": "OMN-91001",
           "name": "Done"
         }
-      ],
-      [
-        "GetIssueTeamState",
-        {
+      },
+      {
+        "query": "query GetIssueTeamState($identifier: String!, $name: String!) { issue(id: $identifier) { team { states(filter: { name: { eq: $name } }) { nodes { id type } } } } }",
+        "variables": {
           "identifier": "OMN-91001",
           "name": "Done"
         }
-      ],
-      [
-        "GetIssueStateHistory",
-        {
+      },
+      {
+        "query": "query GetIssueStateHistory($identifier: String!, $after: String) { issue(id: $identifier) { history(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { createdAt actor { id } fromState { name type } toState { name type } } } } }",
+        "variables": {
           "after": null,
           "identifier": "OMN-91001"
         }
-      ],
-      [
-        "GetIssueTeamState",
-        {
+      },
+      {
+        "query": "query GetIssueTeamState($identifier: String!, $name: String!) { issue(id: $identifier) { team { states(filter: { name: { eq: $name } }) { nodes { id type } } } } }",
+        "variables": {
           "identifier": "OMN-91001",
           "name": "In Review"
         }
-      ],
-      [
-        "GetWorkflowState",
-        {
+      },
+      {
+        "query": "query GetWorkflowState($id: String!) { workflowState(id: $id) { id name type } }",
+        "variables": {
           "id": "st-done"
         }
-      ],
-      [
-        "GetIssue",
-        {
+      },
+      {
+        "query": "query GetIssue($id: String!) { issue(id: $id) { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } }",
+        "variables": {
           "id": "OMN-91001"
         }
-      ],
-      [
-        "UpdateIssue",
-        {
+      },
+      {
+        "query": "mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } } }",
+        "variables": {
           "id": "OMN-91001",
           "input": {
             "stateId": "st-done"
           }
         }
-      ],
-      [
-        "GetIssue",
-        {
+      },
+      {
+        "query": "query GetIssue($id: String!) { issue(id: $id) { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } }",
+        "variables": {
           "id": "OMN-91001"
         }
-      ],
-      [
-        "GetIssueStateHistory",
-        {
+      },
+      {
+        "query": "query GetIssueStateHistory($identifier: String!, $after: String) { issue(id: $identifier) { history(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { createdAt actor { id } fromState { name type } toState { name type } } } } }",
+        "variables": {
           "after": null,
           "identifier": "OMN-91001"
         }
-      ]
+      }
+    ]
+  },
+  "failure": {
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "finding_codes": [
+          "criterion_line_not_found"
+        ],
+        "idempotency_key": "k-1",
+        "operation": "remove_criterion",
+        "outcome": "failed",
+        "reason": "invalid_request",
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "terminal_failure_cause": "invalid_request"
+      }
+    ],
+    "calls": [
+      {
+        "query": "query GetIssue($id: String!) { issue(id: $id) { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } }",
+        "variables": {
+          "id": "OMN-91001"
+        }
+      }
+    ]
+  },
+  "list_comments": {
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
+        "operation": "list_comments",
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "",
+          "comments": [
+            {
+              "comment_id": "c-1",
+              "created_at": "2026-12-01T00:00:00Z",
+              "first_line": "note",
+              "ticket_id": "OMN-91001"
+            }
+          ],
+          "comments_complete": true,
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "",
+          "description_sha256_before": "",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [],
+          "matches": [],
+          "ok": true,
+          "operation": "list_comments",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "listed",
+          "team": "Omninode",
+          "ticket_id": "",
+          "ticket_status": "",
+          "ticket_url": "",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
+      }
+    ],
+    "calls": [
+      {
+        "query": "query CommentsSince($since: DateTimeOrDuration!, $after: String) { comments(first: 100, after: $after, filter: { createdAt: { gt: $since } }) { pageInfo { hasNextPage endCursor } nodes { id body createdAt issue { identifier } } } }",
+        "variables": {
+          "after": null,
+          "since": "2026-11-30T00:00:00+00:00"
+        }
+      }
+    ]
+  },
+  "overlap": {
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
+        "operation": "transition",
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+          "description_sha256_before": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "stand-in",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [],
+          "matches": [],
+          "ok": true,
+          "operation": "transition",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "transitioned",
+          "team": "Omninode",
+          "ticket_id": "OMN-91001",
+          "ticket_status": "Done",
+          "ticket_url": "https://linear.invalid/OMN-91001",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
+      },
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000002",
+        "idempotency_key": "k-2",
+        "operation": "transition",
+        "outcome": "completed",
+        "replayed": true,
+        "requested_by_lane": "lane-b",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+          "description_sha256_before": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "stand-in",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [],
+          "matches": [],
+          "ok": true,
+          "operation": "transition",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "transitioned",
+          "team": "Omninode",
+          "ticket_id": "OMN-91001",
+          "ticket_status": "Done",
+          "ticket_url": "https://linear.invalid/OMN-91001",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
+      }
+    ],
+    "calls": [
+      {
+        "query": "query GetIssue($id: String!) { issue(id: $id) { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } }",
+        "variables": {
+          "id": "OMN-91001"
+        }
+      },
+      {
+        "query": "query GetIssueTeamState($identifier: String!, $name: String!) { issue(id: $identifier) { team { states(filter: { name: { eq: $name } }) { nodes { id type } } } } }",
+        "variables": {
+          "identifier": "OMN-91001",
+          "name": "Done"
+        }
+      },
+      {
+        "query": "query GetIssueTeamState($identifier: String!, $name: String!) { issue(id: $identifier) { team { states(filter: { name: { eq: $name } }) { nodes { id type } } } } }",
+        "variables": {
+          "identifier": "OMN-91001",
+          "name": "Done"
+        }
+      },
+      {
+        "query": "query GetIssueStateHistory($identifier: String!, $after: String) { issue(id: $identifier) { history(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { createdAt actor { id } fromState { name type } toState { name type } } } } }",
+        "variables": {
+          "after": null,
+          "identifier": "OMN-91001"
+        }
+      },
+      {
+        "query": "query GetIssueTeamState($identifier: String!, $name: String!) { issue(id: $identifier) { team { states(filter: { name: { eq: $name } }) { nodes { id type } } } } }",
+        "variables": {
+          "identifier": "OMN-91001",
+          "name": "In Review"
+        }
+      },
+      {
+        "query": "query GetWorkflowState($id: String!) { workflowState(id: $id) { id name type } }",
+        "variables": {
+          "id": "st-done"
+        }
+      },
+      {
+        "query": "query GetIssue($id: String!) { issue(id: $id) { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } }",
+        "variables": {
+          "id": "OMN-91001"
+        }
+      },
+      {
+        "query": "mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } } }",
+        "variables": {
+          "id": "OMN-91001",
+          "input": {
+            "stateId": "st-done"
+          }
+        }
+      },
+      {
+        "query": "query GetIssue($id: String!) { issue(id: $id) { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } }",
+        "variables": {
+          "id": "OMN-91001"
+        }
+      },
+      {
+        "query": "query GetIssueStateHistory($identifier: String!, $after: String) { issue(id: $identifier) { history(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { createdAt actor { id } fromState { name type } toState { name type } } } } }",
+        "variables": {
+          "after": null,
+          "identifier": "OMN-91001"
+        }
+      }
+    ]
+  },
+  "read": {
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
+        "operation": "read",
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "owner name",
+          "assignee_id": "user-owner",
+          "attachment_urls": [],
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": true,
+          "children": [],
+          "cleared_ids": [],
+          "comment_id": "",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "body",
+          "description_sha256_after": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+          "description_sha256_before": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [],
+          "matches": [],
+          "ok": true,
+          "operation": "read",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": true,
+          "route": null,
+          "skipped": [],
+          "state_history": [
+            {
+              "actor_id": "user-owner",
+              "at": "2026-12-01T00:00:00Z",
+              "from_state": "Paused",
+              "from_type": "started",
+              "to_state": "In Review",
+              "to_type": "started"
+            }
+          ],
+          "state_history_read": true,
+          "state_history_unread_reason": "",
+          "status": "read",
+          "team": "Omninode",
+          "ticket_id": "OMN-91001",
+          "ticket_status": "In Review",
+          "ticket_url": "https://linear.invalid/OMN-91001",
+          "title": "title",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": "user-writer"
+        }
+      }
+    ],
+    "calls": [
+      {
+        "query": "query GetTicketSnapshot($id: String!, $after: String) { viewer { id } issue(id: $id) { identifier title description url state { name type } assignee { id name } parent { identifier } project { id name } children(first: 100) { pageInfo { hasNextPage } nodes { identifier state { type } } } attachments(first: 50) { pageInfo { hasNextPage } nodes { url } } history(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { createdAt actor { id } fromState { name type } toState { name type } } } } }",
+        "variables": {
+          "id": "OMN-91001"
+        }
+      }
+    ]
+  },
+  "read_batch": {
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
+        "operation": "read_batch",
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [
+            {
+              "assignee": "owner name",
+              "assignee_id": "user-owner",
+              "chain_read": true,
+              "chain_unread_reason": "",
+              "parent_id": "",
+              "project_id": "",
+              "project_name": "",
+              "read": true,
+              "ticket_id": "OMN-91001",
+              "ticket_status": "In Review",
+              "ticket_url": "https://linear.invalid/OMN-91001",
+              "title": "title",
+              "unread_reason": ""
+            }
+          ],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "",
+          "description_sha256_before": "",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [],
+          "matches": [],
+          "ok": true,
+          "operation": "read_batch",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "read_batch",
+          "team": "Omninode",
+          "ticket_id": "",
+          "ticket_status": "",
+          "ticket_url": "",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
+      }
+    ],
+    "calls": [
+      {
+        "query": "query GetTicketSnapshot($id: String!, $after: String) { viewer { id } issue(id: $id) { identifier title description url state { name type } assignee { id name } parent { identifier } project { id name } children(first: 100) { pageInfo { hasNextPage } nodes { identifier state { type } } } attachments(first: 50) { pageInfo { hasNextPage } nodes { url } } history(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { createdAt actor { id } fromState { name type } toState { name type } } } } }",
+        "variables": {
+          "id": "OMN-91001"
+        }
+      }
+    ]
+  },
+  "read_first_text": {
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
+        "operation": "read_first_text",
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "",
+          "description_sha256_before": "",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "first_texts": [
+            {
+              "comparison_text": "Original",
+              "created_at": "2026-12-01T00:00:00Z",
+              "reason": "",
+              "snapshot_at": "2026-12-01T00:00:00Z",
+              "text_form": "rich_text_comparison_text",
+              "ticket_id": "OMN-91001"
+            }
+          ],
+          "guard_path": "",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [],
+          "matches": [],
+          "ok": true,
+          "operation": "read_first_text",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "read_first_text",
+          "team": "Omninode",
+          "ticket_id": "",
+          "ticket_status": "",
+          "ticket_url": "",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
+      }
+    ],
+    "calls": [
+      {
+        "query": "query($id: String!) { issue(id: $id) { id identifier createdAt description creator { id } documentContent { id } } }",
+        "variables": {
+          "id": "OMN-91001"
+        }
+      },
+      {
+        "query": "query($id: String!) { documentContentHistory(id: $id) { history { id contentDataSnapshotAt actorIds contentData } } }",
+        "variables": {
+          "id": "doc-1"
+        }
+      }
+    ]
+  },
+  "remove_criterion": {
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
+        "operation": "remove_criterion",
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "2d81a2c184e3ad621461ea74a0483c6e9e36746d5844abbdf5f8689084423d3f",
+          "description_sha256_before": "d2587f0dff671a47021df74e3c3d9d1fe857832bbfe5a6773e7cddf6f76e0704",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [],
+          "matches": [],
+          "ok": true,
+          "operation": "remove_criterion",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "criterion_removed",
+          "team": "Omninode",
+          "ticket_id": "OMN-91001",
+          "ticket_status": "",
+          "ticket_url": "",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
+      }
+    ],
+    "calls": [
+      {
+        "query": "query GetIssue($id: String!) { issue(id: $id) { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } }",
+        "variables": {
+          "id": "OMN-91001"
+        }
+      },
+      {
+        "query": "mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } } }",
+        "variables": {
+          "id": "OMN-91001",
+          "input": {
+            "description": "## Acceptance Criteria\n"
+          }
+        }
+      }
+    ]
+  },
+  "replace_criterion": {
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
+        "operation": "replace_criterion",
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "2998fa68f0d9a1ed90f29df77200ff9b0d1918de9f7ceb34dadab906fba0efec",
+          "description_sha256_before": "d2587f0dff671a47021df74e3c3d9d1fe857832bbfe5a6773e7cddf6f76e0704",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [
+            "- [ ] AC1: Revised"
+          ],
+          "matches": [],
+          "ok": true,
+          "operation": "replace_criterion",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "criterion_replaced",
+          "team": "Omninode",
+          "ticket_id": "OMN-91001",
+          "ticket_status": "",
+          "ticket_url": "",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
+      }
+    ],
+    "calls": [
+      {
+        "query": "query GetIssue($id: String!) { issue(id: $id) { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } }",
+        "variables": {
+          "id": "OMN-91001"
+        }
+      },
+      {
+        "query": "mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier title description priority url createdAt updatedAt state { name type } assignee { id name } labels { nodes { id name } } team { id name } project { id } } } }",
+        "variables": {
+          "id": "OMN-91001",
+          "input": {
+            "description": "## Acceptance Criteria\n- [ ] AC1: Revised\n"
+          }
+        }
+      }
+    ]
+  },
+  "retry": {
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
+        "operation": "comment",
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "c-1",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "",
+          "description_sha256_before": "",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [],
+          "matches": [],
+          "ok": true,
+          "operation": "comment",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "commented",
+          "team": "Omninode",
+          "ticket_id": "OMN-91001",
+          "ticket_status": "",
+          "ticket_url": "",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
+      },
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000002",
+        "idempotency_key": "k-1",
+        "operation": "comment",
+        "outcome": "completed",
+        "replayed": true,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "c-1",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "",
+          "description_sha256_before": "",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [],
+          "matches": [],
+          "ok": true,
+          "operation": "comment",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "commented",
+          "team": "Omninode",
+          "ticket_id": "OMN-91001",
+          "ticket_status": "",
+          "ticket_url": "",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
+      }
+    ],
+    "calls": [
+      {
+        "query": "mutation AddComment($input: CommentCreateInput!) { commentCreate(input: $input) { success comment { id body createdAt user { id name } } } }",
+        "variables": {
+          "input": {
+            "body": "retry once",
+            "issueId": "OMN-91001"
+          }
+        }
+      }
+    ]
+  },
+  "search": {
+    "answer": [
+      {
+        "correlation_id": "00000000-0000-0000-0000-000000000001",
+        "idempotency_key": "k-1",
+        "operation": "search",
+        "outcome": "completed",
+        "replayed": false,
+        "requested_by_lane": "lane-a",
+        "requested_by_run": null,
+        "result": {
+          "assignee": "",
+          "assignee_id": "",
+          "attachment_urls": null,
+          "batch": [],
+          "candidate_ids": [],
+          "chain_read": false,
+          "children": null,
+          "cleared_ids": [],
+          "comment_id": "",
+          "contract": null,
+          "contract_completeness": "stub",
+          "description_body": "",
+          "description_sha256_after": "",
+          "description_sha256_before": "",
+          "dry_run": false,
+          "finding_codes": [],
+          "fingerprint": null,
+          "guard_path": "",
+          "interfaces_touched": [],
+          "is_seam_ticket": false,
+          "lines_added": [],
+          "matches": [
+            {
+              "assignee": "owner name",
+              "parent_id": "",
+              "ticket_id": "OMN-91001",
+              "ticket_status": "In Review",
+              "ticket_url": "https://linear.invalid/OMN-91001",
+              "title": "title"
+            }
+          ],
+          "ok": true,
+          "operation": "search",
+          "parent_id": "",
+          "project_cleared": false,
+          "project_id": "",
+          "project_name": "",
+          "refusal": "",
+          "relations_read": false,
+          "route": null,
+          "skipped": [],
+          "state_history": null,
+          "state_history_read": false,
+          "state_history_unread_reason": "",
+          "status": "searched",
+          "team": "Omninode",
+          "ticket_id": "",
+          "ticket_status": "",
+          "ticket_url": "",
+          "title": "",
+          "updated_at": null,
+          "validation_errors": [],
+          "writer_id": ""
+        }
+      }
+    ],
+    "calls": [
+      {
+        "query": "query SearchIssues($term: String!, $first: Int!, $filter: IssueFilter) { searchIssues(term: $term, first: $first, filter: $filter) { nodes { identifier title url state { name } assignee { name } parent { identifier } } } }",
+        "variables": {
+          "filter": {
+            "team": {
+              "name": {
+                "eq": "Omninode"
+              }
+            }
+          },
+          "first": 2,
+          "term": "title"
+        }
+      }
     ]
   }
 }

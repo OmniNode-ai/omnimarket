@@ -402,7 +402,7 @@ def test_an_ordinary_answer_carries_no_new_word(system: TicketSystem) -> None:
     assert "guarded_answer" not in result.model_dump(mode="json")
 
 
-# Printed by ``unguarded_recorder`` run over the code without the guarded Done.
+# Captured by unguarded_recorder on merge base 0975604fe53322dbb0f5e47a4eadf6fe8f0a7a7d.
 RECORDED = json.loads(
     Path(__file__).with_name("recorded_without_expected.json").read_text()
 )
@@ -413,7 +413,18 @@ def test_every_request_a_present_caller_sends_is_sent_and_answered_as_before(
     monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     seen = record(monkeypatch, kind)
-    assert seen["calls"] == RECORDED[kind]["calls"]
+    expected_calls = RECORDED[kind]["calls"]
+    if kind in {"read", "read_batch"}:
+        # #9507 adds exactly issue.id and state.id to GetTicketSnapshot.
+        # Keep the original merge-base record and compare every other field.
+        [snapshot] = expected_calls
+        before = "issue(id: $id) { identifier title description url state { name type }"
+        after = "issue(id: $id) { id identifier title description url state { id name type }"
+        assert snapshot["query"].count(before) == 1
+        expected_calls = [
+            {**snapshot, "query": snapshot["query"].replace(before, after)}
+        ]
+    assert seen["calls"] == expected_calls
     assert seen["answer"] == RECORDED[kind]["answer"]
 
 
