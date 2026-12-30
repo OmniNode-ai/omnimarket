@@ -25,6 +25,10 @@ description: >
   Every row names task_type. It names traffic_class when the terminal carries
   provenance, and tenant_id when the terminal's tenant is a UUID; a tenant
   slug or other text is never written, and a missing value is left out.
+  A terminal that carries attempts adds one attempts cell, in ladder order with
+  repeats kept: model;class;host for each, entries joined by a comma. Class is
+  the attempt's routing tier. Values are percent-encoded; a blank or missing
+  value reads unreported.
   Prompt, response and raw error text are never copied into ledger cells.
 input_model:
   name: ModelDelegateSkillTerminalProjection

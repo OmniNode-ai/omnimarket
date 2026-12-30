@@ -78,6 +78,7 @@ class HandlerWorkLedgerDelegationMirror:
             "via=bus:delegation",
         ]
         cells.extend(self._run_dimensions(request))
+        cells.extend(self._attempts(request))
         if request.ticket_id and ticket_id_refusal(request.ticket_id) is None:
             cells.append(f"ticket={request.ticket_id}")
         # A returned-to-caller disposition deliberately preserves the caller's
@@ -122,6 +123,28 @@ class HandlerWorkLedgerDelegationMirror:
         if tenant := parse_tenant_uuid(request.tenant_id):
             cells.append(f"tenant_id={tenant}")
         return cells
+
+    @staticmethod
+    def _attempts(request: ModelDelegateSkillTerminalProjection) -> list[str]:
+        """Every attempt in ladder order as one attempts cell, or no cell."""
+        if not request.attempts:
+            return []
+
+        def _value(value: str | None) -> str:
+            stripped = value.strip() if value else ""
+            return quote(stripped, safe="-_.:/") if stripped else "unreported"
+
+        entries = [
+            ";".join(
+                (
+                    _value(attempt.model_id),
+                    _value(attempt.tier),
+                    _value(attempt.host),
+                )
+            )
+            for attempt in request.attempts
+        ]
+        return ["attempts=" + ",".join(entries)]
 
     @staticmethod
     def _refusal_code(
