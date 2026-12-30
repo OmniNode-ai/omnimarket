@@ -84,6 +84,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_queue_places import (
     ModelQueuePlacesRequest,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.model_second_reader import (
+    ModelSecondReaderOutcome,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.protocols.protocol_queue_places import (
     ProtocolQueuePlaces,
 )
@@ -184,6 +187,8 @@ class ModelLaneQueuePlan(BaseModel):
     umbrella_tickets: tuple[str, ...] | None = None
     #: Why this pass loaded no line from the closer's list of owed lab readings, or from one entry of it (OMN-28330).
     owed_readings_unread: tuple[str, ...] = ()
+    #: What this pass did with the changes that asked for a second reader; None when no plan pass read them.
+    second_readers: ModelSecondReaderOutcome | None = None
 
 
 class ModelLaneQueuePlacement(BaseModel):
@@ -774,7 +779,7 @@ def plan_tick(
     second time, or a ``kind: analysis`` line the first time, is closed and ``on_queue_ended(lane, ticket, outcome)`` told once.
     ``no_host`` maps a lane to the reason of its newest ``status=no-host`` STATUS row: a never-started line refused after the
     maximum sends carries it, not the bare phrase. ``host_state`` maps a lane to the stamp and status of its newest exit-75 STATUS
-    row (``no-host`` among them); a never-started line with one newer than its send is reopened at once and never spends a send: the hosts failed,
+    row (``no-host`` among them) or of the host lane cap's refusal; a never-started line with one newer than its send is reopened at once and never spends a send: the hosts failed,
     not the line. From the ``bounds.max_host_state_ends``th in a row it waits ``bounds.host_state_delay_seconds`` first. ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     ``runner_refused`` maps a lane to the stamp, exit code and words of its runner's refusal on the host: the line, already answered placed, gets the
     verdict a refused placement gets. ``busy_tickets`` are the tickets a running lane holds: no line of one is leased,

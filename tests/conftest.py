@@ -1234,18 +1234,27 @@ def pytest_collect_file(parent: pytest.Collector, file_path: Any) -> None:
 # OMN-18159: roles a real lane provisions before the node migrations run.
 # ---------------------------------------------------------------------------
 
+# Two xdist workers can both see a role missing on a fresh cluster, so each role
+# has its own block, whose handler takes the other worker's role (OMN-27629).
 _CROSS_NODE_MIGRATION_ROLES = """
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_dashboard') THEN
         CREATE ROLE app_dashboard;
     END IF;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN
+    NULL;
+END$$;
+DO $$
+BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_roles WHERE rolname = 'tenant_projection_writer'
     ) THEN
         CREATE ROLE tenant_projection_writer WITH NOLOGIN NOSUPERUSER
             NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;
     END IF;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN
+    NULL;
 END$$;
 """
 

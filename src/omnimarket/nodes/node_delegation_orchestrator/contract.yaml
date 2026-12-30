@@ -570,6 +570,15 @@ reask_directives:
   final_artifact_only: >-
     Reply with the final artifact only. Put nothing outside the code block: no
     introduction before it and no explanation after it.
+  within_sentence_limit: >-
+    Keep the answer within the sentence limit the request states. Count the
+    sentences before you reply.
+  within_word_limit: >-
+    Keep the answer within the word limit the request states. Count the words
+    before you reply.
+  uses_pytest_mark_unit: >-
+    Mark every test with @pytest.mark.unit, or set a module-level pytestmark
+    that names pytest.mark.unit.
 
 escalation:
   max_attempts: 10

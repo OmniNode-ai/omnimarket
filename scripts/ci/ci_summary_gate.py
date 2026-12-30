@@ -800,9 +800,9 @@ def _evaluate_test_matrix(
         return "pending"
     if any(s.status != "completed" for s in splits):
         return "pending"
-    # A complete set of today's 12, or of the 20 that runs before OMN-19684 had.
+    # A complete set of today's 18, or of the 20 that runs before OMN-19684 had.
     names = {name for name in latest if name.startswith(split_prefix)}
-    full = [{f"Tests (Split {i}/{n})" for i in range(1, n + 1)} for n in (12, 20)]
+    full = [{f"Tests (Split {i}/{n})" for i in range(1, n + 1)} for n in (18, 20)]
     if require_full_suite and names not in full:
         return "pending"
     return "ok"
