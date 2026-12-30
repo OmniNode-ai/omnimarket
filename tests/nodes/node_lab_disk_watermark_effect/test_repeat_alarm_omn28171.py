@@ -20,6 +20,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers import (
+    handler_lab_disk_watermark,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import (
     DiskFault,
     load_disk_alarm,
@@ -28,7 +31,6 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.disk_alarm import 
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.handler_lab_disk_watermark import (
     HandlerLabDiskWatermark,
     Usage,
-    send_disk_alarm_row,
 )
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import (
     InodeUsage,
@@ -240,7 +242,12 @@ def _raise(
         faults,
         load_disk_alarm(),
         now=START,
-        send=partial(send_disk_alarm_row, ledger, load_disk_alarm().quiet_hours),
+        # Read off the module, so that on a base without it the other tests still run and show the second row.
+        send=partial(
+            handler_lab_disk_watermark.send_disk_alarm_row,
+            ledger,
+            load_disk_alarm().quiet_hours,
+        ),
         state_file=state_file,
         persist=True,
     )
