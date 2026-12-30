@@ -4,11 +4,16 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from omnimarket.models.model_host_disk_orchestrator import (
+    ModelHostDiskEvictRequested,
+)
 from omnimarket.models.model_host_disk_reading import (
+    DiskClassName,
     ModelHostDiskRead,
     ModelHostDiskReadFailed,
 )
@@ -61,6 +66,46 @@ class ModelDockerReader(_Frozen):
     timeout_seconds: int = Field(gt=0)
 
 
+class ModelJobReadingSettings(_Frozen):
+    """How the reader learns which jobs ended and which folders hold own work (OMN-28167)."""
+
+    #: The folder classes whose folders are checked for own work.
+    classes: tuple[DiskClassName, ...] = Field(min_length=1)
+    #: Full-match patterns of a folder name whose ``job`` group is the owning job name.
+    job_name_patterns: tuple[NonEmptyStr, ...] = Field(min_length=1)
+    #: The reader name the ledger is asked under; it must be one the ledger reader answers.
+    ledger_reader: NonEmptyStr
+    ledger_window_hours: int = Field(gt=0)
+    #: Past this time a folder counts as not checked, and is kept.
+    folder_scan_seconds: int = Field(gt=0)
+    git_timeout_seconds: int = Field(gt=0)
+    #: Folder names not searched for repositories.
+    skip_folder_names: tuple[NonEmptyStr, ...] = ()
+
+    @model_validator(mode="after")
+    def _patterns_name_a_job(self) -> ModelJobReadingSettings:
+        for pattern in self.job_name_patterns:
+            try:
+                groups = re.compile(pattern).groupindex
+            except re.error as exc:
+                raise ValueError(
+                    f"pattern {pattern!r} does not compile ({exc})"
+                ) from None
+            if "job" not in groups:
+                raise ValueError(f"job name pattern {pattern!r} has no group named job")
+        return self
+
+
+class ModelHostDiskEvictInput(_Frozen):
+    """One evict command and what this host checks it against (OMN-28167)."""
+
+    evict: ModelHostDiskEvictRequested
+    host_name: NonEmptyStr
+    #: The folder each class's entries lie in, from the host row of the reader's settings.
+    roots: dict[DiskClassName, NonEmptyStr]
+    job_reading: ModelJobReadingSettings
+
+
 class ModelHostDiskReadingSettings(_Frozen):
     """How a reading of consumers by class is taken and published: every value the reading needs beyond a host row."""
 
@@ -70,6 +115,8 @@ class ModelHostDiskReadingSettings(_Frozen):
     failed_topic: NonEmptyStr
     max_groups_per_class: int = Field(gt=0)
     interval_seconds: int = Field(gt=0)
+    #: Absent: no job is reported ended and no folder is checked for own work, so the fill rule takes nothing.
+    job_reading: ModelJobReadingSettings | None = None
 
 
 class ModelWatermarkGrowth(_Frozen):

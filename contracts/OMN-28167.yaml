@@ -513,3 +513,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_disk_orchestrator/test_temp_retention_by_fill_omn28167.py -q --no-cov -p no:randomly"
         cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_temp_retention_by_fill_jobs_omn28167.py -q --no-cov -p no:randomly"
+        cwd: "."

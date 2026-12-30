@@ -182,6 +182,7 @@ class ModelHostDiskHostReading(_Frozen):
     volumes: tuple[ModelHostDiskVolume, ...]
     classes: tuple[ModelDiskClassReading, ...]
     ended_jobs: tuple[str, ...] = ()
+    open_jobs: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def _read_at_carries_a_timezone(self) -> Self:

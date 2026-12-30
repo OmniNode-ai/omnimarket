@@ -117,6 +117,8 @@ class ModelHostDiskRead(_Frozen):
     classes: tuple[ModelDiskClassReading, ...] = Field(min_length=1)
     #: Job names and run ids the reader knows to have ended. A job not named here has not ended (OMN-28167).
     ended_jobs: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
+    #: Job names and tickets with an open claim. A folder carrying one is never taken (OMN-28167).
+    open_jobs: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
 
 
 class ModelHostDiskReadFailed(_Frozen):

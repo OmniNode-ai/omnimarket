@@ -192,6 +192,7 @@ def _fill_commands(
                 held_copies=group.held_copies,
                 own_work=group.own_work,
                 ended_jobs=ended,
+                open_jobs=frozenset(reading.open_jobs),
                 keep_patterns=fill.keep_name_patterns,
             ):
                 continue
@@ -384,10 +385,13 @@ def folder_is_kept(
     held_copies: int,
     own_work: bool | None,
     ended_jobs: frozenset[str],
+    open_jobs: frozenset[str],
     keep_patterns: tuple[str, ...],
 ) -> bool:
     """True when the cleaner must not touch the folder ``name``."""
     if held_copies > 0:
+        return True
+    if name in open_jobs or owner in open_jobs:
         return True
     if own_work is not False:
         return True
