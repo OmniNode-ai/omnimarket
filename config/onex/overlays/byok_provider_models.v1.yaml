@@ -73,3 +73,256 @@ rows:
         source: >-
           platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22:
           Claude Opus 5.6, base input $4 / MTok, output $20 / MTok.
+  # OMN-26688. OpenAI's list gives ids only, and onex sends every task to Chat
+  # Completions. The setting comes from the row "Chat Completions" in the table
+  # "Endpoints" of each model's page (developers.openai.com/api/docs/models/<id>.md),
+  # as read on `read_on`: `models` are those marked "Not supported", and in `kinds`
+  # no page is marked "Supported" (the page of gpt-live-1.2 has no such row). A menu
+  # leaves out every id that has one of `kinds` as a whole word, and each of
+  # `models` with its dated snapshots. An id named by neither is offered, so a new
+  # model shows until its page is read and this setting is updated. The kind `oss`
+  # stands for two models marked "Not supported" that cannot be listed under
+  # `models`: a rule of this repository allows the name of their family in no file.
+  - provider: openai
+    plan: api
+    not_chat:
+      read_on: 2026-12-30
+      kinds:
+        [embedding, moderation, transcribe, whisper, tts, image, realtime, live, dall, sora, oss]
+      models:
+        - "babbage-002"
+        - "codex-mini-latest"
+        - "computer-use-preview"
+        - "davinci-002"
+        - "gpt-5-codex"
+        - "gpt-5-pro"
+        - "gpt-5.1-codex"
+        - "gpt-5.1-codex-max"
+        - "gpt-5.1-codex-mini"
+        - "gpt-5.2-codex"
+        - "gpt-5.2-pro"
+        - "gpt-5.3-codex"
+        - "gpt-5.4-pro"
+        - "gpt-5.5-pro"
+        - "gpt-5.6-cyber"
+        - "gpt-6-cyber"
+        - "gpt-daybreak-blue-latest"
+        - "gpt-daybreak-red-latest"
+        - "o1-pro"
+        - "o3-deep-research"
+        - "o3-pro"
+        - "o4-mini-deep-research"
+  # OMN-26688 AC18. Every text model with a price on Z.AI's price page, in USD per 1M
+  # tokens. The free glm-4.5-flash is the row's own `pricing`. A model the page does not
+  # name gets no price here. The page also has a lower price for cached input, and the
+  # price field cannot state it, so cached tokens are booked at the input price. The
+  # first one is the model that a key resolves first.
+  - provider: glm
+    plan: general_api
+    model_prices:
+      - model_name: "glm-5.3-flash"
+        input_per_1m_usd: 0.15
+        output_per_1m_usd: 0.50
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.15 input, $0.50 output, cached input $0.03.
+      - model_name: "glm-5.4"
+        input_per_1m_usd: 1.40
+        output_per_1m_usd: 4.40
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $1.40 input, $4.40 output, cached input $0.26.
+      - model_name: "glm-5.3"
+        input_per_1m_usd: 1.40
+        output_per_1m_usd: 4.40
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $1.40 input, $4.40 output, cached input $0.26.
+      - model_name: "glm-5.3-flashx"
+        input_per_1m_usd: 0.37
+        output_per_1m_usd: 1.25
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.37 input, $1.25 output, cached input $0.075.
+      - model_name: "glm-5.3-flashx-legal"
+        input_per_1m_usd: 0.37
+        output_per_1m_usd: 1.25
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.37 input, $1.25 output, cached input $0.075.
+      - model_name: "glm-5.2"
+        input_per_1m_usd: 1.40
+        output_per_1m_usd: 4.40
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $1.40 input, $4.40 output, cached input $0.26.
+      - model_name: "glm-5.1"
+        input_per_1m_usd: 1.40
+        output_per_1m_usd: 4.40
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $1.40 input, $4.40 output, cached input $0.26.
+      - model_name: "glm-5"
+        input_per_1m_usd: 1.00
+        output_per_1m_usd: 3.20
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $1.00 input, $3.20 output, cached input $0.2.
+      - model_name: "glm-4.7"
+        input_per_1m_usd: 0.60
+        output_per_1m_usd: 2.20
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.60 input, $2.20 output, cached input $0.11.
+      - model_name: "glm-4.6"
+        input_per_1m_usd: 0.60
+        output_per_1m_usd: 2.20
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.60 input, $2.20 output, cached input $0.11.
+      - model_name: "glm-4.7-flashx"
+        input_per_1m_usd: 0.07
+        output_per_1m_usd: 0.40
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.07 input, $0.40 output, cached input $0.01.
+      - model_name: "glm-4.5"
+        input_per_1m_usd: 0.60
+        output_per_1m_usd: 2.20
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.60 input, $2.20 output, cached input $0.11.
+      - model_name: "glm-4.5-x"
+        input_per_1m_usd: 2.20
+        output_per_1m_usd: 8.90
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $2.20 input, $8.90 output, cached input $0.45.
+      - model_name: "glm-4.5-air"
+        input_per_1m_usd: 0.20
+        output_per_1m_usd: 1.10
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.20 input, $1.10 output, cached input $0.03.
+      - model_name: "glm-4.5-airx"
+        input_per_1m_usd: 1.10
+        output_per_1m_usd: 4.50
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $1.10 input, $4.50 output, cached input $0.22.
+      - model_name: "glm-4-32b-0414-128k"
+        input_per_1m_usd: 0.10
+        output_per_1m_usd: 0.10
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          $0.10 input, $0.10 output.
+      - model_name: "glm-4.7-flash"
+        input_per_1m_usd: 0
+        output_per_1m_usd: 0
+        source: >-
+          docs.z.ai/guides/overview/pricing, read 2026-12-30:
+          input, cached input and output all Free.
+
+# OMN-26688 AC8. Which fields of a chat request a provider or a model does not take, read by
+# HandlerProviderRequestFields as the last step before sending, in the cloud and on the user's
+# computer. A pattern matches the whole model id in small letters. A field no rule names is sent.
+request_field_rules:
+  # Leave a field out when the provider's own list OR the model maker's page says that the
+  # model does not take it (OMN-26688).
+  leave_out:
+    - fields: [temperature, top_p]
+      providers: [openai, opencode, opencode-go]
+      models:
+        - 'gpt-5(-\d{4}-\d{2}-\d{2})?'
+        - 'gpt-5\.5(-\d{4}-\d{2}-\d{2})?'
+        - 'gpt-5\.6-(luna|sol|terra)(-\d{4}-\d{2}-\d{2})?'
+        - 'gpt-6(\.\d+)?-(luna|sol|terra|astra)(-\d{4}-\d{2}-\d{2})?'
+      page: https://developers.openai.com/api/docs/models
+      read: "2026-12-30"
+      says: >-
+        Each model page names a default effort other than none, or offers no none. The chat
+        reference says to omit temperature when model and effort require the default of 1.
+    - fields: [temperature, top_p]
+      providers: [openai, opencode, opencode-go]
+      models:
+        - 'gpt-5-(mini|nano)(-\d{4}-\d{2}-\d{2})?'
+        - 'o1(-mini|-preview)?(-\d{4}-\d{2}-\d{2})?'
+        - 'o3(-mini)?(-\d{4}-\d{2}-\d{2})?'
+        - 'o4-mini(-\d{4}-\d{2}-\d{2})?'
+      page: https://developers.openai.com/api/docs/models
+      read: "2026-12-30"
+      our_reading: true
+      says: >-
+        Reasoning models whose page names NO default effort. That they do not take a
+        temperature is our reading, not a sentence of the page.
+    - fields: [temperature, top_p]
+      providers: [opencode]
+      models:
+        - 'claude-fable-5(-[12])?'
+        - 'claude-haiku-5-5'
+        - 'claude-opus-(4-7|4-8|5|5-5|5-6)'
+        - 'claude-sonnet-5(-[56])?'
+        - 'gemini-4-(argon|carbon|hydrogen|neon)'
+        - 'gemini-helium'
+        - 'gpt-5-codex'
+        - 'gpt-5\.1-codex(-max|-mini)?'
+        - 'gpt-5\.2-codex'
+        - 'gpt-5\.3-codex-spark'
+        - 'gpt-5\.[45]-pro'
+        - 'kimi-k3'
+        - 'kimi-k3\.1-pro(-fast)?'
+        - 'amazon-ergo-1\.0'
+      page: https://opencode.ai/inference/v1/models
+      read: "2026-12-30"
+      says: 'capabilities.temperature is false and capabilities.top_p is false'
+    - fields: [temperature, top_p]
+      providers: [opencode-go]
+      models:
+        - 'claude-haiku-5-5'
+        - 'gemini-4-argon'
+        - 'kimi-k3'
+        - 'kimi-k3\.1-pro(-fast)?'
+        - 'kimi-k3\.2-flash'
+        - 'minimax-m4'
+      page: https://opencode.ai/inference/go/v1/models
+      read: "2026-12-30"
+      says: 'capabilities.temperature is false and capabilities.top_p is false'
+    - fields: [temperature]
+      providers: [opencode-go]
+      models: ['longcat-2\.5', 'subq-savant-1\.[45]']
+      page: https://opencode.ai/inference/go/v1/models
+      read: "2026-12-30"
+      says: 'capabilities.temperature is false, capabilities.top_p is true'
+    # OpenRouter has its own field, reasoning.
+    - fields: [thinking]
+      providers: [openrouter]
+      models: ['.+']
+      page: https://openrouter.ai/docs/api/reference/parameters
+      read: "2026-12-30"
+      says: 'The parameters of a request are listed: reasoning is one of them, thinking is not.'
+
+  # Never told to stop thinking: a `thinking` field that says disabled is left out. Other
+  # servers write the maker's name in front of the model, or a variant behind it.
+  cannot_stop_thinking:
+    - models: ['(.+/)?glm-5\.[34]([-:].+)?']
+      page: https://docs.z.ai/guides/capabilities/thinking
+      read: "2026-12-30"
+      says: 'GLM-5.4, GLM-5.3 and GLM-5.3-Flash answer thinking.type disabled with an error.'
+
+  only_to:
+    - fields: [reasoning]
+      providers: [openrouter]
+      page: https://openrouter.ai/docs/use-cases/reasoning-tokens
+      read: "2026-12-30"
+    # The switches of a vLLM server. With them goes the line that we put before the task.
+    # A row with `provider: vllm` counts too. `thinking_budget_tokens` is not on this page;
+    # our own notes have it from llama.cpp.
+    - fields: [chat_template_kwargs, thinking_token_budget, thinking_budget_tokens]
+      own_computer_or_network: true
+      # The endings that `onex setup` takes for an own network (a test compares the two
+      # lists), and the two that common home routers give.
+      own_names: [.localhost, .local, .internal, .lan, .home.arpa, .ts.net, .home, .fritz.box]
+      providers: [vllm]
+      task_prefix: "/no_think\n"
+      page: https://docs.vllm.ai/en/latest/features/reasoning_outputs/
+      read: "2026-12-30"

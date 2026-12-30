@@ -53,9 +53,11 @@ METERING_SHARED_STORE_COLUMNS = (
 #: the backend id, which names the provider and prices nothing. The shared read does not
 #: take it.
 METERING_BACKEND_COLUMN = "backend_id"
+#: OMN-26688 AC3: where the run's stored cost came from. The shared store has no such column.
 METERING_LOCAL_OPTIONAL_COLUMNS = (
     *METERING_SHARED_STORE_COLUMNS,
     METERING_BACKEND_COLUMN,
+    "price_source",
 )
 RETURNED_TO_CALLER = "returned_to_caller"
 #: OMN-24615 AC1, AC5: the run's provider usage over its calls, where the reader

@@ -1464,3 +1464,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: 'uv run pytest tests/unit/nodes/node_onex_setup_effect/test_literal_scan_wide.py tests/unit/nodes/node_onex_setup_effect/test_moved_signs_omn26620.py -k "pages_hold_no_literal or writes_no_sign or every_setup_command or planted_sign or planted_help or name_of_the_terminal or nobody_sees or same_signs or as_before or round_box or same_cells" -q -n 0 --no-cov -p no:cacheprovider'
     cwd: .
+- id: dod-omn26620-waiting-notice-loaded-runner
+  description: 'AC208: the test of the waiting notice no longer fails when reading a small file takes longer than 0.05 seconds, and still finds a notice that is not cancelled after its read.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC208
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_piped_sign_omn26620_a32.py -k named_only_to_a_person -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .

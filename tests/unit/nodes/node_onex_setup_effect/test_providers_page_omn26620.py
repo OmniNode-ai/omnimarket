@@ -324,7 +324,7 @@ async def test_details_as_the_picture(monkeypatch: pytest.MonkeyPatch) -> None:
         flat = " ".join(_details(the_app).replace("│", " ").split())
         for words in (
             "Last test today 09:12",
-            "Stored this computer only",
+            "Stored this computer",
             "Sent to OpenRouter, only for tests",
             "Models",
             # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.

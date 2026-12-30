@@ -35,6 +35,17 @@ class ModelFrameVersionedReducer(BaseModel):
     result_record: str = ""
 
 
+class ModelFramePick(BaseModel):
+    """One field picked from an earlier decision's record result."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    decision: str
+    parameter: str
+    from_step: str
+    field: str
+
+
 class ModelNodeFrameComputeRequest(BaseModel):
     """One protocol, as source text, and the few declared facts of the node."""
 
@@ -54,6 +65,7 @@ class ModelNodeFrameComputeRequest(BaseModel):
     )
     bodies: tuple[ModelFrameBody, ...] = ()
     versioned_reducer: ModelFrameVersionedReducer | None = None
+    picks: tuple[ModelFramePick, ...] = Field(default=(), exclude_if=lambda v: not v)
 
 
 class ModelFrameField(BaseModel):
@@ -137,6 +149,7 @@ __all__ = [
     "ModelFrameEnum",
     "ModelFrameField",
     "ModelFrameMethod",
+    "ModelFramePick",
     "ModelFrameRecord",
     "ModelFrameRefusal",
     "ModelFrameVersionedReducer",

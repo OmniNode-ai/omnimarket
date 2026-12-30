@@ -57,7 +57,7 @@ def test_a_priced_model_on_a_customer_key_yields_cost_above_zero() -> None:
 
 def test_an_unpriced_model_on_a_customer_key_still_reads_unknown_at_zero() -> None:
     actual, _opus, savings, basis = _compute_cost(
-        "glm-5.3-flashx",
+        "glm-model-nobody-declared",
         1000,
         500,
         model_tier="tenant_byok",

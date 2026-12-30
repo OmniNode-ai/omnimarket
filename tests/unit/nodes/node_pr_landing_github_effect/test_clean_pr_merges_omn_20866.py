@@ -36,6 +36,7 @@ from tests.unit.nodes.node_pr_landing_github_effect.fake_transport import (
     load_scenario,
 )
 from tests.unit.nodes.node_pr_landing_orchestrator._builders import (
+    bound,
     passing_gate_facts,
     pending_command,
 )
@@ -48,13 +49,15 @@ _CLEAN = "arm_auto_merge_clean_merges"
 
 def _command(name: str) -> ModelPrLandingGithubRequest:
     scenario = load_scenario(name)
-    return ModelPrLandingGithubRequest.model_validate(
-        {
-            **scenario.command,
-            "correlation_id": _CORRELATION,
-            "operation": scenario.operation,
-            "mode": EnumPrLandingGithubMode.ENFORCE,
-        }
+    return bound(
+        ModelPrLandingGithubRequest.model_validate(
+            {
+                **scenario.command,
+                "correlation_id": _CORRELATION,
+                "operation": scenario.operation,
+                "mode": EnumPrLandingGithubMode.ENFORCE,
+            }
+        )
     )
 
 

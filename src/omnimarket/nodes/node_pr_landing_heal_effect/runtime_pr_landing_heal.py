@@ -11,44 +11,18 @@ import argparse
 import asyncio
 import sys
 from collections.abc import Sequence
-from importlib import resources
 from pathlib import Path
 
-import yaml
-from omnibase_core.models.container.model_onex_container import ModelONEXContainer
-
-from omnimarket.handlers.scm.scm_contract_git import LocalCloneContractGit
-from omnimarket.handlers.scm.scm_contract_merge_driver import ContractMergeDriver
 from omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal import (
-    HEAL_PORT,
-    ContractUnionHealPort,
+    NODE_PACKAGE,
     HandlerPrLandingHeal,
+    heal_container,
 )
 from omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal import (
     ModelPrLandingHealRequest,
 )
 
-NODE_PACKAGE = "omnimarket.nodes.node_pr_landing_heal_effect"
-
-
-async def heal_container(repos_root: Path) -> ModelONEXContainer:
-    """The container the heal handler resolves its port from."""
-    text = resources.files(NODE_PACKAGE).joinpath("contract.yaml").read_text("utf-8")
-    limits = yaml.safe_load(text)["git_limits"]
-    git = LocalCloneContractGit(
-        repos_root,
-        read_timeout_s=float(limits["read_timeout_s"]),
-        commit_timeout_s=float(limits["commit_timeout_s"]),
-        push_timeout_s=float(limits["push_timeout_s"]),
-    )
-    container = ModelONEXContainer()
-    await container.service_registry.register_instance(
-        HEAL_PORT,
-        ContractUnionHealPort(
-            git, ContractMergeDriver(timeout_s=float(limits["read_timeout_s"]))
-        ),
-    )
-    return container
+__all__ = ["NODE_PACKAGE", "heal_container", "main"]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

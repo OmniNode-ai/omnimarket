@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# Written by node_node_frame_compute from the kept layout request of its tests.
+name: node_projection_request_noop_compute
+contract_name: node_projection_request_noop_compute
+node_name: node_projection_request_noop_compute
+lifecycle: experimental
+node_type: COMPUTE_GENERIC
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: 'Pure decision: whether a delivery that wrote no row did so by design.'
+input_model:
+  name: ModelProjectionRequestNoopComputeRequest
+  module: omnimarket.models.model_projection_request_noop
+  description: The six yes/no facts of one delivery.
+output_model:
+  name: ModelProjectionRequestNoopComputeResult
+  module: omnimarket.models.model_projection_request_noop
+  description: The fields published about the delivery.
+handler:
+  module: omnimarket.nodes.node_projection_request_noop_compute.handlers.handler_projection_request_noop_compute
+  class: HandlerProjectionRequestNoopCompute
+  input_model: omnimarket.models.model_projection_request_noop.ModelProjectionRequestNoopComputeRequest
+  output_model: omnimarket.models.model_projection_request_noop.ModelProjectionRequestNoopComputeResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_projection_request_noop_compute.handlers.handler_projection_request_noop_compute:HandlerProjectionRequestNoopCompute
+  handlers:
+    - operation: projection_request_noop_decide
+      handler:
+        name: HandlerProjectionRequestNoopCompute
+        module: omnimarket.nodes.node_projection_request_noop_compute.handlers.handler_projection_request_noop_compute
+      input_model: omnimarket.models.model_projection_request_noop.ModelProjectionRequestNoopComputeRequest
+      output_model: omnimarket.models.model_projection_request_noop.ModelProjectionRequestNoopComputeResult
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  runtime_profiles: []
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Called in process by the delegation projection writer through the container; no bus topic reaches it.
+  external_trigger: The delegation projection writer hands it the facts of one delivery.
+  on_demand:
+    command: uv run onex node node_projection_request_noop_compute --input <request.json>
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+replay:
+  deterministic: true
+metadata:
+  description: Whether a zero-row delivery was designed.
+  author: OmniNode Team
+  license: MIT
+  created: '2026-12-28'
+  transport_type: local
+  tags:
+    - compute
+    - projection
+    - pure

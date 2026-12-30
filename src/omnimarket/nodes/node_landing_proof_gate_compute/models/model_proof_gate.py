@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.models.model_lab_line_rule import ModelLabLineRule
+from omnimarket.models.lab_line_proof import ModelLabProofComment
 from omnimarket.nodes.node_landing_proof_gate_compute.models.enum_proof_gate import (
     EnumProofAnswer,
     EnumProofCode,
@@ -30,9 +30,6 @@ __all__ = [
 class ModelProofGatePolicy(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    lab_line: str  # a regex; a line that matches is a Lab line
-    sha: str  # a regex; a commit a Lab line names
-    lab_rule: ModelLabLineRule  # the shared rule for a Lab line that counts (OMN-26736)
     gated_words: tuple[
         str, ...
     ]  # a changed non-test path holding one touches a grader, check, gate or judge
@@ -54,8 +51,10 @@ class ModelProofText(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    author: str | None
+    is_cross_repository: bool | None
     body: str
-    comments: tuple[str, ...] = ()
+    comments: tuple[ModelLabProofComment, ...] = ()  # oldest first
     files: tuple[str, ...] = ()
 
 

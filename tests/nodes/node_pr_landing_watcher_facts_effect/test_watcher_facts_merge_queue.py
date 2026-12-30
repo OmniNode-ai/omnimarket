@@ -16,6 +16,9 @@ from typing import Any
 import pytest
 
 from omnimarket.models.landing_decision import ModelLandingFacts
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.handlers.handler_pr_landing_decision import (
     decide_landing,
 )
@@ -80,7 +83,9 @@ def _state(
 
 
 def _actions(state: dict[str, Any]) -> list[EnumLandingActionKind]:
-    facts = map_watcher_state(state, default_overlay())
+    facts = map_watcher_state(
+        state, default_overlay(), lab_rule=load_head_lab_line_rule()
+    )
     return [a.kind for a in decide_landing(facts).actions]
 
 
@@ -90,7 +95,12 @@ def test_unqueued_behind_pr_on_a_merge_queue_base_is_never_updated(
 ) -> None:
     state = _state(rule_types=["merge_queue"], verdict=verdict)
 
-    assert map_watcher_state(state, default_overlay()).prs[0].merge_queue is True
+    assert (
+        map_watcher_state(state, default_overlay(), lab_rule=load_head_lab_line_rule())
+        .prs[0]
+        .merge_queue
+        is True
+    )
     assert EnumLandingActionKind.UPDATE_BRANCH not in _actions(state)
 
 
@@ -114,20 +124,32 @@ def test_a_base_without_a_merge_queue_rule_still_updates_a_behind_head(
 ) -> None:
     state = _state(rule_types=rule_types)
 
-    assert map_watcher_state(state, default_overlay()).prs[0].merge_queue is False
+    assert (
+        map_watcher_state(state, default_overlay(), lab_rule=load_head_lab_line_rule())
+        .prs[0]
+        .merge_queue
+        is False
+    )
     assert _actions(state) == [EnumLandingActionKind.UPDATE_BRANCH]
 
 
 def test_a_queued_pr_is_a_queue_base_when_the_rules_are_unread() -> None:
     state = _state(rule_types=None, queued=True)
 
-    assert map_watcher_state(state, default_overlay()).prs[0].merge_queue is True
+    assert (
+        map_watcher_state(state, default_overlay(), lab_rule=load_head_lab_line_rule())
+        .prs[0]
+        .merge_queue
+        is True
+    )
 
 
 def test_a_stale_cancelled_copy_on_a_merge_queue_base_is_named_not_updated() -> None:
     state = _state(rule_types=["merge_queue"], merge_state="BLOCKED")
     state["prs"][f"{REPO}#1"]["ci"]["cancelled"] = ["unit"]
-    facts = map_watcher_state(state, default_overlay())
+    facts = map_watcher_state(
+        state, default_overlay(), lab_rule=load_head_lab_line_rule()
+    )
 
     decision = decide_landing(facts)
 
@@ -150,7 +172,9 @@ def test_a_head_red_only_for_want_of_a_base_fix(
 ) -> None:
     """The queue cannot take a red head; on its base it goes to a fix worker, not an update."""
     mapped = map_watcher_state(
-        _state(rule_types=[], verdict="RED", merge_state="BLOCKED"), default_overlay()
+        _state(rule_types=[], verdict="RED", merge_state="BLOCKED"),
+        default_overlay(),
+        lab_rule=load_head_lab_line_rule(),
     )
     pr = mapped.prs[0].model_copy(
         update={

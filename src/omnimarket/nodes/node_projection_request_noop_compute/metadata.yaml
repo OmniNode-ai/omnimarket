@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# Written by node_node_frame_compute from the kept layout request of its tests.
+name: node_projection_request_noop_compute
+version: 0.1.0
+description: Whether a delivery that wrote no row did so by design
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_projection_request_noop_compute: omnimarket.nodes.node_projection_request_noop_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies: []
+authors:
+  - OmniNode Platform Team
+license: MIT
+tags:
+  - compute
+  - projection
+  - pure
+pack: projection
+display_name: Projection Request No-op Decision
+node_role: compute

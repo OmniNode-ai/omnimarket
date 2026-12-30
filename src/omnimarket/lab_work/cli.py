@@ -22,7 +22,7 @@ import logging
 import os
 import signal
 import sys
-import uuid
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -38,15 +38,20 @@ from omnimarket.lab_work.bus import (
     LabWorkCaller,
     LabWorkHost,
 )
-from omnimarket.nodes.node_lab_placement_compute.handlers import newest_per_host
+from omnimarket.models.model_lab_unit_wait_setting import ModelLabUnitPlaceRequest
+from omnimarket.nodes.node_lab_placement_compute import handlers as rules
 from omnimarket.nodes.node_lab_placement_compute.runtime_lab_judge import judge_command
 from omnimarket.nodes.node_lab_work_unit_effect import (
     DEFAULT_ALLOWED_EXECUTABLES,
     DEFAULT_ALLOWED_OWNERS,
-    EnumLabWorkUnitStatus,
     HandlerHostCapacityAdvertiseEffect,
     HandlerLabWorkUnitEffect,
     ModelLabWorkUnitRequest,
+)
+from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_unit_wait_effect import (
+    HandlerLabUnitWaitEffect,
+    report_receipt,
+    unsent_exit,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models import WorkKind
 
@@ -247,7 +252,7 @@ def hosts_command(
                 )
             finally:
                 await caller.stop()
-        heard = newest_per_host(ads)
+        heard = rules.newest_per_host(ads)
         newest = [ad for ad in heard if ad.host_name not in avoid_hosts]
         for ad in heard:
             if ad.host_name in avoid_hosts:
@@ -294,6 +299,7 @@ def hosts_command(
     "--window", type=float, default=0.0, help="Seconds to listen for advertisements."
 )
 @click.option("--dry-run", is_flag=True, help="Print the placement and send nothing.")
+@click.option("--wait-seconds", type=int, help="Wait up to this long for a full lab.")
 @click.argument("argv", nargs=-1, type=click.UNPROCESSED, required=True)
 def run_command(
     omnibase_path: Path | None,
@@ -314,6 +320,7 @@ def run_command(
     need_test_env: bool,
     window: float,
     dry_run: bool,
+    wait_seconds: int | None,
     argv: tuple[str, ...],
 ) -> None:
     """Place one heavy command on the pool host with the most free capacity,
@@ -324,6 +331,8 @@ def run_command(
     if "/" not in repo:
         raise click.UsageError("--repo must be owner/name")
 
+    err = partial(click.echo, err=True)
+
     async def main() -> int:
         async with open_lab_run_bus(
             bus=bus,
@@ -331,11 +340,13 @@ def run_command(
             kafka_bootstrap=kafka_bootstrap,
             omni_home=omnibase_path,
         ) as opened:
-            caller = LabWorkCaller(opened)
+            waiter = HandlerLabUnitWaitEffect()
+            caller = LabWorkCaller(waiter.listen(opened))
             await caller.start()
             try:
                 await caller.collect(window or 2 * caller.topics.cadence_seconds + 2)
-                placement = caller.place(
+                place = partial(
+                    caller.place,
                     max_load_per_core=max_load_per_core,
                     min_free_bytes=None if gib is None else int(gib * 1024**3),
                     test_environment_repo=repo if need_test_env else "",
@@ -346,47 +357,35 @@ def run_command(
                     repo=repo,
                     kind=kind,
                 )
-                click.echo(placement.describe(), err=True)
-                if not placement.placed:
-                    click.echo(
-                        "lab-work: no pool host can take this unit; not running it anywhere",
-                        err=True,
+                waiter.serving(
+                    caller,
+                    rules.HandlerNodeLabUnitWait().handle,
+                    err,
+                    place,
+                    unit=partial(
+                        ModelLabWorkUnitRequest,
+                        repo=repo,
+                        commit_sha=sha,
+                        argv=words,
+                        kind=cast(WorkKind, kind),
+                        timeout_seconds=timeout_seconds,
+                        lane=lane,
+                        need_tools=list(need_tools),
+                    ),
+                    token=rules.HandlerNodeLabStartNowToken().handle,
+                    again=rules.HandlerNodeLabUnitAskAgain().handle,
+                )
+                asked = {"wait_asked": wait_seconds, "dry_run": dry_run}
+                outcome = await waiter.handle(
+                    ModelLabUnitPlaceRequest(need_tools=need_tools, **asked)
+                )
+                if outcome.receipt is None:
+                    return unsent_exit(
+                        outcome, err, EXIT_NO_HOST, EXIT_NO_ADVERTISEMENT
                     )
-                    if placement.refusal and placement.refusal.hosts_unjudged:
-                        return EXIT_NO_ADVERTISEMENT
-                    return EXIT_NO_HOST
-                if dry_run:
-                    return 0
-                request = ModelLabWorkUnitRequest(
-                    work_unit_id=f"lw-{uuid.uuid4().hex[:16]}",
-                    target_host=placement.host_name,
-                    repo=repo,
-                    commit_sha=sha,
-                    argv=words,
-                    kind=cast(WorkKind, kind),
-                    timeout_seconds=timeout_seconds,
-                    lane=lane,
-                    need_tools=list(need_tools),
-                )
-                click.echo(
-                    f"lab-work: sent {request.work_unit_id} to {request.target_host}",
-                    err=True,
-                )
-                receipt = await caller.dispatch(request)
             finally:
                 await caller.stop()
-        if receipt.output_tail:
-            click.echo(receipt.output_tail)
-        click.echo(
-            json.dumps(receipt.model_dump(mode="json", exclude={"output_tail"})),
-            err=True,
-        )
-        if (
-            receipt.status is EnumLabWorkUnitStatus.COMPLETED
-            and receipt.exit_code is not None
-        ):
-            return receipt.exit_code
-        return EXIT_NOT_RUN
+        return report_receipt(outcome.receipt, click.echo, err, EXIT_NOT_RUN)
 
     try:
         code = asyncio.run(main())

@@ -19,6 +19,7 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
     resolve_delegation_backend,
     resolve_effective_max_tokens,
 )
+from omnimarket.handlers.routing.local_byok_route import catalog_output_budget
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     ModelDelegationBackendConfig,
 )
@@ -99,11 +100,12 @@ def test_resolve_backend_carries_max_tokens() -> None:
 
 
 @pytest.mark.unit
-def test_resolve_backend_fails_closed_when_max_tokens_missing() -> None:
-    backend = _backend()
+def test_resolve_backend_takes_the_model_limit_when_max_tokens_missing() -> None:
+    backend = _backend(provider="local")
     del backend["max_tokens"]
-    with pytest.raises(RuntimeError, match="max_tokens"):
-        resolve_delegation_backend("code_generation", backends=[backend])
+    limit, _ = catalog_output_budget("local", str(backend["model_name"]))
+    resolved = resolve_delegation_backend("code_generation", backends=[backend])
+    assert resolved.max_tokens == limit
 
 
 @pytest.mark.unit
