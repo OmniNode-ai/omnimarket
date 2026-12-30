@@ -68,6 +68,7 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_runtime_writer
 from omnimarket.nodes.node_projection_request_noop_compute.handlers import (
     HandlerProjectionRequestNoopCompute,
 )
+from omnimarket.projection import runner as runner_module
 from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta
 from omnimarket.protocols.protocol_projection_request_noop import (
     ProtocolProjectionRequestNoop,
@@ -183,6 +184,100 @@ class TestRequestNoopBoundary:
         with pytest.raises(signal):
             writer_module.ask_request_noop(ask, _reached)
         ask.assert_called_once_with()
+
+
+class _OneMessageConsumer:
+    """Hands ``run`` one record in its first session, then asks the runner to stop."""
+
+    def __init__(self, runner: HandlerCloudRunPrompt, records: list[Any]) -> None:
+        self._runner = runner
+        self._records = records
+
+    async def start(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        return None
+
+    def __aiter__(self) -> _OneMessageConsumer:
+        return self
+
+    async def __anext__(self) -> Any:
+        if self._records:
+            return self._records.pop(0)
+        await self._runner.shutdown()
+        raise StopAsyncIteration
+
+
+class TestOneDeliveryCallsProjectEventOnce:
+    @pytest.mark.parametrize("first_call_raises", [False, True])
+    def test_through_the_runtime_entry(
+        self, monkeypatch: pytest.MonkeyPatch, first_call_raises: bool
+    ) -> None:
+        project = AsyncMock(
+            side_effect=[OSError("lost"), False]
+            if first_call_raises
+            else [False, False]
+        )
+        monkeypatch.setattr(
+            BaseProjectionRunner, "_connect_standalone_databases", AsyncMock()
+        )
+        monkeypatch.setattr(HandlerCloudRunPrompt, "project_event", project)
+        writer = DelegationProjectionWriter(ModelONEXContainer())
+        delivery = {
+            "_topic": "onex.cmd.omnibase-infra.delegation-request.v1",
+            "_partition": 0,
+            "_offset": 1,
+        }
+        try:
+            if first_call_raises:
+                with pytest.raises(OSError, match="lost"):
+                    writer.handle(delivery)
+            else:
+                assert writer.handle(delivery) == {"projected": False}
+            assert project.await_count == 1
+        finally:
+            writer.close()
+
+    @pytest.mark.parametrize("first_call_raises", [False, True])
+    async def test_through_the_base_run_loop(
+        self, monkeypatch: pytest.MonkeyPatch, first_call_raises: bool
+    ) -> None:
+        project = AsyncMock(
+            side_effect=[OSError("lost"), False]
+            if first_call_raises
+            else [False, False]
+        )
+        commit = AsyncMock()
+        runner = HandlerCloudRunPrompt(publish_fn=AsyncMock())
+        record = Mock(
+            topic="onex.cmd.omnibase-infra.delegation-request.v1",
+            partition=0,
+            offset=1,
+            value=b'{"correlation_id": "one-delivery"}',
+        )
+        records = [record]
+        for name in ("_connect_standalone_databases", "_close_standalone_databases"):
+            monkeypatch.setattr(BaseProjectionRunner, name, AsyncMock())
+        monkeypatch.setattr(
+            BaseProjectionRunner, "_start_health_server_if_configured", Mock()
+        )
+        monkeypatch.setattr(
+            BaseProjectionRunner, "kafka_bootstrap_servers", "unused:9092"
+        )
+        monkeypatch.setattr(HandlerCloudRunPrompt, "project_event", project)
+        monkeypatch.setattr(HandlerCloudRunPrompt, "_commit_message", commit)
+        monkeypatch.setattr(runner_module, "RETRY_BASE_DELAY", 0)
+        monkeypatch.setattr(
+            runner_module,
+            "AIOKafkaConsumer",
+            lambda *_a, **_k: _OneMessageConsumer(runner, records),
+        )
+
+        await asyncio.wait_for(runner.run(), timeout=30)
+
+        assert project.await_count == 1
+        assert commit.await_count == (0 if first_call_raises else 1)
 
 
 class TestTheContractRoutesTheInProcessWriter:
