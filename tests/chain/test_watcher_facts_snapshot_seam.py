@@ -23,6 +23,9 @@ from uuid import UUID
 
 import pytest
 
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
 from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.handler_pr_landing_snapshot import (
     HandlerPrLandingSnapshot,
 )
@@ -45,13 +48,13 @@ from omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_snapshot_over
     ModelSnapshotOverlay,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
+    AtomicLandingFactsFile,
     HandlerPrLandingWatcherFacts,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_ports import (
     InMemoryWatcherFactsPublisher,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_sources import (
-    AtomicLandingFactsFile,
     WatcherStateFile,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
@@ -154,6 +157,7 @@ def _write_facts(tmp_path: Path, owner: str = OWNER) -> tuple[Path, Path, int]:
         sink=AtomicLandingFactsFile(facts_path),
         publisher=InMemoryWatcherFactsPublisher(),
         now=lambda: NOW,
+        lab_rule=load_head_lab_line_rule(),
     ).handle(ModelWatcherFactsRequest(correlation_id=FIXED_ID))
     assert result.status is EnumWatcherFactsStatus.WRITTEN, result.failure_detail
     assert result.written is not None

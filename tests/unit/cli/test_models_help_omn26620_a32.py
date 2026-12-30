@@ -96,6 +96,16 @@ def test_ac224_every_command_is_on_the_whole_page(words: list[str]) -> None:
     assert max(map(len, page.splitlines())) <= 80
 
 
+def test_ac224_the_commands_of_the_page_before_are_all_there() -> None:
+    """H1: the test above asks the group itself, which knows nothing of a lost command."""
+    before = (
+        "add add-model connect connections default-model discover first list only overlay "
+        "refresh-connection refresh-prices remove remove-connection reorder review-gateway "
+        "review-gateway-key-probe select-connection test test-connection"
+    )
+    assert set(before.split()) <= set(_rows(_page("--help", "--all")))
+
+
 def test_ac224_every_list_says_the_same_about_a_command() -> None:
     """H7: Tab's list asks each command for its short help."""
     ctx = click.Context(models_group)

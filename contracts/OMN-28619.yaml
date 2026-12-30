@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28619
+title: "The function loop names the failed requirement in a repair and never sends the same question twice"
+summary: >-
+  A repair question names its failed check and linked requirements, the run row keeps what was asked, one failure is
+  asked twice at most, and the test effect hands on typed observations. The integrated runtime proof (AC5) is not
+  bound here and stays open.
+delivers: [AC1, AC2, AC3, AC4, AC6, AC7]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: []
+requirements:
+  - id: req-omn28619-repair-question
+    statement: A repair names the failed requirement and the same question is not sent again and again.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a repair question names the exact failed check, the function or caller it belongs to, and the number and exact text of each requirement it is linked to, once each and in the declared order, and a type failure stays a type failure -- falsifier: `uv run pytest tests/nodes/node_function_generation_reducer -q -k repair_names_the_requirement` fails at the merge base"
+      - id: AC2
+        statement: "AC2: for each run and function the last failed check, the digests of input, context, answer and rendered question, the model and its settings are stored before the question is sent, and a restart reads them back -- falsifier: `uv run pytest tests/nodes/node_function_generation_reducer -q -k repair_record_survives_a_restart` fails at the merge base"
+      - id: AC3
+        statement: "AC3: a returned answer always costs a try, the same wrong answer to an unchanged question is never followed by an identical question, also after another answer in between, and with nothing new to say the function ends stuck once with its check and reason -- falsifier: `uv run pytest tests/nodes/node_function_generation_reducer -q -k no_identical_question_twice` fails at the merge base"
+      - id: AC4
+        statement: "AC4: a changed dependency, requirement, check or message allows a new question within the same limit, a missing link between check and requirement is said and never guessed, and a second delivery spends nothing -- falsifier: `uv run pytest tests/nodes/node_function_generation_reducer -q -k changed_context_may_ask_again` fails at the merge base"
+      - id: AC6
+        statement: "AC6: (replaces \"is never followed by an identical question\" of AC3) for one failing check on one function with unchanged contract part, callees, check code and evidence there is one first question and exactly one independent second one, reserved in the store before it is sent; an added rejected answer, a time, a path or an attempt number never renews that allowance, and a changed evidence has the saved answer checked again without a call before a new one opens -- falsifier: `uv run pytest tests/nodes/node_function_generation_reducer -q -k one_redraw_per_question` fails at the merge base"
+      - id: AC7
+        statement: "AC7: the test step hands on, for each failed case, the case, the expected and the received value and the class of the error as typed fields taken before any text is formatted, and a failure without them says so and is never filled by reading the text -- falsifier: `uv run pytest tests/nodes -q -k typed_observation_of_a_failed_case` fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: Run the function generation tests.
+    command: uv run --frozen pytest tests/nodes/node_function_generation_reducer tests/nodes/node_function_generation_orchestrator tests/nodes/node_function_generation_test_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28619-names-requirement
+    description: Focused tests of AC1.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_repair_question.py -q --no-cov -n 0 -p no:randomly -k repair_names_the_requirement
+        cwd: .
+  - id: dod-omn28619-record-survives
+    description: Focused tests of AC2.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_repair_question.py -q --no-cov -n 0 -p no:randomly -k repair_record_survives_a_restart
+        cwd: .
+  - id: dod-omn28619-no-identical
+    description: Focused tests of AC3.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_repair_question.py -q --no-cov -n 0 -p no:randomly -k no_identical_question_twice
+        cwd: .
+  - id: dod-omn28619-changed-context
+    description: Focused tests of AC4.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_repair_question.py -q --no-cov -n 0 -p no:randomly -k changed_context_may_ask_again
+        cwd: .
+  - id: dod-omn28619-one-redraw
+    description: Focused tests of AC6.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_repair_question.py -q --no-cov -n 0 -p no:randomly -k one_redraw_per_question
+        cwd: .
+  - id: dod-omn28619-typed-observation
+    description: Focused tests of AC7.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_repair_question.py -q --no-cov -n 0 -p no:randomly -k typed_observation_of_a_failed_case
+        cwd: .
+  - id: dod-omn28619-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      allowance in the reducer handler.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_function_generation_reducer/handlers/handler_function_generation_reducer.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep '_ASKS_PER_QUESTION = 2' > /dev/null"
+        cwd: .
+  - id: dod-omn28619-integration-proof
+    description: Run the repair question tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28619 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_function_generation_reducer/test_repair_question.py -q --no-cov -n 0 -p no:randomly'
+        cwd: .

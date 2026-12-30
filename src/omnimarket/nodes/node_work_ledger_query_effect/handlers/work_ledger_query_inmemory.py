@@ -182,7 +182,7 @@ class InMemoryWorkLedgerQueryReader:
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         wanted = set(kinds)
@@ -190,7 +190,7 @@ class InMemoryWorkLedgerQueryReader:
             r
             for r in self.read_rows(since=since, until=until)
             if (not wanted or r.row_type in wanted)
-            and (not contains or contains in r.raw_row)
+            and all(text in r.raw_row for text in contains)
             and (not term or term.casefold() in r.raw_row.casefold())
         )
 
@@ -201,7 +201,7 @@ class InMemoryWorkLedgerQueryReader:
         since: datetime | None,
         until: datetime,
         kinds: tuple[str, ...],
-        contains: str | None,
+        contains: tuple[str, ...],
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         return tuple(

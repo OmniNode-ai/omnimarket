@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from omnibase_core.models.event_bus.model_run_node_hosted import ModelRunNodeHosted
 
+from tests.shipped_stack_guard import shipped_stack_guard
 from tests.unit.nodes.node_onex_setup_effect.test_onex_setup_model_step import (
     home,
     recorder,
@@ -23,7 +24,14 @@ from tests.unit.nodes.node_onex_setup_effect.tui_parts import (
     tasks_begin_at_once,
 )
 
-__all__ = ["home", "monkeypatch", "recorder", "server", "tasks_begin_at_once"]
+__all__ = [
+    "home",
+    "monkeypatch",
+    "recorder",
+    "server",
+    "shipped_stack_guard",
+    "tasks_begin_at_once",
+]
 
 
 def _delivery_not_required(node_id: str, state_root: Path) -> None:
@@ -38,6 +46,19 @@ def _no_saved_key_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
     from omnimarket.nodes.node_onex_setup_effect import cli_tui
 
     monkeypatch.setattr(cli_tui, "_stored_key", lambda _provider: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_cloud_offer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A key that passed its test is offered for the cloud when the person is signed in
+    (OMN-27629 AC16): a test must not depend on the sign-in of the machine it runs on.
+    test_key_in_cloud_too_omn27629.py puts the offer back."""
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
+
+    async def none(*_args: object) -> tuple[()]:
+        return ()
+
+    monkeypatch.setattr(cli_tui.OnexTui, "offer_in_cloud", none)
 
 
 @pytest.fixture(autouse=True)
@@ -79,6 +100,9 @@ def _tui_state_in_a_throwaway_folder(
     monkeypatch.setattr(cli_tui.ThemeStore, "_path", tmp_path / "tui-theme")
     monkeypatch.setattr(cli_tui.LaunchStore, "_path", tmp_path / "tui-launches")
     monkeypatch.setattr(cli_tui.StatusStore, "_path", tmp_path / "tui-status.json")
+    from omnimarket.nodes.node_onex_setup_effect import tui_restart
+
+    monkeypatch.setattr(tui_restart.RestartStore, "_folder", tmp_path / "onex")
     # OMN-26688: the agents switched on the Delegation tab.
     monkeypatch.setattr(
         cli_tui.AgentStore, "_path", tmp_path / "tui-agents.json", raising=False

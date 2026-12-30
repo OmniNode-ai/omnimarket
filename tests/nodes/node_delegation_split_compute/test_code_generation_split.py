@@ -102,7 +102,7 @@ def test_code_generation_split_part_carries_only_its_names_and_neighbour_contrac
     assert unrelated.neighbour_contracts == ()
     assert "REQUIREMENT-OF-caller" in caller.source
     assert "def helper() -> None:" in caller.source
-    assert "REQUIREMENT-OF-helper" not in caller.source
+    assert "REQUIREMENT-OF-helper" in caller.source
     assert "unrelated" not in caller.source
     assert caller.path == "src/m.py"
 

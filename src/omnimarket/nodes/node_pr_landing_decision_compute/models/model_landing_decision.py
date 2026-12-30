@@ -118,8 +118,12 @@ BRIEF_INSTRUCTIONS: Final[dict[EnumLandingBriefClass, str]] = {
         "push or rerun."
     ),
     EnumLandingBriefClass.BEHIND: (
-        "This head is behind its base and the controller's update-branch did not "
-        "make it current. Bring the branch up to date with its base and push."
+        "This head is behind its base and the controller could not make it "
+        "current. Where the landing branch requires the head up to date, "
+        "bring the branch up to date with its base and push. Otherwise never merge "
+        "the base unless there is a conflict or a failed check of this head reads "
+        "success at the base tip after this head's failure; rerun the failed jobs "
+        "and keep the head, because a base merge voids the head's Lab line."
     ),
     EnumLandingBriefClass.CONFLICT_MECHANICAL: (
         "This head conflicts with its base. Merge the base into the head, never "
@@ -394,11 +398,7 @@ class ModelLandingGateRow(BaseModel):
 
 
 class ModelLandingBlockedHold(BaseModel):
-    """One head parked by two blocked results in a row at one red set.
-
-    The first blocked result holds nothing: the next worker goes out. The park ends when the
-    head or its red set changes, and names its owner until then.
-    """
+    """A head parked on a confirmed block or a second consecutive bare block."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -522,8 +522,8 @@ class ModelLandingDecision(BaseModel):
     blocked_holds: tuple[ModelLandingBlockedHold, ...] = Field(
         default=(),
         description=(
-            "Heads parked this tick because two workers in a row ended blocked at the same "
-            "head and red set; one row per park, naming the red checks and the reason."
+            "Heads parked this tick after a confirmed block or two bare blocks. "
+            "One row per park names the red checks and the reason."
         ),
     )
     next_state: ModelLandingControllerState

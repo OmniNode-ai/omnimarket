@@ -8,7 +8,9 @@ rollout decision, applies the one roll it returns, checks sign-in and answer, ro
 writes one STATUS row (from-tag, to-tag, verdict). While a branch deploy's pin is in force the run rolls nothing and says
 which branch holds the namespace until when; a lapsed pin is removed and the run rolls as usual. The applier moves a runtime
 workload the overlay does not carry along with the roll. A roll that still leaves a workload on another tag is a failed run and is held: the same roll is not applied again until the newest tag or the running tags
-change, because each apply restarts the namespace's sign-in server and API for nothing (OMN-27834). Unbound settings (cadence, namespace and maximum age, from the settings store) log once and return nothing; an unbound port,
+change, because each apply restarts the namespace's sign-in server and API for nothing (OMN-27834). An apply refused
+before its first change (the contract's apply_refused_before_change) is not rolled back or held: the next due run tries
+again (OMN-28116). Unbound settings (cadence, namespace and maximum age, from the settings store) log once and return nothing; an unbound port,
 an unreadable source, a failed roll or an alarm is a failed run event that names it, never a silent skip.
 
 A roll whose check passed records its tag as the namespace's proven build. A namespace that follows another one's
@@ -28,15 +30,32 @@ After the roll, the run reads the commit the runtime Deployment's image holds an
 it lacks a runtime change merged more than runtime_merged_not_running_max_age_hours ago, naming the newest such change
 and the tag still running, or when that image cannot be read. While a branch deploy runs its pinned tag, only changes
 merged after the pin time count: the branch build carries the earlier ones (OMN-27589).
+
+A recorded roll hold names the commit the namespace waits for, its owner and its expiry. While it holds, the run applies
+nothing and the runtime row still counts every missing change and names the hold. The run removes the hold once the newest
+build holds the commit or the hold expires, and rolls as usual. A record that does not load applies nothing and is a
+failed run (OMN-27589).
+
+A roll that brings new schema steps applies only after every database of the namespace has a backup completed that day
+whose restore was read back. Until then the run applies nothing and writes one held row per cause and day naming what
+is missing; a backup that cannot be read makes it a failed run (OMN-27589).
+
+A recorded member hold keeps one member on its image until it expires: that member takes no part in any read, apply or
+rollback of the run. A due roll then passes the gate (handler_lab_roll_gate): the daily window, one start a day and no
+delegation run in flight; a roll that waits applies nothing and the next tick asks again. After the check passed the
+work record writer moves to the same build, last and alone; if it does not come up it goes back and the run is failed.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from importlib import resources
 from typing import Literal
 
+import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.lab_rollout_decision import (
@@ -65,15 +84,22 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
     ModelCronJobPin,
     ModelFailedRollAlarmRequest,
     ModelLabBranchPin,
+    ModelLabMemberHold,
+    ModelLabRollDay,
+    ModelLabRollGateRequest,
     ModelLabRolloutSettings,
     ModelMergedChange,
     ModelPinAlarm,
     ModelProvenBuild,
+    ModelRecordWriterMoveRequest,
     ModelRolloutStatusRow,
+    ModelSchemaBackupRequest,
+    ModelSchemaBackupResult,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_rollout_ports import (
     LabRolloutPorts,
     ProtocolProvenBuild,
+    ProtocolScheduledRoll,
 )
 
 NODE_NAME = "node_lab_rollout_scheduled_effect"
@@ -102,7 +128,9 @@ class HandlerLabRolloutScheduled:
         self._pin_alarm: ModelPinAlarm | None = None
         self._lag_alarm: ModelPinAlarm | None = None
         self._runtime_lag_alarm: ModelPinAlarm | None = None
+        self._backup_alarm: ModelPinAlarm | None = None
         self._run_row: ModelRolloutStatusRow | None = None
+        self._wait_note = ""
 
     def _unbound_note(self) -> None:
         """Log once that the settings are not bound: with no cadence the node cannot fire a run event."""
@@ -159,6 +187,7 @@ class HandlerLabRolloutScheduled:
             )
         watch_failure = self._watch_pins(ports, overlay, now)
         self._run_row = None
+        self._wait_note = ""
         event = self._rollout(request, ports, overlay, now)
         # After the roll, so the row names what still runs and not what this run is about to replace.
         runtime_failure = self._watch_runtime_lag(ports, overlay, now)
@@ -406,7 +435,7 @@ class HandlerLabRolloutScheduled:
             detail = (
                 f"Deployment {name} still runs {tag}; it lacks {len(missing)} merged runtime changes,"
                 f" the oldest older than {hours} h (merged {int((now - oldest.merged_at).total_seconds() // 3600)} h ago);"
-                f' newest {newest.sha[:10]} "{subject}"'
+                f' newest {newest.sha[:10]} "{subject}"{self._wait_note}'
             )
         last = self._last_runtime_lag_alarm(ports)
         repeat = timedelta(seconds=overlay.pin_alarm_repeat_seconds)
@@ -538,6 +567,16 @@ class HandlerLabRolloutScheduled:
                 f"no roll; branch pin {pinned.tag} holds {pinned.namespace} until"
                 f" {pinned.until.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}",
             )
+        holds: tuple[ModelLabMemberHold, ...] = ()
+        scheduled = ports.scheduled
+        if scheduled is not None:
+            try:
+                holds = scheduled.holds.load(now)
+            except (OSError, ValueError) as exc:
+                detail = f"the member hold record could not be read: {type(exc).__name__}; nothing was changed"
+                if not self._write_unrolled(overlay, detail):
+                    detail += "; no STATUS row written"
+                return self._event(request, "failed", detail)
         try:
             tags = ports.registry.read_tags()
         except Exception as exc:
@@ -566,6 +605,22 @@ class HandlerLabRolloutScheduled:
                 max_age_hours=overlay.max_age_hours,
             )
         )
+        try:
+            waiting = self._roll_wait(ports, overlay, now, decision.newest_tag)
+        except (OSError, ValueError) as exc:
+            detail = f"the roll hold record could not be read: {type(exc).__name__}; nothing was changed"
+            if not self._write_unrolled(overlay, detail):
+                detail += "; no STATUS row written"
+            return self._event(request, "failed", detail)
+        if waiting is not None:
+            self._wait_note = f"; {waiting}"
+            if decision.alarms:
+                return self._event(
+                    request,
+                    "failed",
+                    f"no roll; {waiting}; alarms={len(decision.alarms)} newest={decision.newest_tag}",
+                )
+            return self._event(request, "completed", f"no roll; {waiting}")
         roll = decision.roll
         held = self._read_hold(ports)
         if held is not None and roll != held:
@@ -587,6 +642,24 @@ class HandlerLabRolloutScheduled:
             return self._event(
                 request, "completed", f"no roll; newest={decision.newest_tag}"
             )
+        day = None
+        if scheduled is not None:
+            gate = scheduled.gate.handle(
+                ModelLabRollGateRequest(
+                    namespace=overlay.namespace, now=now, holds=holds
+                )
+            )
+            if gate.day is None:
+                self._wait_note = f"; {gate.reason}"
+                if not gate.failed:
+                    return self._event(request, "completed", f"no roll; {gate.reason}")
+                detail = f"no roll; {gate.reason}; nothing was changed"
+                if not self._write_row(
+                    overlay, roll, EnumRolloutVerdict.FAILED, detail
+                ):
+                    detail += "; the STATUS row was not written"
+                return self._event(request, "failed", detail)
+            day = gate.day
         try:
             readiness = ports.workloads.read_readiness(overlay.namespace)
         except Exception as exc:
@@ -604,7 +677,19 @@ class HandlerLabRolloutScheduled:
             if not self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail):
                 detail += "; the STATUS row was not written"
             return self._event(request, "failed", detail)
+        waits = self._wait_for_backup(request, ports, overlay, roll, now)
+        if waits is not None:
+            return waits
         factory_image, factory_note = self._factory_image(ports, overlay.namespace)
+        if scheduled is not None and day is not None:
+            try:
+                scheduled.day.write(ModelLabRollDay(day=day, started_at=self._clock()))
+            except OSError as exc:
+                return self._event(
+                    request,
+                    "failed",
+                    f"no roll; the day's start could not be recorded: {type(exc).__name__}; nothing was changed",
+                )
         try:
             if factory_image is None:
                 ports.applier.apply(roll)
@@ -613,11 +698,12 @@ class HandlerLabRolloutScheduled:
         except LabRolloutBundleMissingError as exc:
             # Raised while the images are resolved, before the apply command runs: nothing changed, so
             # there is nothing to roll back.
-            detail = f"the roll to {roll.to_tag} was refused before it applied: {exc}; nothing was changed"
-            if not self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail):
-                detail += "; the STATUS row was not written"
-            return self._event(request, "failed", detail)
+            self._release_day(scheduled)
+            return self._refused_untouched(request, overlay, roll, exc)
         except Exception as exc:
+            if self._refused_before_change(exc):
+                self._release_day(scheduled)
+                return self._refused_untouched(request, overlay, roll, exc)
             return self._rolled_back(
                 request,
                 overlay,
@@ -668,6 +754,21 @@ class HandlerLabRolloutScheduled:
         detail = f"rolled {roll.from_tag} -> {roll.to_tag}"
         if factory_note:
             detail = f"{detail}; {factory_note}"
+        for held_member in holds:
+            until = held_member.expires_at.astimezone(UTC).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+            detail = f"{detail}; kept {held_member.member} held by {held_member.owner} until {until}"
+        writer_note, writer_moved = self._move_record_writer(ports, overlay, roll)
+        if writer_note:
+            detail = f"{detail}; {writer_note}"
+        if not writer_moved:
+            wrote = self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail)
+            return self._event(
+                request,
+                "failed",
+                detail if wrote else f"{detail}; no STATUS row written",
+            )
         if self._left_behind(overlay, roll, tags, now):
             self._write_hold(ports, roll)
             detail = (
@@ -689,6 +790,132 @@ class HandlerLabRolloutScheduled:
                 f"{detail}; the STATUS row was not written: {type(exc).__name__}",
             )
         return self._event(request, "completed", detail)
+
+    def _wait_for_backup(
+        self,
+        request: ModelRuntimeTick,
+        ports: LabRolloutPorts,
+        overlay: ModelLabRolloutSettings,
+        roll: ModelRoll,
+        now: datetime,
+    ) -> ModelScheduleRunEvent | None:
+        """``None`` when the roll may apply; else the run event of a roll that waits for a restored backup."""
+        if ports.backup_gate is None:
+            return None
+        try:
+            result = ports.backup_gate.handle(
+                ModelSchemaBackupRequest(
+                    namespace=overlay.namespace,
+                    from_tag=roll.from_tag,
+                    to_tag=roll.to_tag,
+                    at=now,
+                )
+            )
+        except Exception as exc:
+            result = ModelSchemaBackupResult(
+                missing=(f"the backup check could not run ({type(exc).__name__})",),
+                unreadable=True,
+            )
+        if not result.missing:
+            self._keep_backup_alarm(ports, None)
+            return None
+        detail = (
+            f"the roll to {roll.to_tag} waits for a restored database backup:"
+            f" missing {'; '.join(result.missing)};"
+            f" new schema steps: {'; '.join(result.new_steps) or 'unknown'};"
+            " nothing was changed"
+        ).replace("|", "/")
+        self._wait_note = "; the roll waits for a restored database backup"
+        failed = result.unreadable
+        cause = (now.date().isoformat(), *result.missing)
+        last = self._last_backup_alarm(ports)
+        if last is None or last.pins != cause:
+            try:
+                ports.status.write(
+                    self._row(overlay, roll, EnumRolloutVerdict.HELD, detail)
+                )
+            except Exception as exc:
+                failed = True
+                detail += f"; the STATUS row was not written: {type(exc).__name__}"
+            else:
+                self._keep_backup_alarm(ports, ModelPinAlarm(pins=cause, raised_at=now))
+        return self._event(request, "failed" if failed else "completed", detail)
+
+    def _last_backup_alarm(self, ports: LabRolloutPorts) -> ModelPinAlarm | None:
+        if ports.backup_alarm is None:
+            return self._backup_alarm
+        try:
+            return ports.backup_alarm.read()
+        except Exception:
+            return None
+
+    def _keep_backup_alarm(
+        self, ports: LabRolloutPorts, alarm: ModelPinAlarm | None
+    ) -> None:
+        if ports.backup_alarm is None:
+            self._backup_alarm = alarm
+            return
+        try:
+            ports.backup_alarm.write(alarm)
+        except Exception:
+            logging.getLogger(__name__).error(
+                "%s: the backup wait could not be kept; the next run may write its row again",
+                NODE_NAME,
+            )
+
+    def _move_record_writer(
+        self,
+        ports: LabRolloutPorts,
+        overlay: ModelLabRolloutSettings,
+        roll: ModelRoll,
+    ) -> tuple[str, bool]:
+        """What the record writer's move did, and False when it failed; it runs after every other step of the roll."""
+        if ports.scheduled is None:
+            return "", True
+        writer = ports.scheduled.writer
+        try:
+            request = ModelRecordWriterMoveRequest(
+                namespace=overlay.namespace, tag=roll.to_tag
+            )
+            return writer.handle(request).note, True
+        except Exception as exc:
+            return (
+                f"the record writer {writer.name} did not move:"
+                f" {type(exc).__name__}{self._named(exc)}",
+                False,
+            )
+
+    @staticmethod
+    def _release_day(scheduled: ProtocolScheduledRoll | None) -> None:
+        """An apply that changed nothing gives the day's start back, so the next due run may start (AC92)."""
+        if scheduled is not None:
+            scheduled.day.write(None)
+
+    @staticmethod
+    def _refused_before_change(exc: Exception) -> bool:
+        """True when the apply command's own words say it refused before its first change (OMN-28116)."""
+        if not isinstance(exc, LabRolloutCommandError):
+            return False
+        contract = yaml.safe_load(
+            resources.files(f"omnimarket.nodes.{NODE_NAME}")
+            .joinpath("contract.yaml")
+            .read_text()
+        )
+        pattern = contract["config"]["apply_refused_before_change"]["error_pattern"]
+        return re.search(pattern, str(exc)) is not None
+
+    def _refused_untouched(
+        self,
+        request: ModelRuntimeTick,
+        overlay: ModelLabRolloutSettings,
+        roll: ModelRoll,
+        exc: Exception,
+    ) -> ModelScheduleRunEvent:
+        """Write the row of an apply that changed nothing: no roll back and no hold, so the next due run tries again."""
+        detail = f"the roll to {roll.to_tag} was refused before it applied: {exc}; nothing was changed"
+        if not self._write_row(overlay, roll, EnumRolloutVerdict.FAILED, detail):
+            detail += "; the STATUS row was not written"
+        return self._event(request, "failed", detail)
 
     @staticmethod
     def _admissible(
@@ -743,6 +970,68 @@ class HandlerLabRolloutScheduled:
                 "%s: the lapsed branch pin %s could not be removed", NODE_NAME, pin.tag
             )
         return None
+
+    def _roll_wait(
+        self,
+        ports: LabRolloutPorts,
+        overlay: ModelLabRolloutSettings,
+        now: datetime,
+        newest_tag: str | None,
+    ) -> str | None:
+        """The roll hold still in force, in words, or ``None``; a hold that has ended is removed.
+
+        A newest build that cannot be compared with the awaited commit keeps the hold, which its expiry ends.
+        """
+        if ports.wait is None:
+            return None
+        wait = ports.wait.read()
+        if wait is None:
+            return None
+        unread = ""
+        ended = wait.expires_at <= now
+        if not ended:
+            try:
+                ended = self._newest_holds(ports, overlay, newest_tag, wait.commit)
+            except Exception as exc:
+                unread = (
+                    f"; newest build unread: {type(exc).__name__}{self._named(exc)}"
+                )
+        if not ended:
+            until = wait.expires_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            return f"roll hold by {wait.owner} waits for {wait.commit[:10]} until {until}{unread}"
+        try:
+            ports.wait.clear()
+        except Exception:
+            logging.getLogger(__name__).error(
+                "%s: the ended roll hold of %s could not be removed",
+                NODE_NAME,
+                wait.owner,
+            )
+        return None
+
+    def _newest_holds(
+        self,
+        ports: LabRolloutPorts,
+        overlay: ModelLabRolloutSettings,
+        newest_tag: str | None,
+        commit: str,
+    ) -> bool:
+        """True when the newest build of the runtime image holds ``commit``; raises when that cannot be told."""
+        if newest_tag is None or ports.image_commits is None or ports.history is None:
+            raise LookupError("no newest build or no reader of its commit")
+        image = next(
+            (
+                held.image
+                for held in ports.workloads.read_runtime_containers(overlay.namespace)
+                if held.kind == "Deployment" and held.name == overlay.runtime_deployment
+            ),
+            None,
+        )
+        if image is None:
+            raise LookupError("no runtime Deployment names the image")
+        return ports.history.holds(
+            ports.image_commits.read_commit(image, newest_tag), commit
+        )
 
     def _read_hold(self, ports: LabRolloutPorts) -> ModelRoll | None:
         """The held roll: the port's when a run keeps one between processes, else this handler's own."""

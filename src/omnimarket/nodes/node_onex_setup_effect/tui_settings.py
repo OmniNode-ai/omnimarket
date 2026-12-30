@@ -22,7 +22,9 @@ from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from omnimarket.handlers.shown_values import shown_money
+from omnimarket.handlers.update_record import Choice, chosen, keep
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import cloud_ready, team_run
+from omnimarket.nodes.node_onex_setup_effect.cli_dashboard import onex_root
 from omnimarket.nodes.node_onex_setup_effect.cli_feedback import NotificationStore
 from omnimarket.nodes.node_onex_setup_effect.cli_history import (
     HistoryUnreadableError,
@@ -41,12 +43,23 @@ from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
     FULL_WIDTH,
     Panel,
     SettingRow,
+    set_button_words,
     setting_column,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_state_names import STATE_OFF, STATE_ON
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _style
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import theme_label
 from omnimarket.nodes.node_onex_setup_effect.cli_welcome_motion import MotionSwitch
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_settings_page import (
+    drew,
+    followed,
+    waits_for_task,
+)
+from omnimarket.nodes.node_onex_setup_effect.models.model_setup_settings_page import (
+    ModelSetupSettingsRead,
+    ModelSetupSettingsSeen,
+    SignInShown,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
 from omnimarket.nodes.node_onex_setup_effect.tui_base import (
@@ -66,8 +79,6 @@ from omnimarket.nodes.node_onex_setup_effect.tui_output import (
     _code_colours,
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_tabs import (
-    _SIGNED_OUT_LINE,
-    _UNCONFIRMED_LINE,
     KeysScreen,
     SignInScreen,
     _TabbedScreen,
@@ -215,6 +226,45 @@ class CloudSetupScreen(ModalScreen[bool]):
         self._say_here("cloud_setup_failed", "error")
 
 
+class UpdatesSwitch(Vertical):
+    """Settings' Updates row: what onex does about new versions, and the button that goes on
+    to the next of the three (OMN-26620 AC234)."""
+
+    DEFAULT_CSS = """
+    UpdatesSwitch { height: auto; margin-top: 1; }
+    """
+    _NEXT: Mapping[Choice, Choice] = {"tell": "load", "load": "off", "off": "tell"}
+
+    def compose(self) -> ComposeResult:
+        yield SettingRow(id="supdates", classes="srow")
+        yield Button("", id="settings-updates")
+
+    def on_mount(self) -> None:
+        self.show()
+
+    def show(self) -> None:
+        now = chosen(onex_root()) or "tell"
+        state = _say(f"settings_updates_{now}")
+        self.query_one("#supdates", SettingRow).update(
+            _say("settings_updates", state=state)
+        )
+        button = self.query_one("#settings-updates", Button)
+        button.label = _say(f"settings_updates_turn_{self._NEXT[now]}")
+        button.refresh(layout=True)  # it keeps the width of the words before
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        app = cast("OnexApp", self.app)
+        wanted = self._NEXT[chosen(onex_root()) or "tell"]
+        if not keep(onex_root(), updates=wanted):
+            app.toast(_say("settings_updates_unsaved"), "error")
+            return
+        self.show()
+        app.updates_chosen(wanted)
+        if wanted == "off":
+            app.toast(_say("settings_updates_still"), "info")
+
+
 class SettingsScreen(ModalScreen[None]):
     """/settings: the account, the environment with a switch, the dashboard and the
     theme (OMN-25070 AC12). Every value is read by the sign-in node's own
@@ -243,10 +293,12 @@ class SettingsScreen(ModalScreen[None]):
     #saccount { text-style: bold; }
     #sdashboard, #senvironment { margin-top: 1; }
     #snotify { margin-top: 1; }
-    #settings-theme, #settings-notify, #settings-motion, #settings-signout, #senvs Button { width: auto; min-width: 12; height: 3; border: round $border; padding: 0 1; background: transparent; color: $foreground; text-style: none; }
-    #settings-theme:focus, #settings-notify:focus, #settings-motion:focus, #settings-signout:focus, #senvs Button:focus { border: round $primary; color: $primary; text-style: bold; background: transparent; }
-    #settings-theme:hover, #settings-notify:hover, #settings-motion:hover, #settings-signout:hover, #senvs Button:hover { border: round $accent; background: transparent; }
-    #snote { height: auto; display: none; margin-bottom: 1; }
+    #settings-theme, #settings-notify, #settings-motion, #settings-updates, #settings-signout, #senvs Button { width: auto; min-width: 12; height: 3; border: round $border; padding: 0 1; background: transparent; color: $foreground; text-style: none; }
+    #settings-theme:focus, #settings-notify:focus, #settings-motion:focus, #settings-updates:focus, #settings-signout:focus, #senvs Button:focus { border: round $primary; color: $primary; text-style: bold; background: transparent; }
+    #settings-theme:hover, #settings-notify:hover, #settings-motion:hover, #settings-updates:hover, #settings-signout:hover, #senvs Button:hover { border: round $accent; background: transparent; }
+    /* Three rows are left below the account in a low window. */
+    SettingsScreen.-short #settings-updates { border: none; height: 1; padding: 0; min-width: 1; text-style: underline; }
+    #snote, #swaits { height: auto; display: none; margin-bottom: 1; }
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
@@ -260,6 +312,7 @@ class SettingsScreen(ModalScreen[None]):
         # One title: the page's own, in the shell (Amendment 23, item 38).
         with Vertical(id="sboard"):
             yield Static("", id="snote")
+            yield Static(_say("settings_waits_for_task"), id="swaits")
             with Horizontal(id="spanels"):
                 with Panel(_say("settings_account_title"), id="saccount-panel"):
                     yield Static(
@@ -280,6 +333,7 @@ class SettingsScreen(ModalScreen[None]):
                         )
                         cloud.display = False  # only while cloud is not ready
                         yield cloud
+                    yield UpdatesSwitch()
                 with Panel(_say("settings_look_title"), id="slook"):
                     yield SettingRow(id="stheme", classes="srow")
                     yield Button(_say("settings_theme_button"), id="settings-theme")
@@ -292,6 +346,27 @@ class SettingsScreen(ModalScreen[None]):
         self.on_resize()
         self._show_notifications()
         self.run_worker(self._read(None), exclusive=True, group="settings")
+        self.set_interval(0.5, self._show_waits)
+
+    _seen = ModelSetupSettingsSeen()
+
+    def _show_waits(self) -> None:
+        """Say so while a task keeps the header on another environment than the page's."""
+        self.query_one("#swaits").display = waits_for_task(
+            self._seen, cast("OnexApp", self.app).kept_by_task()
+        )
+
+    def follow(self, now: SignInShown) -> None:
+        """Read the page again when another window changed the environment or account
+        it shows (OMN-27629 AC13); a read or switch under way ends first."""
+        if any(
+            w.group == "settings" and w.node is self and not w.is_finished
+            for w in self.workers
+        ):
+            return
+        self._seen, read_again = followed(self._seen, now)
+        if read_again:
+            self.run_worker(self._read(None), exclusive=True, group="settings")
 
     def on_resize(self) -> None:
         """Below 30 rows no blank row around the title (item 40), and the
@@ -308,8 +383,9 @@ class SettingsScreen(ModalScreen[None]):
         self.query_one("#snotify", SettingRow).update(
             _say("settings_notifications", state=state)
         )
-        self.query_one("#settings-notify", Button).label = _say(
-            f"settings_notifications_turn_{STATE_OFF if on else STATE_ON}"
+        set_button_words(
+            self.query_one("#settings-notify", Button),
+            _say(f"settings_notifications_turn_{STATE_OFF if on else STATE_ON}"),
         )
 
     def shown_text(self) -> str:
@@ -319,23 +395,32 @@ class SettingsScreen(ModalScreen[None]):
         return "\n".join(parts)
 
     async def _read(self, environment: str | None) -> None:
+        """Read the account, or switch, and show it. Esc or closing onex can take the
+        page away at any wait (OMN-28699): Textual turns ``display`` off as the
+        removal starts, before the widgets go (``is_mounted`` stays on)."""
+        app = cast("OnexApp", self.app)
         said: list[str] = []
         try:
             view = await asyncio.to_thread(settings_view, environment, said.append)
         except Exception:  # anything uncaught here closes the app with a traceback
             _LOG.debug("settings failed after saying %s", said, exc_info=True)
+            if not self.display:
+                return
             words = "settings_switch_failed"
             if environment is None:
                 self.query_one("#saccount", Static).update("")
+                self._seen = drew(self._seen, None)
+                self._show_waits()
                 words = "settings_read_failed"
-                if cast("OnexApp", self.app).sign_command_failed("settings"):
+                if app.sign_command_failed("settings"):
                     words += "_again"
             self._settings_note(Text(_say(words), style=_style("warning")))
             return
-        cast("OnexApp", self.app).sign_command_worked("settings")
-        await self._show(view, said)
-        if environment is not None:
-            cast("OnexApp", self.app).refresh_status_soon()
+        if self.display:
+            app.sign_command_worked("settings")
+            await self._show(view, said, environment is not None)
+        if environment is not None and app.is_running:
+            app.refresh_status_soon()
 
     def _settings_note(self, text: Text) -> None:
         """A note above the panels, taking no row when there is none (item 38)."""
@@ -343,69 +428,60 @@ class SettingsScreen(ModalScreen[None]):
         note.update(text)
         note.display = bool(text.plain.strip())
 
-    async def _show(self, view: Mapping[str, object], said: list[str]) -> None:
-        account = view.get("account") or _say("header_signed_out")
-        current = str(view.get("environment") or "")
-        label = view.get("environment_label")
-        self.query_one("#saccount", Static).update(
-            _say("settings_email", account=account)
-        )
-        self.query_one("#senvironment", SettingRow).update(
-            _say(
-                "settings_environment",
-                environment=f"{current} ({label})" if label else current,
+    async def _show(
+        self, view: Mapping[str, object], said: list[str], here: bool
+    ) -> None:
+        page = cast("OnexApp", self.app).settings_page.handle(
+            ModelSetupSettingsRead(
+                view=view, said=tuple(said), team_run=team_run(), switched_here=here
             )
         )
-        self.query_one("#sdashboard", SettingRow).update(
-            _say("settings_dashboard", dashboard=view.get("dashboard") or "")
+        self.query_one("#saccount", Static).update(
+            _say("settings_email", account=page.account or _say("header_signed_out"))
         )
-        self.query_one("#slocal", SettingRow).update(_say("settings_local"))
         ready = cloud_ready()
-        self.query_one("#scloud", SettingRow).update(
-            _say("settings_cloud_ready" if ready else "settings_cloud_setup")
-        )
+        for row, words in (
+            (
+                "#senvironment",
+                _say("settings_environment", environment=page.environment_shown),
+            ),
+            (
+                "#sdashboard",
+                _say("settings_dashboard", dashboard=view.get("dashboard") or ""),
+            ),
+            ("#slocal", _say("settings_local")),
+            (
+                "#scloud",
+                _say("settings_cloud_ready" if ready else "settings_cloud_setup"),
+            ),
+            ("#stheme", _say("settings_theme", theme=theme_label(self.app.theme))),
+        ):
+            self.query_one(row, SettingRow).update(words)
         self.query_one("#settings-cloud", Button).display = not ready
+        self._seen = drew(self._seen, page)
+        self._show_waits()
         # Signed out, the button signs in; signed in, it signs out.
-        self._signed_out = not view.get("account")
-        self.query_one("#settings-signout", Button).label = _say(
-            "settings_sign_in" if self._signed_out else "settings_sign_out"
+        self._signed_out = not page.account
+        set_button_words(
+            self.query_one("#settings-signout", Button),
+            _say("settings_sign_in" if self._signed_out else "settings_sign_out"),
         )
-        self.query_one("#stheme", SettingRow).update(
-            _say("settings_theme", theme=theme_label(self.app.theme))
-        )
-        notes = []
-        for line in said:
-            if line.isprintable() and _SIGNED_OUT_LINE.fullmatch(line):
-                notes.append(line)
-            elif line.startswith(_UNCONFIRMED_LINE):
-                _LOG.debug("settings: %s", line)
-                notes.append(_say("settings_sign_out_unconfirmed"))
-        self._settings_note(Text("\n".join(notes)))
+        self._settings_note(Text("\n".join(page.notes)))
         envs = self.query_one("#senvs", Horizontal)
         await envs.remove_children()
-        names = view.get("environments")
-        others = [
-            str(name)
-            for name in (names if isinstance(names, list) else [])
-            if name != current
-        ]
-        # OMN-27629: customers on prod see no switch; the team picks with
-        # onex --dev / --staging, which rules the whole run, so no switch then
-        # either. Someone left on another environment gets the way back.
-        if team_run() or current == "prod":
-            others = []
-        listed = names if isinstance(names, list) else []
-        self.query_one("#senvironment", SettingRow).display = len(listed) > 1
-        if others:
+        if not self.display:
+            return
+        self.query_one("#senvironment", SettingRow).display = page.environment_listed
+        if page.others:
             switch = Static(_say("settings_switch"))
             switch.styles.width = setting_column()  # buttons in the values' column
             await envs.mount(switch)
-            await envs.mount_all(Button(name, id=f"env-{name}") for name in others)
+            await envs.mount_all(Button(name, id=f"env-{name}") for name in page.others)
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:
+        app = cast("OnexApp", self.app)
         button = event.button.id or ""
         if button == "settings-notify":
-            app = cast("OnexApp", self.app)
             wanted = not app.desktop_notifications
             if NotificationStore.save(wanted):
                 app.desktop_notifications = wanted
@@ -413,18 +489,16 @@ class SettingsScreen(ModalScreen[None]):
             else:
                 app.toast(_say("settings_notifications_unsaved"), "error")
         elif button == "settings-theme":
-            await cast("OnexApp", self.app).open_tab("themes")
+            await app.open_tab("themes")
         elif button == "settings-cloud":
             self.app.push_screen(
-                CloudSetupScreen(cast("OnexApp", self.app).runner_for_screens()),
+                CloudSetupScreen(app.runner_for_screens()),
                 self._cloud_set_up,
             )
         elif button == "settings-signout" and getattr(self, "_signed_out", False):
-            app = cast("OnexApp", self.app)
             self.dismiss(None)
             app.push_screen(SignInScreen(again=True, replaces=False))
         elif button == "settings-signout":
-            app = cast("OnexApp", self.app)
             self.dismiss(None)
             await app.sign_out()
         elif button.startswith("env-"):

@@ -44,10 +44,29 @@ class ModelAppendOutcome(BaseModel):
 
     status: Literal["accepted", "duplicate", "refused", "pending", "error"]
     message: str = Field(default="", max_length=2000)
+    # What the append command itself said, handed through unjudged; only a command-backed appender fills them.
+    receipt_status: str | None = None
+    receipt_id: str | None = None
+    reused_request_id: str | None = None
+    receiver_text: str | None = Field(default=None, max_length=2000)
+    captured_text: str = ""
+    ended: Literal["exit", "time_limit", "not_started"] | None = None
 
     @property
     def ok(self) -> bool:
         return self.status in ("accepted", "duplicate")
+
+
+class ModelAppendRun(BaseModel):
+    """What one run of the append command left: how it ended and what it printed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ended: Literal["exit", "time_limit", "not_started"]
+    returncode: int | None = None
+    failure: str = ""
+    stdout: str | bytes | None = None
+    stderr: str | bytes | None = None
 
 
 class ModelLandingRead(BaseModel):
@@ -93,6 +112,7 @@ class ProtocolReadingAppender(Protocol):
 
 __all__ = [
     "ModelAppendOutcome",
+    "ModelAppendRun",
     "ModelLandingRead",
     "ModelLedgerQuery",
     "ModelLedgerRead",

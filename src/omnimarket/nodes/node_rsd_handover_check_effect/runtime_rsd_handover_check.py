@@ -7,7 +7,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import math
-import subprocess
 import sys
 from importlib.resources import files
 from pathlib import Path
@@ -16,11 +15,16 @@ from typing import TYPE_CHECKING
 
 from omnibase_core.runtime.runtime_local import RuntimeLocal
 
+from omnimarket.handlers.declared_setting import declared_setting
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
 from omnimarket.handlers.overlay_store.customer_path_settings import (
     load_store_setting,
+)
+from omnimarket.nodes.node_rsd_handover_check_effect.handlers.handler_rsd_handover_check import (
+    origin_url_of,
+    repository_of,
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
@@ -28,7 +32,7 @@ from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_c
     ModelRsdHandoverCheckPolicy,
     ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
-    ModelRsdRepositoryChecks,
+    ModelRsdJobRecord,
 )
 
 if TYPE_CHECKING:
@@ -70,22 +74,13 @@ def resolve_policy(
             "workers",
             "direct_test_seconds",
             "heavy_test_seconds",
+            "clause_fault_time_limit_s",
+            "clause_faults_per_criterion_max",
         )
         if (value := getattr(overlay, name)) is not None
     }
     repositories = {**policy.repositories, **overlay.repositories}
     return policy.model_copy(update={**update, "repositories": repositories})
-
-
-def repository_of(worktree: Path) -> str:
-    """The repository's name from its origin, so a worktree folder may have any name."""
-    done = subprocess.run(
-        ["git", "-C", str(worktree), "remote", "get-url", "origin"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return done.stdout.strip().rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
 
 
 def build_request(
@@ -94,9 +89,11 @@ def build_request(
     base: str,
     policy: ModelRsdHandoverCheckPolicy | None = None,
     store: ProtocolOverlayStore | None = None,
+    arm: str = "",
 ) -> ModelRsdHandoverCheckRequest:
     """The command's request, with the settings resolved from the store and the contract."""
     settings = resolve_policy(policy or load_policy(), store)
+    names = settings.job_record
     root = Path(worktree).resolve()
     return ModelRsdHandoverCheckRequest(
         ticket=ticket,
@@ -109,14 +106,21 @@ def build_request(
         heavy_test_seconds=settings.heavy_test_seconds,
         ticket_bus_lane=settings.ticket_bus_lane,
         ticket_read_timeout_s=settings.ticket_read_timeout_s,
-        checks=settings.repositories.get(
-            repository_of(root), ModelRsdRepositoryChecks()
+        checks=settings.repositories.get(repository_of(root)),
+        arm=arm,
+        clause_fault_time_limit_s=settings.clause_fault_time_limit_s,
+        clause_faults_per_criterion_max=settings.clause_faults_per_criterion_max,
+        job_record=ModelRsdJobRecord(
+            lane=declared_setting(names.lane_env),
+            host=declared_setting(names.host_env),
         ),
+        origin_url=origin_url_of(root),
     )
 
 
 def _cannot_check(why: str) -> int:
-    sys.stdout.write(f"RSD-HANDOVER CANNOT-CHECK why={' '.join(why.split())}\n")
+    said = " ".join(why.split())
+    sys.stdout.write(f"RSD-HANDOVER CANNOT-CHECK why={said} owed=not-selected\n")
     return _EXIT_CODES[EnumHandoverVerdict.CANNOT_CHECK]
 
 
@@ -139,6 +143,8 @@ async def _run(request: ModelRsdHandoverCheckRequest, timeout_s: int) -> int:
             return _cannot_check(f"the node runtime failed: {runtime.last_error}")
         for note in result.notes:
             sys.stdout.write(f"note: {note}\n")
+        for line in result.clause_report:
+            sys.stdout.write(f"{line}\n")
         if result.tail:
             sys.stdout.write(f"{result.tail}\n")
         sys.stdout.write(f"note: the check took {result.seconds}s\n")
@@ -157,9 +163,20 @@ def main(argv: list[str] | None = None) -> int:
         help="Replaces the time limit. The version 2 steps, a setting, carry it to a lab host, "
         "whose jobs declare no settings store.",
     )
+    parser.add_argument(
+        "--arm",
+        default="",
+        help="The job's arm cell. The clause-fault report is taken for `none` only.",
+    )
+    parser.add_argument(
+        "--pr",
+        default="",
+        help="This change's own pull request, [owner/]repo#n; it wins over the CLAIM's pr= cell.",
+    )
     args = parser.parse_args(argv)
     try:
-        request = build_request(args.ticket, args.worktree, args.base)
+        request = build_request(args.ticket, args.worktree, args.base, arm=args.arm)
+        request = request.model_copy(update={"own_pull_request": args.pr})
         if args.time_limit_s is not None:
             request = ModelRsdHandoverCheckRequest.model_validate(
                 {**request.model_dump(), "time_limit_s": args.time_limit_s}

@@ -211,3 +211,32 @@ def test_a_derived_line_quotes_only_checkbox_criteria(
     lab = _run(tmp_path, home, _issue(1, description=body))
     quoted = [line for line in _brief(lab, 1).splitlines() if line.startswith("> ")]
     assert quoted == [f"> {CRITERION.removeprefix('- [ ] ')}"]
+
+
+def test_fill_line_site_declared_but_absent_at_base_is_derived_instead(
+    tmp_path: Path, home: Path
+) -> None:
+    body = (
+        f"{_site('src/omnimarket/handlers/absent.py')}\n\n"
+        "Fix `src/omnimarket/handlers/named_thing.py` please."
+    )
+    brief = _brief(_run(tmp_path, home, _plain(9011, body)), 9011)
+    assert _site("src/omnimarket/handlers/named_thing.py") in brief
+    assert "fix-site: omnimarket@dev:src/omnimarket/handlers/absent.py" not in [
+        line for line in brief.splitlines() if not line.startswith(">")
+    ]
+
+
+def test_fill_line_site_parked_when_only_the_declared_path_is_absent_at_base(
+    tmp_path: Path, home: Path
+) -> None:
+    lab = _run(tmp_path, home, _plain(9012, _site("src/omnimarket/handlers/absent.py")))
+    assert not lab.queue.document("q-sprint-omn-9012")
+    assert lab.kept()["floor"]["skipped"]["needs-site"] == 1
+
+
+def test_fill_line_site_declared_at_a_base_not_read_is_kept(
+    tmp_path: Path, home: Path
+) -> None:
+    declared = "fix-site: omnimarket@main:src/omnimarket/handlers/absent.py"
+    assert declared in _brief(_run(tmp_path, home, _plain(9013, declared)), 9013)

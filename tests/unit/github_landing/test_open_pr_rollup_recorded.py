@@ -92,3 +92,11 @@ def test_rollup_query_asks_for_the_checks_inside_nodes() -> None:
     assert asked is not None
     assert "... on CheckRun" in asked[1]
     assert "... on StatusContext" in asked[1]
+
+
+def test_rollup_query_asks_for_a_page_github_can_answer() -> None:
+    """A page of 100 open pull requests, with their checks, ends in HTTP 504 on a busy repository."""
+    asked = re.search(r"pullRequests\([^)]*?first: (\d+)", PR_GRAPHQL_QUERY)
+
+    assert asked is not None
+    assert int(asked[1]) <= 25

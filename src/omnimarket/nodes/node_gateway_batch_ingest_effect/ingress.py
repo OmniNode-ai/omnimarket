@@ -35,6 +35,11 @@ class InflightGate:
         self.requests = 0
         self.reserved_bytes = 0
 
+    def resize(self, max_requests: int, max_bytes: int) -> None:
+        """Take new bounds; what is in flight keeps its reservation and counts against them."""
+        self._max_requests = max_requests
+        self._max_bytes = max_bytes
+
     def try_reserve(self, size: int) -> bool:
         if (
             self.requests + 1 > self._max_requests

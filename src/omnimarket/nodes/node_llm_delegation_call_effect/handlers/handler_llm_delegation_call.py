@@ -131,6 +131,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     anthropic_messages,
     transport,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.claude_credit_guard import (
+    ClaudeCreditGuard,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.credential_failover import (
     run_across_credentials,
 )
@@ -160,6 +163,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegatio
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.provider_usage_cost import (
     provider_reported_cost,
+)
+from omnimarket.nodes.node_sent_key_removal_compute.container.container_sent_key_removal import (
+    SENT_KEY_REMOVAL,
 )
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
@@ -404,10 +410,13 @@ def _sha256(text: str) -> str:
 
 
 def _extract_usage(response_json: dict[str, Any]) -> tuple[int, int]:
-    usage = response_json.get("usage") or {}
-    tokens_in = int(usage.get("prompt_tokens") or 0)
-    tokens_out = int(usage.get("completion_tokens") or 0)
-    return tokens_in, tokens_out
+    usage = response_json.get("usage")
+    if not isinstance(usage, dict):
+        return 0, 0
+    return (
+        anthropic_messages.token_count(usage.get("prompt_tokens")) or 0,
+        anthropic_messages.token_count(usage.get("completion_tokens")) or 0,
+    )
 
 
 def _token_usage_source(
@@ -415,14 +424,14 @@ def _token_usage_source(
 ) -> EnumUsageSource:
     """Provider counts are measured independently of whether a price is known."""
     usage = response_json.get("usage")
-    fields = (
-        ("input_tokens", "output_tokens")
-        if native
-        else ("prompt_tokens", "completion_tokens")
-    )
-    if isinstance(usage, dict) and all(usage.get(key) is not None for key in fields):
-        return EnumUsageSource.MEASURED
-    return EnumUsageSource.UNKNOWN
+    if native:
+        measured = anthropic_messages.counts_are_measured(usage)
+    else:
+        measured = isinstance(usage, dict) and all(
+            anthropic_messages.token_count(usage.get(key)) is not None
+            for key in ("prompt_tokens", "completion_tokens")
+        )
+    return EnumUsageSource.MEASURED if measured else EnumUsageSource.UNKNOWN
 
 
 _provider_reported_cost = provider_reported_cost
@@ -682,11 +691,16 @@ class HandlerLlmDelegationCall:
     HTTP call and emits exactly one terminal event.
     """
 
+    def __init__(self, *, credit_guard: ClaudeCreditGuard | None = None) -> None:
+        # OMN-27099: every call on the operator's own Claude keys passes this guard.
+        self._credit_guard = credit_guard or ClaudeCreditGuard()
+
     def _observe_quota(
         self,
         request: ModelLlmDelegationCallRequest,
         endpoint_url: str,
         *,
+        sent_keys: tuple[str, ...],
         succeeded: bool,
         latency_ms: int,
         error_message: str = "",
@@ -701,6 +715,10 @@ class HandlerLlmDelegationCall:
         process, and the dispatch port in the parent is what delivers it and
         what must see it before its next routing decision. Never raises:
         observation enriches a call that has already happened.
+
+        OMN-28736: a server can repeat the key in any field. ``sent_keys`` has no
+        default, so no call can forget it, and the keys are cut out here, before the
+        record, the verdict and the log are made.
         """
         verdict: ModelQuotaVerdict | None = None
         observation: ModelProviderQuotaObserved | None = None
@@ -726,13 +744,13 @@ class HandlerLlmDelegationCall:
                     endpoint_url=endpoint_url,
                     api_key_ref=request.secret_ref,
                     model_name=request.model_id,
-                    error_message=error_message,
+                    error_message=SENT_KEY_REMOVAL.cut(error_message, sent_keys),
                     observed_at=now,
                     latency_ms=latency_ms,
                     source=EnumProviderQuotaSource.INPROCESS_EFFECT,
                     correlation_id=correlation,
                     http_status=http_status,
-                    body=body,
+                    body=SENT_KEY_REMOVAL.cut(body, sent_keys),
                     headers=headers,
                 )
         except Exception as exc:
@@ -894,8 +912,11 @@ class HandlerLlmDelegationCall:
         """
         if request.credential_refs:
             # OMN-27099: ordered keys for one backend, tried inside this request.
+            ordered = self._credit_guard.on_declared_accounts(request)
+            if isinstance(ordered, ModelLlmDelegationCallResult):
+                return ordered
             return run_across_credentials(
-                request,
+                ordered,
                 lambda slot_request: self._execute_call_attempts(
                     slot_request, endpoint_url, event_publisher
                 ),
@@ -1131,16 +1152,46 @@ class HandlerLlmDelegationCall:
         endpoint_url: str,
         event_publisher: Any,
     ) -> ModelLlmDelegationCallResult:
-        """Make one provider call and report it to the bound observer when it ends.
+        """One provider call, behind the spend limit of the operator's Claude keys (OMN-27099).
+
+        The guard looks at the answer before anything states its cost, so the counter,
+        the completed event, the cost record and the result all carry the same one.
+        """
+        attempts: list[int] = []
+
+        def post() -> ModelLlmDelegationCallResult:
+            attempts.append(next_attempt())
+            return self._post_one_call(
+                request, endpoint_url, event_publisher, attempt=attempts[-1]
+            )
+
+        result = self._credit_guard.run(request, post)
+        for attempt in attempts:  # none when the guard refused the call
+            self._report_finished(
+                request, endpoint_url, event_publisher, result, attempt
+            )
+        return result
+
+    def _report_finished(
+        self,
+        request: ModelLlmDelegationCallRequest,
+        endpoint_url: str,
+        event_publisher: Any,
+        result: ModelLlmDelegationCallResult,
+        attempt: int,
+    ) -> None:
+        """Publish an answered call and report the attempt to the bound observer.
 
         OMN-20910: the same ``finished`` observation is the cost record's
         source, so the attempt is recorded here, as it ends, whatever becomes of
         the invocation after it.
         """
-        attempt = next_attempt()
-        result = self._post_one_call(
-            request, endpoint_url, event_publisher, attempt=attempt
-        )
+        if result.success:
+            self._publish(
+                TOPIC_DELEGATION_CALL_COMPLETED,
+                self._build_completed_event(request, result),
+                event_publisher,
+            )
         observation = ModelLlmDelegationCallObservation(
             phase="finished",
             model_id=request.model_id,
@@ -1169,7 +1220,6 @@ class HandlerLlmDelegationCall:
         )
         _report_call(observation)
         record_finished_attempt(request, endpoint_url, observation, event_publisher)
-        return result
 
     def _post_one_call(
         self,
@@ -1398,6 +1448,7 @@ class HandlerLlmDelegationCall:
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=(),
                 succeeded=False,
                 latency_ms=int(request.timeout_seconds * 1000),
                 error_message="request timed out",
@@ -1447,7 +1498,9 @@ class HandlerLlmDelegationCall:
             # unit tests that pass a bare MagicMock() as the response.
             response_text = status_text
             detail = response_text.strip() if isinstance(response_text, str) else ""
-            error_message = str(exc)
+            # OMN-28736: the words of the status and a redirect's address are the
+            # server's too.
+            error_message = SENT_KEY_REMOVAL.cut(str(exc), sent_keys)
             if detail:
                 error_message = f"{error_message} | provider response: {detail[:2000]}"
             # OMN-16891: a 429 is not one failure class. Classify it against the
@@ -1479,6 +1532,7 @@ class HandlerLlmDelegationCall:
             observation, verdict = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=sent_keys,
                 succeeded=False,
                 latency_ms=0,
                 error_message=error_message,
@@ -1560,10 +1614,14 @@ class HandlerLlmDelegationCall:
             # reset it (ReadError). A rung killed mid-call lands here. Timeouts
             # are typed above (TimeoutException is a TransportError), so this
             # is the endpoint-gone case: retryable, same class as an outage.
-            error_message = str(exc) or type(exc).__name__
+            sent_keys = secrets_from_headers(outbound_headers)
+            error_message = (
+                SENT_KEY_REMOVAL.cut(str(exc), sent_keys) or type(exc).__name__
+            )
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=sent_keys,
                 succeeded=False,
                 latency_ms=0,
                 error_message=error_message,
@@ -1587,17 +1645,20 @@ class HandlerLlmDelegationCall:
                 detail_text=str(exc),
             )
         except Exception as exc:
+            sent_keys = secrets_from_headers(outbound_headers)
+            error_message = SENT_KEY_REMOVAL.cut(str(exc), sent_keys)
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=sent_keys,
                 succeeded=False,
                 latency_ms=0,
-                error_message=str(exc),
+                error_message=error_message,
             )
             return self._failure_result(
                 request,
                 EnumDelegationFailureClass.UNKNOWN,
-                str(exc),
+                error_message,
                 quota_observation=observation,
                 secret_source=secret_source,
             )
@@ -1609,17 +1670,21 @@ class HandlerLlmDelegationCall:
         # local path too, where INVALID_JSON below is deliberately terminal.
         # Read before the empty-choices branch so the two facts cannot be
         # conflated (live: correlation c1838c39, 2026-09-12T19:11:59Z).
+        # OMN-28736: a server can repeat the key, whatever form it has.
+        sent_keys = secrets_from_headers(outbound_headers)
         provider_error = provider_error_from_body(response_json)
         if provider_error is not None:
+            error_text = provider_error.as_error_message(sent_keys)
             # OMN-20154: an aggregator's in-body refusal is a provider call
             # like any other; a rate-limit class inside a 200 is classified
             # as the 429 it is.
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=sent_keys,
                 succeeded=False,
                 latency_ms=latency_ms,
-                error_message=provider_error.as_error_message(),
+                error_message=error_text,
                 http_status=(
                     429
                     if provider_error.failure_class
@@ -1631,7 +1696,7 @@ class HandlerLlmDelegationCall:
             return self._failure_result(
                 request,
                 provider_error.failure_class,
-                provider_error.as_error_message(),
+                error_text,
                 quota_observation=observation,
                 secret_source=secret_source,
             )
@@ -1644,7 +1709,6 @@ class HandlerLlmDelegationCall:
                 latency_ms=latency_ms,
                 secret_source=secret_source,
                 model_entry=model_entry,
-                event_publisher=event_publisher,
             )
             return native_result.model_copy(
                 update={"inference_posts": inference_posts[0]}
@@ -1755,14 +1819,14 @@ class HandlerLlmDelegationCall:
         )
 
         observation, _ = self._observe_quota(
-            request, endpoint_url, succeeded=True, latency_ms=latency_ms
+            request,
+            endpoint_url,
+            sent_keys=(),
+            succeeded=True,
+            latency_ms=latency_ms,
         )
         result = result.model_copy(update={"quota_observation": observation})
-        self._publish(
-            TOPIC_DELEGATION_CALL_COMPLETED,
-            self._build_completed_event(request, result),
-            event_publisher,
-        )
+        result.record_charge_evidence(anthropic_messages.charge_evidence(response_json))
 
         return result
 
@@ -1774,7 +1838,6 @@ class HandlerLlmDelegationCall:
         *,
         latency_ms: int,
         secret_source: EnumSecretSource | None,
-        event_publisher: Any,
         model_entry: ModelCatalogEntry | None = None,
     ) -> ModelLlmDelegationCallResult:
         """Turn one native Messages reply into the typed result (OMN-20910).
@@ -1853,14 +1916,14 @@ class HandlerLlmDelegationCall:
             http_status=200,
         )
         observation, _ = self._observe_quota(
-            request, endpoint_url, succeeded=True, latency_ms=latency_ms
+            request,
+            endpoint_url,
+            sent_keys=(),
+            succeeded=True,
+            latency_ms=latency_ms,
         )
         result = result.model_copy(update={"quota_observation": observation})
-        self._publish(
-            TOPIC_DELEGATION_CALL_COMPLETED,
-            self._build_completed_event(request, result),
-            event_publisher,
-        )
+        result.record_charge_evidence(anthropic_messages.charge_evidence(response_json))
         return result
 
     def _build_completed_event(

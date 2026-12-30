@@ -3,8 +3,6 @@
 """``onex lab-work``: serve lab work units on a pool host, list the pool's
 capacity, and place and send one unit over the bus (OMN-20105).
 
-    onex lab-work serve --host-name h202 --kafka-bootstrap <broker>
-    onex lab-work hosts --kafka-bootstrap <broker>
     onex lab-work run --repo OmniNode-ai/omnimarket --sha <pushed sha> \
         --lane <lane> --kafka-bootstrap <broker> -- uv run pytest tests/unit -q
 
@@ -24,7 +22,7 @@ import logging
 import os
 import signal
 import sys
-import uuid
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -40,15 +38,20 @@ from omnimarket.lab_work.bus import (
     LabWorkCaller,
     LabWorkHost,
 )
-from omnimarket.nodes.node_lab_placement_compute.handlers import newest_per_host
+from omnimarket.models.model_lab_unit_wait_setting import ModelLabUnitPlaceRequest
+from omnimarket.nodes.node_lab_placement_compute import handlers as rules
 from omnimarket.nodes.node_lab_placement_compute.runtime_lab_judge import judge_command
 from omnimarket.nodes.node_lab_work_unit_effect import (
     DEFAULT_ALLOWED_EXECUTABLES,
     DEFAULT_ALLOWED_OWNERS,
-    EnumLabWorkUnitStatus,
     HandlerHostCapacityAdvertiseEffect,
     HandlerLabWorkUnitEffect,
     ModelLabWorkUnitRequest,
+)
+from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_unit_wait_effect import (
+    HandlerLabUnitWaitEffect,
+    report_receipt,
+    unsent_exit,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models import WorkKind
 
@@ -80,6 +83,15 @@ _bus_options = [
     click.option("--kafka-bootstrap", default=None, help="The broker, named directly."),
 ]
 
+_avoid_host_option = click.option(
+    "--avoid-host",
+    "avoid_hosts",
+    multiple=True,
+    envvar="ONEX_LAB_AVOID_HOSTS",
+    callback=lambda _c, _p, v: {n.strip() for x in v for n in x.split(",")} - {""},
+    help="Leave this pool host alone (repeatable; env: comma separated).",
+)
+
 
 def _with_bus_options(func: click.decorators.FC) -> click.decorators.FC:
     for option in reversed(_bus_options):
@@ -110,11 +122,10 @@ async def serve_until_stopped(
     return 0
 
 
-@click.group("lab-work")
-@click.pass_context
-def lab_work_group(ctx: click.Context) -> None:
-    """Place heavy work on the pool host with the most free capacity, over the bus."""
-    ctx.ensure_object(dict)
+lab_work_group = click.Group(
+    "lab-work",
+    help="Place heavy work on the pool host with the most free capacity, over the bus.",
+)
 
 
 @lab_work_group.command("serve")
@@ -169,13 +180,6 @@ def serve_command(
     )
     from omnimarket.nodes.node_lab_work_unit_effect import protocols
 
-    work = HandlerLabWorkUnitEffect(
-        host_name,
-        protocols.LocalShellLabWorkExecutor(work_root),
-        allowed_owners=frozenset(allowed_owners),
-        allowed_executables=frozenset(allowed_executables),
-    )
-
     async def main() -> None:
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
@@ -190,7 +194,13 @@ def serve_command(
         ) as opened:
             host = LabWorkHost(
                 opened,
-                work,
+                HandlerLabWorkUnitEffect.serving(
+                    opened,
+                    host_name,
+                    work_root,
+                    allowed_owners=allowed_owners,
+                    allowed_executables=allowed_executables,
+                ),
                 HandlerHostCapacityAdvertiseEffect(),
                 max_units=max_units,
                 rank_penalty=rank_penalty,
@@ -215,6 +225,7 @@ def serve_command(
     "--window", type=float, default=0.0, help="Seconds to listen (default 2 cadences)."
 )
 @click.option("--json", "as_json", is_flag=True)
+@_avoid_host_option
 def hosts_command(
     omnibase_path: Path | None,
     bus: BusKind,
@@ -222,6 +233,7 @@ def hosts_command(
     kafka_bootstrap: str | None,
     window: float,
     as_json: bool,
+    avoid_hosts: set[str],
 ) -> None:
     """Print the newest capacity advertisement of every serving pool host."""
 
@@ -240,21 +252,21 @@ def hosts_command(
                 )
             finally:
                 await caller.stop()
-        newest = newest_per_host(ads)
+        heard = rules.newest_per_host(ads)
+        newest = [ad for ad in heard if ad.host_name not in avoid_hosts]
+        for ad in heard:
+            if ad.host_name in avoid_hosts:
+                click.echo(f"{ad.host_name}: left alone by the caller", err=True)
         if as_json:
             click.echo(
                 json.dumps([ad.model_dump(mode="json") for ad in newest], indent=2)
             )
-            return
-        if not newest:
+        elif not heard:
             click.echo("no pool host advertised in the window", err=True)
-        for ad in newest:
-            click.echo(
-                f"{ad.host_name}: load/core={ad.load_per_core:.2f} (load1={ad.load1:.1f}"
-                f"+{ad.running_units} running on {ad.cores} cores) "
-                f"free={ad.mem_available_bytes / 1024**3:.1f}GB tools={','.join(ad.tools)} "
-                f"at {ad.advertised_at:%H:%M:%SZ}"
-            )
+        for ad in [] if as_json else newest:
+            click.echo(ad.describe())
+        if heard and not newest:
+            sys.exit(EXIT_NO_HOST)
 
     try:
         asyncio.run(main())
@@ -275,8 +287,9 @@ def hosts_command(
 )
 @click.option("--timeout", "timeout_seconds", type=int, default=1800, show_default=True)
 @click.option("--need", "need_tools", multiple=True, help="A tool the host must have.")
+@_avoid_host_option
 @click.option(
-    "--host", "only_host", default=None, help="Only this pool host (bar still applies)."
+    "--host", "only_host", default=None, help="Preferred pool host (bar still applies)."
 )
 @click.option("--read-only", is_flag=True, help="The unit writes nothing on the host.")
 @click.option("--max-load-per-core", type=float)
@@ -286,6 +299,7 @@ def hosts_command(
     "--window", type=float, default=0.0, help="Seconds to listen for advertisements."
 )
 @click.option("--dry-run", is_flag=True, help="Print the placement and send nothing.")
+@click.option("--wait-seconds", type=int, help="Wait up to this long for a full lab.")
 @click.argument("argv", nargs=-1, type=click.UNPROCESSED, required=True)
 def run_command(
     omnibase_path: Path | None,
@@ -299,12 +313,14 @@ def run_command(
     timeout_seconds: int,
     need_tools: tuple[str, ...],
     only_host: str | None,
+    avoid_hosts: set[str],
     read_only: bool,
     max_load_per_core: float | None,
     gib: float | None,
     need_test_env: bool,
     window: float,
     dry_run: bool,
+    wait_seconds: int | None,
     argv: tuple[str, ...],
 ) -> None:
     """Place one heavy command on the pool host with the most free capacity,
@@ -315,6 +331,8 @@ def run_command(
     if "/" not in repo:
         raise click.UsageError("--repo must be owner/name")
 
+    err = partial(click.echo, err=True)
+
     async def main() -> int:
         async with open_lab_run_bus(
             bus=bus,
@@ -322,61 +340,52 @@ def run_command(
             kafka_bootstrap=kafka_bootstrap,
             omni_home=omnibase_path,
         ) as opened:
-            caller = LabWorkCaller(opened)
+            waiter = HandlerLabUnitWaitEffect()
+            caller = LabWorkCaller(waiter.listen(opened))
             await caller.start()
             try:
                 await caller.collect(window or 2 * caller.topics.cadence_seconds + 2)
-                placement = caller.place(
+                place = partial(
+                    caller.place,
                     max_load_per_core=max_load_per_core,
                     min_free_bytes=None if gib is None else int(gib * 1024**3),
                     test_environment_repo=repo if need_test_env else "",
                     need_tools=need_tools,
                     only_host=only_host,
+                    avoid_hosts=tuple(sorted(avoid_hosts)),
                     read_only=read_only,
                     repo=repo,
                     kind=kind,
                 )
-                click.echo(placement.describe(), err=True)
-                if not placement.placed:
-                    click.echo(
-                        "lab-work: no pool host can take this unit; not running it anywhere",
-                        err=True,
+                waiter.serving(
+                    caller,
+                    rules.HandlerNodeLabUnitWait().handle,
+                    err,
+                    place,
+                    unit=partial(
+                        ModelLabWorkUnitRequest,
+                        repo=repo,
+                        commit_sha=sha,
+                        argv=words,
+                        kind=cast(WorkKind, kind),
+                        timeout_seconds=timeout_seconds,
+                        lane=lane,
+                        need_tools=list(need_tools),
+                    ),
+                    token=rules.HandlerNodeLabStartNowToken().handle,
+                    again=rules.HandlerNodeLabUnitAskAgain().handle,
+                )
+                asked = {"wait_asked": wait_seconds, "dry_run": dry_run}
+                outcome = await waiter.handle(
+                    ModelLabUnitPlaceRequest(need_tools=need_tools, **asked)
+                )
+                if outcome.receipt is None:
+                    return unsent_exit(
+                        outcome, err, EXIT_NO_HOST, EXIT_NO_ADVERTISEMENT
                     )
-                    if placement.refusal and placement.refusal.hosts_unjudged:
-                        return EXIT_NO_ADVERTISEMENT
-                    return EXIT_NO_HOST
-                if dry_run:
-                    return 0
-                request = ModelLabWorkUnitRequest(
-                    work_unit_id=f"lw-{uuid.uuid4().hex[:16]}",
-                    target_host=placement.host_name,
-                    repo=repo,
-                    commit_sha=sha,
-                    argv=words,
-                    kind=cast(WorkKind, kind),
-                    timeout_seconds=timeout_seconds,
-                    lane=lane,
-                    need_tools=list(need_tools),
-                )
-                click.echo(
-                    f"lab-work: sent {request.work_unit_id} to {request.target_host}",
-                    err=True,
-                )
-                receipt = await caller.dispatch(request)
             finally:
                 await caller.stop()
-        if receipt.output_tail:
-            click.echo(receipt.output_tail)
-        click.echo(
-            json.dumps(receipt.model_dump(mode="json", exclude={"output_tail"})),
-            err=True,
-        )
-        if (
-            receipt.status is EnumLabWorkUnitStatus.COMPLETED
-            and receipt.exit_code is not None
-        ):
-            return receipt.exit_code
-        return EXIT_NOT_RUN
+        return report_receipt(outcome.receipt, click.echo, err, EXIT_NOT_RUN)
 
     try:
         code = asyncio.run(main())
@@ -391,16 +400,3 @@ lab_work_group.add_command(judge_command)
 # ``python -m omnimarket.lab_work.cli``: the same group without the onex CLI.
 if __name__ == "__main__":
     lab_work_group()
-
-
-__all__ = [
-    "EXIT_NOT_RUN",
-    "EXIT_NO_ADVERTISEMENT",
-    "EXIT_NO_HOST",
-    "EXIT_STUCK_WORKER",
-    "hosts_command",
-    "lab_work_group",
-    "run_command",
-    "serve_command",
-    "serve_until_stopped",
-]

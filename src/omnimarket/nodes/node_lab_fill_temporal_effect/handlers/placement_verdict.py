@@ -11,6 +11,7 @@ with the runner's own words, so a line is never dropped without its reason.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -65,6 +66,65 @@ _RESEND = re.compile(
 _RETIRED_HEAD = re.compile(
     r"([\w.-]+#\d+) is at head [0-9a-f]+ where its newest TERMINAL .{0,80}outcome=blocked"
 )
+
+
+#: A line not sent because its ticket's newest TERMINAL is blocked, and one kept back because that could not be read.
+RESEND_REFUSED = "refused-resend"
+RESEND_HELD = "held-resend-unread"
+BLOCKER_CHARS = 200
+# The line's own words that it answers a lane's block, or is another task than the one that lane was blocked on.
+_ANSWERS_BLOCK = re.compile(
+    r"(?<![\w-])(?:addresses-block|different-task-from)=([\w.-]+(?:,[\w.-]+)*)"
+)
+
+
+class ModelResendRuling(BaseModel):
+    """Why queue-place does not send a line: the outcome its pass output names, and the reason."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    outcome: Literal["refused-resend", "held-resend-unread"]
+    reason: str
+
+
+def _repo_name(cell: str) -> str:
+    """``OmniNode-ai/omnimarket``, ``omnimarket#12`` and ``omnimarket`` all name ``omnimarket``."""
+    return cell.strip().partition("#")[0].rpartition("/")[2].lower()
+
+
+def judge_resend(
+    brief: str,
+    ticket: str,
+    repo: str,
+    host: str,
+    pool_host: str,
+    terminal: Mapping[str, str],
+) -> ModelResendRuling | None:
+    """Refuses a line whose ticket's newest TERMINAL (its ledger cells) is blocked for the line's repository and host.
+
+    A TERMINAL that names no repository or no host is not shown to be about another one, so it counts; so does any host
+    beside the pool, which may place the line anywhere. A line naming that lane in ``addresses-block`` or
+    ``different-task-from`` is sent.
+    """
+    if terminal.get("outcome", "").lower() != "blocked":
+        return None
+    lane = terminal.get("lane", "")
+    named = {n.rstrip(".") for m in _ANSWERS_BLOCK.findall(brief) for n in m.split(",")}
+    if lane in named:
+        return None
+    blocked_repo = _repo_name(terminal.get("repo") or terminal.get("pr", ""))
+    if blocked_repo and blocked_repo != _repo_name(repo):
+        return None
+    blocked_host = terminal.get("host", "")
+    if blocked_host and host != pool_host and blocked_host not in (host, pool_host):
+        return None
+    blocker = " ".join(terminal.get("blocker", "").replace("|", "/").split())
+    return ModelResendRuling(
+        outcome="refused-resend",
+        reason=f"REFUSED-RESEND {ticket}: newest TERMINAL of {lane} is blocked"
+        + (f": {blocker[:BLOCKER_CHARS]}" if blocker else "")
+        + f"; answer it with addresses-block={lane}, or name different-task-from={lane}",
+    )
 
 
 class ModelPlacementVerdict(BaseModel):
@@ -248,4 +308,14 @@ def judge(
     return verdict("refuse", reason)
 
 
-__all__ = ["NO_HOST", "ModelPlacementVerdict", "judge", "refusal_text", "repaired"]
+__all__ = [
+    "NO_HOST",
+    "RESEND_HELD",
+    "RESEND_REFUSED",
+    "ModelPlacementVerdict",
+    "ModelResendRuling",
+    "judge",
+    "judge_resend",
+    "refusal_text",
+    "repaired",
+]

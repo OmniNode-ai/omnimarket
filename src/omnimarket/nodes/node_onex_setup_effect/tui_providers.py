@@ -41,6 +41,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits 
 )
 from omnimarket.nodes.node_onex_setup_effect.tui_app import OnexApp
 from omnimarket.nodes.node_onex_setup_effect.tui_base import (
+    _KEYS,
     _SERVERS,
     _SETUP_HANDLER,
     _STACK_WIDTH,
@@ -898,6 +899,10 @@ class ProvidersScreen(_TabbedScreen[None]):
             self._ask_key(provider, change=False)
 
     def _ask_key(self, provider: str, *, change: bool) -> None:
+        # The window sends a typed key before Save: refused here (OMN-26688 AC7).
+        if words := _lazy(_KEYS).outside_provider_words(provider):
+            self._note(words, "warning")
+            return
         window = KeyScreen(
             provider, change=change, runner=self._runner, list_models=self._list_models
         )
@@ -907,17 +912,14 @@ class ProvidersScreen(_TabbedScreen[None]):
                 self.query_one("#providers").focus()
             elif change:
                 self._store_key(provider, value)
-            elif _hosted(provider):
+            else:
                 # Kept in memory, not stored: onex stores a key with the
                 # models it is for, and those are ticked on the Model tab.
-                self._open_models(
-                    provider, key=SecretStr(value), tested=window.tested_catalog
-                )
-            else:
+                hosted = _hosted(provider)
                 self._open_models(
                     provider,
-                    url=value,
-                    key=window.entered_key,
+                    url=None if hosted else value,
+                    key=SecretStr(value) if hosted else window.entered_key,
                     tested=window.tested_catalog,
                 )
 
@@ -946,12 +948,16 @@ class ProvidersScreen(_TabbedScreen[None]):
         provider = self.current()
         if self._busy or not provider:
             return
-        if provider in self._set_up() and _hosted(provider):
+        yours = self._is_yours(provider)
+        if yours and _hosted(provider):
             self._ask_key(provider, change=True)
-        elif provider in self._set_up():
-            self._note(_say("key_none_needed", provider=_label(provider)))
-        else:
-            self._note(_say("key_not_yours", provider=_label(provider)))
+            return
+        self._note(
+            _say(
+                "key_none_needed" if yours else "key_not_yours",
+                provider=_label(provider),
+            )
+        )
 
     def _is_yours(self, provider: str | None) -> bool:
         return provider in self._set_up()

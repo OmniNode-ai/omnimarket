@@ -44,6 +44,18 @@ handler_routing:
         module: omnimarket.nodes.node_projection_runtime_error_fingerprints.handlers.handler_runtime_error_fingerprint_runner
       handler_module: omnimarket.nodes.node_projection_runtime_error_fingerprints.handlers.handler_runtime_error_fingerprint_runner
 
+descriptor:
+  node_archetype: reducer
+  purity: effectful
+  idempotent: true
+  timeout_ms: 30000
+
+config:
+  # OMN-28338: the applied records kept per fingerprint and topic partition, so a
+  # record read again adds nothing. Older ones are folded into a floor. Each
+  # entry is about 50 bytes, so the row stays near 15 KB per partition.
+  applied_place_window: 256
+
 terminal_event: onex.evt.omnimarket.projection-runtime-error-fingerprints-applied.v1
 
 golden_path:
@@ -51,7 +63,7 @@ golden_path:
   - "RuntimeLogEventBridge templatizes it and publishes onex.evt.omnibase-infra.runtime-error.v1"
   - "This reducer derives the error category from exception class, then logger prefix, then message keyword"
   - "It re-derives the fingerprint over the DERIVED category, so identity and ranking agree"
-  - "It upserts omninode_internal.runtime_error_fingerprints, accumulating occurrence_count once per event_id"
+  - "It upserts omninode_internal.runtime_error_fingerprints, accumulating occurrence_count once per topic place"
   - "Each written row is published as a snapshot delta keyed on fingerprint to onex.snapshot.projection.runtime-error-fingerprints.v1" # onex-topic-allow: projection snapshot topics use the onex.snapshot.* prefix by convention, not onex.{cmd|evt|dlq}.*
   - "Emit projection-applied event to onex.evt.omnimarket.projection-runtime-error-fingerprints-applied.v1"
 
@@ -118,7 +130,8 @@ db_io:
   # The fingerprint IS the row dedupe key: the whole point of the surface is
   # that a flood of identical traces is one row. The producer event_id is the
   # delivery idempotency key: a broker redelivery of the same event must not
-  # add occurrence_count_local twice. last_seen_at is the ordering tie-breaker
+  # add occurrence_count_local twice. A record re-read from its topic place after
+  # other records of the fingerprint is refused by applied_places (OMN-28338). last_seen_at is the ordering tie-breaker
   # and is producer-assigned EVENT time — never an ingest clock, which would
   # let a redelivered older occurrence overwrite the newest correlation_id and
   # hand the trace widget a dead id.

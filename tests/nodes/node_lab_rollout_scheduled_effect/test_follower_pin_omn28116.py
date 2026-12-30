@@ -72,6 +72,16 @@ class Runner:
     ) -> ModelCommandResult:
         exe = argv[0]
         out = ""
+        if exe == "curl" and "/manifests/" in argv[-1]:
+            # The same layers under every tag: a build that brings no new schema steps (OMN-27589).
+            body = {
+                "config": {"digest": "sha256:c"},
+                "layers": [{"digest": "sha256:l"}],
+            }
+            return ModelCommandResult(returncode=0, stdout=json.dumps(body))
+        if exe == "curl" and "/blobs/" in argv[-1]:
+            return ModelCommandResult(returncode=0, stdout='{"config": {}}')
+
         if exe == "curl":
             repository = argv[-1].split("/v2/", 1)[1].removesuffix("/tags/list")
             tags = (

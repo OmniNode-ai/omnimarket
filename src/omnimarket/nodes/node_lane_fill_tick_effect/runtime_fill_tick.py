@@ -27,6 +27,7 @@ import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
 
@@ -41,7 +42,11 @@ from omnimarket.models.lane_settlement import (
     ModelLaneHost,
     ModelLaneHosts,
 )
+from omnimarket.models.model_host_capacity_advertisement import (
+    ModelHostCapacityAdvertisement,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    END_MARK,
     HandlerFloorFillWorkQueue,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
@@ -50,9 +55,6 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
 from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver_route import (
     HandlerLabAlarmDeliverRoute,
 )
-from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
-    reader_from_config,
-)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     AlreadyMet,
     ModelLaneQueueBounds,
@@ -60,7 +62,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueuePlan,
     ModelLaneQueueSettings,
     launch_tick,
-    plan_tick,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    pass_umbrella_tickets,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
     LaneQueueInputError,
@@ -71,14 +75,20 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill impo
     lane_rows,
     load_queue_config,
     placement_settings,
+    plan_lines,
     runner_placer,
-    running_tickets,
     store_secrets,
     with_store_limits,
 )
 from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_placement import (
     HostTableError,
     load_host_table,
+)
+from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_pool_place import (
+    HandlerLabPoolPlace,
+)
+from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_fill_lane_plan import (
+    HandlerFillLanePlan,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_floor_backfill import (
     HandlerFloorBackfill,
@@ -98,10 +108,10 @@ from omnimarket.nodes.node_lane_fill_tick_effect.handlers.handler_waiting_report
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_floor_backfill import (
     ModelFloorBackfillRequest,
+    ModelFloorBackfillResult,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.models.model_lane_fill_tick import (
     EnumLaneFillRefusal,
-    ModelLaneFillRefusal,
     ModelLaneFillTickRequest,
     ModelLaneFillTickResult,
     ModelPassBudget,
@@ -111,7 +121,6 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
     Placer,
     ProtocolFloorKeeper,
     ProtocolLaneLauncher,
-    ProtocolLanePlanner,
     ProtocolLaneRowsReader,
     ProtocolLaneSettler,
     ProtocolPlacerFactory,
@@ -119,12 +128,15 @@ from omnimarket.nodes.node_lane_fill_tick_effect.protocols.protocol_lane_fill_ti
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_backfill import (
     Deliver,
     floor_keeper,
+    log_step,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_history import (
     JobHistoryReader,
     ledger_history_reader,
 )
 from omnimarket.nodes.node_lane_fill_tick_effect.runtime_floor_process import (
+    STEP_FILE,
+    FloorStepClock,
     floor_process_settings,
     isolated_floor_keeper,
 )
@@ -181,17 +193,11 @@ def exit_code(result: ModelLaneFillTickResult) -> int:
 
 
 def _refusal_result(
-    min_lanes: int, kind: EnumLaneFillRefusal, detail: str
+    min_lanes: int, kind: EnumLaneFillRefusal, detail: str, *, dry_run: bool
 ) -> ModelLaneFillTickResult:
-    return ModelLaneFillTickResult(
-        min_lanes=max(0, min_lanes),
-        ceiling=0,
-        running=0,
-        room=0,
-        leased=0,
-        placed=0,
-        pending=0,
-        refusal=ModelLaneFillRefusal(kind=kind, detail=detail),
+    """A refusal of ``main``, which has no ceiling in force to report."""
+    return ModelLaneFillTickResult.refused_pass(
+        kind, detail, dry_run=dry_run, min_lanes=max(0, min_lanes), ceiling=None
     )
 
 
@@ -211,13 +217,34 @@ def _write_last_run(
     scratch.replace(target)
 
 
+class _ReadOnlyWindowCache:
+    """The queue's kept slot digests for a dry pass: read where one is stored, never written."""
+
+    def __init__(self, queue: HandlerFloorFillWorkQueue) -> None:
+        self._queue = queue
+
+    def document(self, item: str) -> str | None:
+        return self._queue.document(item)
+
+    def put_document(self, item: str, text: str) -> None:
+        return None
+
+
 def lane_reader(
-    config: Mapping[str, Any], queue: HandlerFloorFillWorkQueue, env: Mapping[str, str]
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    *,
+    dry_run: bool,
 ) -> ProtocolLaneRowsReader:
-    """The running lanes of the lookback, read over the bus; the digest of each sealed slot is kept in the queue's store."""
+    """The running lanes of the lookback, read over the bus; the digest of each sealed slot is kept in the queue's store.
+
+    A dry run reads the kept digests and keeps none.
+    """
+    cache = _ReadOnlyWindowCache(queue) if dry_run else queue
 
     def read(since: datetime, until: datetime, /) -> ModelLaneRows:
-        return lane_rows(config["lane_rows"], since, until, env, cache=queue)
+        return lane_rows(config["lane_rows"], since, until, env, cache=cache)
 
     return read
 
@@ -273,38 +300,17 @@ def placer_factory(
     return make
 
 
-def lane_planner(
-    config: Mapping[str, Any],
-    queue: HandlerFloorFillWorkQueue,
-    env: Mapping[str, str],
-    now: Callable[[], datetime],
-    placer_id: str,
-    report: WaitingReport,
-    batch: LedgerRowBatch,
-) -> ProtocolLanePlanner:
-    bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
+def carry_umbrella_tickets(
+    queue: HandlerFloorFillWorkQueue, keep: ProtocolFloorKeeper
+) -> ProtocolFloorKeeper:
+    """``keep`` with the pass's umbrella ticket set on its reading, so the floor step's process reads none (OMN-28116)."""
 
-    def plan(room: int, lanes: ModelLaneRows, /) -> ModelLaneQueuePlan:
-        return plan_tick(
-            queue,
-            placer=placer_id,
-            room=room,
-            claimed=lanes.claimed,
-            crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
-            why=lanes.why,
-            notes=lanes.notes,
-            on_queue_ended=report.closing(batch.ended(), "queue-ended: "),
-            now=now(),
-            bounds=bounds,
-            gone_pr=reader_from_config(config["pr_state"]),
-            on_refused=report.closing(batch.refused()),
-            busy_tickets=running_tickets(lanes),
-            no_host=lanes.no_host,
-            host_state=lanes.host_state,
-            runner_refused=lanes.runner_refused,
+    def kept(reading: ModelFloorBackfillRequest, /) -> ModelFloorBackfillResult:
+        return keep(
+            reading.model_copy(update={"umbrella_tickets": queue.umbrella_tickets})
         )
 
-    return plan
+    return kept
 
 
 def read_first_reader(
@@ -374,11 +380,21 @@ def p0_waiting(queue: HandlerFloorFillWorkQueue) -> tuple[str, ...]:
         return ()
 
 
+def stored_lines(queue: HandlerFloorFillWorkQueue) -> int | None:
+    """The lines waiting in the queue's store; one that cannot be read is named on stderr and warns of nothing."""
+    try:
+        return len(queue.pending())
+    except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
+        sys.stderr.write(f"fill-tick STORED-UNREAD {type(exc).__name__}: {exc}\n")
+        return None
+
+
 def previous_pass(queue: HandlerFloorFillWorkQueue) -> ModelPreviousPass | None:
-    """The stored mark; one that cannot be read is named on stderr and the pass fills to the floor alone."""
+    """The stored mark, an empty one when none is stored. None for one that cannot be read: it is named on stderr, the
+    pass fills to the floor alone and writes over it only once it has placed."""
     try:
         text = queue.document(PREVIOUS_PASS_KEY)
-        return None if text is None else ModelPreviousPass.model_validate_json(text)
+        return ModelPreviousPass.model_validate_json(text or "{}")
     except (ValueError, OSError, RuntimeError, NodeOverlayError) as exc:
         sys.stderr.write(
             f"fill-tick PREVIOUS-PASS-UNREAD {type(exc).__name__}: {exc}\n"
@@ -440,6 +456,9 @@ def main(
     limits_store: ProtocolOverlayStore | None = None,
     read_job_history: JobHistoryReader | None = None,
     read_notices: JobHistoryReader | None = None,
+    read_advertisements: Callable[[], Sequence[ModelHostCapacityAdvertisement]]
+    | None = None,
+    place_judge: HandlerLabPoolPlace | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="node_lane_fill_tick_effect", description=__doc__
@@ -516,6 +535,7 @@ def main(
                     args.min_lanes,
                     EnumLaneFillRefusal.DIRECTORY_MISSING,
                     f"{name} {directory} is not a directory",
+                    dry_run=args.dry_run,
                 ),
                 None,
             )
@@ -525,7 +545,12 @@ def main(
 
     def bad_bounds(detail: str) -> int:
         return finish(
-            _refusal_result(args.min_lanes, EnumLaneFillRefusal.BAD_BOUNDS, detail),
+            _refusal_result(
+                args.min_lanes,
+                EnumLaneFillRefusal.BAD_BOUNDS,
+                detail,
+                dry_run=args.dry_run,
+            ),
             state_dir,
         )
 
@@ -544,6 +569,8 @@ def main(
     last_start = started + timedelta(seconds=budget.last_start_s)
     # The pass's work ends here, the margin before the job's deadline.
     ends = started + timedelta(seconds=budget.deadline_s - budget.margin_s)
+    # The floor step ends earlier still: the closing lines, alarms and report follow it.
+    floor_ends = ends - timedelta(seconds=budget.closing_s)
     if args.wait_until_file is not None:
         # A runner follows its lane until the lane ends, far past this job: the pod waits for them only this long, so the
         # job ends complete instead of being killed at its deadline.
@@ -557,7 +584,9 @@ def main(
     report: WaitingReport | None = None
 
     def keeper(
-        queue: HandlerFloorFillWorkQueue, until: datetime
+        queue: HandlerFloorFillWorkQueue,
+        until: datetime,
+        step: Callable[[str], None] = log_step,
     ) -> ProtocolFloorKeeper:
         snapshot_dirs = tuple(args.snapshot_dir) or (Path(args.plans_today_dir),)
         return floor_keeper(
@@ -570,6 +599,7 @@ def main(
             decision=HandlerFloorBackfill(),
             backfill=HandlerQueueBackfill(),
             ends=until,
+            step=step,
             open_changes_step=open_change_step(
                 queue,
                 env,
@@ -595,7 +625,12 @@ def main(
         reading = ModelFloorBackfillRequest.model_validate_json(
             args.floor_reading.read_text(encoding="utf-8")
         )
-        kept = keeper(queue, datetime.fromtimestamp(args.floor_ends, UTC))(reading)
+        queue.umbrella_tickets = reading.umbrella_tickets
+        steps = FloorStepClock(args.floor_result.with_name(STEP_FILE), clock)
+        kept = keeper(queue, datetime.fromtimestamp(args.floor_ends, UTC), steps)(
+            reading
+        )
+        steps.close()
         args.floor_result.write_text(kept.model_dump_json(), encoding="utf-8")
         return 0
     # With a store of its own the pass runs the floor step as a child process; an injected store cannot cross one.
@@ -635,10 +670,14 @@ def main(
                 )["p0_after_s"]
             ),
             decision=HandlerWaitingReport(),
+            dry_run=request.dry_run,
         )
+        # Read once, before a line is leased; a later read the store does not answer cannot end the pass (OMN-28116).
+        queue.umbrella_tickets = pass_umbrella_tickets()
         handler = HandlerLaneFillTick(
             read_settings=lambda: placement_settings(queue),
-            read_lanes=read_lanes or lane_reader(config, queue, env),
+            read_lanes=read_lanes
+            or lane_reader(config, queue, env, dry_run=request.dry_run),
             settle_lanes=settle_lanes
             or lane_settler(
                 config,
@@ -661,7 +700,24 @@ def main(
                     args.scratch_dir,
                 )
             ),
-            plan=lane_planner(config, queue, env, clock, placer_id, report, batch),
+            plan=HandlerFillLanePlan(
+                config=config,
+                queue=queue,
+                plan_lines=partial(plan_lines, queue),
+                judge=place_judge
+                or HandlerLabPoolPlace(
+                    environ=env, table_source=partial(load_host_table, env)
+                ),
+                table_source=partial(load_host_table, env),
+                end_mark=END_MARK,
+                environ=env,
+                now=clock,
+                placer_id=placer_id,
+                report=report,
+                batch=batch,
+                hold_until=ends,
+                read_advertisements=read_advertisements,
+            ),
             launch=lane_launcher(config, queue, env, clock, last_start, report, batch),
             now=clock(),
             lookback_seconds=ModelLaneQueueBounds.model_validate(
@@ -669,23 +725,26 @@ def main(
             ).claim_lookback_seconds,
             clock=clock,
             last_start=last_start,
-            keep_floor=host_watch(
-                keeper(queue, ends)
-                if floor_command is None
-                else isolated_floor_keeper(
-                    floor_command,
-                    floor_process_settings(),
-                    state_dir,
-                    env,
+            keep_floor=carry_umbrella_tickets(
+                queue,
+                host_watch(
+                    keeper(queue, floor_ends)
+                    if floor_command is None
+                    else isolated_floor_keeper(
+                        floor_command,
+                        floor_process_settings(),
+                        state_dir,
+                        env,
+                        clock,
+                        floor_ends,
+                        fallback=keeper(queue, floor_ends),
+                    ),
+                    hosts,
                     clock,
-                    ends,
-                    fallback=keeper(queue, ends),
+                    state_dir,
+                    deliver,
+                    decision=HandlerHostIdle(),
                 ),
-                hosts,
-                clock,
-                state_dir,
-                deliver,
-                decision=HandlerHostIdle(),
             ),
             wave_size=int(config["bounds"]["max_parallel"]),
             placement_seconds=budget.placement_s,
@@ -697,6 +756,16 @@ def main(
             runner_fit=lambda: runners_that_fit(memory),
             stored_min_lanes=config["lane_bounds"]["min_lanes"],
             stored_max_lanes=config["lane_bounds"]["max_lanes"],
+            queue_low_seconds=config["lane_bounds"]["queue_low_seconds"],
+            read_stored=lambda: stored_lines(queue),
+            not_workers=tuple(
+                cast(
+                    "Mapping[str, Sequence[str]]",
+                    load_packaged_contract_section(
+                        "node_lane_fill_tick_effect", "floor_count"
+                    ),
+                )["not_workers"]
+            ),
         )
         try:
             result = handler.handle(request)
@@ -708,6 +777,7 @@ def main(
             args.min_lanes,
             EnumLaneFillRefusal.STORE_UNAVAILABLE,
             f"{type(exc).__name__}: {exc}"[:300],
+            dry_run=args.dry_run,
         )
     # After the pass, refused ones included: the parent lane hears which lines it left waiting or closed.
     if report is not None:

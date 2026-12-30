@@ -5,16 +5,20 @@ summary: node_sibling_pin_hook_revs_compute is a pure compute handler that picks
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC1
+- AC2
+- AC3
 requirements:
 - id: req-omn22641-hook-revs-node
   statement: The train's hook rev and source pin choice is a node with a contract, typed models, a golden chain test and an error chain test, and its tests fail when the strictly-newer rule is injected as at-or-newer.
   acceptance:
   - id: AC1
-    statement: 'AC1: the node golden and error chain tests pass -- falsifier: uv run --frozen pytest tests/nodes/node_sibling_pin_hook_revs_compute -q --no-cov'
+    statement: 'AC1: given a core pin, the hook revs of the pin''s repository and newer dev tags with a green flag, the node plans the newest green tag for the floor-bound hook revs and the newest green tag strictly older than it for the pin -- falsifier: uv run --frozen pytest tests/nodes/node_sibling_pin_hook_revs_compute -q --no-cov'
   - id: AC2
-    statement: 'AC2: with the strictly-newer rule injected as at-or-newer the same tests fail, so the rule is read by the tests -- falsifier: uv run --frozen pytest tests/nodes/node_sibling_pin_hook_revs_compute -q --no-cov with the rule patched exits non-zero'
+    statement: 'AC2: with the strictly-newer rule injected as at-or-newer, the same tests fail, so the rule is read by the tests -- falsifier: uv run --frozen pytest tests/nodes/node_sibling_pin_hook_revs_compute -q --no-cov with the rule patched exits non-zero'
   - id: AC3
-    statement: 'AC3: the node answers as the seven script tests of OMN-22636 do for the same data -- falsifier: uv run --frozen pytest tests/nodes/node_sibling_pin_hook_revs_compute -q --no-cov'
+    statement: 'AC3: the node answers as the seven OMN-22636 script tests do for the same data, including the red newest tag, hooks already ahead, no green tag under the hooks and the old hook block left alone -- falsifier: uv run --frozen pytest tests/nodes/node_sibling_pin_hook_revs_compute -q --no-cov'
 evidence_requirements:
 - kind: tests
   description: The hook revs node tests pass
@@ -34,6 +38,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_sibling_pin_hook_revs_compute -q --no-cov
+    cwd: .
+- id: dod-omn22641-pin-under-hooks-already-ahead
+  description: Golden chain, a hook already above every green tag lets the pin take the newest green tag, and beside a hook that moves the pin stays under the one that moves.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sibling_pin_hook_revs_compute/test_golden_chain_sibling_pin_hook_revs.py::test_golden_chain_a_hook_already_ahead_lets_the_pin_take_the_newest_green_tag tests/nodes/node_sibling_pin_hook_revs_compute/test_golden_chain_sibling_pin_hook_revs.py::test_golden_chain_the_pin_stays_under_the_lowest_hook_beside_one_already_ahead -q --no-cov
     cwd: .
 - id: dod-omn22641-integration-proof
   description: Run this pull request's own check on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.

@@ -116,6 +116,16 @@ class ModelNumericGroundingPolicy(BaseModel):
         min_length=1,
         description="Python re pattern splitting a source digit run into parts.",
     )
+    file_grouped_pattern: str = Field(
+        ...,
+        min_length=1,
+        description="Python re pattern: a number with underscores, read in files only.",
+    )
+    file_thousands_pattern: str = Field(
+        ...,
+        min_length=1,
+        description="Python re pattern: what a file keeps as written. Other commas part.",
+    )
     excluded_answer_spans: tuple[str, ...] = Field(
         default=(),
         description="Python re patterns for answer spans that carry no claim.",
@@ -161,6 +171,8 @@ class ModelNumericGroundingPolicy(BaseModel):
     @field_validator(
         "source_pattern",
         "source_part_separators",
+        "file_grouped_pattern",
+        "file_thousands_pattern",
         "compound_separator",
         "spelled_modifier_follower",
     )

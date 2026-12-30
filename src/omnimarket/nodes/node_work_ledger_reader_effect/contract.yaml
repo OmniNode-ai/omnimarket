@@ -24,7 +24,9 @@ description: >
   range (since, optional until, both inclusive) that reaches past the 30 day window, read from the
   projection that holds the archive rolls (OMN-26330). A row-at read answers every row stamped at one
   instant with one kind, so a caller can look one row up by its timestamp and kind; zero rows is absent
-  and more than one is ambiguous, and the caller decides what each means. Every read emits a golden (answered) or error (refused) event.
+  and more than one is ambiguous, and the caller decides what each means. A rows read longer than the maximum
+  window the query node declares is read in parts of at most that maximum and returns every row once; a part that
+  is not read makes the whole read unreadable (OMN-26609). Every read emits a golden (answered) or error (refused) event.
 
 handler:
   module: omnimarket.nodes.node_work_ledger_reader_effect.handlers.handler_work_ledger_reader
@@ -56,6 +58,7 @@ runtime_dispatch:
   # The reader runs when a caller asks (the pull request duplicate guard, queue-status, the drain map and the other moved readers
   # named in the overlay); no timer starts it. The command below is the whole trigger.
   on_demand:
+    # A caller passes its bound with --caller-bound-seconds, or through the environment variable named under caller_watch.bound_env.
     command: uv run python -m omnimarket.nodes.node_work_ledger_reader_effect --reader <moved reader name> --query <query>
     owner: OmniNode Platform Team
 
@@ -93,6 +96,15 @@ detail_capture:
   max_bytes: 4194304
   head_lines: 200
   tail_lines: 200
+
+# How often the reader process looks for the process that started it (handlers.handler_work_ledger_reader.watch_caller). Once that
+# process has exited, the reader exits 69: the whole read has no other bound than its caller's own timeout (OMN-27273).
+# The caller's bound ends the reader at bound minus margin, margin = min(bound_margin_seconds, bound * bound_margin_max_fraction).
+caller_watch:
+  poll_seconds: 1.0
+  bound_env: ONEX_LEDGER_READER_TIMEOUT_S
+  bound_margin_seconds: 3.0
+  bound_margin_max_fraction: 0.5
 
 overlay:
   node: node_work_ledger_reader_effect

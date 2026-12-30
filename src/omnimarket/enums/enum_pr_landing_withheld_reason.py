@@ -12,8 +12,11 @@ class EnumPrLandingWithheldReason(StrEnum):
 
     # The active lane no longer permits this mutation for the repository.
     MUTATION_NOT_AUTHORIZED = "mutation_not_authorized"
-    # A HOLD row in force names the PR or its repository.
+    # Retired (OMN-28628): no HOLD row withholds any more. Kept so a result
+    # published before the change still validates.
     LEDGER_HOLD_IN_FORCE = "ledger_hold_in_force"
+    # A grant: a PR into main of an operator-gated repository (OMN-28628).
+    GRANT_REQUIRED = "grant_required"
     # The ledger projection could not be read, or has not moved within its bound.
     LEDGER_HOLDS_UNKNOWN = "ledger_holds_unknown"
     # A lab-proof repository's head has no PASS lab proof.
@@ -22,8 +25,18 @@ class EnumPrLandingWithheldReason(StrEnum):
     LAB_PASS_UNKNOWN = "lab_pass_unknown"
     # The goal-scope rule keeps the PR out (OMN-20866).
     GOAL_HELD = "goal_held"
-    # No goal judgment of this head, or one older than its bound.
+    # No usable goal judgment of this head: missing, of another subject, from
+    # the future or older than its bound.
     GOAL_UNKNOWN = "goal_unknown"
+    # The one-target window is open for another change (OMN-28609). Named only by
+    # the failure reason of its own; a gate_withheld event may not carry it.
+    WINDOW_NOT_THIS_CHANGE = "window_not_this_change"
+    # The window dispatch ended without a request.
+    WINDOW_UNSENT = "window_unsent"
+    # The authority that holds the judgment could not be read (OMN-20866).
+    GOAL_UNREADABLE = "goal_unreadable"
+    # The judgment the command was made from is no longer the newest one.
+    GOAL_REPLACED = "goal_replaced"
 
 
 __all__: list[str] = ["EnumPrLandingWithheldReason"]

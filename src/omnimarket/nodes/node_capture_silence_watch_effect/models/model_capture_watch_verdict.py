@@ -23,3 +23,4 @@ class ModelCaptureWatchVerdict(BaseModel):
     age_seconds: float | None
     bound_seconds: int
     error: str | None = None
+    expected: bool = False

@@ -43,6 +43,7 @@ def render_timer(tmp_path: Path, name: str, unit: dict[str, Any]) -> str:
             path_overrides={},
             ledger_host_name="h-example",
             host_name="h-example",
+            watcher_serve_host="h-example",
             snapshot_store_folder="/example/store",
             ledger_path="/example/ledger/rows.md",
         ),

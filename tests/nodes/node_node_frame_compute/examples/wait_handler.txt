@@ -1,0 +1,73 @@
+class HandlerNodeLabUnitWait:
+    """Handler of the node."""
+
+    def handle(
+        self,
+        request: ModelNodeLabUnitWaitRequest,
+    ) -> ModelNodeLabUnitWaitResult:
+        effective_wait_value = effective_wait(
+            wait_asked=request.wait_asked,
+            ceiling=request.ceiling,
+            ceiling_source=request.ceiling_source,
+        )
+        newer_reading_value = newer_reading(
+            seen=request.seen,
+            heard=request.heard,
+        )
+        next_step_value = next_step(
+            wait_asked=request.wait_asked,
+            dry_run=request.dry_run,
+            placed=request.placed,
+            refusal=request.refusal,
+            ceiling_read=request.ceiling_read,
+            effective_wait=effective_wait_value.seconds,
+            previous_deadline=request.previous_deadline,
+            now=request.now,
+            newer_reading=newer_reading_value,
+        )
+        wait_seconds_value = wait_seconds(
+            next_step=next_step_value,
+            now=request.now,
+        )
+        seen_after_value = seen_after(
+            next_step=next_step_value,
+            previous_deadline=request.previous_deadline,
+            seen=request.seen,
+            heard=request.heard,
+        )
+        reasons_value = reasons(
+            host_reasons=request.host_reasons,
+            need_tools=request.need_tools,
+        )
+        told_reason_value = told_reason(
+            placed=request.placed,
+            reasons=reasons_value,
+            held_reason=request.held_reason,
+        )
+        waited_seconds_value = waited_seconds(
+            effective_wait=effective_wait_value.seconds,
+            previous_deadline=request.previous_deadline,
+            now=request.now,
+        )
+        said_value = said(
+            next_step=next_step_value,
+            previous_deadline=request.previous_deadline,
+            mark=effective_wait_value.mark,
+        )
+        answer_value = answer(
+            next_step=next_step_value,
+            wait_seconds=wait_seconds_value,
+            seen_after=seen_after_value,
+            told_reason=told_reason_value,
+            waited_seconds=waited_seconds_value,
+            said=said_value,
+        )
+        exit_word_value = exit_word(
+            next_step=next_step_value,
+            refusal=request.refusal,
+            hosts_unjudged=request.hosts_unjudged,
+        )
+        return ModelNodeLabUnitWaitResult(
+            answer=answer_value,
+            exit_word=exit_word_value,
+        )

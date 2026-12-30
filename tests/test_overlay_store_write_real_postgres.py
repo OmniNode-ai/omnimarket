@@ -25,6 +25,7 @@ import pytest
 from omnimarket.handlers.overlay_store.store_postgres import PostgresOverlayStore
 from omnimarket.models.overlay_store import (
     EnumOverlayWriteOutcome,
+    ModelOverlayStoreRecord,
     ModelOverlayStoreWrite,
 )
 from tests.test_overlay_store_real_postgres import (
@@ -277,3 +278,25 @@ async def test_a_set_passes_the_loads_ahead_of_it_and_repeats_write_no_row() -> 
             "SELECT last_loaded_at FROM omninode_internal.overlay_store WHERE revision = 1"
         )
         assert first == LOADED_AT
+
+
+@pytest.mark.asyncio
+async def test_a_record_held_ahead_is_adopted_and_a_set_builds_on_its_revision() -> (
+    None
+):
+    """OMN-28013: the settings store held revision 2 before this table held anything."""
+    async with _store() as (store, pool):
+        held = ModelOverlayStoreRecord.model_validate({**default_load(), "revision": 2})
+        assert await store.adopt_version(held)
+        assert not await store.adopt_version(held)
+        current = await store.read_current(OVERLAY_ID)
+        assert current is not None
+        assert (current["revision"], current["digest"]) == (2, held.digest)
+
+        stale = await store.apply_write(_write(based_on_revision=1, write_id="w-old"))
+        reply = await store.apply_write(_write(based_on_revision=2))
+        assert stale.outcome is EnumOverlayWriteOutcome.CONFLICT
+        assert (reply.outcome, reply.revision) == (EnumOverlayWriteOutcome.COMMITTED, 3)
+        assert await _count(pool, "overlay_store_audit") == 1
+        # The table is ahead now, so the older record is not taken back.
+        assert not await store.adopt_version(held)

@@ -49,9 +49,14 @@ from omnimarket.handlers.host_drain_mark import HostDrainMark
 from omnimarket.handlers.lab_bus_subscribe import subscribe_with_offset
 from omnimarket.models.model_lab_work_held_unit import ModelLabWorkHeldUnit
 from omnimarket.nodes.node_lab_placement_compute import handlers, models
-from omnimarket.nodes.node_lab_work_unit_effect.handlers import HostAdvertiser
+from omnimarket.nodes.node_lab_work_unit_effect.handlers import (
+    HandlerLabWorkUnitEffect,
+    HostAdvertiser,
+)
+from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_place_admission_effect import (
+    HandlerLabPlaceAdmissionEffect,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.models import (
-    EnumLabWorkUnitStatus,
     ModelHostCapacityAdvertisement,
     ModelHostCapacityProbeRequest,
     ModelLabWorkUnitReceipt,
@@ -178,11 +183,13 @@ class LabWorkHost:
         clock: Callable[[], float] = time.monotonic,
         lane_reader: Callable[[], list[str] | None] | None = None,
     ) -> None:
-        self._bus = bus
         self._work = work_handler
         self._advertise = advertise_handler
         self._topics = topics or load_lab_work_topics()
         self._host = work_handler.host_name
+        rule = handlers.HandlerNodeLabPlaceAdmission().handle
+        gate = HandlerLabPlaceAdmissionEffect().serving(rule, self._host, max_units)
+        self._bus = gate.judging(self._topics, max_command_age_seconds, now).listen(bus)
         self._max_units = max_units
         self._rank_penalty = rank_penalty
         self._tools = tools
@@ -356,6 +363,7 @@ class LabWorkHost:
             finally:
                 self._held.pop(index, None)
                 self._queue.task_done()
+                self._bus.release(message)
 
     async def _process(self, message: ProtocolBusMessage, index: int) -> None:
         try:
@@ -380,15 +388,7 @@ class LabWorkHost:
                 correlation_id=correlation_id,
             )
             return
-        age = self._age(raw)
-        if age is not None and age > self._max_age:
-            logger.warning(
-                "lab-work host %s: unit %s is %ds old (limit %ds), not run and not answered",
-                self._host,
-                request.work_unit_id,
-                int(age),
-                self._max_age,
-            )
+        if await self._bus.aged(message, raw, request.work_unit_id):
             return
         self.running += 1
         started = time.monotonic()
@@ -425,18 +425,6 @@ class LabWorkHost:
         await self._bus.publish(
             self._topics.success, receipt.work_unit_id.encode("utf-8"), _bytes(envelope)
         )
-
-    def _age(self, raw: dict[str, object]) -> float | None:
-        stamp = raw.get("envelope_timestamp")
-        if not isinstance(stamp, str):
-            return None
-        try:
-            sent = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-        if sent.tzinfo is None:
-            sent = sent.replace(tzinfo=UTC)
-        return (self._now() - sent).total_seconds()
 
     async def _publish_failure(
         self,
@@ -584,7 +572,7 @@ class LabWorkCaller:
             )
             topic, raw = await asyncio.wait_for(future, timeout=wait)
         except TimeoutError:
-            return _infra_error(
+            return unanswered_receipt(
                 request,
                 f"no terminal for unit {request.work_unit_id} within {wait}s; is "
                 f"{request.target_host} serving {self._topics.command}?",
@@ -598,27 +586,16 @@ class LabWorkCaller:
                 if isinstance(payload, dict)
                 else "no payload"
             )
-            return _infra_error(request, f"pool host failure terminal: {detail}")
+            return unanswered_receipt(request, f"pool host failure terminal: {detail}")
         try:
             return ModelLabWorkUnitReceipt.model_validate(payload)
         except ValidationError as exc:
-            return _infra_error(request, f"unreadable receipt: {exc}")
+            return unanswered_receipt(request, f"unreadable receipt: {exc}")
 
 
-def _infra_error(
-    request: ModelLabWorkUnitRequest, detail: str
-) -> ModelLabWorkUnitReceipt:
-    return ModelLabWorkUnitReceipt(
-        work_unit_id=request.work_unit_id,
-        target_host=request.target_host,
-        host="",
-        repo=request.repo,
-        commit_sha=request.commit_sha,
-        lane=request.lane,
-        kind=request.kind,
-        status=EnumLabWorkUnitStatus.INFRA_ERROR,
-        detail=detail[:2000],
-    )
+#: The receipt of a unit no receipt could be read for (OMN-28657): one
+#: constructor for every caller, kept by the node that owns the receipt.
+unanswered_receipt = HandlerLabWorkUnitEffect.unanswered
 
 
 __all__ = [
@@ -632,4 +609,5 @@ __all__ = [
     "ModelLabWorkTopics",
     "host_group_id",
     "load_lab_work_topics",
+    "unanswered_receipt",
 ]

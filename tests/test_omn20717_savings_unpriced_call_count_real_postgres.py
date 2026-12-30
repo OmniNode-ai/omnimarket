@@ -75,6 +75,7 @@ async def _call(
     saving: Decimal = Decimal(0),
     *,
     model: str = "qwen",
+    tier_type: str = "",
 ) -> None:
     await conn.execute(
         """
@@ -82,9 +83,9 @@ async def _call(
             correlation_id, session_id, tenant_id, task_type, delegated_to,
             model_name, quality_gate_passed, cost_usd, cost_savings_usd,
             tokens_input, tokens_output, timestamp, created_at,
-            cost_measurement_source
+            cost_measurement_source, cost_tier_type
         ) VALUES ($1, $1, $2, 'research', 'local', $7, TRUE, $3::numeric,
-                  $4, 10, 10, $5, $5, $6)
+                  $4, 10, 10, $5, $5, $6, $8)
         """,
         run,
         tenant,
@@ -93,6 +94,7 @@ async def _call(
         WHEN,
         source,
         model,
+        tier_type,
     )
 
 
@@ -143,7 +145,13 @@ async def views(postgres_fixture: asyncpg.Connection) -> Any:
             model=PRICED_MODEL,
         )
         await _call(
-            conn, "free-local", ALL_PRICED, Decimal(0), "free_local", model=PRICED_MODEL
+            conn,
+            "free-local",
+            ALL_PRICED,
+            Decimal(0),
+            "free_local",
+            model=PRICED_MODEL,
+            tier_type="free_local",
         )
         # An unpriced call that a savings estimate also prices: the estimate's cost is
         # the one the view serves, but the call has no named price, so the shared
@@ -219,8 +227,11 @@ async def test_priced_calls_and_a_measured_free_call_count_none(
     views: asyncpg.Connection,
 ) -> None:
     row = await _row(views, ALL_PRICED)
-    # Both runs use a manifest-listed model: the 0.1 cost is a named price
-    # and the 0.0 free_local cost is not positive on a non-free model.
+    # Both runs use a manifest-listed model: the 0.1 cost is a named price, and
+    # the 0.0 call ran on a free_local route, which prices a zero at $0
+    # (OMN-27474 AC2). Off a free route the same zero on a priced model is
+    # unpriced (OMN-27474 F30, operator ruling 2026-12-25), so the route is
+    # recorded here.
     assert row["unpriced_call_count"] == 0
     assert row["cumulative_local_cost_usd"] == pytest.approx(0.1)
 

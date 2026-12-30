@@ -16,6 +16,7 @@ from .handler_lab_lane_priority import (
     priority_class_args,
     read_red_checks,
 )
+from .handler_lab_place_admission import HandlerNodeLabPlaceAdmission
 from .handler_lab_placement import (
     HandlerLabPlacement,
     HostTableError,
@@ -29,6 +30,9 @@ from .handler_lab_pool_place import (
     newest_per_host,
 )
 from .handler_lab_reconcile_lock_probe import HandlerLabReconcileLockProbe
+from .handler_lab_start_now_token import HandlerNodeLabStartNowToken
+from .handler_lab_unit_ask_again import HandlerNodeLabUnitAskAgain
+from .handler_lab_unit_wait import HandlerNodeLabUnitWait
 
 __all__ = [
     "HandlerLabAdmission",
@@ -37,6 +41,10 @@ __all__ = [
     "HandlerLabPluginParity",
     "HandlerLabPoolPlace",
     "HandlerLabReconcileLockProbe",
+    "HandlerNodeLabPlaceAdmission",
+    "HandlerNodeLabStartNowToken",
+    "HandlerNodeLabUnitAskAgain",
+    "HandlerNodeLabUnitWait",
     "HostTableError",
     "class_line",
     "lane_family",

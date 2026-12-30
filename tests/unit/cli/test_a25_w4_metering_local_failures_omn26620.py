@@ -491,10 +491,10 @@ def test_an_index_that_will_not_answer_shows_no_url(
         handler, "_installed_versions", lambda: {"omninode-onex": "0.0.3"}
     )
 
-    def down(_url: str) -> dict[str, object]:
+    def down(_url: str, **_: object) -> dict[str, object]:
         raise httpx.ConnectError("connection refused")
 
-    monkeypatch.setattr(handler, "_get", down)
+    monkeypatch.setattr(httpx, "get", down)
     monkeypatch.setattr(update_cli, "HandlerOnexUpdate", lambda: handler)
     result = CliRunner().invoke(
         update_cli.update_command,
@@ -503,7 +503,8 @@ def test_an_index_that_will_not_answer_shows_no_url(
     )
     assert result.exit_code != 0
     _assert_plain(result.output, home, "hunter2", "pypi.example.test", "http")
-    assert cli_failure.say("update_latest_unread") in result.output
+    assert cli_failure.say("update_page_offline", now="0.0.3") in result.output
+    assert "onex 0.0.3 still works." in result.output
 
 
 def test_a_version_the_index_cannot_give_shows_no_url(
@@ -515,10 +516,10 @@ def test_a_version_the_index_cannot_give_shows_no_url(
         handler, "_installed_versions", lambda: {"omninode-onex": "0.0.3"}
     )
 
-    def down(_url: str) -> dict[str, object]:
+    def down(_url: str, **_: object) -> dict[str, object]:
         raise httpx.ConnectError("connection refused")
 
-    monkeypatch.setattr(handler, "_get", down)
+    monkeypatch.setattr(httpx, "get", down)
     monkeypatch.setattr(update_cli, "HandlerOnexUpdate", lambda: handler)
     result = CliRunner().invoke(
         update_cli.update_command,
@@ -527,7 +528,9 @@ def test_a_version_the_index_cannot_give_shows_no_url(
     )
     assert result.exit_code != 0
     _assert_plain(result.output, home, "hunter2", "pypi.example.test", "http")
-    assert cli_failure.say("update_target_unread", target="0.0.9") in result.output
+    said = cli_failure.say("update_page_offline", now="0.0.3")
+    assert said in result.output
+    assert "onex 0.0.3 still works." in result.output
 
 
 def test_a_version_that_is_not_a_release_is_not_echoed(
@@ -546,7 +549,7 @@ def test_a_version_that_is_not_a_release_is_not_echoed(
     )
     assert result.exit_code != 0
     _assert_plain(result.output, home, "banana", "/srv/x")
-    assert cli_failure.say("update_not_a_release") in result.output
+    assert cli_failure.say("update_not_a_release", now="0.0.3") in result.output
 
 
 def test_an_error_that_is_not_the_updates_own_shows_the_generic_sentence(

@@ -15,4 +15,5 @@ POLICY_FILE = Path(__file__).resolve().parent.parent / "policy.json"
 
 
 def load_policy(path: Path | None = None) -> ModelProofGatePolicy:
-    return ModelProofGatePolicy(**json.loads((path or POLICY_FILE).read_text()))
+    data = json.loads((path or POLICY_FILE).read_text())
+    return ModelProofGatePolicy(**data)

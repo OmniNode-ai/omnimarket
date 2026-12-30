@@ -273,7 +273,10 @@ def open_change_step(
                 )
             )
             taken, refused = split_lines(
-                line, require_read_at=True, open_changes=open_changes
+                line,
+                require_read_at=True,
+                open_changes=open_changes,
+                umbrella_tickets=queue.umbrella_tickets,
             )
             if refused:
                 skipped["intake-refused"] += 1

@@ -10,7 +10,8 @@ overlay's repositories as one tick of landing facts to facts_path, the file the 
 reads. Each pass writes one chain (start, then success or failure) to the floor's emission journal
 under the request's correlation id.
 
-Exit 0: written. Exit 1: the pass ended in the typed failed event; nothing was written. Exit 3:
+Exit 0: written. Exit 1: the pass ended in the typed failed event; nothing was written, except
+that a pass with no goal rule may already have written facts that hold every pull request. Exit 3:
 the overlay could not be read.
 """
 
@@ -18,13 +19,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
 import sys
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 from uuid import uuid4
-
-from pydantic import BaseModel, ConfigDict
 
 from omnimarket.handlers.emission_sink import ChainEmitter, JsonlEmissionSink
 from omnimarket.handlers.handler_lab_fill_live_tickets import (
@@ -34,6 +32,7 @@ from omnimarket.handlers.handler_lab_fill_live_tickets import (
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
+    read_write_logins,
 )
 from omnimarket.handlers.tick_unit_arguments import (
     add_tick_arguments,
@@ -42,15 +41,19 @@ from omnimarket.handlers.tick_unit_arguments import (
 from omnimarket.nodes.node_goal_scope_admission_compute.handlers.handler_goal_scope_admission import (
     HandlerGoalScopeAdmission,
 )
+from omnimarket.nodes.node_landing_proof_gate_compute.handlers.handler_landing_proof_gate import (
+    load_head_lab_line_rule,
+)
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.goal_admission_source import (
     GoalReadError,
     LiveGoalAdmissionSource,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.handler_pr_landing_watcher_facts import (
     HandlerPrLandingWatcherFacts,
+    build_watcher_facts_ports,
+    utc_now,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_sources import (
-    build_watcher_facts_ports,
     resolve_path,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_facts import (
@@ -64,27 +67,7 @@ from omnimarket.nodes.node_pr_landing_watcher_facts_effect.models.model_watcher_
 
 NODE = "node_pr_landing_watcher_facts_effect"
 PROBE_FLAG = "--probe"
-WRITE_LOGINS_OVERLAY_ID = "node_github_repo_write_effect"
-_log = logging.getLogger(__name__)
 PROBE_STATUS = "probe_ok"
-
-
-class _WriteLogins(BaseModel):
-    """The one key this node reads of the repository write node's document."""
-
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
-    comment_author_logins: tuple[str, ...] = ()
-
-
-def read_write_logins() -> frozenset[str]:
-    """The declared write logins; empty (no writer treatment) when unreadable."""
-    try:
-        document = load_structured_overlay(WRITE_LOGINS_OVERLAY_ID, _WriteLogins)
-    except (NodeOverlayError, ValueError) as exc:
-        _log.warning("write logins unreadable: %s", type(exc).__name__)
-        return frozenset()
-    return frozenset(document.comment_author_logins)
 
 
 def _linear_read(query: str, variables: Mapping[str, object]) -> Mapping[str, object]:
@@ -98,7 +81,7 @@ def _linear_read(query: str, variables: Mapping[str, object]) -> Mapping[str, ob
 def run_once(
     overlay: ModelWatcherFactsOverlay,
     *,
-    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    now: Callable[[], datetime] = utc_now,
 ) -> tuple[int, dict[str, object]]:
     """One pass: the exit code and the line it prints."""
     source, sink, publisher = build_watcher_facts_ports(overlay)
@@ -121,6 +104,7 @@ def run_once(
         sink=sink,
         publisher=publisher,
         now=now,
+        lab_rule=load_head_lab_line_rule(),
         goal_admission=LiveGoalAdmissionSource(
             admission=HandlerGoalScopeAdmission().handle,
             post=_linear_read,
