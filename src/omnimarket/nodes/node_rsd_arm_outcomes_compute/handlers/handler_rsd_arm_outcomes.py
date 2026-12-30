@@ -24,18 +24,17 @@ from datetime import UTC, date, datetime, timedelta
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
+from omnimarket.enums.enum_closing_refusal import EnumClosingRefusal
+from omnimarket.models.model_closing_row import ModelClaimStart, ModelClosingFacts
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.handlers.closing_rows import (
     decide_closing_row,
 )
 from omnimarket.nodes.node_rsd_arm_outcomes_compute.models.model_rsd_arm_outcomes import (
-    EnumClosingRefusal,
     EnumComparisonState,
     EnumRsdArm,
     EnumRsdVersionVerdict,
     ModelArmReport,
     ModelBlockedOutcome,
-    ModelClaimStart,
-    ModelClosingFacts,
     ModelClosingRefusalCount,
     ModelComparison,
     ModelPrFact,
