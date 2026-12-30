@@ -141,6 +141,7 @@ def test_command_exposes_no_secret_value_or_lane_parameter() -> None:
         "secret_environment",
         "base_url",
         "connection_id",
+        "expect_cloud",  # a gateway address and a team name
     }
     assert all(not getattr(parameter, "envvar", None) for parameter in command.params)
 

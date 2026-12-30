@@ -1,0 +1,137 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: OMN-28612
+title: "A command of the replacement lander says which goal judgment it was made from"
+summary: >-
+  The landing command and its flight accept a binding of the winning dispatch's generation, the judgment's identity and
+  its subject. It is written only while a stored setting is true, and is left out of the bytes otherwise. Once a binding
+  was written, the version before this one must not run again until every row and delivery that carries one is worked
+  off or reconciled. AC4 replays a history recorded by the version before the change and histories written by this one
+  through the dispatch callback the runtime builds for the orchestrator, over a PostgreSQL table.
+delivers: [AC1, AC2, AC3, AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn28612-reads:
+      - label: "AC1"
+        criterion_hash: "sha256:fb788dd3de83e0891e9a71d4e530e177c0e4fc2ee72411ed655eb4e152b29da6"
+        proposed_by: "lane=q-rsd-goalbind-0945"
+        accepted_by: "lane=q-rsd-goalbindreader-1130"
+        accepted_at: "2026-12-27T12:25:05Z"
+    dod-omn28612-setting:
+      - label: "AC2"
+        criterion_hash: "sha256:91be27354188af50cf00809914ccc7f02979fe5998034c25147c6e844655609e"
+        proposed_by: "lane=q-rsd-goalbind-0945"
+        accepted_by: "lane=q-rsd-goalbindreader-1130"
+        accepted_at: "2026-12-27T12:25:05Z"
+    dod-omn28612-winning-dispatch:
+      - label: "AC3"
+        criterion_hash: "sha256:adc933a3ac4e9ee1c408f19377588c7af3b6cdd77033016612a94d7c9227cbb1"
+        proposed_by: "lane=q-rsd-goalbind-0945"
+        accepted_by: "lane=q-rsd-goalbindreader-1130"
+        accepted_at: "2026-12-27T12:25:05Z"
+    dod-omn28612-replay:
+      - label: "AC4"
+        criterion_hash: "sha256:bb68170abccdf2bdb12d8980ed3b2feaf98e84f5c67f343e6a35ff4c7ccc2e39"
+        proposed_by: "lane=q-rsd-goaljoin-1610"
+        accepted_by: "lane=q-rsd-goalreplayreader2-0615"
+        accepted_at: "2026-12-28T07:00:27Z"
+    dod-omn28612-replay-planted-faults:
+      - label: "AC4"
+        criterion_hash: "sha256:bb68170abccdf2bdb12d8980ed3b2feaf98e84f5c67f343e6a35ff4c7ccc2e39"
+        proposed_by: "lane=q-rsd-goalreplay-0310"
+        accepted_by: "lane=q-rsd-goalreplayreader2-0615"
+        accepted_at: "2026-12-28T07:00:27Z"
+requirements:
+  - id: req-omn28612-goal-binding
+    statement: A landing command and its flight say which goal judgment they were made from.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the readers of a command and of a flight accept a binding made of the winning dispatch's generation, the judgment's identity and its subject (repository, number, full head), rows and commands from before it stay readable and count as unbound, and a half-filled binding is refused"
+      - id: AC2
+        statement: "AC2: the binding is written only while a stored setting says so; an unset, unreadable or switched-off setting leaves the field out altogether, not empty, and rows, commands and late deliveries that already carry a binding stay readable by this version afterwards"
+      - id: AC3
+        statement: "AC3: the dispatch that wins writes one and the same binding into the command and the flight in the step that commits both, a new winning dispatch gets a new generation, a repeated delivery of the same command keeps its binding, and clearing the outbox, a lost clearing step and a restart change nothing in it"
+      - id: AC4
+        statement: "AC4: integrated: on a lab host a stored history from before the change and one with the binding both replay through the real workflow and row store without a refusal, and the version before the change reads what the new one wrote while the setting was never on"
+evidence_requirements:
+  - kind: tests
+    description: Run the goal binding tests.
+    command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator -q --no-cov -n 0 -p no:randomly -k goal_binding
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn28612-reads
+    description: The readers accept the binding, read older records as unbound and refuse a half-filled one.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator -q --no-cov -n 0 -p no:randomly -k goal_binding_is_read_before_it_is_written
+        cwd: .
+  - id: dod-omn28612-setting
+    description: The field is written only while the stored setting is true.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator -q --no-cov -n 0 -p no:randomly -k goal_binding_setting
+        cwd: .
+  - id: dod-omn28612-winning-dispatch
+    description: The winning dispatch writes one binding into the command and the flight.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator -q --no-cov -n 0 -p no:randomly -k goal_binding_of_the_winning_dispatch
+        cwd: .
+  - id: dod-omn28612-replay
+    description: >-
+      Stored histories from before the change and with the binding replay through the runtime's state_io dispatch and a
+      PostgreSQL row, and the version before the change reads what this one writes while the setting is never on.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/chains/pr_landing -q --no-cov -n 0 -p no:randomly -k goal_binding_replay
+        cwd: .
+      - check_type: command
+        check_value: uv run --frozen python -m tests.chains.pr_landing.goal_binding_proof --base 2c80a93cdb19c4c2b1fd2ae01f575d40dd870b58
+        cwd: .
+  - id: dod-omn28612-replay-planted-faults
+    description: >-
+      After two real dispatches of one pull request, a lost binding, a binding of another judgment, an unbound old row
+      and the other dispatch's command are each reported as different by their own reason.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator -q --no-cov -n 0 -p no:randomly -k goal_binding_planted_fault
+        cwd: .
+  - id: dod-omn28612-deploy-head-content
+    description: >-
+      Deploy-gate evidence, read from the pushed head on GitHub rather than from the working tree: the head carries the
+      binding the command model accepts.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/models/pr_landing_goal/model_pr_landing_goal_binding.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep 'class ModelPrLandingGoalBinding' > /dev/null"
+        cwd: .
+  - id: dod-omn28612-integration-proof
+    description: Run the lander orchestrator tests at the pushed revision on a lab worker. It binds no criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-28612 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_orchestrator -q --no-cov -n 0 -p no:randomly'
+        cwd: .

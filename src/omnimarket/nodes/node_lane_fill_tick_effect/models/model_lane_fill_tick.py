@@ -21,6 +21,7 @@ __all__ = [
     "ModelLaneFillTickRequest",
     "ModelLaneFillTickResult",
     "ModelPassBudget",
+    "ModelPassReached",
     "ModelPreviousPass",
     "ModelQueueLow",
 ]
@@ -78,15 +79,31 @@ class ModelPassBudget(BaseModel):
         return self.deadline_s - self.placement_s - self.margin_s
 
 
-class ModelPreviousPass(BaseModel):
-    """The last pass that could place, kept in the queue's store: what the next one counts ended lanes from."""
+class ModelPassReached(BaseModel):
+    """How far one pass got, written as each of its steps ends: a pass killed at its deadline leaves no log."""
 
     model_config = _FROZEN
 
-    #: When that pass read the lane rows; a lane that ended later ended since it.
-    read_at: datetime
+    started_at: datetime
+    #: The last step that ended.
+    stage: str = "pass-start"
+    #: The seconds of each step that ended, in the order they ran.
+    seconds: dict[str, float] = Field(default_factory=dict)
+    #: False until the pass returns, so a kept False is a pass that never did.
+    ended: bool = False
+
+
+class ModelPreviousPass(BaseModel):
+    """What the queue's store keeps between passes: the last pass that could place, and how far the newest one got."""
+
+    model_config = _FROZEN
+
+    #: When the last pass that could place read the lane rows; a lane that ended later ended since it. None until one has.
+    read_at: datetime | None = None
     #: The lanes whose missing TERMINAL that pass wrote: it counted them, so their rows do not count again.
     settled: tuple[str, ...] = ()
+    #: The newest pass, which may be a later one than ``read_at``'s.
+    reached: ModelPassReached | None = None
 
 
 class ModelQueueLow(BaseModel):
