@@ -6,9 +6,9 @@ summary: "Unit N1 of the unenforced-rulings plan. The Event Registry Drift check
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-# This change delivers the ticket's AC5. The pin bump criterion an earlier change labelled AC5
-# here is AC8 now, because the ticket uses AC5 for another criterion.
-delivers: ["AC5"]
+# AC1 to AC4 are the work-ledger criteria of the live ticket. Earlier items here ran the
+# omniclaude pin tests under those labels; their bindings are retired below.
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5"]
 context:
   ac_binding_provenance:
     dod-omn20001-pins-step-tests:
@@ -18,35 +18,22 @@ context:
         accepted_by: lane=q-last9505-1920
         accepted_at: "2026-12-29T15:55:35Z"
 requirements:
-  - id: "req-drift-check-pinned-and-guarded"
+  - id: "req-work-ledger-typed-events"
     statement: |-
-      The event registry drift check reads omniclaude at the revision pinned in ci.yml, and its pin, strictness and OMN-13146 tests are guarded by a test that runs in the required lint job and a pre-commit hook.
+      Work-ledger bus events carry the core typed event, and the projection pure half is the core fold.
     acceptance:
       - id: "AC1"
         statement: |-
-          AC1: omniclaude dev moving with an unmoved pin leaves the drift check green -- falsifier: uv run pytest tests/ci/test_omniclaude_pin_drift_omn20001.py -q -p no:randomly --no-cov -k drift_reads_pinned_rev fails at the merge base
+          AC1: a markdown-derived event and a typed event for the same row carry the same event_id, and the projection stores one row -- falsifier: uv run pytest tests/nodes/test_work_ledger_event_identity.py -q
       - id: "AC2"
         statement: |-
-          AC2: the pin moves only after the integration suite passes against the new version -- falsifier: uv run pytest tests/ci/test_omniclaude_pin_drift_omn20001.py -q -p no:randomly --no-cov -k pin_move_requires_integration fails at the merge base
+          AC2: folding events one at a time through the projection step, shuffled and redelivered, equals the core fold over the same set on a fixture covering all eleven row types -- falsifier: uv run pytest tests/nodes/test_work_ledger_projection_oracle.py -q
       - id: "AC3"
         statement: |-
-          AC3: one mutation per direction turns the production drift check red -- falsifier: uv run pytest tests/ci/test_omniclaude_pin_drift_omn20001.py -q -p no:randomly --no-cov -k drift_strict_both_directions fails at the merge base
+          AC3: a question is ANSWERED when a ruling or consent names it, otherwise WITHDRAWN when a withdrawal names it, otherwise OPEN, and a reordered delivery never reopens an answered question -- falsifier: uv run pytest tests/nodes/test_work_ledger_question_state.py -q
       - id: "AC4"
         statement: |-
-          AC4: the two OMN-13146 tests are present and uninverted -- falsifier: uv run pytest tests/ci/test_omniclaude_pin_drift_omn20001.py -q -p no:randomly --no-cov -k omn13146_tests_guarded fails at the merge base
-  - id: "req-producer-release-notice"
-    statement: |-
-      An omniclaude release reaches omnimarket as a pin bump PR that lands through omnimarket's own checks (ruling 2026-10-01T21:43:10Z (3)), and the bump refuses a release candidate, a backwards version and a split pin.
-    acceptance:
-      - id: "AC8"
-        statement: |-
-          AC8: the pin bump node refuses a planted violation (release candidate, branch name, version not ahead of the pin, disagreeing pins, loose pin, no pin) and moves every omniclaude read otherwise -- falsifier: uv run pytest tests/ci/test_omniclaude_release_notice_omn20001.py -q -p no:randomly --no-cov -k bump_refuses fails when the forward-only refusal is removed
-      - id: "AC6"
-        statement: |-
-          AC6: the omniclaude-pin-bump workflow runs on the omniclaude-release dispatch, moves the pin through the bump node and opens a PR against dev under the App identity -- falsifier: uv run pytest tests/ci/test_omniclaude_release_notice_omn20001.py -q -p no:randomly --no-cov -k workflow_receives_notice fails when the trigger or the node call is removed
-      - id: "AC7"
-        statement: |-
-          AC7: the check runs in the required lint job and a pre-commit hook -- falsifier: uv run pytest tests/ci/test_omniclaude_release_notice_omn20001.py -q -p no:randomly --no-cov -k notice_wired fails when the lint step or the hook is removed
+          AC4: the projection handler imports no ModelEventEnvelope in its pure half and the writer sets the runtime dispatch constant -- falsifier: uv run pytest tests/nodes/test_work_ledger_writer_shape.py -q
   - id: "req-pins-step-tests-run-in-runner-image"
     statement: |-
       The tests of the sibling pins step start each step with its output file and PATH.
@@ -186,3 +173,94 @@ dod_evidence:
           print("OMN-20001 installed CLI readback: accepted bump and four unchanged refusals")
           '
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20001-retire-deleted-criteria"
+    description: "AC6 to AC8 are no longer criteria on the ticket, which carries AC1 to AC5. This item withdraws the accepted bindings of the three release-notice items and runs the sibling pins step tests for AC5."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_sibling_pins_omn20001.py tests/ci/test_omniclaude_release_notice_omn20001.py -q -p no:randomly --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC5"]
+    supersedes_ac_binding:
+      - item: "dod-omn20001-bump-refuses"
+        label: "AC8"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket carries AC1 to AC5 only, so AC8 is no longer a criterion it asks for."
+        retired_by: "q-closer-0332"
+        retired_at: "2026-12-30T04:00:00Z"
+      - item: "dod-omn20001-workflow-receives-notice"
+        label: "AC6"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket carries AC1 to AC5 only, so AC6 is no longer a criterion it asks for."
+        retired_by: "q-closer-0332"
+        retired_at: "2026-12-30T04:00:00Z"
+      - item: "dod-omn20001-notice-wired"
+        label: "AC7"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket carries AC1 to AC5 only, so AC7 is no longer a criterion it asks for."
+        retired_by: "q-closer-0332"
+        retired_at: "2026-12-30T04:00:00Z"
+  - id: "dod-omn20001-event-identity"
+    description: "A markdown-derived event and a typed event for one row share an event_id and store one row."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/test_work_ledger_event_identity.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
+    supersedes_ac_binding:
+      - item: "dod-omn20001-drift-reads-pinned-rev"
+        label: "AC1"
+        reason_kind: "superseded_by"
+        superseded_by: "dod-omn20001-event-identity"
+        reason: "The live ticket's AC1 is a work-ledger criterion, which the omniclaude pin test of the earlier item does not run."
+        retired_by: "q-fix9697-0140"
+        retired_at: "2026-12-30T09:00:00Z"
+  - id: "dod-omn20001-projection-oracle"
+    description: "Folding shuffled and redelivered events through the projection step equals the core fold."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/test_work_ledger_projection_oracle.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
+    supersedes_ac_binding:
+      - item: "dod-omn20001-pin-move-requires-integration"
+        label: "AC2"
+        reason_kind: "superseded_by"
+        superseded_by: "dod-omn20001-projection-oracle"
+        reason: "The live ticket's AC2 is a work-ledger criterion, which the omniclaude pin test of the earlier item does not run."
+        retired_by: "q-fix9697-0140"
+        retired_at: "2026-12-30T09:00:00Z"
+  - id: "dod-omn20001-question-state"
+    description: "The question state holds under reordered delivery."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/test_work_ledger_question_state.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC3"]
+    supersedes_ac_binding:
+      - item: "dod-omn20001-drift-strict-both-directions"
+        label: "AC3"
+        reason_kind: "superseded_by"
+        superseded_by: "dod-omn20001-question-state"
+        reason: "The live ticket's AC3 is a work-ledger criterion, which the omniclaude pin test of the earlier item does not run."
+        retired_by: "q-fix9697-0140"
+        retired_at: "2026-12-30T09:00:00Z"
+  - id: "dod-omn20001-writer-shape"
+    description: "The pure half imports no event envelope and the writer sets the dispatch constant."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/test_work_ledger_writer_shape.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC4"]
+    supersedes_ac_binding:
+      - item: "dod-omn20001-omn13146-tests-guarded"
+        label: "AC4"
+        reason_kind: "superseded_by"
+        superseded_by: "dod-omn20001-writer-shape"
+        reason: "The live ticket's AC4 is a work-ledger criterion, which the omniclaude pin test of the earlier item does not run."
+        retired_by: "q-fix9697-0140"
+        retired_at: "2026-12-30T09:00:00Z"

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 
-"""OMN-25856: three ticket contracts read current against their tickets' criteria.
+"""OMN-25856: ticket contracts read current against their tickets' criteria.
 
 The hourly closer reported criteria drift on OMN-26121, OMN-26678 and OMN-25912:
 a contract bound criteria the live ticket no longer carries. Each fixture is the
@@ -11,6 +11,7 @@ the check is dod_verify's own ``compare_criteria`` over the committed contract.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -60,7 +61,10 @@ def _drift(ticket: str) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("ticket", ["OMN-26121", "OMN-26678", "OMN-25912", "OMN-25856"])
+@pytest.mark.parametrize(
+    "ticket",
+    ["OMN-26121", "OMN-26678", "OMN-25912", "OMN-25856", "OMN-13967", "OMN-20001"],
+)
 def test_contract_reads_current_against_ticket_criteria(ticket: str) -> None:
     assert _drift(ticket) == []
 
@@ -75,6 +79,58 @@ def test_control_a_dropped_label_is_reported() -> None:
     assert pins is not None
     found = compare_criteria(pins, "OMN-26678", body)[0]
     assert [f"{d.kind.value}:{d.label}" for d in found] == ["deleted:AC3"]
+
+
+_LIVE_BINDINGS = {
+    "OMN-13967": {
+        "AC1": {"dod-omn-13967-ac1"},
+        "AC2": {"dod-omn-13967-ac2"},
+        "AC3": {"dod-omn-13967-ac3", "dod-omn-13967-retire-ac4"},
+    },
+    "OMN-20001": {
+        "AC1": {"dod-omn20001-event-identity"},
+        "AC2": {"dod-omn20001-projection-oracle"},
+        "AC3": {"dod-omn20001-question-state"},
+        "AC4": {"dod-omn20001-writer-shape"},
+        "AC5": {"dod-omn20001-pins-step-tests", "dod-omn20001-retire-deleted-criteria"},
+    },
+}
+
+
+@pytest.mark.parametrize("ticket", sorted(_LIVE_BINDINGS))
+def test_each_live_criterion_is_bound_by_its_own_items_only(ticket: str) -> None:
+    contract = yaml.safe_load((_ROOT / "contracts" / f"{ticket}.yaml").read_text())
+    items = contract["dod_evidence"]
+    retirements = resolve_retirements(items)
+    assert not retirements.refused
+    bound: dict[str, set[str]] = {}
+    for item in items:
+        for label in item.get("binds_ac", []):
+            if (item["id"], label) not in retirements.pairs:
+                bound.setdefault(label, set()).add(item["id"])
+    assert bound == _LIVE_BINDINGS[ticket]
+
+
+def test_omn20001_statements_and_delivers_are_the_live_ticket_criteria() -> None:
+    contract = yaml.safe_load((_ROOT / "contracts" / "OMN-20001.yaml").read_text())
+    body = (_FIXTURES / "criteria_OMN-20001.txt").read_text()
+    pins = extract_criteria_pins(contract, contract["dod_evidence"])
+    assert pins is not None
+    # An empty base judges every acceptance statement against the ticket's text.
+    assert compare_criteria(pins, "OMN-20001", body, base_statements=())[0] == ()
+    assert contract["delivers"] == ["AC1", "AC2", "AC3", "AC4", "AC5"]
+
+
+@pytest.mark.parametrize("ticket", ["OMN-13967", "OMN-20001", "OMN-25856"])
+def test_pre_commit_hook_runs_for_a_change_to_the_contract(ticket: str) -> None:
+    config = yaml.safe_load((_ROOT / ".pre-commit-config.yaml").read_text())
+    (files,) = [
+        hook["files"]
+        for repo in config["repos"]
+        for hook in repo["hooks"]
+        if hook["id"] == "closer-criteria-bindings"
+    ]
+    assert re.search(files, f"contracts/{ticket}.yaml")
 
 
 def test_local_done_gate_items_bind_no_criterion() -> None:

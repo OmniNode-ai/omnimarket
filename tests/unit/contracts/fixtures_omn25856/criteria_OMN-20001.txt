@@ -1,0 +1,7 @@
+## Acceptance criteria
+
+- [ ] AC1: a markdown-derived event and a typed event for the same row carry the same event_id, and the projection stores one row -- falsifier: uv run pytest tests/nodes/test_work_ledger_event_identity.py -q
+- [ ] AC2: folding events one at a time through the projection step, shuffled and redelivered, equals the core fold over the same set on a fixture covering all eleven row types -- falsifier: uv run pytest tests/nodes/test_work_ledger_projection_oracle.py -q
+- [ ] AC3: a question is ANSWERED when a ruling or consent names it, otherwise WITHDRAWN when a withdrawal names it, otherwise OPEN, and a reordered delivery never reopens an answered question -- falsifier: uv run pytest tests/nodes/test_work_ledger_question_state.py -q
+- [ ] AC4: the projection handler imports no ModelEventEnvelope in its pure half and the writer sets the runtime dispatch constant -- falsifier: uv run pytest tests/nodes/test_work_ledger_writer_shape.py -q
+- [ ] AC5: isolated: the tests of the sibling pins step pass in the runner image, where a python3 started without a PATH cannot find its standard library -- falsifier: `uv run pytest tests/ci/test_sibling_pins_omn20001.py -q` in the runner image fails at the merge base and passes on the change
