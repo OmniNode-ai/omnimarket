@@ -96,7 +96,7 @@ dod_evidence:
   - id: "dod-omn27064-savings-read-one-tenant"
     description: >-
       On a scratch Postgres, both savings views serve every column as the previous definitions did, and the writer's
-      read writes less temporary data, none for a small tenant; without migration 105 the block counts fail.
+      read writes less temporary data, none for a small tenant; without steps 105 to 107 the block counts fail.
     source: "manual"
     binds_ac: ["AC11"]
     execution_scope: "hosted_and_local"
