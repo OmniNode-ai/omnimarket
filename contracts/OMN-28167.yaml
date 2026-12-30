@@ -5,7 +5,8 @@ ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
   This change delivers AC175: every pool host row of the temp retention declaration names /tmp, so an entry idle past
-  the window is removed there; the lab run temp directory's pytest folder is a root of its own.
+  the window is removed there; the lab run temp directory's pytest folder is a root of its own. An entry holding own
+  git work, or one the keep list holds, is never removed and is named apart.
 delivers: ["AC175"]
 is_seam_ticket: false
 interface_change: false
@@ -512,4 +513,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_every_host_tmp.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28167-temp-kept-work"
+    description: >-
+      Real git repositories under a declared temp root: a clean pushed clone is still listed; uncommitted, untracked,
+      unpushed, stashed and unreadable repositories are not, and are named with their reason; so is what the declared
+      keep list holds; a folder taken up by a process or changed before removal stays.
+    source: "manual"
+    binds_ac: ["AC175"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention_kept_work.py -q --no-cov -p no:randomly"
         cwd: "."
