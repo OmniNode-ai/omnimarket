@@ -57,7 +57,7 @@ dod_evidence:
     binds_ac: [AC3]
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/nodes/node_projection_request_noop_compute -q --no-cov -n 0 -p no:randomly -k "later_delivery_is_told or told_the_stage or registration_that_raises or cannot_be_built"
+        check_value: uv run pytest tests/nodes/node_projection_request_noop_compute/test_request_noop_kept_evidence.py tests/nodes/node_projection_request_noop_compute/test_request_noop_runtime_entry_stage.py tests/nodes/node_projection_request_noop_compute/test_request_noop_runtime_entry_plugin.py -q --no-cov -n 0 -p no:randomly -k "later_delivery_is_told or told_the_stage or registration_that_raises or cannot_be_built"
         cwd: .
   - id: dod-omn28783-deploy-head-content
     description: >-
