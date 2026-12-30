@@ -12,8 +12,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import yaml
 
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
+from omnimarket.handlers.overlay_store.store_address_check import find_limit_findings
 from omnimarket.models.model_admit_bars import (
     ModelAdmitBarsDocument,
     ModelPileBarsDocument,
@@ -315,7 +317,7 @@ def test_the_count_is_of_threads_in_uninterruptible_sleep(tmp_path: Path) -> Non
     _proc(proc, "30", "30", "R")
     (proc / "30" / "task" / "31").mkdir()  # a thread that ended between reads
     (proc / "40").mkdir()  # a process that ended between reads
-    (proc / "self").mkdir()
+    _proc(proc, "self", "10", "D")  # a link to a process already counted
     assert _count(proc, tmp_path) == [f"{DISK_WAIT_TOOL_PREFIX}2"]
 
 
@@ -340,3 +342,39 @@ def test_the_writer_takes_the_pile_limits_in_their_own_record_only() -> None:
         )
     with pytest.raises(ValueError, match="max_disk_wait"):
         ModelPileBarsDocument.model_validate({"pile": {"max_disk_wait": 150}})
+
+
+NODES = Path(__file__).parents[3] / "src" / "omnimarket" / "nodes"
+
+
+def test_both_limits_can_be_set_and_are_declared_by_the_placement_node() -> None:
+    writer = yaml.safe_load(
+        (NODES / "node_overlay_setting_set_effect" / "contract.yaml").read_text()
+    )
+    placement = yaml.safe_load(
+        (NODES / "node_lab_placement_compute" / "contract.yaml").read_text()
+    )
+    entries: list[dict[str, object]] = []
+    pending: list[object] = [writer]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            if node.get("overlay_id") == PILE_OVERLAY_ID:
+                entries.append(node)
+            pending.extend(node.values())
+        elif isinstance(node, list):
+            pending.extend(node)
+    assert {e["key"]: e["path"] for e in entries} == {
+        "document": "document",
+        **{key: key.replace(".", "/") for key in PILE_KEYS},
+    }
+    assert {e["document_model"] for e in entries} == {
+        f"{ModelPileBarsDocument.__module__}:{ModelPileBarsDocument.__name__}"
+    }
+    assert placement["settings"]["store_overlay"] == PILE_OVERLAY_ID
+    assert tuple(placement["settings"]["keys"]) == PILE_KEYS
+
+
+def test_a_number_written_for_the_disk_wait_limit_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "limits.yaml").write_text("max_disk_wait_tasks: 150\n")
+    assert [f.line for f in find_limit_findings(tmp_path)] == [1]
