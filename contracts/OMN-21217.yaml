@@ -15,7 +15,7 @@ summary: >-
   captured list on the same key. T7 dashboard management remains separate.
   AC4 (merged on dev in #4540): every onex.snapshot exposure declares its own
   cleanup.policy on that exposure item.
-delivers: [AC2]
+delivers: [AC1]
 is_seam_ticket: true
 interface_change: true
 interfaces_touched: [events, protocols, public_api]
@@ -277,6 +277,19 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest \"tests/nodes/node_delegation_routing_reducer/test_hosted_ordered_models_omn21217.py::test_hosted_retry_walks_only_the_selected_keys_ordered_models\" -q -n 0 --no-cov --noconftest | grep -E '^2 passed( |,)'"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn21217-sweep-database-checks"
+    description: >-
+      The two real-Postgres credential check sets run through the verifier the
+      closing sweep uses, with every skip refused, on a throwaway database they
+      start when no server is provisioned. With neither, they exit with the
+      reserved code and the verifier records not run (database_not_available),
+      not passed and not failed.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_dod_verify/test_database_check_not_run_omn21217.py -q -n 0 --no-cov --refuse-skips"
         cwd: "${OMNI_HOME}/omnimarket"
 emergency_bypass:
   enabled: false
