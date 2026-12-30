@@ -379,6 +379,8 @@ class ModelUvCache(_Frozen):
     )  # `uv cache size` walks every file of the cache and can take minutes; also the bucket scan's deadline
     cap: ModelUvCacheCap | None = None
     free_disk: ModelUvFreeDiskRule | None = None
+    #: The most threads ``uv cache size`` may walk with; the walk then also runs at idle I/O priority. Unset: no limit.
+    size_walk_threads: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def one_rule(self) -> Self:
@@ -386,6 +388,8 @@ class ModelUvCache(_Frozen):
             raise ValueError("declare exactly one of min_gib and free_disk")
         if self.free_disk is not None and self.cap is not None:
             raise ValueError("a free_disk rule takes no cap")
+        if self.free_disk is not None and self.size_walk_threads is not None:
+            raise ValueError("a free_disk rule takes no size_walk_threads")
         if (
             self.cap is not None
             and self.min_gib is not None
@@ -594,6 +598,8 @@ class ModelRetentionBounds(_Frozen):
     uv_cache_max_timeout_seconds: float = Field(
         gt=0, allow_inf_nan=False
     )  # the most a uv cache row's timeout_seconds may declare: `uv cache size` is never run without a bound
+    # The walking threads `uv cache size` starts per CPU it may run on; a row's size_walk_threads is turned into CPUs by it.
+    uv_size_walk_threads_per_cpu: int = Field(ge=1)
     # How long a pass waits for busy runners to end a job, and how often it looks. Zero: it does not wait.
     runner_gap_wait_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
     runner_gap_poll_seconds: float = Field(default=1, gt=0, allow_inf_nan=False)

@@ -3633,6 +3633,9 @@ units:
       run_timeout_s: 3600
       run_at_load: false
       description: every 6 hours
+      # OMN-28167: every pool host has the same calendar slots, so the hosts walk their uv caches in the same minute. Each
+      # timer starts at its own offset below this many seconds (FixedRandomDelay: from the machine id, the user and the unit).
+      random_delay_seconds: 3600
     registry_project: omnimarket
     tick_no_sync: true
     interpreter_candidates:

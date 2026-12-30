@@ -76,6 +76,13 @@ handler_routing:
         module: omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention_settings
       input_model: omnimarket.nodes.node_host_retention_effect.models.model_host_retention_settings.ModelHostRetentionSettingsRequest
       output_model: omnimarket.nodes.node_host_retention_effect.models.model_host_retention_settings.ModelHostRetentionSettings
+    # The size walk of a uv cache row that declares size_walk_threads, asked for by the pass through its container.
+    - operation: size_uv_cache
+      handler:
+        name: HandlerUvCacheSizeWalk
+        module: omnimarket.nodes.node_host_retention_effect.handlers.handler_uv_cache_size_walk
+      input_model: omnimarket.nodes.node_host_retention_effect.models.model_uv_cache_size_walk.ModelUvCacheSizeWalkRequest
+      output_model: omnimarket.nodes.node_host_retention_effect.models.model_uv_cache_size_walk.ModelUvCacheSizeWalk
 terminal_event: onex.evt.omnimarket.host-retention-completed.v1
 lab_proof_surface:
   runs_by: schedule
@@ -173,6 +180,11 @@ retention_bounds:
   # timeout, and a row above this number (or one that is not a finite number) is refused before any of them runs. The number is the
   # hour a hygiene tick may run (the unit's TimeoutStartSec).
   uv_cache_max_timeout_seconds: 3600
+  # OMN-28167: the walking threads `uv cache size` starts per CPU it may run on. uv reads no thread variable for this walk
+  # (read on uv 0.13.6: RAYON_NUM_THREADS, TOKIO_WORKER_THREADS and UV_CONCURRENT_CACHE_READS changed nothing); the CPUs it
+  # may run on set the number: one CPU gave 3 walking threads, two gave 6, four or more gave 12. A row's size_walk_threads
+  # divided by this, rounded down, is the CPUs the walk is limited to; a number below it is refused.
+  uv_size_walk_threads_per_cpu: 3
   uv_evictable_buckets:
     archive-v0: {depth: 1, keep_linked: true}
     git-v0/checkouts: {depth: 2, keep_linked: false}

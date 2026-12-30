@@ -89,9 +89,16 @@ from omnimarket.nodes.node_host_retention_effect.models.model_host_retention_set
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention_settings import (
     RefusalError as RefusalError,
 )
+from omnimarket.nodes.node_host_retention_effect.models.model_uv_cache_size_walk import (
+    ModelUvCacheSizeWalkRequest,
+)
 from omnimarket.nodes.node_host_retention_effect.protocols.protocol_host_retention_settings import (
     SETTINGS_PROTOCOL,
     ProtocolHostRetentionSettings,
+)
+from omnimarket.nodes.node_host_retention_effect.protocols.protocol_uv_cache_size_walk import (
+    SIZE_WALK_PROTOCOL,
+    ProtocolUvCacheSizeWalk,
 )
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_file_retention import (
     load_file_policy,
@@ -365,6 +372,14 @@ def validate_declarations(
             refusals.append(
                 f"uv cache {cache.path}: timeout_seconds {cache.timeout_seconds:g} is above the "
                 f"contract maximum {bounds.uv_cache_max_timeout_seconds:g}"
+            )
+        if (
+            cache.size_walk_threads is not None
+            and cache.size_walk_threads < bounds.uv_size_walk_threads_per_cpu
+        ):
+            refusals.append(
+                f"uv cache {cache.path}: size_walk_threads {cache.size_walk_threads} is below the "
+                f"{bounds.uv_size_walk_threads_per_cpu} threads uv walks with on one CPU"
             )
         for label, rule in (("cap", cache.cap), ("free_disk", cache.free_disk)):
             if rule is None:
@@ -1140,6 +1155,8 @@ def _uv_cache(
     now: float,
     dry_run: bool,
     buckets: dict[str, ModelUvBucketBound],
+    walk_threads_per_cpu: int,
+    size_walk: ProtocolUvCacheSizeWalk,
     refs: ProcessReferences | None,
     ports: HostRetentionPorts,
     out: _Pass,
@@ -1164,10 +1181,23 @@ def _uv_cache(
     if min_gib is None:  # the model admits exactly one of min_gib and free_disk
         out.errors.append(f"{cache.path}: no uv cache rule declared")
         return
+
+    def measure() -> int:
+        timeout_s = out.remaining(cache.timeout_seconds)
+        if cache.size_walk_threads is None:
+            return ports.uv_cache.size_bytes(cache.uv_binary, cache.path, timeout_s)
+        return size_walk.handle(
+            ModelUvCacheSizeWalkRequest(
+                uv_binary=cache.uv_binary,
+                cache_dir=cache.path,
+                timeout_s=timeout_s,
+                # Rounded down, so the walk never has more threads than the row declares.
+                walk_cpus=cache.size_walk_threads // walk_threads_per_cpu,
+            )
+        ).bytes
+
     try:
-        size = ports.uv_cache.size_bytes(
-            cache.uv_binary, cache.path, out.remaining(cache.timeout_seconds)
-        )
+        size = measure()
     except OSError as exc:
         out.os_error(UV_CACHE, cache.path, exc)
         return
@@ -1206,9 +1236,7 @@ def _uv_cache(
             cache.ci_prune,
             out.remaining(cache.timeout_seconds),
         )
-        after = ports.uv_cache.size_bytes(
-            cache.uv_binary, cache.path, out.remaining(cache.timeout_seconds)
-        )
+        after = measure()
     except UvCacheInUseError:
         # Another uv process holds the cache lock (OMN-26097): the prune did not run, which is not a failed pass. The cap
         # pass below still evicts whole entries no process references, measured from the size read before the prune.
@@ -1291,6 +1319,13 @@ class HandlerHostRetention:
             SETTINGS_PROTOCOL
         )
         return settings
+
+    @property
+    def _size_walk(self) -> ProtocolUvCacheSizeWalk:
+        size_walk: ProtocolUvCacheSizeWalk = self._container.get_service(
+            SIZE_WALK_PROTOCOL
+        )
+        return size_walk
 
     def _declared_paths(self, row: ModelHostRetention) -> list[str]:
         request = ModelHostRetentionSettingsRequest(declared_paths_of=row)
@@ -1472,6 +1507,8 @@ class HandlerHostRetention:
                     now=now,
                     dry_run=request.dry_run,
                     buckets=bounds.uv_evictable_buckets,
+                    walk_threads_per_cpu=bounds.uv_size_walk_threads_per_cpu,
+                    size_walk=self._size_walk,
                     refs=refs,
                     ports=ports,
                     out=out,

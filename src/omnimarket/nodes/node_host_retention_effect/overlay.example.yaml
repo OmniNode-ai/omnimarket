@@ -20,6 +20,8 @@
 #   timeout is minutes (it held a Mac's cores for over half an hour). `free_disk`: no size is ever read; the free space of the cache's
 #   filesystem is read once, and only below min_free_gib are entries untouched for keep_days evicted, oldest first, until the entries'
 #   own bytes bring the free space to target_free_gib.
+#   `size_walk_threads` on a `min_gib` rule: the most threads that walk may use. The walk is then limited to the CPUs that give
+#   at most that many (4 gives one CPU and 3 threads) and runs at idle I/O priority. Unset: no limit.
 # docker_timeout_seconds: the most one docker call may take; past it the runner state or the container mounts read as unreadable.
 hosts:
   - name: pool-a
@@ -160,6 +162,7 @@ hosts:
         min_gib: 20
         ci_prune: false
         timeout_seconds: 1800
+        size_walk_threads: 4
         # After the prune, if the cache still holds more than cap_gib, evict whole entries of the listed
         # buckets (the contract names the allowed ones) oldest-first until the cache is at or under cap_gib.
         # An entry is kept when it is hardlinked into a virtual environment, changed within keep_days,
