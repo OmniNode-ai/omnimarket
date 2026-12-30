@@ -26,8 +26,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -58,6 +59,7 @@ from omnimarket.handlers.model_catalog import (
     models_dev_provider_id,
     runtime_catalog_entry,
 )
+from omnimarket.handlers.provider_secret_scrubbing import masked_forms_of
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -680,6 +682,38 @@ def _is_transient_model_failure(result: ModelLlmDelegationCallResult) -> bool:
     ).startswith(IN_BODY_ERROR_MESSAGE_PREFIX)
 
 
+def _written_forms_of(secret: str) -> re.Pattern[str]:
+    """The key as it is, or as a JSON text writes it: ``\\/`` or ``\\u002B`` (OMN-28736)."""
+    return re.compile(
+        "".join(
+            sign
+            if sign.isalnum()
+            else rf"(?:\\?{re.escape(sign)}|(?i:\\u{ord(sign):04x}))"
+            for sign in secret
+        )
+    )
+
+
+def cut_sent_keys(value: Any, secrets: tuple[str, ...]) -> Any:
+    """``value``, a text or a whole JSON body, without the keys the call was made with.
+
+    Every other word stays as it is, so a rule that reads the words still sees the same
+    ones. A number is a text here only when it holds a key (OMN-28736).
+    """
+    if isinstance(value, Mapping):
+        return {
+            cut_sent_keys(name, secrets): cut_sent_keys(inner, secrets)
+            for name, inner in value.items()
+        }
+    if isinstance(value, list):
+        return [cut_sent_keys(inner, secrets) for inner in value]
+    text = str(value)
+    for secret in sorted(secrets, key=len, reverse=True):
+        text = _written_forms_of(secret).sub("[redacted]", text)
+        text = masked_forms_of(secret).sub("[redacted]", text)
+    return value if text == str(value) else text
+
+
 class HandlerLlmDelegationCall:
     """Executes a single LLM API call and returns a typed result with cost telemetry.
 
@@ -697,6 +731,7 @@ class HandlerLlmDelegationCall:
         request: ModelLlmDelegationCallRequest,
         endpoint_url: str,
         *,
+        sent_keys: tuple[str, ...],
         succeeded: bool,
         latency_ms: int,
         error_message: str = "",
@@ -711,6 +746,10 @@ class HandlerLlmDelegationCall:
         process, and the dispatch port in the parent is what delivers it and
         what must see it before its next routing decision. Never raises:
         observation enriches a call that has already happened.
+
+        OMN-28736: a server can repeat the key in any field. ``sent_keys`` has no
+        default, so no call can forget it, and the keys are cut out here, before the
+        record, the verdict and the log are made.
         """
         verdict: ModelQuotaVerdict | None = None
         observation: ModelProviderQuotaObserved | None = None
@@ -736,13 +775,13 @@ class HandlerLlmDelegationCall:
                     endpoint_url=endpoint_url,
                     api_key_ref=request.secret_ref,
                     model_name=request.model_id,
-                    error_message=error_message,
+                    error_message=cut_sent_keys(error_message, sent_keys),
                     observed_at=now,
                     latency_ms=latency_ms,
                     source=EnumProviderQuotaSource.INPROCESS_EFFECT,
                     correlation_id=correlation,
                     http_status=http_status,
-                    body=body,
+                    body=cut_sent_keys(body, sent_keys),
                     headers=headers,
                 )
         except Exception as exc:
@@ -1440,6 +1479,7 @@ class HandlerLlmDelegationCall:
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=(),
                 succeeded=False,
                 latency_ms=int(request.timeout_seconds * 1000),
                 error_message="request timed out",
@@ -1466,7 +1506,9 @@ class HandlerLlmDelegationCall:
             # scrubbed out of whatever the provider says back.
             sent_keys = secrets_from_headers(outbound_headers)
             status_text = (
-                scrub_secrets(raw_text, sent_keys) if isinstance(raw_text, str) else ""
+                scrub_secrets(cut_sent_keys(raw_text, sent_keys), sent_keys)
+                if isinstance(raw_text, str)
+                else ""
             )
             # OMN-20157: the body is read too, so a 402, a billing refusal on a
             # 400/403, Google's 400 "API key not valid" and a 404 model-not-found
@@ -1489,7 +1531,9 @@ class HandlerLlmDelegationCall:
             # unit tests that pass a bare MagicMock() as the response.
             response_text = status_text
             detail = response_text.strip() if isinstance(response_text, str) else ""
-            error_message = str(exc)
+            # OMN-28736: the words of the status and a redirect's address are the
+            # server's too.
+            error_message = cut_sent_keys(str(exc), sent_keys)
             if detail:
                 error_message = f"{error_message} | provider response: {detail[:2000]}"
             # OMN-16891: a 429 is not one failure class. Classify it against the
@@ -1521,6 +1565,7 @@ class HandlerLlmDelegationCall:
             observation, verdict = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=sent_keys,
                 succeeded=False,
                 latency_ms=0,
                 error_message=error_message,
@@ -1602,10 +1647,12 @@ class HandlerLlmDelegationCall:
             # reset it (ReadError). A rung killed mid-call lands here. Timeouts
             # are typed above (TimeoutException is a TransportError), so this
             # is the endpoint-gone case: retryable, same class as an outage.
-            error_message = str(exc) or type(exc).__name__
+            sent_keys = secrets_from_headers(outbound_headers)
+            error_message = cut_sent_keys(str(exc), sent_keys) or type(exc).__name__
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=sent_keys,
                 succeeded=False,
                 latency_ms=0,
                 error_message=error_message,
@@ -1629,17 +1676,20 @@ class HandlerLlmDelegationCall:
                 detail_text=str(exc),
             )
         except Exception as exc:
+            sent_keys = secrets_from_headers(outbound_headers)
+            error_message = cut_sent_keys(str(exc), sent_keys)
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=sent_keys,
                 succeeded=False,
                 latency_ms=0,
-                error_message=str(exc),
+                error_message=error_message,
             )
             return self._failure_result(
                 request,
                 EnumDelegationFailureClass.UNKNOWN,
-                str(exc),
+                error_message,
                 quota_observation=observation,
                 secret_source=secret_source,
             )
@@ -1651,18 +1701,20 @@ class HandlerLlmDelegationCall:
         # local path too, where INVALID_JSON below is deliberately terminal.
         # Read before the empty-choices branch so the two facts cannot be
         # conflated (live: correlation c1838c39, 2026-09-12T19:11:59Z).
-        provider_error = provider_error_from_body(response_json)
+        # OMN-28736: a server can repeat the key, whatever form it has.
+        sent_keys = secrets_from_headers(outbound_headers)
+        provider_error = provider_error_from_body(
+            cut_sent_keys({"error": response_json.get("error")}, sent_keys)
+        )
         if provider_error is not None:
-            # OMN-28736: a server can repeat the key, whatever form it has.
-            error_text = provider_error.as_error_message(
-                secrets_from_headers(outbound_headers)
-            )
+            error_text = provider_error.as_error_message(sent_keys)
             # OMN-20154: an aggregator's in-body refusal is a provider call
             # like any other; a rate-limit class inside a 200 is classified
             # as the 429 it is.
             observation, _ = self._observe_quota(
                 request,
                 endpoint_url,
+                sent_keys=sent_keys,
                 succeeded=False,
                 latency_ms=latency_ms,
                 error_message=error_text,
@@ -1800,7 +1852,11 @@ class HandlerLlmDelegationCall:
         )
 
         observation, _ = self._observe_quota(
-            request, endpoint_url, succeeded=True, latency_ms=latency_ms
+            request,
+            endpoint_url,
+            sent_keys=(),
+            succeeded=True,
+            latency_ms=latency_ms,
         )
         result = result.model_copy(update={"quota_observation": observation})
         result.record_charge_evidence(anthropic_messages.charge_evidence(response_json))
@@ -1893,7 +1949,11 @@ class HandlerLlmDelegationCall:
             http_status=200,
         )
         observation, _ = self._observe_quota(
-            request, endpoint_url, succeeded=True, latency_ms=latency_ms
+            request,
+            endpoint_url,
+            sent_keys=(),
+            succeeded=True,
+            latency_ms=latency_ms,
         )
         result = result.model_copy(update={"quota_observation": observation})
         result.record_charge_evidence(anthropic_messages.charge_evidence(response_json))

@@ -9,6 +9,8 @@ house rungs after the customer's key, so a run that leaves the key is seen.
 
 from __future__ import annotations
 
+import json
+import logging
 from itertools import chain
 from pathlib import Path
 from typing import Any
@@ -46,6 +48,7 @@ from tests.test_omn20157_byok_model_discovery_and_typed_refusals import (
     SUCCESSOR_URL,
     FakeProvider,
     _bind_effect,
+    _request,
     _row,
 )
 from tests.unit.delegation.test_customer_model_list_omn28736 import (
@@ -58,8 +61,9 @@ pytestmark = pytest.mark.unit
 FIRST, SECOND, THIRD = "vendor/first", "vendor/second", "vendor/third"
 
 
-#: A status, or a status and the body that the provider writes with it.
-Answered = int | tuple[int, dict[str, Any]]
+#: A status, or a status and the body that the provider writes with it, or a whole
+#: response of its own, or what a broken connection raises.
+Answered = int | tuple[int, dict[str, Any]] | httpx.Response | Exception
 
 
 class _Provider(FakeProvider):
@@ -78,6 +82,11 @@ class _Provider(FakeProvider):
             self.statuses = chain([said], self.statuses)
             return super().response(url, payload, headers)
         self.calls.append((url, payload["model"]))
+        if isinstance(said, Exception):
+            raise said
+        if isinstance(said, httpx.Response):
+            said.request = httpx.Request("POST", url)
+            return said
         status, body = said
         return httpx.Response(status, request=httpx.Request("POST", url), json=body)
 
@@ -388,3 +397,193 @@ async def test_a_key_that_is_a_word_of_our_own_sentence_changes_no_rule(
 
     assert response.status == "failed"
     assert _on_the_key(provider) == [FIRST]
+
+
+#: Every field of an error in which a server can repeat the key, and two odd forms.
+_PLACES: dict[str, dict[str, Any]] = {
+    "code": {"code": UNKNOWN_FORM},
+    "part of the code": {"code": f"bad-{UNKNOWN_FORM}-limit"},
+    "masked in the code": {"code": f"{UNKNOWN_FORM[:4]}****{UNKNOWN_FORM[-4:]}"},
+    "status": {"status": UNKNOWN_FORM},
+    "type": {"type": UNKNOWN_FORM},
+    "message": {"message": f"rate limit for {UNKNOWN_FORM}"},
+    "metadata": {
+        "metadata": {"error_type": UNKNOWN_FORM, "limit_source": UNKNOWN_FORM}
+    },
+    "list in the code": {"code": [UNKNOWN_FORM]},
+    "name in the code": {"code": {UNKNOWN_FORM: 1}},
+}
+
+
+async def _everything_kept(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    answered: Answered,
+    key: str = UNKNOWN_FORM,
+) -> dict[str, str]:
+    """The record of the limits, the result with its reason, and the log of one run."""
+    limits: list[str] = []
+    monkeypatch.setattr(
+        port.EmitEffectQuotaObservationSink,
+        "emit",
+        lambda _self, seen: limits.append(seen.model_dump_json()),
+    )
+    caplog.set_level(logging.DEBUG)
+    response, provider = await _run(
+        monkeypatch, tmp_path, [answered] * 9, (FIRST,), key=key
+    )
+    assert response.status == "failed"
+    assert set(_on_the_key(provider)) == {FIRST}
+    assert limits
+    return {
+        "limits": "".join(limits),
+        "result": response.model_dump_json(),
+        "log": caplog.text,
+    }
+
+
+@pytest.mark.parametrize("place", _PLACES)
+@pytest.mark.parametrize("status", [429, 400, 503, 200])
+async def test_no_field_of_an_error_brings_the_key_into_what_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+    place: str,
+) -> None:
+    said = {"message": "rate limit reached", **_PLACES[place]}
+    kept = await _everything_kept(
+        monkeypatch, tmp_path, caplog, (status, {"error": said})
+    )
+
+    shown = [UNKNOWN_FORM, f"{UNKNOWN_FORM[:4]}****"]
+    assert [where for where, text in kept.items() if any(s in text for s in shown)] == (
+        []
+    )
+
+
+@pytest.mark.parametrize("status", [429, 200])
+async def test_a_key_of_digits_that_comes_back_as_a_number_is_cut_out(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+) -> None:
+    key = "4071" * 4
+    kept = await _everything_kept(
+        monkeypatch,
+        tmp_path,
+        caplog,
+        (status, _error("rate limit reached", code=int(key))),
+        key,
+    )
+
+    assert [where for where, text in kept.items() if key in text] == []
+
+
+@pytest.mark.parametrize(
+    "answered",
+    [
+        httpx.Response(302, headers={"Location": f"https://x.test/{UNKNOWN_FORM}"}),
+        httpx.Response(
+            503, extensions={"reason_phrase": f"No {UNKNOWN_FORM}".encode()}
+        ),
+        httpx.RemoteProtocolError(f"illegal status line: {UNKNOWN_FORM}"),
+        RuntimeError(f"malformed output: {UNKNOWN_FORM}"),
+    ],
+    ids=["address of a redirect", "words of the status", "broken answer", "other"],
+)
+async def test_no_text_outside_the_body_brings_the_key_into_what_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    answered: Answered,
+) -> None:
+    kept = await _everything_kept(monkeypatch, tmp_path, caplog, answered)
+
+    assert [where for where, text in kept.items() if UNKNOWN_FORM in text] == []
+
+
+@pytest.mark.parametrize("sign", ["/", '"', "\\", "+"])
+@pytest.mark.parametrize("status", [429, 503])
+async def test_a_key_that_json_writes_in_another_way_is_cut_out(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+    sign: str,
+) -> None:
+    """The text of an HTTP error is kept as the server wrote it: PHP writes ``\\/`` for a
+    slash and .NET writes ``\\u002B`` for a plus."""
+    key = sign.join(["acme", "customer", "41f7c2d9e0"])
+    written = json.dumps(_error("rate limit for " + key, code=key))
+    written = written.replace("/", "\\/").replace("+", "\\u002B")
+    kept = await _everything_kept(
+        monkeypatch, tmp_path, caplog, httpx.Response(status, text=written), key
+    )
+
+    assert [where for where, text in kept.items() if "41f7c2d9e0" in text] == []
+
+
+#: Z.AI's answer when the plan is used up: a number, a sentence with the time, a reset.
+_USED_UP = "Usage limit reached. Your limit will reset at 2099-08-30 20:32:52"
+
+
+def _observed(message: str, **more: Any) -> tuple[Any, Any]:
+    """What a call that hands over the provider's raw words gets back."""
+    return effect.HandlerLlmDelegationCall()._observe_quota(
+        _request(),
+        _row("glm").endpoint_url,
+        succeeded=False,
+        latency_ms=0,
+        error_message=message,
+        http_status=429,
+        **more,
+    )
+
+
+def test_the_rule_for_a_limit_is_the_same_when_the_key_stands_beside_it() -> None:
+    said = _error(f"{_USED_UP} for {UNKNOWN_FORM}", code=1310)
+    seen, verdict = _observed("busy", body=said, sent_keys=(UNKNOWN_FORM,))
+    _, plain = _observed("busy", body=_error(_USED_UP, code=1310), sent_keys=())
+
+    assert plain.provider_code == "1310"
+    assert (verdict.disposition, verdict.provider_code, verdict.disabled_until) == (
+        plain.disposition,
+        plain.provider_code,
+        plain.disabled_until,
+    )
+    assert UNKNOWN_FORM not in seen.model_dump_json()
+
+
+def test_a_body_without_the_key_stays_as_the_provider_sent_it() -> None:
+    body = {
+        "error": {
+            "code": 1310,
+            "message": "risk" + "-free-models-per-day-high-balance",
+            "param": None,
+            "details": [{"retryDelay": "37s", "final": False, "limit": 1.5}],
+        }
+    }
+
+    cut = effect.cut_sent_keys(body, (UNKNOWN_FORM,))
+    assert repr(cut) == repr(body)
+
+
+def test_a_new_call_cannot_forget_the_key() -> None:
+    """The raw words of the provider are safe, and leaving out the keys is an error."""
+    seen, _ = effect.HandlerLlmDelegationCall()._observe_quota(
+        _request(),
+        _row("glm").endpoint_url,
+        sent_keys=(UNKNOWN_FORM,),
+        succeeded=False,
+        latency_ms=0,
+        error_message=f"Unknown key {UNKNOWN_FORM}",
+    )
+    assert seen is not None
+    assert "Unknown key" in (seen.reason or "")
+    assert UNKNOWN_FORM not in seen.model_dump_json()
+
+    with pytest.raises(TypeError, match="sent_keys"):
+        _observed("busy")

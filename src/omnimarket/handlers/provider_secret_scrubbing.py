@@ -44,7 +44,7 @@ _MASKED_SHAPES: re.Pattern[str] = re.compile(
 _MASK_TAIL = r"[A-Za-z0-9_\-]{0,48}"
 
 
-def _masked_forms_of(secret: str) -> re.Pattern[str]:
+def masked_forms_of(secret: str) -> re.Pattern[str]:
     """The stored key's own first four or last four characters, joined by a mask."""
     head, tail = re.escape(secret[:4]), re.escape(secret[-4:])
     return re.compile(
@@ -90,7 +90,7 @@ def scrub_secrets(text: str, secrets: tuple[str, ...] = ()) -> str:
     for secret in sorted({s.strip() for s in secrets if s}, key=len, reverse=True):
         if len(secret) >= _MIN_EXACT_SECRET_CHARS:
             text = text.replace(secret, "[redacted]")
-            text = _masked_forms_of(secret).sub("[redacted]", text)
+            text = masked_forms_of(secret).sub("[redacted]", text)
     text = _MASKED_SHAPES.sub("[redacted]", text)
     # The shapes the prompt check knows come last: they would take a name glued to a key along.
     return KEY_SHAPES.sub("[redacted]", _SECRET_SHAPES.sub("[redacted]", text))
