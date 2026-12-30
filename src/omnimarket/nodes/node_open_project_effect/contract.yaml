@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_open_project_effect
+contract_name: node_open_project_effect
+node_name: node_open_project_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: EFFECT_GENERIC
+lifecycle: experimental
+runtime_profiles: []
+description: >-
+  Answers which folder a delegated model may read: the folder onex runs in, and none in the home folder or one
+  above it. The Claude Code hook runs onex in the home folder and hands over the open project in a setting of its own process.
+  That folder is offered when it is absolute, can be read and neither is nor holds the home folder.
+input_model:
+  name: ModelOpenProjectRequest
+  module: omnimarket.models.open_project
+  description: Nothing to be told the folder, or the project to hand over first.
+output_model:
+  name: ModelOpenProjectResult
+  module: omnimarket.models.open_project
+  description: The folder that may be read, or none.
+handler:
+  module: omnimarket.nodes.node_open_project_effect.handlers.handler_open_project
+  class: HandlerOpenProject
+  input_model: omnimarket.models.open_project.ModelOpenProjectRequest
+  output_model: omnimarket.models.open_project.ModelOpenProjectResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_open_project_effect.handlers.handler_open_project:HandlerOpenProject
+  handlers:
+  - operation: open_project
+    handler:
+      name: HandlerOpenProject
+      module: omnimarket.nodes.node_open_project_effect.handlers.handler_open_project
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: It reads the folder and the settings of the process that asks; no bus topic reaches it.
+  external_trigger: Direct Python invocation by the Claude Code prompt hook and by the file tools of a delegated model.
+  callers:
+    - path: src/omnimarket/nodes/node_hook_delegate_effect/handlers/handler_prompt_delegate.py
+    - path: src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/read_only_file_tools.py
+env_dependencies:
+  ONEX_DELEGATE_PROJECT_FOLDER:
+    required: false
+    default: ""
+    description: "Set by the Claude Code hook itself for the onex delegate it starts: the open project's folder. The hook drops a value from outside. onex asks it only when it runs in the home folder."
+descriptor:
+  node_archetype: effect
+  purity: side_effecting
+  idempotent: true
+  timeout_ms: 10000
+  runtime_profiles: []
+metadata:
+  ticket: OMN-28191
+  transport_type: local
+  description: Answers which folder a delegated model may read.
+  author: OmniNode Platform Team

@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import logging
 import os
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import overload
+from typing import Any, overload
 from uuid import UUID
 
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
@@ -27,15 +28,20 @@ from omnimarket.handlers.declared_row_count import (
     count_sweep_claim_rows,
 )
 from omnimarket.handlers.declared_table_sizes import (
+    UNBOUND_ALARM,
     ModelDatabaseSizes,
     SizeConnect,
     read_declared_table_sizes,
     table_size_interval_seconds,
 )
+from omnimarket.handlers.delivery_cache import load_contract
 from omnimarket.handlers.lab_database_psql import (
     lab_database_psql_argv,
     lab_database_psql_env,
 )
+from omnimarket.projection.postgres_read_database import connect_read_only
+from omnimarket.projection.relation_domains import NODES_DIR
+from omnimarket.projection.runner import ModelProjectionRuntimeBinding
 
 # Injectable probe seam (OMN-13676). The database sweep collects every signal it
 # classifies by shelling ``psql`` against live projection databases. To make the
@@ -45,6 +51,8 @@ from omnimarket.handlers.lab_database_psql import (
 # stderr)``. Production wiring leaves it ``None`` and the module default ``_psql``
 # (real subprocess) is used; tests inject a fake that returns synthetic rows.
 PsqlRunner = Callable[[str, str], tuple[int, str, str]]
+
+_log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Models
@@ -112,6 +120,31 @@ class ModelMigrationStateResult(BaseModel):
     message: str = ""
 
 
+class ModelRecordKeyReading(BaseModel):
+    """One declared record key's state — booleans and a count, never a row value."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schema_name: str
+    table_name: str
+    index_name: str
+    second_key_column: str
+    key_present: bool = False
+    key_valid: bool = False
+    rows_with_empty_second_key: int | None = None
+
+
+class ModelRecordKeysRead(BaseModel):
+    """The declared record keys of one database, or why they were not read."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    database: str
+    keys: list[ModelRecordKeyReading] = Field(default_factory=list)
+    alarm: str = ""
+    error: str = ""
+
+
 class DatabaseSweepRequest(BaseModel):
     """Input for the database sweep handler."""
 
@@ -128,6 +161,8 @@ class DatabaseSweepRequest(BaseModel):
     claim_delivery_id: UUID | None = None
     # Set means the run answers only the table sizes of the declared databases.
     table_sizes: bool = False
+    # Set means the run answers only the state of the declared record keys.
+    record_keys: bool = False
 
 
 class DatabaseSweepResult(BaseModel):
@@ -155,6 +190,139 @@ class DatabaseSweepResult(BaseModel):
     claim_row_count: int | None = None
     claim_read_error: str = ""
     table_size_results: list[ModelDatabaseSizes] = Field(default_factory=list)
+    record_key_results: ModelRecordKeysRead | None = None
+
+
+# ---------------------------------------------------------------------------
+# Declared record keys (OMN-28340)
+# ---------------------------------------------------------------------------
+
+_RECORD_KEY_CONTRACT = NODES_DIR / "node_database_sweep" / "contract.yaml"
+
+# A declared record key is a unique index: present means pg_index holds it for
+# the declared table, valid means its indisvalid flag is set.
+_INDEX_STATE_SQL = (
+    "SELECT i.indisvalid FROM pg_index i "
+    "WHERE i.indexrelid = to_regclass(%s) "
+    "AND i.indrelid = to_regclass(%s) AND i.indisunique"
+)
+
+# The second key column's nullability and type decide which empty rows can
+# exist at all; nothing of a row value is selected.
+_COLUMN_STATE_SQL = (
+    "SELECT a.attnotnull, a.atttypid = 'text'::regtype FROM pg_attribute a "
+    "WHERE a.attrelid = to_regclass(%s) AND a.attname = %s AND NOT a.attisdropped"
+)
+
+_COUNT_TEXT_EMPTY_SQL = "SELECT count(*) FROM {} WHERE {} IS NULL OR {} = ''"
+_COUNT_NULLABLE_SQL = "SELECT count(*) FROM {} WHERE {} IS NULL"
+
+
+def _quoted(identifier: str) -> str:
+    """Quote a contract-declared identifier as PostgreSQL reads it."""
+    escaped = identifier.replace('"', '""')
+    return f'"{escaped}"'
+
+
+def _read_one_record_key(cur: Any, entry: Mapping[str, Any]) -> ModelRecordKeyReading:
+    """Answer one declared key's state with booleans and a count only."""
+    schema = str(entry["schema"])
+    table = str(entry["table"])
+    index = str(entry["index"])
+    column = str(entry["second_key_column"])
+    relation = f"{schema}.{table}"
+
+    cur.execute(_INDEX_STATE_SQL, (f"{schema}.{index}", relation))
+    state = cur.fetchone()
+    key_present = state is not None
+    key_valid = bool(state[0]) if state is not None else False
+
+    cur.execute(_COLUMN_STATE_SQL, (relation, column))
+    column_state = cur.fetchone()
+    rows_with_empty: int | None
+    if column_state is None:
+        # Table or column missing: the count is unknown, never zero.
+        rows_with_empty = None
+    else:
+        not_null, is_text = bool(column_state[0]), bool(column_state[1])
+        if is_text:
+            query = _COUNT_TEXT_EMPTY_SQL.format(
+                f"{_quoted(schema)}.{_quoted(table)}",
+                _quoted(column),
+                _quoted(column),
+            )
+            cur.execute(query)
+            rows_with_empty = int(cur.fetchone()[0])
+        elif not not_null:
+            query = _COUNT_NULLABLE_SQL.format(
+                f"{_quoted(schema)}.{_quoted(table)}",
+                _quoted(column),
+            )
+            cur.execute(query)
+            rows_with_empty = int(cur.fetchone()[0])
+        else:
+            # NOT NULL and not text: the database refuses an empty second key,
+            # so the answer is 0 without scanning the table.
+            rows_with_empty = 0
+
+    return ModelRecordKeyReading(
+        schema_name=schema,
+        table_name=table,
+        index_name=index,
+        second_key_column=column,
+        key_present=key_present,
+        key_valid=key_valid,
+        rows_with_empty_second_key=rows_with_empty,
+    )
+
+
+def read_declared_record_keys(
+    contract_path: Path = _RECORD_KEY_CONTRACT,
+    *,
+    connect: SizeConnect | None = None,
+) -> ModelRecordKeysRead:
+    """Answer the state of the record keys the contract's ``record_key_read`` names.
+
+    The same shape as ``read_declared_table_sizes``: a DSN secret ref resolved
+    as the projection binding resolves it (an unbound, blank or templated one is
+    a named alarm with no keys, never a healthy empty answer), a read-only session, and a
+    driver error reduced to its class name and pgcode — the message can carry
+    the address or row data, so it never leaves this function.
+    """
+    block = load_contract(contract_path)["record_key_read"]
+    database = block["database"]
+    name = str(database["name"])
+    ref = str(database["database_url_secret_ref"])
+    # Only the database reference of the binding is used: this read holds no consumer.
+    binding = ModelProjectionRuntimeBinding.model_construct(
+        kafka_bootstrap_servers="", database_url_secret_ref=ref
+    )
+    try:
+        dsn = binding.resolve_database_url()
+    except RuntimeError:
+        dsn = ""
+    if not dsn or dsn.startswith("$"):
+        _log.error("ALARM %s: %s has no address (%s)", UNBOUND_ALARM, name, ref)
+        return ModelRecordKeysRead(database=name, alarm=UNBOUND_ALARM)
+    if connect is None:
+        connect = connect_read_only
+    conn: Any = None
+    try:
+        conn = connect(dsn)
+        conn.set_session(readonly=True)
+        with conn.cursor() as cur:
+            keys = [_read_one_record_key(cur, entry) for entry in block.get("keys", [])]
+    except Exception as exc:
+        # The message can carry the address or row data, so only the class and
+        # code leave.
+        code = getattr(exc, "pgcode", None)
+        error = type(exc).__name__ + (f" ({code})" if code else "")
+        _log.error("record keys of %s not read: %s", name, error)
+        return ModelRecordKeysRead(database=name, error=error)
+    finally:
+        if conn is not None:
+            conn.close()
+    return ModelRecordKeysRead(database=name, keys=keys)
 
 
 # ---------------------------------------------------------------------------
@@ -699,6 +867,23 @@ class NodeDatabaseSweep:
             table_size_results=sizes,
         )
 
+    def _read_record_keys(self, dry_run: bool) -> DatabaseSweepResult:
+        """Answer only the declared record keys; an unreadable read is an error."""
+        reading = read_declared_record_keys(connect=self._size_connect)
+        failed = bool(reading.alarm or reading.error)
+        issues = any(
+            not key.key_present
+            or not key.key_valid
+            or key.rows_with_empty_second_key is None
+            or key.rows_with_empty_second_key > 0
+            for key in reading.keys
+        )
+        return DatabaseSweepResult(
+            status="error" if failed else "issues_found" if issues else "healthy",
+            dry_run=dry_run,
+            record_key_results=reading,
+        )
+
     def _size_run_is_due(self, now: dt.datetime) -> bool:
         interval = dt.timedelta(seconds=table_size_interval_seconds())
         if self._last_size_run is not None and now - self._last_size_run < interval:
@@ -730,6 +915,8 @@ class NodeDatabaseSweep:
             if not self._size_run_is_due(request.now.astimezone(dt.UTC)):
                 return None
             return self._read_table_sizes(dry_run=False)
+        if request.record_keys:
+            return self._read_record_keys(request.dry_run)
         if request.table_sizes:
             return self._read_table_sizes(request.dry_run)
         if request.claim_delivery_id is not None:

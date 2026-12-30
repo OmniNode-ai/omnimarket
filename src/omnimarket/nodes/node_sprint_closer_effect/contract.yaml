@@ -129,8 +129,9 @@ sprint_closer:
   # value ticket_list_max_age_s (whole seconds) of the settings store's sprint_closer_ticket_list record.
   ticket_list_dir: .claude_scratch/plans-today
   # Tickets assigned to anyone else are collaborators' tickets: evidence comment, state left to them.
-  # The owner's assignee names come from this environment variable (comma separated); unset means every
-  # ticket is a collaborator's ticket, so the closer comments and never changes a state.
+  # The owner's assignee names come from this environment variable (comma separated). They are the names the ticket
+  # read answers, so an entry shaped like an id is refused in every run and a live run with no name is refused, before
+  # any ticket is listed. A dry run with no name runs and reads every ticket as a collaborator's.
   owner_assignees_env: ONEX_SPRINT_OWNER_ASSIGNEES
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
@@ -196,6 +197,9 @@ env_dependencies:
       Names the settings store, with that kind's own inputs. The greatest age of the ticket list
       (sprint_closer_ticket_list record, ticket_list_max_age_s) is read anew at each run, as the sprint_closer_limits
       record is: from the declared store, else the lane's snapshot of it; unread, the run reads no ticket. The
+      running-image record (sprint_closer_running_image) is read anew each time the running image is read: from the
+      declared store only, else, with none declared, from the store's settings topic as the run limits are. No store or
+      topic, no answer, no record or a record of another shape is unread and proves no merge. The
       exclusion list is the store's
       sprint_closer_exclusions record (excluded_ticket_ids, required, may be empty). A declared store is read directly,
       and no record or no answer is unread. The greatest age of a recorded run of a lab check (recorded_run_max_age_s,

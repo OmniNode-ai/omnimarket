@@ -9,9 +9,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
-#: The reply sentinel a delegated model gives when it cannot do the task; a reply
-#: that declares it is DECLINED and goes to Claude (OMN-23413 AC33). Not a secret.
-DECLINE_TOKEN = "CANNOT_ANSWER"
+from omnimarket.handlers.prompt_rules import DECLINE_TOKEN as DECLINE_TOKEN
 
 #: What a subagent task's model is told (OMN-23413). Claude's subagent could read
 #: and search the user's files, run commands and use tools; the delegated model
