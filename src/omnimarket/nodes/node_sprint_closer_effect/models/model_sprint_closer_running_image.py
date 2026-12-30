@@ -3,7 +3,6 @@
 """The ``sprint_closer_running_image`` record of the settings store (OMN-26906).
 
 Where the closer reads the running build: the namespace, the cluster command and the workloads expected there.
-The values must not be stored before the change that uses the expected workloads is merged.
 """
 
 from __future__ import annotations

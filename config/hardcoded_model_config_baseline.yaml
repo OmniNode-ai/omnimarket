@@ -11040,9 +11040,6 @@ entries:
   - path: src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/read_only_file_tools.py
     family: O
     content_sha1: 5d675368e121cf6cbc99abcbd347781e50add022
-  - path: src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/read_only_file_tools.py
-    family: O
-    content_sha1: a6926ae5c00c3427064989a109f681bc92062bf9
   - path: src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/transport.py
     family: O
     content_sha1: 13194ac11ca1ba0279397700d65639ceedd812f3

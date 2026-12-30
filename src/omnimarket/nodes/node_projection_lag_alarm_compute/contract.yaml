@@ -14,9 +14,11 @@ description: >
   The projection lag alarm's rule (OMN-27557). Given the lag readings of one consumer group on one topic,
   the time of the check and the declared bound, it answers fire when the readings reach back to the sustained
   window (30 minutes) and every reading in it is above the bound. A reading at or below the bound clears it;
-  a window the readings do not cover or a stale newest reading answers no fire with its cause. Pure: the time
-  of the check comes in the request; reading the group's lag from the broker belongs to the effect that
-  runs this on a schedule.
+  a window the readings do not cover or a stale newest reading answers no fire with its cause. Asked the
+  no-progress question (OMN-24939), it fires when records wait and one partition's committed offset has not
+  passed its highest value for the declared time. Pure: the time of the check comes in the request; reading
+  the offsets from the broker belongs to node_consumer_group_guard_effect, which runs this on a schedule for
+  every group of its census.
 handler:
   module: omnimarket.nodes.node_projection_lag_alarm_compute.handlers.handler_projection_lag_alarm
   class: HandlerProjectionLagAlarm
@@ -35,6 +37,11 @@ output_model:
 alarm_policy:
   sustained_minutes: 30
   max_reading_age_minutes: 10
+  # Every group of the census (OMN-24939). The alarm is due within alarm_within_seconds of a group
+  # standing still; the reader's cadence plus stall_after_seconds must not exceed it.
+  no_progress:
+    alarm_within_seconds: 600
+    stall_after_seconds: 240
   watched:
     - consumer_group: omnimarket.node_projection_delegation
       topic: onex.evt.omnimarket.delegate-skill-failed.v1
@@ -43,9 +50,9 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: Direct Python invocation by a scheduled effect that reads the group's lag.
+  external_trigger: Direct Python invocation by node_consumer_group_guard_effect on its scheduled census.
   on_demand:
-    command: the scheduled effect that reads the group's lag builds HandlerProjectionLagAlarm in process and feeds it the readings and the declared bound
+    command: python -m omnimarket.nodes.node_consumer_group_guard_effect --bus-lane dev --state-dir <dir>, whose entry wires HandlerProjectionLagAlarm into the guard handler, which feeds it the readings and the declared bounds
     owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute

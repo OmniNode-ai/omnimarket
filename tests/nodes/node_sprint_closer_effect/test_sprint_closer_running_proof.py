@@ -24,16 +24,15 @@ from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     EnumRuntimeReceiptKind,
     ModelRuntimeReceipt,
 )
+from omnimarket.nodes.node_sprint_closer_effect.handlers.handler_running_build_decision import (
+    repository_holds,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_repository_merges import (
     RepositoryMergeReader,
-)
-from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
-    running_image,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
     ModelRunningReading,
     RunningBuildReader,
-    repository_holds,
     with_declared_sources,
 )
 from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
@@ -513,37 +512,6 @@ def test_installed_plugin_receipt_holds_with_the_reason(
     assert len(held) == 1
     assert held[0].startswith("omniclaude: ")
     assert expected in held[0], held
-
-
-def _pod(owner: str, digest: str, *, ready: bool = True) -> dict[str, object]:
-    return {
-        "metadata": {"ownerReferences": [{"name": owner}]},
-        "status": {
-            "conditions": [{"type": "Ready", "status": "True" if ready else "False"}],
-            "containerStatuses": [
-                {
-                    "name": "omninode-runtime",
-                    "imageID": f"registry.example:5000/stack/omninode-runtime@{digest}",
-                }
-            ],
-        },
-    }
-
-
-def test_running_infra_label_image_is_the_ready_runtime_pods() -> None:
-    pods = {
-        "items": [
-            _pod("omninode-runtime-6dc6d4fcf4", "sha256:aa"),
-            _pod("omninode-runtime-5b754cc886", "sha256:bb", ready=False),
-            _pod("omninode-runtime-effects-5b754cc886", "sha256:cc"),
-        ]
-    }
-    assert running_image(pods, "omninode-runtime") == (
-        "stack/omninode-runtime",
-        "sha256:aa",
-    )
-    pods["items"].append(_pod("omninode-runtime-7777777777", "sha256:dd"))
-    assert running_image(pods, "omninode-runtime") is None
 
 
 def test_running_proof_every_repo_source_is_declared_and_excuse_is_stored() -> None:

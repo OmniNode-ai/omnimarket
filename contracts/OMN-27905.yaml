@@ -9,7 +9,7 @@ summary: >-
   deadline. The listing now stops when the dispatch budget is spent and keeps the facts of each merged pull request it read.
   A run with a check deferred for budget also skips the durable gate and the second ticket read, which ran outside the
   budget, and its verdict is kept for the covered window.
-delivers: ["AC1"]
+delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,6 +21,12 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: a regression test built from the recorded dod-verify-start record (ticket OMN-17427, execution_audience hosted) fails on the current handler and passes on the fix, because the handler returns inside the declared start budget -- falsifier: uv run pytest tests/nodes/node_dod_verify -q -k start_budget_overshoot"
+  - id: "req-omn27905-larger-budget-reverifies"
+    statement: >-
+      A kept verdict that a smaller dispatch budget cut short is not the answer for a record with a larger budget.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: a kept verdict in which a check ran out of its dispatch budget does not answer a later record that has a larger budget, so after a 300 s on-merge run a 540 s dod-verify-start record of the same ticket runs its checks, while a record with an equal budget is still answered from the kept verdict -- falsifier: uv run pytest tests/unit/nodes/node_dod_verify -q -k smaller_budget_verdict"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -64,6 +70,18 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_dod_verify/test_omn27905_covered_duplicates.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27905-smaller-budget-verdict"
+    description: >-
+      The test file runs the on-merge handler under a 300 s budget, then a start record of the same ticket under 540 s,
+      and holds that the start record runs its checks when a check ran out of time, and is answered from the kept verdict
+      when the budget is equal or smaller or nothing was cut. It fails at the merge base, where the start record is
+      answered from the on-merge verdict.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_dod_verify/test_omn27905_smaller_budget_verdict.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27905-integration-proof"
     description: >-

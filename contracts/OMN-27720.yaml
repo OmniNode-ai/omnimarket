@@ -7,7 +7,7 @@ summary: >-
   Adds two pure functions to the queue intake module, row_verdict and batch_verdicts, that return every refusal of a
   queue line at once (site, criteria, public-repository lab names, launching-machine paths, a 24 hour park) and exactly
   one verdict per row of a batch. The fill scripts that call them are a separate step: AC4 of the ticket, the integration, is not listed and stays open. A second step adds declare_row_site and declare_or_park, a producer's site declaration and its needs-site park.
-delivers: ["AC1", "AC2", "AC3", "AC9"]
+delivers: ["AC11"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -24,6 +24,8 @@ requirements:
         statement: "AC3: a row whose site cannot be resolved is not written to the queue; it is parked once with reason needs-site and counted on the FILL line, and is not rebuilt in the next 24 hours -- falsifier: uv run pytest tests -q -k fill_line_site_parked in omnimarket, failing unless a fill over a ticket with no resolvable site writes zero queue lines and one park row, and a second fill writes zero again"
       - id: "AC9"
         statement: "AC9: isolated: the tests that are red on the dev head pass again -- falsifier: uv run pytest tests/test_dev_head_splits_green_omn27720.py -q fails at the merge base and passes on the change"
+      - id: "AC11"
+        statement: "AC11: isolated: every job the lab queue launches is told that its change stays a draft, that a second reader who wrote none of the change accepts it first and that only the orchestrator marks a change ready, and the version 2 steps end on that draft with no hand-off -- falsifier: uv run pytest tests -q -k second_reader_before_ready fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -123,4 +125,26 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27720 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_dev_head_splits_green_omn27720.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27720-second-reader-before-ready-tests"
+    description: >-
+      The launch text of a sprint line the floor fill stored, of a code line, of a read-only line and of a line on
+      another project's ticket carries the second-reader sentence once, its closing words queue the reading line, and the
+      version 2 steps end on a draft with no hand-off. At the merge base the sentence does not exist and the steps say to
+      hand off. Whether a launched job obeys the text is not exercised.
+    source: "manual"
+    binds_ac: ["AC11"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_before_ready_omn27720.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27720-second-reader-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the AC11 tests run through the lab work unit (local Done gate only, binds no
+      criterion).
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27720 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_second_reader_before_ready_omn27720.py -q --no-cov -p no:randomly"
         cwd: "."
