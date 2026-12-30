@@ -74,6 +74,9 @@ def test_code_job_list_served_from_the_one_table_newest_first() -> None:
     assert cfg.tenant_column == "tenant_id"
     assert cfg.page_selection == "order_by"
     assert cfg.order_by_spec == NEWEST_FIRST
+    # The declared cursor is a served column; a read without ``since`` still ranks.
+    assert cfg.cursor_column == "observed_at"
+    assert cfg.cursor_column in cfg.columns
     sql = build_window_query(
         cfg,
         order_spec=cfg.order_by_spec,
@@ -177,5 +180,24 @@ def test_code_job_list_served_postgres_same_rows_at_every_read() -> None:
                 f"job-{n:04d}" for n in range(count - 1, count - cfg.limit, -1)
             ]
             assert {r["tenant_id"] for r in first} == {TENANT}
+
+            # A row with an equal time arrives between two reads: it takes its
+            # place by correlation id and no other row moves against another.
+            late = await asyncpg.connect(
+                _dsn(
+                    reader.dsn.rsplit("/", 1)[1],
+                    os.environ.get("INTEGRATION_POSTGRES_USER", "postgres"),
+                    secret,
+                )
+            )
+            try:
+                await _insert(late, TENANT, "job-9999", tied, "passed")
+            finally:
+                await late.close()
+            third = await read()
+            assert third == await read()
+            assert third[0] == first[0]
+            assert third[1]["correlation_id"] == "job-9999"
+            assert third[2:] == first[1:-1]
 
     asyncio.run(scenario())

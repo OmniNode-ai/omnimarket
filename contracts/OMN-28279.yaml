@@ -78,7 +78,7 @@ dod_evidence:
     binds_ac: [AC3]
     checks:
       - check_type: test_passes
-        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_projection_delegation_capability_map -k code_job_size_band -q --no-cov -p no:randomly --refuse-skips
+        check_value: uv run pytest tests/nodes/node_projection_delegation_capability_map -k code_job_size_band -q --no-cov -p no:randomly --refuse-skips
         cwd: .
   - id: dod-omn28279-counts-integration-proof
     description: "At the pushed sha on a lab host, the counting cases pass through the dev lab work runner. The store here is a double; this does not prove the integrated criterion AC5."

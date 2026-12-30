@@ -106,10 +106,12 @@ projection_api:
         - outcome
         - final_tests
         - observed_at
-      # OMN-28279: the newest ended jobs. No cursor: every read is page one,
-      # ranked over the whole table, and the correlation id breaks equal times.
+      # OMN-28279: the newest ended jobs. A read without `since` ranks the whole
+      # table, and the correlation id breaks equal times. A `since` read walks
+      # ascending observed_at.
       order_by: "observed_at DESC, correlation_id DESC"
       page_selection: "order_by"
+      cursor_column: observed_at
       freshness_column: observed_at
       limit: 100
       bus_backed: true
