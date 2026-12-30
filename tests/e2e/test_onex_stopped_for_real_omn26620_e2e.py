@@ -65,19 +65,21 @@ pytestmark = [pytest.mark.e2e, pytest.mark.timeout(300)]
 #: The part that changes takes ten seconds: time to press a key, or to start another one.
 _SLOW = _LARGE // 10
 
+#: Seconds. The onex of these tests answers in a small part of one.
+_HANGS = 5
+
 
 def _in_the_middle(machine: Machine) -> bool:
     return _LARGE // 4 < machine.index.sent[_CHANGED] < _LARGE
 
 
-def _uv_at_work(person: Person) -> list[str]:
-    """What the uv that this onex has started is doing."""
+def _uv_at_work(machine: Machine) -> list[str]:
+    """What each uv does that works in the home of this test, whoever has started it."""
     found = []
-    for one in psutil.Process(person.terminal._run.pid).children(recursive=True):
+    for one in psutil.process_iter():
         with contextlib.suppress(psutil.Error):
-            words = one.cmdline()
-            if words and Path(words[0]).name == "uv":
-                found.append(" ".join(words[1:]))
+            if one.name() == "uv" and one.environ().get("HOME") == str(machine.home):
+                found.append(" ".join(one.cmdline()[1:]))
     return found
 
 
@@ -143,7 +145,7 @@ def test_ac228_a_real_update_in_the_window_is_stopped(
         person.terminal.press("/update\r")
         person.chooses("Update now")
         assert _until(lambda: _in_the_middle(machine)), machine.index.asked
-        at_work = _uv_at_work(person)
+        at_work = _uv_at_work(machine)
         if loads == "uv":
             assert any(f"omninode-onex=={NEW}" in words for words in at_work), at_work
         else:
@@ -152,7 +154,7 @@ def test_ac228_a_real_update_in_the_window_is_stopped(
         person.terminal.press("\x1b" if key == "esc" else "\x03")
         shown = person.terminal.wait(f"onex {OLD} is still installed.")
         assert "The update was stopped." in shown
-        assert _uv_at_work(person) == [], "uv goes on"
+        assert _uv_at_work(machine) == [], "uv goes on"
         # The index sees with its next pieces that nobody takes them any more.
         assert _until(lambda: machine.index.at_work == 0, 3), "the load goes on"
         arrived = machine.index.sent[_CHANGED]
@@ -186,18 +188,23 @@ def test_ac228_a_real_update_is_stopped_while_uv_puts_it_together(
         seen: list[str] = []
 
         def puts_together() -> bool:
-            seen[:] = [one for one in _uv_at_work(person) if "--find-links" in one]
+            seen[:] = [one for one in _uv_at_work(machine) if "--find-links" in one]
             return bool(seen)
 
         assert _until(puts_together), log.read_text() if log.exists() else "no log"
         person.terminal.press("\x1b" if key == "esc" else "\x03")
         shown = person.terminal.wait(f"onex {OLD} is still installed.")
         assert "The update was stopped." in shown
-        assert _uv_at_work(person) == [], "uv goes on"
-        assert "Installed " not in log.read_text(), "uv had done all its work"
+        assert _uv_at_work(machine) == [], "uv goes on"
+        said = log.read_text()
+        assert "Installed " not in said, "uv had done all its work"
+        # A uv that goes on fails soon, because onex takes its folder away.
+        assert "error: " not in said, "uv went on"
         assert person.terminal._run.poll() is None, f"{key} ended onex"
         assert machine.onex() == f"onex {OLD}"
         _leaves(person)
+        assert _uv_at_work(machine) == [], "uv goes on"
+        assert log.read_text() == said, "uv went on"
     finally:
         person.terminal.close()
     assert not [one for one in machine.index.asked if one.startswith("/simple")]
@@ -242,13 +249,20 @@ class _Installation:
 
 
 def _asked_all_the_time(machine: Machine) -> tuple[list[str], Callable[[], None]]:
-    """What onex answers, again and again, until the function that comes back is called."""
+    """What onex answers, again and again, until the function that comes back is called.
+    That it cannot be started, or hangs, is an answer too."""
     answers: list[str] = []
     over = threading.Event()
 
     def ask() -> None:
         while not over.is_set():
-            answers.append(machine.onex())
+            asked = time.monotonic()
+            try:
+                answers.append(machine.onex())
+            except OSError as error:
+                answers.append(f"cannot be started: {error}")
+            if (took := time.monotonic() - asked) > _HANGS:
+                answers.append(f"no answer for {took:.0f} s")
 
     asking = threading.Thread(target=ask)
     asking.start()
@@ -270,7 +284,7 @@ def test_ac228_a_second_installation_really_starts_meanwhile(
     """R5 to R7, and nothing is left behind (R3). Both use the list of files."""
     machine.env.pop("UV_DEFAULT_INDEX")  # with it the installer would not use the list
     _publish(machine.index, NEW)
-    machine.index.rate = _SLOW // 2  # both have work for some time
+    machine.index.rate = _SLOW // 2  # both run for some time
     started: list[_Installation] = []
     answers, no_more = _asked_all_the_time(machine)
     try:
@@ -283,7 +297,8 @@ def test_ac228_a_second_installation_really_starts_meanwhile(
         started.append(_Installation(machine, second))
         assert _until(
             lambda: (
-                all(one.runs() for one in started) and len(machine.index.asked) > before
+                all(one.runs() for one in started)
+                and any("omninode-onex" in one for one in machine.index.asked[before:])
             )
         ), "the second one asked the index for nothing"
         time.sleep(1.5)
