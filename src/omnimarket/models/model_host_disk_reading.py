@@ -3,7 +3,7 @@
 """The host disk reading event and its typed failure (OMN-23865).
 
 One ``ModelHostDiskRead`` per host run, on the overlay's read topic: free and total bytes per declared volume and the
-consumers by class. One ``ModelHostDiskReadFailed`` on the overlay's failed topic when the run could not publish a sound
+consumers by class. A run with a volume past its page mark sends one more first, with the volumes and no classes. One ``ModelHostDiskReadFailed`` on the overlay's failed topic when the run could not publish a sound
 reading. node_projection_host_disk keeps the newest reading per host and class; OMN-23866's compute reads that
 projection and nothing else.
 """
@@ -105,13 +105,14 @@ class ModelHostDiskVolume(_Frozen):
 
 
 class ModelHostDiskRead(_Frozen):
-    """Published on the read topic, one per host run."""
+    """Published on the read topic."""
 
     correlation_id: NonEmptyStr
     host_name: NonEmptyStr
     read_at: datetime
     volumes: tuple[ModelHostDiskVolume, ...] = Field(min_length=1)
-    classes: tuple[ModelDiskClassReading, ...] = Field(min_length=1)
+    #: Empty on the volumes-only event a paged host sends ahead of its class scan (OMN-28167).
+    classes: tuple[ModelDiskClassReading, ...]
 
 
 class ModelHostDiskReadFailed(_Frozen):

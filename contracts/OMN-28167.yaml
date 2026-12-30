@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-28167"
 title: "A lab update's check takes the least busy model server the settings store names, not the one busy server its runtime knows"
 summary: >-
-  This change delivers AC99: the settings command declares the worktree root of a lab host row, so the value is set and
-  removed through the store.
-delivers: ["AC99"]
+  This change delivers AC101: the lab disk watch sends its alarm row and event before the folder class scan and at
+  best-effort disk priority, so a scan that outlives the unit's limit leaves both behind.
+delivers: ["AC101"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -185,6 +185,11 @@ requirements:
     acceptance:
       - id: "AC99"
         statement: "AC99: isolated: the settings command declares hosts.{name}.lab_worktree_root of the lab_hosts overlay with the same document model as lab_tmp_root, so one host value is set and removed and an undeclared key is still refused -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root fails without the declaration"
+  - id: "req-omn28167-alarm-before-class-scan"
+    statement: "The lab disk watch sends its alarm before it scans the folder classes."
+    acceptance:
+      - id: "AC101"
+        statement: "AC101: isolated: the lab disk watch sends its alarm row and event first and at best-effort priority and scans the folder classes after them, so a class scan longer than the start limit still leaves the row and the event -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect -q -k alarm_leaves_before_class_scan"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -496,4 +501,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_overlay_setting_set_effect -q -k lab_worktree_root"
+        cwd: "."
+  - id: "dod-omn28167-alarm-before-class-scan"
+    description: >-
+      A volume past its mark and a class scan that never returns: the row, the post and the volumes-only event have left,
+      in that order, at the send priority, and the scan alone is at idle. The file fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC101"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_disk_watermark_effect -q -k alarm_leaves_before_class_scan"
         cwd: "."

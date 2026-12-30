@@ -43,6 +43,14 @@ def _no_mounts(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_io_priority(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that does not inject ``io_priority`` must not change the disk priority of the test process (OMN-28167)."""
+    monkeypatch.setattr(
+        handler_lab_disk_watermark, "set_io_priority", lambda _use: None
+    )
+
+
+@pytest.fixture(autouse=True)
 def _no_ledger_route(monkeypatch: pytest.MonkeyPatch) -> None:
     """On a host whose environment names the ledger route the command line would write rows and post alarms (OMN-28174)."""
     monkeypatch.delenv("ONEX_LEDGER_BUS_APPEND_COMMAND", raising=False)

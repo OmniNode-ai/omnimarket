@@ -5,14 +5,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
+import subprocess
 import tempfile
+import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 import yaml
 
@@ -104,6 +107,8 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ProtocolReadingAppender,
 )
 
+logger = logging.getLogger(__name__)
+
 NODE_NAME = "node_lab_disk_watermark_effect"
 _GIB = 1024**3
 OVERLAY_ENV = "ONEX_LAB_DISK_WATERMARK_OVERLAY"
@@ -146,6 +151,28 @@ def disk_usage(path: str) -> Usage:
         usage.free,
         total_inodes=stat.f_files,
         used_inodes=stat.f_files - stat.f_ffree,
+    )
+
+
+def set_io_priority(use: Literal["send", "scan"]) -> None:
+    """The class scan runs at idle disk priority and everything the run sends runs at best effort; children inherit."""
+    if shutil.which("ionice") is None:
+        return
+    argv = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["io_priority"][use]
+    subprocess.run([*argv, str(threading.get_native_id())], check=False)
+
+
+def _disk_volumes(usages: list[tuple[str, Usage]]) -> tuple[ModelHostDiskVolume, ...]:
+    return tuple(
+        ModelHostDiskVolume(
+            path=path,
+            total_bytes=usage.total,
+            free_bytes=usage.free,
+            used_bytes=usage.used,
+            total_inodes=usage.total_inodes,
+            used_inodes=usage.used_inodes,
+        )
+        for path, usage in usages
     )
 
 
@@ -351,6 +378,7 @@ class HandlerLabDiskWatermark:
         | None = None,
         open_channel: OpenChannel = lambda _timeout: None,
         mounts: Callable[[], str] | None = None,
+        io_priority: Callable[[Literal["send", "scan"]], None] | None = None,
     ) -> None:
         self.usage = usage if usage is not None else (lambda path: disk_usage(path))
         self.now = now
@@ -366,6 +394,7 @@ class HandlerLabDiskWatermark:
         # The command line gives the real alert channel; a caller that gives none posts nothing.
         self.open_channel = open_channel
         self.mounts = mounts if mounts is not None else _mounts
+        self.io_priority = io_priority if io_priority is not None else set_io_priority
 
     def _dead_units(
         self, reading_file: Path, persist: bool
@@ -386,6 +415,8 @@ class HandlerLabDiskWatermark:
     def handle(
         self, request: ModelLabDiskWatermarkRequest
     ) -> ModelLabDiskWatermarkGrowthReading:
+        # A unit installed at the idle class would otherwise hold back the alarm row and its child process (OMN-28167).
+        self.io_priority("send")
         overlay = load_overlay(request.overlay_file)
         row = host_row(overlay, request.host_name)
         reading_file = expand(row.reading_file, self.home)
@@ -469,6 +500,8 @@ class HandlerLabDiskWatermark:
             # (OMN-28174). With no scan declared the one alarm call below is already ahead of nothing.
             if settings is not None:
                 early = self._mark_alarms(row, reading, reading_file, route)
+                if worst == "page":
+                    self._publish_volumes(settings, row.name, correlation_id, usages)
             # Before the class scan: the start timeout ends a run inside the scan, and such a run must still count in its
             # day and judge the day before (OMN-28174).
             self._disk_day(row, reading, reading_file, route)
@@ -677,28 +710,22 @@ class HandlerLabDiskWatermark:
         budget_seconds: float | None = None,
         entry_cache_file: Path | None = None,
     ) -> ModelHostDiskRead | ModelHostDiskReadFailed:
-        classes = self.classes.read_classes(
-            row,
-            settings,
-            budget_seconds=budget_seconds,
-            entry_cache_file=entry_cache_file,
-            persist_entry_cache=not dry_run,
-        )
+        self.io_priority("scan")
+        try:
+            classes = self.classes.read_classes(
+                row,
+                settings,
+                budget_seconds=budget_seconds,
+                entry_cache_file=entry_cache_file,
+                persist_entry_cache=not dry_run,
+            )
+        finally:
+            self.io_priority("send")
         read = ModelHostDiskRead(
             correlation_id=correlation_id,
             host_name=row.name,
             read_at=self.now(),
-            volumes=tuple(
-                ModelHostDiskVolume(
-                    path=path,
-                    total_bytes=usage.total,
-                    free_bytes=usage.free,
-                    used_bytes=usage.used,
-                    total_inodes=usage.total_inodes,
-                    used_inodes=usage.used_inodes,
-                )
-                for path, usage in usages
-            ),
+            volumes=_disk_volumes(usages),
             classes=classes,
         )
         excess = self._class_sizes_exceed_volume(row, settings, read)
@@ -724,6 +751,30 @@ class HandlerLabDiskWatermark:
                 f"{settings.read_topic}: {type(exc).__name__}: {exc}",
             )
         return read
+
+    def _publish_volumes(
+        self,
+        settings: ModelHostDiskReadingSettings,
+        host_name: str,
+        correlation_id: str,
+        usages: list[tuple[str, Usage]],
+    ) -> None:
+        """The volumes of a paged host leave before the class scan, which the unit's start limit can end."""
+        try:
+            event = ModelHostDiskRead(
+                correlation_id=correlation_id,
+                host_name=host_name,
+                read_at=self.now(),
+                volumes=_disk_volumes(usages),
+                classes=(),
+            )
+            self._publisher(settings).publish(settings.read_topic, event)
+        except Exception:
+            logger.warning(
+                "Failed to publish host disk volumes for host %s",
+                host_name,
+                exc_info=True,
+            )
 
     def _publisher(
         self, settings: ModelHostDiskReadingSettings

@@ -89,7 +89,7 @@ class ModelHostDiskProjectionResult(BaseModel):
     host_name: NonEmptyStr
     correlation_id: NonEmptyStr
     read_at: datetime
-    class_rows: tuple[ModelHostDiskClassRow, ...] = Field(min_length=1)
+    class_rows: tuple[ModelHostDiskClassRow, ...]
     volume_rows: tuple[ModelHostDiskVolumeRow, ...] = Field(min_length=1)
 
 
