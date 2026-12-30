@@ -747,7 +747,7 @@ def _commit(clone: Path, message: str) -> str:
 
 
 def test_descendants_are_only_the_branch_commits_that_contain_the_revision(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A later merge covers a revision only when it contains it. A pull request head
     that was squash-merged, or a commit merged in as a side parent, is contained by
@@ -763,8 +763,17 @@ def test_descendants_are_only_the_branch_commits_that_contain_the_revision(
     _git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge side", "side")
     merge = _git(tmp_path, "rev-parse", "HEAD")
     last = _commit(tmp_path, "last")
+    # The named branch is read, not whatever the clone has checked out.
+    _git(tmp_path, "checkout", "-q", "unmerged")
+    # The overlay writes clone_dir with a variable, as in $OMNI_HOME.
+    monkeypatch.setenv("PREMISE_TEST_CLONE", str(tmp_path))
     history = GitBranchHistory()
 
+    assert history.descendants("$PREMISE_TEST_CLONE", BASE, first) == (
+        last,
+        merge,
+        second,
+    )
     assert history.descendants(str(tmp_path), BASE, first) == (last, merge, second)
     assert history.descendants(str(tmp_path), BASE, side) == (last, merge)
     assert history.descendants(str(tmp_path), BASE, unmerged) == ()
