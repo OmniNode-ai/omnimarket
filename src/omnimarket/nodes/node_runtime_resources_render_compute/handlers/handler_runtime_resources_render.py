@@ -5,8 +5,8 @@
 A workload annotated ``omninode/runtime-resources-node`` names the node whose contract holds its containers' defaults.
 Every container's ``resources`` block carries one placeholder per quantity, ``${runtime_resources.<container>.<bound>.
 <resource>}``; the value is the contract default with the store's override for the environment laid over it. A literal
-quantity, a missing or extra placeholder, a container the contract does not declare, a limit under the declared need and
-a placeholder left unfilled are each refused, and nothing is rendered.
+quantity, a missing or extra placeholder, a container the contract does not declare, a limit under the declared need, a
+node the settings store record holds no entry for and a placeholder left unfilled are each refused, and nothing is rendered.
 """
 
 from __future__ import annotations
@@ -126,6 +126,11 @@ class HandlerRuntimeResourcesRender:
                 )
             node = module.rsplit(".", 1)[-1]
             overrides = request.overrides.for_node(request.environment, node)
+            if declared.store_record_required and not overrides:
+                raise RuntimeResourcesRefusedError(
+                    f"the settings store record runtime_resources holds no entry for {node} "
+                    f"in {request.environment}"
+                )
             unknown = sorted(set(overrides) - set(declared.containers))
             if unknown:
                 raise RuntimeResourcesRefusedError(

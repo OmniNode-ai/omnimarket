@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-25856
 title: A timed-out DoD verify command check kills its whole process tree
 summary: The evidence collector runs each command check in its own process group and kills the group when the check times out, so a check's uv and pytest children no longer outlive it inside the runtime container.
-delivers: [AC23]
+delivers: [AC25]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,6 +14,10 @@ context:
         proposed_by: lane=q-waplane25856-0642y
         accepted_by: lane=q-rd9358-1506
         accepted_at: "2026-12-27T16:02:50Z"
+    dod-omn25856-ticket-write-resources:
+      - label: AC25
+        criterion_hash: "37f6d54bd5f95212b202e62428e584c688e460631c5dd14ba61fcb06a55b0c30"
+        proposed_by: lane=q-res25856b-2207
     dod-omn25856-ac21-verifier-tool-set:
       - label: AC21
         criterion_hash: "6bcf669c13b37dc000e5a6b2acd0c31f8a79a03e187fa99f8e242532e457c9e2"
@@ -72,6 +76,11 @@ requirements:
   acceptance:
   - id: AC23
     statement: 'AC23: isolated: a contract check that runs onex lab-work through the canonical wrapper path is handed the verifier''s bus lane and workspace root -- falsifier: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_25856_onex_check_routed_through_wrapper.py -q fails at the merge base and passes on the change'
+- id: req-omn25856-ticket-write-resources
+  statement: The ticket write member's CPU and memory come from the stored record, and a member with no stored entry is not rendered.
+  acceptance:
+  - id: AC25
+    statement: 'AC25: isolated: the lab dev ticket write member is rendered with resources filled from its stored runtime_resources record, and a member whose record is missing is not applied -- falsifier: uv run pytest tests/k8s -q -k ticket_write_member_resources_from_store'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
@@ -81,6 +90,15 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn25856-ticket-write-resources
+  description: The ticket write node contract declares its member's resources, the render takes the settings store's values over them, and refuses the member when the store holds no entry for the node.
+  source: manual
+  binds_ac:
+  - AC25
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_runtime_resources_render_compute/test_ticket_write_resources_omn25856.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn25856-ac21-verifier-tool-set
   description: A hosted docker check is refused at authoring and by the local Done gate naming docker, without being run; a failed command's message ends with the command; a refused Done write carries that command and the output tail with credential values redacted.
   source: manual

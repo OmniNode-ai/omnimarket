@@ -76,6 +76,15 @@ operations:
 consume_concurrency:
   max_in_flight_records: 32
 
+# OMN-25856: CPU and memory of the lab dev ticket write member. The settings store's
+# runtime_resources record overrides them and must hold an entry for this node.
+runtime_resources:
+  store_record_required: true
+  containers:
+    omninode-runtime:
+      requests: {cpu: 500m, memory: 1Gi}
+      limits: {cpu: "4", memory: 8Gi}
+
 descriptor:
   node_archetype: effect
   purity: impure
