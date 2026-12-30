@@ -180,7 +180,7 @@ def _create_exchange() -> tuple[ModelGithubHttpRequest, ModelGithubHttpResponse]
             head="lane",
             base="dev",
             body="",
-            draft=False,
+            draft=True,
         ),
         _response({"number": 42}, 201),
     )

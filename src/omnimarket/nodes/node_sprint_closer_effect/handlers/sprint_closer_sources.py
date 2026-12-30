@@ -60,6 +60,7 @@ from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
     EnumEvidenceUnverifiableCause,
 )
+from omnimarket.models.model_guarded_done import ModelExpectedTicket
 from omnimarket.models.model_operating_limits import ModelSprintCloserRunLimits
 from omnimarket.models.model_ticket_io import ModelCreateTicketResult
 from omnimarket.models.readings_owed import ModelReadingsOwedList
@@ -114,11 +115,6 @@ from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_recorded_
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_requirements import (
     read_requirements,
-)
-from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_image import (
-    RunningImageLabels,
-    read_registry_address,
-    read_running_image_settings,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_running_proof import (
     with_declared_sources,
@@ -513,6 +509,8 @@ _FACT_FIELDS = (
     "state_history_read",
     "state_history",
     "writer_id",
+    # What a Done may be judged on, from this same read; left out where a part was not read.
+    "judged",
 )
 
 
@@ -659,7 +657,7 @@ class LinearTicketNode:
         return cast(dict[str, str], json.loads(path.read_text(encoding="utf-8")))
 
     def read_issue(self, ticket_id: str) -> LinearIssue:
-        out = self._request("read", ticket_id)
+        out = self._request("read", ticket_id, judging=True)
         last = self._comments().get(ticket_id)
         return LinearIssue(
             identifier=str(out["ticket_id"]),
@@ -683,8 +681,18 @@ class LinearTicketNode:
             comments[ticket_id] = body
             write_state(self.state_dir / STATE_FILE, comments)
 
-    def set_done(self, ticket_id: str) -> None:
-        self._request("transition", ticket_id, state="Done")
+    def set_done(
+        self, ticket_id: str, judged: ModelExpectedTicket | None = None
+    ) -> None:
+        """Send Done with the evidence it was judged on; with none, send nothing."""
+        if judged is None:
+            raise RuntimeError(f"{ticket_id}: set Done not sent, evidence not read")
+        self._request(
+            "transition",
+            ticket_id,
+            state="Done",
+            expected=judged.model_dump(mode="json"),
+        )
 
 
 @dataclass
@@ -1091,7 +1099,10 @@ class LiveSprintCloserSources:
         )
 
     def _set_done(
-        self, ticket_id: str, ruling: ModelCloseoutRuling
+        self,
+        ticket_id: str,
+        ruling: ModelCloseoutRuling,
+        judged: ModelExpectedTicket | None,
     ) -> tuple[str | None, str | None]:
         """Send Done for a ticket the decision node allowed: ``(state set, why it did not read back)``.
 
@@ -1102,7 +1113,7 @@ class LiveSprintCloserSources:
             raise RuntimeError(f"{ticket_id}: no decision allows this Done")
         previous = self.closeout.record(ticket_id, ruling.verdict)
         try:
-            self.linear.set_done(ticket_id)
+            self.linear.set_done(ticket_id, judged)
         except LiveWriteRefusedError:
             # Nothing was sent, so no Done rests on the new record.
             self.closeout.record(ticket_id, previous)
@@ -1265,7 +1276,9 @@ class LiveSprintCloserSources:
                 if decision.action is EnumCloserAction.SET_DONE and ruling is not None:
                     # The state changes first. A refused change raises here; a change that does not read back as
                     # Done leaves no comment, so no comment ever says Done for a ticket that is not.
-                    state_set, unread_back = self._set_done(ticket_id, ruling)
+                    state_set, unread_back = self._set_done(
+                        ticket_id, ruling, issue.read.judged if issue.read else None
+                    )
                     if unread_back:
                         comment = None
                         logger.warning("%s: %s", ticket_id, unread_back)
@@ -1315,14 +1328,19 @@ def readings_owed_publication_error(
     return None
 
 
-def _declared_closer_setting(name: str) -> object:
-    """One value of the node's own contract.yaml ``sprint_closer`` section."""
+def _own_contract() -> dict[str, Any]:
+    """The node's own contract.yaml."""
     text = (
         resources.files("omnimarket.nodes.node_sprint_closer_effect")
         .joinpath("contract.yaml")
         .read_text(encoding="utf-8")
     )
-    return yaml.safe_load(text)["sprint_closer"][name]
+    return cast("dict[str, Any]", yaml.safe_load(text))
+
+
+def _declared_closer_setting(name: str) -> object:
+    """One value of the node's own contract.yaml ``sprint_closer`` section."""
+    return _own_contract()["sprint_closer"][name]
 
 
 def readings_owed_publication() -> tuple[str, float]:
@@ -1334,26 +1352,14 @@ def readings_owed_publication() -> tuple[str, float]:
 
 def _contract_default(name: str) -> str:
     """The default the node's own contract.yaml declares for one of its env settings."""
-    text = (
-        resources.files("omnimarket.nodes.node_sprint_closer_effect")
-        .joinpath("contract.yaml")
-        .read_text(encoding="utf-8")
-    )
-    entry = yaml.safe_load(text)["env_dependencies"][name]
-    return str(entry["default"])
+    return str(_own_contract()["env_dependencies"][name]["default"])
 
 
 def _declared_running_receipts() -> dict[str, dict[str, str]]:
     """The receipt source the node's contract declares for each repository."""
-    text = (
-        resources.files("omnimarket.nodes.node_sprint_closer_effect")
-        .joinpath("contract.yaml")
-        .read_text(encoding="utf-8")
+    return cast(
+        "dict[str, dict[str, str]]", _declared_closer_setting("running_receipts")
     )
-    declared: dict[str, dict[str, str]] = yaml.safe_load(text)["sprint_closer"][
-        "running_receipts"
-    ]
-    return declared
 
 
 def _registry_address_name() -> str:
@@ -1367,15 +1373,9 @@ def _registry_address_name() -> str:
 
 
 def _running_image_declared() -> dict[str, Any]:
-    """The pod the node's contract says runs the runtime, and the folder the rollout's setting is held in."""
-    text = (
-        resources.files("omnimarket.nodes.node_sprint_closer_effect")
-        .joinpath("contract.yaml")
-        .read_text(encoding="utf-8")
-    )
-    declared = yaml.safe_load(text)["sprint_closer"]["running_image"]
+    """The read's time limit and the folder the rollout's setting is held in, as the node's contract declares them."""
+    declared = _own_contract()["sprint_closer"]["running_image"]
     return {
-        "deployment": str(declared["deployment"]),
         "timeout_seconds": int(declared["timeout_seconds"]),
         "registry_setting_folder": str(declared["registry_setting_folder"]),
     }
@@ -1407,6 +1407,7 @@ def live_sources_from_env(
     *,
     closeout_node: ProtocolCloseoutNode | None = None,
     verifier_receipt: VerifierReceipt | None = None,
+    running: tuple[Any, ...] | None = None,
     ticket_list: ProtocolTicketListRead | None = None,
     ticket_choice: ProtocolTicketChoice | None = None,
 ) -> LiveSprintCloserSources:
@@ -1453,23 +1454,22 @@ def live_sources_from_env(
         return state
 
     closeout = None
-    if closeout_node is not None and verifier_receipt is not None:
-        running_image = _running_image_declared()
-        registry_folder = running_image.pop("registry_setting_folder")
-        registry_name = _registry_address_name()
+    if closeout_node is not None and verifier_receipt is not None and running:
+        compose, *handlers = running
+        declared_overlay = with_declared_sources(overlay, _declared_running_receipts())
         closeout = CloseoutDecision(
             node=closeout_node,
             verifier_receipt=verifier_receipt,
             home_root=home_root,
-            overlay=with_declared_sources(overlay, _declared_running_receipts()),
+            overlay=declared_overlay,
             verdicts=DoneVerdictStore(state_dir),
             receipts=build_runtime_receipts(process_environment()),
-            image_labels=RunningImageLabels(
-                settings=read_running_image_settings,
-                registry_address=lambda: read_registry_address(
-                    registry_name, registry_folder
-                ),
-                **running_image,
+            **compose(
+                *handlers,
+                _running_image_declared(),
+                _registry_address_name(),
+                home_root,
+                declared_overlay,
             ),
             plugin_record=Path(
                 setting("ONEX_SPRINT_CLOSER_PLUGIN_RECORD")

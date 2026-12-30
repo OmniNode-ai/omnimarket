@@ -85,6 +85,10 @@ Rules this handler enforces:
 - **Claim.** pr_close is refused with ``claim_not_held`` unless the requesting
   lane and run hold a live claim on the PR in node_pr_claim_registry_effect.
   The claim is checked in dry_run too, since it needs no GitHub call.
+- **Draft and ready (OMN-28340).** pr_create opens a draft for every requester but a
+  declared automation (``ready_right.automations``), whatever it asked. pr_ready, and
+  pr_edit with draft false, are refused ``ready_not_allowed`` before any GitHub call,
+  in either mode, unless the requesting lane matches ``ready_right.lanes``.
 - **Lease fence (OMN-21425).** A command carrying a lease is refused before any
   GitHub call, in either mode, unless the fence port answers ok: stale is
   lease_fence_stale, expired is lease_expired, unknown, a port error or no port
@@ -108,6 +112,7 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
 from urllib.parse import quote
 
@@ -189,6 +194,7 @@ from omnimarket.nodes.node_github_repo_write_effect.models import (
     ModelRepoWriteConfig,
     ModelRepoWriteFailed,
     ModelRepoWriteLabParity,
+    ModelRepoWriteReadyRight,
     ModelRepoWriteRequest,
     ModelRepoWriteRunner,
     ModelRepoWriteRunnerGroup,
@@ -267,6 +273,10 @@ from omnimarket.nodes.node_github_repo_write_effect.services.runner_registration
 
 _log = logging.getLogger(__name__)
 _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
+# The contract's own declaration of who may mark ready (OMN-28340).
+_READY_RIGHT = ModelRepoWriteReadyRight.model_validate(
+    yaml.safe_load(_CONTRACT_PATH.read_text(encoding="utf-8"))["ready_right"]
+)
 _SECRET_NAME = "GITHUB_TOKEN"
 _CLAIMS_DIR_ENV = "ONEX_PR_CLAIMS_DIR"
 # How many completed writes the in-process idempotency record keeps.
@@ -377,6 +387,7 @@ class _Run:
         self.variable_plan: _VariablePlan | None = None
         self.lab_parity_manifest = handler.lab_parity_manifest
         self.lab_parity_limits = handler.lab_parity_limits
+        self.opens_draft = handler.opens_draft
         self.org_secret_plan: ModelOrgSecretPlan | None = None
         # Keyed digest of the value this run sealed (never the value).
         self.org_secret_digest: str | None = None
@@ -1036,6 +1047,9 @@ class HandlerGithubRepoWriteEffect:
         refused = self._claim_refusal(request)
         if refused is not None:
             return refused
+        refused = self._ready_refusal(request)
+        if refused is not None:
+            return refused
         refused = self._label_refusal(request)
         if refused is not None:
             return refused
@@ -1065,7 +1079,9 @@ class HandlerGithubRepoWriteEffect:
                 idempotency_key=request.idempotency_key,
                 requested_by_lane=request.requested_by_lane,
                 pr_number=request.pr_number,
-                requests=planned_requests(request, secret_plan),
+                requests=planned_requests(
+                    request, secret_plan, draft=self.opens_draft(request)
+                ),
                 secret_name=request.secret_name
                 if request.operation is EnumRepoWriteOperation.REPO_SECRET_SET
                 else None,
@@ -1208,6 +1224,32 @@ class HandlerGithubRepoWriteEffect:
             request, EnumRepoWriteRefusal.CLAIM_NOT_HELD, detail
         )
 
+    def _ready_refusal(
+        self, request: ModelRepoWriteRequest
+    ) -> ModelRepoWriteFailed | None:
+        """Refuse a mark-ready asked by a lane without the declared right (OMN-28340)."""
+        marks_ready = request.operation is EnumRepoWriteOperation.PR_READY or (
+            request.operation is EnumRepoWriteOperation.PR_EDIT
+            and request.draft is False
+        )
+        lane = request.requested_by_lane
+        if not marks_ready or any(
+            fnmatchcase(lane, pattern) for pattern in _READY_RIGHT.lanes
+        ):
+            return None
+        return self._preflight_refusal(
+            request,
+            EnumRepoWriteRefusal.READY_NOT_ALLOWED,
+            f"{request.requested_by_lane} holds no ready right: a lane with the right "
+            "marks the pull request ready after a second reader; no call made",
+        )
+
+    def opens_draft(self, request: ModelRepoWriteRequest) -> bool:
+        """The draft state a pr_create sends: only an automation keeps what it asked."""
+        if request.requested_by_lane in _READY_RIGHT.automations:
+            return bool(request.draft)
+        return True
+
     def _preflight_refusal(
         self,
         request: ModelRepoWriteRequest,
@@ -1345,6 +1387,12 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
         head=head_ref,
     )
     notes += parity_notes
+    draft = run.opens_draft(c)
+    if draft and c.draft is False:
+        notes += (
+            f"opened as a draft: {c.requested_by_lane} opens no ready pull request; "
+            "a lane with the ready right marks it ready",
+        )
     created = (
         await run.send(
             create_pull_request_request(
@@ -1353,7 +1401,7 @@ async def _pr_create(run: _Run) -> ModelRepoWriteCompleted:
                 head=head,
                 base=base,
                 body=body,
-                draft=bool(c.draft),
+                draft=draft,
             )
         )
     ).body
@@ -2201,6 +2249,8 @@ async def _workflow_dispatch(run: _Run) -> ModelRepoWriteCompleted:
 def planned_requests(
     request: ModelRepoWriteRequest,
     secret_plan: ModelOrgSecretPlan | None = None,
+    *,
+    draft: bool = True,
 ) -> tuple[ModelGithubHttpRequest, ...]:
     """The requests an enforce run would send, before any answer is known.
 
@@ -2285,7 +2335,7 @@ def planned_requests(
                 head=c.head or "",
                 base=c.base or "",
                 body=c.body or "",
-                draft=bool(c.draft),
+                draft=draft,
             ),
         )
     if op is EnumRepoWriteOperation.CHECK_RUN_CREATE:

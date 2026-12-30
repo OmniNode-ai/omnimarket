@@ -523,11 +523,11 @@ def test_bounded_minutes_a_red_is_named_although_another_part_ran_out_of_time(
     assert any(note.startswith("slow: did not finish") for note in result.notes)
 
 
-def test_bounded_minutes_the_version_2_steps_hand_off_on_cannot_check() -> None:
+def test_bounded_minutes_the_version_2_steps_finish_on_cannot_check() -> None:
     steps = contract_default_settings().v2_steps
 
     assert "On NOT-READY fix every `red:` it names" in steps
-    assert "On CANNOT-CHECK hand off too" in steps
+    assert "On CANNOT-CHECK it is finished too" in steps
     assert "rsd-handover=<READY|NOT-READY|CANNOT-CHECK>" in steps
 
 

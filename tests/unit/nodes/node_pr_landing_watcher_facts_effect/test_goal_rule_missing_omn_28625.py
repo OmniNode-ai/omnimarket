@@ -157,6 +157,7 @@ class _Unit:
         scope: object = None,
         topic: bool = False,
         refuse_judgments: bool = False,
+        repository: str = "omnimemory",
     ) -> _Pass:
         def _read(value: object) -> Any:
             def _call() -> object:
@@ -198,7 +199,7 @@ class _Unit:
         )
         overlay: dict[str, object] = {
             "backend": "file",
-            "repositories": ["omnimemory"],
+            "repositories": [repository],
             "owner": "OmniNode-ai",
             "unclassified_red_class": "product",
             "written_topic": WRITTEN,
