@@ -38,6 +38,9 @@ hosts:
       - path: /var/tmp
         protected_name_patterns: ['onex-prepr', 'onex-lane-guard', 'systemd-private-.*']
         lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
+      # Its parent is renewed by every run, so the /data/lab-run/runs/.tmp rule never reaches an old pytest-N folder inside it (OMN-28167).
+      - path: /data/lab-run/runs/.tmp/pytest-of-jonah
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
     store_ceilings:
       - {path: /data/lab-run/runs/.pnpm-store, kind: pnpm, ceiling_mib: 2048}
   - name: h053
@@ -56,20 +59,29 @@ hosts:
       #   The same windows apply to each pytest-N folder; the pytest-current link is an entry like any other and pytest makes it again.
       - path: /tmp/pytest-of-jonah
         lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
+      # Its parent is renewed by every run, so the /data/lab-run/runs/.tmp rule never reaches an old pytest-N folder inside it (OMN-28167).
+      - path: /data/lab-run/runs/.tmp/pytest-of-jonah
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
     store_ceilings:
       - {path: /data/lab-run/runs/.pnpm-store, kind: pnpm, ceiling_mib: 2048}
-  # h201 and h202 (OMN-26097): pytest temp only. Their /tmp is covered by the per-lane cache reaper (onex-tmp-reaper), and a whole-/tmp rule is a separate decision.
-  #   Read 2026-11-19T21:35Z: /tmp/pytest-of-jonah held 174 MiB on h201 and 427 MiB on h202; the point of the row is that a host holding pytest
-  #   temp has an age rule for it, so a lane that leaves 11 GB (h051) is bounded on every host.
+  # The two rows below (OMN-28167): /tmp itself ages out as on the two rows above, with the same names kept. They named only the pytest folder
+  #   (OMN-26097), so a run folder left directly in /tmp waited for the system's own default. The per-lane cache reaper
+  #   (onex-tmp-reaper) still runs beside this rule.
   - name: h201
     scheduler: systemd-user
     windows: {retain_hours: 12, pressure_percent: 80, pressure_retain_hours: 2}
     temp_roots:
+      - path: /tmp
+        protected_name_patterns: ['claude-[0-9]+']
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
       - path: /tmp/pytest-of-jonah
         lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
   - name: h202
     scheduler: systemd-user
     windows: {retain_hours: 12, pressure_percent: 80, pressure_retain_hours: 2}
     temp_roots:
+      - path: /tmp
+        protected_name_patterns: ['claude-[0-9]+']
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
       - path: /tmp/pytest-of-jonah
         lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
