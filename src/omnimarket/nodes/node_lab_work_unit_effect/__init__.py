@@ -14,6 +14,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.handlers import (
     DEFAULT_ALLOWED_EXECUTABLES,
     DEFAULT_ALLOWED_OWNERS,
     HandlerHostCapacityAdvertiseEffect,
+    HandlerLabPlaceWhenFreeEffect,
     HandlerLabWorkUnitEffect,
 )
 from omnimarket.nodes.node_lab_work_unit_effect.models import (
@@ -34,6 +35,7 @@ __all__ = [
     "DEFAULT_ALLOWED_OWNERS",
     "EnumLabWorkUnitStatus",
     "HandlerHostCapacityAdvertiseEffect",
+    "HandlerLabPlaceWhenFreeEffect",
     "HandlerLabWorkUnitEffect",
     "ModelHostCapacityAdvertisement",
     "ModelHostCapacityProbeRequest",

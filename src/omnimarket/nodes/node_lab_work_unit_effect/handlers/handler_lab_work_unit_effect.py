@@ -344,6 +344,16 @@ class HandlerLabWorkUnitEffect:
             PurePosixPath(word).name == "pytest" for word in request.argv
         )
 
+    @staticmethod
+    def exit_code_of(receipt: ModelLabWorkUnitReceipt, not_run: int) -> int:
+        """The command's own exit code, or ``not_run`` when the unit did not run to completion."""
+        if (
+            receipt.status is EnumLabWorkUnitStatus.COMPLETED
+            and receipt.exit_code is not None
+        ):
+            return receipt.exit_code
+        return not_run
+
     async def _stored_budget(self) -> int | None:
         try:
             setting = load_test_run_config().file_entry_budget_setting

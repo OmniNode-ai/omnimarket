@@ -65,10 +65,20 @@ handler_routing:
       handler:
         name: "HandlerLabWorkUnitEffect"
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect"
+    - operation: "place_when_free"
+      handler:
+        name: "HandlerLabPlaceWhenFreeEffect"
+        module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_place_when_free_effect"
     - operation: "advertise_host_capacity"
       handler:
         name: "HandlerHostCapacityAdvertiseEffect"
         module: "omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_host_capacity_advertise_effect"
+# How long `onex lab-work run` waits for a unit that hosts refuse only for busy unit slots, load, swap or a drain
+# (OMN-21470). Seconds, stored in the settings store at this folder and key; unset, the unit is answered at once.
+unit_wait:
+  bound_setting:
+    folder: "/shared/lab_work/"
+    key: LAB_UNIT_WAIT_BOUND_SECONDS
 # Where the lab can see this node run (OMN-28118).
 lab_proof_surface:
   runs_by: host_unit

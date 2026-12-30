@@ -6,6 +6,9 @@ from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_host_capacity_a
     HandlerHostCapacityAdvertiseEffect,
     HostAdvertiser,
 )
+from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_place_when_free_effect import (
+    HandlerLabPlaceWhenFreeEffect,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.handlers.handler_lab_work_unit_effect import (
     DEFAULT_ALLOWED_EXECUTABLES,
     DEFAULT_ALLOWED_OWNERS,
@@ -16,6 +19,7 @@ __all__ = [
     "DEFAULT_ALLOWED_EXECUTABLES",
     "DEFAULT_ALLOWED_OWNERS",
     "HandlerHostCapacityAdvertiseEffect",
+    "HandlerLabPlaceWhenFreeEffect",
     "HandlerLabWorkUnitEffect",
     "HostAdvertiser",
 ]

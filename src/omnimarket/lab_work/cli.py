@@ -43,8 +43,8 @@ from omnimarket.nodes.node_lab_placement_compute.runtime_lab_judge import judge_
 from omnimarket.nodes.node_lab_work_unit_effect import (
     DEFAULT_ALLOWED_EXECUTABLES,
     DEFAULT_ALLOWED_OWNERS,
-    EnumLabWorkUnitStatus,
     HandlerHostCapacityAdvertiseEffect,
+    HandlerLabPlaceWhenFreeEffect,
     HandlerLabWorkUnitEffect,
     ModelLabWorkUnitRequest,
 )
@@ -334,8 +334,11 @@ def run_command(
             caller = LabWorkCaller(opened)
             await caller.start()
             try:
-                await caller.collect(window or 2 * caller.topics.cadence_seconds + 2)
-                placement = caller.place(
+                placement = await HandlerLabPlaceWhenFreeEffect.over(
+                    caller,
+                    window_seconds=window or 2 * caller.topics.cadence_seconds + 2,
+                    cadence_seconds=caller.topics.cadence_seconds,
+                    wait=not dry_run,
                     max_load_per_core=max_load_per_core,
                     min_free_bytes=None if gib is None else int(gib * 1024**3),
                     test_environment_repo=repo if need_test_env else "",
@@ -381,12 +384,7 @@ def run_command(
             json.dumps(receipt.model_dump(mode="json", exclude={"output_tail"})),
             err=True,
         )
-        if (
-            receipt.status is EnumLabWorkUnitStatus.COMPLETED
-            and receipt.exit_code is not None
-        ):
-            return receipt.exit_code
-        return EXIT_NOT_RUN
+        return HandlerLabWorkUnitEffect.exit_code_of(receipt, EXIT_NOT_RUN)
 
     try:
         code = asyncio.run(main())

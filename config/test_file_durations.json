@@ -5979,6 +5979,7 @@
   "tests/unit/lab_work/test_lab_work_placement.py": 0.11,
   "tests/unit/lab_work/test_lab_work_serve_stuck_worker.py": 0.29,
   "tests/unit/lab_work/test_shared_admission_limits_omn28225.py": 5.39,
+  "tests/unit/lab_work/test_unit_waits_for_free_slot_omn21470.py": 22.0,
   "tests/unit/local_deployment/test_first_delegate_mints_identity_omn19966.py": 1.76,
   "tests/unit/local_deployment/test_local_tenant_identity_omn18699.py": 0.58,
   "tests/unit/models/context_compaction/test_context_compaction_receipt_schemas.py": 0.16,

@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
 ticket_id: OMN-21470
-title: "A requested lab host that is draining or full does not strand the unit"
+title: "A lab host that is draining or busy does not strand the unit"
 summary: >-
-  Binds AC9 only. When the requested host is refused for a drain, a capacity reading or full unit slots, placement
+  Binds AC9 and AC10. When the requested host is refused for a drain, a capacity reading or full unit slots, placement
   judges every advertising host under the request's own bars and names the host it gave up. A read-only or strict
-  request stays on its host. The other criteria of the ticket are not claimed here.
+  request stays on its host. When hosts refuse a unit only for busy slots, load, swap or a drain, the lab-work caller
+  judges it again on new advertisements until the stored wait bound passes. The other criteria of the ticket are not
+  claimed here.
 context:
   ac_binding_provenance:
     dod-omn21470-requested-host-falls-through:
@@ -15,7 +17,11 @@ context:
         proposed_by: "lane=q-pinfall21470-1645"
         accepted_by: "lane=q-rd9520-2046"
         accepted_at: "2026-12-28T20:52:29Z"
-delivers: [AC9]
+    dod-omn21470-busy-unit-waits:
+      - label: AC10
+        criterion_hash: "a671e8c1231db4c69338621ad291bd758a52095911923b909b5b29b731528396"
+        proposed_by: "lane=q-unitwait21470-1740"
+delivers: [AC9, AC10]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,6 +31,8 @@ requirements:
     acceptance:
       - id: AC9
         statement: "AC9: isolated: a placement request whose requested host is refused for a drain, a capacity reading or full unit slots is judged against the other hosts under the same bars and placed on an eligible one, the answer naming the host it replaced; a read-only request for one host stays on that host -- falsifier: a test under tests/nodes/node_lab_placement_compute with a draining requested host and one eligible other host is answered refused at the merge base and placed on the other host with this change"
+      - id: AC10
+        statement: "AC10: isolated: a unit that every host refuses only for busy unit slots, load, swap or a drain is judged again on each new capacity advertisement until a wait bound read from the settings store passes, then is placed, or refused naming each host; a refusal for a missing tool, a disk mark, a clone or the host table answers at once -- falsifier: a test under tests/unit/lab_work in which the first advertisements show every slot busy and a later one shows a free slot fails at the merge base (exit 75) and passes with this change; no load bar or slot count is raised"
 evidence_requirements:
   - kind: tests
     description: Run the requested-host fall-through tests.
@@ -42,6 +50,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_placement_compute/test_pinned_host_refused_falls_through_omn21470.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn21470-busy-unit-waits
+    description: A unit refused only for busy hosts waits for a free one; a standing refusal answers at once.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC10]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_unit_waits_for_free_slot_omn21470.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn21470-deploy-head-content
     description: >-
