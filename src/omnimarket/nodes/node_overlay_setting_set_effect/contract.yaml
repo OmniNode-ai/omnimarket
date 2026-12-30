@@ -1485,6 +1485,15 @@ settable_settings:
     document_model: "omnimarket.models.model_operating_limits:ModelDodVerifyGateLimits"
     first_document: {}
     whole_document: true
+  # OMN-25856: seconds one dod_verify check command may run, for every run of the verifier (the Done write's included).
+  # With no record the verifier keeps the ceiling the record replaces. The dispatch budget still clamps each check.
+  - overlay_id: dod_verify_check_limits
+    loader_asserted: false
+    key: document
+    path: document
+    document_model: "omnimarket.models.model_operating_limits:ModelDodVerifyCheckLimits"
+    first_document: {}
+    whole_document: true
   # OMN-26167, OMN-28340: how long after a full copy of the integration projection the publisher sends the next one;
   # between them a pass sends only its changed and removed rows. With no record every pass sends a full copy.
   - overlay_id: integration_publish_limits
