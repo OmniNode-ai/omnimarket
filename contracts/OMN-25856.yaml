@@ -12,6 +12,8 @@ context:
       - label: AC28
         criterion_hash: "0b49c9170c37fba27f03f769427d947bb1c0d3cbcd2a6c69c13042d55372e198"
         proposed_by: lane=q-ceiling25856-2253-r3
+        accepted_by: lane=q-rd9663-2403-r2
+        accepted_at: "2026-12-30T00:28:26Z"
     dod-omn25856-ac23-wrapper-env:
       - label: AC23
         criterion_hash: "814a6236ec79e1f1601c544d9195d6229a03a85dfcdcee8aedb93c9d99e75e7a"
