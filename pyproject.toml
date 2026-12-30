@@ -1499,6 +1499,7 @@ node_projection_receipt_gate = "omnimarket.nodes.node_projection_receipt_gate"
 node_projection_receipt_gate_pin_friction = "omnimarket.nodes.node_projection_receipt_gate_pin_friction"
 node_projection_registration = "omnimarket.nodes.node_projection_registration"
 node_projection_replay_check_compute = "omnimarket.nodes.node_projection_replay_check_compute"
+node_projection_request_noop_compute = "omnimarket.nodes.node_projection_request_noop_compute"
 node_projection_required_contexts = "omnimarket.nodes.node_projection_required_contexts"
 node_projection_routing_decision = "omnimarket.nodes.node_projection_routing_decision"
 node_projection_routing_feedback = "omnimarket.nodes.node_projection_routing_feedback"
@@ -2132,6 +2133,8 @@ delegation = "omnimarket.nodes.node_delegation_orchestrator.plugin:PluginDelegat
 # entry point node_code_embedding_effect / node_code_enrichment_effect resolve
 # nothing at their effect boundary and fail on first dispatch.
 code_entity_repository = "omnimarket.plugins.plugin_code_entity_repository:PluginCodeEntityRepository"
+# Registers ProtocolProjectionRequestNoop, the decision the delegation writer asks for a zero-row delivery.
+projection_request_noop = "omnimarket.nodes.node_projection_request_noop_compute.handlers.handler_projection_request_noop_compute:PluginProjectionRequestNoop"
 # Registers ProtocolBusRecordReader over the runtime's own event bus, for a node that reads the bus by position
 # (node_gateway_batch_pull_effect). Its HTTP mount does not start without it.
 bus_record_reader = "omnimarket.handlers.plugin_bus_record_reader:PluginBusRecordReader"
