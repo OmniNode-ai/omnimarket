@@ -19,6 +19,10 @@ Failure modes, listed before the tests. "Guard" passes on the code before the ch
   Z9  guard: the sizes from models.dev are lost together with the price
   Z10 the cloud record of a run without a price, at any provider, stores the whole
       comparison price as a saving; guard: a run with a price keeps its saving
+  Z11 guard: the mark of Reflection AI also stands on another provider, whose free
+      models then become unknown
+  Z12 guard: a saving that an earlier event stored comes back into the cloud record
+      when a later event says that the cost is unknown
 """
 
 from __future__ import annotations
@@ -113,6 +117,18 @@ _PRODUCTION_PRICING_INDEX = model_catalog.pricing_models_dev_index
 Keep = Callable[..., None]
 
 
+def _models_dev_id(provider: str) -> str:
+    return str(model_catalog.models_dev_provider_id(provider) or "")
+
+
+#: Every provider with a key, except Reflection AI, that models.dev lists.
+_OTHERS = tuple(
+    one.stored
+    for one in KEYED
+    if one.stored != "reflection" and _models_dev_id(one.stored)
+)
+
+
 @pytest.fixture
 def keep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Keep:
     """An ONEX home of its own, with the production price read. Called, it keeps a copy
@@ -132,7 +148,10 @@ def keep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Keep:
             json.dumps(
                 {
                     "reflection": {"models": {_BEAM: beam}},
-                    "openrouter": {"models": {_FREE: free}},
+                    **{
+                        _models_dev_id(one): {"models": {_FREE: free}}
+                        for one in _OTHERS
+                    },
                 }
             ),
             encoding="utf-8",
@@ -242,11 +261,9 @@ def _cloud_row() -> dict[str, object]:
     return _unpriced_cost_as_null(_stored_row(_cloud_terminal()))
 
 
-def _written_with_a_comparison(
-    monkeypatch: pytest.MonkeyPatch, provider: str, model: str
-) -> dict[str, object]:
-    """The row that the real writer stores for the ``task-delegated`` event of a run,
-    which carries the price of the premium model that the saving is counted against."""
+def _with_a_comparison(provider: str, model: str) -> ModelTaskDelegatedEvent:
+    """The ``task-delegated`` event of a run, which carries the price of the premium
+    model that the saving is counted against."""
     event = ModelTaskDelegatedEvent(
         **{
             **_canonical_result_to_task_delegated_payload(
@@ -259,6 +276,14 @@ def _written_with_a_comparison(
     )
     assert event.premium_counterfactual is not None
     assert event.premium_counterfactual.counterfactual_cost_usd > 0
+    return event
+
+
+def _written_with_a_comparison(
+    monkeypatch: pytest.MonkeyPatch, provider: str, model: str
+) -> dict[str, object]:
+    """The row that the real writer stores for that event."""
+    event = _with_a_comparison(provider, model)
     handler, db = HandlerProjectionDelegation(), InmemoryDatabaseAdapter()
     db.tables[TENANT_REGISTRY_MIRROR_TABLE] = [
         {"tenant_slug": "acme", "tenant_uuid": event.tenant_id}
@@ -388,3 +413,30 @@ def test_ac17_a_model_that_is_free_elsewhere_stays_free(source: str) -> None:
     """Z8."""
     assert model_catalog.models_dev_price_per_1m("openrouter", _FREE) == (0, 0)
     assert price_pair(_row_in_the_tui("openrouter", {"id": _FREE})) == "$0.00 / $0.00"
+
+
+@pytest.mark.parametrize("provider", _OTHERS)
+def test_ac17_a_zero_at_every_other_provider_is_a_price(
+    keep: Keep, provider: str
+) -> None:
+    """Z11."""
+    keep()
+    assert model_catalog.models_dev_price_per_1m(provider, _FREE) == (0, 0)
+
+
+def test_ac17_a_stored_saving_does_not_come_back(
+    source: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Z12: the record was written before this change, then an event arrives again."""
+    handler, db = HandlerProjectionDelegation(), InmemoryDatabaseAdapter()
+    event = _with_a_comparison("reflection", _BEAM)
+    db.tables[TENANT_REGISTRY_MIRROR_TABLE] = [
+        {"tenant_slug": "acme", "tenant_uuid": event.tenant_id}
+    ]
+    monkeypatch.setattr(handler, "_publish_row_snapshot", lambda _written: None)
+    handler.project(event, db)
+    (stored,) = db.tables[TABLE]
+    stored["cost_savings_usd"] = 0.5
+    handler.project(event, db)
+    (row,) = db.query(TABLE)
+    assert (row["cost_usd"], row["cost_savings_usd"]) == (None, 0)
