@@ -559,7 +559,7 @@ db_io:
       role: delegation_lab_job_outbox
 
 metadata:
-  transport_type: kafka
+  transport_type: http
   demo_path: true  # OMN-12777: demo-path topic coherence gate scope marker
 
 # Direct host operation, deliberately no customer bus topic carrying prompts.
@@ -606,6 +606,18 @@ provider_quota_reset:
   handler:
     name: "HandlerProviderQuotaReset"
     module: "omnimarket.handlers.handler_provider_quota_reset"
+
+# OMN-18925: the load-read fetch a routing decision takes, which does not ask a URL again for the stored time after it
+# gave no answer. Resolved from factory and called in-process by handlers/routing/endpoint_load_reader.py, never from
+# the bus. It is not in handler_routing because a routed handler needs a subscribed topic and an event_type.
+unanswered_load_read:
+  factory: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_unanswered_load_read:HandlerUnansweredLoadRead"
+  request_model:
+    name: "ModelLoadScrapeRequest"
+    module: "omnimarket.models.delegation.model_load_read_memory"
+  handler:
+    name: "HandlerUnansweredLoadRead"
+    module: "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_unanswered_load_read"
 
 # OMN-28180: what the read-only file tools never give a model. Letter case is ignored. A name is a glob on the
 # file's own name; a folder is one or two parts, refused wherever it stands in the path. readable_names are the

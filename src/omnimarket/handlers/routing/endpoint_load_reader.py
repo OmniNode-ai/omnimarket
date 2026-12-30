@@ -18,6 +18,10 @@ server that cannot be read is recorded as unreadable with the reason, and the
 pick skips it (or, when every server is unreadable, keeps its existing choice).
 A server that gave no HTTP answer at all is also recorded as not answering, which
 takes it out of selection by order too.
+
+OMN-18925: that reading costs the whole read timeout, so every fetch goes through
+the handler the model call effect's contract names under ``unanswered_load_read``,
+which does not ask a URL again for the stored time after it gave no answer.
 """
 
 from __future__ import annotations
@@ -30,11 +34,15 @@ from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from itertools import repeat
 from typing import TYPE_CHECKING, cast
 from urllib.parse import urlsplit
 
 import httpx
 
+from omnimarket.handlers.container.container_overlay_dependencies import (
+    packaged_factory,
+)
 from omnimarket.models.delegation.model_endpoint_load import ModelEndpointLoad
 from omnimarket.models.delegation.model_endpoint_load_snapshot import (
     ModelEndpointLoadSnapshot,
@@ -278,12 +286,16 @@ def read_endpoint_load(
     """
     if not targets:
         return ModelEndpointLoadSnapshot(as_of=as_of)
-    scrape = fetch if fetch is not None else _fetch_scrape
+    scrape = packaged_factory(
+        "omnimarket.nodes.node_llm_delegation_call_effect",
+        "unanswered_load_read",
+        "factory",
+    )().around(fetch or _fetch_scrape)
     with ThreadPoolExecutor(max_workers=len(targets)) as pool:
-        loads = tuple(
-            pool.map(lambda item: _read_one(item[0], item[1], scrape), targets.items())
+        return ModelEndpointLoadSnapshot(
+            as_of=as_of,
+            loads=tuple(pool.map(_read_one, targets, targets.values(), repeat(scrape))),
         )
-    return ModelEndpointLoadSnapshot(as_of=as_of, loads=loads)
 
 
 __all__: list[str] = [
