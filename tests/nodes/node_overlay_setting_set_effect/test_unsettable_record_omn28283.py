@@ -276,6 +276,8 @@ def _store_reads(tree, file, package):
 
 def read_records(package, *others):
     """Records by name and the unresolved reads; a file of `others` is named with its package in front."""
+    # The class list is kept per folder path; a path can hold other files on a later read.
+    _classes.cache_clear()
     found, unresolved = defaultdict(list), []
     for root in (package, *others):
         for file in sorted(root.rglob("*.py")):
@@ -687,6 +689,19 @@ _DIRECT_READS = {
         'class A:\n    overlay_id = "planted_record"\n'
         "    async def f(self, store):\n        await store.read_current(self.overlay_id)\n"
     ),
+    "class_attribute_of_generic_subclass": (
+        "class Base:\n    async def f(self, store):\n        await store.read_current(self.overlay_id)\n"
+        'class Sub(Base[str]):\n    overlay_id = "planted_record"\n'
+    ),
+    "class_attribute_of_dotted_subclass": (
+        "class Base:\n    async def f(self, store):\n        await store.read_current(self.overlay_id)\n"
+        'class Sub(module.Base):\n    overlay_id = "planted_record"\n'
+    ),
+    "class_attribute_beside_an_unrelated_class": (
+        'class A:\n    overlay_id = "planted_record"\n'
+        "    async def f(self, store):\n        await store.read_current(self.overlay_id)\n"
+        'class Unrelated:\n    overlay_id = "not_read"\n'
+    ),
     "class_attribute_unset_in_base": (
         "class Base:\n    overlay_id = None\n    async def f(self, store):\n"
         "        await store.read_current(self.overlay_id)\n"
@@ -714,14 +729,26 @@ def test_unsettable_record_planted_direct_read_in_a_second_package(
     assert "second/planted.py" in msgs[0]
 
 
+def test_unsettable_record_second_read_of_a_folder_sees_its_new_classes(
+    tmp_path: Path,
+) -> None:
+    source = _DIRECT_READS["class_attribute_through_self"]
+    planted = tmp_path / "planted.py"
+    for record in ("first_record", "second_record"):
+        planted.write_text(source.replace("planted_record", record), encoding="utf-8")
+        found, _ = read_records(tmp_path)
+        assert sorted(found) == [record]
+
+
 @pytest.mark.parametrize(
     "source",
     [
         "async def f(store, overlay_id):\n    await store.read_current(overlay_id)\n",
         "async def f(store, request):\n    await store.read_current(request.overlay_id)\n",
         "class A:\n    async def f(self):\n        await self.store.read_current(self.overlay_id)\n",
+        "async def f(self, store):\n    await store.read_current(self.overlay_id)\n",
     ],
-    ids=["parameter", "attribute", "set_on_the_instance"],
+    ids=["parameter", "attribute", "set_on_the_instance", "self_outside_a_class"],
 )
 def test_unsettable_record_planted_plumbing_read_is_no_finding(
     tmp_path: Path, source: str

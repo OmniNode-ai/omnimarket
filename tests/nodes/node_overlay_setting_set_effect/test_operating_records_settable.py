@@ -308,3 +308,9 @@ def test_unsettable_record_concord_row_publish_model_refuses(
 ) -> None:
     with pytest.raises(ValidationError):
         ModelConcordRowPublishOverlay.model_validate(document)
+
+
+def test_unsettable_record_concord_row_publish_model_is_frozen() -> None:
+    document = ModelConcordRowPublishOverlay(store_id="example")
+    with pytest.raises(ValidationError):
+        document.store_id = "other"
