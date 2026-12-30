@@ -161,6 +161,17 @@ handover_check:
         - "--no-cov"
         - "-m"
         - not kafka
+# What the evidence the change adds is replayed with, at the head and on the merge base: an empty
+# home, a workspace holding the tree it reads and the sibling checkouts its contract declares, the
+# variables of keep_env as the job holds them (where programs, caches and temporary files are, and
+# the locale), and set_env, which the hosted evidence job declares. Nothing else of the job's
+# environment is handed over. The settings store does not replace it.
+evidence_replay:
+  keep_env: [PATH, LANG, LC_ALL, LC_CTYPE, TZ, TERM, TMPDIR, USER, LOGNAME, SHELL, UV_CACHE_DIR]
+  set_env:
+    CI: "true"
+    DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE: "1"
+  workspace_env: OMNI_HOME
 # The first look at a complete contract (OMN-28620): where its records lie under the DoD evidence
 # home, and the two node commands it asks.
 first_look:

@@ -16,15 +16,18 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatchcase
 from functools import partial
+from importlib.resources import files
 from pathlib import Path
+from typing import NamedTuple
 from uuid import uuid4
 
 import yaml
@@ -34,6 +37,7 @@ from omnibase_core.models.ticket.model_contract_delivered_by import (
 )
 from pydantic import ValidationError
 
+from omnimarket.handlers.declared_setting import declared_setting
 from omnimarket.handlers.ledger_row_parser import (
     LedgerRowRefusalError,
     parse_ledger_row,
@@ -85,6 +89,7 @@ from omnimarket.nodes.node_rsd_early_check_compute.services.local_rules import (
 )
 from omnimarket.nodes.node_rsd_handover_check_effect.models.model_rsd_handover_check import (
     EnumHandoverVerdict,
+    ModelRsdEvidenceReplayPolicy,
     ModelRsdHandoverCheckRequest,
     ModelRsdHandoverCheckResult,
     ModelRsdRepositoryChecks,
@@ -107,6 +112,82 @@ from omnimarket.nodes.node_rsd_handover_check_effect.services.repository_tests i
 from omnimarket.occ_contract_pin import canonical_ac_label
 
 Part = tuple[str, Callable[[], list[Red]]]
+
+# A check's ``cwd`` in another checkout of the workspace.
+_SIBLING_CWD = re.compile(r"\$\{OMNI_HOME\}/([A-Za-z0-9][A-Za-z0-9_.-]*)(?:/.*)?")
+# A command holding one of these is a shell script, not one pytest run to repeat elsewhere.
+_SHELL_SYNTAX = re.compile(r"[$`;&|<>\n]")
+# ``uv run`` flags that only describe the job's own environment: behind them the
+# job interpreter still runs pytest, as it does with no ``uv run`` at all.
+_UV_RUN_FLAGS = ("--frozen", "--offline", "--no-sync", "--locked")
+# ``uv run`` flags that set the run's environment up, with no value ...
+_UV_RUN_ENVIRONMENT_FLAGS = ("--no-project", "--isolated", "--all-extras")
+# ... and with one value each, as ``--flag value`` or ``--flag=value``.
+_UV_RUN_VALUED_FLAGS = (
+    "--with",
+    "--with-requirements",
+    "--python",
+    "--extra",
+    "--group",
+)
+
+
+class PytestRun(NamedTuple):
+    """The one pytest run a command holds: its own launcher, and its arguments."""
+
+    launcher: tuple[str, ...] | None
+    arguments: list[str]
+
+
+def pytest_run(command: str) -> PytestRun | None:
+    """The pytest run a command holds, else None: not one pytest run to repeat.
+
+    ``launcher`` is None when the job interpreter runs pytest itself (a bare
+    ``pytest``, ``python [-B] -m pytest``, or ``uv run`` with none of the
+    environment flags); with ``uv run`` environment flags it is the command's
+    own tokens up to and including ``pytest``.
+    """
+    if _SHELL_SYNTAX.search(command):
+        return None
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return None
+    launcher: tuple[str, ...] | None = None
+    if tokens[:2] == ["uv", "run"]:
+        cut, environment = 2, False
+        while cut < len(tokens):
+            flag = tokens[cut]
+            if flag in _UV_RUN_FLAGS:
+                cut += 1
+            elif flag in _UV_RUN_ENVIRONMENT_FLAGS:
+                environment, cut = True, cut + 1
+            elif flag.split("=", 1)[0] in _UV_RUN_VALUED_FLAGS:
+                environment, cut = True, cut + (1 if "=" in flag else 2)
+            else:
+                break
+        if cut >= len(tokens) or tokens[cut].startswith("-"):
+            return None
+        if environment:
+            launcher = tuple(tokens[:cut])
+        tokens = tokens[cut:]
+    interpreter: list[str] = []
+    if tokens and Path(tokens[0]).name.startswith("python"):
+        interpreter = [tokens[0]]
+        tokens = tokens[1:]
+        if tokens[:1] == ["-B"]:
+            interpreter.append("-B")
+            tokens = tokens[1:]
+        if tokens[:1] != ["-m"]:
+            return None
+        interpreter.append("-m")
+        tokens = tokens[1:]
+    if not tokens or tokens[0] != "pytest":
+        return None
+    return PytestRun(
+        None if launcher is None else (*launcher, *interpreter, "pytest"),
+        tokens[1:],
+    )
 
 
 class _UnreadListError(Exception):
@@ -143,6 +224,56 @@ class HandlerRsdHandoverCheck:
             seconds=round(time.monotonic() - started),
             line=_last_line(verdict, item, " ".join(why.split()), unlisted),
         )
+
+    def pytest_run(self, command: str) -> PytestRun | None:
+        return pytest_run(command)
+
+    def replayed(
+        self,
+        argv: Sequence[str],
+        *,
+        tree: Path,
+        scratch: Path,
+        repository: str,
+        contract: str,
+        env: Mapping[str, str],
+    ) -> Sequence[str]:
+        """``argv`` with only the environment the evidence job gives a command.
+
+        A new empty home, a workspace holding ``tree`` and the sibling checkouts the contract
+        declares, the variables the node contract lists, and ``env``, which the check adds.
+        """
+        document = (
+            files("omnimarket.nodes.node_rsd_handover_check_effect") / "contract.yaml"
+        ).read_text(encoding="utf-8")
+        policy = ModelRsdEvidenceReplayPolicy.model_validate(
+            yaml.safe_load(document)["evidence_replay"]
+        )
+        home = tempfile.mkdtemp(prefix="home-", dir=scratch)
+        workspace = Path(tempfile.mkdtemp(prefix="workspace-", dir=scratch))
+        (workspace / repository).symlink_to(tree, target_is_directory=True)
+        job_workspace = declared_setting(policy.workspace_env)
+        if job_workspace:
+            declared = {
+                match[1]
+                for item in (yaml.safe_load(contract) or {}).get("dod_evidence") or ()
+                if isinstance(item, dict)
+                for check in item.get("checks") or ()
+                if (match := _SIBLING_CWD.fullmatch(str(check.get("cwd"))))
+            }
+            for name in declared - {repository}:
+                (workspace / name).symlink_to(
+                    Path(job_workspace) / name, target_is_directory=True
+                )
+        kept = {name: declared_setting(name) for name in policy.keep_env}
+        given = {
+            **{name: value for name, value in kept.items() if value},
+            **policy.set_env,
+            **env,
+            "HOME": home,
+            policy.workspace_env: str(workspace),
+        }
+        return ["env", "-i", *(f"{k}={v}" for k, v in given.items()), *argv]
 
     def _check(
         self,
@@ -192,7 +323,12 @@ class HandlerRsdHandoverCheck:
                 )
         with tempfile.TemporaryDirectory(prefix="rsd-handover-") as scratch:
             parts = ChangeParts(
-                runner, base, request.checks, Path(scratch).resolve(), notes
+                runner,
+                base,
+                request.checks,
+                Path(scratch).resolve(),
+                notes,
+                self,
             )
             settings = request.model_dump_json(
                 exclude={"correlation_id", "time_limit_s", "workers"}

@@ -73,6 +73,16 @@ class ModelRsdJobRecordNames(BaseModel):
     host_env: str = Field(min_length=1)
 
 
+class ModelRsdEvidenceReplayPolicy(BaseModel):
+    """Which variables a replay of evidence is given, and the name of the workspace root."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    keep_env: tuple[str, ...]
+    set_env: dict[str, str]
+    workspace_env: str = Field(min_length=1)
+
+
 class ModelRsdHandoverCheckRequest(BaseModel):
     """The ticket, the job's worktree, the base ref, and the settings the caller resolved."""
 

@@ -11,7 +11,8 @@ summary: >-
   AC6 adds the must-fail control: an added evidence item that passes on the merge base is NOT-READY.
   AC7 runs the criteria-drift judge against the live ticket, so the drift the hand-off refuses is named before the push.
   AC10 runs the handler routing test before the hand-over when a change touches a node contract.
-delivers: ["AC10"]
+  AC14 replays added evidence in an empty home with the variables the contract lists, at the head and on the base.
+delivers: ["AC14"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -42,6 +43,8 @@ requirements:
         statement: "AC7: a change whose contract would be refused for criteria drift at hand-off answers NOT-READY from the hand-over check before the push, naming the labels -- falsifier: `uv run pytest tests/nodes/node_rsd_handover_check_effect -q -k criteria_drift_before_push`"
       - id: "AC10"
         statement: "AC10: isolated: for a change that touches a handler contract the hand-over check runs tests/test_handler_routing_boot_resolvable.py and answers NOT-READY when it is red -- falsifier: uv run pytest tests/nodes/node_rsd_handover_check_effect/test_boot_resolvable_listed_omn28204.py -q --no-cov fails at the merge base and passes on the change"
+      - id: "AC14"
+        statement: "AC14: isolated: the hand-over check replays evidence with a fresh empty home directory and without lab settings, as the evidence job runs it -- falsifier: uv run pytest tests/nodes/node_rsd_handover_check_effect/test_clean_home_replay_omn28204.py -q fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -113,6 +116,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect/test_boot_resolvable_listed_omn28204.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn28204-clean-home-replay"
+    description: >-
+      Added evidence that needs the job's home or settings answers NOT-READY, at the head and on the merge base.
+    source: "manual"
+    binds_ac: ["AC14"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_rsd_handover_check_effect/test_clean_home_replay_omn28204.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn28204-integration-proof"
     description: >-

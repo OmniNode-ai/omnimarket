@@ -12,13 +12,12 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from functools import cached_property, partial
 from pathlib import Path
 from threading import Lock
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol
 from uuid import uuid4
 
 import yaml
@@ -49,21 +48,6 @@ _LOCAL_DONE_GATE = "local_done_gate"
 _TEST_CHECK = "test_passes"
 # A shell's exit codes for a command it could not start.
 _NOT_STARTED = (126, 127)
-# A command holding one of these is a shell script, not one pytest run to repeat elsewhere.
-_SHELL_SYNTAX = re.compile(r"[$`;&|<>\n]")
-# ``uv run`` flags that only describe the job's own environment: behind them the
-# job interpreter still runs pytest, as it does with no ``uv run`` at all.
-_UV_RUN_FLAGS = ("--frozen", "--offline", "--no-sync", "--locked")
-# ``uv run`` flags that set the run's environment up, with no value ...
-_UV_RUN_ENVIRONMENT_FLAGS = ("--no-project", "--isolated", "--all-extras")
-# ... and with one value each, as ``--flag value`` or ``--flag=value``.
-_UV_RUN_VALUED_FLAGS = (
-    "--with",
-    "--with-requirements",
-    "--python",
-    "--extra",
-    "--group",
-)
 # The control takes a list of changed test files. The item's own pytest arguments, which may select
 # by ``-k`` or name a directory or an unchanged file, stand behind this one name instead.
 _SELECTION = "tests/evidence_selection.py"
@@ -71,62 +55,14 @@ _SELECTION = "tests/evidence_selection.py"
 _STATUS = {"A": "added", "M": "modified", "T": "changed"}
 
 
-class PytestRun(NamedTuple):
-    """The one pytest run a command holds: its own launcher, and its arguments."""
-
-    launcher: tuple[str, ...] | None
-    arguments: list[str]
-
-
-def pytest_run(command: str) -> PytestRun | None:
-    """The pytest run a command holds, else None: not one pytest run to repeat.
-
-    ``launcher`` is None when the job interpreter runs pytest itself (a bare
-    ``pytest``, ``python [-B] -m pytest``, or ``uv run`` with none of the
-    environment flags); with ``uv run`` environment flags it is the command's
-    own tokens up to and including ``pytest``.
-    """
-    if _SHELL_SYNTAX.search(command):
-        return None
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        return None
-    launcher: tuple[str, ...] | None = None
-    if tokens[:2] == ["uv", "run"]:
-        cut, environment = 2, False
-        while cut < len(tokens):
-            flag = tokens[cut]
-            if flag in _UV_RUN_FLAGS:
-                cut += 1
-            elif flag in _UV_RUN_ENVIRONMENT_FLAGS:
-                environment, cut = True, cut + 1
-            elif flag.split("=", 1)[0] in _UV_RUN_VALUED_FLAGS:
-                environment, cut = True, cut + (1 if "=" in flag else 2)
-            else:
-                break
-        if cut >= len(tokens) or tokens[cut].startswith("-"):
-            return None
-        if environment:
-            launcher = tuple(tokens[:cut])
-        tokens = tokens[cut:]
-    interpreter: list[str] = []
-    if tokens and Path(tokens[0]).name.startswith("python"):
-        interpreter = [tokens[0]]
-        tokens = tokens[1:]
-        if tokens[:1] == ["-B"]:
-            interpreter.append("-B")
-            tokens = tokens[1:]
-        if tokens[:1] != ["-m"]:
-            return None
-        interpreter.append("-m")
-        tokens = tokens[1:]
-    if not tokens or tokens[0] != "pytest":
-        return None
-    return PytestRun(
-        None if launcher is None else (*launcher, *interpreter, "pytest"),
-        tokens[1:],
+def pytest_run(command: str) -> Any:
+    """The handler's reading of a test command, under the name a contract command imports."""
+    # Imported here because the handler imports this module.
+    from omnimarket.nodes.node_rsd_handover_check_effect.handlers import (
+        handler_rsd_handover_check as handler,
     )
+
+    return handler.pytest_run(command)
 
 
 class Red(NamedTuple):
@@ -134,6 +70,23 @@ class Red(NamedTuple):
 
     item: str
     tail: str
+
+
+class ProtocolEvidenceReplay(Protocol):
+    """How an evidence command is repeated as the evidence job runs it."""
+
+    def pytest_run(self, command: str) -> Any: ...
+
+    def replayed(
+        self,
+        argv: Sequence[str],
+        *,
+        tree: Path,
+        scratch: Path,
+        repository: str,
+        contract: str,
+        env: Mapping[str, str],
+    ) -> Sequence[str]: ...
 
 
 class ChangeParts:
@@ -146,6 +99,7 @@ class ChangeParts:
         checks: ModelRsdRepositoryChecks,
         scratch: Path,
         notes: list[str],
+        replay: ProtocolEvidenceReplay,
     ) -> None:
         self.runner = runner
         self.base = base
@@ -155,6 +109,8 @@ class ChangeParts:
         self._lock = Lock()
         self._items: dict[str, dict[str, Any]] = {}
         self._shadow: str | None = None
+        self._contract = ""
+        self._replay = replay
         venv = runner.root / ".venv" / "bin" / "python"
         self.python = str(venv) if venv.is_file() else sys.executable
 
@@ -165,6 +121,18 @@ class ChangeParts:
         if not venv.is_dir():
             return {}
         return {"UV_PROJECT_ENVIRONMENT": str(venv), "UV_NO_SYNC": "1"}
+
+    def _replayed(
+        self, argv: Sequence[str], tree: Path, env: Mapping[str, str]
+    ) -> Sequence[str]:
+        return self._replay.replayed(
+            argv,
+            tree=tree,
+            scratch=self._scratch,
+            repository=self._repository,
+            contract=self._contract,
+            env=env,
+        )
 
     @cached_property
     def _staged_tree(self) -> Path:
@@ -372,10 +340,9 @@ class ChangeParts:
         )
 
     def evidence(self, item: str, value: str) -> list[Red]:
-        """One evidence command the change adds to its contract, run in the job's worktree."""
-        code, output = self.runner.run(
-            ["bash", "-c", value], f"evidence {item}", env=self._env
-        )
+        """One added evidence command, run in the job's worktree as the evidence job would."""
+        argv = self._replayed(["bash", "-c", value], self.runner.root, self._env)
+        code, output = self.runner.run(argv, f"evidence {item}")
         if code == 0:
             return self._must_fail_at_base(item, value)
         if code in _NOT_STARTED:
@@ -386,7 +353,7 @@ class ChangeParts:
 
     def _must_fail_at_base(self, item: str, value: str) -> list[Red]:
         """The must-fail control of one evidence command that passed at the head."""
-        run = pytest_run(value)
+        run = self._replay.pytest_run(value)
         if run is None:
             declared = declared_impossible(
                 str(self._items[item].get("description") or "")
@@ -434,26 +401,23 @@ class ChangeParts:
         return []
 
     def control_run(
-        self, run: PytestRun, request: ModelMustFailRunRequest
+        self, run: Any, request: ModelMustFailRunRequest
     ) -> ModelMustFailRunResult:
         """The item's own pytest run in the control tree, by its own launcher."""
         if self._shadow is not None:
             return ModelMustFailRunResult(detail=self._shadow[:300])
         report = self._scratch / f"control-{uuid4().hex}.xml"
+        argv = [
+            *(run.launcher or (self.python, "-m", "pytest")),
+            *run.arguments,
+            "-p",
+            "no:cacheprovider",
+            f"--junitxml={report}",
+        ]
         code, _ = self.runner.run(
-            [
-                *(run.launcher or (self.python, "-m", "pytest")),
-                *run.arguments,
-                "-p",
-                "no:cacheprovider",
-                f"--junitxml={report}",
-            ],
+            self._replayed(argv, request.repo_dir, self._control_env(request.repo_dir)),
             "base control",
             cwd=request.repo_dir,
-            env={
-                **self._env,
-                "PYTHONPATH": self._control_env(request.repo_dir)["PYTHONPATH"],
-            },
         )
         xml = report.read_text(encoding="utf-8") if report.is_file() else ""
         return ModelMustFailRunResult(junit_xml=xml, exit_code=code)
@@ -469,6 +433,7 @@ class ChangeParts:
             "git show",
         )
         text = (self.runner.root / contract).read_text(encoding="utf-8")
+        self._contract = text
         old = _evidence_of(before) if code == 0 else []
         commands: list[tuple[str, str]] = []
         for item in _evidence_of(text):
