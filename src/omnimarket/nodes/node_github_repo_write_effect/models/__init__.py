@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Models of node_github_repo_write_effect (OMN-20912)."""
 
+from omnimarket.nodes.node_github_repo_write_effect.models.model_public_text_refusal import (
+    ModelRepoWritePublicText,
+)
 from omnimarket.nodes.node_github_repo_write_effect.models.model_repo_write_config import (
     ModelRepoWriteConfig,
 )
@@ -51,6 +54,7 @@ __all__ = [
     "ModelRepoWriteFailed",
     "ModelRepoWriteLabParity",
     "ModelRepoWriteLease",
+    "ModelRepoWritePublicText",
     "ModelRepoWriteReadyRight",
     "ModelRepoWriteRequest",
     "ModelRepoWriteRunner",

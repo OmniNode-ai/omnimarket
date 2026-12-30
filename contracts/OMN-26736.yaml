@@ -5,7 +5,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-26736
 title: "The landing controller merges a pull request only when a Lab line names the exact head it merges"
 summary: The landing decision reads the newest Lab line of a pull request; a Lab line naming an older head, or none, holds the head as lab_line_needs_proof and dispatches one proof worker for that head, including a head made by update-branch; a Lab line on the exact head still merges.
-delivers: ["AC7"]
+delivers: ["AC10"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -29,6 +29,8 @@ requirements:
         statement: "AC3: a pull request whose Lab line names the exact head is still merged -- falsifier: the same test with a matching Lab line fails when the decision is not merge"
       - id: AC7
         statement: "AC7: the landing decision facts and the landing proof gate count a Lab line only when it records a pass and no failure or unfinished word, by one rule -- falsifier: a test feeding a Lab line at the head that ends observed=not yet green to each reader fails when either counts it"
+      - id: AC10
+        statement: "AC10: isolated: the GitHub write door refuses a text bound for a public repository when it lists or counts open weaknesses, and writes an ordinary text -- falsifier: uv run pytest tests/nodes/node_github_repo_write_effect/test_public_text_refusal_omn26736.py -q fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The Lab-line gate tests, which fail on the base source (no lab_line fact exists) and pass with the change.
@@ -85,4 +87,12 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26736 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_lab_line_gate.py tests/test_landing_proof_gate.py tests/nodes/node_pr_landing_watcher_facts_effect/test_watcher_facts_lab_line.py -q --no-cov
+        cwd: .
+  - id: dod-omn26736-public-text-refusal
+    description: "The GitHub write node refuses a text bound for a public repository when it lists or counts open weaknesses; an ordinary text and a private repository take the write."
+    source: manual
+    binds_ac: [AC10]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_github_repo_write_effect/test_public_text_refusal_omn26736.py -q --no-cov
         cwd: .

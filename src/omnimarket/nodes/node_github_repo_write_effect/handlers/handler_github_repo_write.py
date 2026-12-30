@@ -194,6 +194,7 @@ from omnimarket.nodes.node_github_repo_write_effect.models import (
     ModelRepoWriteConfig,
     ModelRepoWriteFailed,
     ModelRepoWriteLabParity,
+    ModelRepoWritePublicText,
     ModelRepoWriteReadyRight,
     ModelRepoWriteRequest,
     ModelRepoWriteRunner,
@@ -277,8 +278,17 @@ _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 _READY_RIGHT = ModelRepoWriteReadyRight.model_validate(
     yaml.safe_load(_CONTRACT_PATH.read_text(encoding="utf-8"))["ready_right"]
 )
+# The contract's own declaration of which texts are read before they go out (OMN-26736).
+_PUBLIC_TEXT = ModelRepoWritePublicText.model_validate(
+    yaml.safe_load(_CONTRACT_PATH.read_text(encoding="utf-8"))["public_text_refusal"]
+)
 _SECRET_NAME = "GITHUB_TOKEN"
 _CLAIMS_DIR_ENV = "ONEX_PR_CLAIMS_DIR"
+# The shapes a text that lists or counts open weaknesses takes; the words are the contract's.
+_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)]|\|)\s+(?P<text>.*)$")
+_EMPTY_ANSWER = re.compile(r"^\W*(?:none|no|n/a|nothing)\b", re.IGNORECASE)
+_HEADING = re.compile(r"^\s*(?:#{1,6}\s+|\*\*.+\*\*\s*:?\s*$)")
+_COUNT = r"(?:[1-9]\d*|one|two|three|four|five|six|seven|eight|nine|ten|several|multiple|many)"
 # How many completed writes the in-process idempotency record keeps.
 _IDEMPOTENCY_RECORD_SIZE = 4096
 # The request fields that say who is asking and under which guard-rails, not
@@ -1309,7 +1319,94 @@ class HandlerGithubRepoWriteEffect:
         )
         return credential
 
+    @staticmethod
+    def _open_weakness_line(text: str) -> int | None:
+        """The 1-based line that lists or counts open weaknesses, else None.
+
+        A heading or lead-in line names a subject as open and a list item, or
+        text on the same line, follows it; or a sentence counts open subjects.
+        A sentence that says a repair was made, or that none is open, passes.
+        """
+        either = {
+            name: "(?:" + "|".join(map(re.escape, words)) + ")"
+            for name, words in (
+                ("subject", _PUBLIC_TEXT.subjects),
+                ("open", _PUBLIC_TEXT.open_words),
+            )
+        }
+        subject = re.compile(rf"\b{either['subject']}\b", re.IGNORECASE)
+        is_open = re.compile(rf"\b{either['open']}\b", re.IGNORECASE)
+        counted = re.compile(
+            rf"\b{_COUNT}\s+(?:[\w-]+\s+)?{either['open']}\s+(?:[\w-]+\s+)?"
+            rf"{either['subject']}\b",
+            re.IGNORECASE,
+        )
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
+            if counted.search(line):
+                return index + 1
+            label, colon, rest = line.partition(":")
+            if not (colon or _HEADING.match(line)):
+                continue
+            lead = label.lstrip("#* ")
+            if not (subject.search(lead) and is_open.search(lead)):
+                continue
+            if _EMPTY_ANSWER.match(lead):
+                continue
+            inline = rest.strip(" *")
+            if inline:
+                if not _EMPTY_ANSWER.match(inline):
+                    return index + 1
+                continue
+            following = next(
+                (entry for entry in lines[index + 1 :] if entry.strip()), ""
+            )
+            item = _LIST_ITEM.match(following)
+            if item and not _EMPTY_ANSWER.match(item.group("text")):
+                return index + 1
+        return None
+
+    async def _refuse_public_text(self, run: _Run) -> None:
+        """Refuse a text that lists open weaknesses unless the repository reads as private.
+
+        The repository is read only when the text does; one that cannot be read
+        counts as public. The refusal names the field and line, never the text.
+        """
+        c = run.command
+        if c.operation.value not in _PUBLIC_TEXT.operations:
+            return
+        fields = {
+            "title": c.title,
+            "body": c.body,
+            "output title": c.output.title if c.output else None,
+            "output summary": c.output.summary if c.output else None,
+        }
+        found = next(
+            (
+                f"{name} line {line}"
+                for name, text in fields.items()
+                if text and (line := self._open_weakness_line(text)) is not None
+            ),
+            None,
+        )
+        if found is None:
+            return
+        owner, repo_name = split_repository(c.repo)
+        repository = await run.send(
+            ModelGithubHttpRequest(method="GET", path=f"/repos/{owner}/{repo_name}"),
+            allow_not_found=True,
+        )
+        if (repository.body or {}).get("private") is True:
+            return
+        raise run.refused(
+            EnumRepoWriteRefusal.PUBLIC_TEXT_REFUSED,
+            f"{found} reads as a list or a count of open weaknesses, and "
+            f"{c.repo} does not read as private; say what the change does instead; "
+            "no write sent",
+        )
+
     async def _run(self, run: _Run) -> ModelRepoWriteCompleted:
+        await self._refuse_public_text(run)
         op = run.command.operation
         if op is EnumRepoWriteOperation.PR_CREATE:
             return await _pr_create(run)
