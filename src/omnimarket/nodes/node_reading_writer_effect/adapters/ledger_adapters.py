@@ -310,8 +310,13 @@ class CommandLedgerRowSource:
             if _ANSWER_BOUND.search(done.stderr):
                 halves = _halves(query) if splits_left > 0 else None
                 if halves is not None:
+                    earlier = self._read_window(halves[0], splits_left - 1)
+                    # A failed half is the whole read's answer, so the later half is not read: reading it anyway
+                    # costs thousands of commands when the node refuses every size (OMN-27273).
+                    if earlier.error is not None:
+                        return earlier
                     return _merge_reads(
-                        [self._read_window(half, splits_left - 1) for half in halves]
+                        [earlier, self._read_window(halves[1], splits_left - 1)]
                     )
                 # The smallest window the source will cut is still over the bound: name it (OMN-27273).
                 return ModelLedgerRead(error=_window_refused(query))

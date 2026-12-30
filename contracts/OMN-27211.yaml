@@ -24,10 +24,29 @@ requirements:
     acceptance:
       - id: AC6
         statement: "AC6: the pending-required operation of the triage node names a head's required reds as still being decided when each is a summary check declared in pending_required.summed_checks and a check it waits for is running in a later workflow run than that summary's own and within pending_required.bound_minutes; a truly red required check of the only run is never named -- falsifier: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 fails at the merge base"
+  - id: req-omn27211-finished-lease-running-checks
+    statement: A lease that ends does not send a red head on while a required check of the head has not finished.
+    acceptance:
+      - id: AC8
+        statement: "AC8: isolated: the merge controller does not skip its gate for checks that still run while a finished lease is not yet released -- falsifier: uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_finished_lease_and_running_checks_omn27211.py -q fails at the merge base and passes on the change"
+  - id: req-omn27211-provers-per-repo-is-a-setting
+    statement: The number of lab provers side by side per repository is a declared setting of the settings store.
+    acceptance:
+      - id: AC12
+        statement: "AC12: isolated: the settings store accepts provers_per_repo of the lab prover record as a whole number of 1 or more and refuses any other value -- falsifier: uv run pytest tests/nodes/node_overlay_setting_set_effect/test_provers_per_repo_setting_omn27211.py -q fails at the merge base and passes on the change"
 evidence_requirements:
+  - kind: tests
+    description: The provers-per-repository setting tests pass at the pushed head.
+    command: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_provers_per_repo_setting_omn27211.py -q --no-cov -n 0 -p no:randomly
   - kind: tests
     description: The pending-required rule tests pass at the pushed head.
     command: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: A confirmed block parks identical work until the head, required failures or blocker changes.
+    command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_blocked_head_hold.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The finished-lease tests pass at the pushed head.
+    command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_finished_lease_and_running_checks_omn27211.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ""
@@ -42,12 +61,12 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn27211-newer-run-bound
-    description: "AC6: on built watcher records, a test split of a later run that has been running 40 minutes still holds the old summary red, an ordinary pending context of the same age does not, and the newer-run bound equals the test split job's timeout-minutes. This does not assert that the running landing controller has this revision."
+    description: "AC6: on built watcher records, a later test split or the replacement CI Summary still holds the old summary red after 40 minutes, an ordinary pending context of that age has expired, and the newer-run bound equals the test split job's timeout-minutes. This does not assert that the running landing controller has this revision."
     source: manual
     binds_ac: [AC6]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 -p no:randomly -k "40_minutes or newer_run_bound"
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute/test_landing_stale_rules.py -q --no-cov -n 0 -p no:randomly -k "40_minutes or newer_run_bound or later_summary or later_split_from_9573"
         cwd: .
   - id: dod-omn27211-integration-proof
     description: "Run the pending-required rule tests on a lab host at the pushed head; the local Done gate runs this check."
@@ -56,4 +75,28 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27211 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_lifecycle_triage_compute -q --no-cov
+        cwd: .
+  - id: dod-omn27211-finished-lease-running-checks
+    description: "AC8: the landing decision runs on built facts and the state of earlier ticks; a red head with a required check still running gets no worker, rerun, update or shared cause on the tick its lease ends. The held cases fail at the merge base. This does not assert that the running landing controller has this revision."
+    source: manual
+    binds_ac: [AC8]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_finished_lease_and_running_checks_omn27211.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27211-lease-integration-proof
+    description: "Run the landing decision node tests on a lab host at the pushed head; the local Done gate runs this check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27211 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute -q --no-cov
+        cwd: .
+  - id: dod-omn27211-provers-per-repo-setting
+    binds_ac: [AC12]
+    description: "AC12: the settings store accepts provers_per_repo of the lab prover record as a whole number of 1 or more and refuses anything else. This does not assert that the running landing controller reads it."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_overlay_setting_set_effect/test_provers_per_repo_setting_omn27211.py -q --no-cov -n 0 -p no:randomly
         cwd: .

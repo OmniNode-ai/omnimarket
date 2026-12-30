@@ -38,14 +38,20 @@ a typed ``refused`` receipt:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import pwd
+import signal
 import socket
+import subprocess
+import time
+from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
+import yaml
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 
 from omnimarket.handlers.delegation_scenario_settings import (
@@ -63,6 +69,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
     EnumLabWorkExecution,
     EnumLabWorkUnitStatus,
     ModelLabWorkOutputFacts,
+    ModelLabWorkTimeLimitStop,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
     split_env_prefix,
@@ -111,6 +118,57 @@ def _rebuilt(
 ) -> ModelLabWorkUnitReceipt:
     """``receipt`` with ``changes``, validated again (``model_copy`` would not)."""
     return ModelLabWorkUnitReceipt.model_validate({**dict(receipt), **changes})
+
+
+def load_time_limit_stop() -> ModelLabWorkTimeLimitStop:
+    contract = files("omnimarket.nodes.node_lab_work_unit_effect") / "contract.yaml"
+    data = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    return ModelLabWorkTimeLimitStop.model_validate(data["time_limit_stop"])
+
+
+def _unit_processes(
+    marker: bytes, known: dict[int, str], group: int | None = None
+) -> dict[int, tuple[str, int]]:
+    """pid -> (start time, process group) of every live process of one unit.
+
+    A process is the unit's when it carries the unit's id in its environment (a
+    child in a session or scope of its own inherits it, also once its parent has
+    gone), when it was already found (same pid, same start time), when it is in
+    ``group``, or when its parent is the unit's. Empty where there is no /proc.
+    """
+    table: dict[int, tuple[int, int, str]] = {}
+    found: set[int] = set()
+    for entry in Path("/proc").glob("[0-9]*"):
+        try:
+            fields = (entry / "stat").read_text(errors="replace").rsplit(")", 1)[1]
+        except OSError:
+            continue
+        state, ppid, pgrp, *rest = fields.split()
+        if state == "Z":
+            continue
+        pid, start = int(entry.name), rest[16]
+        table[pid] = (int(ppid), int(pgrp), start)
+        if known.get(pid) == start or int(pgrp) == group:
+            found.add(pid)
+            continue
+        with contextlib.suppress(OSError):
+            if marker in (entry / "environ").read_bytes().split(b"\0"):
+                found.add(pid)
+    while True:
+        children = {
+            pid for pid, row in table.items() if row[0] in found and pid not in found
+        }
+        if not children:
+            break
+        found |= children
+    found.discard(os.getpid())
+    return {pid: (table[pid][2], table[pid][1]) for pid in found}
+
+
+def _send(pids: list[int], signum: signal.Signals) -> None:
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signum)
 
 
 DEFAULT_ALLOWED_OWNERS: frozenset[str] = frozenset({"OmniNode-ai"})
@@ -236,6 +294,49 @@ class HandlerLabWorkUnitEffect:
         return await asyncio.to_thread(
             self._runner.run, request, self._host, file_entry_budget=budget
         )
+
+    @staticmethod
+    def stop_unit(process: subprocess.Popen[bytes], work_unit_id: str) -> None:
+        """End every process of a unit that reached a limit, before its folder is
+        removed (OMN-28657).
+
+        The process group gets SIGTERM first: a lane guard in it stops its own
+        scope and writes its end line to the log. What is left after the
+        contract's grace is killed.
+        """
+        stop = load_time_limit_stop()
+        marker = f"LAB_WORK_UNIT_ID={work_unit_id}".encode()
+        # Read while the parents are alive; the group id is the unit's until reaped.
+        live = _unit_processes(marker, {}, group=process.pid)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGTERM)
+        _send(
+            [pid for pid, (_, pgrp) in live.items() if pgrp != process.pid],
+            signal.SIGTERM,
+        )
+        known = {pid: start for pid, (start, _) in live.items()}
+        kill_at = time.monotonic() + stop.grace_seconds
+        give_up_at = kill_at + stop.grace_seconds
+        while time.monotonic() < give_up_at:
+            exited = process.poll() is not None
+            live = _unit_processes(marker, known)
+            if exited and not live:
+                break
+            known.update({pid: start for pid, (start, _) in live.items()})
+            if time.monotonic() >= kill_at:
+                _send(list(live), signal.SIGKILL)
+                process.kill()
+            time.sleep(stop.poll_seconds)
+        else:
+            logger.warning(
+                "lab work unit %s: processes still running after SIGKILL: %s",
+                work_unit_id,
+                sorted(live),
+            )
+        # Without /proc the group is all that can be found.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
 
     @staticmethod
     def _is_test_run(request: ModelLabWorkUnitRequest) -> bool:

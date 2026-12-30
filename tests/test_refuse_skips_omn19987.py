@@ -15,7 +15,9 @@ Failure modes enumerated before the option existed, each with a case below:
 * an expected failure is counted as proof;
 * the option hides a real failure, or changes a clean run;
 * the option changes any run that did not ask for it;
-* the refusal does not say which test did not run, or why.
+* the refusal does not say which test did not run, or why;
+* a database check with no database ends the run for every other test, or
+  lets it exit 0 (OMN-21217).
 
 Each case runs pytest in a child process on a file under ``tmp_path``, with an
 empty configuration file, so nothing in this repository's own test setup
@@ -85,6 +87,41 @@ def test_passes():
     assert True
 
 def test_fails():
+    assert False
+"""
+
+
+_NO_DATABASE = """
+import pytest
+
+def test_passes():
+    assert True
+
+def test_database_check():
+    pytest.skip("no database: none could be started")
+"""
+
+_NO_DATABASE_AND_ANOTHER_SKIP = (
+    _NO_DATABASE
+    + """
+def test_other_skip():
+    pytest.skip("no reachable broker")
+"""
+)
+
+_NO_DATABASE_AND_A_FAILURE = (
+    _NO_DATABASE
+    + """
+def test_fails():
+    assert False
+"""
+)
+
+_XFAIL_NAMING_A_DATABASE = """
+import pytest
+
+@pytest.mark.xfail(reason="no database: known gap")
+def test_expected_failure():
     assert False
 """
 
@@ -172,6 +209,42 @@ def test_a_real_failure_stays_a_failure(tmp_path: Path) -> None:
 def test_a_run_that_selects_no_test_does_not_pass(tmp_path: Path) -> None:
     empty = _run(tmp_path, _ALL_PASS, "--refuse-skips", "-k", "no_such_test")
     assert empty.returncode != 0, empty.stdout + empty.stderr
+
+
+@pytest.mark.parametrize(
+    "options",
+    [(), ("--refuse-skips",), ("-n", "2"), ("-n", "2", "--refuse-skips")],
+    ids=["plain", "strict", "plain_two_workers", "strict_two_workers"],
+)
+def test_a_check_with_no_database_is_not_run_and_the_others_report(
+    tmp_path: Path, options: tuple[str, ...]
+) -> None:
+    run = _run(tmp_path, _NO_DATABASE, *options)
+    assert run.returncode == 86, run.stdout + run.stderr
+    assert "2 passed, 1 skipped" in run.stdout
+
+
+def test_another_skip_beside_a_missing_database(tmp_path: Path) -> None:
+    plain = _run(tmp_path, _NO_DATABASE_AND_ANOTHER_SKIP)
+    assert plain.returncode == 86, plain.stdout + plain.stderr
+    strict = _run(tmp_path, _NO_DATABASE_AND_ANOTHER_SKIP, "--refuse-skips")
+    assert strict.returncode == 1, strict.stdout + strict.stderr
+
+
+def test_a_failure_beside_a_missing_database_stays_a_failure(tmp_path: Path) -> None:
+    failed = _run(tmp_path, _NO_DATABASE_AND_A_FAILURE)
+    assert failed.returncode == 1, failed.stdout + failed.stderr
+
+
+def test_an_expected_failure_is_not_a_missing_database(tmp_path: Path) -> None:
+    assert _run(tmp_path, _XFAIL_NAMING_A_DATABASE).returncode == 0
+    strict = _run(tmp_path, _XFAIL_NAMING_A_DATABASE, "--refuse-skips")
+    assert strict.returncode == 1, strict.stdout + strict.stderr
+
+
+def test_outcomes_that_cannot_be_read_are_not_a_pass(tmp_path: Path) -> None:
+    unread = _run(tmp_path, _ALL_PASS, "--refuse-skips", "-p", "no:terminalreporter")
+    assert unread.returncode == 1, unread.stdout + unread.stderr
 
 
 def test_the_shared_conftest_offers_the_option(request: pytest.FixtureRequest) -> None:

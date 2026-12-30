@@ -34,6 +34,7 @@ from omnimarket.nodes.node_sprint_closer_effect.models import (
 )
 from tests.nodes.node_sprint_closer_effect.closer_seam import (
     OWNER,
+    UNASSIGNED_OWNER,
     AllowingCloseout,
     Dod,
     Linear,
@@ -396,6 +397,7 @@ def _by_hand(
     named: tuple[str, ...],
 ) -> None:
     monkeypatch.setattr(runtime_sprint_closer, "live_sources", lambda _root: sources)
+    monkeypatch.setenv("ONEX_SPRINT_OWNER_ASSIGNEES", UNASSIGNED_OWNER)
     argv = ["run-once", "--omni-home", str(state_dir), *(["--live"] if live else [])]
     for ticket in named:
         argv += ["--ticket", ticket]

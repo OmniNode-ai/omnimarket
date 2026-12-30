@@ -10,16 +10,30 @@ description: >
   runs side by side, within one time limit, the part of CI that returned most changes: the
   contract's static checks, the contract's criteria against the live ticket (node_dod_verify's
   criteria-drift judge), the hooks and commands only CI runs, the tests of the evidence items the
-  change adds, the tests the CI selector runs for every change, the changed tests and the tests that
+  change adds, the tests the CI selector runs for every change, the tests listed for a changed path (the handler
+  routing test for a changed node contract), the changed tests and the tests that
   name a changed file. CI runs the rest of its selection. A red the base shows too is not counted.
+  A red test is the merge base's red only when the runs of both sides finished and the raised class,
+  the place of the assertion (function and source text, so a moved line stays the same red) and the
+  message are there on both sides and equal once only memory addresses written "at 0x...", temporary
+  folders, measured durations and process numbers are taken out. Where two runs of one side differ,
+  only the text that changed between them is excused. Anything missing, a second run that did not
+  finish or raised otherwise, or a message the runner cut is unknown: CANNOT-CHECK with the test's
+  name, never inherited. A hook's or command's output line is excused only when the base prints it
+  too, with every number but a line position, a duration and a process number compared.
   An added evidence item whose pytest run also passes on the merge base with the change's test files
   is NOT-READY.
+  A contract that names a file of clauses and planted faults also gets a clause-fault report, which
+  changes no verdict: in a throwaway copy of the head each bound test runs clean and once per fault.
   A contract that delivers less than the job was given is NOT-READY, with the missing labels named;
   a label delivered beyond the given list is named in a note, with the job that holds it where the
   same answer shows one, and never stops. The job's lane name, set by its launcher, picks its newest
   CLAIM on the ticket among the rows read once from the work ledger query node; the list and the
   parent lane come from that stored row, and the parent's later approval replaces the list whole.
-  No file is read. An unread list is noted and changes no verdict.
+  No file is read. A list whose read did not complete (the read failed, its answer was cut off
+  before the CLAIM, or the login that verifies an approval was not read) is CANNOT-CHECK with its
+  name, and a confirmed red beside it stays NOT-READY. A list the read rows cannot give is noted
+  and changes no verdict.
   A given label that delivers lacks does not stop when this contract names it in a well-formed
   delivered_by entry for another change; the READY line then names that change and nothing about
   its state, which the closing gate reads. An entry naming this change's own pull request (the --pr
@@ -27,6 +41,12 @@ description: >
   label is not judged. Labels compare in the closing gate's spelling, and a delivers list that
   is malformed or names a label twice is not judged.
   A missing contract, a refused command and the time limit are CANNOT-CHECK, never READY.
+  Every test file that the selector's map or an edited node picks for the change and that is not run
+  here is owed: the answer names each by path and recorded seconds, and the verdict line ends with
+  their count (owed=not-selected when the check ended before the choice). Owed changes no verdict.
+  The rule of the reading texts and of the session is that a head with owed files is not called
+  ready until each was run and named. A map entry that names nothing in the tree is named as not
+  completed.
   Apart from the hand-over, its handler_rsd_first_look_record command records the first look at a
   complete contract; the hand-over does not call it.
 input_model:
@@ -81,6 +101,19 @@ runtime_dispatch:
     owner: OmniNode Platform Team
 metadata:
   transport_type: local
+# The limits of the clause-fault report, held by the settings store only, in the record of this
+# node's overlay. No value stands here or in code; while either is unread the report is not judged.
+clause_fault_limits:
+  overlay_id: node_rsd_handover_check_effect
+  keys:
+    clause_fault_time_limit_s:
+      type: float
+      unit: seconds
+      meaning: The longest one run of a bound item may take, clean or with a fault.
+    clause_faults_per_criterion_max:
+      type: int
+      unit: faults
+      meaning: The most planted faults run for one criterion; the rest print unproven.
 # The settings of the check. A settings-store row of this node's overlay, read from the process's
 # declared settings store, replaces any of them (a repository named there is replaced whole).
 #
@@ -98,7 +131,8 @@ metadata:
 #   ticket_bus_lane      the bus lane of the ticket node that reads the live ticket for criteria drift.
 #   ticket_read_timeout_s  seconds one such read may wait, within the check's time limit.
 #   repositories         per public repository, the hooks of the stage no commit runs, the checks CI runs as
-#                        commands, and the tests run for every change. Listed are the ones that
+#                        commands, the tests run for every change, and the tests run for a change that
+#                        touches a listed path. Listed are the ones that
 #                        named a fault in the changes returned after a hand-over.
 handover_check:
   time_limit_s: 540
@@ -137,8 +171,34 @@ handover_check:
           - "--ratchet-base-ref"
           - "{base}"
           - "--scan-freestanding"
+      # The tests of tests/ci that read every contract file, without the two slowest. Measured on lab
+      # hosts on 2026-12-28 in one process: these sixteen 163 s (164 tests, one run); with the two left
+      # out, 213 s on one host and 612 s on a slower one. The whole folder is 8197 s of test time.
       tests:
         - tests/unit/scripts/test_application_relation_inventory.py::test_checked_in_inventory_is_source_derived_and_current
+        - tests/ci/test_bound_item_not_local_done_gate_omn26882.py
+        - tests/ci/test_contract_compliance_core_validator_omn20885.py
+        - tests/ci/test_contract_dod_evidence_ids_unique_omn21733.py
+        - tests/ci/test_contract_evidence_selector_names_file_omn17427.py
+        - tests/ci/test_contract_handler_routing_nested_schema.py
+        - tests/ci/test_dispatcher_route_coverage_fixtures.py
+        - tests/ci/test_login_token_contract_names_read_identity_omn28211.py
+        - tests/ci/test_node_contracts_unique_keys_omn28116.py
+        - tests/ci/test_omn24693_dev_runtime_log_check.py
+        - tests/ci/test_omn25309_local_check_assertions.py
+        - tests/ci/test_projection_handlers_runtime_keys.py
+        - tests/ci/test_reopen_dev_repin_omn26025.py
+        - tests/ci/test_repo_evidence_caller_workflow.py
+        - tests/ci/test_schema_compat_core_owner_omn20885.py
+        - tests/ci/test_setup_uv_pinned_omn27027.py
+        - tests/ci/test_ticket_contracts_schema_omn17427.py
+      not_run:
+        - "tests/ci: every file of the folder that is not named here; the whole folder does not end inside the time limit"
+      tests_on_change:
+        - changed_globs:
+            - src/omnimarket/nodes/*/contract.yaml
+          tests:
+            - tests/test_handler_routing_boot_resolvable.py
       pytest_args:
         - "--no-cov"
         - "-m"

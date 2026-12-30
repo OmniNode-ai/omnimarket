@@ -1,0 +1,281 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Declared interface of node_ci_overflow_reducer, in the shape of ModelCodeInterface. Names,
+# signatures, field order and meaning only; the rules are in rules.yaml beside this file.
+# All records are frozen pydantic models that refuse unknown fields; every datetime carries a
+# time zone. A StrEnum member's value is its name in lower case. The package
+# omnimarket.models.ci_overflow exports every record and enum named here; it extends the
+# records of the decision node and makes no second set. No limit has a default anywhere.
+#
+# Three records of the decision node get new fields. The new fields come after the old ones and
+# default to None or () so that a construction without them stays valid; the reducer always
+# sets them. The decision node's own interface file lists the old fields only and has to follow.
+summary: >
+  The pure reducer of the test overflow. One event and the stored state come in; the new state
+  and one published record come out. No outside work, no clock read, no settings read.
+names:
+  - name: EnumOverflowPhase
+    signature: "class EnumOverflowPhase(StrEnum): ASKED, STAYED, RESERVED, STARTED, RUNNING, ENDED, ACCEPTED, GAVE_UP"
+    requirement: Where one question stands.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/enum_overflow_phase.py
+  - name: EnumOverflowStart
+    signature: "class EnumOverflowStart(StrEnum): ACCEPTED, REFUSED, UNKNOWN"
+    requirement: What is known about one start request.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/enum_overflow_start.py
+  - name: EnumOverflowRunStatus
+    signature: "class EnumOverflowRunStatus(StrEnum): QUEUED, IN_PROGRESS, SUCCESS, FAILURE, NO_RESULT"
+    requirement: What one outside run shows.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/enum_overflow_run_status.py
+  - name: ModelOverflowTerms
+    signature: "runner_hosts: tuple[str, ...]; min_hosts: int; load_bar: float; pressure_bar: float | None; max_age_seconds: int"
+    requirement: The terms a host reading is judged under. Compared field by field.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_terms.py
+  - name: ModelOverflowHost
+    signature: "host: str; is_over: bool; seen_at: datetime; measured_at: datetime | None"
+    requirement: Existing record; measured_at is new (the host's own time, R1).
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_host.py
+  - name: ModelOverflowMeasured
+    signature: "host: str; measured_at: datetime"
+    requirement: The greatest measured_at ever accepted for a host; kept across a change of terms.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_measured.py
+  - name: ModelOverflowLoad
+    signature: >
+      hosts: tuple[ModelOverflowHost, ...]; overtaxed_since: datetime | None;
+      last_recovery_at: datetime | None; terms: ModelOverflowTerms | None;
+      judged_at: datetime | None; measured: tuple[ModelOverflowMeasured, ...]
+    requirement: Existing record; terms, judged_at and measured are new. measured is sorted by host.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_load.py
+  - name: ModelOverflowDecision
+    signature: >
+      ask_id: UUID; goes: bool; reason: EnumOverflowReason; job: ModelOverflowJob | None;
+      overload: EnumOverflowSignal; held_up: EnumOverflowSignal; day_limit: int;
+      overtaxed_since: datetime | None; terms: ModelOverflowTerms | None
+    requirement: Existing record; terms is new, the terms of the load the decision was made on.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_decision.py
+  - name: ModelOverflowSeenRun
+    signature: >
+      ask_id: UUID; run_id: int; attempt: int; status: EnumOverflowRunStatus; minutes: int;
+      repository: str | None; workflow_path: str | None; event: str | None;
+      head_commit: str | None
+    requirement: >
+      One outside run as seen. The last four are None when the source did not say. workflow_path
+      may carry a trailing @ref.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_seen_run.py
+  - name: ModelOverflowRecord
+    signature: >
+      ask: ModelOverflowAsk; phase: EnumOverflowPhase; reason: EnumOverflowReason | None;
+      asked_from: datetime; last_asked_at: datetime; backlog: ModelOverflowBacklog | None;
+      decision: ModelOverflowDecision | None; reserved_at: datetime | None;
+      reserved_on: date | None; expires_at: datetime | None; running_at: datetime | None;
+      closed_at: datetime | None; own_run: ModelOverflowSeenRun | None
+    requirement: One question and what became of it.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_record.py
+  - name: ModelOverflowDay
+    signature: "day: date; runs: int; estimated_micro_usd: int; closed_estimated_micro_usd: int"
+    requirement: One UTC day's counts.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_day.py
+  - name: ModelOverflowState
+    signature: >
+      entity_id: Literal["ci_overflow"]; load: ModelOverflowLoad;
+      records: tuple[ModelOverflowRecord, ...]; today: ModelOverflowDay;
+      asked_floor: datetime | None
+    requirement: The one stored row.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_state.py
+  - name: ModelHostReported
+    signature: >
+      kind: Literal["host_reported"]; entity_id: Literal["ci_overflow"]; correlation_id: UUID;
+      at: datetime; host: str; seen_at: datetime; load_per_core: float;
+      cpu_pressure: float | None; terms: ModelOverflowTerms
+    requirement: One host's reading with the terms in force when the event was sent.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_events.py
+  - name: ModelAsked
+    signature: >
+      kind: Literal["asked"]; entity_id: Literal["ci_overflow"]; correlation_id: UUID;
+      at: datetime; ask: ModelOverflowAsk; start_limit_seconds: int; max_age_seconds: int
+    requirement: A question received.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_events.py
+  - name: ModelBacklogRead
+    signature: >
+      kind: Literal["backlog_read"]; entity_id: Literal["ci_overflow"]; correlation_id: UUID;
+      at: datetime; ask_id: UUID; backlog: ModelOverflowBacklog
+    requirement: The waiting runs read for one question.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_events.py
+  - name: ModelDecided
+    signature: >
+      kind: Literal["decided"]; entity_id: Literal["ci_overflow"]; correlation_id: UUID;
+      at: datetime; decision: ModelOverflowDecision; mode: EnumOverflowMode; day_limit: int;
+      start_limit_seconds: int; caller_gone_seconds: int; overload_hold_seconds: int;
+      terms: ModelOverflowTerms
+    requirement: A decision with the values in force when it was routed.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_events.py
+  - name: ModelStartAnswered
+    signature: >
+      kind: Literal["start_answered"]; entity_id: Literal["ci_overflow"]; correlation_id: UUID;
+      at: datetime; ask_id: UUID; start: EnumOverflowStart
+    requirement: What became of the start request.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_events.py
+  - name: ModelRunsSeen
+    signature: >
+      kind: Literal["runs_seen"]; entity_id: Literal["ci_overflow"]; correlation_id: UUID;
+      at: datetime; runs: tuple[ModelOverflowSeenRun, ...]; micro_usd_per_minute: int
+    requirement: Outside runs seen in one read.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_events.py
+  - name: ModelReportRead
+    signature: >
+      kind: Literal["report_read"]; entity_id: Literal["ci_overflow"]; correlation_id: UUID;
+      at: datetime; ask_id: UUID; run_id: int; names: tuple[str, ...]; is_complete: bool
+    requirement: The names of the unexpired reports of one run.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_events.py
+  - name: ModelTimePassed
+    signature: >
+      kind: Literal["time_passed"]; entity_id: Literal["ci_overflow"]; correlation_id: UUID;
+      at: datetime; start_limit_seconds: int; finish_limit_seconds: int;
+      caller_gone_seconds: int; outside_lifetime_minutes: int; keep_minutes: int
+    requirement: A look at the clock, as an event.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_events.py
+  - name: ModelOverflowEvent
+    signature: >
+      ModelOverflowEvent = Annotated[ModelHostReported | ModelAsked | ModelBacklogRead |
+      ModelDecided | ModelStartAnswered | ModelRunsSeen | ModelReportRead | ModelTimePassed,
+      Field(discriminator="kind")]
+    requirement: The events to the reducer, told apart by kind.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_events.py
+  - name: ModelOverflowOffer
+    signature: "event: ModelDecided; day: date; places_left: int; load: ModelOverflowLoad"
+    requirement: What the reducer knows at the commit of a decision.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_offer.py
+  - name: ModelOverflowSighting
+    signature: "run: ModelOverflowSeenRun; at: datetime"
+    requirement: One seen run and when it was received.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_sighting.py
+  - name: ModelOverflowStep
+    signature: "before: ModelOverflowRecord | None; after: ModelOverflowRecord; micro_usd_per_minute: int"
+    requirement: One changed record, for the count of the day. The price is 0 for events without one.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_step.py
+  - name: ModelOverflowReduced
+    signature: >
+      correlation_id: UUID; cause: str; changed: bool; ask_id: UUID | None;
+      record: ModelOverflowRecord | None; due: tuple[ModelOverflowRecord, ...];
+      load: ModelOverflowLoad; today: ModelOverflowDay
+    requirement: The published record; never the whole state.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_reduced.py
+  - name: ModelOverflowReduction
+    signature: "state: ModelOverflowState; reduced: ModelOverflowReduced"
+    requirement: What the pure function returns.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_reduction.py
+  - name: ModelOverflowReduceRequest
+    signature: "state: ModelOverflowState | None; event: ModelOverflowEvent"
+    requirement: The typed request of the handler. None means no row yet.
+    node_kind: reducer
+    path: src/omnimarket/models/ci_overflow/model_overflow_reduce_request.py
+  - name: fold_host
+    signature: "def fold_host(load: ModelOverflowLoad, event: ModelHostReported) -> tuple[ModelOverflowHost, ...]"
+    requirement: R1, on a load whose terms are the event's.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+  - name: fold_load
+    signature: "def fold_load(load: ModelOverflowLoad, event: ModelHostReported) -> ModelOverflowLoad"
+    requirement: R2.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+    calls: [fold_host]
+  - name: roll_day
+    signature: "def roll_day(today: ModelOverflowDay, at: datetime) -> ModelOverflowDay"
+    requirement: R3.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+  - name: fold_asked
+    signature: "def fold_asked(state: ModelOverflowState, event: ModelAsked) -> tuple[ModelOverflowRecord, ...]"
+    requirement: R4.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+  - name: fold_decided
+    signature: "def fold_decided(record: ModelOverflowRecord, offer: ModelOverflowOffer) -> ModelOverflowRecord"
+    requirement: R5.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+  - name: fold_start
+    signature: "def fold_start(record: ModelOverflowRecord, event: ModelStartAnswered) -> ModelOverflowRecord"
+    requirement: R6.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+  - name: fold_seen
+    signature: "def fold_seen(record: ModelOverflowRecord, sighting: ModelOverflowSighting) -> ModelOverflowRecord"
+    requirement: R7.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+  - name: report_name
+    signature: "def report_name(record: ModelOverflowRecord, attempt: int) -> str"
+    requirement: The name of the report of one attempt, R8. record has a decision with a job.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+  - name: fold_report
+    signature: "def fold_report(record: ModelOverflowRecord, event: ModelReportRead) -> ModelOverflowRecord"
+    requirement: R8.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+    calls: [report_name]
+  - name: fold_time
+    signature: "def fold_time(record: ModelOverflowRecord, event: ModelTimePassed) -> ModelOverflowRecord"
+    requirement: R9.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+  - name: is_due
+    signature: "def is_due(record: ModelOverflowRecord, event: ModelTimePassed) -> bool"
+    requirement: R10.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+  - name: is_kept
+    signature: "def is_kept(record: ModelOverflowRecord, event: ModelTimePassed) -> bool"
+    requirement: R11.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+    calls: [is_due]
+  - name: count_step
+    signature: "def count_step(today: ModelOverflowDay, step: ModelOverflowStep) -> ModelOverflowDay"
+    requirement: R12.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+  - name: reduce
+    signature: "def reduce(state: ModelOverflowState | None, event: ModelOverflowEvent) -> ModelOverflowReduction"
+    requirement: R13. Same arguments, same result; the arguments are not changed.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+    calls: [roll_day, fold_load, fold_asked, fold_decided, fold_start, fold_seen, fold_report, fold_time, is_due, is_kept, count_step]
+  - name: HandlerCiOverflowReducer
+    signature: "class HandlerCiOverflowReducer: def handle(self, request: ModelOverflowReduceRequest) -> ModelOverflowReduction"
+    requirement: The node's handler, constructible with no arguments; it answers with reduce(request.state, request.event).
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/handlers/handler_ci_overflow_reducer.py
+    calls: [reduce]
+  - name: ProtocolCiOverflowReducer
+    signature: "class ProtocolCiOverflowReducer(Protocol): def handle(self, request: ModelOverflowReduceRequest) -> ModelOverflowReduction"
+    requirement: The protocol of the node, one protocol per node, runtime checkable.
+    node_kind: reducer
+    path: src/omnimarket/nodes/node_ci_overflow_reducer/protocols/protocol_ci_overflow_reducer.py

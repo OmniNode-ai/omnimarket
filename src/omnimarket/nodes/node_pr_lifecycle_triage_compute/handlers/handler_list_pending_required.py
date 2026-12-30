@@ -122,7 +122,12 @@ def pending_required_of(
 def _run_number(value: Any) -> int:
     """A workflow run id as a number (a later run has a higher one), 0 for a check no known run posted."""
     text = str(value or "")
-    return int(text) if text.isdecimal() else 0
+    try:
+        return int(text) if text.isdecimal() else 0
+    except (
+        ValueError
+    ):  # A decimal beyond the interpreter's conversion limit is not a run id.
+        return 0
 
 
 def reds_awaiting_newer_run(
@@ -152,8 +157,10 @@ def reds_awaiting_newer_run(
         own, summed = _run_number(run_id), policy.summed_checks.get(name)
         if not own or not at or summed is None:
             return []
+        # A pending fact can arrive before the run row with its start stamp.
+        # Only checks with a run id can establish that this is a later run.
         going = pending_required_of(
-            {**ci, "last_red_completed_at": at},
+            {**ci, "pending": run_of.keys(), "last_red_completed_at": at},
             head,
             None,
             now=now,

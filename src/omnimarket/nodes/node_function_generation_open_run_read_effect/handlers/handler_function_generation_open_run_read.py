@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""HandlerFunctionGenerationOpenRunRead: one page of the stored runs, the open ones named (OMN-28637).
+"""Read a page of open runs or look up one earlier pass by key.
 
-EFFECT, Definition-B: ``handle(ModelGenerationPageDue) -> ModelGenerationOpenRunsFound``. Exemplar:
+EFFECT, Definition-B. A page request returns open runs. A continuation gets one stored row. Exemplar:
 ``node_function_generation_test_effect`` (stored setting, injected outside call).
 
 The stored run state is the authority on what is open; the reducer's list of open runs is only a shortcut.
@@ -26,8 +26,12 @@ from omnimarket.handlers.overlay_store.customer_path_settings import (
 )
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.function_generation import (
+    ModelGenerationEarlierRunDue,
+    ModelGenerationEarlierRunFound,
     ModelGenerationOpenRunsFound,
     ModelGenerationPageDue,
+    ModelGenerationRow,
+    job_key_of,
 )
 from omnimarket.models.overlay_documents.model_function_generation_open_runs_overlay import (
     ModelFunctionGenerationOpenRunsOverlay,
@@ -71,6 +75,10 @@ SELECT job_key, state, payload -> 'run' ->> 'run_id' AS run_id
 """
 
 
+class GenerationEarlierRunFound(ModelGenerationEarlierRunFound):
+    """The reader's declared reply to a single-run lookup."""
+
+
 class StoredRunKey(NamedTuple):
     """What a page says of one stored row."""
 
@@ -82,13 +90,37 @@ class StoredRunKey(NamedTuple):
 PageReader = Callable[[str, str, int], Awaitable[Sequence[StoredRunKey]]]
 
 
-async def read_page(secret_ref: str, after: str, limit: int) -> Sequence[StoredRunKey]:
-    """At most ``limit`` rows whose key follows ``after``, in key order."""
+RunReader = Callable[[str, str], Awaitable[ModelGenerationRow | None]]
+
+
+def _database_url(secret_ref: str) -> str:
     # Only the database reference of the binding is used: this node holds no consumer.
     binding = ModelProjectionRuntimeBinding.model_construct(
         kafka_bootstrap_servers="", database_url_secret_ref=secret_ref
     )
-    connection = await asyncpg.connect(binding.resolve_database_url())
+    return binding.resolve_database_url()
+
+
+async def read_run(secret_ref: str, key: str) -> ModelGenerationRow | None:
+    """Read one snapshot through the same declared relation as the open-run search."""
+    connection = await asyncpg.connect(_database_url(secret_ref))
+    try:
+        payload = await connection.fetchval(
+            "SELECT payload FROM public.function_generation_workflow_state WHERE job_key = $1",
+            key,
+        )
+    finally:
+        await connection.close()
+    if payload is None:
+        return None
+    if isinstance(payload, dict):
+        return ModelGenerationRow.model_validate(payload)
+    return ModelGenerationRow.model_validate_json(payload)
+
+
+async def read_page(secret_ref: str, after: str, limit: int) -> Sequence[StoredRunKey]:
+    """At most ``limit`` rows whose key follows ``after``, in key order."""
+    connection = await asyncpg.connect(_database_url(secret_ref))
     try:
         rows = await connection.fetch(PAGE_SQL, after, limit)
     finally:
@@ -109,14 +141,54 @@ class HandlerFunctionGenerationOpenRunRead:
             [], ModelFunctionGenerationOpenRunsOverlay | None
         ] = load_search_settings,
         reader: PageReader = read_page,
+        run_reader: RunReader = read_run,
     ) -> None:
         self._settings = settings
         self._reader = reader
+        self._run_reader = run_reader
+
+    async def _earlier(
+        self,
+        request: ModelGenerationEarlierRunDue,
+        setting: ModelFunctionGenerationOpenRunsOverlay | None,
+    ) -> GenerationEarlierRunFound:
+        key = job_key_of(request.earlier_run_id)
+        unread = ""
+        row = None
+        if setting is None:
+            unread = "the stored settings of the run reader are unread"
+        else:
+            try:
+                row = await self._run_reader(setting.database_url_secret_ref, key)
+            except (
+                asyncpg.PostgresError,
+                asyncpg.InterfaceError,
+                OSError,
+                ValueError,
+                RuntimeError,
+            ):
+                unread = "the earlier row could not be read"
+            else:
+                if row is None:
+                    unread = "unknown earlier run"
+                elif row.job_key != key or row.run is None:
+                    unread = "the earlier row holds no matching run"
+                elif row.state == _OPEN:
+                    unread = "the earlier run is still open"
+        return GenerationEarlierRunFound(
+            correlation_id=request.correlation_id,
+            run_id=request.run_id,
+            earlier_run_id=request.earlier_run_id,
+            run=row.run if row and not unread else None,
+            unread=unread,
+        )
 
     async def handle(
-        self, request: ModelGenerationPageDue
-    ) -> ModelGenerationOpenRunsFound:
+        self, request: ModelGenerationPageDue | ModelGenerationEarlierRunDue
+    ) -> ModelGenerationOpenRunsFound | GenerationEarlierRunFound:
         setting = self._settings()
+        if isinstance(request, ModelGenerationEarlierRunDue):
+            return await self._earlier(request, setting)
         if setting is None:
             reason = "the stored settings of the open run search are unread"
             logger.warning("%s: no run is looked for", reason)
