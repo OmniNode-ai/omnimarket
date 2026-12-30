@@ -10,11 +10,14 @@ import shutil
 import tempfile
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
 import yaml
+from pydantic import TypeAdapter
 
 from omnimarket.handlers.cleanup_unit_liveness import (
     check_cleanup_units,
@@ -82,6 +85,11 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import
     raise_alarms,
     read_inodes,
 )
+from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_disk_alarm_send import (
+    ModelDiskAlarmHeldRow,
+    ModelDiskAlarmSendRequest,
+    ModelDiskAlarmSendResult,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     Level,
     ModelClassScanSkip,
@@ -106,6 +114,9 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import (
 
 NODE_NAME = "node_lab_disk_watermark_effect"
 _GIB = 1024**3
+#: The outcomes by which the ledger has answered for an alarm row, so nothing is left to send again (OMN-28171).
+_ANSWERED = frozenset({"accepted", "duplicate", "refused"})
+_HELD_ROWS = TypeAdapter(dict[str, ModelDiskAlarmHeldRow])
 OVERLAY_ENV = "ONEX_LAB_DISK_WATERMARK_OVERLAY"
 CONTRACT = Path(__file__).resolve().parent.parent / "contract.yaml"
 LEVEL_ORDER: tuple[Level, ...] = ("ok", "warn", "page")
@@ -129,6 +140,7 @@ class _AlarmRoute(NamedTuple):
     declared: ModelDiskAlarmDeclaration
     appender: ProtocolReadingAppender | None
     channel: ProtocolAlarmChannel | None
+    send: Callable[[ModelDiskAlarmSendRequest], ModelDiskAlarmSendResult] | None
 
 
 #: Opens the alert channel for posts that may take this many seconds; None posts nothing.
@@ -327,6 +339,60 @@ def _with_early(
     return tuple(merged)
 
 
+def send_disk_alarm_row(
+    appender: ProtocolReadingAppender,
+    quiet_hours: float,
+    request: ModelDiskAlarmSendRequest,
+) -> ModelDiskAlarmSendResult:
+    """Send one fault's row so that a repeat of the alarm is the same request to the ledger (OMN-28171).
+
+    An append that was reported failed may still have landed. The row and its request id are written down before the send
+    and kept until the ledger accepts or refuses them, and each later run sends the same two again: the ledger answers
+    that as a duplicate instead of writing a second row. Both go unchanged, because the ledger refuses one id with other
+    rows. A kept row is dropped once its fault has not been sent for ``quiet_hours``: a return of it is a new alarm.
+    """
+    held_file = request.state_file.with_name(
+        f"{request.state_file.name}.unconfirmed.json"
+    )
+    quiet = timedelta(hours=quiet_hours)
+    held = {
+        key: entry
+        for key, entry in _held_rows(held_file).items()
+        if request.at - entry.tried_at < quiet
+    }
+    kept = held.get(request.key)
+    request_id, row = (
+        (kept.request_id, kept.row) if kept else (str(uuid.uuid4()), request.row)
+    )
+    held[request.key] = ModelDiskAlarmHeldRow(
+        request_id=request_id, row=row, tried_at=request.at
+    )
+    # Kept before the send, so a run ended inside it (the unit's time limit) leaves the id to the next run.
+    _keep_rows(held_file, held)
+    outcome = appender.append(row + "\n", request_id)
+    if outcome.status in _ANSWERED:
+        del held[request.key]
+        _keep_rows(held_file, held)
+    note = "" if outcome.ok else f"append {outcome.status}: {outcome.message[:200]}"
+    return ModelDiskAlarmSendResult(row=row, written=outcome.ok, note=note)
+
+
+def _held_rows(path: Path) -> dict[str, ModelDiskAlarmHeldRow]:
+    try:
+        return _HELD_ROWS.validate_json(path.read_bytes())
+    except (OSError, ValueError):
+        return {}
+
+
+def _keep_rows(path: Path, held: dict[str, ModelDiskAlarmHeldRow]) -> None:
+    """Write the kept rows. A file that cannot be written (a full volume) must not keep a row off the ledger."""
+    temporary = path.with_name(f".{path.name}.tmp")
+    with suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_bytes(_HELD_ROWS.dump_json(held))
+        os.replace(temporary, path)
+
+
 class HandlerLabDiskWatermark:
     """Take one reading; ``usage``, ``now``, ``home``, the class reader and the publisher are injected so a test names its own.
 
@@ -522,7 +588,12 @@ class HandlerLabDiskWatermark:
         )
         # A run by hand has no ledger route, and it posts nothing either.
         channel = self.open_channel(declared.post_timeout_seconds) if appender else None
-        return _AlarmRoute(declared, appender, channel)
+        send = (
+            partial(send_disk_alarm_row, appender, declared.quiet_hours)
+            if appender
+            else None
+        )
+        return _AlarmRoute(declared, appender, channel, send)
 
     def _disk_alarms(
         self,
@@ -588,7 +659,7 @@ class HandlerLabDiskWatermark:
             faults,
             declared,
             now=now,
-            appender=route.appender,
+            send=route.send,
             state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
             persist=persist,
             channel=route.channel,
@@ -630,7 +701,7 @@ class HandlerLabDiskWatermark:
             faults,
             declared,
             now=now,
-            appender=route.appender,
+            send=route.send,
             state_file=reading_file.with_name(f"{reading_file.name}.disk-alarm.json"),
             persist=True,
             channel=route.channel,

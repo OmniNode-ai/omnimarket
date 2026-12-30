@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-28171
 title: "The disk alarm writes one ledger row per fault and names the folder that grows"
 summary: A volume past its page mark, a volume that passes it within three days at its growth over the last day, and a dead cleanup unit each append one FRICTION row on the work ledger, once until the fault clears. The page used to reach only the host's own journal. A run that finds several faults reports every one.
-delivers: [AC76]
+delivers: [AC77]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -29,6 +29,11 @@ requirements:
     acceptance:
       - id: AC76
         statement: "AC76: a fall of a declared size inside a declared window appends one row naming the folder class that grew, and the lab database, temp and user cache folders are sized or reported unread, never read as small -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_sudden_drop_omn28171.py -q fails at the merge base and passes on the change"
+  - id: req-omn28171-repeat
+    statement: A repeat of one alarm is the same request to the ledger.
+    acceptance:
+      - id: AC77
+        statement: "AC77: isolated: a repeat of one alarm carries the same request id and writes no second row -- falsifier: a test raises the same fault twice and two rows are written"
 evidence_requirements:
   - kind: tests
     description: The disk alarm tests pass; at the merge base the file does not exist.
@@ -86,4 +91,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_sudden_drop_omn28171.py -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn28171-repeat
+    description: An append that was not confirmed is sent again with the same row under the same request id, and one row lands.
+    source: manual
+    binds_ac: [AC77]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_repeat_alarm_omn28171.py -q --no-cov -p no:cacheprovider
         cwd: .

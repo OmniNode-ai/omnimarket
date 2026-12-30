@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import os
-import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -35,14 +34,15 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import
     CONTRACT,
     STAMP_FORMAT,
 )
+from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_disk_alarm_send import (
+    ModelDiskAlarmSendRequest,
+    ModelDiskAlarmSendResult,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     ModelDiskAlarm,
     ModelDiskAlarmDeclaration,
     ModelSuddenDrop,
     ModelVolumeReading,
-)
-from omnimarket.nodes.node_reading_writer_effect.protocols import (
-    ProtocolReadingAppender,
 )
 
 _GIB = 1024**3
@@ -239,11 +239,10 @@ def raise_disk_alarms(
     declaration: ModelDiskAlarmDeclaration,
     *,
     now: datetime,
-    appender: ProtocolReadingAppender | None,
+    send: Callable[[ModelDiskAlarmSendRequest], ModelDiskAlarmSendResult] | None,
     state_file: Path,
     persist: bool,
     channel: ProtocolAlarmChannel | None = None,
-    new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
     judged: str = "",
 ) -> tuple[ModelDiskAlarm, ...]:
     """One alarm per fault; its row is appended once, and again only after the fault has cleared and the quiet hours have passed.
@@ -286,15 +285,17 @@ def raise_disk_alarms(
             note = "dry run: row not appended"
         elif fault.key in state:
             note = f"already alarmed at {state[fault.key]}"
-        elif appender is None:
+        elif send is None:
             note = f"{declaration.ledger_append_command_env} is not set: the alarm row has no ledger route"
         else:
-            outcome = appender.append(row + "\n", new_id())
-            written = outcome.ok
-            if outcome.ok:
+            sent = send(
+                ModelDiskAlarmSendRequest(
+                    key=fault.key, row=row, at=now, state_file=state_file
+                )
+            )
+            row, written, note = sent.row, sent.written, sent.note
+            if written:
                 state[fault.key] = stamp
-            else:
-                note = f"append {outcome.status}: {outcome.message[:200]}"
         posted = False
         if persist and channel is not None and _POSTED + fault.key not in state:
             ended_at = state.get(_ENDED + fault.key)
