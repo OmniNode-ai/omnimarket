@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import importlib
 import symtable
+import textwrap
 from typing import Any
 
 import pytest
@@ -553,3 +554,21 @@ def test_refused_class_and_walrus_default_of_one_name(first: str) -> None:
     assert result.refusal is not None
     assert result.refusal.reason.value == "import_conflict"
     assert result.files == ()
+
+
+def test_refused_signature_is_judged_on_the_answer_as_received(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handler = importlib.import_module(HANDLER)
+    monkeypatch.setattr(handler, "dedented_outside_literals", textwrap.dedent)
+    present = (
+        'def decide(value: str = """a\nb""") -> int:\n    raise NotImplementedError\n'
+    )
+    answer = '```\n    def decide(value: str = """a\n    b""") -> int:\n        return 1\n```\n'
+    _refused(_body(present, answer), "answer_signature_differs")
+
+
+def test_refused_name_written_under_global_in_a_scope_below() -> None:
+    handler = importlib.import_module(HANDLER)
+    source = "def g() -> None:\n    global Thing\n    Thing = 1\n"
+    assert handler.bound_elsewhere(source, "src/pkg/a.py", (), ("Thing",)) == "Thing"
