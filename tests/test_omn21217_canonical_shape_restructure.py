@@ -35,6 +35,7 @@ _HANDLERS = "omnimarket.nodes.node_projection_tenant_credentials.handlers"
 _RUNTIME_WRITER = f"{_HANDLERS}.handler_runtime_writer"
 
 _BOUND_MODULES = {
+    f"{_HANDLERS}.handler_credential_models_change": "HandlerCredentialModelsChange",
     f"{_HANDLERS}.handler_credential_route_write": "HandlerCredentialRouteWrite",
     f"{_HANDLERS}.handler_tenant_credentials_projection": (
         "HandlerTenantCredentialsProjectionRunner"
@@ -45,6 +46,8 @@ _BOUND_MODULES = {
 _ROUTED_TOPICS = [
     "onex.evt.omnimarket.credential-registered.v1",
     "onex.evt.omnimarket.credential-revoked.v1",
+    # OMN-28770: a models-only change of a saved key.
+    "onex.evt.omnimarket.credential-models-changed.v1",
     "onex.evt.omnimarket.tenant-credential-state.v1",
     "onex.evt.omnimarket.tenant-routing-overlay-state.v1",
     # OMN-19996: the delegate-skill terminals that move a key's last-used time.

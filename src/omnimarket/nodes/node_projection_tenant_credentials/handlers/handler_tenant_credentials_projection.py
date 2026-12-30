@@ -84,6 +84,10 @@ from omnimarket.handlers.routing.registered_endpoint_backend import (
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     terminal_event_time,
 )
+from omnimarket.models.model_credential_models_changed import (
+    SECRET_SHAPED_KEYS,
+    ModelCredentialModelsChangedEvent,
+)
 from omnimarket.projection.discovery import load_projection_exposures_from_contract
 from omnimarket.projection.dlq import (
     correlation_id_from_payload,
@@ -308,6 +312,12 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             for exposure in self._snapshot_exposures
             if exposure.topic in _subscribed
         }
+        # OMN-28770: the models-only change topic, named by the contract.
+        self._models_changed_topic: str = str(
+            self._contract["credential_writes"]["deployed_projection"][
+                "models_changed_topic"
+            ]
+        )
         # OMN-19996: the delegation terminals (completed and failed) this node
         # reads for the key each run used. A topic counts only when the
         # contract both subscribes to and routes it AND the canonical topic
@@ -370,6 +380,8 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             return await self._project_registered(data, meta)
         if topic == topic_revoked:
             return await self._project_revoked(data, meta)
+        if topic == self._models_changed_topic and topic in subscribe:
+            return await self._project_models_changed(data, meta)
         state_table = self._state_tables.get(topic)
         if state_table == self._table_credentials:
             return await self._apply_credential_state(data)
@@ -678,6 +690,79 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
         if resolved is None:
             raise ValueError("a credential event must name its tenant")
         return resolved
+
+    async def _project_models_changed(
+        self, data: dict[str, Any], meta: MessageMeta
+    ) -> bool:
+        """Replace a saved key's models; a route on that key takes them (OMN-28770).
+
+        One statement: the key row changes only at ``expected_version``, live,
+        under its own tenant and provider, and the route update reads that
+        write. ``secret_ref`` is never set, so no route moves. A second
+        delivery finds the version already raised and changes nothing.
+        """
+        try:
+            event = ModelCredentialModelsChangedEvent.model_validate(data)
+        except ValueError as exc:
+            # The model hides input values in its error text.
+            # A secret-shaped field is never copied onto the DLQ topic.
+            return await self._route_malformed_to_dlq(
+                {k: v for k, v in data.items() if k not in SECRET_SHAPED_KEYS},
+                f"credential-models-changed is malformed: {exc}",
+                meta,
+            )
+        tenant_id = await self._registry_tenant_uuid(event.tenant_id)
+        rows = await self.db_for(
+            self._table_routing_overlay, operation="write"
+        ).execute(
+            f"""
+            WITH chosen AS (
+              UPDATE {self._table_credentials}
+              SET models = $5::JSONB,
+                  version = {self._table_credentials}.version + 1
+              WHERE api_key_ref = $2::TEXT AND tenant_id = $1::TEXT
+                AND provider = $3::TEXT AND revoked_at IS NULL
+                AND version = $4::BIGINT
+              RETURNING {_CREDENTIAL_STATE_COLUMNS}
+            ), route AS (
+              UPDATE {self._table_routing_overlay}
+              SET model_name = $6::TEXT, models = $5::JSONB,
+                  version = {self._table_routing_overlay}.version + 1,
+                  updated_at = NOW()
+              WHERE tenant_id = $1::TEXT AND secret_ref = $2::TEXT
+                AND EXISTS (SELECT 1 FROM chosen)
+              RETURNING {_OVERLAY_STATE_COLUMNS}
+            )
+            SELECT to_jsonb(chosen) AS credential_state,
+                   to_jsonb(route) AS route_state
+            FROM chosen LEFT JOIN route ON TRUE
+            """,
+            tenant_id,
+            event.api_key_ref,
+            event.provider,
+            event.expected_version,
+            json.dumps(event.models),
+            event.models[0],
+            tenant=tenant_id,
+        )
+        if not rows:
+            logger.warning(
+                "credential_models_change_refused tenant_id=%s expected_version=%s",
+                tenant_id,
+                event.expected_version,
+            )
+            return True
+        await self._publish_snapshot_if_available(
+            _credential_state(rows[0]), meta, data
+        )
+        for row in rows:
+            route = row.get("route_state")
+            if isinstance(route, str):
+                route = json.loads(route)
+            await self._publish_snapshot_if_available(
+                route, meta, data, table=self._table_routing_overlay
+            )
+        return True
 
     async def _project_registered(
         self, data: dict[str, Any], meta: MessageMeta

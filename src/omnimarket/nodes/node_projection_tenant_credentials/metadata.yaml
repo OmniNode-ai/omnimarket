@@ -2,7 +2,8 @@ name: projection_tenant_credentials
 version: "1.0.0"
 description: >
   Ingress+projection for BYOK inference-credential refs. Consumes
-  credential-registered / credential-revoked events and materializes
+  credential-registered / credential-revoked /
+  credential-models-changed events and materializes
   tenant_inference_credentials, the credential ref catalog OMN-15631's
   delegation-routing tenant overlay copies secret_ref values from.
 omnibase_core_compat: ">=0.39.0,<1.0.0"
